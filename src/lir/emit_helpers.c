@@ -610,23 +610,23 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
 }
 
 /* Is `t` a stdlib container whose C value is a table or a runtime handle
- * (Map, Set, Channel) rather than an Iron_<Name> struct? A list of them
+ * (Map, Set, Channel, Mutex, RWLock) rather than an Iron_<Name> struct? A list of them
  * needs its own instantiation (#307). */
 bool emit_type_is_container_elem(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
         !t->object.decl->name || !t->object.elem) return false;
     const char *on = t->object.decl->name;
     return strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0 ||
-           strcmp(on, "Channel") == 0;
+           strcmp(on, "Channel") == 0 || strcmp(on, "Mutex") == 0 ||
+           strcmp(on, "RWLock") == 0;
 }
 
-/* `[Map[K, V]]`, `[Set[T]]`, `[Channel[T]]`: a list of tables or channel
- * handles, named as emit_type_to_c names any list (Iron_List_ + the
- * element's C type with spaces and `*` turned into `_`). A table element is
- * cloned and freed through the table's own _copied / _drop (emitted with it
- * by emit_ensure_hash); a channel element is destroyed with the list, and
- * never cloned, since a Channel is nocopy and the checker rejects copying
- * one. Returns the list's C type name. */
+/* `[Map[K, V]]`, `[Set[T]]`, `[Channel[T]]`, `[Mutex[T]]`, `[RWLock[T]]`: a
+ * list of tables or of handles, named as emit_type_to_c names any list
+ * (iron_c_list_name). A table element is cloned and freed through the
+ * table's own _copied / _drop (emitted with it by emit_ensure_hash); a
+ * channel or a lock is destroyed with the list, and never cloned, since it
+ * is nocopy and the checker rejects copying one (#1873). Returns the list's C type name. */
 const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
     const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
@@ -645,14 +645,15 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
         result, elem_c, result, elem_c, suffix, elem_c, suffix);
 
-    bool is_channel = strcmp(elem->object.decl->name, "Channel") == 0;
+    const char *on = elem->object.decl->name;
+    bool is_handle = strcmp(on, "Map") != 0 && strcmp(on, "Set") != 0;
     bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
-    if (is_channel) {
+    if (is_handle) {
         const char *esc = emit_elem_c_escaped(ctx, elem->object.elem);
-        iron_strbuf_appendf(&drop_sb, "        Iron_Channel_%s_destroy(&_walk.items[_i]);\n",
-                            esc ? esc : "");
+        iron_strbuf_appendf(&drop_sb, "        Iron_%s_%s_destroy(&_walk.items[_i]);\n",
+                            on, esc ? esc : "");
     } else {
         emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
         emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
