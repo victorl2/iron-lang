@@ -11,6 +11,12 @@ that a default check accepts, ordered by channels, never by time:
 
   source   what the view is of
   route    how the function that holds the view learns that the task is done
+  payload  a view of the payload of a `match`, read past the arm or in it: the
+           subject is a global, a part or an element of one, the variable of a
+           loop, what lies behind a handle, a parameter; the function that
+           waits is given the task as above or runs a function value (#3109).
+           An arm holds its subject, for a task as well, so a view that is
+           read in the arm reads the old value: only one read past it stops
   what     stop    the task ends what the view reads, and the view is read
                    afterwards: the program stops before it is
            other   the task changes a twin of the source: runs
@@ -289,6 +295,152 @@ func change() { gl = [name(7)] }
                ("name number 2 long enough for the heap\n" if tail else "") + f"{OLD} 1\n")
 
 
+# A view of the payload of a `match` (#3109). The match reads the bytes of its
+# subject into a slot of its own, and what they own stays the subject's.
+PAYLOADS = '''enum Msg { Items([String]), Text(String), Whole(Row), Pair(Int, [String]), Empty }
+enum Outer { In(Msg), None }
+enum Gen[T] { Some([T]), Nothing }
+object Crate {
+    var m: Msg
+    init(i: Int) { self.m = Msg.Items([name(i)]) }
+    func hold(var w: Wait) {
+        var v = twin.view()
+        match self.m { Msg.Items(q) -> { v = q.view() }  else -> {} }
+        ready.send(1)
+        val r = w.end()
+        println("{v[0]} {r}")
+    }
+}
+func items(i: Int) -> Msg { return Msg.Items([name(i), name(i + 1)]) }
+var gi: Msg = items(1)
+var gt: Msg = Msg.Text(name(1))
+var gw: Msg = Msg.Whole(Row(1))
+var gp: Msg = Msg.Pair(3, [name(1)])
+var gx: Crate = Crate(1)
+var gxs: [Crate] = [Crate(1), Crate(2)]
+var gms: [Msg] = [items(1), items(3)]
+var gas: [Msg; 2] = [items(1), items(3)]
+var go: Outer = Outer.In(items(1))
+var gg: Gen[String] = Gen.Some([name(1)])
+var ge: Result[[String], String] = Result.Ok([name(1)])
+var gh: shared Crate = shared Crate(1)
+var twinm: Msg = items(1)
+func first_of(l: [String]) -> View[String] { return l.view().slice(0, 1) }
+func by_enum(m: Msg, var h: Wait) {
+    var v = twin.view()
+    match m { Msg.Items(q) -> { v = q.view() }  else -> {} }
+    ready.send(1)
+    val r = h.end()
+    println("{v[0]} {r}")
+}
+func by_var_enum(var m: Msg, var h: Wait) {
+    var v = twin.view()
+    match m { Msg.Items(q) -> { v = q.view() }  else -> {} }
+    ready.send(1)
+    val r = h.end()
+    println("{v[0]} {r}")
+}
+'''
+ITEMS = ("Msg.Items(q) ->", "q.view()", LIST)
+# the subject, the arm, the view, how it is read, the change
+SUBJECTS = {
+    "list": ("gi", *ITEMS, "gi = Msg.Empty"),
+    "list_same_variant": ("gi", *ITEMS, "gi = items(7)"),
+    "list_slice": ("gi", ITEMS[0], "q.view().slice(0, 1)", LIST, "gi = Msg.Empty"),
+    "list_by_function": ("gi", ITEMS[0], "first_of(q)", LIST, "gi = Msg.Empty"),
+    "element_of_list": ("gi", ITEMS[0], "q[0].bytes()", TEXT, "gi = Msg.Empty"),
+    "text": ("gt", "Msg.Text(q) ->", "q.bytes()", TEXT, "gt = Msg.Empty"),
+    "object": ("gw", "Msg.Whole(q) ->", "q.items.view()", LIST, "gw = Msg.Empty"),
+    "text_of_object": ("gw", "Msg.Whole(q) ->", "q.label.bytes()", TEXT, "gw = Msg.Empty"),
+    "second_payload": ("gp", "Msg.Pair(n, q) ->", "q.view()", LIST, "gp = Msg.Empty"),
+    "field": ("gx.m", *ITEMS, "gx.m = Msg.Empty"),
+    "field_of_replaced": ("gx.m", *ITEMS, "gx = Crate(7)"),
+    "field_of_element": ("gxs[0].m", *ITEMS, "gxs[0] = Crate(7)"),
+    "element": ("gms[0]", *ITEMS, "gms[0] = Msg.Empty"),
+    "element_of_replaced": ("gms[0]", *ITEMS, "gms = [Msg.Empty, Msg.Empty]"),
+    "element_of_array": ("gas[0]", *ITEMS, "gas[0] = Msg.Empty"),
+    "nested": ("go", "Outer.In(p) -> { match p { Msg.Items(q) ->", "q.view()", LIST, "go = Outer.None"),
+    "generic": ("gg", "Gen.Some(q) ->", "q.view()", LIST, "gg = Gen.Nothing"),
+    "result": ("ge", "Result.Ok(q) ->", "q.view()", LIST, 'ge = Result.Err("no")'),
+    "behind_handle": ("gh.m", *ITEMS, "gh.m = Msg.Empty"),
+}
+PAYLOAD_HOLDERS = {
+    "parameter": ("by_enum(gi, w)", "gi = Msg.Empty"),
+    "var_parameter": ("by_var_enum(gi, w)", "gi = Msg.Empty"),
+    "method": ("gx.hold(w)", "gx.m = Msg.Empty"),
+    "method_of_element": ("gxs[0].hold(w)", "gxs[0] = Crate(7)"),
+}
+
+
+def payload_cells():
+    other = OTHER.replace("twin = [name(9)]", "twinm = Msg.Empty")
+    start = '''val ask = Channel[Int](1)
+val done = Channel[Int](1)
+func started() { spawn("t") { val x = ask.recv()  change()  done.send(1) } }
+var hook: func() -> Void = started
+func pause() -> Int { ask.send(1)  return done.recv() }
+'''
+    for s, (subject, arm, view, read, change) in SUBJECTS.items():
+        spare = "twin.view()" if read == LIST else "twintext.bytes()"
+        show = f'println("{{{read}}} {{r}}")'
+        # (E0369 where a view of the payload may not leave the arm.)
+        stays = s in ("element_of_list", "text", "text_of_object", "element_of_array", "nested", "behind_handle")
+        rest = "} else -> {} }" + (" } else -> {} }" if arm.count("->") > 1 else "")
+        for route in ("given", "hook"):
+            wait = {"given": ["ready.send(1)", "val r = w.end()"], "hook": ["ask.send(1)", "val r = done.recv()"]}[route]
+            took = [wait[0], wait[1].replace("val r", "r")]
+            for where in ("past", "across", "inside", "calls", "loop", "own_change"):
+                for what in ("stop", "other"):
+                    if where in ("past", "across"):
+                        if stays:
+                            continue
+                        # `across`: the change is made while the arm runs,
+                        # which holds the value until the arm ends.
+                        late = took if where == "past" else []
+                        body = ["var r = 0", f"var v = {spare}", f"match {subject} {{ {arm} {{ v = {view}",
+                                *([] if late else took), rest, *late, show]
+                    elif where == "inside":
+                        body = [f"match {subject} {{ {arm} {{", f"val v = {view}", *wait, show, rest]
+                    elif where == "calls":
+                        if route == "given":
+                            continue
+                        body = [f"match {subject} {{ {arm} {{", f"val v = {view}", "val r = pause()", show, rest]
+                    elif where == "loop":
+                        if s not in ("element", "element_of_replaced", "element_of_array"):
+                            continue
+                        body = [f"for m in {subject[:-3]} {{ match m {{ {arm} {{", f"val v = {view}", *wait, show,
+                                rest + "  break }"]
+                    else:
+                        # The change is made in the arm by this thread: the
+                        # arm holds what it views, and it runs.
+                        if what == "stop":
+                            continue
+                        body = [f"match {subject} {{ {arm} {{", f"val v = {view}", "own()",
+                                show.replace("{r}", "1"), rest, *wait]
+                    made = change if what == "stop" or where == "own_change" else other
+                    main = (["hook()", *body] if route == "hook" else
+                            ["var w = Wait()", 'val t = spawn("a") { val x = ready.recv()  change()  return 1 }',
+                             "w.hs.push(t.take())", "look(w)"])
+                    yield (f"payload_{s}__{route}_{where}__{what}", HEAD + PAYLOADS + start
+                           + "func change() { " + (other if where == "own_change" else made)
+                           + " }\nfunc replace() { " + made + " }\nvar own: func() -> Void = replace\n"
+                           + ("func look(var w: Wait) {\n" + "\n".join("    " + x for x in body) + "\n}\n"
+                              if route == "given" else "")
+                           + "func main() {\n" + "\n".join("    " + x for x in main) + "\n}\n",
+                           None if (what == "stop" and where in ("past", "across"))
+                           # (The list the subject is an element of is pinned for the arm.)
+                           or (made == change and s == "element_of_replaced") else f"{OLD} 1\n")
+    for h, (call, change) in PAYLOAD_HOLDERS.items():
+        for what in ("stop", "other"):
+            lines = ["var w = Wait()", 'val t = spawn("a") { val x = ready.recv()  change()  return 1 }',
+                     "w.hs.push(t.take())", call]
+            yield (f"payload_{h}__holder__{what}", HEAD + PAYLOADS + "func change() { "
+                   + (other if what == "other" else change) + " }\nfunc main() {\n"
+                   + "\n".join("    " + x for x in lines) + "\n}\n",
+                   # (A call holds the enum it is given by value.)
+                   None if what == "stop" and h != "parameter" else f"{OLD} 1\n")
+
+
 STOP = "iron: value changed while a view of it is in use"
 KEPT = "iron: list changed while a pointer to one of its elements is in use"
 
@@ -339,7 +491,7 @@ def main():
     if valgrind and not shutil.which("valgrind"):
         print("view_task_pins SKIPPED (no valgrind)")
         return
-    todo = [c for k, c in enumerate(c for c in cells() if only in c[0]) if k % part[1] == part[0] - 1]
+    todo = [c for k, c in enumerate(c for g in (cells, payload_cells) for c in g() if only in c[0]) if k % part[1] == part[0] - 1]
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(jobs) as pool:
         failed = [r for r in pool.map(lambda c: check(ironc, work, valgrind, c), todo) if r]
     for f in failed:
