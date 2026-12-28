@@ -3181,6 +3181,8 @@ typedef struct Iron_Handle {
     bool            done;
     void           *result;
     void           *lent;       /* the starter's lent bytes (#3029), or NULL */
+    void           *token;      /* started in a TaskGroup (#3348), or NULL */
+    bool            failed;     /* the result is a Result.Err */
     iron_mutex_t    lock;
     iron_cond_t     cond;
 } Iron_Handle;
@@ -3198,6 +3200,37 @@ void *iron_task_await(Iron_IronTaskTicket *ticket);
 /* Lets a task go on with no handle: it releases itself when it finishes.
  * `handle` is not used again. */
 void iron_handle_detach(Iron_Handle *handle);
+
+/* ── TaskGroup: tasks that can be asked to stop (#3348) ──────────────────────
+ * Manual 7.6. A task started in a group can be asked to stop; whoever asks
+ * waits for it. The waits that end early look at the request themselves:
+ * nothing is ever stopped in the middle. */
+typedef struct IronTaskGroup IronTaskGroup;
+uint8_t *IronTaskGroupOpen(void);
+/* Waits for every task of the group. */
+void     IronTaskGroupClose(uint8_t *group);
+void     IronTaskGroupCancel(uint8_t *group);
+/* The group of the next bound spawn of this thread, set by generated code
+ * right before it starts the task. */
+extern _Thread_local IronTaskGroup *iron_task_group_next;
+
+/* Was the task this thread runs asked to stop? False outside a group. */
+bool iron_task_cancelled(void);
+bool IronTaskCancelled(void);   /* Tasks.cancelled() */
+/* How long a wait that cannot be woken may last before it looks at the
+ * request again: `ms` itself in a task nobody can ask to stop. */
+int  iron_task_wait_slice(int ms);
+/* Sleeps until the time is over or the task is asked to stop. False (and no
+ * sleep) in a task nobody can ask to stop. */
+bool iron_task_sleep_ms(int64_t ms);
+
+/* The tasks given to one await_within, all or race. `add` takes them over
+ * from their handles, the wait gives them back finished and ends the watch. */
+uint8_t *IronTaskWatchOpen(uint8_t *group, int64_t count, const char *call);
+void     IronTaskWatchAdd(uint8_t *watch, Iron_IronTaskTicket *ticket);
+void     IronTaskWatchWithin(uint8_t *watch, int64_t ms);
+void     IronTaskWatchAll(uint8_t *watch);
+int64_t  IronTaskWatchRace(uint8_t *watch);
 
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
@@ -3228,6 +3261,11 @@ void          Iron_channel_retain(Iron_Channel *ch);
 void          Iron_channel_send(Iron_Channel *ch, void *item);
 void         *Iron_channel_recv(Iron_Channel *ch);
 bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
+/* NULL once the task was asked to stop: the items stay in the channel. */
+void         *Iron_channel_recv_or_stop(Iron_Channel *ch);
+/* False when the channel is full and the task was asked to stop: `item` is
+ * still the caller's. */
+bool          Iron_channel_send_or_stop(Iron_Channel *ch, void *item);
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
  * each still-queued box payload before freeing the box (NULL = free only —

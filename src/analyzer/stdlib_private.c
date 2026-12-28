@@ -130,6 +130,7 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "Decimal", "places" },
     { "Decimal", "negative" },
     { "Pool", "handle" },
+    { "TaskGroup", "handle" },
     { "Hasher", "handle" },
     { "HttpServer", "stamp" },
     { "HttpConnection", "stamp" },

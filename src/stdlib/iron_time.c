@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "runtime/iron_runtime.h"
 #include "runtime/iron_sched.h"
 #include "util/os.h"   /* clock_gettime / nanosleep on Windows */
 
@@ -85,6 +86,8 @@ int64_t Iron_time_now_ns(void) {
 void iron_os_sleep_ms(int64_t ms);
 #endif
 void Iron_time_sleep(int64_t ms) {
+    /* a task of a TaskGroup wakes when it is asked to stop (#3348) */
+    if (iron_task_sleep_ms(ms)) return;
     if (iron_sched_sleep_ms(ms)) return;
     if (ms <= 0) return;
 #ifdef _WIN32

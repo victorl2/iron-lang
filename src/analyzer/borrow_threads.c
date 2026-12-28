@@ -55,6 +55,7 @@
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -1906,7 +1907,7 @@ static const char *starter_how(Ctx *c, const Iron_Node *task, const Iron_Node *y
         strcmp(((const Iron_MethodCallExpr *)init)->method, "shared") == 0)
         return "a weak upgrade";
     if (init->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)init)->method &&
-        strcmp(((const Iron_MethodCallExpr *)init)->method, "recv") == 0)
+        iron_channel_receives(((const Iron_MethodCallExpr *)init)->method))
         return "a channel";
     return "a call";
 }
@@ -1928,7 +1929,7 @@ static const Iron_Node *sent_value(Ctx *c, const Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_METHOD_CALL) return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0] || channel_stays_local(c, mc->object))
         return NULL;
     return mc->args[0];
@@ -2815,8 +2816,8 @@ static bool new_only_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node *o = mc->object;
         if (o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->resolved_sym &&
             ((const Iron_Ident *)o)->resolved_sym->decl_node == k->decl && mc->method) {
-            bool send = strcmp(mc->method, "send") == 0 && mc->arg_count == 1 && mc->args[0];
-            bool recv = strcmp(mc->method, "recv") == 0 && mc->arg_count == 0;
+            bool send = iron_channel_sends(mc->method) && mc->arg_count == 1 && mc->args[0];
+            bool recv = iron_channel_receives(mc->method) && mc->arg_count == 0;
             if (send && (mc->args[0]->kind == IRON_NODE_IDENT ||
                          !fresh_in(k->c, mc->args[0], k->depth + 1, true)))
                 k->bad = true;
@@ -3051,7 +3052,7 @@ static bool use_confined(Confine *k) {
         if (k->sends && !place && parent->kind == IRON_NODE_METHOD_CALL) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)parent;
             const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+            if (is_named_object(rt, "Channel") && mc->method && iron_channel_sends(mc->method) &&
                 mc->arg_count >= 1 && mc->args[0] == child)
                 return true;
         }
@@ -3455,7 +3456,7 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
             const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
             Iron_ThreadPart part;
-            if (is_named_object(recv, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+            if (is_named_object(recv, "Channel") && mc->method && iron_channel_sends(mc->method) &&
                 mc->arg_count >= 1 && mc->args[0] &&
                 sends_handle(((const Iron_ExprNode *)mc->args[0])->resolved_type, &part) &&
                 !channel_stays_local(l->c, mc->object))
@@ -3956,7 +3957,7 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
         if (init && init->kind == IRON_NODE_METHOD_CALL) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)init;
             const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "recv") == 0)
+            if (is_named_object(rt, "Channel") && mc->method && iron_channel_receives(mc->method))
                 from = mc->object;
         }
     }
@@ -5019,7 +5020,7 @@ static bool check_sent_holders(Ctx *c, const Iron_MethodCallExpr *mc) {
 
 static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0])
         return;
     Iron_ThreadPart part;
@@ -6262,7 +6263,7 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
     if (!fn || !fn->decl || !call || call->kind != IRON_NODE_METHOD_CALL) return false;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0])
         return false;
     Ctx c;
@@ -6287,7 +6288,7 @@ static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
     if (is_task(node)) *found = true;
     if (node->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
-        if (mc->method && strcmp(mc->method, "send") == 0) *found = true;
+        if (mc->method && iron_channel_sends(mc->method)) *found = true;
     }
     return !*found;
 }
