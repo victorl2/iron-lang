@@ -43,8 +43,8 @@ typedef enum {
 /* One step of the path a diagnostic explains, for the borrow checker: where
  * the loan was created (`creation`), the storage it borrows from
  * (`origin`), the event that ended that storage (`end`), the later use
- * (`use`), or another place the message refers to (`related`). Shown in
- * `iron check --format=json` and by the language server. */
+ * (`use`), or another place the message refers to (`related`). Shown by
+ * `--format=json` and by the language server. */
 typedef struct {
     const char *role;    /* one of the names above, a static string */
     Iron_Span   span;
@@ -145,6 +145,17 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text);
 void iron_diaglist_truncate(Iron_DiagList *list, int count);
 
 void iron_diag_print_all(const Iron_DiagList *list, const char *source_text);
+
+/* The lines of the compiled source, as the excerpts look them up: a span
+ * names a line of its own file, and the source may hold several files, each
+ * under a file marker. `source_text` must outlive the index. */
+typedef struct Iron_DiagSource Iron_DiagSource;
+Iron_DiagSource *iron_diag_source_open(const char *source_text);
+void iron_diag_source_close(Iron_DiagSource *src);
+/* A line of `filename` without its line break; NULL when the source does not
+ * hold it. */
+const char *iron_diag_source_line(Iron_DiagSource *src, const char *filename, uint32_t line,
+                                  size_t *len);
 
 void iron_diaglist_free(Iron_DiagList *list);
 
