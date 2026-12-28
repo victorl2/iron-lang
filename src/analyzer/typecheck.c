@@ -203,6 +203,9 @@ typedef struct {
      * once. */
     Iron_Node         *expected_node;
     Iron_Type         *expected_type;
+    /* The element type a Box, a Mutex or an RWLock under construction is
+     * to hold (check_container_construct); read once by ctor_element. */
+    Iron_Type         *ctor_elem;
     /* Phase 84 MUTTIER-02/03: tracks whether the enclosing method is readonly
      * or pure. Both bits saved/restored around every method body in
      * check_method_decl (mirrors in_synth_accessor pattern). `in_readonly_method`
@@ -753,6 +756,33 @@ static bool type_hole_scan(const Iron_Type *t, int depth, bool *err) {
 static bool type_has_hole(const Iron_Type *t) {
     bool err = false;
     return t && type_hole_scan(t, 0, &err) && !err;
+}
+
+/* Whether t is, or holds, a `Box.null()` that nothing gave an element
+ * type. (A hole of another kind can be built: `Box(null).is_null()`.) */
+static bool box_lacks_element(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return box_lacks_element(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return box_lacks_element(t->rc.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return box_lacks_element(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (box_lacks_element(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
+                if (box_lacks_element(t->enu.type_args[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            if (!t->object.elem)
+                return t->object.decl && t->object.decl->name &&
+                       strcmp(t->object.decl->name, "Box") == 0;
+            return box_lacks_element(t->object.elem, depth + 1) ||
+                   (t->object.elem2 && box_lacks_element(t->object.elem2, depth + 1));
+        default:
+            return false;
+    }
 }
 
 /* ── Mangling helpers ────────────────────────────────────────────────────── */
@@ -8639,6 +8669,25 @@ static Iron_Type *simd_written_type(TypeCtx *ctx, Iron_Node **slot) {
     ((n) && ((n)->kind == IRON_NODE_INDEX || \
              ((n)->kind == IRON_NODE_IDENT && SIMD_NAME_START(((Iron_Ident *)(n))->name))))
 
+/* `Box.null()` in a place that gives it no element type (manual 6.5). */
+static void emit_box_without_element(TypeCtx *ctx, Iron_Span span) {
+    emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, span,
+               "cannot infer the element type of 'Box'",
+               "`Box.null()` takes it from where it is used: bind the box to a name with a "
+               "type first, e.g. `val b: Box[Int] = Box.null()`");
+}
+
+/* The value a Box, a Mutex or an RWLock is constructed from, checked
+ * against the element type its construct is to hold, when that is known.
+ * A second check without it would take back what only the element type
+ * gives the value: the element of `Box.null()`, the type arguments of
+ * `Map()`, the type of a `null` in a tuple (#3369). */
+static Iron_Type *ctor_element(TypeCtx *ctx, Iron_Node **slot) {
+    Iron_Type *want = ctx->ctor_elem;
+    ctx->ctor_elem = NULL;
+    return want ? check_expected(ctx, slot, want, "the element", false) : check_expr(ctx, *slot);
+}
+
 /* `type_sym`: the symbol of a vector type written out (simd_written_type);
  * NULL for a name, which is looked up. */
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
@@ -8703,9 +8752,10 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
         move_kept_match_value(ctx, &args[0]);
         Iron_Type *container = expected_container(expd, type_name);
         want_elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
-        if (want_elem) check_expected(ctx, &args[0], want_elem, "the element", false);
     }
+    ctx->ctor_elem = want_elem;   /* (the value is checked once, by ctor_element) */
     Iron_Type *t = check_expr(ctx, (Iron_Node *)mc);
+    ctx->ctor_elem = NULL;
     if (!t || t->kind == IRON_TYPE_ERROR) return iron_type_make_primitive(IRON_TYPE_ERROR);
     if (want_elem && want_elem->kind != IRON_TYPE_ERROR && t->kind == IRON_TYPE_OBJECT &&
         t->object.elem && t->object.elem->kind != IRON_TYPE_ERROR &&
@@ -12757,7 +12807,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         mc->resolved_type = result;
                         break;
                     }
-                    Iron_Type *elem_t = check_expr(ctx, mc->args[0]);
+                    Iron_Type *elem_t = ctor_element(ctx, &mc->args[0]);
                     if (!elem_t || elem_t->kind == IRON_TYPE_ERROR) {
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -12844,7 +12894,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                          * element type is the first arg for the generic ctors. */
                         Iron_Type *arg0_t = NULL;
                         for (int ai = 0; ai < mc->arg_count; ai++) {
-                            Iron_Type *t = check_expr(ctx, mc->args[ai]);
+                            Iron_Type *t = ai == 0 ? ctor_element(ctx, &mc->args[0])
+                                                   : check_expr(ctx, mc->args[ai]);
                             if (ai == 0) arg0_t = t;
                         }
                         Iron_Symbol *sym =
@@ -12904,6 +12955,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
+            /* The receiver of a method has no expected type. */
+            if (box_lacks_element(obj_type_mc, 0)) {
+                emit_box_without_element(ctx, mc->object->span);
+                for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* A method of the prelude's Result is a call of the function
              * that stands behind it. (Decided on the one check of the
              * receiver: checking it a second time doubled the cost of
@@ -19338,6 +19396,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                  * carry is lost without a trace. Only Result; `val _ = e`
                  * is the way to drop one on purpose. */
                 Iron_Type *st = check_expr(ctx, node);
+                if (box_lacks_element(st, 0)) emit_box_without_element(ctx, node->span);
                 /* One warning for a statement: the body of a generic
                  * function is checked once for each instance, and each
                  * names another Result. The first one is kept. */
