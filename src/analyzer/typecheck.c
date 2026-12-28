@@ -13133,6 +13133,31 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             strcmp(pte->object.decl->name, "Set") == 0)) {
                     coll = pte->object.decl->name;
                 }
+                /* A channel, a lock or a guard is not reached through a
+                 * pointer either (manual 6.5): the call went to a runtime
+                 * function with the address of the handle, or to one that
+                 * does not exist (#2387). */
+                const char *sync = NULL;
+                if (pte->kind == IRON_TYPE_OBJECT && pte->object.decl && pte->object.decl->name) {
+                    static const char *const names[] = { "Channel", "Mutex", "RWLock", "MutexGuard",
+                                                         "RWReadGuard", "RWWriteGuard" };
+                    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+                        if (strcmp(pte->object.decl->name, names[i]) == 0) sync = names[i];
+                }
+                if (sync) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "method '%s' of a %s cannot be called through a pointer",
+                             mc->method ? mc->method : "?", sync);
+                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                               strstr(sync, "Guard")
+                                   ? "call it on the binding that holds the guard"
+                                   : "keep it behind a `shared` handle, whose methods are its own, "
+                                     "or pass it to a `var` parameter");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    mc->resolved_type = result;
+                    break;
+                }
                 if (coll) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
@@ -13160,6 +13185,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              *   unwrap  -> *unchecked elem   (bare T*, escapes the Box)
              *   is_null -> Bool
              *   free    -> Void              (drops the heap allocation) */
+            /* `shared Box[T]`: the methods of the box the handle keeps. */
+            if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_RC && obj_type_mc->rc.inner &&
+                obj_type_mc->rc.inner->kind == IRON_TYPE_OBJECT &&
+                obj_type_mc->rc.inner->object.decl && obj_type_mc->rc.inner->object.decl->name &&
+                strcmp(obj_type_mc->rc.inner->object.decl->name, "Box") == 0)
+                obj_type_mc = obj_type_mc->rc.inner;
             if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_OBJECT &&
                 obj_type_mc->object.decl &&
                 obj_type_mc->object.decl->name &&

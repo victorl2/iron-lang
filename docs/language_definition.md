@@ -4720,7 +4720,10 @@ code, use unchecked pointers inside functions marked `//iron:noborrow`.
 
 A pointer to a collection does not expose that collection's methods or
 indexing. Calling a list, map, set, channel or lock operation through a
-pointer is `E0220`; pass or retain the collection value itself instead.
+pointer is `E0220`; pass or retain the collection value itself instead.<!-- unreleased -->
+The methods of a `Box` can be called through a pointer or a `shared` handle to
+it: `bb.unwrap().unwrap()` reads the inner box of a `Box[Box[T]]`, and
+`bb.unwrap().free()` releases it where it lies.<!-- /unreleased -->
 
 ```iron
 object Config {
