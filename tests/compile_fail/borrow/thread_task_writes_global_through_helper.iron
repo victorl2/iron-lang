@@ -1,0 +1,19 @@
+-- B7: a task gives the handle of a global to a function that writes through it:
+-- the task writes the global (#3664, #1731).
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+val g = shared Cell(0)
+
+func poke(c: shared Cell) { c.v = 3 }
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        poke(g)
+    }
+    println("{g.v}")
+    await t
+}

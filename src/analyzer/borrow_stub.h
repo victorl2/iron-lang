@@ -71,6 +71,12 @@
  * (`passes(N:S)param(M)`, #2991). In a stub of an older format a function
  * with a parameter that is a function of functions gives it any.
  *
+ * Format 13 adds the summary items for handles (#3664): `changes(a)`,
+ * `writes-shared(a)`, `writes-within(a)`, `hands(a>result)`,
+ * `hands-part(a>b)` and `globals(o: g)`, `globals(h: g)`. In a stub of an
+ * older format a function says nothing of the objects behind the handles
+ * it is given: a call of it is accepted, as it was.
+ *
  * Format 14 adds the summary items `task-reads(T)`, `task-writes(T)`,
  * `task-locked(T)`, and `result-reads(T)`, `result-writes(T)`,
  * `result-locked(T)` (#2555). In a stub of an older

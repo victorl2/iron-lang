@@ -54,6 +54,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
@@ -67,6 +68,7 @@
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "analyzer/borrow_builtins.h"
+#include "analyzer/borrow_handles.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -105,6 +107,9 @@ typedef struct {
 } TurnFinding;
 
 typedef struct { const Iron_Node *key; Iron_Span value; } SpanMap;
+
+/* A write of the object of a global under another name. */
+typedef struct { const Iron_Node *global; const char *name; } RenamedWrite;
 
 typedef struct TurnPass {
     const Iron_Node *loop;
@@ -169,6 +174,10 @@ typedef struct {
      * no tier is called on a local (iface_call_mutates). */
     Iron_MethodIndex *methods;
     NodeSet   *promises;       /* values made `threadsafe func` in this function */
+    /* Assignment or call -> the globals it writes under another name
+     * (borrow_handles.c), built when a task's own body is read. */
+    struct { const Iron_Node *key; RenamedWrite *value; } *renamed;
+    bool       renamed_built;
     /* The parallel `for` whose turns are being read for what they do to
      * globals in every build, NULL outside that reading (#2325). */
     TurnPass  *turn;
@@ -191,6 +200,8 @@ typedef struct {
 
 /* Everything a context may have built, lazily or not. */
 static void ctx_release(Ctx *c) {
+    for (ptrdiff_t i = 0; i < hmlen(c->renamed); i++) arrfree(c->renamed[i].value);
+    hmfree(c->renamed);
     hmfree(c->block_reads);
     hmfree(c->written);
     hmfree(c->seen_idents);
@@ -845,6 +856,15 @@ bool iron_borrow_global_is_guarded(const Iron_Node *global_decl, const char *nam
     return global_decl && global_is_guarded(global_decl, name);
 }
 
+const Iron_Type *iron_borrow_type_of_global(const Iron_Node *global_decl, const char *name) {
+    return global_decl ? global_type(global_decl, name) : NULL;
+}
+
+bool iron_borrow_type_inert(const Iron_Type *t) { return type_inert(t); }
+
+static bool value_may_hold(const Iron_Type *t, const void *type);
+bool iron_borrow_type_may_hold(const Iron_Type *t, const void *object) { return value_may_hold(t, object); }
+
 /* A global that holds a function or interface value which may hide state
  * one thread owns (#1467): every thread that reads the global runs the
  * same closure, over the same state, and no lock orders them. */
@@ -920,6 +940,28 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
         related, in_promise(c) ? READ_HELP_PROMISE : READ_HELP_TASK);
 }
 
+/* The writes at a node of the function of what a global shares, by another
+ * name: `poke(g)`, `val n = g` and then `n.v = 3` (#3664). */
+static void add_renamed(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
+    Ctx *c = ctx;
+    ptrdiff_t i = hmgeti(c->renamed, at);
+    if (i < 0) {
+        hmput(c->renamed, at, NULL);
+        i = hmgeti(c->renamed, at);
+    }
+    arrput(c->renamed[i].value, ((RenamedWrite){ global, name }));
+}
+
+static const RenamedWrite *renamed_writes(Ctx *c, const Iron_Node *node) {
+    if (!c->renamed_built) {
+        c->renamed_built = true;
+        if (iron_borrow_handles_matter(c->program))
+            iron_borrow_handle_writes(c->fn->decl, c->summaries, add_renamed, c);
+    }
+    ptrdiff_t i = hmgeti(c->renamed, node);
+    return i >= 0 ? c->renamed[i].value : NULL;
+}
+
 /* ── Uses while a task may run ───────────────────────────────────────────── */
 
 /* Follow one spawn (or a send) in the flow of the body that executes it.
@@ -965,6 +1007,9 @@ typedef struct Window {
     const Iron_Symbol *own;
     /* A `return` of the task's handle ends the window, and did so. */
     bool hands_back, handed;
+    /* Collect the nodes that run while the task may, and compare nothing
+     * (iron_borrow_spawn_window). */
+    Iron_Node ***beside;     /* stb_ds */
 } Window;
 
 /* A lambda around the spawn. One held by a local `val` that is only
@@ -2214,6 +2259,13 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
     if (w->pub && w->pub->is_channel && !s->lost && !w->unended &&
         is_flag_call(n, w->pub->flag, "recv"))
         s->active = false;
+    if (w->beside) {
+        if (!s->active || !iron_flow_final(f)) return;
+        arrput(*w->beside, n);
+        CallArgs called = call_args(w->c->summaries, n);
+        callback_access(w, n, &called);
+        return;
+    }
     if (w->holders && s->active && iron_flow_final(f) && !w->found) {
         /* A field read or written through a handle, and what a call may
          * write: a method does with `self`, and a callee with what it is
@@ -2313,6 +2365,11 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         else if (id && (const Iron_Node *)id != place && window_alias(w, s, (const Iron_Node *)id))
             w->found = (const Iron_Node *)id;
     }
+    /* A global the task uses, written under another name. */
+    const RenamedWrite *renamed = w->found || !w->sym || !w->sym->decl_node ? NULL : renamed_writes(w->c, n);
+    for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
+        if (renamed[i].global == w->sym->decl_node && w->sym->name && strcmp(renamed[i].name, w->sym->name) == 0)
+            w->found = n;
     /* What a call may write: the object its `shared` receiver or argument
      * shares. A handle the task sends is written by whoever takes it. */
     if (!w->found && w->may_writes) {
@@ -2412,7 +2469,7 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
     }
     /* What another task started in the window does, the starter does as far
      * as the objects without an identity go: both run beside the task. */
-    if (other_task && !w->sym && w->holders) body_access(w, state, n);
+    if (other_task && !w->sym && (w->holders || w->beside)) body_access(w, state, n);
     return IRON_FLOW_CLOSURE_SKIP;
 }
 
@@ -3868,6 +3925,56 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
     Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
                  .active_on_entry = !start, .renews = renews };
     return run_window(w, root);
+}
+
+void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
+                              Iron_Node ***beside) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena,
+              .cancel = cancel_flag };
+    Window w = { .c = &c, .start = spawn, .beside = beside };
+    (void)run_window(w, root);
+    ctx_release(&c);
+}
+
+const Iron_Node *iron_borrow_written_place(const Iron_Node *node) { return written_place(node); }
+
+const Iron_Node *iron_borrow_call_receiver(Iron_Program *program,
+                                           const Iron_BorrowSummaries *summaries,
+                                           const Iron_Node *call, bool *may_change) {
+    const Iron_Node *target = iron_borrow_call_target(summaries, call);
+    Ctx c = { .program = program, .summaries = summaries };
+    *may_change = changed_receiver(&c, call, target) != NULL;
+    ctx_release(&c);
+    return call_receiver(call, target);
+}
+
+void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
+                                    const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                                    const Iron_Node *call, const void ***objects) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    CallAccess *acc = NULL;
+    call_accesses(&c, call, &acc);
+    for (ptrdiff_t i = 0; i < arrlen(acc); i++)
+        if (!acc[i].x && !acc[i].reads && acc[i].type) arrput(*objects, acc[i].type);
+    arrfree(acc);
+    ctx_release(&c);
+}
+
+void iron_borrow_type_shared_objects(const Iron_Type *t, const void ***objects) {
+    const void **seen = NULL;
+    reach_types(t, objects, &seen, 0);
+    arrfree(seen);
+}
+
+const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name) { return global_key(g, name); }
+
+const Iron_Type *iron_borrow_global_type(const Iron_Node *g, const char *name) { return global_type(g, name); }
+
+void iron_borrow_hidden_table(Iron_Program *program, bool on) {
+    if (on) hidden_build(program);
+    else hidden_free();
 }
 
 /* Does the task write what `sym` holds, on some path through its body? */
@@ -6271,6 +6378,11 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
         hmput(c->seen_idents, (const Iron_Node *)root, 1);
         report_global(c, g, root->name, node->span, true);
     }
+    /* One under another name is the task's as `g.v = 3` is. Each turn of a
+     * loop may write an object of its own that way. */
+    const RenamedWrite *renamed = c->turn ? NULL : renamed_writes(c, node);
+    for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
+        report_global(c, renamed[i].global, renamed[i].name, node->span, true);
 }
 
 /* The body of a lambda bound to a `val` outside the task that names it. */
@@ -6462,7 +6574,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         const Iron_BorrowGlobal *set = summary_globals(s, pass);
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++)
-            if (!set[i].decl || !type_lock_free(global_type(set[i].decl, set[i].name))) {
+            if (!set[i].renamed && (!set[i].decl || !type_lock_free(global_type(set[i].decl, set[i].name)))) {
                 t->ordered = true;
                 return;
             }
@@ -6475,7 +6587,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (pass == 2 && summary_writes_too(s, g)) continue;
+            if (pass == 2 && (g->renamed || summary_writes_too(s, g))) continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
