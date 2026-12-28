@@ -6179,7 +6179,10 @@ element, the stored value) was used after it.
   is each global (`iron_ended_global`). The drop glue notes the values it is
   ending (`IRON_ENDING_ENTER`, only once the globals are being released),
   and an assignment or a `take()` of one of them, or of a part that has
-  ended, stops the program (`IRON_ENDING_CHECK`). A function value that
+  ended, stops the program (`IRON_ENDING_CHECK`). A list, a map and a `Box`
+  do not note themselves: the glue of the value they are a part of notes
+  that they have ended (`IRON_ENDING_PART`, `emit_part_left`), or a new
+  value assigned there was lost without a stop (#3213). A function value that
   captured something is replaced by one that stops the program when it ends
   (`iron_closure_end`); one that captured nothing stays as it is. Both are
   left out of what is zeroed (`emit_value_left`), with the length of an
