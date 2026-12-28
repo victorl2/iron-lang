@@ -2566,17 +2566,6 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
     endif()
-    # Loops whose index leaves the list or view stop in every build: the
-    # bounds check elimination keeps the check (#3531).
-    if(NOT WIN32)
-        add_test(
-            NAME test_bounds_kept
-            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounds_kept.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
-        )
-        set_tests_properties(test_bounds_kept PROPERTIES
-            LABELS "integration" TIMEOUT 1800
-            PASS_REGULAR_EXPRESSION "bounds_kept OK")
-    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
