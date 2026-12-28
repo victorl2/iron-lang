@@ -1,0 +1,32 @@
+extern func toupper(c: Int32) -> Int32
+extern func atoll(text: String) -> Int
+extern func strlen(text: String) -> UInt
+
+//iron:noborrow
+func upper_byte(b: Int) -> Int {
+    return Int(toupper(Int32(b)))
+}
+
+//iron:noborrow
+func read_long(text: String) -> Int {
+    return atoll(text)
+}
+
+//iron:noborrow
+func byte_length(text: String) -> Int {
+    return Int(strlen(text))
+}
+
+func capitals(text: String) -> String {
+    var out = ""
+    for i in range(text.byte_len()) {
+        out += String.from_byte(upper_byte(text.byte_at(i)))
+    }
+    return out
+}
+
+func main() {
+    println(capitals("iron"))
+    println("{read_long("9000000000 bytes")}")
+    println("{byte_length("née")}")
+}
