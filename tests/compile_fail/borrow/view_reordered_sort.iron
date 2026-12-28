@@ -1,0 +1,11 @@
+-- B3 (#3081): the same with `sort`, made by a lambda that a function is given.
+func s(i: Int) -> String { return "s{i}" }
+func run(f: func() -> Void) { f() }
+var g: [String] = [s(3), s(1), s(2)]
+//iron:borrow
+func read(v: View[UInt8]) {
+    run(func() { g.sort() })
+    println("{v[1]}")
+}
+//iron:borrow
+func main() { read(g[0].bytes()) }

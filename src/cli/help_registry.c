@@ -65,6 +65,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "test", "--no-warnings-as-errors", NULL, "off", "Let warnings pass, whatever iron.toml says" },
     { "test", "--elide-checks",      NULL, "off",    "Accepted for symmetry: a test build keeps every run-time check" },
     { "test", "--no-elide-checks",   NULL, "off",    "Keep every run-time check (always the case in a test build)" },
+    { "test", "--fuzz=N|TIME",        NULL, "off",    "Then run the tests that take generated input on new cases: a count (5000) per test, or a time (30s, 10m, 2h) in all" },
+    { "test", "--replay=TOKEN",       NULL, NULL,     "Run the one case a failed test printed the token of" },
     { "test", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
     { "test", "--ml-backend=FLAVOR",  NULL, "auto",   "The ml backend: cpu, a CUDA flavor (cu132), auto, or a package directory" },
     { "test", "--offline",            NULL, "off",    "Download nothing on its own (toolchain, runtime bundles, ml backend); fail with the command to run" },
