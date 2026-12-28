@@ -6551,7 +6551,7 @@ static void loans_run(Loans *c) {
     c->via = BORROW_ARRAY(arena, Via, rows);
     Iron_FlowClient client = { c, c->state_bytes,
                                ls_init, ls_copy, ls_join, ls_declare, ls_expr, ls_stmt,
-                               ls_scope_exit, ls_closure, NULL, NULL };
+                               ls_scope_exit, ls_closure, NULL, NULL, NULL };
     probe_start(c, root);
     bool ok = iron_flow_run_assuming(&client, root, arena, c->cancel, ls_assume);
     /* Closures found on the way; analyzing one may find more. What a
