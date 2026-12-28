@@ -2,8 +2,8 @@ name: Doc Test
 
 # Lock against drift between the documentation and the compiler. Builds
 # iron from source, then runs scripts/test_doc_examples.sh, which builds
-# and runs every fenced ```iron block of docs/language_definition.md and
-# docs/llms/iron.md, compares program output with the ```output blocks
+# and runs every fenced ```iron block of docs/language_definition.md,
+# the guide cards (docs/guide/) and docs/llms/iron.md, compares program output with the ```output blocks
 # and checks that blocks marked doctest-expect-error fail with the given
 # code. The same script then checks what the site publishes with the
 # compiler of the latest release (scripts/check_site_release.py): the site
@@ -62,6 +62,9 @@ jobs:
 
       - name: Check relative documentation links and anchors
         run: python3 scripts/check_doc_links.py
+
+      - name: Check the size and shape of the guide cards
+        run: python3 scripts/check_guide_cards.py
 
       - name: Check diagnostic code registry and references
         run: python3 scripts/check_diagnostic_docs.py
