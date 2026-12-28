@@ -894,4 +894,4 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
-The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. So do `Region.begin` and `Region.end` (#3270) when regions cross, under `iron test --allocations`; otherwise they do nothing.

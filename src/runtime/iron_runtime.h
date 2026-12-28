@@ -99,6 +99,9 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The counters of `iron test --allocations` (#3270): nothing in any other
+ * build. */
+#include "runtime/iron_alloc_count.h"
 
 /* ── List element borrows (#543) ─────────────────────────────────────────
  * A call that receives a pointer into a growable list's element (`f(&xs[i])`,

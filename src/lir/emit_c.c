@@ -6841,6 +6841,7 @@ static void emit_debug_list_check(Iron_StrBuf *sb, const EmitDebugListCall *d, i
 }
 
 static bool g_emit_line_directives;
+static bool g_emit_count_allocations;
 
 /* Before an interface list's edit helper (emit_split.c): record the Iron
  * line of the call, so the helper's bounds panic names it in every build
@@ -7375,6 +7376,15 @@ static void emit_site(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, E
         ctx->site_fn = fn;
         ctx->site_file = instr->span.filename;
         ctx->site_line = instr->span.line;
+    }
+    /* Stored again at each instruction: a loop comes back to an earlier
+     * line, which the text above does not show. The library's lines are not
+     * stored: what it allocates counts for the program's line that runs. */
+    if (g_emit_count_allocations && instr->span.filename && instr->span.line > 0 && sb->len > 0 &&
+        iron_strbuf_get(sb)[sb->len - 1] == '\n' &&
+        iron_stdlib_origin_classify(instr->span.filename) != 1) {
+        emit_indent(sb, ctx->indent);
+        iron_strbuf_appendf(sb, "IRON_ALLOC_AT(IRON_SITE);\n");
     }
 }
 
@@ -18155,6 +18165,10 @@ void iron_lir_emit_set_line_directives(bool on) {
     g_emit_line_directives = on;
 }
 
+void iron_lir_emit_set_count_allocations(bool on) {
+    g_emit_count_allocations = on;
+}
+
 bool iron_lir_emit_debug_build(void) {
     return g_emit_line_directives;
 }
@@ -19843,6 +19857,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     emit_func_signature(sb, fn, ctx, false);
     iron_strbuf_appendf(sb, " {\n");
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
+    if (g_emit_count_allocations) iron_strbuf_appendf(sb, "    IRON_ALLOC_FUNCTION;\n");
 
     ctx->indent = 1;
     emit_set_lent_parameters(fn);
@@ -21370,6 +21385,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
      * Iron line (#388; IRON_DEBUG_TRAPS in iron_runtime.h). */
     if (g_emit_line_directives)
         iron_strbuf_appendf(&ctx.includes, "#define IRON_DEBUG_TRAPS 1\n");
+    if (g_emit_count_allocations)
+        iron_strbuf_appendf(&ctx.includes, "#define IRON_ALLOC_COUNT_GENERATED 1\n");
     iron_strbuf_appendf(&ctx.includes,
                          "#include \"runtime/iron_runtime.h\"\n");
 
