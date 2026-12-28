@@ -380,6 +380,7 @@ add_library(iron_compiler STATIC
     src/lir/lir_reach.c
     src/lir/elide_checks.c
     src/lir/func_summary.c
+    src/lir/self_calls.c
     src/lir/keep_move.c
     src/lir/shared_change.c
     src/lir/web_main_loop_split.c
@@ -2096,6 +2097,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # [vendor.NAME] caps in iron.toml: the program's limit on a vendored
+    # library, and the ways a library might get past it (#3275).
+    add_test(
+        NAME test_vendor_caps
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/vendor_caps.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_vendor_caps PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "vendor_caps OK"
+        TIMEOUT 900
+    )
     # Capability bounds that hold build and run.
     add_test(
         NAME test_caps_accept
@@ -3753,6 +3765,14 @@ if(Python3_FOUND)
     set_tests_properties(test_blocks_generated PROPERTIES
         LABELS "integration;test-blocks" TIMEOUT 3600
         PASS_REGULAR_EXPRESSION "generated_test OK")
+    # Testing.check_hashable: the laws of a key type on samples (#3340).
+    add_test(NAME test_blocks_hashable_laws
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/hashable_laws_test.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(test_blocks_hashable_laws PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "hashable_laws_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name
@@ -3850,6 +3870,24 @@ if(Python3_FOUND)
         SKIP_RETURN_CODE 77
         LABELS "integration"
         TIMEOUT 300
+    )
+endif()
+# The DLL the Windows runtime imports each function from (#1813): the
+# choice itself, and every import of the runtime bundle against the DLLs
+# of the installed Wine. RUN_SERIAL: it shares the runtime bundle that
+# test_windows_broker_standin builds.
+if(Python3_FOUND)
+    add_test(
+        NAME test_windows_import_homes
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/import_homes.py
+                $<TARGET_FILE:ironc> --cache ${CMAKE_BINARY_DIR}/windows-runtime
+    )
+    set_tests_properties(test_windows_import_homes PROPERTIES
+        PASS_REGULAR_EXPRESSION "import_homes OK"
+        SKIP_RETURN_CODE 77
+        LABELS "integration"
+        RUN_SERIAL TRUE
+        TIMEOUT 3600
     )
 endif()
 # Where a witness run starts (#1156): `main`, a test, a harness; a
@@ -4274,6 +4312,21 @@ if(UNIX)
     set_tests_properties(test_view_reorder_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    # An element given to a call through a view, while the call reverses the
+    # list: refused, or the call has the element it was given.
+    add_test(NAME test_view_reorder_lent_element
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/lent_element.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_reorder_lent_element PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4)
+    if(NOT WIN32)
+        add_test(NAME test_view_reorder_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/library.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_view_reorder_library PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+            PASS_REGULAR_EXPRESSION "view_reorder_library (OK|SKIPPED)")
+    endif()
 
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
