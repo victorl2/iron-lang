@@ -1,0 +1,228 @@
+"""The suites of bench/blood: their programs and their workloads.
+
+A program has one entry, whatever it is run on:
+
+  role     iron, blood, reference (the library or tool Blood compares itself
+           with) or control (another program beside them: the same one written
+           in Blood where Blood's own is a general tool, or in a further language)
+  written_in  what the code that does the work is written in. For Iron it is
+              given for each workload, with the files, in HOT_PATHS
+
+Paths are relative to the work directory. A workload names its reference first.
+"""
+IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c"
+
+# What the measured work of an Iron program is written in, from the source of
+# the functions its time is spent in. It is "iron-safe" only when they are Iron
+# without unchecked constructs, "iron-unchecked" when they are Iron with them,
+# and "runtime-c" as soon as one of them is C of the runtime or of the standard
+# library, however little Iron calls it. A change that moves such work into
+# Iron changes the entry here.
+_JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
+_GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
+_LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
+_TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
+HOT_PATHS = {
+    "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
+    "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
+    "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
+    "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
+    **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
+}
+
+
+def tier(role, written_in):
+    """By the rules of Blood's METHODOLOGY.md: no unsafe and no foreign code in
+    the timed work, or else unchecked."""
+    if role == "reference":
+        return "unchecked"
+    return "idiomatic-safe" if written_in in (IRON_SAFE, "Blood") else "unchecked"
+
+
+def hot_path(program, workload_id):
+    if program["role"] == "iron":
+        written_in, files = HOT_PATHS[workload_id]
+        return {"written_in": written_in, "files": list(files)}
+    return {"written_in": program["language"], "files": []}
+
+
+SILESIA = [f"data/silesia/{n}" for n in
+           ("dickens", "mozilla", "mr", "nci", "ooffice", "osdb", "reymont", "samba", "sao", "webster", "x-ray", "xml")]
+LOG, ARRAY, FLOATS = "data/log50m.txt", "data/array15m.json", "data/canada.txt"
+SLOW = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}"
+FAILED = ".[] | select(.status >= 500) | .id"
+
+
+
+def program(name, role, language, binary, flags, allocator="system"):
+    return {"name": name, "role": role, "language": language, "binary": f"bin/{binary}", "flags": flags, "allocator": allocator}
+
+
+def iron(binary):
+    return program("Iron", "iron", "Iron", binary, "ironc build --release --target-cpu={cpu}")
+
+
+def blood(name, binary, flags="--release", role="blood"):
+    return program(name, role, "Blood", binary, f"blood build {flags}", "Blood's default")
+
+
+def c_library(name, binary, flags, language="C"):
+    return program(name, "reference", language, binary, flags)
+
+
+def tool(name, binary, language):
+    return program(name, "reference", language, binary, "prebuilt")
+
+
+def workload(name, title, inputs, commands, repeat=1, caveats=()):
+    return {"id": name, "title": title, "inputs": inputs, "repeat": repeat, "commands": commands, "caveats": list(caveats)}
+
+
+def zlib_workload(name, title, iters, level, mode):
+    # Compression drops the archives ("-"); decompression reads those build.sh wrote.
+    def run(binary, archives):
+        return [binary, mode, str(iters), str(level), "-" if mode.endswith("c") else archives, *SILESIA]
+    return workload(name, title, SILESIA, {
+        "libdeflate": run("bin/zlib-libdeflate", "archives"),
+        "blood": run("bin/zlib-blood", "archives"),
+        "iron": [a if a != mode else mode[-1] for a in run("bin/iron_gzip_files", "archives")],
+    }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
+
+
+def lz4_workload(name, title, iters, mode):
+    # The iterations are those of Blood's run.sh; decompression reads what
+    # liblz4 wrote.
+    archives = "lz4" if mode.endswith("d_pre") else "-"
+    return workload(name, title, SILESIA, {
+        p: [binary, mode, str(iters), archives, *SILESIA]
+        for p, binary in (("liblz4", "bin/lz4-c"), ("blood", "bin/lz4-blood"), ("iron", "bin/iron_lz4_files"))}, iters)
+
+
+def sched_workload(row, title, argument, caveats=()):
+    # The arguments are the defaults of Blood's run.sh.
+    return workload(f"sched-{row}", title, [], {
+        p: [f"bin/{binary}", row, "8", argument]
+        for p, binary in (("go", "sched-go"), ("c", "sched-c"), ("rust", "sched-rust"), ("blood", "sched-blood"), ("iron", "iron_scheduler"))},
+        caveats=caveats)
+
+
+SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
+
+SUITES = {
+    "cli-suite": {
+        "title": "Command-line tools",
+        "programs": {
+            "ripgrep": tool("ripgrep", "rg", "Rust"),
+            "jq": tool("jq", "jq", "C"),
+            "bgrep": blood("bgrep", "bgrep"),
+            "bjq": blood("bjq", "bjq"),
+            "iron-search": iron("iron_log_search"),
+            "iron-filter": iron("iron_json_filter"),
+            "blood-same-program": blood("Blood, same program", "blood_controls", role="control"),
+        },
+        "workloads": [
+            workload("log-regex", "Regular expression in a 50 MB log", [LOG], {
+                "ripgrep": ["bin/rg", "--no-config", "-j1", SLOW, LOG],
+                "bgrep": ["bin/bgrep", "--no-config", "-j1", SLOW, LOG],
+                "iron-search": ["bin/iron_log_search", "slow", LOG],
+                "blood-same-program": ["bin/blood_controls", "slow", LOG],
+            }, caveats=[SINGLE_PURPOSE]),
+            workload("log-count", "Lines with a word in a 50 MB log", [LOG], {
+                "ripgrep": ["bin/rg", "--no-config", "-j1", "-c", "ERROR", LOG],
+                "bgrep": ["bin/bgrep", "--no-config", "-j1", "-c", "ERROR", LOG],
+                "iron-search": ["bin/iron_log_search", "count", "ERROR", LOG],
+                "blood-same-program": ["bin/blood_controls", "count", "ERROR", LOG],
+            }, caveats=[SINGLE_PURPOSE]),
+            workload("json-filter", "Filter over 15 MB of JSON", [ARRAY], {
+                "jq": ["bin/jq", "-r", FAILED, ARRAY],
+                "bjq": ["bin/bjq", "-r", FAILED, ARRAY],
+                "iron-filter": ["bin/iron_json_filter", ARRAY],
+                "blood-same-program": ["bin/blood_controls", "filter", ARRAY],
+            }, caveats=[SINGLE_PURPOSE]),
+        ],
+    },
+    "float-url": {
+        "title": "Parsing decimals",
+        "programs": {
+            "fast_float": c_library("fast_float", "float_fast_float", "-O3 -std=c++17 {march}", "C++"),
+            "blood": blood("Blood", "float_blood_thin", "--release --lto=thin"),
+            "iron": iron("iron_floats"),
+        },
+        "workloads": [
+            workload("floats-canada", "111,126 decimals of canada.txt", [FLOATS], {
+                "fast_float": ["bin/float_fast_float", "--iters", "20", FLOATS],
+                "blood": ["bin/float_blood_thin", "--iters", "20", FLOATS],
+                "iron": ["bin/iron_floats", FLOATS, "20"],
+            }, 20, ["Iron splits the file into Strings once and parses those; the others keep one buffer and views of it"]),
+        ],
+    },
+    "json": {
+        "title": "Reading JSON as a stream",
+        "programs": {
+            "simdjson": c_library("simdjson On-Demand", "simdjson_bench", "-O3 -std=c++17 -flto=thin -DSIMDJSON_EXCEPTIONS=0 {march}", "C++"),
+            "blood": blood("Blood", "blood-json-thin", "--release --lto=thin"),
+            "iron": iron("iron_json_stream"),
+        },
+        "workloads": [
+            workload(f"stream-{name}", f"{name}.json", [f"data/{name}.json"], {
+                "simdjson": ["bin/simdjson_bench", "ondemand-reuse", f"data/{name}.json", str(iters)],
+                "blood": ["bin/blood-json-thin", "pull", f"data/{name}.json", str(iters)],
+                "iron": ["bin/iron_json_stream", f"data/{name}.json", str(iters)],
+            }, iters) for name, iters in JSON_DOCUMENTS
+        ],
+    },
+    "zlib": {
+        "title": "Deflate on whole buffers",
+        "programs": {
+            "libdeflate": c_library("libdeflate", "zlib-libdeflate", "-O3 -DNDEBUG {march}"),
+            "blood": blood("Blood", "zlib-blood"),
+            "iron": iron("iron_gzip_files"),
+        },
+        "workloads": [
+            zlib_workload("decompress", "Decompress the Silesia corpus", 3, 6, "zd"),
+            zlib_workload("compress-1", "Compress the Silesia corpus, level 1", 1, 1, "zc"),
+            zlib_workload("compress-6", "Compress the Silesia corpus, level 6", 1, 6, "zc"),
+            zlib_workload("compress-9", "Compress the Silesia corpus, level 9", 1, 9, "zc"),
+        ],
+    },
+    "lz4": {
+        "title": "LZ4 on whole buffers",
+        "programs": {
+            "liblz4": c_library("liblz4", "lz4-c", "-O3 -DNDEBUG {march}"),
+            "blood": blood("Blood", "lz4-blood"),
+            "iron": iron("iron_lz4_files"),
+        },
+        "workloads": [
+            lz4_workload("lz4-block-decompress", "Decompress the Silesia corpus, blocks", 10, "bd_pre"),
+            lz4_workload("lz4-block-compress", "Compress the Silesia corpus to blocks", 3, "bc"),
+            lz4_workload("lz4-frame-decompress", "Decompress the Silesia corpus, frames", 5, "fd_pre"),
+            lz4_workload("lz4-frame-compress", "Compress the Silesia corpus to frames", 2, "fc"),
+        ],
+    },
+    "scheduler": {
+        "title": "Tasks on eight threads",
+        "threads": True,        # measured by threads.py; there is no receipt yet, see METHOD.md
+        "programs": {
+            "go": program("Go", "reference", "Go", "sched-go", "GOAMD64=v3 go build -trimpath -buildvcs=false"),
+            "c": program("C, pthreads", "control", "C", "sched-c", "-std=c11 -D_GNU_SOURCE -O3 -pthread {march}"),
+            "rust": program("Rust, tokio and rayon", "control", "Rust", "sched-rust", "cargo build --release --locked, -C target-cpu={cpu}"),
+            "blood": blood("Blood", "sched-blood"),
+            "iron": iron("iron_scheduler"),
+        },
+        "workloads": [
+            sched_workload("s1", "Start and join 128 threads of control", "128"),
+            sched_workload("s2", "A balanced tree of 75,024 tasks", "bal:24"),
+            sched_workload("s3", "Jobs that take one of 64 locks", "64:1:8"),
+            sched_workload("s4", "Many senders and receivers on a channel of 64", "mpmc:64"),
+            sched_workload("s5", "200 batches of jobs, three levels deep", "200:3"),
+            sched_workload("s6", "Jobs of very different length", "99"),
+            sched_workload("r1", "256 connections, 8 of them active", "256:8", ["Iron has no way to wait for many sockets at once: a thread waits for each"]),
+            sched_workload("r2", "64 tasks that sleep and wake", "64:4"),
+            sched_workload("r3", "Work in the background and requests at fixed times", "4:15000000:16:50"),
+            sched_workload("r4", "50,000 small jobs submitted by one thread", "50000"),
+            sched_workload("steady", "4,000 ticks a second on 4 threads", "4000:4", ["The rate is given: the time says nothing, the lag (p99) does"]),
+        ],
+    },
+}

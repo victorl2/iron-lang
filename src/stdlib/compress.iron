@@ -24,6 +24,11 @@
 -- negative count given to a FileHandle is: it is a mistake of the program
 -- and not of the data.
 --
+-- Lz4 also works on the bytes of the program's own buffers: single blocks
+-- (compress_block, decompress_block) and frames (compress_frame,
+-- decompress_frame). Those four are written in Iron, at the end of this
+-- file, and write the bytes that liblz4 writes.
+--
 -- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
 -- (src/vendor), which are compiled into a program that imports compress;
 -- Gzip on whole buffers has a faster decoder and encoder in front of zlib.
@@ -41,10 +46,12 @@ enum CompressError {
     NotThisFormat,
     -- A valid archive that this library does not read; the text says
     -- what: a zstd frame that needs a dictionary, a zstd window larger
-    -- than 128 MiB.
+    -- than 128 MiB, an lz4 frame that needs a dictionary.
     Unsupported(String),
     -- The result of a whole-buffer operation, or a line, is longer than a
-    -- String can be. The value is that limit in bytes.
+    -- String can be. The value is that limit in bytes. For an operation
+    -- that writes into a buffer of the program, the result does not fit
+    -- it, and the value is the length of the buffer.
     TooLarge(Int),
     -- The system has no memory for the operation.
     OutOfMemory,
@@ -405,4 +412,756 @@ patch object Lz4 {
     static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
         return CompressNative.writer_of(2, file, level)
     }
+
+    -- The most bytes that a block of `length` bytes takes.
+    static func block_bound(length: Int) -> Int {
+        return length + length / 255 + 16
+    }
+
+    -- Compresses `data` into `out` as one lz4 block, the format without a
+    -- header, a length or a checksum: the program keeps the length of the
+    -- block and that of the data. Gives the number of bytes written, which
+    -- are those of liblz4's LZ4_compress_default. `out` of block_bound
+    -- bytes is always enough; when the block does not fit, the result is
+    -- CompressError.TooLarge with the length of `out`. The bytes of `out`
+    -- after the block are not kept.
+    static func compress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        return __lz4_result(__lz4_put_block(data, out), out.len())
+    }
+
+    -- Decompresses the lz4 block `data`, all of it, into `out` and gives
+    -- the number of bytes written. The bytes of `out` after them are not
+    -- kept.
+    static func decompress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        return __lz4_result(__lz4_decode(data, out, 0), out.len())
+    }
+
+    -- The most bytes that a frame of `length` bytes takes.
+    static func frame_bound(length: Int) -> Int {
+        return length + 4 * ((length + 4194303) / 4194304) + 23
+    }
+
+    -- Compresses `data` into `out` as one lz4 frame, with independent
+    -- blocks of up to 4 MiB, the length of the data and its checksum.
+    -- Gives the number of bytes written. `out` of frame_bound bytes is
+    -- always enough.
+    static func compress_frame(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        return __lz4_result(__lz4_write_frame(data, out), out.len())
+    }
+
+    -- Decompresses the lz4 frames in `data` into `out`, one after the
+    -- other, and gives the number of bytes written. Every checksum the
+    -- frames have is compared.
+    static func decompress_frame(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        return __lz4_result(__lz4_read_frames(data, out), out.len())
+    }
+}
+
+-- ---- lz4 on the program's buffers ------------------------------------------
+--
+-- The functions below give a count of bytes, or why there is none: -1 the
+-- input ends too early, -2 it is not what the format allows, -3 the result
+-- does not fit, -4 a checksum does not match, -5 not an lz4 frame, -6 a
+-- version of the format and -7 a dictionary that are not supported.
+
+func __lz4_result(count: Int, room: Int) -> Result[Int, CompressError] {
+    if count >= 0 { return Result.Ok(count) }
+    if count == -1 { return Result.Err(CompressError.Truncated) }
+    if count == -3 { return Result.Err(CompressError.TooLarge(room)) }
+    if count == -4 { return Result.Err(CompressError.BadChecksum) }
+    if count == -5 { return Result.Err(CompressError.NotThisFormat) }
+    if count == -6 { return Result.Err(CompressError.Unsupported("an lz4 frame of an unsupported version")) }
+    if count == -7 { return Result.Err(CompressError.Unsupported("an lz4 frame that needs a dictionary")) }
+    return Result.Err(CompressError.Corrupt)
+}
+
+-- ---- blocks: writing -------------------------------------------------------
+
+//iron:inline
+func __lz4_slots(small: Bool) -> Int {
+    if small { return 8192 }
+    return 4096
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __lz4_hash(word: UInt64, small: Bool) -> Int {
+    if small { return Int(((word & 4294967295) * 2654435761 & 4294967295) >> 19) }
+    return Int(((word << 24) * 889523592379) >> 52)
+}
+
+-- How many bytes from `a` on are those from `b` on (b < a), the first eight
+-- known to be equal, up to five before the end of `src`.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __lz4_match_length(src: Bytes, a: Int, b: Int) -> Int {
+    val n = src.len()
+    var p = a + 8
+    var q = b + 8
+    if n >= 13 {
+        while UInt64(p) <= UInt64(n - 13) and UInt64(q) <= UInt64(n - 13) {
+            val diff = src.slice(p, p + 13).load_u64_le_or(0, 0) ^ src.slice(q, q + 13).load_u64_le_or(0, 0)
+            if diff != 0 { return p - a + (diff.trailing_zeros() >> 3) }
+            p += 8
+            q += 8
+        }
+    }
+    if p > n - 5 { return n - 5 - a }
+    while p < n - 5 and src[p] == src[q] {
+        p += 1
+        q += 1
+    }
+    return p - a
+}
+
+-- The part of a length that does not fit its four bits. -3: no room.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __lz4_put_length(out: ViewMut[UInt8], at: Int, length: Int) -> Int {
+    var p = at
+    var rest = length
+    while rest >= 255 {
+        if p >= out.len() { return -3 }
+        out[p] = 255
+        p += 1
+        rest -= 255
+    }
+    if p >= out.len() { return -3 }
+    out[p] = UInt8(rest & 255)
+    return p + 1
+}
+
+-- One sequence anywhere in `out`, checked byte for byte; no match when
+-- `length` is 0 (the end of a block). -3: no room.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __lz4_put_sequence(out: ViewMut[UInt8], at: Int, literals: Bytes, distance: Int, length: Int) -> Int {
+    if at >= out.len() { return -3 }
+    val run = literals.len()
+    var token = 0
+    if run >= 15 { token = 240 } else { token = run << 4 }
+    if length >= 19 { token += 15 } elif length > 0 { token += length - 4 }
+    out[at] = UInt8(token & 255)
+    var p = at + 1
+    if run >= 15 {
+        p = __lz4_put_length(out, p, run - 15)
+        if p < 0 { return -3 }
+    }
+    if run > out.len() - p { return -3 }
+    out.slice(p, p + run).copy_from(literals)
+    p += run
+    if length == 0 { return p }
+    if out.len() - p < 2 { return -3 }
+    out[p] = UInt8(distance & 255)
+    out[p + 1] = UInt8((distance >> 8) & 255)
+    p += 2
+    if length >= 19 { return __lz4_put_length(out, p, length - 19) }
+    return p
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __lz4_encode(src: Bytes, out: ViewMut[UInt8], table: ViewMut[UInt32], small: Bool) -> Int {
+    val n = src.len()
+    val room = out.len()
+    var anchor = 0
+    var op = 0
+    if n >= 13 and n <= 2113929216 and table.len() >= __lz4_slots(small) {
+        table[__lz4_hash(src.load_u64_le_or(0, 0), small)] = 0
+        var ip = 1
+        var word = src.load_u64_le_or(1, 0)
+        var from = 0
+        var diff: UInt64 = 0
+        var pending = false
+        while true {
+            if not pending {
+                var next = ip
+                var step = 1
+                var tries = 64
+                var found = false
+                while true {
+                    val slot = __lz4_hash(word, small)
+                    ip = next
+                    next = ip + step
+                    step = tries >> 6
+                    tries += 1
+                    if UInt64(next) > UInt64(n - 11) { break }
+                    from = Int(table[slot])
+                    table[slot] = UInt32(ip & 4294967295)
+                    val ahead = src.slice(next, next + 11).load_u64_le_or(0, 0)
+                    if UInt64(from) <= UInt64(n - 11) {
+                        diff = src.slice(from, from + 11).load_u64_le_or(0, 0) ^ word
+                        if (diff & 4294967295) == 0 and ip - from < 65536 {
+                            found = true
+                            break
+                        }
+                    }
+                    word = ahead
+                }
+                if not found { break }
+            }
+            var length = 0
+            if diff != 0 { length = diff.trailing_zeros() >> 3 } else { length = __lz4_match_length(src, ip, from) }
+            val end = ip + length
+            val distance = ip - from
+            if not pending {
+                -- Bytes in front of the match that are equal too.
+                var back = 8
+                while back == 8 {
+                    if ip < 8 or from < 8 {
+                        while ip > anchor and from > 0 and src[ip - 1] == src[from - 1] {
+                            ip -= 1
+                            from -= 1
+                        }
+                        break
+                    }
+                    if UInt64(ip - 8) > UInt64(n - 8) or UInt64(from - 8) > UInt64(n - 8) { break }
+                    val front = src.slice(ip - 8, ip).load_u64_le_or(0, 0) ^ src.slice(from - 8, from).load_u64_le_or(0, 0)
+                    back = front.leading_zeros() >> 3
+                    if ip - anchor < back { back = ip - anchor }
+                    ip -= back
+                    from -= back
+                }
+                length = end - ip
+            }
+            val run = ip - anchor
+            if n >= 64 and room >= 96 and UInt64(run) <= 64 and length < 274 and
+            UInt64(op) <= UInt64(room - 96) and UInt64(anchor) <= UInt64(n - 64) {
+                val w = out.slice(op, op + 96)
+                val literals = src.slice(anchor, anchor + 64)
+                var code = length - 4
+                var more = 0
+                if code >= 15 {
+                    code = 15
+                    more = 1
+                }
+                if run < 15 {
+                    Simd[UInt8, 16].load(literals, 0).store(w, 1)
+                    w[0] = UInt8(((run << 4) + code) & 255)
+                    val at = run & 15
+                    w[at + 1] = UInt8(distance & 255)
+                    w[at + 2] = UInt8((distance >> 8) & 255)
+                    w[at + 3] = UInt8((length - 19) & 255)
+                    op += run + 3 + more
+                } else {
+                    Simd[UInt8, 32].load(literals, 0).store(w, 2)
+                    if run > 32 { Simd[UInt8, 32].load(literals, 32).store(w, 34) }
+                    w[0] = UInt8((240 + code) & 255)
+                    w[1] = UInt8((run - 15) & 255)
+                    w[run + 2] = UInt8(distance & 255)
+                    w[run + 3] = UInt8((distance >> 8) & 255)
+                    w[run + 4] = UInt8((length - 19) & 255)
+                    op += run + 4 + more
+                }
+            } else {
+                op = __lz4_put_sequence(out, op, src.slice(anchor, ip), distance, length)
+                if op < 0 { return -3 }
+            }
+            ip = end
+            anchor = ip
+            if n < 14 or UInt64(ip - 2) > UInt64(n - 14) { break }
+            val w = src.slice(ip - 2, ip + 12)
+            table[__lz4_hash(w.load_u64_le_or(0, 0), small)] = UInt32((ip - 2) & 4294967295)
+            word = w.load_u64_le_or(2, 0)
+            val slot = __lz4_hash(word, small)
+            from = Int(table[slot])
+            table[slot] = UInt32(ip & 4294967295)
+            pending = false
+            if UInt64(from) <= UInt64(n - 11) {
+                diff = src.slice(from, from + 11).load_u64_le_or(0, 0) ^ word
+                pending = (diff & 4294967295) == 0 and ip - from < 65536
+            }
+            if not pending {
+                ip += 1
+                word = w.load_u64_le_or(3, 0)
+            }
+        }
+    }
+    return __lz4_put_sequence(out, op, src.slice(anchor, n), 0, 0)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __lz4_encode_small(src: Bytes, out: ViewMut[UInt8], table: ViewMut[UInt32]) -> Int {
+    return __lz4_encode(src, out, table, true)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __lz4_encode_large(src: Bytes, out: ViewMut[UInt8], table: ViewMut[UInt32]) -> Int {
+    return __lz4_encode(src, out, table, false)
+}
+
+-- `src` as one block in `out`. As liblz4, a short input is looked at through
+-- a table of more places and a hash of four bytes, not five.
+func __lz4_put_block(src: Bytes, out: ViewMut[UInt8]) -> Int {
+    val small = src.len() < 65547
+    var places: [UInt32] = []
+    val table = places.spare(__lz4_slots(small))
+    if small { return __lz4_encode_small(src, out, table) }
+    return __lz4_encode_large(src, out, table)
+}
+
+-- ---- blocks: reading -------------------------------------------------------
+
+-- Copies `length` bytes from `from` to `at` in one buffer, front to back, so
+-- that bytes the copy wrote are read again when the two are close.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __lz4_repeat(out: ViewMut[UInt8], from: Int, at: Int, length: Int) {
+    val end = at + length
+    var p = at
+    var q = from
+    if p - q >= 32 {
+        while p + 32 <= end {
+            Simd[UInt8, 32].load(out, q).store(out, p)
+            p += 32
+            q += 32
+        }
+    }
+    if p - q >= 16 {
+        while p + 16 <= end {
+            Simd[UInt8, 16].load(out, q).store(out, p)
+            p += 16
+            q += 16
+        }
+    } elif p - q == 1 {
+        out.slice(p, end).fill(out[q])
+        return
+    } elif p - q >= 1 {
+        -- Double the period until a whole block of it is there.
+        while p < end and p - q < 16 {
+            var part = end - p
+            if p - q < part { part = p - q }
+            var i = 0
+            while i < part {
+                out[p + i] = out[q + i]
+                i += 1
+            }
+            p += part
+        }
+        while p + 16 <= end {
+            Simd[UInt8, 16].load(out, q).store(out, p)
+            p += 16
+            q += 16
+        }
+    }
+    while p < end {
+        out[p] = out[q]
+        p += 1
+        q += 1
+    }
+}
+
+-- Row d: the lanes of a block that repeats the d bytes in front of it, and
+-- how far a block of 16 goes in whole periods.
+val __LZ4_PERIOD: [UInt8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0,
+    0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,
+    0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0,
+    0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3,
+    0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6, 0, 1,
+    0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 3, 4,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 1, 2,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 1,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0]
+val __LZ4_STRIDE: [Int; 16] = [0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15]
+
+-- The data of one block, from `start` on in `out`: the bytes before `start`
+-- are there already, and matches may reach into them. Gives where the data
+-- ends in `out`.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __lz4_decode(src: Bytes, out: ViewMut[UInt8], start: Int) -> Int {
+    val n = src.len()
+    val room = out.len()
+    var ip = 0
+    var op = start
+    val periods = __LZ4_PERIOD.view()
+    while true {
+        -- The usual sequences: at most 269 literals and a match of at most
+        -- 273 bytes, away from the end of both buffers.
+        if n - ip >= 320 and room >= 640 {
+            val out_last = room - 640
+            val match_last = room - 32
+            var rest = src.slice(ip, n)
+            while rest.len() >= 320 and UInt64(op) <= UInt64(out_last) {
+                val w = rest.slice(0, 320)
+                val next = rest.slice(3, rest.len())
+                val o = out.slice(op, op + 640)
+                val token = Int(w[0])
+                var run = token >> 4
+                val code = token & 15
+                var word: UInt64 = 0
+                var used = 0
+                if run != 15 {
+                    Simd[UInt8, 16].load(w, 1).store(o, 0)
+                    word = w.load_u64_le_or(1 + run, 0)
+                    val distance = Int(word & 65535)
+                    val from = op + run - distance
+                    if UInt64(from) > UInt64(match_last) { break }
+                    if code != 15 and distance >= 8 {
+                        val m = out.slice(from, from + 32)
+                        Simd[UInt8, 8].load(m, 0).store(o, run)
+                        Simd[UInt8, 8].load(m, 8).store(o, run + 8)
+                        Simd[UInt8, 8].load(m, 16).store(o, run + 16)
+                        op += run + code + 4
+                        rest = next.slice(run, next.len())
+                        continue
+                    }
+                    used = run + 3
+                } else {
+                    val more = Int(w[1])
+                    if more == 255 { break }
+                    run = 15 + more
+                    Simd[UInt8, 32].load(w, 2).store(o, 0)
+                    if run > 32 {
+                        var k = 32
+                        while k < run {
+                            Simd[UInt8, 32].load(w, 2 + k).store(o, k)
+                            k += 32
+                        }
+                    }
+                    word = w.load_u64_le_or(2 + run, 0)
+                    used = run + 4
+                }
+                val distance = Int(word & 65535)
+                val from = op + run - distance
+                if UInt64(from) > UInt64(match_last) { break }
+                val m = out.slice(from, from + 32)
+                var length = code + 4
+                if code == 15 {
+                    val more = Int((word >> 16) & 255)
+                    if more == 255 { break }
+                    length += more
+                    used += 1
+                }
+                val end = run + length
+                if distance >= 16 {
+                    val far = out.slice(from, from + 304)
+                    if distance >= 32 {
+                        Simd[UInt8, 32].load(far, 0).store(o, run)
+                        Simd[UInt8, 32].load(far, 32).store(o, run + 32)
+                        if length > 64 {
+                            var k = 64
+                            while k < length {
+                                Simd[UInt8, 32].load(far, k).store(o, run + k)
+                                k += 32
+                            }
+                        }
+                    } else {
+                        var k = 0
+                        while k < length {
+                            Simd[UInt8, 16].load(far, k).store(o, run + k)
+                            k += 16
+                        }
+                    }
+                } elif distance > 0 {
+                    val block = Simd[UInt8, 16].load(m, 0).lookup(Simd[UInt8, 16].load(periods, (distance & 15) << 4))
+                    val stride = __LZ4_STRIDE[distance & 15]
+                    var p = run
+                    while p < end {
+                        block.store(o, p)
+                        p += stride
+                    }
+                } else { break }
+                op += end
+                rest = rest.slice(used, rest.len())
+            }
+            ip = n - rest.len()
+        }
+        -- One sequence of any shape, anywhere.
+        if ip >= n { return -1 }
+        val token = Int(src[ip])
+        ip += 1
+        var run = token >> 4
+        if run == 15 {
+            var more = 255
+            while more == 255 {
+                if ip >= n { return -1 }
+                more = Int(src[ip])
+                ip += 1
+                run += more
+            }
+        }
+        if run > n - ip { return -1 }
+        if run > room - op { return -3 }
+        out.slice(op, op + run).copy_from(src.slice(ip, ip + run))
+        op += run
+        ip += run
+        if ip == n { return op }
+        -- A match leaves room for one more token and five literals.
+        if n - ip < 8 { return -1 }
+        val distance = Int(src[ip]) + (Int(src[ip + 1]) << 8)
+        ip += 2
+        if distance == 0 or distance > op { return -2 }
+        var length = (token & 15) + 4
+        if length == 19 {
+            var more = 255
+            while more == 255 {
+                if ip >= n { return -1 }
+                more = Int(src[ip])
+                ip += 1
+                length += more
+            }
+            if n - ip < 6 { return -1 }
+        }
+        if length > room - op { return -3 }
+        __lz4_repeat(out, op - distance, op, length)
+        op += length
+    }
+    return -2
+}
+
+-- ---- xxHash32, the checksum of a frame -------------------------------------
+
+//iron:inline
+func __lz4_round(lane: UInt32, word: UInt32) -> UInt32 {
+    return (lane + word * 2246822519).rotate_left(13) * 2654435761
+}
+
+-- Adds the whole stripes of 16 bytes of `data` to the four lanes.
+func __lz4_hash_stripes(lanes: ViewMut[UInt32], data: Bytes) {
+    var a = lanes[0]
+    var b = lanes[1]
+    var c = lanes[2]
+    var d = lanes[3]
+    var rest = data
+    while rest.len() >= 16 {
+        val w = rest.slice(0, 16)
+        val low = w.load_u64_le_or(0, 0)
+        val high = w.load_u64_le_or(8, 0)
+        a = __lz4_round(a, UInt32(low & 4294967295))
+        b = __lz4_round(b, UInt32((low >> 32) & 4294967295))
+        c = __lz4_round(c, UInt32(high & 4294967295))
+        d = __lz4_round(d, UInt32((high >> 32) & 4294967295))
+        rest = rest.slice(16, rest.len())
+    }
+    lanes[0] = a
+    lanes[1] = b
+    lanes[2] = c
+    lanes[3] = d
+}
+
+-- The hash of `length` bytes whose whole stripes are in the lanes and whose
+-- last bytes, less than a stripe, are `tail`.
+func __lz4_hash_end(lanes: View[UInt32], tail: Bytes, length: Int) -> UInt32 {
+    var h: UInt32 = 374761393
+    if length >= 16 {
+        h = lanes[0].rotate_left(1) + lanes[1].rotate_left(7) + lanes[2].rotate_left(12) + lanes[3].rotate_left(18)
+    }
+    h = h + UInt32(length & 4294967295)
+    var i = 0
+    while tail.len() - i >= 4 {
+        h = h + UInt32(tail.load_u64_le_or(i, 0) & 4294967295) * 3266489917
+        h = h.rotate_left(17) * 668265263
+        i += 4
+    }
+    while i < tail.len() {
+        h = h + UInt32(tail[i]) * 374761393
+        h = h.rotate_left(11) * 2654435761
+        i += 1
+    }
+    h = (h ^ (h >> 15)) * 2246822519
+    h = (h ^ (h >> 13)) * 3266489917
+    return h ^ (h >> 16)
+}
+
+func __lz4_checksum(data: Bytes) -> UInt32 {
+    var lanes: [UInt32; 4] = [606290984, 2246822519, 0, 1640531535]
+    __lz4_hash_stripes(lanes.view_mut(), data)
+    val n = data.len()
+    return __lz4_hash_end(lanes.view(), data.slice(n - (n & 15), n), n)
+}
+
+-- ---- frames ----------------------------------------------------------------
+
+//iron:inline
+func __lz4_u32(data: Bytes, at: Int) -> Int {
+    return Int(data.load_u64_le_or(at, 0) & 4294967295)
+}
+
+func __lz4_put_u32(out: ViewMut[UInt8], at: Int, value: Int) {
+    val w = out.slice(at, at + 4)
+    w[0] = UInt8(value & 255)
+    w[1] = UInt8((value >> 8) & 255)
+    w[2] = UInt8((value >> 16) & 255)
+    w[3] = UInt8((value >> 24) & 255)
+}
+
+-- One frame of `data`: independent blocks of up to 4 MiB, the length and
+-- the checksum of the data.
+func __lz4_write_frame(data: Bytes, out: ViewMut[UInt8]) -> Int {
+    val n = data.len()
+    val room = out.len()
+    -- The smallest block size that holds all of it, or the largest.
+    var kind = 4
+    var block = 65536
+    while kind < 7 and n > block {
+        kind += 1
+        block = block << 2
+    }
+    var p = 6
+    if n > 0 { p = 14 }
+    if room < p + 1 { return -3 }
+    __lz4_put_u32(out, 0, 407708164)
+    out[4] = 100
+    out[5] = UInt8((kind << 4) & 255)
+    if n > 0 {
+        out[4] = 108
+        __lz4_put_u32(out, 6, n & 4294967295)
+        __lz4_put_u32(out, 10, n >> 32)
+    }
+    out[p] = UInt8((__lz4_checksum(out.as_view().slice(4, p)) >> 8) & 255)
+    p += 1
+    var lanes: [UInt32; 4] = [606290984, 2246822519, 0, 1640531535]
+    var at = 0
+    while at < n {
+        var size = n - at
+        if size > block { size = block }
+        val part = data.slice(at, at + size)
+        __lz4_hash_stripes(lanes.view_mut(), part)
+        if room - p < 4 { return -3 }
+        -- A block that does not get shorter is stored as it is.
+        var limit = size - 1
+        if limit < 1 { limit = 1 }
+        if limit > room - p - 4 { limit = room - p - 4 }
+        val packed = __lz4_put_block(part, out.slice(p + 4, p + 4 + limit))
+        if packed > 0 and packed < size {
+            __lz4_put_u32(out, p, packed)
+            p += 4 + packed
+        } else {
+            if room - p - 4 < size { return -3 }
+            __lz4_put_u32(out, p, size + 2147483648)
+            out.slice(p + 4, p + 4 + size).copy_from(part)
+            p += 4 + size
+        }
+        at += size
+    }
+    if room - p < 8 { return -3 }
+    __lz4_put_u32(out, p, 0)
+    __lz4_put_u32(out, p + 4, Int(__lz4_hash_end(lanes.view(), data.slice(n - (n & 15), n), n)))
+    return p + 8
+}
+
+-- How `data` starts: 1 a frame, 2 a frame to skip, 0 something else, -1 it
+-- ends before that is known.
+func __lz4_frame_kind(data: Bytes) -> Int {
+    if data.len() == 0 { return -1 }
+    val word = __lz4_u32(data, 0)
+    val mask = __lz4_known_bits(data.len())
+    if word == (407708164 & mask) {
+        if data.len() < 4 { return -1 }
+        return 1
+    }
+    if (word & 4294967280 & mask) == (407710288 & mask) {
+        if data.len() < 4 { return -1 }
+        return 2
+    }
+    return 0
+}
+
+func __lz4_known_bits(length: Int) -> Int {
+    if length >= 4 { return 4294967295 }
+    return (1 << (8 * length)) - 1
+}
+
+-- The data of the frames in `data`.
+func __lz4_read_frames(data: Bytes, out: ViewMut[UInt8]) -> Int {
+    val n = data.len()
+    val room = out.len()
+    var ip = 0
+    var op = 0
+    if n == 0 { return -1 }
+    while ip < n {
+        val kind = __lz4_frame_kind(data.slice(ip, n))
+        if kind < 0 { return -1 }
+        if kind == 0 {
+            if ip == 0 { return -5 }
+            return -2
+        }
+        if kind == 2 {
+            if n - ip < 8 { return -1 }
+            val skipped = __lz4_u32(data, ip + 4)
+            if skipped > n - ip - 8 { return -1 }
+            ip += 8 + skipped
+            continue
+        }
+        if n - ip < 7 { return -1 }
+        val flags = Int(data[ip + 4])
+        val sizes = Int(data[ip + 5])
+        if (flags & 2) != 0 { return -2 }
+        if (flags >> 6) != 1 { return -6 }
+        val linked = (flags & 32) == 0
+        val checked = (flags & 16) != 0
+        val sized = (flags & 8) != 0
+        val summed = (flags & 4) != 0
+        var header = 6
+        if sized { header += 8 }
+        if (flags & 1) != 0 { header += 4 }
+        if n - ip < header + 1 { return -1 }
+        if (sizes & 143) != 0 or (sizes >> 4) < 4 { return -2 }
+        val block = 1 << (2 * (sizes >> 4) + 8)
+        if ((__lz4_checksum(data.slice(ip + 4, ip + header)) >> 8) & 255) != UInt32(data[ip + header]) { return -4 }
+        if (flags & 1) != 0 { return -7 }
+        var expected: UInt64 = 0
+        if sized { expected = data.load_u64_le_or(ip + 6, 0) }
+        ip += header + 1
+        val start = op
+        var hashed = op
+        var lanes: [UInt32; 4] = [606290984, 2246822519, 0, 1640531535]
+        while true {
+            if n - ip < 4 { return -1 }
+            val word = __lz4_u32(data, ip)
+            ip += 4
+            if word == 0 { break }
+            val size = word & 2147483647
+            if size > block { return -2 }
+            var trailer = 0
+            if checked { trailer = 4 }
+            if n - ip < size + trailer { return -1 }
+            val body = data.slice(ip, ip + size)
+            if checked {
+                if Int(__lz4_checksum(body)) != __lz4_u32(data, ip + size) { return -4 }
+            }
+            ip += size + trailer
+            if word > 2147483647 {
+                if size > room - op { return -3 }
+                out.slice(op, op + size).copy_from(body)
+                op += size
+            } else {
+                var limit = op + block
+                if limit > room { limit = room }
+                -- A linked block may repeat bytes of the blocks before it.
+                var from = op
+                if linked { from = start }
+                val end = __lz4_decode(body, out.slice(from, limit), op - from)
+                if end < 0 {
+                    -- Cut short inside a block that is all there is no
+                    -- truncation of the input.
+                    if end == -3 and op + block > room { return -3 }
+                    return -2
+                }
+                op = from + end
+            }
+            if summed {
+                val whole = (op - hashed) & ~15
+                __lz4_hash_stripes(lanes.view_mut(), out.as_view().slice(hashed, hashed + whole))
+                hashed += whole
+            }
+        }
+        if sized and UInt64(op - start) != expected { return -2 }
+        if summed {
+            if n - ip < 4 { return -1 }
+            if Int(__lz4_hash_end(lanes.view(), out.as_view().slice(hashed, op), op - start)) != __lz4_u32(data, ip) { return -4 }
+            ip += 4
+        }
+    }
+    return op
 }
