@@ -20585,7 +20585,11 @@ static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
  * E0840 from the thread check. */
 static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span) {
     if (!name || strcmp(name, "ThreadSafe") == 0) return;
-    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    /* A module that is there only because another one needs it (net under
+     * `import websocket`) is hidden from the program, not from itself. */
+    Iron_Symbol *sym = iron_stdlib_origin_classify(span.filename) == 1
+        ? iron_scope_lookup_any(ctx->global_scope, name)
+        : iron_scope_lookup(ctx->global_scope, name);
     if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
         sym->sym_kind != IRON_SYM_INTERFACE)
         sym = NULL;
