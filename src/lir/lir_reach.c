@@ -8,10 +8,10 @@
 #include <string.h>
 
 /* The names the emitter calls without a call instruction in the LIR: the
- * drop and copy glue calls a type's drop / copy method, the hash tables
+ * drop and copy glue calls a type's drop / copy block, the hash tables
  * call hash and equals, string conversion to_string. */
 static const char *const k_hook_methods[] = {
-    "drop", "copy", "hash", "equals", "to_string",
+    "drop", &IRON_COPY_BLOCK_SUFFIX[1], "hash", "equals", "to_string",
 };
 
 typedef struct { char *key; int *value; } ReachNameMap;   /* key -> func indices */
