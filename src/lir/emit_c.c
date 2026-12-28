@@ -444,10 +444,11 @@ static bool emit_iface_elements_assigned(EmitCtx *ctx, const char *iface_c) {
     return ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_c) >= 0;
 }
 
-/* Whether `<I>_borrowed_value` exists (emit_structs.c): the interface has
- * elements lent by their position or assigned where they lie, the two ways
+/* Whether a borrowed interface value may be a descriptor of its place, to
+ * be read with `<I>_read_ref` (emit_structs.c): the interface has elements
+ * lent by their position or assigned where they lie, the two ways
  * a borrowed interface value comes to be a descriptor of its place. */
-static bool emit_iface_has_borrowed_value(EmitCtx *ctx, const char *iface_c) {
+static bool emit_iface_borrowed_may_be_ref(EmitCtx *ctx, const char *iface_c) {
     return (ctx->iface_elem_lent && shgeti(ctx->iface_elem_lent, iface_c) >= 0) ||
            emit_iface_elements_assigned(ctx, iface_c);
 }
@@ -3637,9 +3638,9 @@ static void emit_note_held_refs(EmitCtx *ctx, IronLIR_Func *fn) {
 /* Is the read `load` only the name of the place of holds that may be on a
  * descriptor (#2585)? `$match_hold(%v, key, %v)` with `%v` the read of a
  * `var` parameter of interface type: the hold takes the address of the
- * parameter and gives the operation the key, so the value is not used.
- * Reading it would copy a large implementor into a cell nothing frees
- * (`<I>_read_ref`, #2051) on every call, so the read is not written. A
+ * parameter and gives the operation the key, so the value is not used and
+ * the read is not written: it would copy a small implementor for nothing,
+ * and gather a row of a list kept in columns, on every call. A
  * hold that did name the value would not compile. */
 static bool emit_load_only_names_held_ref(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *load) {
     if (!ctx->held_ref_keys || !load || load->kind != IRON_LIR_LOAD) return false;
@@ -9089,7 +9090,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                         cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx));
                 } else if (cap->is_borrowed && !cap->is_mutable && cap->type &&
                            cap->type->kind == IRON_TYPE_INTERFACE &&
-                           emit_iface_has_borrowed_value(ctx, emit_type_to_c(cap->type, ctx))) {
+                           emit_iface_borrowed_may_be_ref(ctx, emit_type_to_c(cap->type, ctx))) {
                     /* A borrowed interface value can be a descriptor of
                      * the place it lies in (the variable of a for loop
                      * captured by its row, or by its element while a
@@ -9097,7 +9098,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * value, so a type test on a plain copy of them took
                      * the wrong arm. */
                     const char *ic = emit_type_to_c(cap->type, ctx);
-                    iron_strbuf_appendf(sb, "%s_borrowed_value((%s *)_e->%s);\n", ic, ic,
+                    iron_strbuf_appendf(sb, "%s_read_ref((%s *)_e->%s);\n", ic, ic,
                                         cap_c_name(cap->name, ctx));
                 } else if (cap->is_mutable && cap->type && cap->type->kind == IRON_TYPE_INTERFACE &&
                            cap->type->interface.decl) {

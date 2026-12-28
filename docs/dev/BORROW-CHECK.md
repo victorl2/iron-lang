@@ -9841,9 +9841,10 @@ tests the tag:
 - The operation is given the key: `emit_settle_lent_holds` leaves the
   yield of such a hold in place for every interface with glue. The read
   of the parameter that only names the place of such holds is not
-  written (`emit_load_only_names_held_ref`): `<I>_read_ref` copies a
-  large implementor into a cell nothing frees (#2051), which would be
-  lost on every call.
+  written (`emit_load_only_names_held_ref`): nothing uses the value. Any
+  other read is `<I>_read_ref`, which owns nothing: an implementor kept
+  behind a pointer is pointed at where it lies (#2051), and whoever keeps
+  the value copies it.
 - An interface that releases nothing has no hold; where it can hold an
   object declared `nocopy` the copy guard alone is written, and for a
   descriptor it is `<I>_lent_ref_guard`.
