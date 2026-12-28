@@ -1388,9 +1388,16 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n",
             esc);
     }
+    /* The ranks of the locks a thread holds (#3344). Released once the lock
+     * is let go: the reference the guard holds keeps the object until then. */
+    bool ranks = iron_lir_lock_ranks();
+    const char *site = ranks ? ", const char *file, int line" : "";
+    const char *taken = ranks ? "    Iron_mutex_rank_taken(*m, file, line);\n" : "";
+    const char *released = ranks ? " Iron_mutex_rank_released(g->owner);" : "";
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex *const *m) {\n"
+        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex *const *m%s) {\n"
         "    %s guard; guard.owner = *m; Iron_mutex_retain(*m);\n"
+        "%s"
         "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
         "    return guard;\n"
         "}\n"
@@ -1404,12 +1411,24 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    *g->valptr = value;\n"
         "}\n"
         "static void Iron_MutexGuard_%s_unlock(%s *g) {\n"
-        "    if (g && g->owner) { Iron_mutex_unlock(g->owner); Iron_Mutex_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { Iron_mutex_unlock(g->owner);%s Iron_Mutex_%s_destroy(&g->owner); }\n"
         "}\n\n",
-        /* _lock */   guard_name, esc, guard_name, elem_c,
+        /* _lock */   guard_name, esc, site, guard_name, taken, elem_c,
         /* _get */    elem_c, esc, guard_name, elem_c, copy_out,
         /* _set */    esc, guard_name, elem_c, drop_slot,
-        /* _unlock */ esc, guard_name, esc);
+        /* _unlock */ esc, guard_name, released, esc);
+    /* Mutex(value, rank): a build that checks no order drops the rank. */
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static Iron_Mutex *Iron_Mutex_%s_new_ranked(%s value, int64_t rank) {\n"
+        "    Iron_Mutex *m = Iron_Mutex_%s_new(value);\n"
+        "    %s\n"
+        "    return m;\n"
+        "}\n",
+        esc, elem_c, esc, ranks ? "Iron_mutex_set_rank(m, rank);" : "(void)rank;");
+    if (ranks)
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n", esc, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1535,15 +1554,23 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         /* _new */      lock_name, esc, elem_c, lock_name, lock_name, lock_name,
         /* _retain */   esc, lock_name,
         /* _destroy */  esc, lock_name, drop_parked);
+    /* As a Mutex (#3344). */
+    bool ranks = iron_lir_lock_ranks();
+    const char *site = ranks ? ", const char *file, int line" : "";
+    const char *rd_taken = ranks ? "    iron_rwlock_rank_taken(&(*l)->lk, true, file, line);\n" : "";
+    const char *wr_taken = ranks ? "    iron_rwlock_rank_taken(&(*l)->lk, false, file, line);\n" : "";
+    const char *released = ranks ? " iron_rwlock_rank_released(&g->owner->lk);" : "";
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s *const *l) {\n"
+        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s *const *l%s) {\n"
         "    if (!*l) iron_lock_gone(\"read() on an RWLock\");\n"
         "    Iron_RWReadGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
+        "%s"
         "    IRON_RWLOCK_RDLOCK((*l)->lk); return g;\n"
         "}\n"
-        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s *const *l) {\n"
+        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s *const *l%s) {\n"
         "    if (!*l) iron_lock_gone(\"write() on an RWLock\");\n"
         "    Iron_RWWriteGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
+        "%s"
         "    IRON_RWLOCK_WRLOCK((*l)->lk); return g;\n"
         "}\n"
         "static %s Iron_RWReadGuard_%s_get(Iron_RWReadGuard_%s *g) {\n"
@@ -1561,18 +1588,32 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    g->owner->value = value;\n"
         "}\n"
         "static void Iron_RWReadGuard_%s_rdunlock(Iron_RWReadGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk);%s Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n"
         "static void Iron_RWWriteGuard_%s_wrunlock(Iron_RWWriteGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk);%s Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n\n",
-        /* _read */     esc, esc, lock_name, esc, esc,
-        /* _write */    esc, esc, lock_name, esc, esc,
+        /* _read */     esc, esc, lock_name, site, esc, esc, rd_taken,
+        /* _write */    esc, esc, lock_name, site, esc, esc, wr_taken,
         /* read_get */  elem_c, esc, esc, elem_c, copy_out,
         /* write_get */ elem_c, esc, esc, elem_c, copy_out,
         /* write_set */ esc, esc, elem_c, drop_slot,
-        /* rdunlock */  esc, esc, esc,
-        /* wrunlock */  esc, esc, esc);
+        /* rdunlock */  esc, esc, released, esc,
+        /* wrunlock */  esc, esc, released, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static %s *Iron_RWLock_%s_new_ranked(%s value, int64_t rank) {\n"
+        "    %s *l = Iron_RWLock_%s_new(value);\n"
+        "    %s\n"
+        "    return l;\n"
+        "}\n",
+        lock_name, esc, elem_c, lock_name, esc,
+        ranks ? "iron_rwlock_set_rank(&l->lk, rank);" : "(void)rank;");
+    if (ranks)
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "#define Iron_RWReadGuard_%s_read(l) (Iron_RWReadGuard_%s_read)((l), IRON_SITE)\n"
+            "#define Iron_RWWriteGuard_%s_write(l) (Iron_RWWriteGuard_%s_write)((l), IRON_SITE)\n",
+            esc, esc, esc, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 
 /* hir_to_lir names the Box / Mutex / RWLock / Channel glue it calls with a
@@ -3683,7 +3724,7 @@ static void emit_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                 snprintf(pb, cap + 256, "%s.data.%s._%d", b, variant_c, k);
                 if (boxed) {
                     iron_strbuf_appendf(&arm, "        if ((const void *)%s != (const void *)%s) "
-                                              "return false;\n        if (%s) *owns = true;\n", pa, pb, pb);
+                                              "return false;\n        if (%s && !iron_is_unit_cell(%s)) *owns = true;\n", pa, pb, pb, pb);
                     continue;
                 }
                 Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
@@ -5866,6 +5907,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
 
     /* Per-function residuals (may already be freed, but safe to call on NULL) */
     hmfree(ctx->adt_boxed_allocas);
+    hmfree(ctx->boxed_early);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */

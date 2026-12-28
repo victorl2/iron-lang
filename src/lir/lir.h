@@ -425,6 +425,10 @@ struct IronLIR_Instr {
              * if a future extern happens to share a prefix but takes its
              * receiver by value. */
             bool            self_by_addr;
+            /* The first argument is a captured `heap` or arena binding whose
+             * value is given up in its cell: the handle is checked before
+             * the call, as the store that follows checks it (#2865). */
+            bool            checks_cell;
             /* A `$copy` or `$drop` of an operand kept only because the
              * function named here may change the place it was read from
              * (#2050): iron_lir_hold_lent_params removes the pair when that
@@ -796,6 +800,10 @@ struct IronLIR_Instr {
             /* The value `free` drops: the cell is checked as `free` checks
              * it (iron_heap_free_check), not as a read (#2978). */
             bool               for_free;
+            /* The name of a binding made with `heap` or in an arena: its
+             * address is that of the cell. Any other read is a copy, with an
+             * address of its own (#2393). */
+            bool               names_cell;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.

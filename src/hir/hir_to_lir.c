@@ -1260,6 +1260,72 @@ static bool fat_handle_value_source(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v,
     return false;
 }
 
+/* Whether `e` names a binding whose readers want the value behind the
+ * handle, when the binding is made with `heap` or in an arena: every type
+ * but an object, whose fields and methods are reached through the handle
+ * itself (and which read_handle_argument reads where it is given by
+ * value). A list, a String, an enum, a tuple, an interface value, a map. */
+static bool handle_read_as_value(const IronHIR_Expr *e) {
+    const Iron_Type *t = e && e->kind == IRON_HIR_EXPR_IDENT ? e->type : NULL;
+    if (!t || t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_ERROR) return false;
+    if (t->kind != IRON_TYPE_OBJECT) return true;
+    const char *n = t->object.decl ? t->object.decl->name : NULL;
+    return n && t->object.elem && (strcmp(n, "Map") == 0 || strcmp(n, "Set") == 0);
+}
+
+/* The next lowering of `e` gives the handle, not the value behind it. */
+static IronHIR_Expr *want_handle(IronHIR_Expr *e) {
+    if (e && e->kind == IRON_HIR_EXPR_IDENT) e->ident.as_handle = true;
+    return e;
+}
+
+/* A binding made with `heap` or in an arena has the type of its value and
+ * is stored as a handle. The value `v` read for the name `e` is the handle:
+ * what the name stands for is read through it here, with the check of its
+ * generation, so no reader has to ask which of the two it was given
+ * (#2393). A reader that needs the place asks for the handle
+ * (want_handle). */
+static IronLIR_ValueId read_handle_value(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e,
+                                         IronLIR_ValueId v) {
+    if (!e || e->kind != IRON_HIR_EXPR_IDENT) return v;
+    bool as_handle = e->ident.as_handle;
+    e->ident.as_handle = false;
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    if (as_handle || !handle_read_as_value(e) || !ctx->current_block ||
+        block_is_terminated(ctx->current_block) || !fat_handle_value_source(ctx, v, &source))
+        return v;
+    IronLIR_Instr *read = iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source,
+                                            e->type, e->span);
+    read->ptr_load.names_cell = true;
+    return read->id;
+}
+
+/* `val c = h`: the value read for the name `h` is the value of `c` from here
+ * on, which is a copy, not the cell of `h`. */
+static void read_is_a_copy(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    IronLIR_Instr *def = v != IRON_LIR_VALUE_INVALID &&
+                         v < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                         ? ctx->current_func->value_table[v] : NULL;
+    if (def && def->kind == IRON_LIR_PTR_LOAD) def->ptr_load.names_cell = false;
+}
+
+static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
+
+/* The type of the values the cells of the binding `vid` hold, when it is
+ * stored as a handle; NULL when it is not. */
+static Iron_Type *handle_cell_type(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
+    ptrdiff_t ai = hmgeti(ctx->var_alloca_map, vid);
+    if (ai < 0) return NULL;
+    IronLIR_ValueId slot = ctx->var_alloca_map[ai].value;
+    IronLIR_Instr *def = slot != IRON_LIR_VALUE_INVALID &&
+                         slot < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                         ? ctx->current_func->value_table[slot] : NULL;
+    Iron_Type *t = def && def->kind == IRON_LIR_ALLOCA ? def->alloca.alloc_type : NULL;
+    if (!t) return NULL;
+    if (t->kind == IRON_TYPE_PTR) return t->ptr.is_unchecked ? NULL : t->ptr.pointee;
+    return captured_heap_handle(ctx, vid) ? t : NULL;
+}
+
 static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen);
 static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v);
 
@@ -6781,8 +6847,19 @@ static IronLIR_ValueId coerce_to_interface(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId 
     return iron_lir_cast(fn, ctx->current_block, v, target, span)->id;
 }
 
+/* The cell of a `heap` or an arena allocation that a binding of type `t` is
+ * given holds a value of that type: of `T?` for `val o: T? = heap T()`, of
+ * the interface for `val s: Shape = heap Circle()`. Made for the type that
+ * is constructed, it was read as the other one (#2800). */
+static void allocate_as(IronHIR_Expr *e, Iron_Type *t) {
+    if (!e || !t || (e->kind != IRON_HIR_EXPR_HEAP && e->kind != IRON_HIR_EXPR_ARENA_ALLOC)) return;
+    if (t->kind == IRON_TYPE_INTERFACE || (t->kind == IRON_TYPE_NULLABLE && !type_is_rc_like(t)))
+        e->type = t;
+}
+
 static IronLIR_ValueId lower_expr_as(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
                                      Iron_Type *target) {
+    allocate_as(expr, target);
     IronLIR_ValueId v = lower_expr(ctx, expr);
     return coerce_to_optional(ctx, v, target, expr ? expr->span : (Iron_Span){0});
 }
@@ -6948,7 +7025,7 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     IronLIR_ValueId *args = NULL;
     TempOwned *temps = NULL;
     if (!is_static) {
-        IronLIR_ValueId self = lower_expr(ctx, obj);
+        IronLIR_ValueId self = lower_expr(ctx, want_handle(obj));
         if (is_nocopy_object(recv_t)) self = note_owned_temp(ctx, &temps, obj, self, span);
         arrput(args, self);
     }
@@ -8522,6 +8599,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * never released. */
             for (int i = 0; i < 2; i++) {
                 if (!ops[i] || !ops[i]->type) continue;
+                /* A variant without payload (`t == Tree.Empty`) owns nothing.
+                 * Its release counted as code that may change the other
+                 * operand, which was held for it in the registry. */
+                if (ops[i]->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT &&
+                    ops[i]->enum_construct.arg_count == 0) continue;
                 if (type_is_rc_like(ops[i]->type) ? rc_expr_transfers_ownership(ops[i])
                                                   : !iron_hir_expr_is_place(ops[i]))
                     note_owned_temp(ctx, &temps, ops[i], vals[i], span);
@@ -9177,7 +9259,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     if (expr->method_call.object->kind == IRON_HIR_EXPR_IDENT) {
                         ptrdiff_t ai = hmgeti(ctx->var_alloca_map,
                             expr->method_call.object->ident.var_id);
-                        if (ai >= 0) self_val = ctx->var_alloca_map[ai].value;
+                        /* (The slot of a `heap` box holds its handle.) */
+                        if (ai >= 0 && !handle_cell_type(ctx, expr->method_call.object->ident.var_id))
+                            self_val = ctx->var_alloca_map[ai].value;
                     }
                     TempOwned *temps = NULL;
                     if (self_val == IRON_LIR_VALUE_INVALID) {
@@ -9229,7 +9313,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "__hash.create";
             } else if (strcmp(ns, "Mutex") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                 strcmp(on, "Mutex") == 0 && type->object.elem) {
-                fname = "Iron_Mutex_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_Mutex_%s_new_ranked" : "Iron_Mutex_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "Channel") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "Channel") == 0) {
@@ -9239,7 +9323,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_channel_create_i64";
             } else if (strcmp(ns, "RWLock") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "RWLock") == 0 && type->object.elem) {
-                fname = "Iron_RWLock_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_RWLock_%s_new_ranked" : "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
                        strcmp(expr->method_call.method, "_adopt") == 0 &&
@@ -9258,6 +9342,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     IronHIR_Expr *ae = expr->method_call.args[i];
                     IronLIR_ValueId av = lower_expr(ctx, ae);
                     if (borrows) note_owned_temp(ctx, &ftemps, ae, av, span);
+                    if (res_elem && i > 0) {   /* the rank, an Int */
+                        arrput(cargs, av);
+                        continue;
+                    }
                     /* Mutex(v) / RWLock(v) own their value from now on: a
                      * copy out of a place is retained or fixed up, a
                      * temporary moves in (as Map.put does). */
@@ -9458,7 +9546,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 bool is_hash = strncmp(fname, "__hash.", 7) == 0;
                 TempOwned *htemps = NULL;
                 TempOwned *hpins = NULL;
-                IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.object);
+                IronLIR_ValueId self_val = lower_expr(ctx, want_handle(expr->method_call.object));
                 /* The table, lock or channel is given by address: what the
                  * address goes through is kept while the arguments run
                  * (#2008). */
@@ -9817,7 +9905,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 for (int i = 0; i < expr->method_call.arg_count; i++)
                     coll_ops[i + 1] = expr->method_call.args[i];
                 if (!is_static_call) {
-                    IronLIR_ValueId self_val = lower_expr(ctx, expr->method_call.object);
+                    /* A stage the emitter turns into a loop of its own
+                     * reads the list, not the handle to it. */
+                    bool runs_as_loop = list_stage_function_arg(expr) > 0 || strcmp(coll_method, "sum") == 0;
+                    IronLIR_ValueId self_val = lower_expr(
+                        ctx, runs_as_loop ? expr->method_call.object : want_handle(expr->method_call.object));
                     arrput(coll_args, self_val);
                     hold_address_operand(ctx, &coll_temps, &coll_pins, coll_ops, coll_op_count, 0,
                                          self_val, span);
@@ -10271,7 +10363,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 }
             }
             if (self_val == IRON_LIR_VALUE_INVALID) {
-                self_val = lower_expr(ctx, expr->method_call.object);
+                self_val = lower_expr(ctx, pointer_receiver_callee
+                                               ? want_handle(expr->method_call.object)
+                                               : expr->method_call.object);
                 IronLIR_ValueId lowered_self = self_val;
                 /* A temporary receiver (`build().len()`) is released after
                  * the call like any owned argument. A receiver read from a
@@ -10917,6 +11011,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * lists and maps `v` and the allocation then both freed (#2934). */
         if (value && value->type)
             inner = copy_for_new_owner(ctx, value, inner, value->type, span);
+        inner = coerce_to_interface(ctx, coerce_to_optional(ctx, inner, type, span), type, span);
         return iron_lir_heap_alloc(ctx->current_func, ctx->current_block,
                                     inner, expr->heap.auto_free, expr->heap.escapes,
                                     type, span)->id;
@@ -10947,6 +11042,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* (a copy of a value read from a place, as for `heap`, #2934) */
         if (value && value->type)
             inner = copy_for_new_owner(ctx, value, inner, value->type, span);
+        inner = coerce_to_interface(ctx, coerce_to_optional(ctx, inner, type, span), type, span);
         IronLIR_ValueId arena_val = IRON_LIR_VALUE_INVALID;
         if (expr->arena_alloc.arena) {
             arena_val = lower_expr(ctx, expr->arena_alloc.arena);
@@ -12498,7 +12594,7 @@ static IronLIR_ValueId lower_expr_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr) 
     if (view_expr) ctx->view_exprs++;
     ctx->view_keep_no_offer++;
     long view_reads_before = ctx->view_keep_reads;
-    IronLIR_ValueId result = lower_expr_inner(ctx, expr);
+    IronLIR_ValueId result = read_handle_value(ctx, expr, lower_expr_inner(ctx, expr));
     ctx->view_keep_no_offer--;
     if (view_expr) ctx->source_ctx--;
     if (view_expr) ctx->view_exprs--;
@@ -12749,8 +12845,8 @@ static IronHIR_Expr *for_view_list(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *iterable, 
     if (!vt || vt->kind != IRON_TYPE_VIEW || !iron_type_equals(vt->view.elem, lt->array.elem))
         return iterable;
     /* A `heap` list (`val h = heap [1, 2]`, also in an arena) has the type
-     * of the list and is a handle to it: a view of it reads through the
-     * handle, a loop over it does not build. Only a binding holds one: the
+     * of the list and is a handle to it: a view of it is made through the
+     * handle, and the loop runs over that view. Only a binding holds one: the
      * value of the allocation, the slot of a `var` (typed as a pointer),
      * or a `val` that copied the handle out of such a slot. */
     if (list->kind == IRON_HIR_EXPR_IDENT) {
@@ -13177,7 +13273,13 @@ static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                            "$match_view", NULL, span);
     if (!ref) return;
-    IronLIR_ValueId args[2] = { ctx->var_alloca_map[ai].value, element };
+    IronLIR_ValueId subject = ctx->var_alloca_map[ai].value;
+    /* (The value of a heap binding is in its cell, which the handle in the
+     * slot names.) */
+    Iron_Type *cell_type = handle_cell_type(ctx, subj->ident.var_id);
+    if (cell_type && !captured_heap_handle(ctx, subj->ident.var_id))
+        subject = iron_lir_load(ctx->current_func, ctx->current_block, subject, cell_type, span)->id;
+    IronLIR_ValueId args[2] = { subject, element };
     IronLIR_Instr *ptr = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
                                        args, element == IRON_LIR_VALUE_INVALID ? 1 : 2, NULL, span);
     if (!ptr) return;
@@ -14169,7 +14271,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * cells; any other copy gets cells of its own, #483.) */
             bool var_enum_borrows = type && type->kind == IRON_TYPE_ENUM &&
                                     enum_has_boxed_payload(type) && stmt->let.borrows;
-            if (!boxed && !var_is_capture(ctx, vid) && !var_enum_borrows &&
+            /* (A slot that holds the handle of a cell is not dropped: `free`
+             * drops the value in the cell.) */
+            bool var_holds_handle = stmt->let.init && (stmt->let.init->kind == IRON_HIR_EXPR_HEAP ||
+                                                       stmt->let.init->kind == IRON_HIR_EXPR_ARENA_ALLOC);
+            if (!boxed && !var_holds_handle && !var_is_capture(ctx, vid) && !var_enum_borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
@@ -14180,7 +14286,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * the interface type for dispatch. Direct binding would lose the
              * interface type info (the init value has the concrete type). */
             const char *name = iron_hir_var_name(ctx->hir, vid);
-            IronLIR_ValueId alloca_id = emit_alloca_in_entry(ctx, type, name, span);
+            /* (A value made with `heap` or in an arena is stored as its
+             * handle, and is not dropped at the end of the scope.) */
+            bool holds_handle = stmt->let.init &&
+                                (stmt->let.init->kind == IRON_HIR_EXPR_HEAP ||
+                                 stmt->let.init->kind == IRON_HIR_EXPR_ARENA_ALLOC);
+            IronLIR_ValueId alloca_id = emit_alloca_in_entry(
+                ctx, holds_handle ? iron_type_make_ptr(ctx->lir_arena, type, false) : type, name, span);
             hmput(ctx->var_alloca_map, vid, alloca_id);
 
             if (stmt->let.init) {
@@ -14201,7 +14313,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
             }
             /* Phase 24 DROP-01 (Plan 24-02): push drop entry for interface-alloca binding */
-            if (!var_is_capture(ctx, vid) && !stmt->let.borrows &&
+            if (!holds_handle && !var_is_capture(ctx, vid) && !stmt->let.borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
@@ -14290,6 +14402,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         hmput(ctx->var_alloca_map, vid, own);
                         iron_lir_store(ctx->current_func, ctx->current_block, own, init_val, span);
                     } else {
+                        if (!stmt->let.borrows) read_is_a_copy(ctx, init_val);
                         hmput(ctx->val_binding_map, vid, init_val);
                         hmput(ctx->var_scope_map, vid, cur_scope_id(ctx));
                         /* The value belongs to the scope that first bound it: a
@@ -14451,6 +14564,19 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         ReplacedValue replaced = { IRON_LIR_VALUE_INVALID, NULL, false, IRON_LIR_VALUE_INVALID };
         switch (0) { default: {
         /* Evaluate RHS value */
+        if (stmt->assign.target && stmt->assign.target->kind == IRON_HIR_EXPR_IDENT) {
+            Iron_Type *cell_type = handle_cell_type(ctx, stmt->assign.target->ident.var_id);
+            allocate_as(stmt->assign.value, cell_type);
+            /* A binding that was not made with `heap` keeps its value in
+             * place and drops it (`free` of it is E0212): it is given the
+             * value itself, there is no handle to keep a cell by. */
+            while (!cell_type && stmt->assign.value &&
+                   (stmt->assign.value->kind == IRON_HIR_EXPR_HEAP ||
+                    stmt->assign.value->kind == IRON_HIR_EXPR_ARENA_ALLOC))
+                stmt->assign.value = stmt->assign.value->kind == IRON_HIR_EXPR_HEAP
+                                     ? stmt->assign.value->heap.inner
+                                     : stmt->assign.value->arena_alloc.inner;
+        }
         IronLIR_ValueId val = lower_expr(ctx, stmt->assign.value);
         if (!ctx->current_block || block_is_terminated(ctx->current_block)) break;
         /* A handle a call made for the target (`f().inner.v = 1`,
@@ -14543,13 +14669,46 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * fresh allocation must replace that handle directly; copying
                  * the pointee here produced `Iron_FatPtr = Iron_T` invalid C
                  * and would discard the generation metadata. */
-                bool replacing_fat_handle =
+                bool holds_handle =
                     slot_def && slot_def->kind == IRON_LIR_ALLOCA &&
                     slot_def->alloca.alloc_type &&
-                    slot_def->alloca.alloc_type->kind == IRON_TYPE_PTR &&
-                    !slot_def->alloca.alloc_type->ptr.is_unchecked &&
+                    ((slot_def->alloca.alloc_type->kind == IRON_TYPE_PTR &&
+                      !slot_def->alloca.alloc_type->ptr.is_unchecked) ||
+                     captured_heap_handle(ctx, vid));
+                bool replacing_fat_handle = holds_handle &&
                     val_def && (val_def->kind == IRON_LIR_HEAP_ALLOC ||
                                 val_def->kind == IRON_LIR_ARENA_ALLOC);
+                /* A value given to such a binding goes where the handle
+                 * points, as an assignment of a field of it does: stored
+                 * in the slot it took the place of the handle (#2865). */
+                if (holds_handle && !replacing_fat_handle && tgt_type &&
+                    tgt_type->kind != IRON_TYPE_PTR && !type_is_rc_like(tgt_type)) {
+                    Iron_Type *cell_type = handle_cell_type(ctx, vid);
+                    if (cell_type) tgt_type = cell_type;
+                    val = copy_for_new_owner(ctx, stmt->assign.value, val,
+                                             copy_type_before_wrap(stmt->assign.value, tgt_type), span);
+                    val = coerce_to_optional(ctx, val, tgt_type, span);
+                    val = coerce_to_interface(ctx, val, tgt_type, span);
+                    IronLIR_ValueId at = captured_heap_handle(ctx, vid) ? slot
+                        : iron_lir_load(ctx->current_func, ctx->current_block, slot, tgt_type, span)->id;
+                    if (type_needs_drop(tgt_type, ctx->program)) {
+                        if (replaced_value_runs_code(ctx, tgt_type))
+                            move_replaced(ctx, &replaced, at, tgt_type, span);
+                        else
+                            emit_owned_drop(ctx, at, tgt_type, span);
+                        IronLIR_Block *in_b = ctx->current_block;
+                        IronLIR_Instr *given_up = in_b->instr_count > 0
+                                                  ? in_b->instrs[in_b->instr_count - 1] : NULL;
+                        if (at == slot && given_up && given_up->kind == IRON_LIR_CALL)
+                            given_up->call.checks_cell = true;
+                    }
+                    if (at == slot)
+                        iron_lir_store(ctx->current_func, ctx->current_block, slot, val, span);
+                    else
+                        iron_lir_ptr_store(ctx->current_func, ctx->current_block, at, val,
+                                           IRON_LIR_GEN_ANY, span);
+                    break;
+                }
                 bool tgt_rc = type_is_rc_like(tgt_type);
                 /* (A narrowed target's type is already the unwrapped T.) */
                 Iron_Type *copy_t = wrap_after_copy
@@ -16389,7 +16548,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
 
     case IRON_HIR_STMT_FREE: {
-        IronLIR_ValueId val = lower_expr(ctx, stmt->free_stmt.value);
+        IronLIR_ValueId val = lower_expr(ctx, want_handle(stmt->free_stmt.value));
         if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
             /* `free` drops the value before it gives back the cell. The
              * emitter runs an object's drop; any other value that owns
@@ -16406,9 +16565,19 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                                                         val, gen_source, ft, span);
                 read->ptr_load.for_free = true;
                 IronLIR_ValueId v = read->id;
-                IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, ft, "__freed", span);
-                iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
-                emit_drop_glue_call(ctx, tmp, span);
+                const Iron_Type *whole = ft->kind == IRON_TYPE_NULLABLE ? ft->nullable.inner : ft;
+                if (whole && (whole->kind == IRON_TYPE_INTERFACE || whole->kind == IRON_TYPE_ENUM)) {
+                    /* The arm of a match on it may be reading the value
+                     * where it lies: it is moved out of the cell as one
+                     * that is replaced is, which keeps it for that arm. */
+                    ReplacedValue freed = { IRON_LIR_VALUE_INVALID, NULL, false, IRON_LIR_VALUE_INVALID };
+                    move_replaced(ctx, &freed, val, ft, span);
+                    release_replaced(ctx, &freed, span);
+                } else {
+                    IronLIR_ValueId tmp = emit_alloca_in_entry(ctx, ft, "__freed", span);
+                    iron_lir_store(ctx->current_func, ctx->current_block, tmp, v, span);
+                    emit_drop_glue_call(ctx, tmp, span);
+                }
             }
             iron_lir_free(ctx->current_func, ctx->current_block, val, span);
         }
@@ -16465,7 +16634,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
     case IRON_HIR_STMT_LEAK: {
         /* Intentional memory leak — just evaluate the expression */
-        (void)lower_expr(ctx, stmt->leak.value);
+        (void)lower_expr(ctx, want_handle(stmt->leak.value));
         break;
     }
 
