@@ -561,6 +561,11 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
 
 static void ask(Handles *h, const Iron_Node *e, Ask what) {
     if (!e) return;
+    if (e->kind == IRON_NODE_SPAWN) {
+        /* `val t = spawn ...`: what the task returned. */
+        ask_values(h, e, NULL, what);
+        return;
+    }
     if (what == ASK_STORAGE && !is_pointer(type_of(e))) {
         ask_storage(h, e, true);
         return;
