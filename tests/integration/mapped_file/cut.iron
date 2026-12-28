@@ -1,0 +1,13 @@
+import io
+
+func main() {
+    val path = "mapped_cut.txt"
+    var text = ""
+    for i in range(4000) { text += "0123456789" }
+    IO.write_file(path, text).expect("written")
+    val file = MappedFile.open(path).expect("maps")
+    IO.write_file(path, "short").expect("written")
+    var sum = 0
+    for b in file.bytes() { sum += Int(b) }
+    println("not reached {sum}")
+}

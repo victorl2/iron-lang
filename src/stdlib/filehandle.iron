@@ -28,6 +28,13 @@ enum IOError {
     DiskFull(String, Int),
     -- The operation was asked of a FileHandle that was closed.
     Closed(String),
+    -- The file is not the one that was mapped: its size or its time of
+    -- modification is another (MappedFile.check and close, module io).
+    Changed(String),
+    -- The file, or the file system it is on, cannot do what was asked: a
+    -- pipe has no bytes to map, and MappedFile.snapshot needs a file system
+    -- that clones.
+    Unsupported(String),
     -- Anything else: the system's error number and its message.
     Other(String, Int, String),
 }
@@ -45,6 +52,8 @@ func __io_error(path: String) -> IOError {
     if code == 8009 { return IOError.IsDirectory(path) }
     if code == 8012 { return IOError.DiskFull(path, FileHandle._error_count()) }
     if code == 8013 { return IOError.Closed(path) }
+    if code == 8014 { return IOError.Changed(path) }
+    if code == 8015 { return IOError.Unsupported(path) }
     return IOError.Other(path, FileHandle._error_errno(), FileHandle._error_message())
 }
 
