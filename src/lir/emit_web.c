@@ -516,6 +516,7 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
                         ctx.struct_bodies.len);
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.global_consts),
                         ctx.global_consts.len);
+    emit_entries(&ctx);
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.prototypes),
                         ctx.prototypes.len);
     if (ctx.lifted_funcs.len > 0) {
