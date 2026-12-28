@@ -435,6 +435,11 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The type `Arena` when `t` is an arena or an optional of one, or NULL. The
+ * object that holds one in a field owns it (#1872): the object counts as
+ * one with a nocopy part, and the arena is not copied into or out of the
+ * field (list_ownership.c). */
+const Iron_Type *iron_type_arena(const Iron_Type *t);
 /* The name of a library type whose C type the runtime declares. */
 bool iron_type_name_is_runtime_provided(const char *name);
 /* A growable list whose type says that it keeps its elements in columns:

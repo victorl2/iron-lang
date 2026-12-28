@@ -4626,7 +4626,11 @@ an error (`E0212`), and `free` of any other binding that holds an arena
 value aborts with `free of a value allocated in an arena`.<!-- /unreleased -->
 `a.used()` and `a.capacity()` report the arena's byte counts. An arena
 value releases its memory when its binding ends; a `heap Arena(bytes)` is
-freed with `free`, like any heap value.
+freed with `free`, like any heap value.<!-- unreleased --> An object may hold an
+arena in a field, and destroys it when it ends. Such an object has one
+owner, as one that holds a lock has (6.7): it is not copied, and an arena
+that has a name, or lies in another field, is not stored in it (`E0286`):
+write `Frames(Arena(65536))`.<!-- /unreleased -->
 
 ```iron
 object Particle {
