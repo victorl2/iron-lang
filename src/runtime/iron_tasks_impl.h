@@ -26,9 +26,11 @@
  * through would order every two tasks and hide the races between them. What
  * does order them (a lock, the start of a task) is told to it by name. */
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -219,6 +221,7 @@ typedef struct Carrier {
     _Atomic uint64_t picks;
     clockid_t        clock;                     /* the processor time it has used */
     _Atomic bool     clock_known;
+    int              tid;                       /* set before clock_known */
     bool             to_fd;                     /* its last task waits for a descriptor now */
     uint64_t         seen_picks, seen_time;     /* by the monitor */
     int              index;
@@ -974,6 +977,7 @@ static void *carrier_main(void *arg) {
     VT_QUIET_BEGIN();
     iron_thread_set_name("iron carrier");
     carrier_signals(c);
+    c->tid = (int)syscall(SYS_gettid);
     if (pthread_getcpuclockid(pthread_self(), &c->clock) == 0) atomic_store(&c->clock_known, true);
 #ifdef VT_TSAN
     c->fiber = __tsan_get_current_fiber();
@@ -1114,6 +1118,23 @@ static void carrier_start(bool searching) {
 #define VT_LOOK_NS  UINT64_C(10000000)
 #define VT_AGAIN_NS UINT64_C(1000000)       /* after a look that found blocked ones */
 
+/* A thread that has used no processor time either sleeps in the system or was
+ * not given any, on a machine that has more to do than processors. Another
+ * carrier would not help the second. */
+static bool carrier_runnable(const Carrier *c) {
+    if (iron_sched_on || !atomic_load(&c->clock_known)) return false;
+    char text[256];
+    snprintf(text, sizeof(text), "/proc/self/task/%d/stat", c->tid);
+    int fd = open(text, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    if (n <= 0) return false;
+    text[n] = 0;
+    const char *end = strrchr(text, ')');       /* (after the name) */
+    return end && end[1] == ' ' && end[2] == 'R';
+}
+
 /* How many carriers block. *picks: the tasks all of them have taken. */
 static int carriers_look(uint64_t *picks) {
     int blocked = 0, n = atomic_load(&s_ncarriers);
@@ -1127,7 +1148,7 @@ static int carriers_look(uint64_t *picks) {
         /* (a schedule does not depend on how fast the machine is) */
         if (!iron_sched_on && atomic_load(&c->clock_known) && clock_gettime(c->clock, &ts) == 0)
             used = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-        if (in_task && p == c->seen_picks && used == c->seen_time) blocked++;
+        if (in_task && p == c->seen_picks && used == c->seen_time && !carrier_runnable(c)) blocked++;
         c->seen_picks = p;
         c->seen_time = used;
         *picks += p;
