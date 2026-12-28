@@ -61,8 +61,12 @@ def main():
         # the workstation. Archive mode omits the executable prelude.
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copyfile(source, Path(tmp) / source.name)
+            # A library pins the views it is given while it reads them, for
+            # the task that may change what they are of (#3004). What a
+            # kernel reads is a buffer of the runtime, or a view that the
+            # Iron code that calls it has pinned over the call.
             subprocess.run([ironc, "build", "--emit-archive", "--emit-c", source.name],
-                           cwd=tmp, check=True)
+                           cwd=tmp, check=True, env={**os.environ, "IRON_LIR_SKIP": "taskpins"})
             generated = (Path(tmp) / ".iron-build" / source.with_suffix(".c").name).read_text()
         # A library asks at every store whether a running call reads the
         # bytes (#2876). What a kernel writes is the runtime's own: a local
