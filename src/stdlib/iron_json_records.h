@@ -54,7 +54,7 @@ static inline bool json_record_short_number(const uint8_t *p, size_t n, size_t *
      * The one-multiply kernel declines a possible carry from the lower power
      * limb, which the general converter below resolves exactly. */
     if (real && mag && exponent >= -18 && exponent <= -5) {
-        uint64_t bits = Iron_json_row_normal_bits(mag, json_pow5_128[342 + exponent][0],
+        uint64_t bits = Iron_json_row_normal_bits(mag, iron_pow5_128[342 + exponent][0],
                                                  json_normal_exponent_word((int)exponent, negative));
         if (bits) {
             out->node.tag = Iron_JsonNode_TAG_Float;
