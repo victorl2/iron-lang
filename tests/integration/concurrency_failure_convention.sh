@@ -10,7 +10,8 @@
 #                     another number; each must stop the program with the
 #                     message, the Iron line of the call and the capacity
 #                     given (one run per `-- @case NAME | HEADLINE | DETAIL`
-#                     line)
+#                     line). The same for a send on a closed channel and a
+#                     recv on one that is empty too (#3611)
 #   spawn_names.iron  the name of a bound spawn is handed to the runtime,
 #                     which names the task when the system refuses its
 #                     thread (the refusal itself is produced in
@@ -90,7 +91,7 @@ for build in debug release; do
         fi
     done < cases.txt
 done
-if [ "${cases}" -lt 24 ]; then note "only ${cases} panic cases ran (12 expected per build)"; fi
+if [ "${cases}" -lt 32 ]; then note "only ${cases} panic cases ran (16 expected per build)"; fi
 
 # The JSON form of the panic (IRON_PANIC_FORMAT=json).
 if [ -x ./panics_debug ]; then
@@ -100,6 +101,11 @@ if [ -x ./panics_debug ]; then
     bash -c "IRON_PANIC_FORMAT=json ./panics_debug wraps_to_one > /dev/null 2> err.txt" 2> /dev/null || true
     grep -q '^{"panic":"channel_capacity","site":{.*},"capacity":4294967297}$' err.txt \
         || { note "Channel: JSON panic above the int range"; head -3 err.txt; }
+    for call in send recv; do
+        bash -c "IRON_PANIC_FORMAT=json ./panics_debug ${call}_closed > /dev/null 2> err.txt" 2> /dev/null || true
+        grep -q '^{"panic":"channel_closed","call":"'"${call}"'","site":{.*}}$' err.txt \
+            || { note "Channel: JSON panic of ${call} on a closed one"; head -3 err.txt; }
+    done
 fi
 
 # A bound spawn hands its name to the runtime in each of its three forms.

@@ -1945,6 +1945,18 @@ func go(v: Wide) -> Int {
     println("end")
 }
 """),
+    # No item comes any more: the close says that the writing is done.
+    "channel_close": ("stop", """func go(v: Wide) -> Int {
+    w.r += 100
+    val c = Channel[Int](1)
+    spawn("a") {
+        write()
+        c.close()
+    }
+    if c.next() != null { return 0 }
+    return v.total()
+}
+""", None),
     # The item is received in a turn of a parallel `for`.
     "channel_loop_turn": ("stop", """val done = Channel[Int](4)
 func go(v: Wide) -> Int {

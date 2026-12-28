@@ -69,10 +69,10 @@ func main() {
 ## What a wait does when the task is asked
 
 - `Time.sleep` returns early.
-- `ch.recv_or_stop()` gives a `T?`: `null` once the task was asked. Items stay in the channel.
+- `ch.recv_or_stop()` gives a `T?`: `null` once the task was asked, and at the end of a closed channel. Items stay in the channel.
 - `ch.send_or_stop(v)` gives `false` where it would have to wait for room; `v` is dropped.
 - Calls of `net`, `http`, `websocket` and `mysql` give the case `Cancelled` of their error. It says what is known: bytes written, phase of the request, whether the statement can have arrived. Look at it before you repeat an order.
-- `recv`, `send`, `lock` and `await` go on waiting.
+- `recv`, `next`, `send`, `lock` and `await` go on waiting.
 
 ```iron
 func serve(orders: Channel[Int]) -> Int {

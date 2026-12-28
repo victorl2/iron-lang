@@ -1,0 +1,9 @@
+-- @expected-error: E0220
+-- `next` gives null at the end of a channel, so the element type may not be
+-- optional (#3611).
+func main() {
+    val ch = Channel[Int?](1)
+    ch.close()
+    val x = ch.next()
+    println("{x == null}")
+}

@@ -29,25 +29,40 @@ patch object Channel {
     static func new[T](capacity: Int) -> Channel[T] {}
 
     -- ch.send(value: T)   (receiver-form): enqueue, blocking while the buffer is full.
+    -- On a closed channel it stops the program.
     //iron:caps none
     //iron:summary value>self
     func send[T](value: T) {}
 
     -- ch.recv() -> T       (receiver-form): dequeue, blocking while the buffer is empty.
+    -- On a closed channel that is empty it stops the program: next() reads to
+    -- the end.
     //iron:caps none
     //iron:summary self>result
     func recv[T]() -> T {}
 
+    -- ch.close(): no more items come. Those that are queued are still
+    -- received, and everybody who waits is woken. Closing again does nothing.
+    //iron:caps none
+    func close[T]() {}
+
+    -- ch.next() -> T?: recv, for a receiver that reads until the channel is
+    -- closed and empty, and then gets null.
+    //iron:caps none
+    //iron:summary self>result
+    func next[T]() -> T? {}
+
     -- ch.send_or_stop(value: T) -> Bool: send, for a task that may be asked to
     -- stop (manual 7.6). False when it would have to wait and the task was
-    -- asked: nothing was sent, and the value is dropped.
+    -- asked, and when the channel is closed: nothing was sent, and the value
+    -- is dropped.
     //iron:caps none
     //iron:summary value>self
     func send_or_stop[T](value: T) -> Bool {}
 
     -- ch.recv_or_stop() -> T?: recv, for a task that may be asked to stop.
     -- Null once it was asked, also when items are queued: they stay in the
-    -- channel.
+    -- channel. Null too when the channel is closed and empty.
     //iron:caps none
     //iron:summary self>result
     func recv_or_stop[T]() -> T? {}

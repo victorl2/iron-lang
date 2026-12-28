@@ -255,6 +255,48 @@ static void crowd_receiver(void *arg) {
     }
 }
 
+/* A close (#3611): what is queued comes out, put says that its item stayed
+ * out, and what was written before the close is seen after take says that
+ * nothing comes any more (the thread sanitizer looks at `plain`). */
+typedef struct {
+    Iron_Channel *ch;
+    int           plain;
+} CloseArgs;
+
+static void close_after_a_write(void *arg) {
+    CloseArgs *a = (CloseArgs *)arg;
+    a->plain = 7;
+    Iron_channel_close(a->ch);
+}
+
+void test_channel_close(void) {
+    int v = 1, out = 0;
+    Iron_Channel *ch = Iron_channel_create_of(2, sizeof(int));
+    TEST_ASSERT_TRUE(Iron_channel_put(ch, &v));
+    Iron_channel_close(ch);
+    Iron_channel_close(ch);
+    v = 2;
+    TEST_ASSERT_FALSE(Iron_channel_put(ch, &v));
+    TEST_ASSERT_FALSE(Iron_channel_send_or_stop(ch, &v));
+    TEST_ASSERT_TRUE(Iron_channel_take(ch, &out));
+    TEST_ASSERT_EQUAL_INT(1, out);
+    TEST_ASSERT_FALSE(Iron_channel_take(ch, &out));
+    TEST_ASSERT_FALSE(Iron_channel_next(ch, &out));
+    TEST_ASSERT_FALSE(Iron_channel_recv_or_stop(ch, &out));
+    TEST_ASSERT_EQUAL_INT(1, out);
+    Iron_channel_destroy(ch);
+
+    for (int i = 0; i < 200; i++) {
+        CloseArgs args = {Iron_channel_create_of(1, sizeof(int)), 0};
+        Iron_Handle *h = Iron_handle_create(close_after_a_write, &args, NULL);
+        TEST_ASSERT_FALSE(Iron_channel_next(args.ch, &out));
+        TEST_ASSERT_EQUAL_INT(7, args.plain);
+        Iron_handle_wait(h);
+        Iron_handle_destroy(h);
+        Iron_channel_destroy(args.ch);
+    }
+}
+
 void test_channel_many_senders_and_receivers(void) {
     g_crowd = Iron_channel_create_of(2, sizeof(Wide));
     atomic_store(&g_crowd_sum, 0);
@@ -558,6 +600,7 @@ int main(void) {
     RUN_TEST(test_channel_blocking);
     RUN_TEST(test_channel_try_recv_empty);
     RUN_TEST(test_channel_try_recv_has_item);
+    RUN_TEST(test_channel_close);
     RUN_TEST(test_channel_ring_grows_in_order);
     RUN_TEST(test_channel_drops_what_nobody_received);
     RUN_TEST(test_channel_many_senders_and_receivers);
