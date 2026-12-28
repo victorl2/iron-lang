@@ -8002,6 +8002,44 @@ static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_
     ask_nocopy_place(ctx, "$lent_changed_whole", pv, target->type, span);
 }
 
+/* The same assignment asked before anything of the old value is released
+ * or overwritten: whether an object declared `nocopy` lies in it that left
+ * its array by value and that a running call reads a copy of. Such an object
+ * is known by its value, not by where it lies (#3233, IRON_LENT_ENDS_CHECK).
+ * An init writes a value no call was given yet. */
+static bool replace_ends_nocopy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *target) {
+    if (!target || !type_holds_declared_nocopy(target->type, 0)) return false;
+    const IronHIR_Expr *e = target;
+    while (e->kind == IRON_HIR_EXPR_FIELD_ACCESS || e->kind == IRON_HIR_EXPR_INDEX) {
+        const IronHIR_Expr *in = e->kind == IRON_HIR_EXPR_INDEX ? e->index.array : e->field_access.object;
+        if (!in) return false;
+        if (e->kind == IRON_HIR_EXPR_INDEX &&
+            (!in->type || (in->type->kind != IRON_TYPE_ARRAY && in->type->kind != IRON_TYPE_VIEW)))
+            return false;
+        e = in;
+    }
+    return !(ctx->cur_is_init && e->kind == IRON_HIR_EXPR_IDENT && e->ident.name &&
+             strcmp(e->ident.name, "self") == 0);
+}
+
+/* The question for the target of a store that does not read the old value:
+ * the place is named by a read of its own, which no use of the value keeps
+ * (`asked_only`), with the indexes that run code as the store evaluated them
+ * (AskedIndexes). `known` says that these were recorded. */
+static bool ask_replace_ends(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, bool known, Iron_Span span) {
+    if (!known) return false;
+    for (int i = 0; i < ctx->asked_indexes.count; i++) {
+        IronLIR_ValueId iv = ctx->asked_indexes.value[i];
+        if (iv == IRON_LIR_VALUE_INVALID || iv == ASKED_INDEX_TWICE) return false;
+    }
+    bool replay = ctx->asked_indexes.replay;
+    ctx->asked_indexes.replay = true;
+    IronLIR_ValueId pv = lower_storage_place(ctx, target);
+    ctx->asked_indexes.replay = replay;
+    ask_nocopy_place(ctx, "$lent_changed_ends", pv, target->type, span);
+    return true;
+}
+
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
                                           int index, int count, bool **by_addr, int **scopes) {
     if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
@@ -10005,9 +10043,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * that is removed stops as the element of a list does. */
                     if (crt && !reads_only && iron_hir_expr_is_place(expr->method_call.object) &&
                         type_holds_declared_nocopy(crt, 0)) {
-                        if (strcmp(coll_method, "clear") == 0)
+                        if (strcmp(coll_method, "clear") == 0) {
+                            ask_nocopy_place(ctx, "$lent_changed_ends", self_val, (Iron_Type *)crt, span);
                             ask_nocopy_place(ctx, "$lent_changed_whole", self_val, (Iron_Type *)crt, span);
-                        else if (strcmp(coll_method, "push") != 0)
+                        } else if (strcmp(coll_method, "push") != 0)
                             ask_nocopy_place(ctx, "$lent_changed_order", self_val, (Iron_Type *)crt, span);
                     }
                     /* Record every fresh receiver as owned. The C emitter
@@ -14295,14 +14334,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
 
             if (!stmt->let.init && !boxed && !var_is_capture(ctx, vid) && type &&
                 (type_needs_drop(type, ctx->program) || type_is_rc_like(type) ||
-                 type->kind == IRON_TYPE_FUNC ||
+                 type->kind == IRON_TYPE_FUNC || type_holds_declared_nocopy(type, 0) ||
                  resource_destroy_helper(ctx, type, &(const Iron_Type *){NULL})) &&
                 ctx->current_block && !block_is_terminated(ctx->current_block)) {
                 /* `var m: Map[K, V]` assigned later: the first assignment
                  * drops the slot's old value, which was uninitialized
                  * stack memory (a crash for a map, set, rc handle or
                  * closure). Start from the zero value, which drops as a
-                 * no-op. */
+                 * no-op. (The first assignment also asks for an object
+                 * declared `nocopy` in the slot, replace_ends_nocopy.) */
                 IronLIR_Instr *z = iron_lir_const_null(ctx->current_func,
                                                        ctx->current_block, type, span);
                 if (z) iron_lir_store(ctx->current_func, ctx->current_block,
@@ -14798,6 +14838,15 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * fixup runs first, so `x = x` stays balanced). A module
                  * global's first write (from __iron_module_init) replaces a
                  * zeroed static, which is never dropped. */
+                bool module_init = ctx->current_func && ctx->current_func->name &&
+                    strcmp(ctx->current_func->name, "__iron_module_init") == 0;
+                if (!replacing_fat_handle && !module_init && replace_ends_nocopy(ctx, target))
+                    ask_nocopy_place(ctx, gslot == IRON_LIR_VALUE_INVALID &&
+                                          hmgeti(ctx->var_param_ids, vid) < 0 &&
+                                          (ctx->hir->name_table[vid].is_taken ||
+                                           ctx->hir->name_table[vid].no_initializer)
+                                          ? "$lent_changed_ends_var" : "$lent_changed_ends",
+                                     lower_storage_place(ctx, target), target->type, span);
                 if (replacing_fat_handle) {
                     /* Escape analysis requires the previous allocation to be
                      * explicitly freed or leaked before reaching this store. */
@@ -14805,8 +14854,6 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                            resource_destroy_helper(ctx, tgt_type, &(const Iron_Type *){NULL}))) {
                     val = copy_for_new_owner(ctx, stmt->assign.value, val,
                                              copy_t, span);
-                    bool module_init = ctx->current_func && ctx->current_func->name &&
-                        strcmp(ctx->current_func->name, "__iron_module_init") == 0;
                     /* (A binding take() may have moved is dropped only if
                      * it still holds its value, #1473.) */
                     if (!module_init) {
@@ -14890,10 +14937,13 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * the store, an index or a call inside it ran twice
              * (`xs[next()].name = s`). */
             IronLIR_ValueId fobj = IRON_LIR_VALUE_INVALID;
+            bool fld_ends = replace_ends_nocopy(ctx, target);
             if (!ctx->cur_is_init && (fld_rc || fld_drop)) {
                 fobj = lower_expr(ctx, target->field_access.object);
                 IronLIR_Instr *gf = iron_lir_get_field(ctx->current_func,
                     ctx->current_block, fobj, target->field_access.field, fld_t, span);
+                if (fld_ends) ask_nocopy_place(ctx, "$lent_changed_ends", gf->id, fld_t, span);
+                fld_ends = false;
                 if (fld_rc) {
                     fld_old = gf->id;
                 } else if (replaced_value_runs_code(ctx, fld_t)) {
@@ -14931,6 +14981,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 obj = fobj != IRON_LIR_VALUE_INVALID
                     ? fobj : lower_expr(ctx, target->field_access.object);
             }
+            if (fld_ends && !ask_replace_ends(ctx, target, asked != NULL, span))
+                ask_nocopy_place(ctx, "$lent_changed_ends",
+                                 iron_lir_get_field(ctx->current_func, ctx->current_block, obj,
+                                                    target->field_access.field, fld_t, span)->id,
+                                 fld_t, span);
             iron_lir_set_field(ctx->current_func, ctx->current_block,
                                obj, target->field_access.field, val, span);
             if (fld_old != IRON_LIR_VALUE_INVALID)
@@ -14984,7 +15039,9 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             }
             IronLIR_ValueId idx = lower_expr(ctx, target->index.index);
             if (arr_after) arr = lower_expr(ctx, arr_after);
-            if (el_rc || el_drop) {
+            bool el_ends = replace_ends_nocopy(ctx, target);
+            if (el_ends && !el_drop && ask_replace_ends(ctx, target, asked != NULL, span)) el_ends = false;
+            if (el_rc || el_drop || el_ends) {
                 /* A `var` array param's `arr` is its slot; read through a
                  * load of it (an identifier, so no repeated side effects). */
                 bool arr_is_slot = target->index.array &&
@@ -14994,10 +15051,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     ? lower_expr(ctx, target->index.array) : arr;
                 IronLIR_Instr *gi = iron_lir_get_index(ctx->current_func,
                     ctx->current_block, get_arr, idx, el_t, span);
+                if (el_ends) ask_nocopy_place(ctx, "$lent_changed_ends", gi->id, el_t, span);
                 if (target->index.unchecked) gi->index.bounds_unchecked = true;
                 if (el_rc) {
                     el_old = gi->id;
-                } else {
+                } else if (el_drop) {
                     IronLIR_ValueId os = emit_alloca_in_entry(ctx, el_t, "__old_elem", span);
                     iron_lir_store(ctx->current_func, ctx->current_block, os, gi->id, span);
                     el_old = os;

@@ -1106,6 +1106,7 @@ static struct {
     const void *key;
     size_t first, off, size, align;
     IronLentSame same;
+    const char *type;
     unsigned char *bytes;
     uint64_t loop;
     bool changed, lent;
@@ -1141,7 +1142,8 @@ static void gone_del(size_t i) {
 
 /* One object declared `nocopy` in the element `lent_handed_out` looks at. */
 typedef struct { size_t g; uintptr_t lo, hi; size_t first; } LentLeaving;
-static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t align, IronLentSame same) {
+static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t align, IronLentSame same,
+                               const char *type) {
     const LentLeaving *l = leaving;
     const void *key = s_guards[l->g].key;
     if (size == 0) return;
@@ -1169,6 +1171,7 @@ static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t al
     e.size = size;
     e.align = align;
     e.same = same;
+    e.type = type;
     e.bytes = (unsigned char *)at;
     e.loop = s_guards[best].loop;
     gone_put(&e);
@@ -1212,14 +1215,25 @@ static void lent_handed_out(uintptr_t lo, size_t size) {
 
 static bool key_armed(const void *key);
 
+static bool all_zero(const unsigned char *p, size_t size) {
+    while (size && !*p) { p++; size--; }
+    return size == 0;
+}
+
 /* The object of `size` bytes at `place` is about to be changed: is it one
  * that left its element and that a call reads a copy of? One that no call
- * reads yet is marked. Called with the pin lock held. */
-static bool gone_changes(const void *place, size_t size) {
-    for (int pass = 0; pass < 2; pass++)
+ * reads yet is marked. With `ends` the object is about to be replaced by
+ * another one instead (gone_object_ends): nothing is marked, only an object
+ * of the type named `ends` counts (by its name: a library and the program
+ * may each have a comparison of their own for it), and with `unset` the place may hold
+ * no object, only zeroes. Called with the pin lock held. */
+static bool gone_changes(const void *place, size_t size, const char *ends, bool unset) {
+    for (int pass = 0; pass < (ends ? 1 : 2); pass++)
         for (size_t i = 0; i < s_ngone; i++) {
             if (s_gone[i].size != size || (uintptr_t)place % s_gone[i].align) continue;
+            if (ends && strcmp(s_gone[i].type, ends) != 0) continue;
             bool same = s_gone[i].same(s_gone[i].bytes, place, false) != 0;
+            if (!same && unset && all_zero(place, size)) continue;
             if (!same && !(s_gone[i].changed && s_gone[i].same(s_gone[i].bytes, place, true))) continue;
             bool other = false;
             /* An element that left with this one, and was not changed. This
@@ -1235,7 +1249,9 @@ static bool gone_changes(const void *place, size_t size) {
                 other = s_guards[g].track && s_guards[g].loop == s_gone[i].loop &&
                         (uintptr_t)place - s_guards[g].at < s_guards[g].size * s_guards[g].count;
             if (other) continue;
-            if (pass == 0 && s_gone[i].lent && key_armed(s_gone[i].key)) return true;
+            /* (a call that was lent the loop's copy in the object's own type
+             * goes on when it is replaced: its record ends, below) */
+            if (pass == 0 && s_gone[i].lent && !(ends && s_gone[i].ends) && key_armed(s_gone[i].key)) return true;
             if (pass == 1 && same) {
                 s_gone[i].changed = true;
                 s_gone[i].changed_at = (uintptr_t)place;
@@ -1262,6 +1278,34 @@ static bool gone_released(uintptr_t lo, size_t size) {
         i++;
     }
     return hit;
+}
+
+/* An object declared `nocopy` in the value at `at`, which an assignment is
+ * about to replace (`<T>_lent_objects`): unlike a release, it knows what
+ * lies there, so an object that owns nothing is found, and so is one that
+ * was changed since it left (#3233). One that owns memory and that no call
+ * reads ends here, as in gone_released. */
+typedef struct { const char *at; bool unset, hit; } LentEnding;
+static void gone_object_ends(void *ending, size_t off, size_t size, size_t align, IronLentSame same,
+                             const char *type) {
+    LentEnding *l = ending;
+    (void)align;
+    if (l->hit || size == 0) return;
+    const void *place = l->at + off;
+    l->hit = gone_changes(place, size, type, l->unset);
+    for (size_t i = s_ngone; !l->hit && i-- > 0;)
+        if ((!s_gone[i].lent || s_gone[i].ends) && !s_gone[i].changed && s_gone[i].size == size &&
+            strcmp(s_gone[i].type, type) == 0 && same(s_gone[i].bytes, place, false) == IRON_LENT_SAME_OWNS)
+            gone_del(i);
+}
+
+bool iron_lent_gone_replaced(const void *place, IronLentParts parts, bool unset) {
+    if (!place) return false;
+    LentEnding l = { place, unset, false };
+    pin_lock();
+    if (s_ngone) parts(place, gone_object_ends, &l);
+    pin_unlock();
+    return l.hit;
 }
 
 int iron_lent_same_string(const Iron_String *a, const Iron_String *b) {
@@ -1842,7 +1886,7 @@ void iron_lent_home_gone(const void *home) {
 
 bool iron_lent_gone_changes(const void *object, size_t size) {
     pin_lock();
-    bool hit = s_ngone && gone_changes(object, size);
+    bool hit = s_ngone && gone_changes(object, size, NULL, false);
     pin_unlock();
     return hit;
 }
@@ -1931,7 +1975,7 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
         if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
         hit = guard_armed(g);
     }
-    if (!hit && s_ngone) hit = gone_changes(place, size);
+    if (!hit && s_ngone) hit = gone_changes(place, size, NULL, false);
     pin_unlock();
     return hit;
 }

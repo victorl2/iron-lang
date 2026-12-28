@@ -3220,6 +3220,23 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
         }
     }
 
+    /* Those reads and the ones below them that have no other use: they are
+     * never written where they stand (below). */
+    struct { IronLIR_ValueId key; bool value; } *asked_reads = NULL;
+    for (ptrdiff_t ai = 0; ai < arrlen(asked_only); ai++) {
+        IronLIR_ValueId v = asked_only[ai];
+        for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID &&
+                            v < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
+            IronLIR_Instr *d = fn->value_table[v];
+            ptrdiff_t uc = hmgeti(info->use_counts, v);
+            if (!d || uc < 0 || info->use_counts[uc].value != 1) break;
+            if (d->kind != IRON_LIR_GET_FIELD && d->kind != IRON_LIR_GET_INDEX) break;
+            hmput(asked_reads, v, true);
+            v = d->kind == IRON_LIR_GET_FIELD ? d->field.object : d->index.array;
+        }
+    }
+    arrfree(asked_only);
+
     /* Values whose evaluation can stop the program, counting the operands
      * folded into them: an inlined value is evaluated where it is used, so
      * it carries its operands' checks there. Filled in program order, so an
@@ -3311,6 +3328,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                         /* (it writes nothing, and where it stops the
                          * program the value is not read) */
                         if (instr_is_place_question(fn, k)) continue;
+                        if (k->id != IRON_LIR_VALUE_INVALID && hmgeti(asked_reads, k->id) >= 0) continue;
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
                         } else if (may_stop &&
@@ -3405,19 +3423,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * other use: a statement would copy the value out for nothing, and
      * for a part of a captured array of fixed size it does not compile
      * (#1768). */
-    for (ptrdiff_t ai = 0; ai < arrlen(asked_only); ai++) {
-        IronLIR_ValueId v = asked_only[ai];
-        for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID &&
-                            v < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
-            IronLIR_Instr *d = fn->value_table[v];
-            ptrdiff_t uc = hmgeti(info->use_counts, v);
-            if (!d || uc < 0 || info->use_counts[uc].value != 1) break;
-            if (d->kind != IRON_LIR_GET_FIELD && d->kind != IRON_LIR_GET_INDEX) break;
-            hmput(info->inline_eligible, v, true);
-            v = d->kind == IRON_LIR_GET_FIELD ? d->field.object : d->index.array;
-        }
-    }
-    arrfree(asked_only);
+    for (ptrdiff_t ai = 0; ai < hmlen(asked_reads); ai++)
+        hmput(info->inline_eligible, asked_reads[ai].key, true);
+    hmfree(asked_reads);
     hmfree(use_site_block);
     hmfree(use_site_pos);
     hmfree(excluded);

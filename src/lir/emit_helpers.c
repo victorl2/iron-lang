@@ -3969,12 +3969,15 @@ static void emit_lent_objects_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Typ
             iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
                                 lv, iron_strbuf_get(&body));
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
-        bool single = emit_type_declared_nocopy(t);
+        /* (The guard of a lock is declared `nocopy` too: its C struct is
+         * not made of its fields, and what it stands for is the lock.) */
+        bool single = emit_type_declared_nocopy(t) && !t->object.elem && !t->object.elem2;
         struct Iron_ObjectDecl *od = t->object.decl;
         if (single)
             iron_strbuf_appendf(sb, "        _part(_to, (size_t)((const char *)&%s - (const char *)_e), sizeof(%s), "
-                                    "_Alignof(%s), %s);\n",
-                                lv, lv, emit_type_to_c((Iron_Type *)t, ctx), emit_lent_same_fn(ctx, t));
+                                    "_Alignof(%s), %s, \"%s\");\n",
+                                lv, lv, emit_type_to_c((Iron_Type *)t, ctx), emit_lent_same_fn(ctx, t),
+                                emit_type_to_c((Iron_Type *)t, ctx));
         /* (a `Box`, a lock, a map: what is in it lies elsewhere) */
         for (int i = 0; (single || !od->is_nocopy) && !t->object.elem && !t->object.elem2 && i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];

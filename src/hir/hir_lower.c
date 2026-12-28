@@ -1883,6 +1883,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * holds an unset value. */
             IronHIR_VarId hidden = iron_hir_alloc_var(mod, "__match_value", ty, true);
             mod->name_table[hidden].starts_unset = true;
+            mod->name_table[hidden].no_initializer = true;
             declare_var(ctx, vd->name, hidden);
             iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, hidden, ty, NULL, true, span));
             __typeof__(ctx->boxed_results[0]) pending = { vd, hidden, ctx->scope_depth,
@@ -1899,6 +1900,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * (#2245). An arm that leaves first, and the store itself, then
          * drop nothing. */
         if (vd->match_result && !init) mod->name_table[id].starts_unset = true;
+        mod->name_table[id].no_initializer = !init;
         IronHIR_Stmt *s = iron_hir_stmt_let(mod, id, ty, init, true, span);
         s->let.align = vd->align;
         iron_hir_block_add_stmt(blk, s);

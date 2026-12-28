@@ -169,6 +169,14 @@
 #       changed_array_loop_variable_renamed_and_stored_again (#3104): the
 #       element, or what its array lies in, was taken out by value and
 #       stored again before the call.
+#       changed_array_loop_variable_replaced_where_stored_again,
+#       changed_array_loop_variable_replaced_in_a_variable,
+#       changed_array_loop_variable_replaced_all_zero (#3233): and is
+#       replaced there under the call, without memory of its own or after
+#       it was changed.
+#       kept_lent_array_loop_variable_own_type_replaced: a call lent the
+#       object in its own type goes on with the copy of the loop when it is
+#       replaced there.
 #       changed_loop_variable_nocopy_field, _nocopy_receiver,
 #       changed_array_loop_variable_nocopy_itself,
 #       changed_loop_variable_nocopy_stored_again,
