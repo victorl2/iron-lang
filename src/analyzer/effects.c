@@ -40,7 +40,8 @@ typedef struct {
     int edge;  /* into nodes[from].callees */
 } EffCaller;
 
-/* One node of the effect graph: a function or method of the program. */
+/* One node of the effect graph: a function or method of the program, or a
+ * global with an initializer, which runs before `main` (#3264). */
 typedef struct {
     Iron_Node  *decl;
     Iron_Node  *body;      /* NULL: no Iron body, its capabilities are declared */
@@ -56,6 +57,7 @@ typedef struct {
     EffCaller  *callers;   /* stb_ds */
     bool        foreign;   /* no Iron body */
     bool        is_extern; /* a program's own `extern func` */
+    bool        is_global; /* the initializer of a global */
     /* The bound it is checked against. */
     bool        has_bound;
     uint8_t     bound;
@@ -108,6 +110,21 @@ static const char *decl_label(Iron_Arena *arena, const Iron_Node *d) {
         const Iron_FuncDecl *fd = (const Iron_FuncDecl *)d;
         if (fd->is_test) snprintf(buf, sizeof(buf), "test \"%s\"", fd->test_name ? fd->test_name : "");
         else snprintf(buf, sizeof(buf), "%s", fd->name ? fd->name : "?");
+    } else if (d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->binding_count > 0) {
+        /* `val (a, b) = f()` */
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        size_t at = 0;
+        buf[0] = '\0';
+        for (int i = 0; i < vd->binding_count && at < sizeof(buf); i++) {
+            const char *name = vd->binding_names && vd->binding_names[i] ? vd->binding_names[i] : "_";
+            int n = snprintf(buf + at, sizeof(buf) - at, "%s%s", i ? ", " : "", name);
+            if (n < 0) break;
+            at += (size_t)n;
+        }
+    } else if (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL) {
+        const char *name = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                         : ((const Iron_VarDecl *)d)->name;
+        snprintf(buf, sizeof(buf), "%s", name ? name : "?");
     } else {
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
         const char *t = md->type_name ? md->type_name : "?";
@@ -842,15 +859,23 @@ static void check_bound(EffCtx *c, int i) {
         /* A callee whose own bound excludes them reports them itself. */
         if (to >= 0 && c->nodes[to].has_bound && !(group & c->nodes[to].bound)) continue;
         if (span_seen(c, at)) continue;
-        char words[160], chain[640], msg[1024], help[320], list[96];
+        char words[160], chain[640], msg[1024], help[640], list[96];
         caps_words(words, sizeof(words), group);
         chain_text(c, i, first, chain, sizeof(chain));
-        snprintf(msg, sizeof(msg), "`%s` may use %s, which %s does not allow: %s", e->label, words,
+        snprintf(msg, sizeof(msg), "%s`%s` may use %s, which %s does not allow: %s",
+                 e->is_global ? "the initializer of " : "", e->label, words,
                  e->bound_from ? e->bound_from : "its bound", chain);
-        snprintf(help, sizeof(help),
-                 "remove the call, or allow %s: `//iron:caps %s` above `%s`",
-                 (group & (group - 1)) ? "them" : "it",
-                 iron_caps_text((uint8_t)(e->bound | group), list, sizeof(list)), e->label);
+        const char *them = (group & (group - 1)) ? "them" : "it";
+        iron_caps_text((uint8_t)(e->bound | group), list, sizeof(list));
+        /* A global takes no hint: it runs whenever the program starts, so
+         * the package is what allows it. */
+        if (e->is_global)
+            snprintf(help, sizeof(help),
+                     "do this in a function that `main` calls, or allow %s: `caps = \"%s\"` in the "
+                     "package's `iron.toml`", them, list);
+        else
+            snprintf(help, sizeof(help), "remove the call, or allow %s: `//iron:caps %s` above `%s`",
+                     them, list, e->label);
         iron_diag_emit(c->diags, c->arena, IRON_DIAG_ERROR, IRON_ERR_CAPS_EXCEEDED, at,
                        iron_arena_strdup(c->arena, msg, strlen(msg)),
                        iron_arena_strdup(c->arena, help, strlen(help)));
@@ -916,6 +941,13 @@ static bool reported_group(const char *file) {
     return iron_stdlib_origin_classify(file) != 1 && !iron_origin_is_library_stub(file);
 }
 
+/* The report lists every function, and the initializers that can do
+ * something: most globals are constants. */
+static bool in_report(const EffNode *e) {
+    if (!e->body || !reported_group(e->decl->span.filename)) return false;
+    return !e->is_global || (e->caps & IRON_CAP_ALL);
+}
+
 static int cmp_funcs(const void *a, const void *b) {
     const Iron_CapsFunc *x = a, *y = b;
     int f = strcmp(x->file ? x->file : "", y->file ? y->file : "");
@@ -946,6 +978,18 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         if (!d) continue;
         if (d->kind == IRON_NODE_VAR_DECL || d->kind == IRON_NODE_VAL_DECL) {
             hmput(c.globals, d, true);
+            Iron_Node *init = d->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)d)->init
+                                                            : ((Iron_ValDecl *)d)->init;
+            if (init) {
+                EffNode e;
+                memset(&e, 0, sizeof(e));
+                e.decl = d;
+                e.body = init;
+                e.is_global = true;
+                e.label = decl_label(arena, d);
+                for (int k = 0; k < IRON_CAP_COUNT; k++) e.via_to[k] = -1;
+                arrput(c.nodes, e);
+            }
         } else if (d->kind == IRON_NODE_OBJECT_DECL) {
             HintedObj h = { (const Iron_ObjectDecl *)d, 0, NULL,
                             std_file(d->span.filename) };
@@ -1059,12 +1103,12 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         if (e->decl->kind == IRON_NODE_FUNC_DECL) {
             ((Iron_FuncDecl *)e->decl)->caps = caps;
             ((Iron_FuncDecl *)e->decl)->caps_known = true;
-        } else {
+        } else if (e->decl->kind == IRON_NODE_METHOD_DECL) {
             ((Iron_MethodDecl *)e->decl)->caps = caps;
             ((Iron_MethodDecl *)e->decl)->caps_known = true;
         }
         if (e->body) check_bound(&c, i);
-        if (e->body && reported_group(e->decl->span.filename)) reported++;
+        if (in_report(e)) reported++;
     }
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
@@ -1086,11 +1130,12 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
     }
     for (int i = 0; i < (int)arrlen(c.nodes); i++) {
         EffNode *e = &c.nodes[i];
-        if (!e->body || !reported_group(e->decl->span.filename)) continue;
+        if (!in_report(e)) continue;
         Iron_CapsFunc *f = &result->funcs[result->count++];
         memset(f, 0, sizeof(*f));
         f->decl = e->decl;
         f->name = e->label;
+        f->is_initializer = e->is_global;
         f->file = e->decl->span.filename ? e->decl->span.filename : "";
         f->line = e->decl->span.line;
         f->caps = (uint8_t)(e->caps & IRON_CAP_ALL);

@@ -35,6 +35,15 @@ check_file_flags() {
         expect_fail 'requires a value' "${tool}" build ok.iron --simd
         expect_fail 'requires a value' "${tool}" run ok.iron --target-cpu --
     done
+    # The copies of a multiversion function build for a whole program of any
+    # processor, those the runtime brings (HTTP, JSON) included (#1991).
+    cp "$FIXTURES/v4/regressions/simd_dispatch.iron" dispatch.iron
+    [ "$("${IRONC}" run --target-cpu=native dispatch.iron)" = "$("${IRONC}" run dispatch.iron)" ] || fail "dispatch with --target-cpu=native"
+    if [ "$(uname -m)" = x86_64 ]; then
+        for cpu in x86-64 x86-64-v2 x86-64-v3 x86-64-v4; do
+            "${IRONC}" build --target-cpu=$cpu dispatch.iron -o "${WORK}/dispatch-file" 2>&1 || fail "build --target-cpu=$cpu"
+        done
+    fi
 }
 
 check_compiler() {

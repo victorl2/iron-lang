@@ -44,6 +44,9 @@ nocopy object MutexGuard[T] {
 patch object Mutex {
     -- Mutex(value: T) -> Mutex[T]
     -- Constructs a Mutex[T] owning `value`, with the OS primitive initialized.
+    -- Mutex(value, rank: Int) opts in to the check of lock order (manual 7.3):
+    -- outside a --release build, a thread that holds ranked locks may take only
+    -- one of a lower rank.
     //iron:caps none
     //iron:summary value>result
     static func new[T](value: T) -> Mutex[T] {}
