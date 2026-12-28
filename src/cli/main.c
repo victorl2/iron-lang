@@ -257,6 +257,7 @@ static int ironc_command(int argc, char **argv) {
     bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
+    const char *borrow_entry = NULL;   /* --borrow-entry: the function its entry view starts at */
     bool format_json = false; /* check, build and test --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
@@ -442,6 +443,11 @@ static int ironc_command(int argc, char **argv) {
                         argv[i] + 16);
                 return 1;
             }
+        } else if (strncmp(argv[i], "--borrow-entry=", 15) == 0) {
+            borrow_entry = argv[i] + 15;
+        } else if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
+            return 1;
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
         } else if (strcmp(argv[i], "--emit-witness") == 0) {
@@ -502,6 +508,14 @@ static int ironc_command(int argc, char **argv) {
             if (!iron_caps_config_add_path_arg(argv[i] + 12)) {
                 fprintf(stderr, "error: --caps-path takes <prefix>=<capabilities>, not '%s'\n",
                         argv[i] + 12);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--caps-limit=", 13) == 0) {
+            /* Written by `iron` from the [vendor.NAME] tables of iron.toml:
+             * vendor/<name>/=<list>. */
+            if (!iron_caps_config_add_limit_arg(argv[i] + 13)) {
+                fprintf(stderr, "error: --caps-limit takes vendor/<name>/=<capabilities>, not '%s'\n",
+                        argv[i] + 13);
                 return 1;
             }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
@@ -757,6 +771,13 @@ static int ironc_command(int argc, char **argv) {
         return 1;
     }
 
+    if (borrow_entry && (!report_borrow || !borrow_entry[0])) {
+        fprintf(stderr, "error: --borrow-entry names the function the entry view of "
+                        "--report-borrow starts at: %s check --report-borrow "
+                        "--borrow-entry=main\n", IRON_BINARY_NAME);
+        return 1;
+    }
+
     if (strcmp(cmd, "build") == 0) {
         if (!source_file) {
             fprintf(stderr, "%s build: missing source file\n", IRON_BINARY_NAME);
@@ -845,7 +866,8 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
+        IronCheckOpts check_opts = { .report_borrow = report_borrow,
+                                     .borrow_entry = borrow_entry, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
                                      .report_caps = report_caps,
