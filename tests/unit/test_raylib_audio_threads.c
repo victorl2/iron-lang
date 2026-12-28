@@ -16,8 +16,20 @@ typedef struct {
     atomic_int calls[3];
 } Worker;
 
+/* What a closure captured, as the compiler lays it out: freed with the last
+ * share of it (#3455). */
+typedef struct {
+    atomic_int *calls;
+} Env;
+static atomic_int live_envs;
+
+static void drop_env(void *env) {
+    atomic_fetch_sub(&live_envs, 1);
+    iron_closure_env_free(env);
+}
+
 static void callback(void *env, void *buffer, unsigned frames) {
-    atomic_int *calls = env;
+    atomic_int *calls = ((Env *)env)->calls;
     int count = Iron_audio_active_slot_count();
     assert(count >= 0 && count <= 16);
     memset(buffer, 0, frames * 2 * sizeof(float));
@@ -25,10 +37,32 @@ static void callback(void *env, void *buffer, unsigned frames) {
 }
 
 static Iron_Closure closure(atomic_int *calls) {
-    Iron_Closure cb = { .env = calls };
+    Env *env = iron_closure_env_alloc(sizeof(Env), drop_env);
+    env->calls = calls;
+    atomic_fetch_add(&live_envs, 1);
+    Iron_Closure cb = { .env = env };
     void (*fn)(void *, void *, unsigned) = callback;
     memcpy(&cb.fn, &fn, sizeof(fn));
     return cb;
+}
+
+/* As a program does with a function literal: its share ends with the call. */
+static void set_callback(const struct Iron_AudioStream *stream, atomic_int *calls) {
+    Iron_Closure cb = closure(calls);
+    Iron_audiostream_set_callback((struct Iron_AudioStream){0}, stream, cb);
+    iron_closure_release(cb);
+}
+
+static void attach_processor(const struct Iron_AudioStream *stream, atomic_int *calls) {
+    Iron_Closure cb = closure(calls);
+    Iron_audiostream_attach_processor((struct Iron_AudioStream){0}, stream, cb);
+    iron_closure_release(cb);
+}
+
+static void attach_mixed_processor(atomic_int *calls) {
+    Iron_Closure cb = closure(calls);
+    Iron_audio_attach_mixed_processor(cb);
+    iron_closure_release(cb);
 }
 
 /* Between two looks at a condition that another thread makes true. */
@@ -39,9 +73,9 @@ static void poll_again(void) {
 static void *run(void *arg) {
     Worker *w = arg;
     pthread_barrier_wait(&barrier);
-    Iron_audiostream_set_callback((struct Iron_AudioStream){0}, &w->stream, closure(&w->calls[0]));
-    Iron_audiostream_attach_processor((struct Iron_AudioStream){0}, &w->stream, closure(&w->calls[1]));
-    Iron_audio_attach_mixed_processor(closure(&w->calls[2]));
+    set_callback(&w->stream, &w->calls[0]);
+    attach_processor(&w->stream, &w->calls[1]);
+    attach_mixed_processor(&w->calls[2]);
     Iron_audiostream_play(w->stream);
 
     for (int i = 0; i < 4; i++)
@@ -170,9 +204,9 @@ static void many_callbacks(void) {
     for (int i = 0; i < many; i++) {
         streams[i] = Iron_audiostream_load(none, 44100, 32, 2);
         assert(Iron_audiostream_is_valid(streams[i]));
-        Iron_audiostream_set_callback(none, &streams[i], closure(&calls[0][i]));
-        Iron_audiostream_attach_processor(none, &streams[0], closure(&calls[1][i]));
-        Iron_audio_attach_mixed_processor(closure(&calls[2][i]));
+        set_callback(&streams[i], &calls[0][i]);
+        attach_processor(&streams[0], &calls[1][i]);
+        attach_mixed_processor(&calls[2][i]);
         Iron_audiostream_play(streams[i]);
     }
     for (int k = 0; k < 3; k++)
@@ -188,7 +222,19 @@ static void many_callbacks(void) {
         while (atomic_load(&calls[0][i]) == before[0][i]) poll_again();
     for (int k = 1; k < 3; k++)
         for (int i = 0; i < many; i++) assert(atomic_load(&calls[k][i]) == before[k][i]);
+    /* The processors gave back what they captured; a callback does when
+     * another one takes its place, and what is left goes with the stream. */
+    assert(atomic_load(&live_envs) == many);
+    set_callback(&streams[1], &calls[0][1]);
+    assert(atomic_load(&live_envs) == many);
+    attach_processor(&streams[1], &calls[1][1]);
+    assert(atomic_load(&live_envs) == many + 1);
     for (int i = 0; i < many; i++) Iron_audiostream_unload(streams[i]);
+    assert(atomic_load(&live_envs) == 0);
+    /* Nothing is kept for a stream that did not load. */
+    set_callback(&none, &calls[0][0]);
+    attach_processor(&none, &calls[1][0]);
+    assert(atomic_load(&live_envs) == 0);
 }
 
 int main(int argc, char **argv) {
@@ -223,6 +269,7 @@ int main(int argc, char **argv) {
         Iron_music_unload(w[i].music);
         Iron_sound_unload(w[i].sound);
     }
+    assert(atomic_load(&live_envs) == 0);
     iron_string_release(&music_path);
     pthread_barrier_destroy(&barrier);
     Iron_audio_close();
