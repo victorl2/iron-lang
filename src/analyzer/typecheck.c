@@ -15013,8 +15013,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_RC: {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
             /* (The value of a match moves into the shared cell, #2964. Not
-             * a handle: `shared` of a handle has no settled meaning, and a
-             * handle made in place is never released by the cell, #2684.) */
+             * a handle, which is reported below.) */
             if (match_value_read(ctx, &re->inner)) {
                 Iron_Type *mt = check_expr(ctx, re->inner);
                 if (mt && mt->kind != IRON_TYPE_RC && mt->kind != IRON_TYPE_WEAK_RC)
@@ -15080,6 +15079,29 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                              "`val x = ...` then `if x != null { shared x }`; a 'shared %s?' "
                              "is null or a handle to a value of type '%s'", bt, bt);
                 emit_error(ctx, IRON_ERR_SHARED_OF_OPTIONAL, re->span, msg, help);
+                result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
+            /* A handle is not the value of another one. `shared shared T`
+             * and `shared weak T` are E0297 written as a type; made by an
+             * expression the C called methods of a type without a name, and
+             * a handle made in place was never released (#2684). */
+            if (inner && (inner->kind == IRON_TYPE_RC || inner->kind == IRON_TYPE_WEAK_RC)) {
+                bool strong = inner->kind == IRON_TYPE_RC;
+                const char *nm = re->inner && re->inner->kind == IRON_NODE_IDENT
+                    ? ((Iron_Ident *)re->inner)->name : NULL;
+                char msg[512], help[256];
+                snprintf(msg, sizeof(msg), "`shared` cannot wrap '%s': the value is a handle already",
+                         iron_type_to_string(inner, ctx->arena));
+                if (!strong)
+                    snprintf(help, sizeof(help), "use the weak handle as it is, or `.upgrade()` for "
+                             "a shared one");
+                else if (nm)
+                    snprintf(help, sizeof(help), "write `%s` alone: a copy of the handle refers to "
+                             "the same value", nm);
+                else
+                    snprintf(help, sizeof(help), "drop this `shared`");
+                emit_error(ctx, IRON_ERR_RC_BAD_POSITION, re->span, msg, help);
                 result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
