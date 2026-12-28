@@ -34,17 +34,35 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc>
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/inlined_pointer_result.iron)
     set_tests_properties(test_lir_inlined_pointer_calls PROPERTIES LABELS "lir")
+    add_test(NAME test_lir_fixed_array_length
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_fixed_array_length.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/fixed_array_constant_length.iron)
+    set_tests_properties(test_lir_fixed_array_length PROPERTIES LABELS "lir")
     add_test(NAME test_lir_var_param_generations
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_var_param_generations.py
                 $<TARGET_FILE:ironc>
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/var_param_generations.iron)
     set_tests_properties(test_lir_var_param_generations PROPERTIES LABELS "lir")
+    add_test(NAME test_lir_enum_tag_compare
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_enum_tag_compare.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/enum_compare_unit_variant.iron)
+    set_tests_properties(test_lir_enum_tag_compare PROPERTIES LABELS "lir")
 endif()
 
 add_executable(test_value_range test_value_range.c)
 target_link_libraries(test_value_range iron_compiler unity)
 add_test(NAME test_value_range COMMAND test_value_range)
 set_tests_properties(test_value_range PROPERTIES LABELS "lir;optimization")
+
+if(Python3_EXECUTABLE)
+    add_test(NAME test_lir_recursive_enum_cells
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_recursive_enum_cells.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/recursive_enum_unit_cells.iron)
+    set_tests_properties(test_lir_recursive_enum_cells PROPERTIES LABELS "lir")
+endif()
 
 # ── Phase 29 Atomic Refcount Elision — phase29-invariant Wave 0 RED anchors ──
 # These two harnesses fail to LINK against iron_compiler until Plans 02/03 add
@@ -65,6 +83,13 @@ add_executable(test_func_summary test_func_summary.c)
 target_link_libraries(test_func_summary iron_compiler unity)
 add_test(NAME test_func_summary COMMAND test_func_summary)
 set_tests_properties(test_func_summary PROPERTIES LABELS "lir;phase29-invariant")
+
+if(Python3_EXECUTABLE)
+    add_test(NAME test_lir_math_inline
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_math_inline.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/src)
+    set_tests_properties(test_lir_math_inline PROPERTIES LABELS "lir")
+endif()
 
 # ── Phase 30 Pointer Check Elision — phase30-invariant ───────────────────────
 # test_gencheck_elision runs its opcode-exists case (IRON_LIR_GENCHECK

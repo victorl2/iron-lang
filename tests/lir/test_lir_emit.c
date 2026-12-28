@@ -1130,7 +1130,7 @@ static void test_matching_multiversion_calls_bind_the_current_clone(void) {
     TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_base(__VA_ARGS__)"));
     TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_2(__VA_ARGS__)"));
     TEST_ASSERT_NOT_NULL(strstr(c, "#define Iron_matching(...) iron__simd_Iron_matching_16(__VA_ARGS__)"));
-    TEST_ASSERT_NOT_NULL(strstr(c, "target(\"arch=x86-64-v3,pclmul\")"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "__attribute__((IRON_SIMD_TARGET_X86_V3_PCLMUL))"));
     TEST_ASSERT_NOT_NULL(strstr(c, "#define IRON_SIMD_LOCAL_FEATURES 135u"));
     TEST_ASSERT_NULL(strstr(c, "#define Iron_different(...)"));
     iron_lir_optimize_info_free(&opts);
