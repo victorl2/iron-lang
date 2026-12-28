@@ -11,6 +11,7 @@
  *   - emit_type_decls() orchestrator (called from iron_lir_emit_c)
  */
 
+#include "lir/emit_c.h"
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
 #include "lir/shared_change.h"
@@ -2086,6 +2087,11 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                                  "    %s_Tag tag;\n", mangled);
         iron_strbuf_appendf(&ctx->struct_bodies,
                              "    %s_data_t data;\n", mangled);
+        /* A debugger shows the empty variant by its name, and dsymutil
+         * keeps only the types that something in the program refers to. The
+         * member has no elements and takes no room. */
+        if (tagless && iron_lir_emit_debug_build())
+            iron_strbuf_appendf(&ctx->struct_bodies, "    %s_Tag tags[0];\n", mangled);
         iron_strbuf_appendf(&ctx->struct_bodies, "};\n\n");
 
         /* `==` on the enum: equal tags, then equal payload fields of the

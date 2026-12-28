@@ -581,11 +581,12 @@ def _fields(t):
 
 def _is_tagless(t):
     """An enum such as Tree { Empty, Node(Tree, Tree) }, which has no tag:
-    struct { <X>_data_t data; }. Its first payload of the enum itself is a
-    pointer that is null in the variant without payload."""
+    struct { <X>_data_t data; <X>_Tag tags[0]; }. Its first payload of the
+    enum itself is a pointer that is null in the variant without payload;
+    `tags` holds nothing and names the variants."""
     f = _fields(t)
-    return (t.code == gdb.TYPE_CODE_STRUCT and len(f) == 1 and f[0].name == "data" and
-            str(f[0].type).endswith("_data_t"))
+    return (t.code == gdb.TYPE_CODE_STRUCT and len(f) == 2 and f[0].name == "data" and
+            f[1].name == "tags" and str(f[0].type).endswith("_data_t"))
 
 
 def _tagless_variant(val):
@@ -600,11 +601,7 @@ def _tagless_variant(val):
             if int(payload[f.name]) != 0:
                 return full
             break
-    try:
-        names = [f.name for f in gdb.lookup_type("%s_Tag" % (t.tag or t.name)).strip_typedefs().fields()]
-    except gdb.error:
-        return "?"
-    for n in names:
+    for n in [f.name for f in _fields(t)[1].type.target().strip_typedefs().fields()]:
         i = n.find("_TAG_")
         if i >= 0 and n[i + 5:] != full:
             return n[i + 5:]

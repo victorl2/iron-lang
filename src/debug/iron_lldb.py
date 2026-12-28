@@ -422,10 +422,11 @@ def _text(v):
 
 def _is_tagless(t):
     """An enum such as Tree { Empty, Node(Tree, Tree) }, which has no tag:
-    struct { <X>_data_t data; }. Its first payload of the enum itself is a
-    pointer that is null in the variant without payload."""
-    return (t.GetTypeClass() == lldb.eTypeClassStruct and t.GetNumberOfFields() == 1 and
-            t.GetFieldAtIndex(0).GetName() == "data" and
+    struct { <X>_data_t data; <X>_Tag tags[0]; }. Its first payload of the
+    enum itself is a pointer that is null in the variant without payload;
+    `tags` holds nothing and names the variants."""
+    return (t.GetTypeClass() == lldb.eTypeClassStruct and t.GetNumberOfFields() == 2 and
+            t.GetFieldAtIndex(0).GetName() == "data" and t.GetFieldAtIndex(1).GetName() == "tags" and
             (t.GetFieldAtIndex(0).GetType().GetName() or "").endswith("_data_t"))
 
 
@@ -440,8 +441,7 @@ def _tagless_variant(v):
             if payload.GetChildAtIndex(i).GetValueAsUnsigned(0) != 0:
                 return full
             break
-    name = (t.GetName() or "").replace("struct ", "")
-    members = v.GetTarget().FindFirstType(name + "_Tag").GetCanonicalType().GetEnumMembers()
+    members = t.GetFieldAtIndex(1).GetType().GetArrayElementType().GetCanonicalType().GetEnumMembers()
     for i in range(members.GetSize()):
         n = members.GetTypeEnumMemberAtIndex(i).GetName() or ""
         at = n.find("_TAG_")
