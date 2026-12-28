@@ -215,4 +215,7 @@ output is the same:
 | Iron, the search written by hand | 196.5 |
 | ripgrep 16.0.0 | 283.6 |
 
-The next receipts have the times.
+These do not count the copy of the file in the kernel. `bgrep` maps the file
+and has none, and is ahead in processor time with the system's part: 14.9 ms
+against 17.6 ms (least of 25 runs on a machine with other work; #3610). The next
+receipts have the times.
