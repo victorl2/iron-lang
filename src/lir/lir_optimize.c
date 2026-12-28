@@ -3476,6 +3476,8 @@ static void rebuild_cfg_edges(IronLIR_Func *fn) {
     }
 }
 
+void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn) { rebuild_cfg_edges(fn); }
+
 /* Build reverse post-order (RPO) of blocks by DFS from entry (fn->blocks[0]).
  * Returns a stb_ds array of BlockIds in RPO order. Caller must arrfree(). */
 static IronLIR_BlockId *build_rpo(IronLIR_Func *fn) {

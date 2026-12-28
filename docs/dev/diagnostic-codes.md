@@ -247,10 +247,10 @@ the invalid internal state being reported.
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |
-| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has more than one main-loop registration. | Call the raylib frame-loop form twice. | emitted |
-| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | Web main loop does not use the required canonical form. | Put the frame loop in an unsupported shape. | emitted |
-| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Web main loop appears inside another control-flow construct. | Put it inside an `if`. | emitted |
-| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Web main loop appears outside `main`. | Register it from a helper function. | emitted |
+| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has a second frame loop. | Write `while not Window.should_close()` twice in `main`. | emitted |
+| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | A loop of a web build asks `Window.should_close()` and is not `while not Window.should_close()`. | `while not done and not Window.should_close()`. | emitted |
+| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Frame loop of a web build is inside another loop, or a block that has to stay open between frames. | Put it inside a `while`, or inside `in arena`. | emitted |
+| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Frame loop of a web build is outside `main`. | Write it in a function that `main` calls. | emitted |
 | E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | emitted |
 | E0900 | `IRON_ERR_LIR_MISSING_TERMINATOR` | LIR block has no terminating instruction. | Compiler bug: block ends without return or branch. | emitted |
 | E0901 | `IRON_ERR_LIR_INVALID_BRANCH_TARGET` | LIR branch names an invalid block. | Compiler bug: branch target is out of range. | emitted |

@@ -2974,6 +2974,22 @@ int iron_build(const char *source_path, const char *output_path,
             fprintf(stderr, "note: %d unreachable functions not emitted\n", pruned);
     }
 
+    /* 7a''. The frame loop of a web build becomes a function the browser
+     * calls. Before the optimizer, which then sees that the locals of the
+     * loop live between two calls. */
+    iron_lir_web_main_loop_split(ir_module, &arena, &diags, opts.target);
+    if (diags.error_count > 0) {
+        iron_diag_print_all(&diags, source);
+        iron_diaglist_free(&diags);
+        iron_lir_module_destroy(ir_module);
+        iron_arena_free(&ir_arena);
+        iron_hir_module_destroy(hir_module);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
+    }
+
     /* 7a. IR optimization passes */
     IronLIR_OptimizeInfo optimize_info;
     /* --debug keeps every function and binding where the source has it. */
@@ -2990,33 +3006,6 @@ int iron_build(const char *source_path, const char *output_path,
     if (opts.report_bounds_checks)
         iron_lir_report_bounds_checks(ir_module, stderr, false);
 
-    /* 7b. Phase 5: LIR main-loop split pass (WEB-EMIT-01..04).
-     *
-     * Detects the canonical `while(!WindowShouldClose())` shape on
-     * 7b. Phase 5: LIR main-loop split pass (WEB-EMIT-01..04).
-     *
-     * On --target=web this pass populates fn->web_frame_captures with
-     * outer-scope locals that the canonical while(!WindowShouldClose()) body
-     * reads or writes. On --target=native this is a zero-cost early return.
-     *
-     * Phase 6 plan 03 removed the Phase 2 stub short-circuit at iron_build()
-     * entry, so this call now runs for BOTH targets and feeds the Phase 6
-     * emit_web_module() dispatch at step 12 below.
-     */
-    iron_lir_web_main_loop_split(ir_module, &arena, &diags, opts.target);
-    if (diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
-        iron_diaglist_free(&diags);
-        iron_lir_optimize_info_free(&optimize_info);
-        iron_lir_module_destroy(ir_module);
-        iron_arena_free(&ir_arena);
-        iron_hir_module_destroy(hir_module);
-        iron_arena_free(&arena);
-        free(source);
-        free(base_dir);
-        return 1;
-    }
-
     /* 7c. Drop the types nothing emitted uses (#1287): their structs and
      * helpers, and the tags and literals numbered among them. */
     {
@@ -3030,8 +3019,8 @@ int iron_build(const char *source_path, const char *output_path,
      *   --target=native -> iron_lir_emit_c (src/lir/emit_c.c, the canonical native emitter)
      * Both emitters return an arena-allocated const char * with identical error
      * semantics. The web emitter prepends #include <emscripten/emscripten.h>
-     * and synthesizes a main() wrapper + frame callback for the function whose
-     * fn->web_frame_captures was populated by iron_lir_web_main_loop_split. */
+     * and gives the browser the function iron_lir_web_main_loop_split made of
+     * the frame loop. */
     const char *c_src;
     if (opts.target == IRON_TARGET_WEB) {
         c_src = emit_web_module(ir_module, &arena, &diags, &optimize_info,

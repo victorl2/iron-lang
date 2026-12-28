@@ -370,7 +370,6 @@ static void types_visit_func(TypeReach *tr, const IronLIR_Func *fn) {
     types_visit(tr, fn->return_type);
     for (int i = 0; i < fn->param_count; i++) types_visit(tr, fn->params[i].type);
     types_visit_captures(tr, fn->capture_metadata, fn->capture_count);
-    types_visit_captures(tr, fn->web_frame_captures, fn->web_frame_capture_count);
     for (int b = 0; b < fn->block_count; b++) {
         const IronLIR_Block *blk = fn->blocks[b];
         for (int k = 0; k < blk->instr_count; k++) {
