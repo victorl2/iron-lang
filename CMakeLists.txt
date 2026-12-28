@@ -8645,6 +8645,14 @@ if(NOT WIN32)
   set_tests_properties(debug_tuple_names PROPERTIES TIMEOUT 120
     ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1:detect_stack_use_after_return=1")
 endif()
+# A --debug build names enums, optionals, maps and tuples for the debugger
+# after their declaration (#2492).
+if(NOT WIN32)
+  add_test(NAME debug_type_anchors
+           COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/debug/debug_type_anchors.sh
+                   $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+  set_tests_properties(debug_type_anchors PROPERTIES TIMEOUT 600)
+endif()
 # A generic instance's statements keep their own lines in a --debug build
 # (#722).
 if(NOT WIN32)

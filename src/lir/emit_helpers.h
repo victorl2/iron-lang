@@ -65,6 +65,9 @@ typedef struct {
     Iron_StrBuf    lifted_funcs;
     Iron_StrBuf    implementations;
     Iron_StrBuf    main_wrapper;
+    /* --debug: the variables that name a type for the debugger, written last,
+     * where every type is declared (see emit_debug_type_anchor). */
+    Iron_StrBuf    debug_anchors;
 
     /* General emission state */
     char        **emitted_optionals;             /* stb_ds string array */
