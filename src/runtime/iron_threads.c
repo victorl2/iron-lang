@@ -1328,17 +1328,29 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name) {
 
 /* ── Iron_Channel ────────────────────────────────────────────────────────── */
 
+/* The items lie in the ring itself, each in `item_size` bytes: a send copies
+ * the value in and a receive copies it out, with no allocation per item
+ * (#3542). A ring that would be large starts with fewer slots than the
+ * capacity and grows to it as items queue up, so a channel with room for a
+ * million items costs only what it has held. */
+#define CHANNEL_FIRST_BYTES 65536u
+
 struct Iron_Channel {
-    void          **ring;
+    unsigned char  *ring;
+    size_t          item_size;
     int             capacity;
-    int             head;
-    int             tail;
+    int             slots;      /* allocated so far, at most `capacity` */
+    int             head;       /* the slot of the oldest item */
     int             count;
+    int             receivers;  /* waiting for an item */
+    int             senders;    /* waiting for room */
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */
-    /* Beside each place of `ring` (#3088): with an item, what its sender
+    /* Beside each of the `capacity` places (#3088), which are gone round as
+     * items go in (`lent_tail`) and out (`lent_head`), however many slots
+     * the ring has by now: with an item, what its sender
      * told (iron_lent_tell); in a free place, what the task that took the
      * item out told, for the one that sends into it next, which could not
      * have gone on before. NULL until somebody tells something. The second
@@ -1347,6 +1359,7 @@ struct Iron_Channel {
      * channel do not wait for each other). `sender` and `receiver` are the
      * first ones (iron_lent_self), `more` says that there was another. */
     void          **lent;
+    int             lent_head, lent_tail;
     uint64_t        sender, receiver;
     bool            more;
 };
@@ -1357,35 +1370,48 @@ struct Iron_Channel {
  * 1 without a word, and a capacity above the C int range another number.
  * Generated code calls through the macro of the same name, which passes
  * IRON_SITE. */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line) {
+static unsigned char *channel_ring(size_t slots, size_t item_size) {
+    if (slots > SIZE_MAX / item_size) iron_oom_abort("iron_threads.c:channel ring");
+    unsigned char *ring = (unsigned char *)iron_mem_alloc_aligned(slots * item_size, IRON_CACHELINE);
+    if (!ring) iron_oom_abort("iron_threads.c:channel ring");
+    return ring;
+}
+
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line) {
     if (capacity < 1 || capacity > INT_MAX) {
         iron_panic_channel_capacity(site_file, site_line, capacity);
     }
-    return Iron_channel_create((int)capacity);
-}
-
-Iron_Channel *Iron_channel_create(int capacity) {
-    if (capacity < 1) iron_panic_channel_capacity(NULL, 0, capacity);
+    if (item_size == 0) item_size = 1;   /* an object without fields */
     Iron_Channel *ch = (Iron_Channel *)iron_mem_alloc_aligned(sizeof(Iron_Channel), _Alignof(Iron_Channel));
     if (!ch) iron_oom_abort("iron_threads.c:Iron_channel_create channel");
 
-    ch->ring     = (void **)malloc((size_t)capacity * sizeof(void *));
-    if (!ch->ring) iron_oom_abort("iron_threads.c:Iron_channel_create ring");
-    ch->capacity = capacity;
-    ch->head     = 0;
-    ch->tail     = 0;
-    ch->count    = 0;
-    ch->lent     = NULL;
-    ch->sender   = 0;
-    ch->receiver = 0;
-    ch->more     = false;
+    size_t first = CHANNEL_FIRST_BYTES / item_size;
+    if (first < 1) first = 1;
+    ch->item_size = item_size;
+    ch->capacity  = (int)capacity;
+    ch->slots     = (size_t)capacity < first ? (int)capacity : (int)first;
+    ch->ring      = channel_ring((size_t)ch->slots, item_size);
+    ch->head      = 0;
+    ch->count     = 0;
+    ch->receivers = 0;
+    ch->senders   = 0;
+    ch->lent      = NULL;
+    ch->lent_head = 0;
+    ch->lent_tail = 0;
+    ch->sender    = 0;
+    ch->receiver  = 0;
+    ch->more      = false;
     IRON_ATOMIC_U64_INIT(ch->refs, 1);
 
     IRON_MUTEX_INIT(ch->lock);
     IRON_COND_INIT(ch->not_full);
     IRON_COND_INIT(ch->not_empty);
     return ch;
+}
+
+Iron_Channel *Iron_channel_create(int capacity) {
+    return (Iron_channel_create_of)(capacity, sizeof(void *), NULL, 0);
 }
 
 /* send and recv have no failure to report: they wait. A channel that is
@@ -1397,6 +1423,26 @@ static IRON_NORETURN void channel_gone(const char *what) {
     fprintf(stderr, "iron: panic: %s on a channel that was already released\n", what);
     fflush(stderr);
     abort();
+}
+
+/* The slot `i` places after the oldest item. */
+static inline void *channel_slot(const Iron_Channel *ch, int i) {
+    int at = i < ch->slots - ch->head ? ch->head + i : i - (ch->slots - ch->head);
+    return ch->ring + (size_t)at * ch->item_size;
+}
+
+/* Every slot is taken and the capacity is not reached: twice the slots, the
+ * items moved to the start in their order. */
+static void channel_grow(Iron_Channel *ch) {
+    int slots = ch->slots > ch->capacity / 2 ? ch->capacity : ch->slots * 2;
+    unsigned char *ring = channel_ring((size_t)slots, ch->item_size);
+    size_t before_wrap = (size_t)(ch->slots - ch->head) * ch->item_size;
+    memcpy(ring, ch->ring + (size_t)ch->head * ch->item_size, before_wrap);
+    memcpy(ring + before_wrap, ch->ring, (size_t)ch->head * ch->item_size);
+    iron_mem_free_aligned(ch->ring);
+    ch->ring  = ring;
+    ch->slots = slots;
+    ch->head  = 0;
 }
 
 /* This thread goes on from what stands beside the place `at` and leaves
@@ -1426,57 +1472,72 @@ static void channel_party(Iron_Channel *ch, uint64_t *first) {
     else ch->more = true;
 }
 
-void Iron_channel_send(Iron_Channel *ch, void *item) {
+/* The oldest item, moved out. The lock is held and there is one. Answers
+ * as channel_lent does. */
+static bool channel_pop(Iron_Channel *ch, void *out) {
+    channel_party(ch, &ch->receiver);
+    bool stop = CHANNEL_LENT(ch, ch->lent_head, false);
+    if (++ch->lent_head == ch->capacity) ch->lent_head = 0;
+    memcpy(out, channel_slot(ch, 0), ch->item_size);
+    if (++ch->head == ch->slots) ch->head = 0;
+    ch->count--;
+    if (ch->senders > 0) IRON_COND_SIGNAL(ch->not_full);
+    return stop;
+}
+
+void Iron_channel_put(Iron_Channel *ch, const void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == ch->capacity) {
         iron_sched_why("room in a full channel (send)", NULL);
+        ch->senders++;
         IRON_COND_WAIT(ch->not_full, ch->lock);
+        ch->senders--;
     }
     channel_party(ch, &ch->sender);
-    bool stop = CHANNEL_LENT(ch, ch->tail, true);
-    ch->ring[ch->tail] = item;
-    ch->tail = (ch->tail + 1) % ch->capacity;
+    bool stop = CHANNEL_LENT(ch, ch->lent_tail, true);
+    if (++ch->lent_tail == ch->capacity) ch->lent_tail = 0;
+    if (ch->count == ch->slots) channel_grow(ch);
+    memcpy(channel_slot(ch, ch->count), item, ch->item_size);
     ch->count++;
-    IRON_COND_SIGNAL(ch->not_empty);
+    if (ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
 }
 
-void *Iron_channel_recv(Iron_Channel *ch) {
+void Iron_channel_take(Iron_Channel *ch, void *out) {
     if (!ch) channel_gone("recv");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == 0) {
         iron_sched_why("an item in an empty channel (recv)", NULL);
+        ch->receivers++;
         IRON_COND_WAIT(ch->not_empty, ch->lock);
+        ch->receivers--;
     }
-    channel_party(ch, &ch->receiver);
-    bool stop    = CHANNEL_LENT(ch, ch->head, false);
-    void *item   = ch->ring[ch->head];
-    ch->head     = (ch->head + 1) % ch->capacity;
-    ch->count--;
-    IRON_COND_SIGNAL(ch->not_full);
+    bool stop = channel_pop(ch, out);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+}
+
+/* The channel of pointers of C callers (Iron_channel_create). */
+void Iron_channel_send(Iron_Channel *ch, void *item) {
+    Iron_channel_put(ch, &item);
+}
+
+void *Iron_channel_recv(Iron_Channel *ch) {
+    void *item;
+    Iron_channel_take(ch, &item);
     return item;
 }
 
 bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
     if (!ch || !out) return false;
     IRON_MUTEX_LOCK(ch->lock);
-    if (ch->count == 0) {
-        IRON_MUTEX_UNLOCK(ch->lock);
-        return false;
-    }
-    channel_party(ch, &ch->receiver);
-    bool stop = CHANNEL_LENT(ch, ch->head, false);
-    *out     = ch->ring[ch->head];
-    ch->head = (ch->head + 1) % ch->capacity;
-    ch->count--;
-    IRON_COND_SIGNAL(ch->not_full);
+    bool found = ch->count > 0;
+    bool stop  = found && channel_pop(ch, out);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
-    return true;
+    return found;
 }
 
 /* There is no close: a channel ends when its last holder lets go of it
@@ -1485,31 +1546,20 @@ bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
  * value made of zero bytes; a close added later must make recv a `T?` and
  * send report the closed channel in the same change (#1878). */
 
-/* Phase 37 rc-balance (M5): element-drop-aware channel destroy.
- *
- * Drains undelivered items before freeing the ring. Every queued slot is a
- * malloc'd box from the generated Iron_Channel_<T>_send glue
- * (emit_helpers.c). The runtime is type-erased here, so the per-T glue
- * threads `elem_drop` — a pointer to the element type's destructor
- * trampoline (rc release / FileHandle close / user drop body) — which runs
- * on each still-queued box payload BEFORE the box memory is reclaimed.
- * elem_drop == NULL preserves the historical box-free-only behavior for
- * trivially-destructible T (closes the STDLIB-08 documented gap when the
- * glue passes a real trampoline). */
 void Iron_channel_retain(Iron_Channel *ch) {
     if (ch) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(ch->refs, 1);
 }
 
+/* `elem_drop` is given the slot of each item that nobody received (the glue
+ * of an element type that has something to release), NULL when there is
+ * nothing to do for them. */
 void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
     if (!ch || !iron_shared_release(&ch->refs)) return;
-    for (int i = 0; i < ch->count; i++) {
-        void *box = ch->ring[(ch->head + i) % ch->capacity];
-        if (box && elem_drop) elem_drop(box);
-        free(box);
-    }
+    if (elem_drop)
+        for (int i = 0; i < ch->count; i++) elem_drop(channel_slot(ch, i));
+    iron_mem_free_aligned(ch->ring);
     for (int i = 0; ch->lent && i < ch->capacity; i++) iron_lent_told_free(ch->lent[i]);
     free(ch->lent);
-    free(ch->ring);
     IRON_MUTEX_DESTROY(ch->lock);
     IRON_COND_DESTROY(ch->not_full);
     IRON_COND_DESTROY(ch->not_empty);
@@ -1517,9 +1567,6 @@ void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
 }
 
 void Iron_channel_destroy(Iron_Channel *ch) {
-    /* Back-compat shim: existing emit_helpers.c glue calls this arity.
-     * Elements with a non-trivial drop leak on this path — the glue must
-     * migrate to Iron_channel_destroy_with (see M5 report). */
     Iron_channel_destroy_with(ch, NULL);
 }
 
