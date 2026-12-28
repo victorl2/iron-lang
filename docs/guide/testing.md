@@ -38,7 +38,7 @@ test "median of nothing" {
 | `ironc test file.iron` | one file |
 
 - The status is 1 when a test fails. The others still run.
-- `main` is not run. A file `tests/test_x.iron` with its own `func main()` is a program of its own: it passes when it ends with status 0.
+- `main` is not run, and a file with only tests needs none. A file `tests/test_x.iron` with its own `func main()` is a program of its own: it passes when it ends with status 0.
 - Tests run at the same time: give each its own temporary file.
 
 ## Comparing

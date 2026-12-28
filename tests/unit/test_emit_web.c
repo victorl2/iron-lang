@@ -1,18 +1,8 @@
-/* test_emit_web.c — Unity snapshot tests for emit_web_module (WEB-EMIT-05..08).
+/* test_emit_web.c: the C file of a --target=web build (src/lir/emit_web.c).
  *
- * Builds a hand-constructed IronLIR_Module with a canonical
- * while(!WindowShouldClose()) function named "main_loop" and a captured local
- * "score", runs iron_lir_web_main_loop_split to populate web_frame_captures,
- * then calls emit_web_module and asserts the emitted C contains the required
- * Emscripten API calls and struct shape.
- *
- * Tests:
- *   test_emit_web_emits_emscripten_include         WEB-EMIT-06
- *   test_emit_web_emits_main_loop_arg_with_zero_zero  WEB-EMIT-07
- *   test_emit_web_shutdown_branch_textual_order    WEB-EMIT-08
- *   test_emit_web_frame_state_struct_named_after_func  WEB-EMIT-05
- *   test_emit_web_no_iron_main_function            (no native body in web output)
- *   test_emit_web_clean_boundary_invariant         WEB-EMIT-05 structural invariant
+ * Builds a `main` with a frame loop by hand, splits it
+ * (iron_lir_web_main_loop_split) and reads what emit_web_module writes. What
+ * the C does when it runs is tests/raylib/run_web.sh.
  */
 
 #include "unity.h"
@@ -64,10 +54,10 @@ static Iron_FuncDecl *make_decl(Iron_Arena *a, const char *name) {
 
 /* ── Canonical module builder ────────────────────────────────────────────── *
  *
- * Builds an IronLIR_Module with one function "main_loop" containing:
+ * Builds an IronLIR_Module with one function "main" containing:
  *
  *   entry:
- *     %score = alloca Int  ("score")   <- outer-scope local to be captured
+ *     %score = alloca Int  ("score")   <- a local the loop goes on using
  *     %zero  = const_int 0
  *     store %score, %zero
  *     call InitWindow(800, 600, null)
@@ -87,11 +77,6 @@ static Iron_FuncDecl *make_decl(Iron_Arena *a, const char *name) {
  *
  *   loop_exit:
  *     return void
- *
- * After iron_lir_web_main_loop_split(..., IRON_TARGET_WEB):
- *   fn->web_frame_capture_count == 1
- *   fn->web_frame_captures[0].name == "score"
- *   fn->web_frame_captures[0].is_mutable == true
  */
 static bool g_twin_slots; /* two more locals: another "score" and one without a name */
 
@@ -107,8 +92,7 @@ static IronLIR_Module *build_canonical_module_with_captures(Iron_Arena *a) {
     Iron_FuncDecl *init_decl = make_decl(a, "InitWindow");
     Iron_FuncDecl *wsc_decl  = make_decl(a, "WindowShouldClose");
 
-    /* Use "main_loop" as the function name so FrameState_main_loop appears. */
-    IronLIR_Func  *fn        = iron_lir_func_create(mod, "main_loop", NULL, 0, void_type);
+    IronLIR_Func  *fn        = iron_lir_func_create(mod, "main",      NULL, 0, void_type);
     IronLIR_Block *entry     = iron_lir_block_create(fn, "entry");
     IronLIR_Block *loop_hdr  = iron_lir_block_create(fn, "loop_header");
     IronLIR_Block *loop_body = iron_lir_block_create(fn, "loop_body");
@@ -173,8 +157,7 @@ static IronLIR_Module *build_canonical_module_with_captures(Iron_Arena *a) {
 }
 
 /* Helper: run the split pass + emit_web_module on a fresh module, return the
- * emitted C string (arena-allocated). Asserts that no errors occurred and that
- * web_frame_capture_count > 0. */
+ * emitted C string (arena-allocated). */
 static const char *build_and_emit(void) {
     Iron_Arena ir_arena = iron_arena_create(1024 * 512);
     iron_types_init(&ir_arena);
@@ -182,7 +165,7 @@ static const char *build_and_emit(void) {
 
     iron_lir_web_main_loop_split(mod, &g_arena, &g_diags, IRON_TARGET_WEB);
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
-    TEST_ASSERT_GREATER_THAN_INT(0, mod->funcs[0]->web_frame_capture_count);
+    TEST_ASSERT_NOT_NULL(mod->web_frame);
 
     IronLIR_OptimizeInfo opt_info;
     memset(&opt_info, 0, sizeof(opt_info));
@@ -219,51 +202,30 @@ void test_emit_web_emits_main_loop_arg_with_zero_zero(void) {
     TEST_ASSERT_LESS_THAN_INT(200, (int)(suffix - call));
 }
 
-/* ── Test 3: WEB-EMIT-08 — shutdown branch textual order ─────────────────── */
+/* ── Test 3: the end of the program ─────────────────────────────────────── */
 
-void test_emit_web_shutdown_branch_textual_order(void) {
+void test_emit_web_last_round_ends_the_program(void) {
     const char *c = build_and_emit();
     TEST_ASSERT_NOT_NULL(c);
-
-    /* Find the frame callback function signature */
-    const char *cb = strstr(c, "_frame_cb(void *state_arg)");
-    TEST_ASSERT_NOT_NULL(cb);
-
-    /* WEB-EMIT-08: in textual order inside the callback:
-     * WindowShouldClose() -> CloseWindow() -> iron_runtime_shutdown()
-     * -> free( -> emscripten_cancel_main_loop() */
-    const char *p = cb;
-    p = strstr(p, "WindowShouldClose()");      TEST_ASSERT_NOT_NULL(p); p++;
-    p = strstr(p, "CloseWindow()");            TEST_ASSERT_NOT_NULL(p); p++;
-    p = strstr(p, "iron_runtime_shutdown()");  TEST_ASSERT_NOT_NULL(p); p++;
-    p = strstr(p, "free(");                    TEST_ASSERT_NOT_NULL(p); p++;
-    p = strstr(p, "emscripten_cancel_main_loop()"); TEST_ASSERT_NOT_NULL(p);
+    const char *p = strstr(c, "static void iron_web_frame(void *unused) {");
+    TEST_ASSERT_NOT_NULL(p);
+    p = strstr(p, "if (" IRON_WEB_FRAME_FUNC "()) return;"); TEST_ASSERT_NOT_NULL(p);
+    p = strstr(p, "emscripten_cancel_main_loop();");         TEST_ASSERT_NOT_NULL(p);
+    p = strstr(p, "iron_web_exit();");                       TEST_ASSERT_NOT_NULL(p);
+    const char *exit_fn = strstr(c, "static void iron_web_exit(void) {");
+    TEST_ASSERT_NOT_NULL(exit_fn);
+    TEST_ASSERT_NOT_NULL(strstr(exit_fn, "iron_runtime_shutdown();"));
 }
 
-/* ── Test 4: WEB-EMIT-05 — FrameState struct named after the function ─────── */
+/* ── Test 4: main starts the loop, and is not left by a return of its own ── */
 
-void test_emit_web_frame_state_struct_named_after_func(void) {
+void test_emit_web_main_starts_the_loop(void) {
     const char *c = build_and_emit();
     TEST_ASSERT_NOT_NULL(c);
-    /* Struct type is FrameState_main_loop */
-    TEST_ASSERT_NOT_NULL(strstr(c, "FrameState_main_loop"));
-    /* Captured local "score" appears as a field in the struct */
-    TEST_ASSERT_NOT_NULL(strstr(c, "score"));
-}
-
-/* ── Test 5: No native Iron_main_loop body in the web output ─────────────── */
-
-void test_emit_web_no_iron_main_function(void) {
-    const char *c = build_and_emit();
-    TEST_ASSERT_NOT_NULL(c);
-
-    /* The main-loop function's original body was split into callback + wrapper.
-     * emit_func_body is deliberately NOT called on the main-loop function, so
-     * no definition starting with "void Iron_main_loop(" should appear. */
-    TEST_ASSERT_NULL(strstr(c, "void Iron_main_loop("));
-
-    /* The web wrapper "int main(" MUST be present instead. */
-    TEST_ASSERT_NOT_NULL(strstr(c, "int main("));
+    TEST_ASSERT_NOT_NULL(strstr(c, "bool Iron_main(void) {"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "bool " IRON_WEB_FRAME_FUNC "(void) {"));
+    TEST_ASSERT_NOT_NULL(strstr(c, "if (Iron_main()) emscripten_set_main_loop_arg("));
+    TEST_ASSERT_NOT_NULL(strstr(c, "else iron_web_exit();"));
 }
 
 /* ── Test 7: extern prototypes + struct bodies present in web output ──────
@@ -418,41 +380,29 @@ void test_emit_web_clean_boundary_invariant(void) {
 /* ── Two locals of one name, and one without a name (#3149) ─────────────────
  *
  * Two variables of different scopes, or a variable and a parameter of an
- * inlined callee, have the same name. Each is a field of its own: one field
- * for both let the second overwrite the first. */
-void test_emit_web_locals_of_one_name_are_two_fields(void) {
+ * inlined callee, have the same name. Each is a static of its own: one for
+ * both let the second overwrite the first. */
+void test_emit_web_locals_of_one_name_are_two_statics(void) {
     g_twin_slots = true;
     const char *c = build_and_emit();
     g_twin_slots = false;
     TEST_ASSERT_NOT_NULL(c);
-    TEST_ASSERT_NULL(strstr(c, "(anon)"));
-
-    const char *body = strstr(c, "typedef struct FrameState_main_loop {");
-    TEST_ASSERT_NOT_NULL(body);
-    char type[3][64], field[3][64];
-    TEST_ASSERT_EQUAL_INT(6, sscanf(strchr(body, '{') + 1,
-        " %63s %63[^;]; %63s %63[^;]; %63s %63[^;];",
-        type[0], field[0], type[1], field[1], type[2], field[2]));
-    TEST_ASSERT_EQUAL_STRING("int64_t", type[0]);
-    TEST_ASSERT_EQUAL_STRING("score", field[0]);
-    TEST_ASSERT_EQUAL_STRING("bool", type[1]);
-    TEST_ASSERT_EQUAL_STRING("int64_t", type[2]);
-    TEST_ASSERT_TRUE(strcmp(field[0], field[1]) != 0);
-    TEST_ASSERT_TRUE(strcmp(field[0], field[2]) != 0);
-    TEST_ASSERT_TRUE(strcmp(field[1], field[2]) != 0);
-
-    /* The callback stores to each of the three once. */
-    const char *cb = strstr(c, "main_loop_frame_cb(void *state_arg) {");
-    TEST_ASSERT_NOT_NULL(cb);
-    const char *end = strstr(cb, "\n}\n");
-    TEST_ASSERT_NOT_NULL(end);
+    int longs = 0, bools = 0;
+    for (const char *p = c; (p = strstr(p, "static int64_t iron_web_local_")); p++) longs++;
+    for (const char *p = c; (p = strstr(p, "static bool iron_web_local_")); p++) bools++;
+    TEST_ASSERT_EQUAL_INT(2, longs);
+    TEST_ASSERT_EQUAL_INT(1, bools);
     for (int i = 0; i < 3; i++) {
-        char text[96];
-        snprintf(text, sizeof(text), "_e->%s = ", field[i]);
-        const char *at = strstr(cb, text);
-        TEST_ASSERT_TRUE_MESSAGE(at && at < end, text);
-        const char *again = strstr(at + 1, text);
-        TEST_ASSERT_TRUE_MESSAGE(!again || again > end, text);
+        char text[48];
+        snprintf(text, sizeof(text), " iron_web_local_%d;", i);
+        const char *at = strstr(c, text);
+        TEST_ASSERT_NOT_NULL_MESSAGE(at, text);
+        TEST_ASSERT_NULL_MESSAGE(strstr(at + 1, text), text);
+        /* Named in both functions, and not after either. */
+        snprintf(text, sizeof(text), " iron_web_local_%d\n", i);
+        at = strstr(at, text);
+        TEST_ASSERT_NOT_NULL_MESSAGE(at, text);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(at + 1, text), text);
     }
 }
 
@@ -462,11 +412,10 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_emit_web_emits_emscripten_include);
     RUN_TEST(test_emit_web_emits_main_loop_arg_with_zero_zero);
-    RUN_TEST(test_emit_web_shutdown_branch_textual_order);
-    RUN_TEST(test_emit_web_frame_state_struct_named_after_func);
-    RUN_TEST(test_emit_web_no_iron_main_function);
+    RUN_TEST(test_emit_web_last_round_ends_the_program);
+    RUN_TEST(test_emit_web_main_starts_the_loop);
     RUN_TEST(test_emit_web_extern_prototypes_and_struct_bodies);
     RUN_TEST(test_emit_web_clean_boundary_invariant);
-    RUN_TEST(test_emit_web_locals_of_one_name_are_two_fields);
+    RUN_TEST(test_emit_web_locals_of_one_name_are_two_statics);
     return UNITY_END();
 }
