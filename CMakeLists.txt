@@ -4229,6 +4229,17 @@ if(UNIX)
         LABELS "integration" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "tuple_apart_matrix (OK|SKIPPED)")
 
+    # An init that panics drops the fields of self it has stored, each once,
+    # and nothing of its caller, of another object or of another thread
+    # (#2470).
+    add_test(NAME test_init_cleanup_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/init_cleanup_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_init_cleanup_matrix PROPERTIES
+        LABELS "integration" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "init_cleanup_matrix OK")
+
     # A value is owned however deep its type is nested (#3034, #2267): what
     # the innermost of 30 objects holds, by what each object holds the next
     # one in, by use. Each program does what it does with 3 objects, and
