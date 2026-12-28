@@ -997,7 +997,7 @@ bool iron_check_ifaces_imports(const char *source, size_t skip, Iron_Arena *aren
         char *mine = NULL;
         const char *s = f ? S.old.bytes + f->import : NULL, *stop = f ? s + f->import_len : NULL;
         if (!f || f->text.b != now->digest.b) {
-            ok = imports_of(now, &mine);
+            if (ON("kept imports")) ok = imports_of(now, &mine);
             s = mine;
             stop = mine + arrlen(mine);
         }
