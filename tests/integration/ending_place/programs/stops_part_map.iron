@@ -1,0 +1,16 @@
+-- A map in a global that is still ending.
+object D { var id: Int
+    init(i: Int) { self.id = i }
+    drop { println("drop {self.id}")
+        if self.id == 1 { o.m = table(9) } } }
+func table(i: Int) -> Map[Int, D] {
+    var m = Map[Int, D]()
+    m.put(i, D(i))
+    return m
+}
+object O { var b: D
+    var m: Map[Int, D]
+    init() { self.b = D(1)
+        self.m = table(2) } }
+var o = O()
+func main() { println("end") }

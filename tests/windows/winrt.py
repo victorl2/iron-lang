@@ -38,7 +38,8 @@ RELEASE = "https://github.com/victorl2/iron-lang/releases/download/dev/"
 # What the published bundle is compiled from.
 # The programs of Wine the tests run, by name from PATH (#1797).
 WINE_PROGRAMS = ("wine", "wineserver")
-RUNTIME_SOURCES = ["src/runtime", "src/stdlib", "src/util", "src/vendor", "scripts/rt/build_windows_bundle.sh"]
+RUNTIME_SOURCES = ["src/runtime", "src/stdlib", "src/util", "src/vendor", "scripts/rt/build_windows_bundle.sh",
+                   "scripts/rt/assign_imports.sh"]
 # What a bundle built here is made from besides those.
 BUILD_INPUTS = ["scripts/rt/winsdk.py", "src/cli/toolchain_pins.h", "tests/windows/adapter_imports.c"]
 
