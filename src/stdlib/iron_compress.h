@@ -44,6 +44,7 @@
 #define IRON_COMPRESS_ZSTD 0
 #define IRON_COMPRESS_GZIP 1
 #define IRON_COMPRESS_LZ4  2
+#define IRON_COMPRESS_ZLIB 3
 
 /* The most bytes a String holds, and so the most a whole-buffer result or
  * a line can be. */

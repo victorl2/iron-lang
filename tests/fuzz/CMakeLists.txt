@@ -124,7 +124,7 @@ target_compile_options(iron_compress PRIVATE
     -g)
 target_link_options(iron_compress PUBLIC
     -fsanitize=address,undefined)
-foreach(_fmt zstd:0 gzip:1 lz4:2)
+foreach(_fmt zstd:0 gzip:1 lz4:2 zlib:3)
     string(REPLACE ":" ";" _pair "${_fmt}")
     list(GET _pair 0 _name)
     list(GET _pair 1 _id)
