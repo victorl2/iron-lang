@@ -25,9 +25,11 @@ extern char **environ;
 
 #include "util/io_record.h"   /* last: what is read here is recorded */
 
-/* What is read below changes only how much of a check is done again, never
- * what it reports, so the kept result of the whole command does not depend
- * on it: the calls are the plain ones, `(fopen)` and `(stat)`. */
+/* The table and the compiler's identity change only how much of a check is
+ * done again, never what it reports, so the kept result of the whole command
+ * does not depend on them: those calls are the plain ones, `(fopen)` and
+ * `(stat)`. The files an argument names and `iron.toml` are recorded like
+ * any other input (digest_file). */
 
 /* Bump when a pass that is left out, or the key, changes meaning in a way
  * the compiler's own identity does not show (it is in the key as well). */
@@ -71,11 +73,11 @@ static bool set_to(const char *name, const char *value) {
 #ifndef _WIN32
 static bool digest_file(Iron_Digest *d, const char *path) {
     struct stat st;
-    if ((stat)(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
         iron_digest_word(d, 0);
         return false;
     }
-    FILE *f = (fopen)(path, "rb");
+    FILE *f = fopen(path, "rb");
     if (!f) return false;
     char buf[16384];
     size_t n;
