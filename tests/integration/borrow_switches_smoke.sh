@@ -142,7 +142,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 - report.json <<'PY' || fail "report.json"
 import json, sys
 r = json.load(open(sys.argv[1]))
-assert r["version"] == 1
+assert r["version"] == 2
 names = {(f["group"], f["name"]): f for f in r["functions"]}
 assert names[("package", "main")]["stamp"] == "verified"
 assert names[("package", "main")]["enforcement"] == "on"

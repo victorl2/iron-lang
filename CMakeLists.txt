@@ -330,6 +330,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_reach.c
+    src/analyzer/borrow_entry.c
     src/analyzer/borrow_elide.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
@@ -3624,6 +3625,14 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # What an entry point reaches that is taken on trust (#3338).
+    add_test(NAME test_borrow_entry
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/borrow_entry_test.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_borrow_entry PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "borrow_entry_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name
