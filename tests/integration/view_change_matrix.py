@@ -52,10 +52,9 @@ OPS = {
 # left out of the program that is run. (row, change, element) -> issue; the
 # element "" is any. Take the entry out when the issue is closed.
 HELD = {}
-for _row in ("fixed", "bounded"):
-    HELD[(_row, "free", "")] = "#2442"   # passes check, fails in the C compiler
-NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take"}   # they change the length
-NOT_BOUNDED = {"take"}                                              # E0211: a plain value
+# (they change the length, or need a list with storage of its own)
+NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take", "free"}
+NOT_BOUNDED = {"take", "free"}                                      # E0211, E0220: a plain value
 
 ELEMENTS = {
     "String": dict(first="[name(1), name(2)]", other="[name(3), name(4)]", v="name(7)",

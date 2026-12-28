@@ -260,6 +260,10 @@ for mode in dev release; do
             [ -n "${fn}" ] || continue
             theirs="$(grep -E "^[A-Za-z].*[ *]${fn}\(.*\);$" ".iron-build/${name}-stub.c" | grep -v '^static ' | head -1)"
             [ -n "${theirs}" ] || continue
+            # (How the library's own body is compiled, which a stub does not
+            # say and a call does not depend on: iron_runtime.h.)
+            proto="${proto#IRON_NO_TRE }"; proto="${proto#IRON_NO_TRE_WASM }"
+            theirs="${theirs#IRON_NO_TRE }"; theirs="${theirs#IRON_NO_TRE_WASM }"
             [ "${theirs}" = "${proto}" ] ||
                 fail "${mode} ${name}: the library declares \`${proto}\`, its consumer \`${theirs}\`"
             n=$((n + 1))
