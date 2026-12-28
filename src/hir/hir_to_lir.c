@@ -6853,6 +6853,21 @@ static IronLIR_ValueId lower_expr_as(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     return coerce_to_optional(ctx, v, target, expr ? expr->span : (Iron_Span){0});
 }
 
+/* The value a binding of type `type` starts with. An object read from a
+ * place into a binding of interface type (`val s: Shape = obj`, `Shape?` as
+ * well) is copied here, before it is converted, and `*copied` is set: a
+ * large implementor lies in a cell the conversion makes, and copying the
+ * interface value afterwards made a second cell and lost the first (#2046). */
+static IronLIR_ValueId lower_binding_init(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *init,
+                                          Iron_Type *type, bool *copied) {
+    const Iron_Type *slot = type && type->kind == IRON_TYPE_NULLABLE ? type->nullable.inner : type;
+    *copied = slot && slot->kind == IRON_TYPE_INTERFACE && init && init->type &&
+              init->type->kind == IRON_TYPE_OBJECT && iron_hir_expr_is_place(init);
+    if (!*copied) return lower_expr_as(ctx, init, type);
+    IronLIR_ValueId v = copy_for_new_owner(ctx, init, lower_expr(ctx, init), type, init->span);
+    return coerce_to_optional(ctx, v, type, init->span);
+}
+
 
 /* The run-time value of variant `vi` of a plain (payload-free) enum: its
  * explicit value, or one more than the previous variant's, as in the C
@@ -7936,7 +7951,8 @@ static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_
 }
 
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
-                                          int index, int count, bool **by_addr, int **scopes) {
+                                          const Iron_Type *param, int index, int count,
+                                          bool **by_addr, bool **handle_places, int **scopes) {
     if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
     /* A place behind a handle that an expression made is bound through
      * that handle (#2029). */
@@ -7945,6 +7961,8 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
     place_handle_end(handle);
     if (place != IRON_LIR_VALUE_INVALID) {
         mark_address_argument(ctx, by_addr, count, index);
+        if (param && (param->kind == IRON_TYPE_RC || param->kind == IRON_TYPE_WEAK_RC))
+            mark_address_argument(ctx, handle_places, count, index);
         if (!*scopes) {
             *scopes = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(int), _Alignof(int));
             if (!*scopes) iron_oom_abort("var parameter scopes");
@@ -8588,6 +8606,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * never released. */
             for (int i = 0; i < 2; i++) {
                 if (!ops[i] || !ops[i]->type) continue;
+                /* A variant without payload (`t == Tree.Empty`) owns nothing.
+                 * Its release counted as code that may change the other
+                 * operand, which was held for it in the registry. */
+                if (ops[i]->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT &&
+                    ops[i]->enum_construct.arg_count == 0) continue;
                 if (type_is_rc_like(ops[i]->type) ? rc_expr_transfers_ownership(ops[i])
                                                   : !iron_hir_expr_is_place(ops[i]))
                     note_owned_temp(ctx, &temps, ops[i], vals[i], span);
@@ -8690,6 +8713,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         bool *by_addr_flags = NULL;
         bool *plain_flags = NULL;
+        bool *handle_places = NULL;
         bool any_source = false;
         int *var_scopes = NULL;
 
@@ -8742,8 +8766,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         for (int i = 0; i < expr->call.arg_count; i++) {
             bool is_var = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
                           callee_hf->param_is_var[i];
-            IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i], i,
-                                                    expr->call.arg_count, &by_addr_flags, &var_scopes);
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i],
+                                                    is_var ? callee_hf->params[i].type : NULL, i,
+                                                    expr->call.arg_count, &by_addr_flags,
+                                                    &handle_places, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
                 arrput(args, av);
@@ -8875,6 +8901,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* PARM-02: record which args pass their binding's address. */
         call->call.args_by_addr = by_addr_flags;
         call->call.args_plain = plain_flags;
+        call->call.args_handle_place = handle_places;
         call->call.lends_source = any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
@@ -9297,7 +9324,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "__hash.create";
             } else if (strcmp(ns, "Mutex") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                 strcmp(on, "Mutex") == 0 && type->object.elem) {
-                fname = "Iron_Mutex_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_Mutex_%s_new_ranked" : "Iron_Mutex_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "Channel") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "Channel") == 0) {
@@ -9307,7 +9334,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_channel_create_i64";
             } else if (strcmp(ns, "RWLock") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "RWLock") == 0 && type->object.elem) {
-                fname = "Iron_RWLock_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_RWLock_%s_new_ranked" : "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
                        strcmp(expr->method_call.method, "_adopt") == 0 &&
@@ -9326,6 +9353,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     IronHIR_Expr *ae = expr->method_call.args[i];
                     IronLIR_ValueId av = lower_expr(ctx, ae);
                     if (borrows) note_owned_temp(ctx, &ftemps, ae, av, span);
+                    if (res_elem && i > 0) {   /* the rank, an Int */
+                        arrput(cargs, av);
+                        continue;
+                    }
                     /* Mutex(v) / RWLock(v) own their value from now on: a
                      * copy out of a place is retained or fixed up, a
                      * temporary moves in (as Map.put does). */
@@ -10652,6 +10683,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * above.) */
         bool *m_by_addr = NULL;
         bool *m_plain = NULL;
+        bool *m_handle_places = NULL;
         bool m_any_source = false;
         int *var_scopes = NULL;
         int first_arg = ufcs_static ? 1 : 0;
@@ -10663,9 +10695,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             int pi = (int)arrlen(args);
             bool is_var = callee_tf && callee_tf->param_is_var && pi < callee_tf->param_count &&
                           callee_tf->param_is_var[pi];
-            if (!callee_tf && iface_sig && pi > 0 && pi <= iface_sig->param_count)
+            const Iron_Type *var_type = is_var ? callee_tf->params[pi].type : NULL;
+            if (!callee_tf && iface_sig && pi > 0 && pi <= iface_sig->param_count) {
                 is_var = ((Iron_Param *)iface_sig->params[pi - 1])->is_var;
-            IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, pi, total_args, &m_by_addr, &var_scopes);
+                var_type = ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type;
+            }
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, var_type, pi, total_args, &m_by_addr,
+                                                    &m_handle_places, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
                 arrput(args, av);
@@ -10785,6 +10821,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         call->call.args_by_addr = m_by_addr;
         call->call.args_plain = m_plain;
+        call->call.args_handle_place = m_handle_places;
         call->call.lends_source = m_any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
@@ -14218,7 +14255,8 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 }
             }
             if (stmt->let.init) {
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied;
+                IronLIR_ValueId init_val = lower_binding_init(ctx, stmt->let.init, type, &copied);
                 tag_arena_ctor_binding(ctx, init_val, vid);
                 /* Phase 37 rc-balance (M4): a mutable rc/weak-rc/nullable-rc
                  * var that ALIASES an existing reference needs its own +1
@@ -14232,7 +14270,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
                 }
-                emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
+                if (!copied) emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Phase 37 rc-balance (M4): register the slot for scope-exit
                  * release. type_has_drop_block only covers IRON_TYPE_OBJECT,
                  * so `var r = rc T(...)` / `var w: weak rc T = ...` were
@@ -14276,7 +14314,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             hmput(ctx->var_alloca_map, vid, alloca_id);
 
             if (stmt->let.init) {
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied = false;
+                IronLIR_ValueId init_val = stmt->let.borrows
+                    ? lower_expr_as(ctx, stmt->let.init, type)
+                    : lower_binding_init(ctx, stmt->let.init, type, &copied);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
@@ -14289,7 +14330,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                  * list payload is viewed: an interface value is never
                  * copied implicitly (#1376), so it is neither fixed up nor
                  * dropped. */
-                if (!stmt->let.borrows)
+                if (!stmt->let.borrows && !copied)
                     emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
             }
             /* Phase 24 DROP-01 (Plan 24-02): push drop entry for interface-alloca binding */
@@ -14350,13 +14391,14 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                 const char *vname = iron_hir_var_name(ctx->hir, vid);
                 IronLIR_ValueId alloca_id = emit_alloca_in_entry(ctx, type, vname, span);
                 hmput(ctx->var_alloca_map, vid, alloca_id);
-                IronLIR_ValueId init_val = lower_expr_as(ctx, stmt->let.init, type);
+                bool copied;
+                IronLIR_ValueId init_val = lower_binding_init(ctx, stmt->let.init, type, &copied);
                 tag_arena_ctor_binding(ctx, init_val, vid);
                 if (ctx->current_block && !block_is_terminated(ctx->current_block)) {
                     iron_lir_store(ctx->current_func, ctx->current_block,
                                    alloca_id, init_val, span);
                 }
-                emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
+                if (!copied) emit_copy_fixup_at(ctx, stmt->let.init, type, alloca_id, span);
                 /* Push drop entry using alloca_id (is_direct_value=false → &alloca) */
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
                 arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
@@ -14850,6 +14892,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY && !set_arr_t->array.is_bounded &&
                 set_arr_t->array.elem && set_arr_t->array.elem->kind == IRON_TYPE_INTERFACE)
                 el_drop = false;
+            /* A lock or a channel is destroyed by a helper of its own
+             * (emit_owned_drop), here as at the end of a binding (#1873:
+             * the replaced one was lost). */
+            const Iron_Type *el_res = NULL;
+            if (!el_rc && resource_destroy_helper(ctx, el_t, &el_res)) el_drop = true;
             if (el_rc) {
                 if (!rc_expr_transfers_ownership(stmt->assign.value))
                     emit_rc_retain_for_type(ctx, el_t, val, span);
@@ -14937,7 +14984,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     replaced.slot = el_old;
                     replaced.type = el_t;
                 } else {
-                    emit_drop_glue_call(ctx, el_old, span);
+                    emit_owned_drop(ctx, el_old, el_t, span);
                 }
             }
         } else if (ctx->diags) {
@@ -18119,6 +18166,8 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
     iron_lir_prune_round_keeps(lir_module);
     /* The views that a function value may leave without what they read (#2963). */
     iron_lir_pin_views_over_calls(lir_module);
+    /* The views that a running task may leave without what they read (#3004). */
+    iron_lir_pin_views_of_tasks(lir_module);
 
     /* ── Pass 2: SSA construction for each function ── */
     for (int fi = 0; fi < lir_module->func_count; fi++) {
