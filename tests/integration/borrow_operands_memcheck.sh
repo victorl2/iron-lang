@@ -169,6 +169,17 @@
 #       changed_array_loop_variable_renamed_and_stored_again (#3104): the
 #       element, or what its array lies in, was taken out by value and
 #       stored again before the call.
+#       changed_array_loop_variable_replaced_where_stored_again,
+#       changed_array_loop_variable_replaced_in_a_variable,
+#       changed_array_loop_variable_replaced_all_zero (#3233): and is
+#       replaced there under the call, without memory of its own or after
+#       it was changed.
+#       changed_array_loop_variable_replaced_in_an_interface_value,
+#       changed_array_loop_variable_replaced_behind_its_owner (#3234): and
+#       what is replaced under the call only owns the element.
+#       kept_lent_array_loop_variable_own_type_replaced: a call lent the
+#       object in its own type goes on with the copy of the loop when it is
+#       replaced there.
 #       changed_loop_variable_nocopy_field, _nocopy_receiver,
 #       changed_array_loop_variable_nocopy_itself,
 #       changed_loop_variable_nocopy_stored_again,
@@ -213,6 +224,11 @@
 #   operand_kept_cost.iron              where nothing can free the operand
 #       the generated C has no retain and no pin (functions quiet_*), and
 #       where something can it has one (functions kept_*).
+#       A handle every caller holds is not counted (#3526, quiet_held_*).
+#   operand_kept/kept_lent_by_holder.iron   the calls where some caller
+#       does not hold what it lends (#3526): a field, a variable given by
+#       address beside itself, a global, an element, an object replaced
+#       whole, a function used as a value, a method of an interface.
 #   operand_kept/kept_carried_for_variable.iron   the operand is the
 #       variable of a `for` loop, or a part of it, and the callee replaces
 #       the element it copied (#2136): the keep is taken on the element.
@@ -280,6 +296,8 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#       kept_lent_type_method_changing_temporary.iron (#2617): the same
+#       for a method that changes its receiver.
 #       kept_value_receiver_behind_handle.iron,
 #       kept_lent_value_receiver_handle_replaced_by_callee.iron,
 #       stopped_lent_value_receiver_behind_handle.iron, _behind_pointer.iron,
@@ -649,6 +667,14 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
         quiet_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The guard of the bytes a lent value lies in, not the count of the
+        # handle they are read through (#3478).
+        quiet_guard_*) pat='iron_lent_guard' ;;
+        # The count of a handle the function was lent, and the one of a call
+        # through a handle in a field (#3497).
+        quiet_param_*) pat='iron_rc_retain' ;;
+        quiet_pin_*) pat='_rcpin' ;;
+        quiet_view_*) pat='iron_view_pin' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -661,13 +687,31 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     pat="${KEEPS}"
     case "${fn}" in
         kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        kept_guard_*) pat='iron_lent_guard' ;;
+        kept_param_*) pat='iron_rc_retain' ;;
+        kept_pin_*) pat='_rcpin' ;;
+        kept_view_*) pat='iron_view_pin' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 76 ] && [ "${costly}" -ge 80 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+# An operation on an atomic number is over with its one access (#3497).
+for fn in atomicint_get atomicint_add atomicint_compare_and_set atomicbool_get atomicbool_set; do
+    b="$(body "${fn}")"
+    [ -n "${b}" ] || fail "no C function for ${fn}"
+    if grep -qE 'iron_rc_retain|_copied\(&' <<< "${b}"; then echo "${b}"; fail "${fn} counts the handle of its cell"; fi
+done
+# The guard of a lock in a `val` field of an object that stays counts neither
+# the lock nor the handle it gives out, any other counts both (#3526).
+b="$(body locker_quiet_lock)"
+{ grep -q '_lent_lock(' <<< "${b}" && grep -q '_lent_get(' <<< "${b}" && grep -q '_lent_unlock(' <<< "${b}"; } ||
+    { echo "${b}"; fail "quiet_lock counts a lock or a handle that stays"; }
+b="$(body locker_kept_lock)"
+[ -n "${b}" ] || fail "no C function for kept_lock"
+if grep -q '_lent_' <<< "${b}"; then echo "${b}"; fail "kept_lock does not count what can be replaced"; fi
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

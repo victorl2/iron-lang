@@ -30,3 +30,4 @@ tests/integration/v4/regressions/for_view_slice_grown_by_function_value_panics.i
 tests/integration/v4/regressions/for_view_slice_popped_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list loses its last element (#2357, #1740)
 tests/integration/v4/regressions/for_view_slice_cleared_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list is emptied (#2357, #1740)
 tests/integration/v4/regressions/for_view_slice_replaced_by_function_value_panics.iron | B3: as for_view_slice_grown_by_function_value_panics, where the list is replaced and its buffer freed (#2357, #1740)
+tests/integration/v4/regressions/iface_list_free_in_loop.iron | B3: free() on a list inside the for loop over it is accepted, for every kind of list (#2356)
