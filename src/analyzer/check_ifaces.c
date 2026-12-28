@@ -29,8 +29,6 @@ static const char k_magic[8] = { 'I', 'R', 'I', 'F', 'A', 'C', 'E', '1' };
 /* What an entry or a file is. */
 enum {
     UNNAMED = 1,   /* applies to code that does not name it */
-    WHOLE   = 2,   /* its body is checked for each use */
-    GLOBAL  = 4,
     INIT    = 16,  /* of a file: the initializer of a global runs or reads it */
     CLOSURE = 32   /* of a file: a closure in it owns a value with a block */
 };
@@ -411,32 +409,6 @@ static bool write_iface(FILE *out, const Iron_StubBorrow *hints, const Iron_Decl
     return true;
 }
 
-/* The lines name a global by its name alone: does one of the slice (or of the
- * whole program) share it with another, or with one of the library? */
-static bool shared_global(NameAt *library) {
-    NameAt *seen = NULL;
-    bool shared = false;
-    for (ptrdiff_t i = 0; !shared && i < arrlen(S.made.entries); i++) {
-        const Entry *e = &S.made.entries[i];
-        for (uint32_t k = 0; (e->flags & GLOBAL) && k < e->name_count; k++) {
-            uint64_t name = S.made.words[e->name + k];
-            if (hmgeti(seen, name) >= 0 || hmgeti(library, name) >= 0) shared = true;
-            hmput(seen, name, 1);
-        }
-    }
-    for (ptrdiff_t n = 0; S.sliced && !shared && n < arrlen(S.now); n++) {
-        if (S.now[n].in) continue;
-        const File *f = &S.old.files[S.now[n].old];
-        for (uint32_t i = 0; i < f->entry_count; i++) {
-            const Entry *e = &S.old.entries[f->entry + i];
-            for (uint32_t k = 0; (e->flags & GLOBAL) && k < e->name_count; k++)
-                if (hmgeti(seen, S.old.words[e->name + k]) >= 0) shared = true;
-        }
-    }
-    hmfree(seen);
-    return shared;
-}
-
 /* The interfaces of the files of `program` that `wanted` says, into
  * S.made. NULL, or why they cannot be kept. */
 static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *borrow, bool all) {
@@ -513,14 +485,9 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         memset(&e, 0, sizeof(e));
         e.file = (uint32_t)made;
         bool generic = is_generic(t, generics);
-        if (generic && ON("bodies")) e.flags |= WHOLE;
         if (t->is_import && ON("imports")) e.flags |= UNNAMED;
         if (t->has_block && ON("blocks")) e.flags |= UNNAMED;
         if (t->is_extension && ON("list methods")) e.flags |= UNNAMED;
-        if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) e.flags |= GLOBAL;
-        if (d && d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->is_patch &&
-            ON("patches"))
-            e.flags |= UNNAMED;
         for (int k = 0; k < t->declare_count; k++)
             if (hmgeti(library, t->declares[k]) >= 0 && ON("library names")) e.flags |= UNNAMED;
         for (int k = 0; k < t->adds_to_count; k++)
@@ -550,7 +517,6 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
     if (hints.ctx) hints.finish(hints.ctx, NULL, NULL);
     hmfree(generics);
 
-    if (!why && ON("one name") && shared_global(library)) why = "two globals have one name";
     hmfree(library);
 
     /* A file with no declaration has no entry, and is one all the same. */
@@ -648,12 +614,14 @@ static bool join_dirty(void) {
 #ifdef IRON_CHECK_REUSE_MUTANT
 /* The hint lines of a text, or the others, one by one. */
 static const char *next_line(const char **s, const char *stop, bool hints, size_t *n) {
+    bool after_types = false;   /* the `}` of the function of the types */
     while (*s < stop) {
         const char *at = *s, *nl = memchr(at, '\n', (size_t)(stop - at));
         *s = nl ? nl + 1 : stop;
         *n = (size_t)(*s - at);
-        bool hint = strncmp(at, "//iron:", 7) == 0 ||
+        bool hint = strncmp(at, "//iron:", 7) == 0 || after_types ||
                     strncmp(at, "func " IRON_STUB_CHANGES_PREFIX, 5 + strlen(IRON_STUB_CHANGES_PREFIX)) == 0;
+        after_types = !after_types && hint && at[0] == 'f';
         if (hint == hints) return at;
     }
     return NULL;
@@ -693,7 +661,6 @@ static const char *compare_file(const File *was, const File *is) {
     if (!kept) iron_oom_abort("check_ifaces.c:compare");
     for (uint32_t k = 0; k < i; k++) kept[k] = true;
     const char *why = NULL;
-    uint32_t order = i;
     for (uint32_t x = i; x < n; x++) {
         uint32_t y = i;
         while (y < m && (kept[y] || !same_entry(&a[x], &b[y]))) y++;
@@ -703,11 +670,6 @@ static const char *compare_file(const File *was, const File *is) {
             continue;
         }
         kept[y] = true;
-        /* Globals are initialized in the order of their text. */
-        if ((a[x].flags & (GLOBAL | UNNAMED)) != 0) {
-            if (y < order && ON("order")) why = "globals changed places";
-            order = y;
-        }
     }
     for (uint32_t y = i; y < m; y++) {
         if (kept[y]) continue;
@@ -724,8 +686,7 @@ static void slice_text(const char *s, size_t n) {
     if (n) memcpy(arraddnptr(S.slice, n), s, n);
 }
 
-/* `chosen`: the entries of the store the slice takes. An entry whose body is
- * checked for each use brings its file instead. */
+/* `chosen`: the entries of the store the slice takes. */
 static void choose(bool *chosen) {
     const Store *o = &S.old;
     int *file_now = (int *)grown(NULL, sizeof(int) * (o->h->files + 1u));
@@ -765,25 +726,18 @@ static void choose(bool *chosen) {
     } while (0)
     for (uint32_t i = 0; i < o->h->entries; i++)
         if (o->entries[i].flags & UNNAMED) { chosen[i] = true; arrput(todo, (int)i); }
-    #define FILE_WORDS(now) do {                                                 \
-        uint64_t *ws_ = iron_text_words((now)->text, (size_t)((now)->end - (now)->text)); \
-        for (ptrdiff_t k_ = 0; k_ < arrlen(ws_); k_++) WORD(ws_[k_]);            \
-        arrfree(ws_);                                                            \
-    } while (0)
-    for (ptrdiff_t i = 0; i < arrlen(S.now); i++)
-        if (S.now[i].in) FILE_WORDS(&S.now[i]);
+    for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
+        if (!S.now[i].in) continue;
+        uint64_t *words = iron_text_words(S.now[i].text, (size_t)(S.now[i].end - S.now[i].text));
+        for (ptrdiff_t k = 0; k < arrlen(words); k++) WORD(words[k]);
+        arrfree(words);
+    }
     while (arrlen(todo) > 0) {
         const Entry *e = &o->entries[arrpop(todo)];
         int n = file_now[e->file];
         if (n < 0 || S.now[n].in) continue;
-        if (e->flags & WHOLE) {
-            S.now[n].in = true;
-            FILE_WORDS(&S.now[n]);
-            continue;
-        }
         for (uint32_t k = 0; k < e->word_count; k++) WORD(o->words[e->word + k]);
     }
-    #undef FILE_WORDS
     #undef WORD
     arrfree(todo);
     hmfree(seen);
@@ -911,8 +865,9 @@ static bool same_path(const Now *now, const File *f) {
     return now->path_len == f->path_len && memcmp(now->path, S.old.bytes + f->path, f->path_len) == 0;
 }
 
-/* Pairs the files with the kept ones, both in the order they are packed in,
- * and finds what changed. NULL, or why a slice cannot tell. */
+/* Pairs the files with the kept ones and finds what changed. (The order of
+ * files and declarations changes no report: globals are initialized in the
+ * order they need, and two declarations of one name are an error.) NULL, or why a slice cannot tell. */
 static const char *find_changes(void) {
     NameAt *at = NULL;
     for (uint32_t i = 0; i < S.old.h->files; i++) {
@@ -920,7 +875,7 @@ static const char *find_changes(void) {
         hmput(at, iron_name_hash(S.old.bytes + f->path, f->path_len), (int)i);
     }
     const char *why = NULL;
-    int last = -1, changed = 0;
+    int changed = 0;
     bool *there = (bool *)calloc((size_t)S.old.h->files + 1, sizeof(bool));
     if (!there) iron_oom_abort("check_ifaces.c:there");
     for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
@@ -929,8 +884,6 @@ static const char *find_changes(void) {
         if (h >= 0 && same_path(now, &S.old.files[at[h].value])) {
             now->old = at[h].value;
             there[now->old] = true;
-            if (now->old <= last && ON("order of files")) why = "the files are in another order";
-            last = now->old;
         }
         const File *f = now->old >= 0 ? &S.old.files[now->old] : NULL;
         now->in = !f || f->text.a != now->digest.a || f->text.b != now->digest.b;
@@ -1032,6 +985,44 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
     return IRON_IFACES_CLEAN;
 }
 
+/* Where the notes of a line of changes start: what is lent, held, given. */
+static const char *notes_of(const char *s, const char *stop) {
+    static const char *const k_notes[] = { " lends", " held", " gives", " passes", " while=" };
+    for (; s < stop; s++)
+        for (size_t i = 0; i < sizeof(k_notes) / sizeof(k_notes[0]); i++)
+            if ((size_t)(stop - s) >= strlen(k_notes[i]) &&
+                memcmp(s, k_notes[i], strlen(k_notes[i])) == 0)
+                return s;
+    return stop;
+}
+
+/* Does the interface x of a slice say what y does? It may say more: that a
+ * function changes anything (`all unlisted`) where the program knows what. */
+static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
+    static const char k_changes[] = "//iron:changes ";
+    const char *x_stop = x + xn, *y_stop = y + yn;
+    while (x < x_stop && y < y_stop) {
+        const char *xl = memchr(x, '\n', (size_t)(x_stop - x));
+        const char *yl = memchr(y, '\n', (size_t)(y_stop - y));
+        if (!xl) xl = x_stop;
+        if (!yl) yl = y_stop;
+        const char *xs = x, *ys = y;
+        size_t k = sizeof(k_changes) - 1;
+        if ((size_t)(xl - x) > k + 3 && (size_t)(yl - y) > k && memcmp(x, k_changes, k) == 0 &&
+            memcmp(y, k_changes, k) == 0 && memcmp(x + k, "all", 3) == 0) {
+            const char *notes = notes_of(x, xl);
+            static const char k_more[] = " unlisted";
+            bool more = (size_t)(notes - x) >= sizeof(k_more) - 1 &&
+                        memcmp(notes - (sizeof(k_more) - 1), k_more, sizeof(k_more) - 1) == 0;
+            if (more) { xs = notes; ys = notes_of(y, yl); }
+        }
+        if (xl - xs != yl - ys || memcmp(xs, ys, (size_t)(xl - xs)) != 0) return false;
+        x = xl < x_stop ? xl + 1 : x_stop;
+        y = yl < y_stop ? yl + 1 : y_stop;
+    }
+    return x == x_stop && y == y_stop;
+}
+
 /* A verifying check: what the slice said against what the program says. */
 static void verify(const Iron_DiagList *diags, Maker *sliced, const char *why) {
     if (diags->count > 0 || why) {
@@ -1050,8 +1041,8 @@ static void verify(const Iron_DiagList *diags, Maker *sliced, const char *why) {
         bool same = b && b->entry_count == a->entry_count;
         for (uint32_t k = 0; same && k < a->entry_count; k++) {
             const Entry *x = &sliced->entries[a->entry + k], *y = &S.made.entries[b->entry + k];
-            if (x->flags == y->flags && x->text_len == y->text_len &&
-                memcmp(sliced->bytes + x->text, S.made.bytes + y->text, x->text_len) == 0)
+            if (x->flags == y->flags && says_it(sliced->bytes + x->text, x->text_len,
+                                                S.made.bytes + y->text, y->text_len))
                 continue;
             fprintf(stderr, "check-ifaces: DIFFERS: in the slice\n%.*sin the program\n%.*s",
                     (int)x->text_len, sliced->bytes + x->text, (int)y->text_len,

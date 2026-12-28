@@ -6,7 +6,8 @@
  * would say of it. That is its own text with the body of each function taken
  * out and the compiler's hint lines put above (capabilities, summary, what
  * it changes and what may not be held meanwhile; analyzer/borrow_stub.h). A
- * type, an interface or a generic keeps its whole text.
+ * type, an interface or a generic keeps its whole text, bodies too: those are
+ * checked for each use, in a slice as in the program.
  *
  * The next check compares the files. When some changed, it analyzes a
  * smaller program, a slice: the changed files in full, and of the others
@@ -31,14 +32,11 @@
  *     every list, something added to a library type, a library's name;
  *   - a changed file that the initializer of a global runs, or one with an
  *     initializer that runs something of another file (E0345).
- * What a slice cannot take only the interface of (a generic, an interface
- * with default bodies: their bodies are checked for each use) brings its
- * whole file.
  *
  * Off with what turns check_reuse.h off, and with IRON_CHECK_IFACES=off.
  * IRON_CHECK_IFACES=verify checks the whole program after a slice and fails
  * when it has something to report, or when it gives a changed file another
- * interface. IRON_CHECK_IFACES_TRACE=1 says what was done and why. */
+ * interface (one that says more, `all unlisted`, will do). IRON_CHECK_IFACES_TRACE=1 says what was done and why. */
 #ifndef IRON_CHECK_IFACES_H
 #define IRON_CHECK_IFACES_H
 

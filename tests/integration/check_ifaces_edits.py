@@ -29,7 +29,7 @@ import re
 import shutil
 import tempfile
 
-from check_reuse_edits import EDITS, blocks
+from check_reuse_edits import EDITS, FLAGS, blocks
 from check_reuse_edits import run as run_it
 from check_reuse_probes import PROBES, numbered
 from stdlib_elide_parity import corpus
@@ -38,6 +38,8 @@ OURS = re.compile(rb"^check-ifaces: (?!WRONG|DIFFERS).*\n", re.M)
 WHY = re.compile(rb"^check-ifaces: (?:whole program|nothing kept): (.*)\n", re.M)
 PLAIN = re.compile(r"^(?=(?:nocopy |threadsafe )*(?:func|object|interface|enum|val|var)\b)")
 KEPT = "ifaces-v1.bin"
+ON = ["--borrow-check=on", "--borrow-check-path=vendor/=on"]
+MODES = [ON, ["--borrow-check=on", "--borrow-check-path=vendor/=off"]] + FLAGS
 LEAVE_OUT = []
 
 
@@ -80,11 +82,15 @@ class Result:
 class Kept:
     """A directory with a program and the interfaces kept of its states."""
 
-    def __init__(self, ironc, cwd, vendor):
+    def __init__(self, ironc, cwd, flags):
         self.cwd, self.prog = cwd, os.path.join(cwd, "all.iron")
         self.table, self.state = os.path.join(cwd, "table"), os.path.join(cwd, "state")
-        self.full = [ironc, "check", "--packed-source", "--borrow-check=on",
-                     "--borrow-check-path=vendor/=" + vendor]
+        self.ironc = ironc
+        self.ask(flags)
+
+    def ask(self, flags):
+        """The flags of the next checks: the interfaces kept under others do not count."""
+        self.full = [self.ironc, "check", "--packed-source", *flags]
         self.cmd = self.full + ["--borrow-cache-dir=" + self.table, "all.iron"]
         self.full += ["--no-borrow-cache", "all.iron"]
 
@@ -138,7 +144,8 @@ def one_program(ironc, texts, seed, edits, most):
     rng, res = random.Random(seed), Result()
     done, history = [], []
     with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
-        k, files = Kept(ironc, cwd, rng.choice(["on", "off"])), None
+        flags = rng.choice(MODES)
+        k, files = Kept(ironc, cwd, flags), None
         for _ in range(60):
             files = cut(rng, list(rng.choice(texts)), most)
             if files and k.start(files):
@@ -149,7 +156,11 @@ def one_program(ironc, texts, seed, edits, most):
         for step in range(edits):
             before = [(n, list(l)) for n, l in files]
             edit, i, roll = rng.choice(EDITS), rng.randrange(len(files)), rng.random()
-            if roll < 0.04 and len(files) > 3:
+            if rng.random() < 0.05:
+                flags = rng.choice(MODES)
+                k.ask(flags)
+                done.append("flags %s" % " ".join(flags))
+            elif roll < 0.04 and len(files) > 3:
                 del files[i]
                 done.append("a file gone")
             elif roll < 0.08:
@@ -159,10 +170,11 @@ def one_program(ironc, texts, seed, edits, most):
             else:
                 edit(rng, files[i][1], texts)
                 done.append("%s in %s" % (edit.__name__, files[i][0]))
-            if [list(x) for x in before] == [list(x) for x in files]:
+            if [list(x) for x in before] == [list(x) for x in files] and not done[-1].startswith("flags"):
                 continue
             history.append(before)
-            if not k.compare(res, "seed %d, after %s" % (seed, ", ".join(done)), files, last):
+            if not k.compare(res, "seed %d, %s, after %s" % (
+                    seed, " ".join(flags), ", ".join(done)), files, last):
                 break
             last = [(n, list(l)) for n, l in files]
             if history and rng.random() < (0.9 if res.last_failed else 0.2):
@@ -197,7 +209,7 @@ def one_probe(ironc, probe, seed):
     else:
         rng.choice(files)[1].extend(new.split("\n"))
     with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
-        k = Kept(ironc, cwd, "on")
+        k = Kept(ironc, cwd, MODES[0])
         if k.start(before):
             what = "probe %r, seed %d" % (probe.name, seed)
             # There, back, and there again from what the way back has kept.

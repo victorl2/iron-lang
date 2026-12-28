@@ -3660,7 +3660,7 @@ static const Iron_Node *stub_global(const char *file, const char *name, size_t l
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
         const char *n = is_global_decl(d) ? global_name(d) : NULL;
-        /* (No two globals of a program with a slice share a name.) */
+        /* (Two globals of one name in a program are an error, E0201.) */
         if (n && d->span.filename && strlen(n) == len && memcmp(n, name, len) == 0 &&
             (iron_origin_in_slice() ? !iron_origin_is_standard(d->span.filename)
                                     : strcmp(d->span.filename, file) == 0))
