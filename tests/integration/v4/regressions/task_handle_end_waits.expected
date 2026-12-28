@@ -1,0 +1,46 @@
+early return -1
+early return: 1 ended
+try no
+try: 1 ended
+block: 1 ended
+loop left by break: 3 ended
+lambda 2
+lambda: 1 ended
+assigned over: true
+awaited 2
+var handle: 2 ended
+call as a statement: 1 ended
+result of a call bound to _: 1 ended
+field: 1 ended
+object of a statement: 1 ended
+id 3
+object of an expression: 1 ended
+id 6
+interface value: 1 ended
+box: 1 ended
+heap object freed: 1 ended
+tuple 4
+tuple: 1 ended
+popped: true
+element assigned over: true
+removed: true
+list cleared: 4 ended
+list: 3 ended
+fixed array and bounded vector: 3 ended
+entry replaced: true
+entry removed: true
+map: 3 ended
+received 1
+channel: 2 ended
+locked value replaced: true
+mutex: 2 ended
+optional set to null: 1 ended
+optional: 1 ended
+optional field set to null: 1 ended
+enum given another case: 1 ended
+enum: 1 ended
+one handle left: true
+the last one ended: true
+shared object and a local after it: 2 ended
+global assigned over: true
+global set to null: 2 ended
