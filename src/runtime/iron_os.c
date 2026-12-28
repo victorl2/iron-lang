@@ -121,9 +121,19 @@ void  *iron_mem_realloc(void *ptr, size_t size) {
     IRON_VIEW_FREE_CHECK(ptr);
     return realloc(ptr, size ? size : 1);
 }
-void   iron_mem_free(void *ptr) {
+/* (Out of line, and ends in the free, so that a free with nothing pinned
+ * is two loads and a jump: it saves no register for the checks.) */
+static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    free(ptr);
+}
+void   iron_mem_free(void *ptr) {
+    if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                          atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) != 0, 0)) {
+        mem_free_checked(ptr);
+        return;
+    }
     free(ptr);
 }
 
@@ -880,8 +890,29 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
         length += (size_t)got;
         if (!regular) break;
     }
-    iron_string_seal_text(&slot[cur], length);
+    iron_string_seal_bytes(&slot[cur], length);
     return slot[cur];
+}
+
+/* read_into: the rules of read, into the program's own bytes. */
+int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_t out) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return 0;
+    uint64_t left = 0;
+    bool regular = fh_regular_left(fd, -1, &left);
+    int64_t length = 0;
+    while (length < out.len) {
+        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), -1);
+        if (got < 0) {
+            fh_fail(errno, 0);
+            length = 0;
+            break;
+        }
+        length += got;
+        if (got == 0 || !regular) break;
+    }
+    fh_end(fd);
+    return length;
 }
 
 Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
@@ -1314,6 +1345,8 @@ void iron_cond_signal(iron_cond_t *c)    { WakeConditionVariable(COND(c)); }
 void iron_cond_broadcast(iron_cond_t *c) { WakeAllConditionVariable(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { (void)c; }
 void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(SRWLOCK), 0, sizeof(l->opaque) - sizeof(SRWLOCK));
     atomic_init(RWLOCK_WRITER(l), 0);
     InitializeSRWLock(RWLOCK(l));
 }
@@ -1519,7 +1552,13 @@ static void rwlock_fail(int rc, const char *how) {
 static inline void rwlock_check(int rc, const char *how) {
     if (rc != 0) rwlock_fail(rc, how);
 }
-void iron_rwlock_init(iron_rwlock_t *l)     { rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create"); }
+_Static_assert(sizeof(pthread_rwlock_t) + 3 * sizeof(uint64_t) <= sizeof(((iron_rwlock_t *)0)->opaque),
+               "the storage of an RWLock has room for its rank");
+void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(pthread_rwlock_t), 0, sizeof(l->opaque) - sizeof(pthread_rwlock_t));
+    rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create");
+}
 void iron_rwlock_rdlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_rdlock(RWLOCK(l)), "read"); }
 void iron_rwlock_wrlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_wrlock(RWLOCK(l)), "write"); }
 void iron_rwlock_rdunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "read unlock"); }
