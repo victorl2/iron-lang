@@ -86,6 +86,19 @@ if(NOT WIN32)
     set_tests_properties(test_json_conformance PROPERTIES LABELS "stdlib")
 endif()
 
+# The same documents through the json module built with scalar code, with SIMD
+# and, where emcc is on PATH, for WebAssembly: the same values, errors and
+# positions (#3343). A fixed corpus and a short window of random documents;
+# the fuzz station moves the window, web.yml runs the WebAssembly builds.
+# (Started through prog_fuzz.py, whose seed and count the station knows.)
+if(NOT WIN32)
+    add_test(
+        NAME prog_fuzz_json_targets
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                jsontargets $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_json_targets 1 3000)
+    set_tests_properties(prog_fuzz_json_targets PROPERTIES LABELS "stdlib" TIMEOUT 3600)
+endif()
+
 # Differential fuzzing against Python's json and yyjson: a short fixed-seed
 # pass (tests/json/fuzz/run_difffuzz.sh runs longer ones).
 add_executable(ref_yyjson ${CMAKE_SOURCE_DIR}/tests/json/fuzz/ref_yyjson.c

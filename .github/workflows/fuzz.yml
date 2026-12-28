@@ -366,3 +366,50 @@ jobs:
             fuzz-shapes/fail/
           if-no-files-found: ignore
           retention-days: 30
+
+  # The json module on every target (#3343, tests/json/targets/targets.py):
+  # documents from a seed that moves with the run number, given to the module
+  # built with scalar code, with SIMD and for WebAssembly. A document two
+  # builds disagree about fails the job and is uploaded.
+  json-targets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/toolchain
+
+      - name: Install dependencies
+        run: |
+          (sudo apt-get update -o Acquire::Retries=3 || true)
+          sudo apt-get install -y cmake ninja-build clang
+
+      - name: Read pinned emsdk version
+        id: emsdk_version
+        run: echo "version=$(cat .emsdk-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ steps.emsdk_version.outputs.version }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Build ironc (Release)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -G Ninja
+          cmake --build build --target ironc
+
+      - name: Compare 200000 documents
+        env:
+          RUN: ${{ github.run_number }}
+        run: python3 tests/json/targets/targets.py build/ironc json-targets "$RUN" 200000 --web require
+
+      - name: Upload the documents the targets disagree about
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-json-targets-${{ github.run_id }}
+          path: json-targets/fail/
+          if-no-files-found: ignore
+          retention-days: 30
