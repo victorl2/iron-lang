@@ -108,11 +108,13 @@ nocopy object TaskGroup {
     }
 }
 
-//iron:noborrow
+//iron:caps none
 object Tasks {
     -- Was the task that runs this asked to stop? False in `main` and in a
     -- task of no group. A turn of a parallel `for` answers for the task the
     -- loop is in.
+    -- (a question to the runtime, which answers from a record of its own)
+    //iron:noborrow
     static func cancelled() -> Bool { return iron_task_cancelled() }
 }
 
