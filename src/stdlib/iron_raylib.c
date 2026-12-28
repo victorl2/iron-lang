@@ -8137,15 +8137,20 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* The Iron byte lists expose raylib's native-endian digest words. In
- * particular SHA-1 on little-endian targets reverses each four-byte group
- * of the usual hexadecimal digest. Write directly into the returned list. */
+/* The bytes of a digest in the order its standard gives them. The words of
+ * MD5 start with their lowest byte and those of SHA-1 with their highest,
+ * so a copy of the words is not the digest (#1995). */
 static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
-    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
-    unsigned int *words = malloc(size);
-    if (!words) return (Iron_List_uint8_t){0};
+    int size = sha1 ? 20 : 16;
+    uint8_t *bytes = malloc((size_t)size);
+    if (!bytes) return (Iron_List_uint8_t){0};
+    unsigned int words[5];
     raylib_digest_words(data.items, (size_t)data.count, words, sha1);
-    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
+    for (int i = 0; i < size; i++) {
+        int shift = 8 * (sha1 ? 3 - i % 4 : i % 4);
+        bytes[i] = (uint8_t)(words[i / 4] >> shift);
+    }
+    return (Iron_List_uint8_t){.items = bytes, .count = size, .capacity = size};
 }
 
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
