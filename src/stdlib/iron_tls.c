@@ -1,3 +1,4 @@
+#include "runtime/iron_sched.h"
 #include "iron_tls.h"
 #include "runtime/iron_errors.h"
 
@@ -383,6 +384,7 @@ static int tls_wait(int64_t fd, int want_write, Iron_Deadline deadline,
     for (;;) {
         int remaining = Iron_deadline_remaining_ms(deadline);
         if (remaining <= 0) return TLS_WAIT_TIMEOUT;
+        iron_sched_refuse("a socket");
 #ifdef _WIN32
         WSAPOLLFD descriptor;
         descriptor.fd = (SOCKET)fd;

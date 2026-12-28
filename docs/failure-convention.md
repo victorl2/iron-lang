@@ -87,7 +87,7 @@ Each table lists the operations of one module that can fail or report absence: t
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 31 | 28 | 3 | 3 | converted |
-| Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
+| Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
@@ -108,9 +108,9 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Compress | 30 | 30 | 0 | 0 | follows the rule from its first version (#2694) |
+| Compress | 43 | 43 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4020 | 424 | 3596 | 138 | |
+| Total (TLS not added) | 4034 | 438 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -249,7 +249,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 9. Follow the rule: 8. Do not: 1.
+Fallible operations: 10. Follow the rule: 9. Do not: 1.
 
 Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
 
@@ -258,6 +258,7 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func sqrt(x: Float) -> Float`, `readonly func asin(x: Float) -> Float`, `readonly func acos(x: Float) -> Float`, `readonly func log(x: Float) -> Float`, `readonly func log2(x: Float) -> Float`, `readonly func pow(base: Float, exp: Float) -> Float` (6) | NaN outside the domain (`sqrt` and `log` of a negative number, `asin` and `acos` outside -1..1, `pow` of a negative base with a fractional exponent); negative infinity for `log(0.0)`; infinity on overflow. No panic. | fine: NaN and infinity are the IEEE 754 results and are not values a success can have | unchanged |
 | `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
+| `static func select_kth(xs: ViewMut[Int], k: Int) -> Int` | New (#3268). Panic `iron: index out of bounds` with the index and the length when `k` is outside `0 ..< xs.len()`, before anything moves; the line it names is that of the check in `math.iron`. | fine: panic on a broken invariant | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
@@ -873,7 +874,7 @@ The panics are raised in Iron with `assert`, so they print the message without t
 
 ### Compress (`src/stdlib/compress.iron`)
 
-Fallible operations: 30. Follow the rule: 30. Do not: 0.
+Fallible operations: 43. Follow the rule: 43. Do not: 0.
 
 The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
 
