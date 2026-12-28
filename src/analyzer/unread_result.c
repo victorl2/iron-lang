@@ -112,6 +112,11 @@ static void walk_function(Walk *w, Iron_Node *body) {
 }
 
 static void report(const Held *h, Iron_Arena *arena, Iron_DiagList *diags) {
+    /* Already an error (must_end.c). */
+    for (int i = 0; i < diags->count; i++)
+        if (diags->items[i].code == IRON_ERR_MUST_END_RESULT && diags->items[i].span.line == h->span.line &&
+            diags->items[i].span.col == h->span.col)
+            return;
     bool task = h->type->kind == IRON_TYPE_OBJECT;
     char msg[512];
     if (task)

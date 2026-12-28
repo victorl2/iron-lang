@@ -149,6 +149,9 @@ the invalid internal state being reported.
 | E0312 | `IRON_ERR_INDEX_OUT_OF_BOUNDS` | Constant index is outside a fixed collection. | Read `[1, 2][3]`. | emitted |
 | E0313 | `IRON_ERR_INVALID_SLICE_BOUNDS` | Constant slice bounds are invalid. | Slice `xs[3..1]`. | emitted |
 | E0314 | `IRON_ERR_POSSIBLY_UNINITIALIZED` | `var` may be read before assignment. | `var n: Int` then print `n`. | emitted |
+| E0315 | `IRON_ERR_MUST_END_OPEN` | A value whose type the library wants ended by a call (a `JsonStream` by `finish()`) can end without it: on some way out of its block, by being given another value, where it is made and not bound, or in a `heap` or leaked value. | `var r = JsonReader.stream(text)`, then an early `return` before `r.finish()`. | emitted |
+| E0316 | `IRON_ERR_MUST_END_RESULT` | The result of that call is not used. Takes the place of W0620, since `val _ =` is not a way out here. | `r.finish()` as a statement. | emitted |
+| E0317 | `IRON_ERR_MUST_END_AFTER` | The value is used after that call, or the call is made on a parameter or a capture, which the function does not own. | `try r.finish()`, then `r.int_or(0)`. | emitted |
 | E0320 | `IRON_ERR_CROSS_MODULE_PRIVATE` | Another file uses a non-public declaration, or a program uses a name private to the standard library (`src/analyzer/stdlib_private.c`). | Call a private function from a sibling file; read `handle` of a `Pool`. | emitted |
 | E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
