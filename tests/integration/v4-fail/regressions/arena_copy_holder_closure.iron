@@ -1,0 +1,10 @@
+-- @expected-error: E0286
+-- A closure that is kept cannot capture an object that holds an arena (#1872).
+object Pool1 {
+    val a: Arena
+}
+func main() {
+    val p = Pool1(Arena(1024))
+    val f = func() -> Int { return p.a.capacity() }
+    println("{f()}")
+}
