@@ -2230,6 +2230,16 @@ if(NOT WIN32)
             LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "self_capture_matrix OK")
     endif()
+    # An arena held by an object is destroyed once, with the object (#1872).
+    if(NOT WIN32)
+        add_test(
+            NAME test_arena_field_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/arena_field_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_arena_field_memcheck PROPERTIES
+            LABELS "integration;codegen;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_field_memcheck (OK|SKIPPED)")
+    endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
     if(NOT WIN32)
