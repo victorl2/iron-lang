@@ -65,6 +65,9 @@ typedef struct {
     Iron_StrBuf    lifted_funcs;
     Iron_StrBuf    implementations;
     Iron_StrBuf    main_wrapper;
+    /* --debug: the variables that name a type for the debugger, written last,
+     * where every type is declared (see emit_debug_type_anchor). */
+    Iron_StrBuf    debug_anchors;
 
     /* General emission state */
     char        **emitted_optionals;             /* stb_ds string array */
@@ -622,6 +625,7 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
 void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
+void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
