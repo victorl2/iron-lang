@@ -240,14 +240,19 @@ void test_parse_gives_the_bits_of_strtod(void) {
     };
     char text[256];
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) check_as_strtod(texts[i]);
-    /* A fraction so long that its exponent must be counted, not capped. */
+    /* A fraction so long that its exponent must be counted, not capped:
+     * 0.(199,998 zeros)7e200000 is 70. Windows' strtod caps it and gives
+     * infinity, so the value is written here. */
     char *lots = malloc(200100);
     TEST_ASSERT_NOT_NULL(lots);
     memset(lots, '0', 200000);
     lots[1] = '.';
     memcpy(lots + 200000, "7e200000", 9);
-    check_as_strtod(lots);
+    bool ok;
+    double seventy = parse(lots, &ok);
     free(lots);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_HEX64(to_bits(70.0), to_bits(seventy));
     for (int i = 0; i < 400000; i++) {
         random_number(text);
         check_as_strtod(text);
