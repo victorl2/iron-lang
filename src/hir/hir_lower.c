@@ -248,6 +248,17 @@ static IronHIR_VarId lookup_var(IronHIR_LowerCtx *ctx, const char *name) {
     return IRON_HIR_VAR_INVALID;
 }
 
+/* A binding declared `decl` and narrowed by the checker to `narrowed` is
+ * read through a view of its payload: an interface binding (or optional
+ * interface) narrowed by `x is T` (#179). Shared by locals and globals. */
+static bool narrowed_is_iface_view(Iron_Type *decl, Iron_Type *narrowed) {
+    Iron_Type *base = decl && decl->kind == IRON_TYPE_NULLABLE ? decl->nullable.inner : decl;
+    return base && base->kind == IRON_TYPE_INTERFACE && narrowed && narrowed != decl &&
+           (narrowed->kind == IRON_TYPE_OBJECT ||
+            (narrowed->kind == IRON_TYPE_INTERFACE &&
+             narrowed->interface.decl != base->interface.decl));
+}
+
 /* A captured binding is stored in the environment as it is stored outside:
  * a `T?` narrowed at its first use in the body is still a `T?`, whatever
  * binds it (loop variable, destructure, match payload; #2332). */
@@ -275,6 +286,21 @@ static IronHIR_Expr *type_view_read(IronHIR_LowerCtx *ctx, IronHIR_VarId var_id,
     return iron_hir_expr_cast(mod, subj, tv.target, span);
 }
 
+/* What a variable narrowed by `x is T` is captured by (#2503). The variable
+ * holds the interface value and the environment what the capture sees, a
+ * `T`: that is read through a view of the payload, as the binding of a type
+ * match arm is. NULL for any other variable (a `var` that is captured is not
+ * narrowed, E0348). */
+static IronHIR_Expr *narrowed_iface_read(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap,
+                                         IronHIR_VarId vid, Iron_Span span) {
+    if (vid == IRON_HIR_VAR_INVALID || cap->is_mutable) return NULL;
+    Iron_Type *st = hmgeti(ctx->loop_elems, vid) >= 0
+        ? hmget(ctx->loop_elems, vid) : hir_var_type(ctx->module, vid);
+    if (!narrowed_is_iface_view(st, cap->type)) return NULL;
+    return iron_hir_expr_cast(ctx->module, iron_hir_expr_ident(ctx->module, vid, cap->name, st, span),
+                              cap->type, span);
+}
+
 /* The bindings of the enclosing scope that a lambda, a task or a parallel
  * loop captures. The binding of a type match arm has no storage: it is
  * captured as a read of the subject (`*reads`), and the subject is the
@@ -287,15 +313,18 @@ static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry 
     for (int c = 0; captures && c < count; c++) {
         IronHIR_VarId vid = lookup_var(ctx, captures[c].name);
         capture_keeps_optional(ctx, &captures[c], vid);
-        if (vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0) {
+        bool arm = vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0;
+        IronHIR_Expr *read = arm ? type_view_read(ctx, vid, span)
+                                 : narrowed_iface_read(ctx, &captures[c], vid, span);
+        if (read) {
             if (!*reads) {
                 *reads = (IronHIR_Expr **)iron_arena_alloc(
                     ctx->module->arena, (size_t)count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
                 if (!*reads) iron_oom_abort("hir_lower.c:resolve_captures");
                 memset(*reads, 0, (size_t)count * sizeof(IronHIR_Expr *));
             }
-            (*reads)[c] = type_view_read(ctx, vid, span);
-            vid = hmget(ctx->type_views, vid).subj;
+            (*reads)[c] = read;
+            if (arm) vid = hmget(ctx->type_views, vid).subj;
         }
         arrput(ids, vid);
     }
@@ -414,17 +443,6 @@ static Iron_Type *global_decl_type(Iron_Node *decl, const char *name) {
         return NULL;
     }
     return vd->declared_type;
-}
-
-/* A binding declared `decl` and narrowed by the checker to `narrowed` is
- * read through a view of its payload: an interface binding (or optional
- * interface) narrowed by `x is T` (#179). Shared by locals and globals. */
-static bool narrowed_is_iface_view(Iron_Type *decl, Iron_Type *narrowed) {
-    Iron_Type *base = decl && decl->kind == IRON_TYPE_NULLABLE ? decl->nullable.inner : decl;
-    return base && base->kind == IRON_TYPE_INTERFACE && narrowed && narrowed != decl &&
-           (narrowed->kind == IRON_TYPE_OBJECT ||
-            (narrowed->kind == IRON_TYPE_INTERFACE &&
-             narrowed->interface.decl != base->interface.decl));
 }
 
 /* A `T?` binding narrowed to `T` by a null check reads its payload. */
@@ -2441,6 +2459,14 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = ((Iron_Ident *)ms->subject)->name;
             }
             bool subj_is_local = subj != IRON_HIR_VAR_INVALID;
+            /* An optional binding narrowed by a null check is read in place
+             * as the optional it is stored as, like one that is not narrowed
+             * (#2432). (A loop variable's HIR type is its iterable's.) */
+            if (subj_is_local && scrut_ty->kind == IRON_TYPE_INTERFACE) {
+                ptrdiff_t li = hmgeti(ctx->loop_elems, subj);
+                Iron_Type *stored = li >= 0 ? ctx->loop_elems[li].value : hir_var_type(mod, subj);
+                if (narrowed_is_unwrap(stored, scrut_ty)) scrut_ty = stored;
+            }
             if (subj == IRON_HIR_VAR_INVALID) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
@@ -3097,8 +3123,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             /* An interface binding narrowed by `x is T` (#179) is read
              * through a view of its payload: a CAST from the interface. */
             /* (The checker's symbol type: a collection loop variable's HIR
-             * type is its iterable's.) */
-            Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type)
+             * type is its iterable's. The variable of an environment has the
+             * type it was captured with, which may be the narrowed one.) */
+            Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type &&
+                                       !iron_hir_var_capture(mod, var_id))
                 ? id->resolved_sym->type : decl_t;
             /* The variable of a loop over a list or a view: its HIR type is
              * the iterable's, its slot holds the element recorded when the
@@ -3535,13 +3563,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* A String / Int / Int32 / Float method through a pointer (#575):
          * the method takes the value, so read it through the pointer (a
          * generation checked load for a checked pointer). Object methods
-         * take the pointer itself and are left as they were. */
+         * take the pointer itself and are left as they were. A method of
+         * what a `shared` handle behind the pointer refers to is called
+         * on the handle (#2882). */
         if (mc->is_auto_deref && obj && obj->type && obj->type->kind == IRON_TYPE_PTR &&
             obj->type->ptr.pointee &&
             (obj->type->ptr.pointee->kind == IRON_TYPE_STRING ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT32 ||
-             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT)) {
+             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT ||
+             obj->type->ptr.pointee->kind == IRON_TYPE_RC)) {
             obj = iron_hir_expr_deref(mod, obj, ptr_gen_source(mc->object),
                                       obj->type->ptr.pointee, span);
         }

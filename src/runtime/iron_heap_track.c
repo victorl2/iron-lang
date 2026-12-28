@@ -795,6 +795,35 @@ void iron_view_text_check(const void *place, size_t size) {
     if (pinned) iron_view_pinned_panic();
 }
 
+/* IRON_VIEW_ROWS_CHECK: a pinned view that starts in the `size` bytes at
+ * offset `at` of one of the `count` rows of `stride` bytes at `base`. */
+void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                          size_t size, int how) {
+    if (count <= 0 || !stride) return;
+    int64_t middle = (how & IRON_VIEW_ROWS_TURNED) && count % 2 ? count / 2 : -1;
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++) {
+        if (s_pins[i].kind != 5 && !(s_pins[i].kind == 4 && (how & IRON_VIEW_ROWS_ANY))) continue;
+        uintptr_t off = (uintptr_t)s_pins[i].buf - (uintptr_t)base;
+        if (off / stride >= (uintptr_t)count || (int64_t)(off / stride) == middle) continue;
+        pinned = off % stride - at < size;
+    }
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+/* IRON_VIEW_SORT_CHECK. */
+void iron_view_sort_check(const void *base, int64_t count, size_t stride,
+                          int (*cmp)(const void *, const void *)) {
+    const char *row = base;
+    for (int64_t i = 1; i < count; i++, row += stride) {
+        if (cmp(row, row + stride) <= 0) continue;
+        iron_view_rows_check(base, count, stride, 0, stride, 0);
+        return;
+    }
+}
+
 /* The bytes of a block of the allocator from its start. Where the platform
  * does not say, only a view that starts with the block is found. */
 static size_t block_size(const void *block) {

@@ -760,6 +760,17 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
+/* --debug: a pointer variable that keeps the C type `type_c` in the debug
+ * info: a type only sizeof names is left out of it (dsymutil prunes it even
+ * with -fno-eliminate-unused-debug-types). It has a section of its own at
+ * the end of the C: an enum, an optional, a map or a tuple has no forward
+ * declaration, and among those the C named a type it did not know (#2492). */
+static void emit_debug_type_anchor(EmitCtx *ctx, const char *type_c, const char *name) {
+    iron_strbuf_appendf(&ctx->debug_anchors,
+                        "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
+                        type_c, name);
+}
+
 /* The C type of `t`, declaring first what the type needs (its typedef, the
  * glue of a list, a table, a box, an optional). The name itself is
  * iron_c_type_name's, the one spelling lowering uses as well. */
@@ -798,9 +809,8 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                         if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
                             shput(ctx->emitted_mono_list_types, res, true);
                             iron_strbuf_appendf(&ctx->forward_decls,
-                                "typedef Iron_Mutex %s;\n"
-                                "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
-                                res, ec, res);
+                                "typedef Iron_Mutex %s;\n", res);
+                            emit_debug_type_anchor(ctx, ec, res);
                         }
                     }
                 }
@@ -2057,13 +2067,8 @@ const char *emit_debug_fatptr(EmitCtx *ctx, const char *pointee_c) {
     if (!res) iron_oom_abort("emit_helpers.c:emit_debug_fatptr");
     if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
         shput(ctx->emitted_mono_list_types, res, true);
-        /* The pointer variable keeps the pointee in the debug info: a type
-         * only sizeof names is left out of it (dsymutil prunes it even
-         * with -fno-eliminate-unused-debug-types). */
-        iron_strbuf_appendf(&ctx->forward_decls,
-                            "typedef Iron_FatPtr %s;\n"
-                            "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
-                            res, pointee_c, pointee_c);
+        iron_strbuf_appendf(&ctx->forward_decls, "typedef Iron_FatPtr %s;\n", res);
+        emit_debug_type_anchor(ctx, pointee_c, pointee_c);
     }
     return res;
 }
@@ -2439,7 +2444,7 @@ void emit_ensure_tuple_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
         for (int j = i + 1; drop && j < t->tuple.elem_count && !later; j++)
             later = iron_lir_drop_runs_code(ctx->module, t->tuple.elem_types[j]);
         if (later && body.len > before)
-            emit_value_left(ctx, &body, t->tuple.elem_types[i], lv);
+            emit_part_left(ctx, &body, t->tuple.elem_types[i], lv);
     }
     bool noted = drop && iron_lir_drop_runs_code(ctx->module, t);
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -2588,6 +2593,17 @@ void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
         iron_strbuf_appendf(sb, "        }\n");
     }
     free(part);
+}
+
+/* The same for a part of a value whose glue is running and noted it
+ * (IRON_ENDING_ENTER), where code that a later part runs can still name the
+ * part. An assignment of it is asked whether it has ended when its release
+ * runs code: that is noted here, since a list, a map or a handle does not
+ * note itself, and the new value was lost where nothing releases it (#3213). */
+void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv) {
+    emit_value_left(ctx, sb, t, lv);
+    if (iron_lir_drop_runs_code(ctx->module, t))
+        iron_strbuf_appendf(sb, "        IRON_ENDING_PART(%s);\n", lv);
 }
 
 /* The drop / copy statement for one element `lv` (a C lvalue of type `et`),
@@ -2767,7 +2783,7 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
          * size keeps its length, and each element that ended is left as
          * zero bytes. */
         bool fixed = t->array.was_fixed;
-        if (fixed) emit_value_left(ctx, &body, t->array.elem, "self->data[_i]");
+        if (fixed) emit_part_left(ctx, &body, t->array.elem, "self->data[_i]");
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_drop(%s *self) {\n"
             "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc, bc);
@@ -5772,7 +5788,7 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
             char *lv = (char *)malloc(cap);
             if (!lv) iron_oom_abort("emit_helpers.c:emit_drop_body");
             snprintf(lv, cap, "self->%s", field_name_c);
-            emit_value_left(ctx, &ctx->lifted_funcs, ft, lv);
+            emit_part_left(ctx, &ctx->lifted_funcs, ft, lv);
             free(lv);
         }
     }
@@ -5903,6 +5919,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_strbuf_free(&ctx->lifted_funcs);
     iron_strbuf_free(&ctx->implementations);
     iron_strbuf_free(&ctx->main_wrapper);
+    iron_strbuf_free(&ctx->debug_anchors);
 
     /* Free stb_ds maps and arrays */
     arrfree(ctx->emitted_optionals);
@@ -5962,6 +5979,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_lir_fusion_safety_free(ctx->fusion_safety);
     if (ctx->call_summaries_made)
         iron_lir_func_summaries_free((IronLIR_FuncSummaryEntry *)ctx->call_summaries);
+    hmfree(ctx->self_calls);
     ctx->fusion_safety = NULL;
     hmfree(ctx->monomorphic_collections);
     shfree(ctx->specialization_registry);
