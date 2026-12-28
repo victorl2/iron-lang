@@ -2685,6 +2685,19 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1200
             PASS_REGULAR_EXPRESSION "assign_drop_view_matrix OK")
     endif()
+    # A field assigned inside an `init` ends the value it held, but for the
+    # first store of a field of `self` (#1758): kinds of value by shapes of
+    # the stores, run under valgrind in the default mode and checked.
+    if(NOT WIN32)
+        add_test(
+            NAME test_init_store_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/init_store_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_init_store_matrix PROPERTIES
+            LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "init_store_matrix OK")
+    endif()
     # A view read after a function changed what it is a view of (#2228):
     # each program of tests/compile_fail/borrow/view_read_by_* is rejected
     # in the three modes, and reads or writes freed memory under valgrind
