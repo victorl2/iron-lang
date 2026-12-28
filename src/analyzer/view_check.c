@@ -2257,6 +2257,18 @@ static void report_out(FnCtx *f, const Iron_Node *decl, Iron_Span span) {
            "positions or a copy instead");
 }
 
+/* For the other reader: is a value of the view `from` (a declaration or an
+ * expression) that an event has reached passed over where another view is
+ * taken through it? Each value is in the set as it was made too
+ * (insert_fact), and that one gives the new view. `from` is read there, and
+ * the event is told of for it (read_view). The new view was taken after the
+ * event, which is no change under it (#2889). A name binding is a name for
+ * its places and is not read as a view is: what has reached it goes on to
+ * what is taken through it. */
+static bool taken_after(FnCtx *f, const Fact *p, const Iron_Node *from) {
+    return p->change && f->ctx->live && hmgeti(f->name_nodes, from) < 0;
+}
+
 /* A call that is given a view variable for a `var` parameter: the callee
  * may assign it (`dst = src`, `dst = l.view()`, `dst = l[0].bytes()`), and
  * only a view of what it was given as a view, a String or a list
@@ -2294,7 +2306,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
                 arrput(given, of);
             }
         } else if (is_view(expr_type(outs[k].src)) || value) {
+            const Iron_Node *from = outs[k].src->kind == IRON_NODE_IDENT
+                                        ? iron_flow_ident_binding(outs[k].src).decl : outs[k].src;
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
+                if (taken_after(f, p, from)) continue;
                 Fact through = *p;
                 fact_part(&through, outs[k].part);
                 arrput(given, through);
@@ -2592,6 +2607,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                         if (!p->change)
                             f->ctx->live->element(f->ctx->live->ctx, n, p->origin, p->part);
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact projected = *p;
                     projected.origin = n;
                     fact_step(&projected, n->kind == IRON_NODE_INDEX
@@ -2602,6 +2618,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             } else if (user_call(n) && !hmget(f->name_takes, n)) {
                 bool part = !src || iron_borrow_part_yields(expr_type(src), expr_type(n));
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact through = *p;
                     fact_part(&through, part);
                     insert_fact(flow, &result, &through);

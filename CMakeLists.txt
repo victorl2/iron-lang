@@ -5723,6 +5723,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "glue_walk_matrix (OK|SKIPPED)")
     endif()
+    # A `drop` block that names the place of the value that is ending
+    # (#2805): every kind of value by the place it is in, an assignment or
+    # the end of the program, and what the block does there, under valgrind.
+    # The four parts together are the whole matrix.
+    if(IRON_MATCHHELD_VALGRIND)
+        foreach(_part 0 1 2 3)
+            add_test(NAME test_ending_place_matrix_${_part}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/ending_place/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/ending_place_matrix_${_part}
+                    -j 1 --shard ${_part}/4)
+            set_tests_properties(test_ending_place_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "ending_place_matrix (OK|SKIPPED)")
+        endforeach()
+    endif()
     # A type match on a part of a value that is kept is lent the value
     # (#2433): every way of reaching such a subject (a part of a parameter
     # of a named function or of a lambda, of the binding of an arm of an
@@ -6298,6 +6313,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_given_view_change_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "given_view_change (OK|SKIPPED)")
+        # A view taken through another view after a write that ended only the
+        # views of what was written (#2889): who writes and how the view is
+        # taken, each beside the same view taken before the write. The
+        # verdicts of all the programs, and one in 19 in every mode, built
+        # and run under valgrind.
+        add_test(NAME test_view_taken_after_write_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_taken_after_write/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_taken_after_write_matrix -j 4 --stride 19)
+        set_tests_properties(test_view_taken_after_write_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_taken_after_write (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub

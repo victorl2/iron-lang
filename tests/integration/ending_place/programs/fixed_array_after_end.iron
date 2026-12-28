@@ -1,0 +1,23 @@
+-- At the end of the program a block reads arrays of fixed size that ended
+-- before it runs: each has its length, and its elements are empty.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { println("{names.len()} '{names[1]}' {held.names.len()} '{held.names[1]}'")
+        for n in names { println("- '{n}'") }
+        println("{rows.len()} {rows[1].names.len()} '{rows[1].names[0]}'") } }
+object Held { var names: [String; 2]
+    init() { self.names = [name(3), name(4)] } }
+object Part { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("part {self.n}: {parts.names.len()} '{parts.names[1]}'") } }
+object Parts {
+    var p: Part
+    var names: [String; 2]
+    init() { self.p = Part(7)  self.names = [name(5), name(6)] } }
+var last = Last()
+var names: [String; 2] = [name(1), name(2)]
+var held = Held()
+var rows: [Held; 2] = [Held(), Held()]
+var parts = Parts()
+func main() { println("start") }

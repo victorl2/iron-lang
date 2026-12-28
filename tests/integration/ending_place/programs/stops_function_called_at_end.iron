@@ -1,0 +1,12 @@
+-- A block calls the function value whose captured value is ending.
+var on = 0
+object D { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}")
+        if on == 1 { hook() } } }
+var hook: func() -> Void = func() { }
+func setup() { val d = D(6)
+    hook = func() { println("hook {d.n}") } }
+func main() { setup()
+ on = 1
+ println("end") }
