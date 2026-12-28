@@ -2,7 +2,7 @@
 
 `<Enum>_cell` gives a variant without payload its constant cell, the drop
 and the copy leave such a cell alone, and `build`, whose children are
-results of calls, moves each child into its cell before it makes the next.
+results of calls, has each child returned in its cell.
 """
 from pathlib import Path
 import re
@@ -32,7 +32,13 @@ if "TAG_Node" in cell:
 for name in ("Iron_Tree_free", "Iron_Tree_cell_free", "Iron_Tree_copied"):
     if body(name).count("iron_is_unit_cell(") != 2:
         sys.exit(f"{name} does not look for constant cells in both children")
-steps = [m[0] for m in re.finditer(r"Iron_build\(|Iron_Tree_cell\(", body("Iron_build").split("Iron_build(", 1)[1])]
-steps = ["Iron_build("] + steps
-if steps[:4] != ["Iron_build(", "Iron_Tree_cell(", "Iron_build(", "Iron_Tree_cell("]:
-    sys.exit(f"Iron_build does not move each child into its cell before the next is made: {steps}")
+# `build` is one body with two entries: its own name, and the one that returns
+# the result in its cell, which is the one its children are made by.
+steps = re.findall(r"\*__box_\d+_\d+ = (Iron_build\w*)\(", body("Iron_build__body"))
+if steps != ["Iron_build__cell", "Iron_build__cell"]:
+    sys.exit(f"Iron_build does not have each child made in its cell: {steps}")
+if "return Iron_Tree_cell(Iron_build__body(" not in body("Iron_build__cell"):
+    sys.exit("Iron_build__cell does not return the result in a cell")
+if "return Iron_build__body(" not in body("Iron_build"):
+    sys.exit("Iron_build does not run the shared body")
+print("check_recursive_enum_cells OK")

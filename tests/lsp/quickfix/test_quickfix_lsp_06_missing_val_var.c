@@ -43,8 +43,7 @@ static void test_lsp_06_missing_val_var(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_missing_val_var(&d, doc, NULL, &arena, out,
-                                    ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n, "LSP-06 must emit 1 action");
     TEST_ASSERT_NOT_NULL(out[0].title);

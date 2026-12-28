@@ -169,6 +169,25 @@
 #       changed_array_loop_variable_renamed_and_stored_again (#3104): the
 #       element, or what its array lies in, was taken out by value and
 #       stored again before the call.
+#       changed_array_loop_variable_replaced_where_stored_again,
+#       changed_array_loop_variable_replaced_in_a_variable,
+#       changed_array_loop_variable_replaced_all_zero (#3233): and is
+#       replaced there under the call, without memory of its own or after
+#       it was changed.
+#       changed_array_loop_variable_replaced_in_an_interface_value,
+#       changed_array_loop_variable_replaced_behind_its_owner (#3234): and
+#       what is replaced under the call only owns the element.
+#       kept_lent_array_loop_variable_own_type_replaced: a call lent the
+#       object in its own type goes on with the copy of the loop when it is
+#       replaced there.
+#       changed_loop_variable_nocopy_field, _nocopy_receiver,
+#       changed_array_loop_variable_nocopy_itself,
+#       changed_loop_variable_nocopy_stored_again,
+#       changed_bounded_vector_nocopy_by_callee (#3106): the object itself,
+#       out of the variable of a loop, given to a parameter of its own type
+#       or the receiver of a method. changed_reversed_list_loop_variable: a
+#       list reversed under its loop before the call.
+#       kept_loop_variable_nocopy_elsewhere: what goes on running there.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -277,6 +296,8 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#       kept_lent_type_method_changing_temporary.iron (#2617): the same
+#       for a method that changes its receiver.
 #       kept_value_receiver_behind_handle.iron,
 #       kept_lent_value_receiver_handle_replaced_by_callee.iron,
 #       stopped_lent_value_receiver_behind_handle.iron, _behind_pointer.iron,
@@ -614,7 +635,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 58 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 63 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
