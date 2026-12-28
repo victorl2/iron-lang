@@ -18,11 +18,22 @@
  * allocations have their own atomic count. Immutable paged strings use the
  * count on their bounded backing page. The last release frees the allocation
  * or page. Interned literals belong to the runtime. */
-typedef struct { _Atomic uint64_t rc; uint64_t capacity; } IronStrHdr;
+typedef struct {
+    _Atomic uint64_t rc;
+    uint32_t         capacity;   /* a string is shorter than 4 GiB */
+    _Atomic uint32_t chars;      /* 0: not counted yet */
+} IronStrHdr;
 
-/* heap.codepoint_count of a string from iron_string_seal_bytes: not
- * counted yet, IRON_STRING_COUNT_UNKNOWN in iron_runtime.h
- * (iron_string_codepoint_count counts on demand). */
+/* A new heap string is not counted (#3397): most programs read, cut and
+ * write text without asking how many characters it has. Its value says
+ * IRON_STRING_COUNT_UNKNOWN, and the first iron_string_codepoint_count puts
+ * the number in the block, where every copy of the value finds it. Threads
+ * that share the string may count it at the same time: they store the same
+ * number, and nothing else is published by it, so relaxed order is enough.
+ *
+ * All values of one block that say "unknown" have the same length, so one
+ * number serves them: only iron_string_concat_append makes a longer value in
+ * the same block, and that one carries its count. */
 
 static char *iron__str_alloc(size_t byte_len, const char *where) {
     /* The length of a string is a 32-bit field (and UINT32_MAX marks a
@@ -34,6 +45,7 @@ static char *iron__str_alloc(size_t byte_len, const char *where) {
     IronStrHdr *h = (IronStrHdr *)malloc(sizeof(IronStrHdr) + byte_len + 1);
     if (!h) iron_oom_abort(where);
     atomic_init(&h->rc, 1);
+    atomic_init(&h->chars, 0);
     h->capacity = 0;
     return (char *)(h + 1);
 }
@@ -152,7 +164,7 @@ Iron_String iron_string_from_cstr(const char *cstr, size_t byte_len) {
         buf[byte_len] = '\0';
         s.heap.data            = buf;
         s.heap.byte_length     = (uint32_t)byte_len;
-        s.heap.codepoint_count = (uint32_t)count_codepoints(cstr, byte_len);
+        s.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
         s.heap.flags           = 0x01; /* is_heap */
     }
     return s;
@@ -174,6 +186,7 @@ void iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes) {
     buf[byte_len] = '\0';
     s->heap.data        = buf;
     s->heap.byte_length = (uint32_t)byte_len;
+    s->heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
     s->heap.flags       = 0x01; /* is_heap */
     *bytes = buf;
 }
@@ -193,8 +206,8 @@ void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage 
 
 /* Finishes a string from iron_string_alloc_bytes once its bytes are
  * written: keeps the first `byte_len` of them (no more than were
- * allocated) and counts its characters. A heap string that shrank to the
- * inline size moves inline, the form every short string has. */
+ * allocated). A heap string that shrank to the inline size moves inline,
+ * the form every short string has. */
 void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
     s->heap.flags &= (uint8_t)~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8);
     if (s->heap.flags & 0x01) {
@@ -207,25 +220,14 @@ void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
         }
         s->heap.data[byte_len]  = '\0';
         s->heap.byte_length     = (uint32_t)byte_len;
-        /* Binary producers (ciphertexts, decoded payloads) would pay a
-         * byte-by-byte scan for a character count nobody asks of binary
-         * data; it is counted when asked instead. */
         s->heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
+        if (!(s->heap.flags & IRON_STRING_PAGED))
+            atomic_store_explicit(&iron__str_hdr(s)->chars, 0, memory_order_relaxed);
         return;
     }
     if (byte_len > s->sso.len) byte_len = s->sso.len;
     s->sso.len = (uint8_t)byte_len;
     s->sso.data[byte_len] = '\0';
-}
-
-/* iron_string_seal_bytes for text that programs index by character (the
- * contents of a file): the characters are counted once here, so len() and
- * character positions do not rescan the string on every call. */
-void iron_string_seal_text(Iron_String *s, size_t byte_len) {
-    iron_string_seal_bytes(s, byte_len);
-    if (s->heap.flags & 0x01)
-        s->heap.codepoint_count =
-            (uint32_t)count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
 }
 
 Iron_String iron_string_from_literal(const char *lit, size_t byte_len) {
@@ -260,9 +262,18 @@ size_t iron_string_byte_len(const Iron_String *s) {
 
 size_t iron_string_codepoint_count(const Iron_String *s) {
     if (s->heap.flags & 0x01) {
-        if (s->heap.codepoint_count == IRON_STRING_COUNT_UNKNOWN)
+        if (s->heap.codepoint_count != IRON_STRING_COUNT_UNKNOWN)
+            return (size_t)s->heap.codepoint_count;
+        /* A string on a page is at most 2 KiB and has no block of its own. */
+        if (!iron__str_counted(s) || (s->heap.flags & IRON_STRING_PAGED))
             return count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
-        return (size_t)s->heap.codepoint_count;
+        IronStrHdr *h = iron__str_hdr(s);
+        size_t chars = atomic_load_explicit(&h->chars, memory_order_relaxed);
+        if (chars == 0) {
+            chars = count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
+            atomic_store_explicit(&h->chars, (uint32_t)chars, memory_order_relaxed);
+        }
+        return chars;
     }
     /* SSO: count on demand (strings <= 23 bytes, cheap) */
     return count_codepoints(s->sso.data, (size_t)s->sso.len);
@@ -326,7 +337,7 @@ Iron_String iron_string_concat(const Iron_String *a, const Iron_String *b) {
     memset(&s, 0, sizeof(s));
     s.heap.data            = buf;
     s.heap.byte_length     = (uint32_t)total;
-    s.heap.codepoint_count = (uint32_t)count_codepoints(buf, total);
+    s.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
     s.heap.flags           = 0x01; /* is_heap */
     return s;
 }
@@ -395,7 +406,7 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
     if (cap < 64) cap = 64;
     if (cap >= (size_t)UINT32_MAX) cap = total;
     char *buf = iron__str_alloc(cap, "iron_string.c:iron_string_concat_append");
-    (((IronStrHdr *)buf) - 1)->capacity = cap;
+    (((IronStrHdr *)buf) - 1)->capacity = (uint32_t)cap;
     memcpy(buf, ad, la);
     memcpy(buf + la, bd, lb);
     buf[total] = '\0';
@@ -464,6 +475,10 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
 Iron_String iron_string_intern(Iron_String s) {
     const char *cstr = iron_string_cstr(&s);
     size_t      blen = iron_string_byte_len(&s);
+    /* An interned string is never freed and may have no block (a literal in
+     * static storage): its count is in the value. */
+    if (blen > IRON_STRING_SSO_MAX)
+        s.heap.codepoint_count = (uint32_t)iron_string_codepoint_count(&s);
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
@@ -1587,7 +1602,7 @@ bool iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t cou
     char *dst;
     iron_string_alloc_bytes(out, (size_t)bytes, &dst);
     iron__utf16_to_utf8(units, count, dst, bytes);
-    iron_string_seal_text(out, (size_t)bytes);
+    iron_string_seal_bytes(out, (size_t)bytes);
     return true;
 }
 
@@ -1699,7 +1714,7 @@ void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
     IRON_VIEW_FREE_CHECK(old);
     IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
     if (!h) iron_oom_abort("StringBuilder");
-    if (!old) { atomic_init(&h->rc, 1); h->capacity = 0; }
+    if (!old) { atomic_init(&h->rc, 1); atomic_init(&h->chars, 0); h->capacity = 0; }
     sb->data = (int64_t)(uintptr_t)(h + 1);
     sb->capacity = cap;
 }
