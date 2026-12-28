@@ -599,10 +599,10 @@ static uint8_t type_blocks_caps(Cands *c, const Iron_Type *first) {
                 if (od) caps |= od->block_caps_known ? od->block_caps : IRON_CAP_ALL;
                 HELD(t->object.elem);
                 HELD(t->object.elem2);
-                /* `block_caps` counts the blocks the types of the fields
-                 * name, and not what a field of an interface, a function
-                 * or a type parameter holds: the fields are followed for
-                 * those. */
+                /* `block_caps` counts the blocks of what the fields hold as
+                 * the program shows it. With a library linked, a field of
+                 * any interface may hold a type nothing here describes: the
+                 * fields are followed for those. */
                 for (int i = 0; od && i < od->field_count; i++) {
                     const Iron_Field *fd = (const Iron_Field *)od->fields[i];
                     if (!fd || fd->kind != IRON_NODE_FIELD) continue;
