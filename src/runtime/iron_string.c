@@ -75,17 +75,48 @@ static inline void iron__ensure_intern_lock(void) {
 
 /* ── UTF-8 helpers ───────────────────────────────────────────────────────── */
 
-static size_t count_codepoints(const char *data, size_t byte_len) {
-    size_t count = 0;
+/* How many of the bytes from `d`, in whole blocks, come before the first
+ * block that holds a byte which is not ASCII. The fixed inner loop compiles
+ * to vector instructions. */
+#define ASCII_BLOCK 64
+static size_t ascii_blocks(const char *d, size_t n) {
     size_t i = 0;
-    while (i < byte_len) {
-        unsigned char c = (unsigned char)data[i];
-        if      ((c & 0x80) == 0x00) { i += 1; }
-        else if ((c & 0xE0) == 0xC0) { i += 2; }
-        else if ((c & 0xF0) == 0xE0) { i += 3; }
-        else                          { i += 4; }
-        count++;
+    for (; n - i >= ASCII_BLOCK; i += ASCII_BLOCK) {
+        unsigned char any = 0;
+        for (size_t k = 0; k < ASCII_BLOCK; k++) any |= (unsigned char)d[i + k];
+        if (any & 0x80) break;
     }
+    return i;
+}
+
+/* Counts the characters of `d` from byte `start`. Each step goes over the
+ * whole sequence its lead byte announces, also when the text ends before
+ * the sequence does; `*over` is how far the last step went past the end. */
+static void walk_codepoints(const char *d, size_t n, size_t start,
+                            size_t *count, size_t *over) {
+    size_t c = 0, i = start;
+    while (i < n) {
+        /* A step of one byte per character, for as long as all are ASCII. */
+        size_t ascii = ascii_blocks(d + i, n - i);
+        c += ascii;
+        i += ascii;
+        size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
+        while (i < stop) {
+            unsigned char ch = (unsigned char)d[i];
+            if      ((ch & 0x80) == 0x00) i += 1;
+            else if ((ch & 0xE0) == 0xC0) i += 2;
+            else if ((ch & 0xF0) == 0xE0) i += 3;
+            else                          i += 4;
+            c++;
+        }
+    }
+    *count = c;
+    *over = i > n ? i - n : 0;
+}
+
+static size_t count_codepoints(const char *data, size_t byte_len) {
+    size_t count, over;
+    walk_codepoints(data, byte_len, 0, &count, &over);
     return count;
 }
 
@@ -310,26 +341,11 @@ Iron_String iron_string_concat(const Iron_String *a, const Iron_String *b) {
  * value's view is unchanged (its length did not change); nothing else can
  * see the buffer.
  *
- * The character count stays exact and incremental: count_codepoints steps
+ * The character count stays exact and incremental: walk_codepoints steps
  * over a whole sequence from each lead byte, so a string whose last
  * sequence is cut short makes the walk end past its last byte. The heap
  * string's spare byte _padding[0] records that overshoot (0x80 | bytes)
  * for strings made here; for any other string it is computed once. */
-static void walk_codepoints(const char *d, size_t n, size_t start,
-                            size_t *count, size_t *over) {
-    size_t c = 0, i = start;
-    while (i < n) {
-        unsigned char ch = (unsigned char)d[i];
-        if      ((ch & 0x80) == 0x00) i += 1;
-        else if ((ch & 0xE0) == 0xC0) i += 2;
-        else if ((ch & 0xF0) == 0xE0) i += 3;
-        else                          i += 4;
-        c++;
-    }
-    *count = c;
-    *over = i > n ? i - n : 0;
-}
-
 Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b) {
     static const Iron_String empty_const;
     if (!a) a = &empty_const;
@@ -1102,8 +1118,9 @@ Iron_String (Iron_string__substring_from)(Iron_String self, int64_t start,
  * A number may have ASCII whitespace around it and nothing else: "42 "
  * and " 42\n" are 42, while "", "3x" and "4 5" are not numbers. Each
  * parser returns the value (0 when there is none) and leaves in
- * iron_parse_status why, for String.to_int() and to_float() to turn into
- * a ParseError:
+ * iron_parse_status why, for String.to_int() to turn into a ParseError
+ * (to_float() is written in Iron, stdlib/float_text.iron, and gives the
+ * same numbers):
  *   0      a number
  *   1      no text, or only whitespace
  *   2      a number the type cannot hold
@@ -1160,87 +1177,18 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
     return negative ? value : -value;
 }
 
-/* A decimal number: an optional sign, digits with an optional fraction (or
- * a fraction alone), an optional exponent; or one of the three words the
- * formatter writes for a value that has no digits: "inf", "-inf" and
- * "NaN", in exactly that spelling, so that the text of every Float reads
- * back as the same value (#1820). strtod also takes hexadecimal floats,
- * "infinity", "+inf", "nan(...)" and any letter case, which are not
- * numbers in Iron's text form, so the shape is checked here first. */
-static double iron_parse_float(const char *s, const char *end, int64_t *status) {
-    const char *p = s;
-    while (p < end && iron_parse_space(*p)) p++;
-    if (p == end) { *status = IRON_PARSE_EMPTY; return 0.0; }
-    const char *start = p;
-    {
-        const char *w = p;
-        bool minus = *w == '-';
-        if (minus) w++;
-        bool is_inf = end - w >= 3 && memcmp(w, "inf", 3) == 0;
-        bool is_nan = !minus && end - w >= 3 && memcmp(w, "NaN", 3) == 0;
-        if (is_inf || is_nan) {
-            int64_t tail = iron_parse_tail(s, w + 3, end);
-            if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
-            *status = IRON_PARSE_OK;
-            if (is_nan) return (double)NAN;
-            return minus ? -(double)INFINITY : (double)INFINITY;
-        }
-    }
-    if (*p == '+' || *p == '-') p++;
-    const char *digits = p;
-    while (p < end && *p >= '0' && *p <= '9') p++;
-    bool int_digits = p > digits;
-    bool frac_digits = false;
-    if (p < end && *p == '.') {
-        const char *dot = p;
-        p++;
-        const char *f = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
-        frac_digits = p > f;
-        if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, dot); return 0.0; }
-    }
-    if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, p); return 0.0; }
-    if (p < end && (*p == 'e' || *p == 'E')) {
-        p++;
-        if (p < end && (*p == '+' || *p == '-')) p++;
-        const char *e = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
-        if (p == e) { *status = iron_parse_bad_at(s, p); return 0.0; }
-    }
-    int64_t tail = iron_parse_tail(s, p, end);
-    if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
-    /* The text ends in a zero byte and only whitespace follows the number,
-     * so strtod reads exactly [start, p). */
-    double v = strtod(start, NULL);
-    /* Past the largest Float is out of range; a value too small to tell
-     * from zero rounds to it, as every other digit past the precision
-     * does. */
-    if (v == HUGE_VAL || v == -HUGE_VAL) { *status = IRON_PARSE_RANGE; return 0.0; }
-    *status = IRON_PARSE_OK;
-    return v;
-}
+/* The powers of five the json module reads decimals with. */
+#include "runtime/iron_pow5.h"
 
 int64_t Iron_string__parse_int(Iron_String self) {
     const char *s = iron_string_cstr(&self);
     return iron_parse_int(s, s + iron_string_byte_len(&self), &iron_parse_status);
 }
 
-double Iron_string__parse_float(Iron_String self) {
-    const char *s = iron_string_cstr(&self);
-    return iron_parse_float(s, s + iron_string_byte_len(&self), &iron_parse_status);
-}
-
 int64_t Iron_string_to_int_or(Iron_String self, int64_t fallback) {
     const char *s = iron_string_cstr(&self);
     int64_t status;
     int64_t v = iron_parse_int(s, s + iron_string_byte_len(&self), &status);
-    return status == IRON_PARSE_OK ? v : fallback;
-}
-
-double Iron_string_to_float_or(Iron_String self, double fallback) {
-    const char *s = iron_string_cstr(&self);
-    int64_t status;
-    double v = iron_parse_float(s, s + iron_string_byte_len(&self), &status);
     return status == IRON_PARSE_OK ? v : fallback;
 }
 

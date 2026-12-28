@@ -1,0 +1,27 @@
+-- #3001: the function changes its second parameter and then its third. The
+-- call gives another element for the second, and the first one again for
+-- the third: the first clash, which only the checker reports, does not
+-- stand for the second.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+}
+func three(var a: Crate, var b: Crate, var d: Crate) {
+    val v = a.hs.view()
+    b.more()
+    d.more()
+    println(v[1].note.upper())
+}
+func main() {
+    var cs: [Crate] = [Crate(), Crate()]
+    three(cs[0], cs[1], cs[0])
+}

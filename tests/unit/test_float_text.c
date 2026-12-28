@@ -31,14 +31,6 @@ static void check_fixed(double v, int64_t decimals, const char *want) {
     iron_string_release(&s);
 }
 
-static double parse(const char *text, bool *ok) {
-    Iron_String s = iron_string_from_cstr(text, strlen(text));
-    double v = Iron_string__parse_float(s);
-    *ok = Iron_string__parse_status() == 0;
-    iron_string_release(&s);
-    return v;
-}
-
 void test_negative_zero_keeps_its_sign(void) {
     char buf[IRON_FMT_FLOAT_BUF];
     TEST_ASSERT_EQUAL_STRING("-0", iron_fmt_float(-0.0, false, buf));
@@ -46,34 +38,6 @@ void test_negative_zero_keeps_its_sign(void) {
     TEST_ASSERT_EQUAL_STRING("-0", iron_fmt_float(-0.0, true, buf));
     Iron_String s = Iron_float_to_string(-0.0);
     TEST_ASSERT_EQUAL_STRING("-0", iron_string_cstr(&s));
-}
-
-void test_special_values_read_back(void) {
-    bool ok;
-    double v = parse("-0", &ok);
-    TEST_ASSERT_TRUE(ok);
-    TEST_ASSERT_EQUAL_HEX64(to_bits(-0.0), to_bits(v));
-    v = parse("inf", &ok);
-    TEST_ASSERT_TRUE(ok && isinf(v) && v > 0);
-    v = parse(" -inf\n", &ok);
-    TEST_ASSERT_TRUE(ok && isinf(v) && v < 0);
-    v = parse("NaN", &ok);
-    TEST_ASSERT_TRUE(ok && isnan(v));
-    /* Only the spellings the formatter writes. */
-    static const char *const refused[] = {
-        "+inf", "Inf", "INF", "infinity", "-infinity", "nan", "NAN", "-NaN", "+NaN",
-        "nan(1)", "NaN(1)", "in", "Na", "-in", "infx", "NaN1", "inf inf", "i", "-",
-    };
-    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
-        v = parse(refused[i], &ok);
-        TEST_ASSERT_FALSE_MESSAGE(ok, refused[i]);
-        TEST_ASSERT_EQUAL_HEX64_MESSAGE(0, to_bits(v), refused[i]);
-    }
-    /* The fallback form agrees. */
-    Iron_String s = iron_string_from_cstr("inf", 3);
-    TEST_ASSERT_TRUE(isinf(Iron_string_to_float_or(s, 1.0)));
-    s = iron_string_from_cstr("nan", 3);
-    TEST_ASSERT_EQUAL_DOUBLE(1.0, Iron_string_to_float_or(s, 1.0));
 }
 
 /* Every bit pattern: text, then the same bits back (any NaN reads back as
@@ -87,9 +51,9 @@ void test_random_patterns_round_trip(void) {
         if (i % 64 == 2) bits &= UINT64_C(0xfff0000000000000);         /* powers of two, zeros, inf */
         double v = from_bits(bits);
         iron_fmt_float(v, false, buf);
-        bool ok;
-        double back = parse(buf, &ok);
-        TEST_ASSERT_TRUE_MESSAGE(ok, buf);
+        char *end;
+        double back = strtod(buf, &end);
+        TEST_ASSERT_EQUAL_CHAR_MESSAGE(0, *end, buf);
         if (isnan(v)) TEST_ASSERT_TRUE_MESSAGE(isnan(back), buf);
         else TEST_ASSERT_EQUAL_HEX64_MESSAGE(bits, to_bits(back), buf);
     }
@@ -203,7 +167,6 @@ void test_to_fixed_against_libc(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_negative_zero_keeps_its_sign);
-    RUN_TEST(test_special_values_read_back);
     RUN_TEST(test_random_patterns_round_trip);
     RUN_TEST(test_to_fixed_vectors);
     RUN_TEST(test_to_fixed_extremes);

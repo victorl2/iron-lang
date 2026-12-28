@@ -2549,6 +2549,13 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* binary.iron is pure Iron (#3267), with no C module. */
+    if (iron_detect_import(source, source_path, "binary", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/binary.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
@@ -2574,6 +2581,15 @@ int iron_build(const char *source_path, const char *output_path,
     stdlib_prepended_lines +=
         prepend_marked_file(&source, base_dir, "stdlib/string.iron",
                             line_markers);
+
+    /* String.to_float and to_float_or, in Iron (#3395). Mirror of
+     * stdlib_prepend.c. */
+    size_t float_len_before = strlen(source);
+    stdlib_prepended_lines +=
+        prepend_marked_file(&source, base_dir, "stdlib/float_text.iron",
+                            line_markers);
+    size_t float_tail = strlen(source);
+    size_t float_len = float_tail - float_len_before;
 
     /* Result[T, E] and the functions behind its methods are part of the
      * prelude (#1868). Mirror of stdlib_prepend.c. */
@@ -2675,6 +2691,15 @@ int iron_build(const char *source_path, const char *output_path,
         size_t root_lens[2] = { (size_t)(seg - source), int_tail - int_len };
         size_t kept = iron_int_convert_prune(seg, int_len, roots, root_lens, 2);
         if (kept < int_len) memmove(seg + kept, seg + int_len, int_tail - int_len + 1);
+    }
+    /* The same for float_text.iron, for a program that reads no Float from
+     * a text. */
+    if (float_len > 0) {
+        char *seg = source + (strlen(source) - float_tail);
+        const char *roots[2] = { source, seg + float_len };
+        size_t root_lens[2] = { (size_t)(seg - source), float_tail - float_len };
+        size_t kept = iron_float_text_prune(seg, float_len, roots, root_lens, 2);
+        if (kept < float_len) memmove(seg + kept, seg + float_len, float_tail - float_len + 1);
     }
 
     } else {

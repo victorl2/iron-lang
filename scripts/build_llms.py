@@ -86,6 +86,7 @@ PRIMARY_MODULES = {
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
+    "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
@@ -94,6 +95,7 @@ CORE_MODULES = {
     "list": "List methods (map, filter, reduce, sum)",
     "int": "Integer to_string",
     "float": "Float to_string",
+    "float_text": "String.to_float and to_float_or: a Float from its text",
     "box": "Box[T]: checked single-owner heap box",
     "arena": "Arena allocation",
     "channel": "Channels for message passing between tasks",
