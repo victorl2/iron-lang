@@ -1161,6 +1161,7 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
 }
 
 #include "runtime/iron_pow5.h"
+#include "runtime/iron_decimal.h"
 
 /* The digits from `p`, appended to `*value` (which wraps: only the caller
  * knows how many digits it holds). Returns where they end. The text is
@@ -1352,6 +1353,11 @@ int64_t Iron_string_to_int_or(Iron_String self, int64_t fallback) {
 
 double Iron_string_to_float_or(Iron_String self, double fallback) {
     const char *s = iron_string_cstr(&self);
+    /* Nearly every number in a file is digits, a point, digits, with nothing
+     * around them. */
+    double quick;
+    if (iron_decimal_text((const uint8_t *)s, iron_string_byte_len(&self), &quick) && iron_rounds_to_nearest())
+        return quick;
     int64_t status;
     double v = iron_parse_float(s, s + iron_string_byte_len(&self), &status);
     return status == IRON_PARSE_OK ? v : fallback;
