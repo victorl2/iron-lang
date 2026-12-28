@@ -30,8 +30,8 @@ case; it does one operation per run and prints its outcome.
      with a message.
   7. Two tasks read lines through one reader: every line once.
   8. An archive inside a file, through writer(file) and reader(file).
-  9. Gzip on whole buffers, which has a decoder of its own in front of
-     zlib (#3279): data at the edges of the format (runs, short
+  9. Gzip on whole buffers, which has a decoder and an encoder of its own
+     in front of zlib (#3279): data at the edges of the format (runs, short
      periods, matches at the largest distance and one past it, noise,
      changes between kinds) at every level, read back by zlib and by
      Gzip, and streams from zlib with every strategy, window and block
