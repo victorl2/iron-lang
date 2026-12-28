@@ -662,6 +662,14 @@ static const void *fresh_local(const Iron_Symbol *sym) {
     return init && init->kind == IRON_NODE_RC ? sym : NULL;
 }
 
+/* The declaration of what a handle to `t` shares: an object, or the
+ * interface a value of which it shares. */
+static const void *shared_decl(const Iron_Type *t) {
+    if (!t) return NULL;
+    if (t->kind == IRON_TYPE_OBJECT) return t->object.decl;
+    return t->kind == IRON_TYPE_INTERFACE ? (const void *)t->interface.decl : NULL;
+}
+
 /* `p` is where a pointer or a `shared` handle of type `t` is kept: add the
  * places of what it leads to. */
 static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out) {
@@ -676,7 +684,7 @@ static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out
             sym = ((const Iron_Ident *)init)->resolved_sym;
         }
         Place q = { .root = ROOT_SHARED, .name = p.name, .type = behind(t),
-                    .id = behind(t) && behind(t)->kind == IRON_TYPE_OBJECT ? behind(t)->object.decl : NULL,
+                    .id = shared_decl(behind(t)),
                     .fresh = fresh_local(sym),
                     .global = p.root == ROOT_GLOBAL && p.n == 0 ? p.id : NULL,
                     .renamed = p.renamed, .base = p.base, .by_pointer = true,
@@ -1533,6 +1541,17 @@ static bool other_object(Lent *c, const Place *a, const Place *b) {
     return a->global && b->by_handle && !b->unnamed && global_of(b) != global_of(a) && sole_handle(c, a);
 }
 
+/* May the two handles share one object? A handle to an interface value may
+ * share an object of any type that implements it (#3685). */
+static bool one_object(Lent *c, const Place *a, const Place *b) {
+    const Iron_Node *x = a->id, *y = b->id;
+    if (x && y && x != y && (x->kind == IRON_NODE_INTERFACE_DECL || y->kind == IRON_NODE_INTERFACE_DECL)) {
+        hidden_on(c);
+        return iron_borrow_objects_meet(x, y);
+    }
+    return a->type && b->type ? same_type(a->type, b->type) : a->id == b->id;
+}
+
 static bool one_root(Lent *c, const Place *a, const Place *b) {
     if (a->root == ROOT_LOST || b->root == ROOT_LOST) return true;
     if (a->root == ROOT_ANY && b->root == ROOT_ANY) return true;
@@ -1540,7 +1559,7 @@ static bool one_root(Lent *c, const Place *a, const Place *b) {
     if (b->root == ROOT_ANY) return one_root(c, b, a);
     if (a->root != b->root) return false;
     if (a->root == ROOT_SHARED)
-        return (a->type && b->type ? same_type(a->type, b->type) : a->id == b->id) &&
+        return one_object(c, a, b) &&
                !(a->fresh && b->fresh && a->fresh != b->fresh) && !other_object(c, a, b) && !other_object(c, b, a);
     if (a->root == ROOT_GLOBAL && a->id == b->id) return strcmp(a->name, b->name) == 0;
     return a->root != ROOT_CALLS && a->id == b->id;

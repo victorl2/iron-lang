@@ -1174,16 +1174,27 @@ typedef struct Holders {
     HolderUse *uses;             /* stb_ds */
 } Holders;
 
+static _Thread_local bool g_hidden_on;
+
+/* What a handle to `in` shares, by its declaration: an object, or for a
+ * handle to an interface value the interface, which stands for an object of
+ * any type that implements it (objects_meet, #3685). The second needs the
+ * program's types: only while the hidden-reach table is on. */
+static const void *shared_decl(const Iron_Type *in) {
+    if (!in || iron_sync_type(in)) return NULL;
+    if (in->kind == IRON_TYPE_OBJECT) return in->object.decl;
+    return in->kind == IRON_TYPE_INTERFACE && g_hidden_on ? (const void *)in->interface.decl : NULL;
+}
+
 /* The object a `shared` handle (or an optional one) shares, when it can be
  * written: not a lock, a channel or an atomic, and not an object whose
  * every field is a `val` all the way down. */
 static const void *object_of_type(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     if (!t || t->kind != IRON_TYPE_RC) return NULL;
-    const Iron_Type *in = t->rc.inner;
-    if (!in || in->kind != IRON_TYPE_OBJECT || !in->object.decl || iron_sync_type(in)) return NULL;
+    const void *decl = shared_decl(t->rc.inner);
     Iron_ThreadPart part;
-    return iron_thread_unsafe_type(t, false, false, &part) ? (const void *)in->object.decl : NULL;
+    return decl && iron_thread_unsafe_type(t, false, false, &part) ? decl : NULL;
 }
 
 /* A map and a set are one declaration for every type they hold: the type of
@@ -1240,7 +1251,38 @@ typedef struct {
 } HiddenRow;
 
 static _Thread_local HiddenRow *g_hidden;   /* stb_ds */
-static _Thread_local bool g_hidden_on;
+
+/* Which object types implement which interfaces, by name. */
+typedef struct { const char *iface, *type; } ImplRow;
+static _Thread_local ImplRow *g_impls;      /* stb_ds */
+
+static bool implements(const char *type, const char *iface) {
+    for (ptrdiff_t i = 0; i < arrlen(g_impls); i++)
+        if (strcmp(g_impls[i].type, type) == 0 && strcmp(g_impls[i].iface, iface) == 0) return true;
+    return false;
+}
+
+/* May a handle to a `a` and one to a `b` share one object? When they are
+ * one type, when one is an interface the other implements, and when a type
+ * implements both. */
+static bool names_meet(const char *a, const char *b) {
+    if (strcmp(a, b) == 0 || implements(a, b) || implements(b, a)) return true;
+    for (ptrdiff_t i = 0; i < arrlen(g_impls); i++)
+        if (strcmp(g_impls[i].iface, a) == 0 && implements(g_impls[i].type, b)) return true;
+    return false;
+}
+
+static const char *type_name_of(const void *decl);
+
+static bool objects_meet(const void *a, const void *b) {
+    if (a == b) return true;
+    const Iron_Node *x = a, *y = b;
+    /* (Two maps of different types are one declaration: tables_differ.) */
+    if (x->kind != IRON_NODE_INTERFACE_DECL && y->kind != IRON_NODE_INTERFACE_DECL) return false;
+    return names_meet(type_name_of(a), type_name_of(b));
+}
+
+bool iron_borrow_objects_meet(const void *a, const void *b) { return a && b && objects_meet(a, b); }
 
 static HiddenRow *hidden_row(const char *iface, const Iron_Type *fn, bool make) {
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
@@ -1284,6 +1326,8 @@ static void hidden_free(void) {
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) arrfree(g_hidden[i].types);
     arrfree(g_hidden);
     g_hidden = NULL;
+    arrfree(g_impls);
+    g_impls = NULL;
     g_hidden_on = false;
 }
 
@@ -1292,6 +1336,12 @@ static void hidden_build(const Iron_Program *program) {
     if (!program) return;
     g_hidden_on = true;
     int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)program->decls[i];
+        if (!od || od->kind != IRON_NODE_OBJECT_DECL || !od->name) continue;
+        for (int k = 0; k < od->implements_count; k++)
+            if (od->implements_names[k]) arrput(g_impls, ((ImplRow){ od->implements_names[k], od->name }));
+    }
     /* A field of an implementor may itself be an interface value, and a
      * capture a closure: until nothing is added. */
     for (int pass = 0; pass < 8; pass++) {
@@ -1371,8 +1421,10 @@ uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program) {
         const HiddenRow *r = &g_hidden[i];
         h = r->iface ? hidden_str(h, r->iface) : hidden_mix(h, hidden_sig(r->fn, 0));
         for (ptrdiff_t k = 0; k < arrlen(r->types); k++)
-            h = hidden_str(h, ((const Iron_ObjectDecl *)r->types[k])->name);
+            h = hidden_str(h, type_name_of(r->types[k]));
     }
+    for (ptrdiff_t i = 0; i < arrlen(g_impls); i++)
+        h = hidden_str(hidden_str(h, g_impls[i].iface), g_impls[i].type);
     hidden_free();
     return h;
 }
@@ -1384,7 +1436,7 @@ static _Thread_local const Iron_Type ***g_reach_tables;   /* stb_ds */
 
 static bool is_table_decl(const void *decl) {
     const Iron_ObjectDecl *od = decl;
-    return od && od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0);
+    return od && od->kind == IRON_NODE_OBJECT_DECL && od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0);
 }
 
 static void reach_table(const Iron_Type *table) {
@@ -1424,15 +1476,15 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
             /* A handle to a lock is sendable, and what the lock holds is
              * still reached through it. */
             if (!iron_sync_handle_target(in) && !iron_thread_unsafe_type(t, false, false, &part)) return;
-            if (in->kind == IRON_TYPE_OBJECT && in->object.decl && !iron_sync_type(in)) {
+            const void *decl = shared_decl(in);
+            if (decl) {
                 bool had = false;
-                for (ptrdiff_t i = 0; !had && i < arrlen(*out); i++)
-                    had = (*out)[i] == (const void *)in->object.decl;
+                for (ptrdiff_t i = 0; !had && i < arrlen(*out); i++) had = (*out)[i] == decl;
                 /* A table inside another is of the same declaration, and
                  * what it holds is not what the outer one does. */
-                if (is_table_decl(in->object.decl)) reach_table(in);
+                if (is_table_decl(decl)) reach_table(in);
                 else if (had) return;
-                if (!had) arrput(*out, (const void *)in->object.decl);
+                if (!had) arrput(*out, decl);
             }
             reach_types_in(in, out, seen, locks, depth + 1);
             return;
@@ -1609,8 +1661,6 @@ static bool lock_same_each_turn(const Ctx *c, const Iron_Node *place, const Iron
 /* A task access the starter's access of `type` conflicts with: one of the
  * two writes, one of the two has no identity, and they are not both made
  * under guards of one lock. */
-static const char *type_name_of(const void *decl);
-
 static const char *use_type_name(const HolderUse *u) {
     return u->type ? type_name_of(u->type) : u->type_name;
 }
@@ -1623,7 +1673,7 @@ static const HolderUse *holder_match(const Holders *h, const void *type, const I
     for (ptrdiff_t i = 0; h && i < arrlen(h->uses); i++) {
         const HolderUse *u = &h->uses[i];
         if (!(u->write || starter_writes)) continue;
-        if (u->type ? u->type != type : strcmp(u->type_name, type_name_of(type)) != 0) continue;
+        if (u->type ? !objects_meet(u->type, type) : !names_meet(u->type_name, type_name_of(type))) continue;
         if (tables_differ(u->table, table)) continue;
         if (u->sym && u->sym == starter_sym) continue;
         if (u->from && sent_on && same_place(u->from, sent_on)) continue;
@@ -1683,6 +1733,7 @@ static bool reached_same(const Reached *a, const Reached *b) {
 }
 
 static const Iron_Node *lock_place(const Iron_Node *n);
+static bool param_only_calls_reads(const Iron_BorrowSummaries *table, const Iron_Node *decl, const Iron_Node *param);
 static bool param_only_read(const Ctx *c, const Iron_Node *decl, const Iron_Node *param);
 
 /* A value lent to a `*T` parameter stands in the tree as the address of
@@ -1877,6 +1928,15 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
+/* A `readonly` or `pure` method, or a signature of an interface that asks
+ * for one: it assigns no field of the object it is called on. */
+static bool reading_method(const Iron_Node *d) {
+    if (d && d->kind == IRON_NODE_METHOD_DECL)
+        return ((const Iron_MethodDecl *)d)->is_readonly || ((const Iron_MethodDecl *)d)->is_pure;
+    return d && d->kind == IRON_NODE_FUNC_DECL &&
+           (((const Iron_FuncDecl *)d)->is_readonly || ((const Iron_FuncDecl *)d)->is_pure);
+}
+
 /* What a call may write (#1296): the object a `shared` receiver or
  * argument shares, and every object a receiver or an argument reaches
  * through the handles it holds (reach_types), since the method or the
@@ -1954,9 +2014,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
         ptrdiff_t first = arrlen(*out);
         value_accesses(recv, out);
         const Iron_Node *d = iron_borrow_call_target(c->summaries, n);
-        if (d && d->kind == IRON_NODE_METHOD_DECL &&
-            (((const Iron_MethodDecl *)d)->is_readonly || ((const Iron_MethodDecl *)d)->is_pure) &&
-            arrlen(*out) > first && (*out)[first].x == recv)
+        if (reading_method(d) && arrlen(*out) > first && (*out)[first].x == recv)
             (*out)[first].reads = true;
     }
     CallArgs ca = call_args(c->summaries, n);
@@ -1967,6 +2025,9 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
         if (ca.decl && i < ca.count && arrlen(*out) > first &&
             param_only_read(c, ca.decl, ca.params[i]))
             for (ptrdiff_t k = first; k < arrlen(*out); k++) (*out)[k].reads = true;
+        else if (ca.decl && i < ca.count && arrlen(*out) > first && (*out)[first].x &&
+                 param_only_calls_reads(c->summaries, ca.decl, ca.params[i]))
+            (*out)[first].reads = true;
     }
     global_lock_accesses(c, n, out);
 }
@@ -2225,7 +2286,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         for (ptrdiff_t i = 0; again && !w->found && i < arrlen(w->holders->uses); i++) {
             for (ptrdiff_t j = i; !w->found && j < arrlen(w->holders->uses); j++) {
                 const HolderUse *a = &w->holders->uses[i], *b = &w->holders->uses[j];
-                if (a->type != b->type || strcmp(use_type_name(a), use_type_name(b)) != 0) continue;
+                if (!names_meet(use_type_name(a), use_type_name(b))) continue;
                 if (!(a->write || b->write) || !(a->how || b->how)) continue;
                 if (a->sym && a->sym == b->sym) continue;
                 if (tables_differ(a->table, b->table)) continue;
@@ -4465,8 +4526,10 @@ static void holder_scan_post(Iron_Visitor *v, Iron_Node *n) {
 }
 
 static const char *type_name_of(const void *decl) {
-    const Iron_ObjectDecl *od = decl;
-    return od && od->name ? od->name : "?";
+    const Iron_Node *d = decl;
+    const char *name = !d ? NULL : d->kind == IRON_NODE_INTERFACE_DECL ? ((const Iron_InterfaceDecl *)d)->name
+                                                                       : ((const Iron_ObjectDecl *)d)->name;
+    return name ? name : "?";
 }
 
 /* Which handle was copied out of a freshly initialized local aggregate?
@@ -4956,7 +5019,7 @@ static bool type_brings_in(const Iron_Type *t, const char *name, const void ***s
             return false;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            if (!od || !od->name || strcmp(od->name, name) == 0) return true;
+            if (!od || !od->name || names_meet(od->name, name)) return true;
             if ((t->object.elem && type_brings_in(t->object.elem, name, seen, depth + 1)) ||
                 (t->object.elem2 && type_brings_in(t->object.elem2, name, seen, depth + 1))) return true;
             /* The runtime's own types hold their element and nothing else. */
@@ -5465,7 +5528,7 @@ static bool type_may_hold(const Iron_Type *t, const void *type, const Iron_Type 
         case IRON_TYPE_WEAK_RC: {
             const Iron_Type *in = t->kind == IRON_TYPE_RC ? t->rc.inner : t->weak_rc.inner;
             if (!in) return true;
-            if (in->kind == IRON_TYPE_OBJECT && (const void *)in->object.decl == type &&
+            if (in->kind == IRON_TYPE_OBJECT && in->object.decl && objects_meet(in->object.decl, type) &&
                 !tables_differ(is_named_object(in, "Map") || is_named_object(in, "Set") ? in : NULL, table))
                 return true;
             return type_may_hold(in, type, table, seen, depth + 1);
@@ -7199,9 +7262,55 @@ static bool param_only_read(const Ctx *c, const Iron_Node *decl, const Iron_Node
     return only_read_at(c->summaries, decl, param, c->read_depth + 1);
 }
 
+/* The same question for a handle to an interface value, whose fields and
+ * what they reach are not in its type: does the function only call
+ * `readonly` and `pure` methods on it that return plain values? The object
+ * itself is then read; what it reaches beyond is not answered for (#3685). */
+typedef struct {
+    const Iron_BorrowSummaries *table;
+    const Iron_Node *param;
+    const Iron_Node *seen;        /* the receiver of such a call */
+    int closures;
+    bool bad;
+} OnlyCalls;
+
+static bool only_calls_visit(Iron_Visitor *v, Iron_Node *n) {
+    OnlyCalls *o = v->ctx;
+    if (is_closure_node(n)) o->closures++;
+    if (n->kind == IRON_NODE_METHOD_CALL &&
+        reading_method(iron_borrow_call_target(o->table, n)) &&
+        type_inert(((const Iron_ExprNode *)n)->resolved_type))
+        o->seen = ((const Iron_MethodCallExpr *)n)->object;
+    if (n->kind == IRON_NODE_IDENT && ((const Iron_Ident *)n)->resolved_sym &&
+        ((const Iron_Ident *)n)->resolved_sym->decl_node == o->param && (o->closures || n != o->seen))
+        o->bad = true;
+    return !o->bad;
+}
+
+static void only_calls_post(Iron_Visitor *v, Iron_Node *n) {
+    if (is_closure_node(n)) ((OnlyCalls *)v->ctx)->closures--;
+}
+
+static bool param_only_calls_reads(const Iron_BorrowSummaries *table, const Iron_Node *decl,
+                                   const Iron_Node *param) {
+    if (!decl || !param || param->kind != IRON_NODE_PARAM) return false;
+    const Iron_Param *pm = (const Iron_Param *)param;
+    const Iron_Type *t = pm->resolved_type;
+    if (pm->is_var || !t || t->kind != IRON_TYPE_RC || !t->rc.inner ||
+        t->rc.inner->kind != IRON_TYPE_INTERFACE || iron_borrow_decl_is_foreign(decl))
+        return false;
+    Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                    : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body : NULL;
+    if (!body) return false;
+    OnlyCalls o = { .table = table, .param = param };
+    Iron_Visitor v = { &o, only_calls_visit, only_calls_post };
+    iron_ast_walk(body, &v);
+    return !o.bad;
+}
+
 bool iron_borrow_param_only_read(const struct Iron_BorrowSummaries *table, const Iron_Node *decl,
                                  const Iron_Node *param) {
-    return only_read_at(table, decl, param, 1);
+    return only_read_at(table, decl, param, 1) || param_only_calls_reads(table, decl, param);
 }
 
 typedef struct {
