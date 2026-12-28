@@ -564,6 +564,13 @@ iron build examples/pong/pong.iron
 IRON_RAYLIB_SCREENSHOT=pong.png xvfb-run -a -s "-screen 0 1280x800x24 -noreset" ./pong
 ```
 
+<!-- unreleased -->
+`IRON_RAYLIB_AUDIO=null`, read by `Audio.init`, plays to a device that
+discards the sound, on a machine with a sound card or without one. It takes
+the sound at the speed of a real device, so plays end, streams ask for more
+and audio callbacks run as they do for a person who listens.
+<!-- /unreleased -->
+
 This is how the binding itself is tested (`tests/raylib/run.sh`): every
 example below is run this way and its first frame compared with the
 picture shown here, and programs under `tests/raylib/window/` check the
