@@ -1,0 +1,147 @@
+-- Sound is played, to the end, by the device that discards it (#1943): what
+-- a play, a music and a stream report while they run and after it, and that
+-- the callbacks are given every frame.
+-- audio: null
+
+import raylib
+import atomic
+import time
+
+-- True once `done` is, false after a minute: the device takes sound at the
+-- speed of a real one, and a busy machine is slower than that.
+func wait_for(done: func() -> Bool) -> Bool {
+    for i in range(6000) {
+        if done() {
+            return true
+        }
+        Time.sleep(10)
+    }
+    return false
+}
+
+func play_sound() {
+    val sound = Sound.load("tests/assets/bounce.wav")
+    println("sound: valid {sound.is_valid()}, playing {sound.is_playing()}")
+    -- Whether it is still playing here depends on the machine: it is 50 ms
+    -- long. Its slot is counted until another play needs it.
+    println("play: {sound.play().is_ok()}, slots {Audio.active_slot_count()}")
+    sound.pause()
+    println("paused: playing {sound.is_playing()}")
+    sound.resume()
+    println("ends: {wait_for(func() -> Bool { return not sound.is_playing() })}")
+    println("slots after it: {Audio.active_slot_count()}")
+    sound.unload()
+}
+
+func play_music() {
+    val bytes = Files.load_data("tests/assets/bounce.wav")
+    val loaded = Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+    val music = loaded.set_looping(false)
+    val length = music.get_time_length()
+    println("music: valid {music.is_valid()}, has a length {length > Float32(0.0)}")
+    val heard = AtomicInt.new(0)
+    AudioStream.attach_processor(music.stream, func(buffer: Int, frames: UInt32) {
+        heard.add(Int(frames))
+    })
+    println("play: {music.play().is_ok()}, playing {music.is_playing()}")
+    val ended = wait_for(func() -> Bool {
+        music.update()
+        return not music.is_playing()
+    })
+    println("ends: {ended}")
+    -- The frames are those of the device, whose rate is at least the file's.
+    println("every frame was heard: {heard.get() >= Int(music.frameCount)}")
+    println("slots after it: {Audio.active_slot_count()}")
+
+    val again = music.set_looping(true)
+    val passes = AtomicInt.new(0)
+    println("play again: {again.play().is_ok()}")
+    val start = heard.get()
+    val looped = wait_for(func() -> Bool {
+        again.update()
+        return heard.get() - start > 3 * Int(again.frameCount)
+    })
+    println("three passes: {looped}, playing {again.is_playing()}")
+    println("time within the length: {again.get_time_played() <= length}")
+    again.stop()
+    println("stopped: playing {again.is_playing()}")
+    AudioStream.detach_processor(again.stream)
+    again.unload()
+}
+
+-- A music longer than raylib's buffers, whose place is told from them.
+func seek_music() {
+    val music = Music.load("tests/assets/loop.ogg")
+    val half = music.get_time_length() / Float32(2.0)
+    music.seek(half)
+    val off = music.get_time_played() - half
+    println("seek: length {music.get_time_length()}, off by less than 0.2 s {off < Float32(0.2) and off > Float32(-0.2)}")
+    music.unload()
+}
+
+func play_stream() {
+    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(2))
+    println("stream: valid {stream.is_valid()}")
+    val asked = AtomicInt.new(0)
+    val calls = AtomicInt.new(0)
+    val mixed = AtomicInt.new(0)
+    AudioStream.set_callback(stream, func(buffer: Int, frames: UInt32) {
+        asked.add(Int(frames))
+        calls.add(1)
+    })
+    Audio.attach_mixed_processor(func(buffer: Int, frames: UInt32) {
+        mixed.add(Int(frames))
+    })
+    -- The device has taken this much and asked the stream for none of it.
+    println("the mix runs: {wait_for(func() -> Bool { return mixed.get() >= 4800 })}")
+    println("before play: {asked.get()} frames")
+    stream.play()
+    println("a second of it: {wait_for(func() -> Bool { return asked.get() >= 48000 })}")
+    println("playing {stream.is_playing()}, in more than one call {calls.get() > 1}")
+    stream.stop()
+    val at_stop = asked.get()
+    val mixed_at_stop = mixed.get()
+    println("the mix goes on: {wait_for(func() -> Bool { return mixed.get() >= mixed_at_stop + 4800 })}")
+    println("after stop: playing {stream.is_playing()}, {asked.get() - at_stop} more frames")
+    Audio.detach_mixed_processor()
+    stream.unload()
+}
+
+-- Samples the program writes itself, a buffer each time one has been played.
+func feed_stream() {
+    AudioStream.set_buffer_size_default(Int32(1024))
+    val stream = AudioStream.load(UInt32(48000), UInt32(32), UInt32(1))
+    val heard = AtomicInt.new(0)
+    AudioStream.attach_processor(stream, func(buffer: Int, frames: UInt32) {
+        heard.add(Int(frames))
+    })
+    var tone: [Float32] = []
+    for i in range(1024) {
+        tone.push(Float32(0.25))
+    }
+    stream.play()
+    val fed = AtomicInt.new(0)
+    val all_fed = wait_for(func() -> Bool {
+        if stream.is_processed() {
+            stream.update(tone, Int32(1024))
+            fed.add(1)
+        }
+        return fed.get() >= 10
+    })
+    println("ten buffers: {all_fed}")
+    println("they were heard: {wait_for(func() -> Bool { return heard.get() >= 8 * 1024 })}")
+    stream.unload()
+}
+
+func main() -> Int32 {
+    Audio.init()
+    println("ready {Audio.is_ready()}")
+    play_sound()
+    play_music()
+    seek_music()
+    play_stream()
+    feed_stream()
+    Audio.close()
+    println("closed: ready {Audio.is_ready()}")
+    return Int32(0)
+}

@@ -18,6 +18,8 @@ Writes into the site directory (default: docs/site/dist, the built site):
   llms/raylib.md         raylib guide (docs/raylib.md)
   llms/simd.md, llms/ml.md, llms/foreign-libraries.md, llms/handling-failure.md
                          the other guides, each from docs/<name>.md
+  llms/guide/<topic>.md  the guide cards, one page per topic (docs/guide/),
+                         in the order and with the lines of docs/guide/index.md
   llms/examples.md       runnable examples (docs/examples/*.iron)
   llms/stdlib/<mod>.md   one page per stdlib module (src/stdlib/<mod>.iron)
 
@@ -64,6 +66,7 @@ SIMD = REPO / "docs" / "simd.md"
 ML = REPO / "docs" / "ml.md"
 FOREIGN = REPO / "docs" / "foreign-libraries.md"
 FAILURE = REPO / "docs" / "handling-failure.md"
+CARDS = REPO / "docs" / "guide"
 SITE_PAGES = REPO / "docs" / "site" / "src" / "site.ts"
 EXAMPLES_DIR = REPO / "docs" / "examples"
 STDLIB_DIR = REPO / "src" / "stdlib"
@@ -84,7 +87,7 @@ PRIMARY_MODULES = {
     "crypto": "Hashing, HMAC, HKDF, PBKDF2, scrypt, password hashing, secure random, AES-GCM and ChaCha20-Poly1305, RSA-OAEP",
     "encoding": "Hex and base64 (standard and URL-safe) encoders and decoders",
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
-    "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay",
+    "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay; Testing.check_hashable: the laws of a key type on samples",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
@@ -198,6 +201,20 @@ def guide(path: Path) -> str:
     return released_view(path.read_text(encoding="utf-8"))
 
 
+def cards() -> dict[str, str]:
+    """The guide cards by topic, in reading order, each with its line of the
+    index. scripts/check_guide_cards.py holds the index equal to the directory."""
+    index = guide(CARDS / "index.md")
+    return dict(re.findall(r"^- \[([a-z-]+)\]\([^)]+\): (.+)$", index, re.MULTILINE))
+
+
+def card(topic: str) -> str:
+    """A card as published: its links go to the pages beside it under /llms/,
+    where the manual has another name, and the notes for the doc tests are out."""
+    text = guide(CARDS / f"{topic}.md").replace("(../language_definition.md", "(../reference.md")
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r"^<!-- doctest-.*-->\n", "", text, flags=re.MULTILINE))
+
+
 def unlisted() -> list[str]:
     """Modules of src/stdlib and guides of the site that no list here names."""
     errors = []
@@ -297,6 +314,13 @@ def llms_txt(tag: str | None = None) -> str:
              "examples (HTML version at /raylib/, API reference at "
              "/raylib/reference/)"),
         "",
+        "## Guide cards",
+        "",
+        "One short page per topic, with the rules, compiled examples and the "
+        "commonest mistakes: read `language` first, then the card of the task.",
+        "",
+        *(link(f"llms/guide/{topic}.md", topic, line) for topic, line in cards().items()),
+        "",
         "## Standard library",
         "",
     ]
@@ -305,7 +329,7 @@ def llms_txt(tag: str | None = None) -> str:
             lines.append(link(f"llms/stdlib/{name}.md", name, modules[name]))
     lines += ["", "## Optional", ""]
     lines.append(link("llms-full.txt", "llms-full.txt",
-                      "the reference manual and every guide above except ml, the "
+                      "the reference manual and every guide above except ml and the cards, the "
                       "stdlib declarations, and the examples in one file"))
     for name in published(OPTIONAL_MODULES, tag):
         lines.append(link(f"llms/stdlib/{name}.md", name, OPTIONAL_MODULES[name]))
@@ -349,6 +373,8 @@ def build(site: Path) -> list[str]:
         "llms/raylib.md": guide(RAYLIB),
         "llms/examples.md": examples_page(),
     }
+    for topic in cards():
+        pages[f"llms/guide/{topic}.md"] = card(topic)
     for name in published((*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES), tag):
         pages[f"llms/stdlib/{name}.md"] = stdlib_page(name, tag)
 
@@ -366,8 +392,12 @@ def build(site: Path) -> list[str]:
 
 def check_links(site: Path) -> list[str]:
     """Every ironlang.dev link in llms.txt must resolve to a built file or an
-    existing site page."""
+    existing site page, and every link of a card to a page beside it."""
     errors = []
+    for page in sorted((site / "llms" / "guide").glob("*.md")):
+        for target in re.findall(r"\]\(([^)#:]+\.md)[)#]", page.read_text(encoding="utf-8")):
+            if not (page.parent / target).resolve().is_file():
+                errors.append(f"broken link in llms/guide/{page.name}: {target}")
     for url in re.findall(r"\]\((https://ironlang\.dev/[^)]*)\)", (site / "llms.txt").read_text()):
         rel = url[len(SITE_URL) + 1:]
         target = site / rel
@@ -389,7 +419,7 @@ def main() -> int:
     args = parser.parse_args()
 
     missing = [p for p in (MANUAL, GUIDE, NETWORKING, JSON_GUIDE, CRYPTO, BORROW, MYSQL, PROJECTS,
-                           RAYLIB, SIMD, ML, FOREIGN, EXAMPLES_DIR)
+                           RAYLIB, SIMD, ML, FOREIGN, CARDS / "index.md", EXAMPLES_DIR)
                if not p.exists()]
     missing += [module_path(n) for n in (*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES)
                 if not module_path(n).exists()]
