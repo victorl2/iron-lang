@@ -899,6 +899,7 @@ static void *carrier_main(void *arg) {
     VT_GIVES(&t_carrier);           /* the thread-locals of this thread are there */
     VT_QUIET_BEGIN();
     iron_thread_set_name("iron carrier");
+    c->thread = iron_thread_self();
     carrier_signals(c);
     if (pthread_getcpuclockid(pthread_self(), &c->clock) == 0) atomic_store(&c->clock_known, true);
 #ifdef VT_TSAN
@@ -1005,7 +1006,10 @@ static void carrier_start(bool searching) {
         atomic_store(&s_carriers[c->index], c);
     }
     vt_unlock(&s_carriers_lock);
-    int rc = c->index < 0 ? EAGAIN : iron_thread_create(&c->thread, carrier_main, c);
+    /* A carrier that has started may end, be joined and be started again
+     * before this call is back, so it is not touched here any more. */
+    iron_thread_t started;
+    int rc = c->index < 0 ? EAGAIN : iron_thread_create(&started, carrier_main, c);
     if (rc == 0) {
         VT_QUIET_END();
         return;
