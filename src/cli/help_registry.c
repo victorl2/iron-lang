@@ -49,7 +49,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--no-borrow-cache",    NULL, "off",    "Analyze every function again: ignore stored borrow-check results" },
     { "check", "--warnings-as-errors", NULL, "off",   "Fail when the program's own code has a warning" },
     { "check", "--no-warnings-as-errors", NULL, "off", "Let warnings pass, whatever iron.toml says" },
-    { "check", "--report-borrow[=json]", NULL, "off",  "List every function's borrow-check stamp, then totals" },
+    { "check", "--report-borrow[=json]", NULL, "off",  "List every function's borrow-check stamp, then totals and what `main` reaches on trust" },
+    { "check", "--borrow-entry=<func>", NULL, "main",  "The function --report-borrow follows calls from, in place of `main`" },
     { "check", "--format=json",        NULL, "text",   "Print the diagnostics as JSON, one object per line on standard output, with the fixes the compiler knows (manual 10.7)" },
     { "check", "--why=<file>:<line>[:<col>]", NULL, NULL, "List the loans live after that line, or after the call under the column: what holds them (`h.p`), from what, and why still live" },
     { "check", "--why-summary=<func>", NULL, NULL,     "Show how a function's borrow summary is derived, down to the statement adding each fact" },
@@ -75,7 +76,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     /* ── iron build ─────────────────────────────────────────────────────── */
     { "build", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
     { "build", "--simd=MODE", NULL, "dispatch", "SIMD implementation (dispatch, baseline, off)" },
-    { "build", "--release",            NULL, "off",    "Optimized release build (native -O2, web -Oz -flto)" },
+    { "build", "--release",            NULL, "off",    "Optimized release build (native -O3, web -Oz -flto)" },
     { "build", "--debug",              NULL, "off",    "Debug info on Iron lines: breakpoints and stepping in gdb, lldb, VS Code" },
     { "build", "--debug-build",        NULL, "off",    "Keep .iron-build/ directory after compile for inspection" },
     { "build", "--emit-c",             NULL, "off",    "Write .iron-build/<name>.c and stop before the C compiler" },
@@ -116,7 +117,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     /* ── iron run (mirrors most of build's surface) ── */
     { "run", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
     { "run", "--simd=MODE", NULL, "dispatch", "SIMD implementation (dispatch, baseline, off)" },
-    { "run", "--release",            NULL, "off",    "Optimized release build (native -O2, web -Oz -flto)" },
+    { "run", "--release",            NULL, "off",    "Optimized release build (native -O3, web -Oz -flto)" },
     { "run", "--debug",              NULL, "off",    "Debug info on Iron lines: breakpoints and stepping in gdb, lldb, VS Code" },
     { "run", "--debug-build",        NULL, "off",    "Keep .iron-build/ directory after compile for inspection" },
     { "run", "--no-optimize",        NULL, "off",    "Skip optimization passes (for A/B comparison)" },

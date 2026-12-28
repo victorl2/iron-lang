@@ -3,19 +3,19 @@
 # Written by optional_view_matrix.py --write.
 bounded_ints__in_array__above E0377/E0377/E0377 emptied
 bounded_ints__in_array__null E0377/E0377/E0377 emptied
-bounded_ints__in_array__refill ok/ok/ok clean
+bounded_ints__in_array__refill E0377/E0377/E0377 clean
 bounded_ints__method_lent__above E0377/E0377/E0377 emptied
 bounded_ints__method_lent__null E0377/E0377/E0377 emptied
-bounded_ints__method_lent__refill ok/ok/ok clean
+bounded_ints__method_lent__refill E0377/E0377/E0377 clean
 bounded_ints__method_val__above E0377/E0377/E0377 emptied
 bounded_ints__method_val__null E0377/E0377/E0377 emptied
-bounded_ints__method_val__refill ok/ok/ok clean
+bounded_ints__method_val__refill E0377/E0377/E0377 clean
 bounded_ints__optional_array__above E0377/E0377/E0377 emptied
 bounded_ints__optional_array__null E0377/E0377/E0377 emptied
-bounded_ints__optional_array__refill ok/ok/ok clean
+bounded_ints__optional_array__refill E0377/E0377/E0377 clean
 bounded_ints__value_param__above E0377/E0377/E0377 stop
 bounded_ints__value_param__null E0377/E0377/E0377 stop
-bounded_ints__value_param__refill ok/ok/ok clean
+bounded_ints__value_param__refill E0377/E0377/E0377 clean
 bounded_objs__in_array__above E0377/E0377/E0377 emptied
 bounded_objs__in_array__null E0377/E0377/E0377 emptied
 bounded_objs__in_array__refill E0377/E0377/E0377 clean
