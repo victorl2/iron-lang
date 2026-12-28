@@ -4093,6 +4093,21 @@ if(UNIX)
             $<TARGET_FILE:ironc> --runs 3 --max-ms 250 --ms-per-function 0.12
             --many-methods 2000)
 
+    # The smallest project of the compile-scale benchmark (#3376), three
+    # packages in a chain, through its nine rows: after every edit the
+    # program prints the published checksum, a changed signature is an
+    # error in the package that uses it, and the tests pass. The times it
+    # prints are not part of this test.
+    if(UNIX)
+        add_test(NAME test_compile_scale_project
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/bench/blood/compile-scale/measure.py
+                --iron $<TARGET_FILE:iron> --scale small --cold 1 --warm 1
+                --work ${CMAKE_BINARY_DIR}/compile_scale_project)
+        set_tests_properties(test_compile_scale_project PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 900)
+    endif()
+
     # Every place where code runs that the code around it cannot see into
     # (src/analyzer/unseen_code.h, #2219) ends the narrowing of a `var`
     # parameter and of a field path: one program for each kind of node the
