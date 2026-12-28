@@ -3907,7 +3907,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=LoadDroppedFiles -Wl,--wrap=UnloadDroppedFiles)
     add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims
         ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav ${CMAKE_BINARY_DIR})
+    # Short, damaged and misleading fonts, pictures and sounds (#1972).
+    add_executable(test_raylib_assets tests/unit/test_raylib_assets.c)
+    target_link_libraries(test_raylib_assets PRIVATE raylib_headless)
+    add_test(NAME test_stdlib_raylib_assets COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets)
+    foreach(_way short damaged)
+        add_test(NAME test_stdlib_raylib_assets_${_way}
+            COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets ${_way})
+        set_tests_properties(test_stdlib_raylib_assets_${_way} PROPERTIES TIMEOUT 1800)
+    endforeach()
     set_tests_properties(test_stdlib_raylib_audio_threads test_stdlib_raylib_audio_threads_wav PROPERTIES TIMEOUT 30)
+    # The same decoders under libFuzzer. Seeds: tests/raylib/assets.
+    if(IRON_ENABLE_FUZZING)
+        target_compile_options(raylib_headless PRIVATE
+            -fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer -g)
+        iron_add_fuzz_target(fuzz_raylib_assets ${CMAKE_SOURCE_DIR}/tests/fuzz/fuzz_raylib_assets.c)
+        target_link_libraries(fuzz_raylib_assets PRIVATE raylib_headless)
+    endif()
 endif()
 
 # The raylib binding, run and not only compiled (#1786, tests/raylib/run.sh).
