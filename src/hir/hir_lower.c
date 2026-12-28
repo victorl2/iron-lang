@@ -3532,13 +3532,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* A String / Int / Int32 / Float method through a pointer (#575):
          * the method takes the value, so read it through the pointer (a
          * generation checked load for a checked pointer). Object methods
-         * take the pointer itself and are left as they were. */
+         * take the pointer itself and are left as they were. A method of
+         * what a `shared` handle behind the pointer refers to is called
+         * on the handle (#2882). */
         if (mc->is_auto_deref && obj && obj->type && obj->type->kind == IRON_TYPE_PTR &&
             obj->type->ptr.pointee &&
             (obj->type->ptr.pointee->kind == IRON_TYPE_STRING ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT32 ||
-             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT)) {
+             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT ||
+             obj->type->ptr.pointee->kind == IRON_TYPE_RC)) {
             obj = iron_hir_expr_deref(mod, obj, ptr_gen_source(mc->object),
                                       obj->type->ptr.pointee, span);
         }
