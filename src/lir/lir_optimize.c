@@ -8230,6 +8230,12 @@ static void mark_optional_pins(IronLIR_Module *module) {
                          * the runtime writes that list alone. */
                         may = false;
                         replaces = false;
+                    } else if (!cf && cname && in->call.arg_count == 1 &&
+                               strcmp(cname, "iron_string_bytes") == 0) {
+                        /* `place.bytes()`: the address and the length of the
+                         * characters are read, and nothing else runs. */
+                        may = false;
+                        replaces = false;
                     }
                     if (may && (way & (OPT_WAY_OPTIONAL | OPT_WAY_ELEMENT)))
                         in->call.pin_opt_mask |= (uint64_t)1 << ai;
@@ -10572,6 +10578,14 @@ static IronLIR_Func *var_gen_callee(IronLIR_Module *module, IronLIR_Func *fn, Ir
     return cf;
 }
 
+/* Whether `in` calls a native of the standard library: C that does not know
+ * iron_stk.var_gens and keeps no pointer to what a `var` parameter is
+ * given. */
+static bool var_gen_native(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_Func *cf = esc_callee(module, fn, in);
+    return cf && cf->is_extern && cf->is_runtime_stub;
+}
+
 /* Marks the var parameter of fn that place v is in as needing its
  * generation; true when that changed the summary. */
 static bool var_gen_mark(IronLIR_Func *fn, bool *need, IronLIR_ValueId v) {
@@ -10609,7 +10623,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
                     if (in->kind != IRON_LIR_CALL) continue;
                     if (in->call.pass_self_gen && in->call.arg_count > 0)
                         changed |= var_gen_mark(fn, need, in->call.args[0]);
-                    if (!in->call.var_scopes) continue;
+                    if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
                     IronLIR_Func *cf = var_gen_callee(module, fn, in);
                     bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
                     for (int ai = 0; ai < in->call.arg_count; ai++) {
@@ -11858,12 +11872,13 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
                 if (in->kind == IRON_LIR_CALL && in->call.var_scopes) {
                     IronLIR_Func *cf = var_gen_callee(module, fn, in);
                     bool *cneed = cf ? shget(var_sums, (char *)cf->name) : NULL;
+                    bool native = var_gen_native(module, fn, in);
                     in->call.var_nogen_mask = 0;
                     for (int i = 0; i < in->call.arg_count; i++) {
                         if (in->call.var_scopes[i] < 0) continue;
                         int sid = scope_of_place(fn, in->call.args[i]);
                         in->call.var_scopes[i] = sid;
-                        if (cneed && i < cf->param_count && i < 64 && !cneed[i]) {
+                        if (i < 64 && (native || (cneed && i < cf->param_count && !cneed[i]))) {
                             in->call.var_nogen_mask |= 1ULL << i;
                             continue;
                         }
