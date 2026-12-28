@@ -1,0 +1,7 @@
+-- Count nonoverlapping occurrences of a literal in one UTF-8 file.
+import io
+
+func main(args: [String]) {
+    val text = IO.read_file_max(args[1], 128 * 1024 * 1024).expect("cannot read log")
+    println("{text.count(args[0])}")
+}

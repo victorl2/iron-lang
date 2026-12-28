@@ -8104,6 +8104,19 @@ static int list_stage_function_arg(const IronHIR_Expr *expr) {
     return 0;
 }
 
+/* A stage the emitter has no loop of its own for (#2378): one over a fixed
+ * array or a bounded vector of interface values, whose elements are not
+ * kept by implementor as those of a list are, and a `map` that makes a
+ * list of interface values, whose results go to the array of their
+ * implementor. */
+static bool stage_is_only_a_loop(const IronHIR_Expr *expr) {
+    const Iron_Type *lt = expr->method_call.object->type, *rt = expr->type;
+    if (lt->array.elem->kind == IRON_TYPE_INTERFACE && (lt->array.size >= 0 || lt->array.is_bounded))
+        return true;
+    return strcmp(expr->method_call.method, "map") == 0 && rt && rt->kind == IRON_TYPE_ARRAY &&
+           rt->array.elem && rt->array.elem->kind == IRON_TYPE_INTERFACE;
+}
+
 static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr) {
     int fa = list_stage_function_arg(expr);
     IronHIR_Expr *ro = expr->method_call.object;
@@ -8111,6 +8124,7 @@ static bool list_stage_needs_loop(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *expr)
         return false;
     IronHIR_Expr *fe = expr->method_call.args[fa - 1];
     if (!fe || !type_gives_function(fe->type) || fe->type->kind != IRON_TYPE_FUNC) return false;
+    if (stage_is_only_a_loop(expr)) return true;
     if (!stage_element_is_kept_by_caller(ctx, ro->type->array.elem) &&
         !stage_array_kept_whole(ctx, ro->type))
         return false;

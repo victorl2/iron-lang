@@ -1,0 +1,12 @@
+[package]
+name = "count-memchr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "count-memchr"
+path = "count.rs"
+
+[dependencies]
+memchr = "=2.8.4"
