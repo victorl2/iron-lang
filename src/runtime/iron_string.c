@@ -1,4 +1,5 @@
 #define IRON_STRING_COUNT_FUNCTIONS   /* the two functions are defined here */
+#include "runtime/iron_sched.h"
 #include "iron_runtime.h"
 #include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
@@ -708,6 +709,8 @@ void iron_runtime_init(int argc, char **argv) {
     iron_allocator_init();
     /* The thread whose Time.sleep a trapped signal ends (iron_os.c). */
     iron_os_note_main_thread();
+    /* Before the first lock is taken and the first thread starts. */
+    iron_sched_init_from_env();
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
     if (s_intern_table == NULL) {
@@ -1301,6 +1304,7 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
 }
 
 #include "runtime/iron_pow5.h"
+#include "runtime/iron_decimal.h"
 
 /* The digits from `p`, appended to `*value` (which wraps: only the caller
  * knows how many digits it holds). Returns where they end. The text is
@@ -1492,6 +1496,11 @@ int64_t Iron_string_to_int_or(Iron_String self, int64_t fallback) {
 
 double Iron_string_to_float_or(Iron_String self, double fallback) {
     const char *s = iron_string_cstr(&self);
+    /* Nearly every number in a file is digits, a point, digits, with nothing
+     * around them. */
+    double quick;
+    if (iron_decimal_text((const uint8_t *)s, iron_string_byte_len(&self), &quick) && iron_rounds_to_nearest())
+        return quick;
     int64_t status;
     double v = iron_parse_float(s, s + iron_string_byte_len(&self), &status);
     return status == IRON_PARSE_OK ? v : fallback;

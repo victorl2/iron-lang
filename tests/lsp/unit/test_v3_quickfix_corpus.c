@@ -27,7 +27,7 @@
 
 #include "unity.h"
 
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/facade/types.h"
 #include "lsp/facade/compile.h"
 #include "lsp/store/document.h"
@@ -148,8 +148,7 @@ static void check_qf02_init(const char *src) {
                                   "object has no init");
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_object_no_init(&d, doc, NULL, &arena,
-                                    out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n,
         "QF-02 must emit exactly 1 single-edit synthesis action");
@@ -222,8 +221,7 @@ static void test_qf03_inline_default_no_init(void) {
                                   "inline field default removed in v3");
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_v3_inline_default(&d, doc, NULL, &arena,
-                                       out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n,
         "QF-03 must emit exactly 1 multi-edit action");
@@ -274,8 +272,7 @@ static void test_qf03_inline_default_with_init(void) {
                                   "inline field default removed in v3");
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_v3_inline_default(&d, doc, NULL, &arena,
-                                       out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n,
         "QF-03 (with-init) must emit exactly 1 multi-edit action");
@@ -322,8 +319,7 @@ static void test_qf04_readonly_write_self(void) {
                                   "cannot write self.field in readonly method");
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_readonly_write_self(&d, doc, NULL, &arena,
-                                         out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(2, n,
         "QF-04 must emit exactly 2 actions");
@@ -417,13 +413,7 @@ static void test_qf05_local(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    /* Pass NULL for workspace_index — the handler's wi-NULL gate alone
-     * would refuse Action B. We pass a dummy non-NULL pointer cast to
-     * force the wi-gate to pass; the handler then evaluates downstream
-     * gates (callee resolution, same-file, stdlib carve-out). */
-    struct IronLsp_WorkspaceIndex *fake_wi = (struct IronLsp_WorkspaceIndex *)0x1;
-    ilsp_quickfix_readonly_calls_mutating(&d, doc, fake_wi, &arena,
-                                             out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     /* Action A always fires when caller has a `readonly` token. */
     TEST_ASSERT_TRUE_MESSAGE(n >= 1,
@@ -486,9 +476,7 @@ static void test_qf05_cross_file(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    struct IronLsp_WorkspaceIndex *fake_wi = (struct IronLsp_WorkspaceIndex *)0x1;
-    ilsp_quickfix_readonly_calls_mutating(&d, doc, fake_wi, &arena,
-                                             out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     /* Cross-file: even if the caller method is found and Action A
      * emits, Action B must be suppressed because callee resolution +
@@ -549,9 +537,7 @@ static void test_qf05_stdlib(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    struct IronLsp_WorkspaceIndex *fake_wi = (struct IronLsp_WorkspaceIndex *)0x1;
-    ilsp_quickfix_readonly_calls_mutating(&d, doc, fake_wi, &arena,
-                                             out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     /* Action B suppressed. */
     TEST_ASSERT_TRUE_MESSAGE(n <= 1,

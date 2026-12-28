@@ -26,6 +26,9 @@
 #   optional_pin/cost.iron        a function named quiet_* has no pin in
 #       the generated C (its callee leaves no place null, or the place is
 #       a local nothing else reaches), a function named pinned_* has one.
+#   optional_pin/nothing_pinned.iron  in a program without pins the check
+#       after a write is nothing, and it is there in cost.iron, which has
+#       pins; a native of the library is handed no generations.
 # Usage: optional_pin_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
@@ -104,6 +107,15 @@ for fn in $(grep -oE 'func pinned_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     grep -q 'iron_opt_unpin(' <<< "${b}" || { echo "${b}"; fail "${fn} does not end the pin"; }
     pinned=$((pinned + 1))
 done
-[ "${quiet}" -ge 5 ] && [ "${pinned}" -ge 3 ] || fail "cost.iron: ${quiet} quiet and ${pinned} pinned functions"
+[ "${quiet}" -ge 6 ] && [ "${pinned}" -ge 3 ] || fail "cost.iron: ${quiet} quiet and ${pinned} pinned functions"
+
+none='#define IRON_OPT_PIN_CHECK() ((void)0)'
+grep -qF "${none}" "${work}/.iron-build/cost.c" && fail "cost.iron pins places and asks no pins"
+(cd "${work}" && cp "${dir}/nothing_pinned.iron" . && "${IRONC}" build nothing_pinned.iron --emit-c > none.log 2>&1) ||
+    { cat "${work}/none.log"; fail "does not build: nothing_pinned.iron"; }
+grep -qF "${none}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron has pins, or asks for them"
+native="$(grep -B14 '^ *\(.* = \)\{0,1\}Iron_jsonnative_prepare_members(' "${work}/.iron-build/nothing_pinned.c")" ||
+    fail "nothing_pinned.iron does not call the native"
+grep -q 'var_gens = _vgen' <<< "${native}" && { echo "${native}"; fail "a native is handed generations"; }
 
 echo "optional_pin_memcheck OK (${stopped} stopped, ${rejected} of them rejected with the checker on, ${kept} kept, ${quiet} quiet, ${pinned} pinned)"

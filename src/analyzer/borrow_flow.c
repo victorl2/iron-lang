@@ -106,6 +106,10 @@ typedef struct {
     const Iron_Node  *scope;
     Iron_FlowBinding *locals;   /* stb_ds, in declaration order */
     Iron_Node       **defers;   /* stb_ds, in registration order */
+    /* Not a scope: `scope` is a `for` loop or a `match` being run, and this
+     * the expression it was entered with, whose value ends where it is left
+     * (Iron_FlowClient.full_expr). */
+    Iron_Node        *entered;
 } Frame;
 
 typedef struct {
@@ -129,6 +133,9 @@ struct Iron_Flow {
     St                    *ret;         /* join of the states that leave the body */
     int                    quiet;       /* > 0 while repeating a loop body */
     int                    in_defer;    /* > 0 while running deferred statements */
+    /* The full expression being evaluated and its statement, for a `try`
+     * that returns from the middle of it. */
+    Iron_Node             *whole_stmt, *whole;
     const Iron_Node       *exiting;     /* the scope whose deferred statements run */
     Iron_FlowExitKind      exiting_kind; /* how that scope is being left */
     bool                   failed;
@@ -178,7 +185,7 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s);
 static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s);
 
 static void frame_push(Iron_Flow *f, const Iron_Node *scope) {
-    Frame fr = { scope, NULL, NULL };
+    Frame fr = { scope, NULL, NULL, NULL };
     arrput(f->frames, fr);
 }
 
@@ -188,18 +195,52 @@ static void frame_pop(Iron_Flow *f) {
     arrfree(fr.defers);
 }
 
+/* The innermost frame that is a scope, -1 when there is none. */
+static int scope_frame(const Iron_Flow *f) {
+    int i = (int)arrlen(f->frames) - 1;
+    while (i >= 0 && f->frames[i].entered) i--;
+    return i;
+}
+
+static void declare_binding(Iron_Flow *f, St *s, const Iron_Node *decl, const char *name,
+                            const Iron_Node *init) {
+    int in = scope_frame(f);
+    if (!s->live || in < 0) return;
+    Iron_FlowBinding b = { decl, name };
+    arrput(f->frames[in].locals, b);
+    if (f->client->declare) f->client->declare(f, s->data, b, init);
+}
+
 static void declare(Iron_Flow *f, St *s, const Iron_Node *decl, const char *name,
                     const Iron_Node *init) {
-    if (!name || !s->live || arrlen(f->frames) == 0) return;
-    Iron_FlowBinding b = { decl, name };
-    arrput(f->frames[arrlen(f->frames) - 1].locals, b);
-    if (f->client->declare) f->client->declare(f, s->data, b, init);
+    if (name) declare_binding(f, s, decl, name, init);
+}
+
+static void full_expr(Iron_Flow *f, St *s, Iron_Node *stmt, Iron_Node *expr) {
+    if (s->live && !f->failed && expr && f->client->full_expr)
+        f->client->full_expr(f, s->data, stmt, expr, false);
+}
+
+/* flow_expr() for the full expression `expr` of `stmt`. */
+static void flow_whole(Iron_Flow *f, Iron_Node *stmt, Iron_Node *expr, St *s) {
+    Iron_Node *outer_stmt = f->whole_stmt, *outer = f->whole;
+    f->whole_stmt = stmt;
+    f->whole = expr;
+    flow_expr(f, expr, s);
+    f->whole_stmt = outer_stmt;
+    f->whole = outer;
 }
 
 /* Leave frame `i` without popping it: its deferred statements, last
  * registered first, then its locals, last declared first
  * (docs/dev/DEFER-SEMANTICS.md). */
 static void frame_exit(Iron_Flow *f, int i, St *s, Iron_FlowExitKind kind) {
+    if (f->frames[i].entered) {
+        if (s->live && !f->failed)
+            f->client->full_expr(f, s->data, (Iron_Node *)f->frames[i].scope,
+                                 f->frames[i].entered, true);
+        return;
+    }
     const Iron_Node *outer_exiting = f->exiting;
     Iron_FlowExitKind outer_kind = f->exiting_kind;
     f->in_defer++;
@@ -222,6 +263,22 @@ static void frame_exit(Iron_Flow *f, int i, St *s, Iron_FlowExitKind kind) {
         for (int k = 0; k < count; k++) rev[k] = f->frames[i].locals[count - 1 - k];
     }
     f->client->scope_exit(f, s->data, f->frames[i].scope, rev, count, kind);
+}
+
+/* A `for` loop or a `match` is entered with the value of `expr`, and left
+ * by the end of it (a jump out of it unwinds the frame). A client that does
+ * not ask for the ends of expressions sees no frame. */
+static bool enter_with(Iron_Flow *f, Iron_Node *stmt, Iron_Node *expr) {
+    if (!f->client->full_expr || !expr) return false;
+    frame_push(f, stmt);
+    f->frames[arrlen(f->frames) - 1].entered = expr;
+    return true;
+}
+
+static void leave_with(Iron_Flow *f, St *s, bool entered) {
+    if (!entered) return;
+    if (s->live) frame_exit(f, (int)arrlen(f->frames) - 1, s, IRON_FLOW_EXIT_FALL);
+    frame_pop(f);
 }
 
 /* `return`, `break`, `continue`: leave every frame from the innermost down
@@ -264,8 +321,10 @@ static void flow_closure_body(Iron_Flow *f, Iron_Node *n, St *s) {
      * state of such a `return` was dropped, and with it what the body
      * had changed (#2843). */
     int  saved_defer = f->in_defer;
+    Iron_Node *saved_stmt = f->whole_stmt, *saved_whole = f->whole;
     St  *saved_ret = f->ret;
     St   ret = st_new(f);
+    f->whole_stmt = f->whole = NULL;
     f->func_base = (int)arrlen(f->frames);
     f->loop_base = (int)arrlen(f->loops);
     f->in_defer = 0;
@@ -282,6 +341,8 @@ static void flow_closure_body(Iron_Flow *f, Iron_Node *n, St *s) {
     f->func_base = saved_func;
     f->loop_base = saved_loop;
     f->in_defer = saved_defer;
+    f->whole_stmt = saved_stmt;
+    f->whole = saved_whole;
     f->ret = saved_ret;
 }
 
@@ -347,7 +408,8 @@ static void loop_pass(Iron_Flow *f, Iron_Node *n, const St *head, St *out, St *b
     switch ((int)n->kind) {
         case IRON_NODE_WHILE: {
             Iron_WhileStmt *w = (Iron_WhileStmt *)n;
-            flow_expr(f, w->condition, &cur);
+            flow_whole(f, n, w->condition, &cur);
+            full_expr(f, &cur, n, w->condition);
             bool value;
             bool known = literal_bool_value(w->condition, &value);
             if ((!known || !value) && f->client->loop_exit && cur.live) {
@@ -492,6 +554,8 @@ static void flow_expr(Iron_Flow *f, Iron_Node *n, St *s) {
              * path leaves every scope here, as a `return` would. */
             if ((int)((Iron_UnaryExpr *)n)->op == IRON_TOK_TRY && s->live && f->in_defer == 0) {
                 St left = st_dup(f, s);
+                /* What was made to the left of it ends first. */
+                full_expr(f, &left, f->whole_stmt, f->whole);
                 unwind(f, &left, f->func_base, IRON_FLOW_EXIT_RETURN);
                 st_join(f, f->ret, &left);
             }
@@ -589,8 +653,9 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
     switch ((int)n->kind) {
         case IRON_NODE_VAL_DECL: {
             Iron_ValDecl *v = (Iron_ValDecl *)n;
-            flow_expr(f, v->init, s);
+            flow_whole(f, n, v->init, s);
             if (v->binding_count > 0) {
+                bool unnamed = false;
                 const Iron_ArrayLit *tuple = v->init && v->init->kind == IRON_NODE_ARRAY_LIT
                     ? (const Iron_ArrayLit *)v->init : NULL;
                 for (int i = 0; i < v->binding_count; i++) {
@@ -598,16 +663,22 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
                         tuple->resolved_type->kind == IRON_TYPE_TUPLE && i < tuple->element_count
                         ? tuple->elements[i] : v->init;
                     declare(f, s, n, v->binding_names[i], item);
+                    if (!v->binding_names[i] && !unnamed && f->client->full_expr) {
+                        declare_binding(f, s, n, NULL, item);
+                        unnamed = true;
+                    }
                 }
             } else {
                 declare(f, s, n, v->name, v->init);
             }
+            full_expr(f, s, n, v->init);
             break;
         }
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *v = (Iron_VarDecl *)n;
-            flow_expr(f, v->init, s);
+            flow_whole(f, n, v->init, s);
             declare(f, s, n, v->name, v->init);
+            full_expr(f, s, n, v->init);
             break;
         }
         case IRON_NODE_ASSIGN: {
@@ -623,13 +694,16 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
             } else if (t && t->kind != IRON_NODE_IDENT) {
                 flow_expr(f, t, s);
             }
-            flow_expr(f, a->value, s);
+            flow_whole(f, n, a->value, s);
             stmt_event(f, s, n);
+            full_expr(f, s, n, a->value);
+            if (t && t->kind != IRON_NODE_IDENT) full_expr(f, s, n, t);
             break;
         }
         case IRON_NODE_RETURN:
-            flow_expr(f, ((Iron_ReturnStmt *)n)->value, s);
+            flow_whole(f, n, ((Iron_ReturnStmt *)n)->value, s);
             stmt_event(f, s, n);
+            full_expr(f, s, n, ((Iron_ReturnStmt *)n)->value);
             if (f->in_defer == 0) {
                 unwind(f, s, f->func_base, IRON_FLOW_EXIT_RETURN);
                 st_join(f, f->ret, s);
@@ -655,7 +729,8 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
             for (int i = 0; s->live && i <= is->elif_count; i++) {
                 Iron_Node *cond = i == 0 ? is->condition : is->elif_conds[i - 1];
                 Iron_Node *body = i == 0 ? is->body : is->elif_bodies[i - 1];
-                flow_expr(f, cond, s);
+                flow_whole(f, n, cond, s);
+                full_expr(f, s, n, cond);
                 bool value;
                 bool known = literal_bool_value(cond, &value);
                 if (known && !value) continue;
@@ -676,17 +751,24 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
             break;
         case IRON_NODE_FOR: {
             Iron_ForStmt *fs = (Iron_ForStmt *)n;
-            flow_expr(f, fs->iterable, s);
+            flow_whole(f, n, fs->iterable, s);
+            full_expr(f, s, n, fs->iterable);
             flow_expr(f, fs->pool_expr, s);
             if (fs->is_parallel &&
                 ask_closure(f, s, n, IRON_FLOW_CLOSURE_PARALLEL_FOR) != IRON_FLOW_CLOSURE_INLINE)
                 break;
+            bool entered = enter_with(f, n, fs->iterable);
             flow_loop(f, n, s);
+            leave_with(f, s, entered);
             break;
         }
         case IRON_NODE_MATCH: {
             Iron_MatchStmt *m = (Iron_MatchStmt *)n;
-            if (!m->is_comptime) flow_expr(f, m->subject, s);
+            if (!m->is_comptime) {
+                flow_whole(f, n, m->subject, s);
+                full_expr(f, s, n, m->subject);
+            }
+            bool entered = enter_with(f, n, m->is_comptime ? NULL : m->subject);
             St out = st_new(f);
             for (int i = 0; i < m->case_count; i++) {
                 Iron_MatchCase *mc = (Iron_MatchCase *)m->cases[i];
@@ -706,13 +788,16 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
                 st_join(f, &out, s);
             }
             *s = out;
+            leave_with(f, s, entered);
             break;
         }
-        case IRON_NODE_DEFER:
+        case IRON_NODE_DEFER: {
             stmt_event(f, s, n);
-            if (arrlen(f->frames) > 0 && ((Iron_DeferStmt *)n)->expr)
-                arrput(f->frames[arrlen(f->frames) - 1].defers, ((Iron_DeferStmt *)n)->expr);
+            int in = scope_frame(f);
+            if (in >= 0 && ((Iron_DeferStmt *)n)->expr)
+                arrput(f->frames[in].defers, ((Iron_DeferStmt *)n)->expr);
             break;
+        }
         case IRON_NODE_FREE:
             flow_expr(f, ((Iron_FreeStmt *)n)->expr, s);
             stmt_event(f, s, n);
@@ -747,8 +832,12 @@ static void flow_stmt(Iron_Flow *f, Iron_Node *n, St *s) {
 
 static void flow_node(Iron_Flow *f, Iron_Node *n, St *s) {
     if (!n) return;
-    if (is_statement(n)) flow_stmt(f, n, s);
-    else flow_expr(f, n, s);
+    if (is_statement(n)) {
+        flow_stmt(f, n, s);
+    } else {
+        flow_whole(f, n, n, s);
+        full_expr(f, s, n, n);
+    }
 }
 
 /* The parameters and the body of an analyzable root. */
