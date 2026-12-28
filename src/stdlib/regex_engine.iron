@@ -1,12 +1,11 @@
--- regex_engine.iron -- the engine of the regex module written in Iron
--- (#3396): regex_parse.iron reads a pattern, regex_program.iron compiles it,
+-- regex_engine.iron -- the engine of the regex module (#3396):
+-- regex_parse.iron reads a pattern, regex_program.iron compiles it,
 -- regex_search.iron searches with it, and a RegexEngine is one compiled
 -- pattern that any number of tasks may search with at once.
 --
--- It gives the matches, the groups and the errors of the engine in C
--- (iron_regex.c), which regex.iron still calls: the two are compared on
--- patterns and texts made at random by tests/integration/regex/
--- regex_engines.iron.
+-- It gives the matches, the groups and the errors of the engine in C that it
+-- was written after (iron_regex.c): the two are compared on patterns and
+-- texts made at random by tests/integration/regex/regex_engines.iron.
 
 -- Where a cache is kept between searches; null before the first one.
 //iron:caps none

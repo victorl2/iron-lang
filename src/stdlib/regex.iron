@@ -1,10 +1,11 @@
 -- regex.iron -- regular expressions (manual 9.18).
 --
--- The engine is src/stdlib/iron_regex.c, compiled into a program that
--- imports regex. It never backtracks: one search takes time bounded by the
--- size of the pattern times the length of the text, whatever they are, so
--- a pattern or a text from outside the program cannot make it hang. The
--- price is that there are no backreferences and no look-around.
+-- The engine is written in Iron: regex_parse.iron reads a pattern,
+-- regex_program.iron compiles it, regex_search.iron searches with it. It
+-- never backtracks: one search takes time bounded by the size of the pattern
+-- times the length of the text, whatever they are, so a pattern or a text
+-- from outside the program cannot make it hang. The price is that there are
+-- no backreferences and no look-around.
 --
 -- Every position is a byte offset. A pattern made by `compile` matches
 -- characters of UTF-8 text, and its positions are always on character
@@ -43,7 +44,8 @@ patch object RegexMatch {
     }
 }
 
--- The engine's side (src/stdlib/iron_regex.h).
+-- The engine in C (src/stdlib/iron_regex.h) that this one was written after.
+-- Nothing here uses it: tests/integration/regex compares the two.
 //iron:caps none
 object RegexNative {}
 
@@ -59,39 +61,18 @@ patch object RegexNative {
     static func find(handle: Int, text: Bytes, from: Int, var start: Int, var end: Int) -> Bool {}
     static func find_after(handle: Int, text: Bytes, var start: Int, var end: Int) -> Bool {}
     static func captures(handle: Int, text: Bytes, after: Bool, start: Int, end: Int, var slots: [Int]) -> Bool {}
-
-    static func compile_result(pattern: String, bytes: Bool) -> Result[Regex, RegexError] {
-        val handle = RegexNative.compile(pattern, bytes)
-        if handle != 0 { return Result.Ok(Regex(shared RegexProgram(handle))) }
-        val kind = RegexNative.error_kind()
-        val at = RegexNative.error_at()
-        val text = RegexNative.error_text()
-        if kind == 1 { return Result.Err(RegexError.Invalid(at, text)) }
-        if kind == 2 { return Result.Err(RegexError.Unsupported(at, text)) }
-        return Result.Err(RegexError.TooLarge(at, text))
-    }
-}
-
--- The compiled pattern, freed with the last Regex that uses it.
-//iron:caps none
-nocopy object RegexProgram {
-    val handle: Int
-
-    drop {
-        RegexNative.free(self.handle)
-    }
 }
 
 -- A compiled pattern.
 //iron:caps none
 object Regex {
-    val program: shared RegexProgram
+    val program: shared RegexEngine
 }
 
 -- The groups of one match.
 //iron:caps none
 object RegexCaptures {
-    val program: shared RegexProgram
+    val program: shared RegexEngine
     -- Two positions for each group, -1 for a group that took no part.
     val slots: [Int]
 }
@@ -115,23 +96,30 @@ patch object RegexCaptures {
     -- The group `name`: `(?<name>...)`. A name that is not in the pattern
     -- is a panic.
     readonly func named(name: String) -> RegexMatch? {
-        val i = RegexNative.group_index(self.program.handle, name)
+        val i = self.program.group_index(name)
         if i < 0 { assert(false, "the regular expression has no group named {name}") }
         return self.get(i)
     }
 }
 
 patch object Regex {
+    static func _made(engine: Result[shared RegexEngine, RegexError]) -> Result[Regex, RegexError] {
+        return match engine {
+            Result.Ok(e) -> Result.Ok(Regex(e))
+            Result.Err(e) -> Result.Err(e)
+        }
+    }
+
     -- The pattern `pattern` for UTF-8 text.
     static func compile(pattern: String) -> Result[Regex, RegexError] {
-        return RegexNative.compile_result(pattern, false)
+        return Regex._made(RegexEngine.compile(pattern, false))
     }
 
     -- The pattern `pattern` for bytes: `.` is any byte but "\n", `[^a]` any
     -- byte but "a", `\xFF` that byte. A character of the pattern beyond
     -- ASCII stands for its UTF-8 bytes.
     static func compile_bytes(pattern: String) -> Result[Regex, RegexError] {
-        return RegexNative.compile_result(pattern, true)
+        return Regex._made(RegexEngine.compile(pattern, true))
     }
 
     -- `error` as one line of text, for a log or a message to a person.
@@ -160,11 +148,11 @@ patch object Regex {
     }
 
     -- The number of capturing groups, the whole match not counted.
-    readonly func group_count() -> Int { return RegexNative.group_count(self.program.handle) }
+    readonly func group_count() -> Int { return self.program.groups }
 
     -- The number of the group `name`, null when the pattern has none.
     readonly func group_index(name: String) -> Int? {
-        val i = RegexNative.group_index(self.program.handle, name)
+        val i = self.program.group_index(name)
         if i < 0 { return null }
         return i
     }
@@ -172,7 +160,9 @@ patch object Regex {
     -- Whether there is a match anywhere in `text`. The fastest question:
     -- the search stops as soon as the answer is known.
     readonly func is_match(text: Bytes) -> Bool {
-        return RegexNative.is_match(self.program.handle, text)
+        var none: [Int] = []
+        val (found, _, _) = self.program.ask(text, RegexQuery(false, 0, 0, 0, false, false), none)
+        return found
     }
 
     -- The first match in `text`.
@@ -184,10 +174,7 @@ patch object Regex {
     -- character means the next one; outside 0 to text.len() it is a panic.
     readonly func find_from(text: Bytes, start: Int) -> RegexMatch? {
         Regex._check_start(start, text.len())
-        var from = 0
-        var to = 0
-        if not RegexNative.find(self.program.handle, text, start, from, to) { return null }
-        return RegexMatch(from, to)
+        return self.program.span(text, false, start, 0)
     }
 
     -- The match that comes after `previous`, a match of this pattern in the
@@ -195,22 +182,14 @@ patch object Regex {
     -- match right after `previous`.
     readonly func find_after(text: Bytes, previous: RegexMatch) -> RegexMatch? {
         Regex._check_start(previous.end, text.len())
-        var from = previous.start
-        var to = previous.end
-        if not RegexNative.find_after(self.program.handle, text, from, to) { return null }
-        return RegexMatch(from, to)
+        return self.program.span(text, true, previous.start, previous.end)
     }
 
     -- Every match, from left to right, none inside another.
     readonly func find_all(text: Bytes) -> [RegexMatch] {
         var out: [RegexMatch] = []
-        var from = 0
-        var to = 0
-        var more = RegexNative.find(self.program.handle, text, 0, from, to)
-        while more {
-            out.push(RegexMatch(from, to))
-            more = RegexNative.find_after(self.program.handle, text, from, to)
-        }
+        val spans = self.program.slots(text, 0, false, true)
+        for i in range(spans.len() / 2) { out.push(RegexMatch(spans[2 * i], spans[2 * i + 1])) }
         return out
     }
 
@@ -221,23 +200,17 @@ patch object Regex {
     -- As find_from, with the groups.
     readonly func captures_from(text: Bytes, start: Int) -> RegexCaptures? {
         Regex._check_start(start, text.len())
-        var slots: [Int] = []
-        if not RegexNative.captures(self.program.handle, text, false, start, 0, slots) { return null }
+        var slots = self.program.slots(text, start, true, false)
+        if slots.len() == 0 { return null }
         return RegexCaptures(self.program, slots.take())
     }
 
     -- Every match with its groups, as find_all.
     readonly func captures_all(text: Bytes) -> [RegexCaptures] {
         var out: [RegexCaptures] = []
-        var slots: [Int] = []
-        var more = RegexNative.captures(self.program.handle, text, false, 0, 0, slots)
-        while more {
-            val from = slots[0]
-            val to = slots[1]
-            out.push(RegexCaptures(self.program, slots.take()))
-            slots = []
-            more = RegexNative.captures(self.program.handle, text, true, from, to, slots)
-        }
+        val slots = self.program.slots(text, 0, true, true)
+        val n = 2 * self.program.groups + 2
+        for i in range(slots.len() / n) { out.push(RegexCaptures(self.program, slots[i * n..(i + 1) * n])) }
         return out
     }
 
@@ -259,15 +232,11 @@ patch object Regex {
     -- matches, some of them empty.
     readonly func split(text: String) -> [String] {
         var out: [String] = []
-        val data = text.bytes()
-        var from = 0
-        var to = 0
+        val spans = self.program.slots(text, 0, false, true)
         var last = 0
-        var more = RegexNative.find(self.program.handle, data, 0, from, to)
-        while more {
-            out.push(text.byte_slice(last, from))
-            last = to
-            more = RegexNative.find_after(self.program.handle, data, from, to)
+        for i in range(spans.len() / 2) {
+            out.push(text.byte_slice(last, spans[2 * i]))
+            last = spans[2 * i + 1]
         }
         out.push(text.byte_slice(last, text.byte_len()))
         return out
@@ -307,7 +276,7 @@ patch object Regex {
             }
             if braces { i += 1 }
             var group = name.to_int_or(-1)
-            if group < 0 { group = RegexNative.group_index(self.program.handle, name) }
+            if group < 0 { group = self.program.group_index(name) }
             if group < 0 or group > self.group_count() {
                 assert(false, "a replacement names the group {name}, which the regular expression does not have")
             }
@@ -328,34 +297,20 @@ patch object Regex {
         self._parse_replacement(with, literals, groups)
         var out = StringBuilder()
         val data = text.bytes()
+        val with_groups = groups.len() > 0
+        val slots = self.program.slots(data, 0, with_groups, not once)
+        var n = 2
+        if with_groups { n = 2 * self.program.groups + 2 }
         var last = 0
-        var from = 0
-        var to = 0
-        var slots: [Int] = []
-        val whole = groups.len() == 0
-        var more = false
-        if whole { more = RegexNative.find(self.program.handle, data, 0, from, to) }
-        else { more = RegexNative.captures(self.program.handle, data, false, 0, 0, slots) }
-        while more {
-            if not whole {
-                from = slots[0]
-                to = slots[1]
-            }
-            out.push_bytes(data.slice(last, from))
+        for m in range(slots.len() / n) {
+            out.push_bytes(data.slice(last, slots[m * n]))
             out.push_str(literals[0])
             for i in range(groups.len()) {
-                val at = slots[2 * groups[i]]
-                if at >= 0 { out.push_bytes(data.slice(at, slots[2 * groups[i] + 1])) }
+                val at = slots[m * n + 2 * groups[i]]
+                if at >= 0 { out.push_bytes(data.slice(at, slots[m * n + 2 * groups[i] + 1])) }
                 out.push_str(literals[i + 1])
             }
-            last = to
-            if once { break }
-            if whole {
-                more = RegexNative.find_after(self.program.handle, data, from, to)
-            } else {
-                slots.clear()
-                more = RegexNative.captures(self.program.handle, data, true, from, to, slots)
-            }
+            last = slots[m * n + 1]
         }
         out.push_bytes(data.slice(last, data.len()))
         return out.finish()

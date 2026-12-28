@@ -289,7 +289,6 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "MutexGuard", "inner" },
     { "CompressReader", "handle" },
     { "CompressWriter", "handle" },
-    { "RegexProgram", "handle" },
     { "Regex", "program" },
     { "RegexCaptures", "program" },
     { "RegexCaptures", "slots" },

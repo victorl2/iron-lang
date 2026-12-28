@@ -13878,7 +13878,8 @@ byte 8: 8 bytes needed, 3 left
 ### 9.18 `regex` (import)
 
 `import regex` gives `Regex`: regular expressions over text or bytes. The
-engine never backtracks. One search takes time bounded by the size of the
+engine is written in Iron, checked like any other program, and never
+backtracks. One search takes time bounded by the size of the
 pattern times the length of the text, whatever the two are, so a pattern
 or a text that comes from outside the program cannot make it hang. The
 price is that backreferences and look-around do not exist.
@@ -14039,17 +14040,19 @@ and `_` as follow it. A group that took no part gives no text.
 `0` to `text.len()`, a group number or name the pattern does not have, a
 `$` in a replacement that names nothing.
 
-**Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a copy
-of it is a copy of the handle, and any number of tasks may search with one
-at the same time. Asking for groups costs more than asking for the match,
-and `is_match` is the cheapest question. A search that is running holds a few
-megabytes at most, which the `Regex` keeps for the next one. Text that every
-match has to contain, such as `ms=` in `[a-z]+ ms=\d+$`, makes a search
-faster: it is looked for first, many bytes at a time. When the pattern can
-match a line feed, that holds only for text at a fixed distance from the
-start of the match. The bound is that of one search: a
-pattern such as `a.*z|a`, whose every match looks at the rest of the text
-first, makes `find_all` look at it once for each match.
+**Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a
+copy of it is a copy of the handle, and any number of tasks may search
+with one at the same time. Asking for groups costs more than asking for
+the match, and `is_match` is the cheapest question. A search that is
+running holds a few megabytes at most, which the `Regex` keeps for the
+next one. Text that every match has to contain, such as `ms=` in `[a-z]+
+ms=\d+$`, makes a search faster: it is looked for first, many bytes at a
+time. When the pattern can match a line feed, that holds only for text at
+a fixed distance from the start of the match, and for text whose first
+byte nothing before it in the pattern can match, such as the `=` of
+`(\w+)=(\w+)`. The bound is that of one search: a pattern such as
+`a.*z|a`, whose every match looks at the rest of the text first, makes
+`find_all` look at it once for each match.
 
 The module is not available for the web target: `import regex` is an error
 there.
