@@ -14,7 +14,7 @@ import net
 val go = AtomicInt.new(0)
 
 func main() {
-    val h = spawn("late") {
+    spawn("late") {
         var n = 0
         while true {
             match Net.lookup_host("localhost", 2000) {
@@ -23,7 +23,6 @@ func main() {
             }
             go.add(1)
         }
-        return n
     }
     while go.get() < 3 {
     }
