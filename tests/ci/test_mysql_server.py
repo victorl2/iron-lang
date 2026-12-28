@@ -168,13 +168,28 @@ if cc.returncode != 0:
     sys.exit(1)
 
 
+# Ubuntu's AppArmor profile of /usr/sbin/mysqld lets the server read and
+# write under /tmp but map no code from there, so the loader leaves the
+# counter out and the server runs uncounted (#3210). The profile goes by
+# path: a copy of the binary runs without it. A copy looks for its messages
+# beside itself, so it is told where they are.
+server = {}
+if not os.environ.get("IRON_MYSQLD"):
+    installed = Path(real_mysqld()).resolve()
+    copy = base / "mysqld"
+    shutil.copy2(installed, copy)
+    server = {"IRON_MYSQLD": str(copy),
+              "IRON_MYSQLD_EXTRA_ARGS": f"--basedir={installed.parent.parent} "
+                                        + os.environ.get("IRON_MYSQLD_EXTRA_ARGS", "")}
+
+
 def counted(name):
     p = base / name
     return p.stat().st_size if p.exists() else 0
 
 
 def with_counter(name, **over):
-    env = dict(os.environ, IRON_SYNC_COUNT_FILE=str(base / name), **over)
+    env = dict(os.environ, IRON_SYNC_COUNT_FILE=str(base / name), **server, **over)
     env["LD_PRELOAD"] = str(counter) + (" " + os.environ["LD_PRELOAD"] if os.environ.get("LD_PRELOAD") else "")
     return env
 
@@ -238,12 +253,13 @@ try:
     dirs.append(synced)
     env = with_counter("syncs-c", IRON_MYSQL_ALLOW_SYNCS="1", IRON_EATMYDATA_SEARCH=str(base / "none"))
     env.pop("IRON_EATMYDATA_LIB", None)
-    r = run("start", synced, env=env, timeout=900)
-    expect("start with IRON_MYSQL_ALLOW_SYNCS=1", r.returncode == 0, r.stderr[-3000:])
-    expect("start with IRON_MYSQL_ALLOW_SYNCS=1 warns", "WITH disk syncs" in r.stderr, r.stderr[-3000:])
+    r_start = run("start", synced, env=env, timeout=900)
+    expect("start with IRON_MYSQL_ALLOW_SYNCS=1", r_start.returncode == 0, r_start.stderr[-3000:])
+    expect("start with IRON_MYSQL_ALLOW_SYNCS=1 warns", "WITH disk syncs" in r_start.stderr, r_start.stderr[-3000:])
     r = run("stop", synced, timeout=120)
     expect("stop of the server with syncs", r.returncode == 0, r.stderr)
-    expect("the counter saw the syncs of a server without the library", counted("syncs-c") > 0, "0 syncs")
+    expect("the counter saw the syncs of a server without the library", counted("syncs-c") > 0,
+           f"0 syncs\n{r_start.stderr[-3000:]}")
 finally:
     for dr in dirs:
         if dr.exists():

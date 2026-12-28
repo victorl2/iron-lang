@@ -5994,11 +5994,13 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "iface_readonly_implementor OK")
     endif()
-    add_test(NAME test_iface_readonly_implementor_library
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
-    set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
-        LABELS "codegen;borrow" TIMEOUT 300
-        PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
+    if(NOT WIN32)
+        add_test(NAME test_iface_readonly_implementor_library
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
+        set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300
+            PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
+    endif()
     # A round under a method of its own element, a loop over an array or a
     # bounded vector and a by-value parameter read a number the method
     # writes the same way whatever the layout of the implementor (#2490),
