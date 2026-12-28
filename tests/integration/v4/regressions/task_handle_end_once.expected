@@ -1,0 +1,19 @@
+lent 3
+moved out of its block, 0 ended
+moved into a field, 0 ended
+moved back, 0 ended
+awaited 1, 1 ended
+nothing left to wait for
+5 1 -1 2
+the block ends
+a note with a name long enough for the heap dropped, 1 ended
+after the block
+inner task of a pool with one worker: 5, 1 ended
+jobs of a pool: 3 ended
+unnamed tasks: 200 ended
+left the block of two, 0 ended
+both ended, one by dropping its result
+ended its own handle 1
+and went on 8
+1 1 3
+1 -1
