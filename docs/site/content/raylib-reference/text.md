@@ -171,6 +171,10 @@ Default-font width; loaded-font Vector2; line-height override.
 val w = Text.measure("PLAY", Int32(48))
 ```
 
+<!-- unreleased -->
+`Font.measure_codepoints(font, codepoints: [Int32], fontSize, spacing) -> Vector2` (`MeasureTextCodepoints`) is the size of what `draw_codepoints` draws. It is zero for a font that did not load.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1742) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Glyph lookup {#glyph}
