@@ -6,10 +6,11 @@ What changed between the last releases that makes a program stop compiling, or b
 
 ## How to upgrade
 
-1. Set `iron = ">= 10.0.0-alpha"` in `iron.toml`.
+1. Set <!-- unreleased -->`iron = ">= 10.0.0-alpha"`<!-- /unreleased --><!-- released: `iron = ">= 9.0.0-alpha"` --> in `iron.toml`.
 2. Run `iron check` and fix what it reports, from the top. The message says what to write.
 3. Run `iron test`, then the program: some changes show only at run time.
 
+<!-- unreleased -->
 To separate the two kinds of report, run `iron check --borrow-check=off` first: what is left is required on every build.
 
 ## To version 10
@@ -45,6 +46,7 @@ func main() {
 ```output
 4
 ```
+<!-- /unreleased -->
 
 ## To version 9
 
@@ -63,6 +65,7 @@ New in 9: `try`, and `match` that gives a value.
 
 ## The three most common mistakes
 
+<!-- unreleased -->
 `get` on a JSON document:
 
 <!-- doctest-expect-error: E0220 -->
@@ -90,6 +93,7 @@ func main() {
 }
 ```
 
+<!-- /unreleased -->
 A function with a `var` parameter as a value:
 
 <!-- doctest-expect-error: E0395 -->

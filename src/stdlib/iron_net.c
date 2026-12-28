@@ -23,6 +23,7 @@
  *     WSAGetLastError() translation. SIGPIPE does not apply on Windows.
  */
 
+#include "runtime/iron_sched.h"
 #include "iron_net.h"
 #include "runtime/iron_spin.h"
 #include <limits.h>
@@ -280,6 +281,7 @@ static int iron_net_set_nonblocking(int64_t fd) {
 
 static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
     if (fd < 0) return -1;
+    if (timeout_ms != 0) iron_sched_refuse("a socket");
 #ifdef _WIN32
     WSAPOLLFD pfd;
     pfd.fd      = (SOCKET)fd;

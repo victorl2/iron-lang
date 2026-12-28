@@ -6,7 +6,11 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include "util/os.h"   /* dirent, mkdir, access on every platform */
+#ifndef _WIN32
+  #include <fcntl.h>
+#endif
 
 /* A C copy of a path, or NULL (errno EINVAL) for an empty path or one
  * holding a zero byte: such a path cannot name a file, and handing its
@@ -861,6 +865,24 @@ int64_t Iron_io__copy(Iron_String source, Iron_String destination, bool overwrit
     return io_copy(source, destination, overwrite).bytes;
 }
 
+#ifdef _WIN32
+/* The error number rename would have given for a failure of MoveFileEx, 0
+ * for one that has none. */
+static int io_move_errno(DWORD error) {
+    switch (error) {
+        case ERROR_ALREADY_EXISTS:
+        case ERROR_FILE_EXISTS:       return EEXIST;
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:    return ENOENT;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION: return EACCES;
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:  return ENOSPC;
+        default:                      return 0;
+    }
+}
+#endif
+
 static IoWrite io_move(Iron_String source, Iron_String destination, bool overwrite) {
     char *source_text = NULL;
     char *destination_text = NULL;
@@ -1045,18 +1067,7 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
      * refused is the destination, and the failure has the kind and the
      * number rename would have given it. */
     io_on_destination = true;
-    int move_errno = 0;
-    switch (move_error) {
-        case ERROR_ALREADY_EXISTS:
-        case ERROR_FILE_EXISTS:       move_errno = EEXIST; break;
-        case ERROR_FILE_NOT_FOUND:
-        case ERROR_PATH_NOT_FOUND:    move_errno = ENOENT; break;
-        case ERROR_ACCESS_DENIED:
-        case ERROR_SHARING_VIOLATION: move_errno = EACCES; break;
-        case ERROR_DISK_FULL:
-        case ERROR_HANDLE_DISK_FULL:  move_errno = ENOSPC; break;
-        default: break;
-    }
+    int move_errno = io_move_errno(move_error);
     int64_t move_code = move_errno != 0
         ? io_error_at(destination_text, move_errno, false) : IRON_ERR_IO_OTHER;
     free(source_text);
@@ -1069,4 +1080,247 @@ static IoWrite io_move(Iron_String source, Iron_String destination, bool overwri
 int64_t Iron_io__move(Iron_String source, Iron_String destination, bool overwrite) {
     io_begin();
     return io_move(source, destination, overwrite).error;
+}
+
+/* ── Durable replacement (#3269) ─────────────────────────────────────────
+ *
+ * IO.replace_file: a temporary file created exclusively in the directory of
+ * the destination, written whole, synced, renamed over the destination, and
+ * then the directory synced. The order is the guarantee: the new contents
+ * are on the device before the name can lead to them, so whatever happens
+ * the name leads to the old contents or to the new, whole. There is no copy
+ * at any point: the temporary file is in the destination's own directory,
+ * and a rename the system refuses there is a failure. */
+
+/* What happened, as io.iron reads it. */
+enum {
+    IO_REPLACED = 0,        /* contents and directory entry are on the device */
+    IO_REPLACED_ENTRY = 1,  /* replaced; the system has no sync for the entry */
+    IO_NOT_REPLACED = 2,    /* failed before: the destination is as it was */
+    IO_REPLACE_UNCERTAIN = 3 /* failed after: replaced, maybe not for good */
+};
+
+/* A failure of an operation on the temporary file: `done` bytes of it had
+ * been written. Its number says nothing about the path, so only the kinds
+ * that do not are kept (as fh_fail of iron_os.c). */
+static int64_t io_replace_failed(int64_t outcome, int error, size_t done) {
+    int64_t kind = iron_io_error_kind(error);
+    if (kind != IRON_ERR_IO_PERMISSION && kind != IRON_ERR_IO_DISK_FULL) kind = IRON_ERR_IO_OTHER;
+    iron_io_error_set(kind, error, (int64_t)done);
+    return outcome;
+}
+
+/* A name no other replacement uses. That it is new is what O_EXCL checks;
+ * the parts only make a second attempt rare. */
+static void io_replace_name(char *into, size_t size) {
+    static _Atomic unsigned int serial;
+    snprintf(into, size, ".iron-replace-%lx-%llx-%x", (unsigned long)getpid(),
+             (unsigned long long)time(NULL), atomic_fetch_add(&serial, 1u));
+}
+
+/* Writes all of `data`; 0, or the error number with the bytes written. */
+static int io_replace_write(int fd, const char *data, size_t length, size_t *done) {
+    *done = 0;
+    while (*done < length) {
+        size_t left = length - *done;
+        if (left > (size_t)1 << 30) left = (size_t)1 << 30;
+#ifdef _WIN32
+        int put = _write(fd, data + *done, (unsigned int)left);
+        if (put < 0) return errno;
+#else
+        ssize_t put = write(fd, data + *done, left);
+        if (put < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+#endif
+        /* Nothing taken and no error given: no room. */
+        if (put == 0) return ENOSPC;
+        *done += (size_t)put;
+    }
+    return 0;
+}
+
+#ifndef _WIN32
+
+/* Returns once the device has what was written to `fd`, a file or a
+ * directory; 0 or the error number. As FileHandle.sync, macOS is asked for
+ * the drive's cache too, where the file system can. */
+static int io_replace_sync(int fd) {
+    int result;
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    do { result = fcntl(fd, F_FULLFSYNC); } while (result < 0 && errno == EINTR);
+    if (result >= 0) return 0;
+#endif
+    do { result = fsync(fd); } while (result < 0 && errno == EINTR);
+    return result < 0 ? errno : 0;
+}
+
+/* `path` is a C string this function may cut. */
+static int64_t io_replace(char *path, const char *data, size_t length) {
+    char *slash = strrchr(path, '/');
+    char *name = slash ? slash + 1 : path;
+    const char *directory = ".";
+    if (slash) {
+        directory = slash == path ? "/" : path;
+        *slash = '\0';
+    }
+    if (*name == '\0') {
+        io_error_from_errno(EINVAL);
+        return IO_NOT_REPLACED;
+    }
+    /* Opened first: a directory that cannot be opened cannot be synced
+     * either, and that is known before anything is replaced. Everything
+     * below is done relative to it, so in this one directory. */
+    int folder = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (folder < 0) {
+        io_error_from_errno(errno);
+        return IO_NOT_REPLACED;
+    }
+    struct stat before;
+    bool existed = fstatat(folder, name, &before, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!existed && errno != ENOENT) {
+        io_error_from_errno(errno);
+        close(folder);
+        return IO_NOT_REPLACED;
+    }
+    if (existed && !S_ISREG(before.st_mode) && !S_ISLNK(before.st_mode)) {
+        /* A directory, or a device, a pipe, a socket: not a file whose
+         * contents are replaced. */
+        io_error_from_errno(S_ISDIR(before.st_mode) ? EISDIR : EINVAL);
+        close(folder);
+        return IO_NOT_REPLACED;
+    }
+    bool keep_mode = existed && S_ISREG(before.st_mode);
+
+    char temporary[80];
+    int fd = -1;
+    for (int attempt = 0; attempt < 100 && fd < 0; attempt++) {
+        io_replace_name(temporary, sizeof temporary);
+        /* Private until it has the permissions of the file it replaces. */
+        fd = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+                    keep_mode ? 0600 : 0666);
+        if (fd < 0 && errno != EEXIST && errno != EINTR) break;
+    }
+    if (fd < 0) {
+        io_error_from_errno(errno);
+        close(folder);
+        return IO_NOT_REPLACED;
+    }
+
+    size_t done = 0;
+    struct stat made;
+    int error = 0;
+    if (fstat(fd, &made) != 0) error = errno;
+    if (error == 0 && keep_mode && fchmod(fd, before.st_mode & 0777) != 0) error = errno;
+    if (error == 0) error = io_replace_write(fd, data, length, &done);
+    if (error == 0) error = io_replace_sync(fd);
+    /* (interrupted: the descriptor is given back all the same, and the
+     * bytes are on the device) */
+    if (close(fd) != 0 && error == 0 && errno != EINTR) error = errno;
+    if (error != 0) {
+        (void)unlinkat(folder, temporary, 0);
+        close(folder);
+        return io_replace_failed(IO_NOT_REPLACED, error, done);
+    }
+
+    if (renameat(folder, temporary, folder, name) != 0) {
+        error = errno;
+        /* A server can make the change and lose the answer. What the name
+         * leads to now decides; if that cannot be told, it is uncertain. */
+        struct stat after;
+        bool found = fstatat(folder, name, &after, AT_SYMLINK_NOFOLLOW) == 0;
+        bool unknown = !found && errno != ENOENT;
+        bool replaced = found && after.st_dev == made.st_dev && after.st_ino == made.st_ino;
+        (void)unlinkat(folder, temporary, 0);
+        close(folder);
+        if (replaced || unknown) return io_replace_failed(IO_REPLACE_UNCERTAIN, error, done);
+        io_error_from_errno(error);
+        return IO_NOT_REPLACED;
+    }
+
+    error = io_replace_sync(folder);
+    close(folder);
+    if (error == 0) return IO_REPLACED;
+    /* The file system has no such operation for a directory. */
+    if (error == EINVAL || error == ENOTSUP || error == EOPNOTSUPP || error == ENOSYS)
+        return IO_REPLACED_ENTRY;
+    return io_replace_failed(IO_REPLACE_UNCERTAIN, error, done);
+}
+
+#else
+
+/* Windows, from its documentation: FlushFileBuffers (_commit) writes the
+ * file to the device; MoveFileEx with MOVEFILE_REPLACE_EXISTING replaces
+ * the destination, and without MOVEFILE_COPY_ALLOWED it fails rather than
+ * copy. MOVEFILE_WRITE_THROUGH asks it to return after the move is on the
+ * disk, but the documentation promises that only for a move done as a copy
+ * and a delete, and there is no call that syncs a directory: the entry is
+ * never reported as synced. */
+static int64_t io_replace(char *path, const char *data, size_t length) {
+    size_t prefix = strlen(path);
+    while (prefix > 0 && path[prefix - 1] != '/' && path[prefix - 1] != '\\'
+           && path[prefix - 1] != ':') prefix--;
+    if (path[prefix] == '\0') {
+        io_error_from_errno(EINVAL);
+        return IO_NOT_REPLACED;
+    }
+    struct stat before;
+    if (stat(path, &before) == 0 && !S_ISREG(before.st_mode)) {
+        io_error_from_errno(S_ISDIR(before.st_mode) ? EISDIR : EINVAL);
+        return IO_NOT_REPLACED;
+    }
+    char *temporary = (char *)malloc(prefix + 80);
+    if (!temporary) {
+        io_fail(IRON_ERR_IO_NO_MEMORY, 0);
+        return IO_NOT_REPLACED;
+    }
+    memcpy(temporary, path, prefix);
+    int fd = -1;
+    for (int attempt = 0; attempt < 100 && fd < 0; attempt++) {
+        io_replace_name(temporary + prefix, 80);
+        fd = _open(temporary, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+                   _S_IREAD | _S_IWRITE);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    if (fd < 0) {
+        io_error_at(path, errno, false);
+        free(temporary);
+        return IO_NOT_REPLACED;
+    }
+    size_t done = 0;
+    int error = io_replace_write(fd, data, length, &done);
+    if (error == 0 && _commit(fd) != 0) error = errno;
+    if (_close(fd) != 0 && error == 0) error = errno;
+    if (error != 0) {
+        (void)_unlink(temporary);
+        free(temporary);
+        return io_replace_failed(IO_NOT_REPLACED, error, done);
+    }
+    if (!MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        error = io_move_errno(GetLastError());
+        (void)_unlink(temporary);
+        free(temporary);
+        if (error != 0) io_error_at(path, error, false);
+        else io_fail(IRON_ERR_IO_OTHER, 0);
+        return IO_NOT_REPLACED;
+    }
+    free(temporary);
+    return IO_REPLACED_ENTRY;
+}
+
+#endif
+
+/* Replaces the file durably; what happened (the enum above), with a file
+ * error set for the last two. */
+int64_t Iron_io__replace(Iron_String path, Iron_String content) {
+    io_begin();
+    char *text = io_path_cstr(path);
+    if (!text) {
+        io_error_from_errno(errno);
+        return IO_NOT_REPLACED;
+    }
+    int64_t outcome = io_replace(text, iron_string_cstr(&content), iron_string_byte_len(&content));
+    free(text);
+    return outcome;
 }

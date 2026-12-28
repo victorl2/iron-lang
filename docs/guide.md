@@ -201,7 +201,7 @@ missing, `iron debug` and `iron dap` say which and how to get it, and
 an editor shows the same message when its debug session fails to start.
 Where the pieces come from:
 
-| | `iron debug` | `iron dap` (editors) |
+| Platform | `iron debug` | `iron dap` (editors) |
 |---|---|---|
 | macOS | lldb, from the Xcode Command Line Tools (`xcode-select --install`), which building already needs | Python 3 and `lldb-dap`, both from the Command Line Tools |
 | Linux | gdb or lldb from the distribution (`sudo apt install gdb`, `sudo dnf install gdb`) | Python 3 (installed on most distributions) and `lldb-dap` (`sudo apt install lldb`) or gdb 14 or later |
@@ -490,7 +490,7 @@ they never reach out to the network.
 ### Vendoring
 
 Put third-party code under `vendor/`, one subdirectory per library.
-Nothing is declared in `iron.toml`:
+Nothing <!-- released: is declared --><!-- unreleased -->has to be declared<!-- /unreleased --> in `iron.toml`:
 
 ```text
 my-game/
@@ -538,6 +538,21 @@ func main() {
     println(greet("Iron"))
 }
 ```
+
+<!-- unreleased -->
+A vendored library can do whatever Iron code can. When yours needs no
+files, no network and no foreign code, say so in your own `iron.toml`, and
+a version of it that starts to use them no longer builds:
+
+```toml
+[vendor.greeter]
+caps = "none"
+```
+
+The library cannot lift this limit. `iron check --report-caps` lists what
+each of its functions uses today
+([capabilities](language_definition.md#511-capabilities)).
+<!-- /unreleased -->
 
 Vendored code shares the project's namespace. If two libraries declare
 the same name the build fails with a duplicate declaration error; rename

@@ -537,11 +537,11 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
  * _get, _set, _remove and _insert check it and name themselves with line
  * 0, like the runtime list bodies, so the panic shows the line the emitter
  * recorded for the call. */
-static bool ir_has_subtype(IronLIR_Module *module, const char *type_name);
 
 typedef struct {
     const char *name;      /* C member name */
     bool        is_array;  /* a C array member: copied with memcpy */
+    const Iron_Type *type; /* of the field; NULL for a tag */
 } SoaMember;
 
 /* The members of the element's C struct, in declaration order (see
@@ -550,10 +550,10 @@ typedef struct {
 static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bare) {
     SoaMember *ms = NULL;
     if (od->extends_name) {
-        SoaMember m = { "_base", false };
+        SoaMember m = { "_base", false, NULL };
         arrput(ms, m);
     } else if (ir_has_subtype(ctx->module, bare)) {
-        SoaMember m = { "iron_type_tag", false };
+        SoaMember m = { "iron_type_tag", false, NULL };
         arrput(ms, m);
     }
     for (int i = 0; i < od->field_count; i++) {
@@ -562,7 +562,7 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
         Iron_Type *ft = f->resolved_type;
         SoaMember m = { emit_c_user_identifier(f->name, ctx->arena),
                         ft && ft->kind == IRON_TYPE_ARRAY &&
-                                 ft->array.size >= 0 && !ft->array.is_bounded };
+                                 ft->array.size >= 0 && !ft->array.is_bounded, ft };
         arrput(ms, m);
     }
     return ms;
@@ -637,6 +637,45 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     }
     SOA("}\n");
 
+    /* An element written over one that is there: the write, after a look for
+     * a view of bytes that lie in the element itself (#3081). */
+    SOA("static inline void @_viewed(const @ *self, int64_t i, int64_t n) {\n"
+        "  (void)self; (void)i; (void)n;\n");
+    EACH {
+        if (!ms[f].type) continue;
+        Iron_StrBuf cols = iron_strbuf_create(128), rows = iron_strbuf_create(128);
+        char base[256], lv[300], row[300];
+        snprintf(base, sizeof(base), "_c%d", f);
+        snprintf(lv, sizeof(lv), "_c%d[0]", f);
+        snprintf(row, sizeof(row), "_r[0].%s", ms[f].name);
+        if (emit_view_rows_check(&cols, 2, ctx, base, "n", ms[f].type, lv, 0, 0)) {
+            emit_view_rows_check(&rows, 2, ctx, "_r", "n", ms[f].type, row, 0, 0);
+            iron_strbuf_appendf(sb,
+                "  if (self->soa) {\n    __typeof__(((%s *)0)->%s) *_c%d = &Iron_List_%s_col%d(self)[i];\n%s"
+                "  } else {\n    %s *_r = &self->items[i];\n%s  }\n",
+                m, ms[f].name, f, m, f, iron_strbuf_get(&cols), m, iron_strbuf_get(&rows));
+        }
+        iron_strbuf_free(&cols);
+        iron_strbuf_free(&rows);
+    }
+    SOA("}\n"
+        "static inline void @_store(@ *self, int64_t i, $ v) {\n"
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n");
+    /* And once it is written, for a view of more elements than a bounded
+     * vector in it has now (#3167). */
+    EACH {
+        if (!ms[f].type || !emit_may_run_under_view_pin(ctx)) continue;
+        Iron_StrBuf left = iron_strbuf_create(128);
+        if (emit_view_left_check(&left, 2, ctx, ms[f].type, "(*_c)", 0))
+            iron_strbuf_appendf(sb,
+                "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
+                "    const __typeof__(((%s *)0)->%s) *_c = self->soa ? &Iron_List_%s_col%d(self)[i]"
+                " : &self->items[i].%s;\n%s  }\n",
+                m, ms[f].name, m, f, ms[f].name, iron_strbuf_get(&left));
+        iron_strbuf_free(&left);
+    }
+    SOA("}\n");
+
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,
         "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_field_%s(Iron_List_%s self, int64_t i) {\n"
@@ -675,6 +714,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "  iron_lent_guard_object(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s));\n",
         m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
+    /* A round of a loop over the list notes where the element at index i
+     * is (iron_lent_track_row, #3106): member by member in columns. */
+    SOA("static inline void @_lent_track(@ self, int64_t i, const void *key, IronLentParts parts) {\n"
+        "  if (!self.soa) { iron_lent_track_span(key, (const void *)&self.items[i], sizeof($), 1, (const void *)self.items, parts); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_track_row(key, (const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), offsetof(%s, %s), sizeof(%s), (const void *)self.items, parts);\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name, m);
     SOA("}\n");
 
     /* Does the element at index i lie inside bytes an operation reads a
@@ -734,7 +782,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
-        "if (iron_row_find(p, &r)) @_write((@ *)r.list, r.index, value); else *p = value; }\n");
+        "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, value); else *p = value; }\n");
     /* What a write through such a place writes into, for the question a
      * store asks about memory an operation reads (#2876): the row where
      * its first member lies, the place itself otherwise. */
@@ -812,7 +860,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * list (`_left`, #3042). */
     SOA("static void @_left(@ *self, int64_t i) {\n");
     EACH iron_strbuf_appendf(sb,
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n", m, f, m, f);
+        "  IRON_VIEW_RANGE_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n"
+        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n",
+        m, f, m, f, m, f, m, f);
     SOA("}\n");
     SOA("static void @_move(@ *self, int64_t dst, int64_t src, int64_t count) {\n"
         "  if (count <= 0) return;\n"
@@ -820,10 +870,12 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    iron_mem_move(&self->items[dst], &self->items[src], (size_t)count * sizeof($));\n"
         "    return;\n  }\n");
     EACH iron_strbuf_appendf(sb,
+        "  IRON_VIEW_SHIFT_CHECK(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
+        " (size_t)count * Iron_List_%s_S%d);\n"
         "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
         " (size_t)count * Iron_List_%s_S%d);\n"
         "  iron_mem_move(&Iron_List_%s_col%d(self)[dst], &Iron_List_%s_col%d(self)[src],"
-        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
+        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("}\n");
 
     /* Construction and capacity. Growing a soa list moves every column to
@@ -878,7 +930,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "void @_set(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_set\", 0, i, self->count);\n"
-        "  @_write(self, i, v);\n}\n"
+        "  @_store(self, i, v);\n}\n"
         "$ @_pop(@ *self) {\n"
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
@@ -919,8 +971,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, f, m, f);
     SOA("  for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) {\n"
         "    $ t = @_read(*self, i);\n"
-        "    @_write(self, i, @_read(*self, j));\n"
-        "    @_write(self, j, t);\n"
+        "    @_store(self, i, @_read(*self, j));\n"
+        "    @_store(self, j, t);\n"
         "  }\n}\n"
         "int64_t @_len(const @ *self) { return self->count; }\n");
 
@@ -931,6 +983,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * elements, in either layout, #543.) */
     SOA("void @_clear(@ *self) {\n"
         "  IRON_LIST_PIN_CHECK(self->items);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (self->soa) IRON_VIEW_RANGE_CHECK(Iron_List_%s_col%d(self), (size_t)self->count * Iron_List_%s_S%d);\n",
+        m, f, m, f);
     /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN). */
     if (drop)
         SOA("  IRON_LIST_WALK_BEGIN(self);\n"
@@ -1471,36 +1526,9 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
      * the emitted prototype still references Iron_List_Iron_<T> ->
      * undeclared-identifier.  Scan these surfaces so the typedef gets
      * emitted whenever a stdlib foreign-method-stub signature demands
-     * it. */
-    #define PLAN_63_04_EMIT_LIST_FOR(elem_type_expr, scan_label)                 \
-        do {                                                                     \
-            Iron_Type *__et = (elem_type_expr);                                  \
-            if (__et && __et->kind == IRON_TYPE_OBJECT &&                        \
-                __et->object.decl && __et->object.decl->name) {                  \
-                const char *__mangled = emit_mangle_name(                        \
-                    __et->object.decl->name, ctx->arena);                        \
-                if (shgeti(ctx->emitted_mono_list_types, __mangled) < 0) {            \
-                    shput(ctx->emitted_mono_list_types, __mangled, true);             \
-                    if (!list_struct_predeclared(ctx, __mangled))                \
-                    iron_strbuf_appendf(&ctx->struct_bodies,                     \
-                        "/* Phase 56: Iron_List type for mono-collapsed %s ("    \
-                        scan_label ") */\n"                                      \
-                        "typedef struct Iron_List_%s {\n"                        \
-                        "    %s    *items;\n"                                    \
-                        "    int64_t count;\n"                                   \
-                        "    int64_t capacity;\n    uint16_t storage_align;\n"                                \
-                        "} Iron_List_%s;\n",                                     \
-                        __mangled, __mangled, __mangled, __mangled);             \
-                    iron_strbuf_appendf(&ctx->struct_bodies,                     \
-                        "IRON_LIST_DECL(%s, %s)\n",                              \
-                        __mangled, __mangled);                                   \
-                    iron_strbuf_appendf(&ctx->struct_bodies,                     \
-                        "IRON_LIST_IMPL(%s, %s)\n\n",                            \
-                        __mangled, __mangled);                                   \
-                }                                                                \
-            }                                                                    \
-        } while (0)
-
+     * it.  A function of a library is one of them: the program owns the
+     * list it returns, so the list is written with the glue of its
+     * elements like any other (#2967). */
     /* Scan A: ctx->module->extern_decls (explicit `extern func` bindings
      * — raylib.iron doesn't use these today but other stdlib modules might). */
     for (int ei = 0; ei < module->extern_decl_count; ei++) {
@@ -1509,11 +1537,10 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
         for (int pi = 0; pi < ed->param_count; pi++) {
             Iron_Type *pt = ed->param_types[pi];
             if (!pt || pt->kind != IRON_TYPE_ARRAY) continue;
-            PLAN_63_04_EMIT_LIST_FOR(pt->array.elem, "via extern-decl param scan");
+            emit_ensure_object_list(ctx, pt->array.elem);
         }
         if (ed->return_type && ed->return_type->kind == IRON_TYPE_ARRAY) {
-            PLAN_63_04_EMIT_LIST_FOR(ed->return_type->array.elem,
-                                      "via extern-decl return scan");
+            emit_ensure_object_list(ctx, ed->return_type->array.elem);
         }
     }
 
@@ -1528,8 +1555,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
             Iron_Type *pt = fn->params[pi].type;
             if (!pt) continue;
             if (pt->kind == IRON_TYPE_ARRAY) {
-                PLAN_63_04_EMIT_LIST_FOR(pt->array.elem,
-                                          "via foreign-method-stub param scan");
+                emit_ensure_object_list(ctx, pt->array.elem);
             } else if (pt->kind == IRON_TYPE_TUPLE) {
                 /* Plan 67-04: tuple param may contain an array element type
                  * whose Iron_List_<T> typedef must be visible before the
@@ -1539,31 +1565,26 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
                 for (int ti = 0; ti < pt->tuple.elem_count; ti++) {
                     Iron_Type *te = pt->tuple.elem_types[ti];
                     if (te && te->kind == IRON_TYPE_ARRAY) {
-                        PLAN_63_04_EMIT_LIST_FOR(te->array.elem,
-                            "via foreign-method-stub tuple-param scan");
+                        emit_ensure_object_list(ctx, te->array.elem);
                     }
                 }
             }
         }
         if (fn->return_type) {
             if (fn->return_type->kind == IRON_TYPE_ARRAY) {
-                PLAN_63_04_EMIT_LIST_FOR(fn->return_type->array.elem,
-                                          "via foreign-method-stub return scan");
+                emit_ensure_object_list(ctx, fn->return_type->array.elem);
             } else if (fn->return_type->kind == IRON_TYPE_TUPLE) {
                 /* Plan 67-04: tuple return may contain an array element
                  * type — same as tuple-param case above. */
                 for (int ti = 0; ti < fn->return_type->tuple.elem_count; ti++) {
                     Iron_Type *te = fn->return_type->tuple.elem_types[ti];
                     if (te && te->kind == IRON_TYPE_ARRAY) {
-                        PLAN_63_04_EMIT_LIST_FOR(te->array.elem,
-                            "via foreign-method-stub tuple-return scan");
+                        emit_ensure_object_list(ctx, te->array.elem);
                     }
                 }
             }
         }
     }
-
-    #undef PLAN_63_04_EMIT_LIST_FOR
 
     /* Scan C: lists of enums and objects reached only through types: a
      * field or payload `[Mb[String]]` of a generic instance, a parameter,
@@ -1627,7 +1648,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
 }
 
 /* Check if any type_decl's object extends the given name */
-static bool ir_has_subtype(IronLIR_Module *module, const char *name) {
+bool ir_has_subtype(IronLIR_Module *module, const char *name) {
     for (int i = 0; i < module->type_decl_count; i++) {
         IronLIR_TypeDecl *td = module->type_decls[i];
         if (td->kind != IRON_LIR_TYPE_OBJECT) continue;
@@ -1789,6 +1810,13 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                                  "    %s %s;\n", c_type, field_c);
         }
     }
+    /* A struct without members has size 0 in the C clang accepts. As the
+     * first member of another one it takes no `0` of a `{0}` (#2628), a
+     * list divides by its size (#3031), and its elements share one address:
+     * it gets a byte, like a variant without a payload. */
+    if (!od || (od->field_count == 0 && !od->extends_name &&
+                !ir_has_subtype(ctx->module, td->name)))
+        iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
 
     iron_strbuf_appendf(&ctx->struct_bodies, "};\n");
     iron_strbuf_appendf(&ctx->struct_bodies,
@@ -2003,16 +2031,20 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         /* `==` on the enum: equal tags, then equal payload fields of the
          * active variant. Emitted when every payload type has an equality
          * (numbers, Bool, String, enums); the checker rejects `==` on the
-         * others. A boxed payload is the same enum behind a pointer. */
+         * others. A boxed payload is the same enum behind a pointer. The
+         * comparison that calls itself takes addresses: by value LLVM's loop
+         * of it wrote each cell over the caller's operands (#3453). */
         {
             if (iron_type_enum_has_equality(td->type)) {
                 Iron_StrBuf eq = iron_strbuf_create(256);
-                iron_strbuf_appendf(&eq, "static inline bool %s_eq(%s a, %s b);\n",
+                iron_strbuf_appendf(&eq, "static inline bool %s_eq_at(const %s *a, const %s *b);\n",
                                     mangled, mangled, mangled);
                 iron_strbuf_appendf(&eq,
-                    "static inline bool %s_eq(%s a, %s b) {\n"
-                    "    if (a.tag != b.tag) return false;\n"
-                    "    switch (a.tag) {\n", mangled, mangled, mangled);
+                    "static inline bool %s_eq(%s a, %s b) { return %s_eq_at(&a, &b); }\n"
+                    "static inline bool %s_eq_at(const %s *a, const %s *b) {\n"
+                    "    if (a->tag != b->tag) return false;\n"
+                    "    switch (a->tag) {\n",
+                    mangled, mangled, mangled, mangled, mangled, mangled, mangled);
                 for (int j = 0; j < ed->variant_count; j++) {
                     Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
                     if (ev->payload_count <= 0) continue;
@@ -2026,17 +2058,17 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                                      td->type->enu.payload_is_boxed[j] &&
                                      td->type->enu.payload_is_boxed[j][k];
                         const char *pc = emit_type_to_c(pt, ctx);
-                        const char *star = boxed ? "*" : "";
+                        const char *star = boxed ? "*" : "", *addr = boxed ? "" : "&";
                         if (pt->kind == IRON_TYPE_STRING) {
                             iron_strbuf_appendf(&eq,
-                                " && iron_string_equals(&a.data.%s._%d, &b.data.%s._%d)",
+                                " && iron_string_equals(&a->data.%s._%d, &b->data.%s._%d)",
                                 variant_c, k, variant_c, k);
                         } else if (pt->kind == IRON_TYPE_ENUM && pt->enu.decl &&
                                    pt->enu.decl->has_payloads) {
-                            iron_strbuf_appendf(&eq, " && %s_eq(%sa.data.%s._%d, %sb.data.%s._%d)",
-                                                pc, star, variant_c, k, star, variant_c, k);
+                            iron_strbuf_appendf(&eq, " && %s_eq_at(%sa->data.%s._%d, %sb->data.%s._%d)",
+                                                pc, addr, variant_c, k, addr, variant_c, k);
                         } else {
-                            iron_strbuf_appendf(&eq, " && %sa.data.%s._%d == %sb.data.%s._%d",
+                            iron_strbuf_appendf(&eq, " && %sa->data.%s._%d == %sb->data.%s._%d",
                                                 star, variant_c, k, star, variant_c, k);
                         }
                     }
@@ -2158,7 +2190,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         later = vpt && vpt[j2] && vpt[j2][k3] &&
                                 iron_lir_drop_runs_code(ctx->module, vpt[j2][k3]);
                     if (later && arm.len > before)
-                        emit_value_left(ctx, &arm, pt, lv);
+                        emit_part_left(ctx, &arm, pt, lv);
                     bool box_payload = pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
                                        pt->object.decl->name && pt->object.elem &&
                                        strcmp(pt->object.decl->name, "Box") == 0;
@@ -2525,6 +2557,8 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
          * or of an object declared `nocopy` in it, as for an assignment
          * of the place by its name (`$lent_changed_whole`, #2938). */
         if (emit_impl_lent_single(ctx, im)) {
+            /* (one that left its array by value was asked for by the
+             * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
                 iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
@@ -3281,9 +3315,13 @@ void emit_extern_prototypes(EmitCtx *ctx) {
                 "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
                 "}\n"
+                "static inline %s iron_task_wrap_detached(Iron_Handle *h) {\n"
+                "    iron_handle_detach(h);\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(NULL) };\n"
+                "}\n"
                 "static inline %s iron_task_take(%s h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
-                "}\n", handle, handle, handle, handle, handle);
+                "}\n", handle, handle, handle, handle, handle, handle, handle);
             break;
         }
     }

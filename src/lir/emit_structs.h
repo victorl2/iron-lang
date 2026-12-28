@@ -46,4 +46,8 @@ void emit_foreign_method_prototypes(EmitCtx *ctx);
 /* Estimate size of a concrete type in bytes (for variant split decisions). */
 int emit_estimate_type_size(Iron_ObjectDecl *od);
 
+/* Whether an object of the program extends `name`: its struct then starts
+ * with a type tag. */
+bool ir_has_subtype(IronLIR_Module *module, const char *name);
+
 #endif /* IRON_EMIT_STRUCTS_H */
