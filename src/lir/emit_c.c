@@ -1223,6 +1223,11 @@ static void emit_iface_wrap_operand(Iron_StrBuf *sb, IronLIR_ValueId vid, IronLI
         emit_read_place(sb, ctx, emit_get_value_type(fn, vid), vid);
         return;
     }
+    /* (a `var` parameter as well) */
+    if (vid_is_var_param(fn, vid)) {
+        emit_read_place(sb, ctx, emit_get_value_type(fn, vid), vid);
+        return;
+    }
     if (emit_val_is_any_fat_ptr(fn, vid)) {
         const char *pt = emit_fat_ptr_pointee_type_c(fn, vid, ctx);
         if (pt) {
@@ -6787,9 +6792,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             }
             /* Interface wrapping: if arg is concrete but callee is interface dispatch */
             IronLIR_ValueId arg_id = instr->call.args[i];
-            Iron_Type *arg_type = (arg_id < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                   fn->value_table[arg_id])
-                                  ? fn->value_table[arg_id]->type : NULL;
+            Iron_Type *arg_type = emit_get_value_type(fn, arg_id);
             bool did_wrap = false;
             /* The argument of a dispatcher: its receiver is the interface,
              * and another argument has the type the signature gives. */
@@ -9356,7 +9359,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "%s_from_%s(",
                             emit_mangle_name(cap->type->interface.decl->name, ctx->arena),
                             emit_c_user_identifier(vt->object.decl->name, ctx->arena));
-                    emit_expr_to_buf(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
+                    if (wrap)
+                        emit_iface_wrap_operand(sb, instr->store.value, fn, ctx,
+                                                ctx->current_block_id, 0);
+                    else
+                        emit_expr_to_buf(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
                     if (wrap) iron_strbuf_appendf(sb, ")");
                     iron_strbuf_appendf(sb, ref_store ? ");\n" : ";\n");
                 }
@@ -9385,13 +9392,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_val(sb, sa_val);
             iron_strbuf_appendf(sb, "_len;\n");
         } else {
-            /* Check for interface wrapping: concrete type → interface tagged union */
-            Iron_Type *ptr_type = (instr->store.ptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                   fn->value_table[instr->store.ptr])
-                                  ? fn->value_table[instr->store.ptr]->type : NULL;
-            Iron_Type *val_type = (instr->store.value < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                   fn->value_table[instr->store.value])
-                                  ? fn->value_table[instr->store.value]->type : NULL;
+            /* Check for interface wrapping: concrete type → interface tagged union
+             * (the value may be a parameter, which no instruction defines:
+             * its type comes from the signature, #2046) */
+            Iron_Type *ptr_type = emit_get_value_type(fn, instr->store.ptr);
+            Iron_Type *val_type = emit_get_value_type(fn, instr->store.value);
             bool needs_iface_wrap = false;
             const char *wrap_iface = NULL;
             const char *wrap_impl = NULL;
@@ -9436,15 +9441,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                              emit_val_is_heap_fat_ptr(fn, instr->store.value);
             bool deref_self = slot_t && slot_t->kind == IRON_TYPE_OBJECT &&
                               fn->is_mut_receiver_method && instr->store.value == 1;
-            if (vid_is_var_param(fn, instr->store.value) || deref_self) {
+            if (needs_iface_wrap) {
+                emit_iface_wrap_operand(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
+            } else if (vid_is_var_param(fn, instr->store.value) || deref_self) {
                 /* (deref_self: the receiver of a mutating method or drop
                  * is a T *; the inliner binds a by-value callee parameter,
                  * a pub getter's self, to it. Later passes removed this
                  * store; under --no-optimize it stayed and did not
                  * compile.) */
                 emit_read_place(sb, ctx, slot_t, instr->store.value);
-            } else if (needs_iface_wrap) {
-                emit_iface_wrap_operand(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
             } else if (deref_fat) {
                 iron_strbuf_appendf(sb, "*((%s *)(", emit_type_to_c(slot_t, ctx));
                 emit_expr_to_buf(sb, instr->store.value, fn, ctx, ctx->current_block_id, 0);
@@ -9608,7 +9613,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                        ctx->current_block_id)) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "(*%s) = ", iron_strbuf_get(&col));
-                emit_expr_to_buf(sb, instr->field.value, fn, ctx, ctx->current_block_id, 0);
+                emit_set_field_value(sb, fn, ctx, instr);
                 iron_strbuf_appendf(sb, ";\n");
                 iron_strbuf_free(&col);
                 break;
@@ -9638,7 +9643,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, "((%s *)(%s_e->%s).addr)->%s = ", vt,
                                                 cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
                                                 field_c);
-                            emit_expr_to_buf(sb, instr->field.value, fn, ctx, ctx->current_block_id, 0);
+                            emit_set_field_value(sb, fn, ctx, instr);
                             iron_strbuf_appendf(sb, ";\n");
                             wrote_via_capture = true;
                         } else if (cap->is_mutable) {
@@ -9646,7 +9651,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "_e->%s->%s = ",
                                                 cap_c_name(cap->name, ctx), field_c);
-                            emit_expr_to_buf(sb, instr->field.value, fn, ctx, ctx->current_block_id, 0);
+                            emit_set_field_value(sb, fn, ctx, instr);
                             iron_strbuf_appendf(sb, ";\n");
                             wrote_via_capture = true;
                         }
@@ -15127,9 +15132,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (fn->return_type && fn->return_type->kind == IRON_TYPE_INTERFACE &&
                 fn->return_type->interface.decl && ctx->iface_reg) {
                 IronLIR_ValueId rv = instr->ret.value;
-                Iron_Type *rv_type = (rv < (IronLIR_ValueId)arrlen(fn->value_table) &&
-                                      fn->value_table[rv])
-                                     ? fn->value_table[rv]->type : NULL;
+                Iron_Type *rv_type = emit_get_value_type(fn, rv);   /* (a parameter too, #2046) */
                 if (rv_type && rv_type->kind == IRON_TYPE_OBJECT && rv_type->object.decl) {
                     const char *iface_m = emit_mangle_name(
                         fn->return_type->interface.decl->name, ctx->arena);

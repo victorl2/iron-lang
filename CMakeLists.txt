@@ -5906,6 +5906,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "var_iface_ref_matrix (OK|SKIPPED)")
     endif()
+    # An implementor written into a place of interface type is converted,
+    # whatever the place is (a binding, a global, a result, a field reached
+    # through a captured variable or a column, ...) and wherever the object
+    # comes from (a parameter, `self`, a heap object, ...) (#2046). One
+    # program in two here; the whole matrix (without --stride) when the
+    # conversion or a store changes.
+    if(NOT WIN32)
+        add_test(
+            NAME test_iface_slot_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_slot_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --stride 2
+        )
+        set_tests_properties(test_iface_slot_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "iface_slot_matrix OK")
+    endif()
     # A list in use by a `for` loop or a stage (`forEach`, `map`, `filter`,
     # `reduce`, a chain of them) cannot lose its buffer (#1842): every
     # stage by kind of element, place of the list and change (push past

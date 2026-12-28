@@ -6442,8 +6442,8 @@ an element with a `nocopy` part and no interface value (#1832; with this
 change on the branch of #1832, a38bf798, none of them reads freed
 memory), 10 with a value bound with `heap` (the binding is its handle and
 nothing was kept for it; closed by #2580, which reads the object through
-the handle and keeps it). 12 more do not compile (#2358, an
-interface field in a list in columns). No program that ran to its end
+the handle and keeps it). 12 more did not compile (an
+interface field in a list in columns; they build since #2358 is closed). No program that ran to its end
 built by main is stopped: 108 of the 150 now stop at the pin and 42 run.
 The suite runs one program in nine
 (`test_operand_beside_address_matrix`). Fixtures:
