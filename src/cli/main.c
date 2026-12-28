@@ -428,6 +428,9 @@ static int ironc_command(int argc, char **argv) {
             }
         } else if (strncmp(argv[i], "--borrow-entry=", 15) == 0) {
             borrow_entry = argv[i] + 15;
+        } else if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
+            return 1;
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
         } else if (strcmp(argv[i], "--emit-witness") == 0) {
