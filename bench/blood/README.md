@@ -34,7 +34,7 @@ for Linux x86-64
 | json filter | `bjq -r '.[] \| select(.status >= 500) \| .id'` on a 15 MB array | `json_filter.iron`, `JsonReader` |
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
-| inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
+| inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
@@ -49,13 +49,15 @@ way, with the standard library where it has the piece.
   "Blood same program" are the Iron programs written in Blood
   ([blood/main.blood](blood/main.blood)) with the same steps, the same reads
   of 256 KiB and its standard library: that row is the fair one.
-- **zlib and gzip.** Blood's benchmark uses the zlib container, which Iron's
-  `compress` module does not have. Both hold the same deflate data; gzip ends
-  with a CRC-32 instead of an Adler-32. "Blood gzip" reads the same archives
-  as Iron with `std.compress.gzip`. The archives are Iron's own (68.22 MB) for
-  the gzip rows and libdeflate's (67.51 MB) for the zlib rows.
-- **The output buffer.** Blood's driver decompresses into one buffer that it
-  keeps; `Gzip.decompress` returns a new String each time.
+- **zlib.** The three programs do the same work: the files are read first,
+  every output goes to one buffer of 64 MiB that they keep, decompression
+  reads the streams that libdeflate wrote at level 6 and prints a digest of
+  the first pass, compression reports the size. The sizes are not the same,
+  since each encoder chooses its own matches. All of Iron's is Iron
+  (`src/stdlib/compress.iron`). The row "Iron, Zlib in C" is the same program
+  with `Zlib.compress` and `Zlib.decompress`, which return a new String each
+  time and are C (`iron_compress_fast_*.h`); it is a control and not Iron's
+  result.
 - **lz4.** The three programs do the same work into one buffer that they
   keep, and all of Iron's is Iron (`src/stdlib/compress.iron`). Iron's blocks
   and frames are byte for byte those of `LZ4_compress_default` and of

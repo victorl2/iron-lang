@@ -4,7 +4,8 @@ A program has one entry, whatever it is run on:
 
   role     iron, blood, reference (the library or tool Blood compares itself
            with) or control (the same program written in Blood, where Blood's
-           own is a general tool)
+           own is a general tool; Iron's program over the C of its standard
+           library, where that has both)
   written_in  what the code that does the work is written in. For Iron it is
               given for each workload, with the files, in HOT_PATHS
 
@@ -19,14 +20,14 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # library, however little Iron calls it. A change that moves such work into
 # Iron changes the entry here.
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
-_GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
-_LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
 HOT_PATHS = {
     "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
-    "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
-    "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
+    "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
+    "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
+    "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
 }
 
 
@@ -57,8 +58,11 @@ def program(name, role, language, binary, flags, allocator="system"):
     return {"name": name, "role": role, "language": language, "binary": f"bin/{binary}", "flags": flags, "allocator": allocator}
 
 
+IRON_FLAGS = "ironc build --release --target-cpu={cpu}"
+
+
 def iron(binary):
-    return program("Iron", "iron", "Iron", binary, "ironc build --release --target-cpu={cpu}")
+    return program("Iron", "iron", "Iron", binary, IRON_FLAGS)
 
 
 def blood(name, binary, flags="--release", role="blood"):
@@ -84,8 +88,9 @@ def zlib_workload(name, title, iters, level, mode):
     return workload(name, title, SILESIA, {
         "libdeflate": run("bin/zlib-libdeflate", "archives"),
         "blood": run("bin/zlib-blood", "archives"),
-        "iron": [a if a != mode else mode[-1] for a in run("bin/iron_gzip_files", "archives")],
-    }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
+        "iron": run("bin/iron_zlib_files", "archives"),
+        "iron-c": [a if a != mode else mode + "s" for a in run("bin/iron_zlib_files", "archives")],
+    }, iters)
 
 
 def lz4_workload(name, title, iters, mode):
@@ -168,7 +173,8 @@ SUITES = {
         "programs": {
             "libdeflate": c_library("libdeflate", "zlib-libdeflate", "-O3 -DNDEBUG {march}"),
             "blood": blood("Blood", "zlib-blood"),
-            "iron": iron("iron_gzip_files"),
+            "iron": iron("iron_zlib_files"),
+            "iron-c": program("Iron, Zlib in C", "control", "C", "iron_zlib_files", IRON_FLAGS),
         },
         "workloads": [
             zlib_workload("decompress", "Decompress the Silesia corpus", 3, 6, "zd"),

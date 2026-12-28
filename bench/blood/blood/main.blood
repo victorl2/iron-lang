@@ -1,9 +1,8 @@
 /// The programs of bench/blood written in Blood with the same algorithm as the Iron ones, where
-/// Blood's own benchmark is a general tool (bgrep, bjq) or another container format (zlib):
+/// Blood's own benchmark is a general tool (bgrep, bjq):
 ///   slow FILE            the search of log_search.iron's `slow`
 ///   count TEXT FILE      the search of log_search.iron's `count`
 ///   filter FILE          json_filter.iron
-///   gunzip ITERS DIR FILE...   gzip_files.iron's `d`
 namespace controls
 
 const CHUNK: u64 = 262_144u64
@@ -104,46 +103,6 @@ fn filter(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError
     std.sys.Stdio.write_out(out.view_of())?
 }
 
-@overflow(wrap)
-fn fnv1a(h0: u64, xs: [u8]) -> u64 {
-    let h: u64 = h0
-    let i: u64 = 0u64
-    while i < xs.len() {
-        h = (h ^ xs[i].to_u64()) * 1099511628211u64
-        i += 1u64
-    }
-    h
-}
-
-fn gunzip(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.compress.gzip.Error } {
-    let iters: u64 = std.num.parse_u64(args[1]) ?? 1u64
-    let files: u64 = args.len() - 3u64
-    let total: u64 = 0u64
-    let sizes: Vec<u64> = []
-    let packed: Vec<Vec<u8>> = []
-    for i in 0u64..files {
-        let raw: Vec<u8> = std.sys.Fs.read(args[i + 3u64])?
-        total += raw.len()
-        sizes.push(raw.len())
-        packed.push(std.sys.Fs.read("${args[2]}/in${i}.gz")?)
-    }
-    let digest: u64 = 14695981039346656037u64
-    let out: Vec<u8> = []
-    let written: u64 = 0u64
-    for round in 0u64..iters {
-        written = 0u64
-        for i in 0u64..files {
-            out.clear()
-            let w: u64 = std.compress.gzip.decompress_into(packed[i].view_of(), sizes[i], mut out)?
-            assert w == sizes[i]
-            written += w
-            if round == 0u64 { digest = fnv1a(digest, out.view_of()) }
-        }
-    }
-    let hex: str = std.text.fmt_hex_u64(digest, 16)
-    std.sys.Stdio.write_out("ok in=${total} out=${written} fnv=${hex}\n")?
-}
-
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args: Vec<str> = std.os.args()
@@ -151,7 +110,6 @@ pub fn main() -> u8 {
             if args.len() == 2u64 && args[0] == "slow" { search(args[1], "")? }
             else if args.len() == 3u64 && args[0] == "count" { search(args[2], args[1])? }
             else if args.len() == 2u64 && args[0] == "filter" { filter(args[1])? }
-            else if args.len() > 3u64 && args[0] == "gunzip" { gunzip(args.view_of())? }
             else { return 2u8 }
             0u8
         } catch {
