@@ -99,7 +99,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | HTTP | 40 | 32 | 8 | 8 | converted |
 | WebSocket | 17 | 15 | 2 | 2 | converted |
 | URL | 6 | 6 | 0 | 0 | converted |
-| JSON | 74 | 64 | 10 | 10 | converted |
+| JSON | 77 | 67 | 10 | 10 | converted |
 | MySQL | 37 | 37 | 0 | 0 | converted |
 | Crypto | 30 | 13 | 17 | 17 | converted; the 17 borderline rows (hashing and random numbers panic) are to be decided separately |
 | Encoding | 3 | 3 | 0 | 0 | converted |
@@ -110,7 +110,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4010 | 414 | 3596 | 138 | |
+| Total (TLS not added) | 4013 | 417 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -458,7 +458,7 @@ The module is pure Iron. The error type is the enum `UrlError`: `Empty`, `TooLon
 
 ### JSON (`src/stdlib/json.iron`, `src/stdlib/iron_json.c`, `src/stdlib/kernels/json.iron`): converted
 
-Fallible operations: 74. Follow the rule: 64. Do not: 10.
+Fallible operations: 77. Follow the rule: 67. Do not: 10.
 
 The 10 are borderline (a scalar answering like an empty container, the serialiser's documented U+FFFD for bytes that are not UTF-8, and the reader's `begin_` calls). The lookup that may find nothing has one name, `find`, on `Json` and on `JsonDoc`, as on `Map` (#1874): `Json.get` is removed and `JsonDoc.get` is `JsonDoc.find`. A NaN or an infinity is no longer written as `null`: `Json.float`, `JsonWriter.float` and `field_float` stop the program for one (`Json.float` is the 74th operation since `Json.get` left). The module is converted (#1884): every row with `Result` or `T?` returns it now, `json_decode_list` is removed (it was the 75th operation), and `JsonResult`, the error methods of `JsonDoc`, the error fields of `JsonReader` and the codes 4000..4007 are gone.
 
@@ -492,6 +492,7 @@ The parser's error is produced by one place, the scanner in `iron_json.c`: the k
 | `func value() -> Json?` (on `JsonReader`) | null at the end of a container and at the end of the document. | fine: absence as T? | unchanged |
 | `func finish() -> Result[Void, JsonError]` (on `JsonStream`) | `Err` with the error `JsonReader.parse` gives for the text. Dropping the result is an error of the compiler (`E0316`), and so is a reader that can end without the call (`E0315`); a reader the compiler does not follow stops the program when it ends without it. | fine: `Result` | new |
 | `func key_bytes() -> Bytes`, `func string_bytes() -> Bytes` (on `JsonReader` and `JsonStream`), 4 operations | The program stops with a message naming the call where the next token is not a key or not a string: `next_item()` and `peek()` say so first, and a view cannot be `null`. | fine: panic on a broken invariant | new |
+| `static func decode[T](text: String) -> Result[T, JsonDecodeError]`, `decode_with[T](text: String, limits: JsonLimits)`, `read[T](var r: JsonStream)`, 3 operations | `Err(JsonDecodeError)`: `Text(JsonError)` when the text is not JSON, with the error of `Json.parse`; `Fields([JsonFieldError])` when it does not fit the type, with the path and the problem (`Missing`, `Expected(what, found)`, `OutOfRange(type, value)`, `Invalid(message)`) of each field, at most 1000 of them. A field marked `//json:skip` that is not optional, in a type without an `init` without parameters, stops the program with a message naming it. | fine: Result | new |
 | `static func index_of_key(keys: [String], key: String) -> Int?`, `static func parse_index(tok: String) -> Int?`, 2 operations | null when the key is not in the list, or the token is not a plain decimal index. | fine: absence as T? | unchanged |
 
 ### MySQL (`src/stdlib/mysql.iron`, `src/stdlib/iron_mysql.c`): converted

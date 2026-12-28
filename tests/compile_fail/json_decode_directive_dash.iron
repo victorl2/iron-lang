@@ -1,0 +1,11 @@
+-- The mark of other languages for a field that is not read (#3565).
+import json
+
+object Order impl JsonDecodable {
+    val id: Int
+    val note: String?   //json:-
+}
+
+func main() {
+    println("{Json.decode[Order]("").is_ok()}")
+}
