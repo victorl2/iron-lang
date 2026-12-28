@@ -1,0 +1,21 @@
+-- #3001: the bytes of a String of one parameter, replaced through the
+-- other, when the caller of the caller gives one place for both.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Page {
+    var text: String
+    init() { self.text = name(1) }
+}
+object Book {
+    var page: Page
+    init() { self.page = Page() }
+}
+func swap(var a: Page, var b: Page) {
+    val v = a.text.bytes()
+    b.text = name(2)
+    println(v.to_string())
+}
+func outer(var x: Page, var y: Page) { swap(x, y) }
+func main() {
+    var b = Book()
+    outer(b.page, b.page)
+}
