@@ -2985,23 +2985,45 @@ void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl
 
 /* The members of row `_r<depth>` of the list `lv`, which may be kept in
  * columns: each where it lies (`Iron_List_<T>_field_<member>` answers for
- * either layout). */
+ * either layout). One function for each element type,
+ * `Iron_List_<T>_row_lent_deep`, written the first time it is needed: an
+ * element may hold a list of its own type (#3117). */
 static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                                 int depth) {
     struct Iron_ObjectDecl *od = t->array.elem->object.decl;
     const char *m = emit_mangle_name(od->name, ctx->arena);
-    size_t cap = strlen(lv) + strlen(m) + 320;
-    char *flv = (char *)malloc(cap);
-    if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = emit_field_type(f);
-        if (!ft || !f->name) continue;
-        snprintf(flv, cap, "(*Iron_List_%s_field_%s(%s, _r%d))", m,
-                 emit_c_user_identifier(f->name, ctx->arena), lv, depth);
-        emit_lent_deep(ctx, sb, ft, flv, depth + 1);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "Iron_List_%s_row_lent_deep", m);
+    char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len);
+    iron_strbuf_free(&key);
+    if (!name) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
+    if (shgeti(ctx->mono_registry, name) < 0) {
+        /* (True while it is written, as in emit_ensure_lent_deep_fn.) */
+        shput(ctx->mono_registry, name, true);
+        Iron_StrBuf body = iron_strbuf_create(128);
+        size_t cap = strlen(m) + 320;
+        char *flv = (char *)malloc(cap);
+        if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = emit_field_type(f);
+            if (!ft || !f->name) continue;
+            snprintf(flv, cap, "(*Iron_List_%s_field_%s(_l, _r0))", m,
+                     emit_c_user_identifier(f->name, ctx->arena));
+            emit_lent_deep(ctx, &body, ft, flv, 1);
+        }
+        free(flv);
+        if (body.len > 0) {
+            iron_strbuf_appendf(&ctx->prototypes, "static void %s(Iron_List_%s _l, int64_t _r0);\n", name, m);
+            iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(Iron_List_%s _l, int64_t _r0) {\n%s}\n",
+                                name, m, iron_strbuf_get(&body));
+        } else {
+            shput(ctx->mono_registry, name, false);
+        }
+        iron_strbuf_free(&body);
     }
-    free(flv);
+    if (shget(ctx->mono_registry, name))
+        iron_strbuf_appendf(sb, "        %s(%s, _r%d);\n", name, lv, depth);
 }
 
 /* The values of the map `lv`, or the items of a set: what each owns in
@@ -6424,7 +6446,7 @@ void emit_resolve_hash_calls(EmitCtx *ctx) {
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 ||
         t->array.is_bounded || !t->array.elem ||
-        t->array.elem->kind != IRON_TYPE_OBJECT || !t->array.elem->object.decl)
+        !iron_type_has_columns(t->array.elem))
         return false;
     const char *name = emit_mangle_name(t->array.elem->object.decl->name, ctx->arena);
     return shgeti(ctx->soa_object_types, name) >= 0;
@@ -6446,7 +6468,7 @@ static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
         Iron_Type *e = t->array.elem;
         if (iron_type_list_in_columns(t)) {
             shput(ctx->soa_object_types,
-                  emit_mangle_name(e->object.decl->name, ctx->arena), true);
+                  emit_mangle_name(e->object.decl->name, ctx->arena), e);
         }
         prescan_soa_type(ctx, e, depth + 1);
     } else if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) {
@@ -6462,8 +6484,17 @@ static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
     }
 }
 void emit_prescan_object_soa(EmitCtx *ctx) {
-    for (int i = 0; i < ctx->module->type_decl_count; i++)
-        prescan_soa_type(ctx, ctx->module->type_decls[i]->type, 0);
+    for (int i = 0; i < ctx->module->type_decl_count; i++) {
+        IronLIR_TypeDecl *td = ctx->module->type_decls[i];
+        prescan_soa_type(ctx, td->type, 0);
+        /* What this build's own lists say is not enough for a type that a
+         * library and its program share (#3117). */
+        if (td->kind == IRON_LIR_TYPE_OBJECT && iron_type_has_columns(td->type) &&
+            td->type->object.decl->generic_param_count == 0 &&
+            iron_lir_object_crosses_library(td->type->object.decl))
+            shput(ctx->soa_object_types,
+                  emit_mangle_name(td->type->object.decl->name, ctx->arena), td->type);
+    }
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
         prescan_soa_type(ctx, fn->return_type, 0);
