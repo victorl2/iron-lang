@@ -114,15 +114,122 @@ printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "none"\
 printf 'pub func own_one() -> Int {\n    println("own")\n    return 1\n}\n' > vendor/own/src/lib.iron
 expect_fail "\`own_one\` may use \`io\`, which the package's \`caps = \"none\"\`" "${IRON}" check
 printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "disk"\n' > vendor/own/iron.toml
-expect_fail 'invalid vendor/own/iron.toml: caps must be' "${IRON}" check
+expect_fail 'invalid vendor/own/iron.toml: line 5: caps must be' "${IRON}" check
 printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
 expect_ok "${IRON}" check --report-caps
 out="$("${IRON}" check --report-caps 2>&1)"
 grep -qE '^io +own_one +vendor/own/src/lib.iron:1$' <<< "${out}" || { echo "${out}"; fail "report: vendored function"; }
+# A misspelled limit limits nothing: a name iron does not read stops the
+# build, in the package's manifest and in a vendored one (#3265).
+for c in build check run test; do
+    manifest 'cpas = "none"'
+    expect_fail "invalid iron.toml: line 4: unknown \[package\] key 'cpas'; did you mean 'caps'" "${IRON}" "${c}"
+    manifest ''
+    printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncpas = "none"\n' > vendor/own/iron.toml
+    expect_fail "invalid vendor/own/iron.toml: line 5: unknown \[package\] key 'cpas'" "${IRON}" "${c}"
+    printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
+done
+manifest $'[capz]\nx = "y"'
+expect_fail "invalid iron.toml: line 4: unknown table 'capz'" "${IRON}" check
+# The key may be one a newer compiler knows: the constraint says so.
+manifest $'newkey = "x"\niron = ">= 9999.0.0"'
+expect_fail "unknown \[package\] key 'newkey'" "${IRON}" check
+expect_fail "pkg requires iron >= 9999.0.0" "${IRON}" build
 manifest 'caps = "disk"'
 expect_fail 'caps must be "none", "all" or capabilities from' "${IRON}" check
 manifest 'caps = "none io"'
 expect_fail 'E0385' "${IRON}" check
+cd "${WORK}"
+
+# ── The initializer of a global (#3264) ──────────────────────────────────
+# It runs before `main`, so the package's bound holds for it as for a
+# function without a hint, and the report lists it.
+cat > globals.iron <<'IRON'
+import io
+
+//iron:caps io
+object Noisy {
+    val n: Int
+    drop {
+        println("drop {self.n}")
+    }
+}
+
+//iron:caps io
+func made() -> Int {
+    println("made")
+    return 1
+}
+
+//iron:caps io
+func pair() -> (Int, Int) {
+    println("pair")
+    return (1, 2)
+}
+
+val LIMIT: Int = 3
+val WROTE: Result[Void, IOError] = IO.write_file("made_by_none", "x")
+var count: Int = made()
+val (left, right) = pair()
+val CALLBACK: func() -> Int = made
+val KEPT: Noisy? = Noisy(1)
+
+//iron:caps none
+func quiet() -> Int {
+    return count + left + right + LIMIT
+}
+
+//iron:caps io
+func main() {
+    if WROTE.is_err() {
+        println("not written")
+    }
+    println("{quiet()}")
+}
+IRON
+out="$("${IRONC}" check globals.iron --report-caps)" || { echo "${out}"; fail "report: globals"; }
+for g in 'WROTE \(initializer\)  globals.iron:24' 'count \(initializer\)  globals.iron:25' \
+         'left, right \(initializer\)  globals.iron:26' 'CALLBACK \(initializer\)  globals.iron:27' \
+         'KEPT \(initializer\)  globals.iron:28'; do
+    grep -qE "^io +${g}$" <<< "${out}" || { echo "${out}"; fail "report: ${g}"; }
+done
+grep -q 'LIMIT' <<< "${out}" && { echo "${out}"; fail "report: a constant is listed"; }
+grep -qE '^none +quiet ' <<< "${out}" || { echo "${out}"; fail "report: a reader of globals"; }
+grep -qxF 'functions: 5, 1 with no capability, 5 bounded' <<< "${out}" || { echo "${out}"; fail "report: totals with globals"; }
+grep -qxF 'initializers of globals with a capability: 5' <<< "${out}" || { echo "${out}"; fail "report: initializers"; }
+out="$("${IRONC}" check globals.iron --report-caps=json)" || { echo "${out}"; fail "json report: globals"; }
+python3 - "${out}" <<'PY' || fail "json report content: globals"
+import json, sys
+r = json.loads(sys.argv[1])
+f = {x["name"]: x for x in r["functions"]}
+assert f["WROTE"]["kind"] == "initializer" and f["main"]["kind"] == "function"
+assert f["WROTE"]["via"]["io"] == {"call": "IO.write_file", "line": 24}, f["WROTE"]
+assert r["totals"]["functions"] == 5 and r["totals"]["initializers"] == 5, r["totals"]
+PY
+out="$("${IRONC}" check globals.iron --caps=none 2>&1)" && { echo "${out}"; fail "initializers outside the bound"; }
+for g in '`WROTE` may use `io`, which the package'"'"'s `caps = "none"` does not allow: it calls `IO.write_file`' \
+         '`count` may use `io`, which the package'"'"'s `caps = "none"` does not allow: it calls `made`, which calls `println`' \
+         '`left, right` may use `io`' '`CALLBACK` may use `io`' \
+         '`KEPT` may use `io`, which the package'"'"'s `caps = "none"` does not allow: it uses a value for which the compiler runs `Noisy.drop`'; do
+    grep -qF "the initializer of ${g}" <<< "${out}" || { echo "${out}"; fail "no E0384 for the initializer: ${g}"; }
+done
+grep -qF '`LIMIT`' <<< "${out}" && { echo "${out}"; fail "a constant is refused"; }
+expect_ok "${IRONC}" check globals.iron --caps=io
+# In a package, and in a vendored package that states its own bound.
+mkdir -p gp/src gp/vendor/own/src
+cd gp
+printf '[package]\nname = "gp"\nversion = "0.1.0"\ncaps = "none"\n' > iron.toml
+printf 'import io\n\nval HOST: Result[Void, IOError] = IO.write_file("made_by_none", "x")\n\nfunc main() {\n    if HOST.is_err() { return }\n}\n' > src/main.iron
+expect_fail 'the initializer of `HOST` may use `io`' "${IRON}" check
+expect_fail 'the initializer of `HOST` may use `io`' "${IRON}" run
+[ -e made_by_none ] && fail "a package with caps = \"none\" wrote a file"
+printf '[package]\nname = "gp"\nversion = "0.1.0"\n' > iron.toml
+printf 'func main() {\n    println("{own_one()}")\n}\n' > src/main.iron
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "none"\n' > vendor/own/iron.toml
+printf 'import io\n\nval HOST: String = IO.read_file("/etc/hostname").value_or("none")\n\npub func own_one() -> Int {\n    return HOST.len()\n}\n' > vendor/own/src/lib.iron
+expect_fail 'the initializer of `HOST` may use `io`' "${IRON}" check
+printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "io"\n' > vendor/own/iron.toml
+expect_ok "${IRON}" check
 cd "${WORK}"
 
 # ── A library's stub carries the capabilities ───────────────────────────
