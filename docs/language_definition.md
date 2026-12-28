@@ -7955,11 +7955,11 @@ keeps an operand that is in use by value, in every mode:
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
   while one of its elements is lent by value`. The variable of a `for`
-  loop over an array of fixed size or a bounded vector, and the element a
-  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
-  for the element where it lies when the call starts: the array may have
-  been reversed, or have gained and lost other elements, since the loop
-  began. Where the element was replaced before the call, the object that
+  loop, and the element a `forEach`, `map`, `filter` or `reduce` of an
+  array of fixed size or a bounded vector gives its function, stand
+  for the element where it lies when the call starts: the list or the
+  array may have been reversed, or a bounded vector may have gained and
+  lost other elements, since the loop began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
   nothing. An element that `pop`, `remove` or `take` handed out during the
   loop is followed to where it was stored: changing the object there while
@@ -7973,10 +7973,20 @@ keeps an operand that is in use by value, in every mode:
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7): the operation reads it where it is kept and sees a change
-  made there. An object behind a `heap` or an arena binding is lent as the
+  (section 6.7): the operation reads it where it is kept and sees a change made there. An object behind a `heap` or an arena binding is lent as the
   same object in a variable is: given by value, it is read when the operand
-  is evaluated, before the later operands run.<!-- /unreleased -->
+  is evaluated, before the later operands run. The variable of
+  a `for` loop is not where the object is kept: an object declared
+  `nocopy` in it, or that is the element, is the loop's copy when it is
+  given to a parameter of its own type or is the receiver of a method, so
+  changing it where the list or the array has it stops the program with
+  `an object that is in use was changed`, as for a value that holds one.
+  Replacing the object there is no such change: the loop keeps what its
+  copy owns, and where nothing else stops the program (`a part of a value
+  that is in use was released`) the call goes on with the object it was
+  given.
+  A `forEach` over a growable list gives its function the element where
+  the list has it, and the function sees the change.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a
