@@ -654,6 +654,25 @@ void iron_panic_compress_argument(const char *type, const char *operation, const
     abort();
 }
 
+/* Generated input of a test (iron_runtime.h). */
+void iron_panic_test_input(const char *what) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, NULL, 0);
+        /* noreturn: abort() inside */
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"test_input\",\"message\":", stderr);
+        write_json_string(what);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n", what);
+    }
+    fflush(stderr);
+    abort();
+}
+
 /* write_at on a handle opened with OpenMode.Append: every write of such a
  * handle goes to the end of the file, so a write at an offset is a
  * contradiction in the program's own text.
@@ -992,6 +1011,45 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
         fprintf(stderr, "iron: %s\n", what);
         fprintf(stderr, "  site: %s:%d\n  capacity: %lld\n", sf, site_line,
                 (long long)capacity);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A ranked lock taken while the thread holds one whose rank is not higher
+ * (#3344): the order in which the program takes its locks is not the one
+ * the ranks say, and with another thread in the other order both could wait
+ * for ever. `kind` is "Mutex", "RWLock read" or "RWLock write".
+ * JSON channel:  {"panic":"lock_order","site":{...},"lock":"Mutex","rank":N,
+ *                 "held_site":{...},"held_lock":"Mutex","held_rank":N}
+ * Text channel:  iron: Mutex lock of rank 2 taken while this thread holds a lock of rank 1
+ *                  site: <file>:<line>
+ *                  held: Mutex lock of rank 1, taken at <file>:<line>
+ *                  help: ... */
+void iron_panic_lock_order(const char *kind, int64_t rank, const char *site_file, int site_line,
+                           const char *held_kind, int64_t held_rank, const char *held_file,
+                           int held_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("locks taken out of the order of their ranks", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    const char *hf = held_file ? held_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"lock_order\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"lock\":\"%s\",\"rank\":%lld,\"held_site\":", kind, (long long)rank);
+        write_json_site(hf, held_line);
+        fprintf(stderr, ",\"held_lock\":\"%s\",\"held_rank\":%lld}\n", held_kind,
+                (long long)held_rank);
+    } else {
+        fprintf(stderr, "iron: %s lock of rank %lld taken while this thread holds a lock of rank %lld\n",
+                kind, (long long)rank, (long long)held_rank);
+        fprintf(stderr, "  site: %s:%d\n  held: %s lock of rank %lld, taken at %s:%d\n", sf, site_line,
+                held_kind, (long long)held_rank, hf, held_line);
+        fputs("  help: a thread that holds a ranked lock may take only locks of a lower rank\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);
@@ -1490,6 +1548,22 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
+/* A part of the innermost open value has ended (IRON_ENDING_PART). A part
+ * whose own glue noted it is there already; the elements of an array make
+ * one note, as in iron_ending_leave. */
+void iron_ending_part(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    EndingValue *last = s_ending_len ? &s_ending[s_ending_len - 1] : NULL;
+    if (last && last->done) {
+        if (at >= last->at && at + size <= last->at + last->size) return;
+        if (last->at + last->size == at) {
+            last->size += size;
+            return;
+        }
+    }
+    ending_push(place, size, NULL, true);
+}
+
 /* A global was released, and what it left was written (emit_value_left). */
 void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
@@ -1591,7 +1665,8 @@ void iron_sb_pinned_panic(void) {
 /* What a view reads was moved or freed, or the list it was taken of lost
  * elements, by a call that ran a function value or through a parameter that
  * is the same place as another (#3001), and the view is read after it
- * (#2963). */
+ * (#2963). Or a task made the change, beside the function that holds the view
+ * and may read it later (#3004). */
 void iron_view_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -1604,9 +1679,9 @@ void iron_view_pinned_panic(void) {
         fputs("iron: value changed while a view of it is in use\n", stderr);
         fputs("  a view (`xs.view()`, `s.bytes()`) is read after what it reads was changed, by\n"
               "  a function value that a call ran or through another parameter that is the\n"
-              "  same value: a list grew past its capacity, lost elements or was freed, or a\n"
-              "  String or a StringBuilder was replaced (read what is needed before the\n"
-              "  change, take the view again after it, or take it of a `copy()`)\n", stderr);
+              "  same value, or by a task: a list grew past its capacity, lost elements or was\n"
+              "  freed, or a String or a StringBuilder was replaced (read what is needed before\n"
+              "  the change, take the view again after it, or take it of a `copy()`)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
@@ -1776,8 +1851,7 @@ void iron_lent_list_changed_panic(void) {
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
               "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
-        if (iron_lent_written_by_task)
-            fputs("  (written by a task that was started under the call and waited for here)\n", stderr);
+        if (iron_lent_written_by) fprintf(stderr, "  (%s)\n", iron_lent_written_by);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

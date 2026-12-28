@@ -1,0 +1,24 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- #2345: free() on a list of interface values stops the program while a
+-- `for` loop reads the list, as it does on a list of numbers.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Res impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+func main() {
+    var xs: [Shape] = [Circle(3), Res(7)]
+    for s in xs {
+        xs.free()
+        println("{s.area()}")
+    }
+    println("end")
+}

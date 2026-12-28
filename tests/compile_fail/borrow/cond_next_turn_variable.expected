@@ -1,0 +1,1 @@
+error[E0376]: `v` may be used after `a`, which it borrows from, went out of scope

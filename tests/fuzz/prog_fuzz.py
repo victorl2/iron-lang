@@ -41,6 +41,10 @@ Areas:
               kept in a hub and read after the place (a local, a global, a
               field, a heap field, an array element, a `var` parameter) was
               replaced, by any route, or ended (#2105)
+    jsontargets  COUNT documents given to the json module built with scalar
+              code, with SIMD and, where emcc is on PATH, for WebAssembly:
+              the same values, errors and positions (#3343,
+              tests/json/targets/targets.py)
     ctedge    comptime Float, String and list computation, read_file, comptime
               results as constants, E0230 / E0231 / E0232
     dropord   destruction order of objects, interfaces, lists, closures, rc;
@@ -74,6 +78,11 @@ Areas:
               docs/dev/BORROW-CHECK.md). PF_BORROW_COUNT and PF_BORROW_SEED
               replace COUNT and SEED (the long mode); --reduce shrinks a
               disagreement
+    mutpair   programs and one mutation of each whose required outcome is
+              known (#3342): a `free` before the last use, an inverted
+              guard, `<=` for `<`; each mutant must be refused, stop
+              or fail its test, in the default mode and with the borrow
+              checker off and on (pf_mutpair.py)
 
     prog_fuzz.py AREA IRONC OUTDIR SEED [COUNT] [--valgrind | --helgrind [RTDIR] |
                  --drd [RTDIR] | --asan RTDIR | --tsan RTDIR | --opts] [--runs N]
@@ -979,6 +988,13 @@ SUITE_DEFAULT = ('stmt', 'coll', 'obj', 'closure')
 
 
 def main(argv):
+    if argv[0] == '--gen' and argv[1] == 'mutpair':
+        import pf_mutpair
+        p = pf_mutpair.pair(int(argv[2]))
+        print(f'{p.original()}\n-- expected:\n' + '\n'.join(p.out))
+        print(f'-- {p.rule} {p.shape}, needs ' + ', '.join(
+            f'{m}: {" or ".join(sorted(k))}' for m, k in p.need.items()) + f':\n{p.mutant()}')
+        return 0
     if argv[0] == '--gen':
         src, out = make_program(argv[1], int(argv[2]))
         print(src)
@@ -1040,12 +1056,22 @@ def main(argv):
         i += 1
     area, ironc, outdir, seed = args[0], os.path.abspath(args[1]), args[2], int(args[3])
     count = int(args[4]) if len(args) > 4 else 1
+    if area == 'mutpair':
+        import pf_mutpair
+        return 1 if pf_mutpair.run(ironc, os.path.abspath(outdir), range(seed, seed + count),
+                                   jobs) else 0
     if area == 'borrow':
         if reduce:
             return reduce_borrow(ironc, outdir, seed, args[4] if len(args) > 4 else None, rtlib)
         seed = int(os.environ.get('PF_BORROW_SEED', seed))
         count = int(os.environ.get('PF_BORROW_COUNT', count))
         return 1 if run_borrow(ironc, outdir, range(seed, seed + count), jobs, rtlib) else 0
+    if area == 'jsontargets':
+        # COUNT documents, not programs: the json module built with and
+        # without SIMD and for the web (tests/json/targets/targets.py)
+        sys.path.insert(0, os.path.join(HERE, '..', 'json', 'targets'))
+        import targets
+        return targets.run(ironc, outdir, seed, count)
     if reduce:
         return reduce_program(ironc, outdir, area, seed, mode, rtlib, jobs=max(jobs, 8))
     bad = run(ironc, outdir, area, range(seed, seed + count), mode, rtlib,
