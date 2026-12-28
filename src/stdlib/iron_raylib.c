@@ -3653,6 +3653,49 @@ static bool iron_rl_image_size(int32_t width, int32_t height) {
     return width >= 1 && height >= 1 && (int64_t)width * (int64_t)height <= INT32_MAX / 4;
 }
 
+/* The other half of the check (#1971): what the image itself is. raylib
+ * trusts its format and its mipmap count. An operation on pixels works on
+ * an image that has data, a size counted in int and one of the thirteen
+ * uncompressed formats; any other image comes back as it was (or the
+ * answer is the empty one). */
+static bool iron_rl_image_pixels(const struct Iron_Image *img, const char *call) {
+    if (!img->_data || img->width < 1 || img->height < 1 || img->mipmaps < 1) return false;
+    if (img->format < PIXELFORMAT_UNCOMPRESSED_GRAYSCALE || img->format > PIXELFORMAT_UNCOMPRESSED_R16G16B16A16) {
+        TraceLog(LOG_WARNING, "IMAGE: %s does not work on a compressed format", call);
+        return false;
+    }
+    int64_t pixel = GetPixelDataSize(1, 1, img->format);
+    return (int64_t)img->width * (int64_t)img->height <= INT32_MAX / (pixel > 4 ? pixel : 4);
+}
+
+/* Bytes of all mipmap levels of an image down to 1x1. */
+static int64_t iron_rl_mipmap_bytes(int64_t width, int64_t height, int64_t pixel) {
+    int64_t bytes = width * height * pixel;
+    while (width > 1 || height > 1) {
+        width = width > 1 ? width / 2 : 1;
+        height = height > 1 ? height / 2 : 1;
+        bytes += width * height * pixel;
+    }
+    return bytes;
+}
+
+/* RL_EDIT(src, img, "Image.crop"): RL_TAKE for an operation that replaces
+ * the pixels. raylib gives the image a new buffer for its first level only
+ * and leaves the count of levels as it was, so that a copy or an upload
+ * then reads past it: the count is 1 before raylib sees the image. */
+#define RL_EDIT(name, value, call) \
+    if (!iron_rl_image_pixels(&(value), call)) { \
+        check_held((value)._held, "Image", call); \
+        return value; \
+    } \
+    RL_TAKE(Image, image, name, &(value), call); \
+    name.mipmaps = 1
+
+/* RL_PAINT: RL_USE for an operation that writes into the pixels. */
+#define RL_PAINT(name, value, call) \
+    RL_USE(Image, image, name, &(value), call); \
+    if (!iron_rl_image_pixels(&(value), call)) return value
+
 struct Iron_Image Iron_image_color(struct Iron_Image self, int32_t width, int32_t height, struct Iron_Color color) {
     (void)self;
     Color col;
@@ -3753,7 +3796,11 @@ struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t
 bool Iron_image_export(struct Iron_Image img, Iron_String path) {
     RL_USE(Image, image, src, &img, "Image.export");
     const char *cpath = iron_string_cstr(&path);
-    return (bool)(ExportImage(src, cpath ? cpath : "") != 0);
+    if (!cpath) cpath = "";
+    /* The bytes of a compressed image go into a .ktx or a .raw file as they
+     * are; the other formats need its pixels. */
+    if (!IsFileExtension(cpath, ".ktx;.raw") && !iron_rl_image_pixels(&img, "Image.export")) return false;
+    return (bool)(ExportImage(src, cpath) != 0);
 }
 
 /* Match GetFileNameWithoutExt: truncate the basename to 255 bytes before
@@ -3855,8 +3902,9 @@ bool Iron_image_export_as_code(struct Iron_Image img, Iron_String path) {
  * so Iron holds the single authoritative copy. */
 Iron_List_Iron_Color Iron_image_load_colors(struct Iron_Image img) {
     RL_USE(Image, image, src, &img, "Image.load_colors");
-    Color *colors = LoadImageColors(src);
-    int64_t count = (int64_t)src.width * src.height;
+    bool pixels = iron_rl_image_pixels(&img, "Image.load_colors");
+    Color *colors = pixels ? LoadImageColors(src) : NULL;
+    int64_t count = pixels ? (int64_t)src.width * src.height : 0;
     Iron_List_Iron_Color out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -3880,7 +3928,7 @@ Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_
      * unchecked and written from entry 0: no table for a size below 1, and
      * no more entries than the image has pixels (#1944). */
     Color *colors = NULL;
-    if (src.data && src.width >= 1 && src.height >= 1 && max_palette_size >= 1) {
+    if (max_palette_size >= 1 && iron_rl_image_pixels(&img, "Image.load_palette")) {
         int64_t pixels = (int64_t)src.width * (int64_t)src.height;
         int size = (int64_t)max_palette_size > pixels ? (int)pixels : (int)max_palette_size;
         colors = LoadImagePalette(src, size, &color_count);
@@ -3901,9 +3949,14 @@ Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_
     return out;
 }
 
+/* A threshold is a share of the full alpha, 0 to 1: raylib casts it to a
+ * byte, which is undefined for a value outside. */
+static float iron_rl_share(float value) { return value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f; }
+
 struct Iron_Rectangle Iron_image_get_alpha_border(struct Iron_Image img, float threshold) {
     RL_USE(Image, image, src, &img, "Image.get_alpha_border");
-    Rectangle r = GetImageAlphaBorder(src, threshold);
+    Rectangle r = { 0 };
+    if (iron_rl_image_pixels(&img, "Image.get_alpha_border")) r = GetImageAlphaBorder(src, iron_rl_share(threshold));
     struct Iron_Rectangle out;
     memcpy(&out, &r, sizeof(struct Iron_Rectangle));
     return out;
@@ -3946,27 +3999,43 @@ struct Iron_Image Iron_image_from_rectangle(struct Iron_Image img, struct Iron_R
     Rectangle r;
     RL_USE(Image, image, src, &img, "Image.from_rectangle");
     memcpy(&r,   &rec, sizeof(Rectangle));
-    Image dup = ImageFromImage(src, r);
+    Image dup = { 0 };
+    if (iron_rl_image_pixels(&img, "Image.from_rectangle")) dup = ImageFromImage(src, r);
     return hold_image(dup);
 }
 
 struct Iron_Image Iron_image_from_channel(struct Iron_Image img, int32_t selected_channel) {
     RL_USE(Image, image, src, &img, "Image.from_channel");
-    Image dup = ImageFromChannel(src, (int)selected_channel);
+    Image dup = { 0 };
+    if (iron_rl_image_pixels(&img, "Image.from_channel")) dup = ImageFromChannel(src, (int)selected_channel);
     return hold_image(dup);
 }
 
 /* Group B — 24 mutating transforms (Pattern 2). */
 
+/* raylib converts between the uncompressed formats and makes the mipmaps
+ * again when the image had them. The pixels go through 16 bytes each. */
+static struct Iron_Image image_to_format(struct Iron_Image img, int32_t new_format, const char *call) {
+    bool known = new_format >= PIXELFORMAT_UNCOMPRESSED_GRAYSCALE && new_format <= PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
+    int64_t pixel = known ? GetPixelDataSize(1, 1, new_format) : 0;
+    if (known && new_format != img.format && iron_rl_image_pixels(&img, call) &&
+        (img.mipmaps > 1 ? iron_rl_mipmap_bytes(img.width, img.height, pixel)
+                         : (int64_t)img.width * (int64_t)img.height * pixel) <= INT32_MAX) {
+        RL_TAKE(Image, image, src, &img, call);
+        ImageFormat(&src, (int)new_format);
+        return hold_image(src);
+    }
+    check_held(img._held, "Image", call);
+    return img;
+}
+
 struct Iron_Image Iron_image_format(struct Iron_Image img, int32_t new_format) {
-    RL_TAKE(Image, image, src, &img, "Image.format");
-    ImageFormat(&src, (int)new_format);
-    return hold_image(src);
+    return image_to_format(img, new_format, "Image.format");
 }
 
 struct Iron_Image Iron_image_to_pot(struct Iron_Image img, struct Iron_Color fill) {
     Color col;
-    RL_TAKE(Image, image, src, &img, "Image.to_pot");
+    RL_EDIT(src, img, "Image.to_pot");
     memcpy(&col, &fill, sizeof(Color));
     ImageToPOT(&src, col);
     return hold_image(src);
@@ -3974,40 +4043,47 @@ struct Iron_Image Iron_image_to_pot(struct Iron_Image img, struct Iron_Color fil
 
 struct Iron_Image Iron_image_crop(struct Iron_Image img, struct Iron_Rectangle crop) {
     Rectangle r;
-    RL_TAKE(Image, image, src, &img, "Image.crop");
+    RL_EDIT(src, img, "Image.crop");
     memcpy(&r,   &crop, sizeof(Rectangle));
     ImageCrop(&src, r);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_alpha_crop(struct Iron_Image img, float threshold) {
-    RL_TAKE(Image, image, src, &img, "Image.alpha_crop");
-    ImageAlphaCrop(&src, threshold);
+    RL_EDIT(src, img, "Image.alpha_crop");
+    ImageAlphaCrop(&src, iron_rl_share(threshold));
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_alpha_clear(struct Iron_Image img, struct Iron_Color color, float threshold) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.alpha_clear");
+    RL_PAINT(src, img, "Image.alpha_clear");
     memcpy(&col, &color, sizeof(Color));
-    ImageAlphaClear(&src, col, threshold);
+    ImageAlphaClear(&src, col, iron_rl_share(threshold));
     return iron_image(src, HELD_Image(&img));
 }
 
 struct Iron_Image Iron_image_alpha_mask(struct Iron_Image img, const struct Iron_Image *mask) {
-    RL_TAKE(Image, image, src, &img, "Image.alpha_mask");
     /* An image may be its own mask: raylib copies the mask first. */
-    if (mask->_held == img._held && mask->_data == img._data) {
+    bool own = mask->_held == img._held && mask->_data == img._data;
+    if (!own) check_held(mask->_held, "Image", "Image.alpha_mask");
+    if (!iron_rl_image_pixels(mask, "Image.alpha_mask")) {
+        check_held(img._held, "Image", "Image.alpha_mask");
+        return img;
+    }
+    RL_EDIT(src, img, "Image.alpha_mask");
+    if (own) {
         ImageAlphaMask(&src, src);
         return hold_image(src);
     }
     RL_USE(Image, image, mk, mask, "Image.alpha_mask");
+    mk.mipmaps = 1;
     ImageAlphaMask(&src, mk);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_alpha_premultiply(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.alpha_premultiply");
+    RL_EDIT(src, img, "Image.alpha_premultiply");
     ImageAlphaPremultiply(&src);
     return hold_image(src);
 }
@@ -4018,7 +4094,7 @@ struct Iron_Image Iron_image_blur_gaussian(struct Iron_Image img, int32_t blur_s
      * size reads outside the image, and so does one larger than a row or
      * a column, which is held to the shorter of the two (#1944). */
     if (img._data && img.width >= 1 && img.height >= 1 && blur_size >= 0) {
-        RL_TAKE(Image, image, src, &img, "Image.blur_gaussian");
+        RL_EDIT(src, img, "Image.blur_gaussian");
         int most = src.width < src.height ? src.width : src.height;
         ImageBlurGaussian(&src, blur_size > most ? most : (int)blur_size);
         return hold_image(src);
@@ -4032,7 +4108,7 @@ struct Iron_Image Iron_image_resize(struct Iron_Image img, int32_t new_width, in
      * in int (#1944). */
     if (iron_rl_image_size(new_width, new_height) &&
         (int64_t)new_width * (int64_t)new_height <= INT32_MAX / 16) {
-        RL_TAKE(Image, image, src, &img, "Image.resize");
+        RL_EDIT(src, img, "Image.resize");
         ImageResize(&src, (int)new_width, (int)new_height);
         return hold_image(src);
     }
@@ -4042,7 +4118,7 @@ struct Iron_Image Iron_image_resize(struct Iron_Image img, int32_t new_width, in
 
 struct Iron_Image Iron_image_resize_nn(struct Iron_Image img, int32_t new_width, int32_t new_height) {
     if (iron_rl_image_size(new_width, new_height)) {
-        RL_TAKE(Image, image, src, &img, "Image.resize_nn");
+        RL_EDIT(src, img, "Image.resize_nn");
         ImageResizeNN(&src, (int)new_width, (int)new_height);
         return hold_image(src);
     }
@@ -4063,7 +4139,7 @@ struct Iron_Image Iron_image_resize_canvas(struct Iron_Image img, int32_t new_wi
         (int64_t)new_width * (int64_t)new_height <= INT32_MAX / 16 &&
         (int64_t)offset_x > -(int64_t)img.width && offset_x < new_width &&
         (int64_t)offset_y > -(int64_t)img.height && offset_y < new_height) {
-        RL_TAKE(Image, image, src, &img, "Image.resize_canvas");
+        RL_EDIT(src, img, "Image.resize_canvas");
         ImageResizeCanvas(&src, (int)new_width, (int)new_height, (int)offset_x, (int)offset_y, col);
         return hold_image(src);
     }
@@ -4072,9 +4148,14 @@ struct Iron_Image Iron_image_resize_canvas(struct Iron_Image img, int32_t new_wi
 }
 
 struct Iron_Image Iron_image_mipmaps(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.mipmaps");
-    ImageMipmaps(&src);
-    return hold_image(src);
+    if (iron_rl_image_pixels(&img, "Image.mipmaps") &&
+        iron_rl_mipmap_bytes(img.width, img.height, GetPixelDataSize(1, 1, img.format)) <= INT32_MAX) {
+        RL_TAKE(Image, image, src, &img, "Image.mipmaps");
+        ImageMipmaps(&src);
+        return hold_image(src);
+    }
+    check_held(img._held, "Image", "Image.mipmaps");
+    return img;
 }
 
 struct Iron_Image Iron_image_dither(struct Iron_Image img, int32_t r_bpp, int32_t g_bpp,
@@ -4087,7 +4168,7 @@ struct Iron_Image Iron_image_dither(struct Iron_Image img, int32_t r_bpp, int32_
         ((r_bpp == 5 && g_bpp == 6 && b_bpp == 5 && a_bpp == 0) ||
          (r_bpp == 5 && g_bpp == 5 && b_bpp == 5 && a_bpp == 1) ||
          (r_bpp == 4 && g_bpp == 4 && b_bpp == 4 && a_bpp == 4))) {
-        RL_TAKE(Image, image, src, &img, "Image.dither");
+        RL_EDIT(src, img, "Image.dither");
         ImageDither(&src, (int)r_bpp, (int)g_bpp, (int)b_bpp, (int)a_bpp);
         return hold_image(src);
     }
@@ -4096,63 +4177,61 @@ struct Iron_Image Iron_image_dither(struct Iron_Image img, int32_t r_bpp, int32_
 }
 
 struct Iron_Image Iron_image_flip_vertical(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.flip_vertical");
+    RL_EDIT(src, img, "Image.flip_vertical");
     ImageFlipVertical(&src);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_flip_horizontal(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.flip_horizontal");
+    RL_EDIT(src, img, "Image.flip_horizontal");
     ImageFlipHorizontal(&src);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_rotate(struct Iron_Image img, int32_t degrees) {
-    RL_TAKE(Image, image, src, &img, "Image.rotate");
+    RL_EDIT(src, img, "Image.rotate");
     ImageRotate(&src, (int)degrees);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_rotate_cw(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.rotate_cw");
+    RL_EDIT(src, img, "Image.rotate_cw");
     ImageRotateCW(&src);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_rotate_ccw(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.rotate_ccw");
+    RL_EDIT(src, img, "Image.rotate_ccw");
     ImageRotateCCW(&src);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_color_tint(struct Iron_Image img, struct Iron_Color color) {
     Color col;
-    RL_TAKE(Image, image, src, &img, "Image.color_tint");
+    RL_EDIT(src, img, "Image.color_tint");
     memcpy(&col, &color, sizeof(Color));
     ImageColorTint(&src, col);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_color_invert(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.color_invert");
+    RL_EDIT(src, img, "Image.color_invert");
     ImageColorInvert(&src);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_color_grayscale(struct Iron_Image img) {
-    RL_TAKE(Image, image, src, &img, "Image.color_grayscale");
-    ImageColorGrayscale(&src);
-    return hold_image(src);
+    return image_to_format(img, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE, "Image.color_grayscale");
 }
 
 struct Iron_Image Iron_image_color_contrast(struct Iron_Image img, float contrast) {
-    RL_TAKE(Image, image, src, &img, "Image.color_contrast");
+    RL_EDIT(src, img, "Image.color_contrast");
     ImageColorContrast(&src, contrast);
     return hold_image(src);
 }
 
 struct Iron_Image Iron_image_color_brightness(struct Iron_Image img, int32_t brightness) {
-    RL_TAKE(Image, image, src, &img, "Image.color_brightness");
+    RL_EDIT(src, img, "Image.color_brightness");
     ImageColorBrightness(&src, (int)brightness);
     return hold_image(src);
 }
@@ -4160,7 +4239,7 @@ struct Iron_Image Iron_image_color_brightness(struct Iron_Image img, int32_t bri
 struct Iron_Image Iron_image_color_replace(struct Iron_Image img, struct Iron_Color color,
                                             struct Iron_Color replace) {
     Color a, b;
-    RL_TAKE(Image, image, src, &img, "Image.color_replace");
+    RL_EDIT(src, img, "Image.color_replace");
     memcpy(&a,   &color,   sizeof(Color));
     memcpy(&b,   &replace, sizeof(Color));
     ImageColorReplace(&src, a, b);
@@ -4186,7 +4265,7 @@ struct Iron_Image Iron_image_color_replace(struct Iron_Image img, struct Iron_Co
 
 struct Iron_Image Iron_image_clear_background(struct Iron_Image img, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.clear_background");
+    RL_PAINT(src, img, "Image.clear_background");
     memcpy(&col, &color, sizeof(Color));
     ImageClearBackground(&src, col);
     return iron_image(src, HELD_Image(&img));
@@ -4195,7 +4274,7 @@ struct Iron_Image Iron_image_clear_background(struct Iron_Image img, struct Iron
 struct Iron_Image Iron_image_draw_pixel(struct Iron_Image img, int32_t pos_x, int32_t pos_y,
                                          struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_pixel");
+    RL_PAINT(src, img, "Image.draw_pixel");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawPixel(&src, (int)pos_x, (int)pos_y, col);
     return iron_image(src, HELD_Image(&img));
@@ -4205,7 +4284,7 @@ struct Iron_Image Iron_image_draw_pixel_v(struct Iron_Image img, struct Iron_Vec
                                            struct Iron_Color color) {
     Vector2 p;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_pixel_v");
+    RL_PAINT(src, img, "Image.draw_pixel_v");
     memcpy(&p,   &position, sizeof(Vector2));
     memcpy(&col, &color,    sizeof(Color));
     ImageDrawPixelV(&src, p, col);
@@ -4215,7 +4294,7 @@ struct Iron_Image Iron_image_draw_pixel_v(struct Iron_Image img, struct Iron_Vec
 struct Iron_Image Iron_image_draw_line(struct Iron_Image img, int32_t start_x, int32_t start_y,
                                         int32_t end_x, int32_t end_y, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_line");
+    RL_PAINT(src, img, "Image.draw_line");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawLine(&src, (int)start_x, (int)start_y, (int)end_x, (int)end_y, col);
     return iron_image(src, HELD_Image(&img));
@@ -4225,7 +4304,7 @@ struct Iron_Image Iron_image_draw_line_v(struct Iron_Image img, struct Iron_Vect
                                           struct Iron_Vector2 finish, struct Iron_Color color) {
     Vector2 a, b;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_line_v");
+    RL_PAINT(src, img, "Image.draw_line_v");
     memcpy(&a,   &start,  sizeof(Vector2));
     memcpy(&b,   &finish, sizeof(Vector2));
     memcpy(&col, &color,  sizeof(Color));
@@ -4238,7 +4317,7 @@ struct Iron_Image Iron_image_draw_line_ex(struct Iron_Image img, struct Iron_Vec
                                            struct Iron_Color color) {
     Vector2 a, b;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_line_ex");
+    RL_PAINT(src, img, "Image.draw_line_ex");
     memcpy(&a,   &start,  sizeof(Vector2));
     memcpy(&b,   &finish, sizeof(Vector2));
     memcpy(&col, &color,  sizeof(Color));
@@ -4249,7 +4328,7 @@ struct Iron_Image Iron_image_draw_line_ex(struct Iron_Image img, struct Iron_Vec
 struct Iron_Image Iron_image_draw_circle(struct Iron_Image img, int32_t center_x, int32_t center_y,
                                           int32_t radius, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_circle");
+    RL_PAINT(src, img, "Image.draw_circle");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawCircle(&src, (int)center_x, (int)center_y, (int)radius, col);
     return iron_image(src, HELD_Image(&img));
@@ -4259,7 +4338,7 @@ struct Iron_Image Iron_image_draw_circle_v(struct Iron_Image img, struct Iron_Ve
                                             int32_t radius, struct Iron_Color color) {
     Vector2 p;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_circle_v");
+    RL_PAINT(src, img, "Image.draw_circle_v");
     memcpy(&p,   &center, sizeof(Vector2));
     memcpy(&col, &color,  sizeof(Color));
     ImageDrawCircleV(&src, p, (int)radius, col);
@@ -4269,7 +4348,7 @@ struct Iron_Image Iron_image_draw_circle_v(struct Iron_Image img, struct Iron_Ve
 struct Iron_Image Iron_image_draw_circle_lines(struct Iron_Image img, int32_t center_x, int32_t center_y,
                                                 int32_t radius, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_circle_lines");
+    RL_PAINT(src, img, "Image.draw_circle_lines");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawCircleLines(&src, (int)center_x, (int)center_y, (int)radius, col);
     return iron_image(src, HELD_Image(&img));
@@ -4279,7 +4358,7 @@ struct Iron_Image Iron_image_draw_circle_lines_v(struct Iron_Image img, struct I
                                                   int32_t radius, struct Iron_Color color) {
     Vector2 p;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_circle_lines_v");
+    RL_PAINT(src, img, "Image.draw_circle_lines_v");
     memcpy(&p,   &center, sizeof(Vector2));
     memcpy(&col, &color,  sizeof(Color));
     ImageDrawCircleLinesV(&src, p, (int)radius, col);
@@ -4289,7 +4368,7 @@ struct Iron_Image Iron_image_draw_circle_lines_v(struct Iron_Image img, struct I
 struct Iron_Image Iron_image_draw_rectangle(struct Iron_Image img, int32_t pos_x, int32_t pos_y,
                                              int32_t width, int32_t height, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_rectangle");
+    RL_PAINT(src, img, "Image.draw_rectangle");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawRectangle(&src, (int)pos_x, (int)pos_y, (int)width, (int)height, col);
     return iron_image(src, HELD_Image(&img));
@@ -4299,7 +4378,7 @@ struct Iron_Image Iron_image_draw_rectangle_v(struct Iron_Image img, struct Iron
                                                struct Iron_Vector2 size, struct Iron_Color color) {
     Vector2 p, s;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_rectangle_v");
+    RL_PAINT(src, img, "Image.draw_rectangle_v");
     memcpy(&p,   &position, sizeof(Vector2));
     memcpy(&s,   &size,     sizeof(Vector2));
     memcpy(&col, &color,    sizeof(Color));
@@ -4311,7 +4390,7 @@ struct Iron_Image Iron_image_draw_rectangle_rec(struct Iron_Image img, struct Ir
                                                  struct Iron_Color color) {
     Rectangle r;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_rectangle_rec");
+    RL_PAINT(src, img, "Image.draw_rectangle_rec");
     memcpy(&r,   &rec,   sizeof(Rectangle));
     memcpy(&col, &color, sizeof(Color));
     ImageDrawRectangleRec(&src, r, col);
@@ -4322,7 +4401,7 @@ struct Iron_Image Iron_image_draw_rectangle_lines(struct Iron_Image img, struct 
                                                    int32_t thick, struct Iron_Color color) {
     Rectangle r;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_rectangle_lines");
+    RL_PAINT(src, img, "Image.draw_rectangle_lines");
     memcpy(&r,   &rec,   sizeof(Rectangle));
     memcpy(&col, &color, sizeof(Color));
     ImageDrawRectangleLines(&src, r, (int)thick, col);
@@ -4334,7 +4413,7 @@ struct Iron_Image Iron_image_draw_triangle(struct Iron_Image img, struct Iron_Ve
                                             struct Iron_Color color) {
     Vector2 a, b, c;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_triangle");
+    RL_PAINT(src, img, "Image.draw_triangle");
     memcpy(&a,   &v1,    sizeof(Vector2));
     memcpy(&b,   &v2,    sizeof(Vector2));
     memcpy(&c,   &v3,    sizeof(Vector2));
@@ -4349,7 +4428,7 @@ struct Iron_Image Iron_image_draw_triangle_ex(struct Iron_Image img, struct Iron
                                                struct Iron_Color c3) {
     Vector2 a, b, c;
     Color ca, cb, cc;
-    RL_USE(Image, image, src, &img, "Image.draw_triangle_ex");
+    RL_PAINT(src, img, "Image.draw_triangle_ex");
     memcpy(&a,   &v1,  sizeof(Vector2));
     memcpy(&b,   &v2,  sizeof(Vector2));
     memcpy(&c,   &v3,  sizeof(Vector2));
@@ -4365,7 +4444,7 @@ struct Iron_Image Iron_image_draw_triangle_lines(struct Iron_Image img, struct I
                                                   struct Iron_Color color) {
     Vector2 a, b, c;
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_triangle_lines");
+    RL_PAINT(src, img, "Image.draw_triangle_lines");
     memcpy(&a,   &v1,    sizeof(Vector2));
     memcpy(&b,   &v2,    sizeof(Vector2));
     memcpy(&c,   &v3,    sizeof(Vector2));
@@ -4377,7 +4456,7 @@ struct Iron_Image Iron_image_draw_triangle_lines(struct Iron_Image img, struct I
 struct Iron_Image Iron_image_draw_triangle_fan(struct Iron_Image img, Iron_List_Iron_Vector2 points,
                                                 int32_t point_count, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_triangle_fan");
+    RL_PAINT(src, img, "Image.draw_triangle_fan");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawTriangleFan(&src, (Vector2 *)points.items, iron_rl_count_in_list(points.count, point_count), col);
     return iron_image(src, HELD_Image(&img));
@@ -4386,7 +4465,7 @@ struct Iron_Image Iron_image_draw_triangle_fan(struct Iron_Image img, Iron_List_
 struct Iron_Image Iron_image_draw_triangle_strip(struct Iron_Image img, Iron_List_Iron_Vector2 points,
                                                   int32_t point_count, struct Iron_Color color) {
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_triangle_strip");
+    RL_PAINT(src, img, "Image.draw_triangle_strip");
     memcpy(&col, &color, sizeof(Color));
     ImageDrawTriangleStrip(&src, (Vector2 *)points.items, iron_rl_count_in_list(points.count, point_count), col);
     return iron_image(src, HELD_Image(&img));
@@ -4397,8 +4476,9 @@ struct Iron_Image Iron_image_draw(struct Iron_Image img, const struct Iron_Image
                                    struct Iron_Color tint) {
     Rectangle sr, dr;
     Color col;
-    RL_USE(Image, image, dst, &img, "Image.draw");
     RL_USE(Image, image, sc, src_img, "Image.draw");
+    RL_PAINT(dst, img, "Image.draw");
+    if (!iron_rl_image_pixels(src_img, "Image.draw")) return img;
     memcpy(&sr,  &src_rec, sizeof(Rectangle));
     memcpy(&dr,  &dst_rec, sizeof(Rectangle));
     memcpy(&col, &tint,    sizeof(Color));
@@ -4410,7 +4490,7 @@ struct Iron_Image Iron_image_draw_text(struct Iron_Image img, Iron_String text, 
                                         int32_t pos_y, int32_t font_size, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Image.draw_text");
     Color col;
-    RL_USE(Image, image, src, &img, "Image.draw_text");
+    RL_PAINT(src, img, "Image.draw_text");
     memcpy(&col, &color, sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
     /* Pitfall 4: default font requires Window.init() before this runs. */
@@ -4460,12 +4540,12 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
                                            struct Iron_Color tint) {
     Vector2 p;
     Color c;
-    RL_USE(Image, image, src, &img, "Image.draw_text_ex");
+    RL_PAINT(src, img, "Image.draw_text_ex");
     RL_USE(Font, font, f, font, "Image.draw_text_ex");
     memcpy(&p,   &position, sizeof(Vector2));
     memcpy(&c,   &tint,     sizeof(Color));
     const char *ctext = iron_string_cstr(&text);
-    if (src.data && iron_rl_font_for_image_text(&f)) {
+    if (iron_rl_font_for_image_text(&f)) {
         ImageDrawTextEx(&src, f, ctext ? ctext : "", p, font_size, spacing, c);
     }
     return iron_image(src, HELD_Image(&img));
@@ -4810,7 +4890,10 @@ struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_I
     Color col;
     RL_USE(Image, image, img, image, "Font.from_image");
     memcpy(&col, &key,   sizeof(Color));
-    Font rl = LoadFontFromImage(img, col, (int)first_char);
+    /* raylib's answer for an image without glyphs is its default font. */
+    Font rl = iron_rl_image_pixels(image, "Font.from_image")
+        ? LoadFontFromImage(img, col, (int)first_char)
+        : GetFontDefault();
     return hold_font(rl);
 }
 
@@ -7279,7 +7362,7 @@ struct Iron_Mesh Iron_mesh_heightmap(struct Iron_Mesh self, const struct Iron_Im
      * image with a side below 2 has no square (raylib computes a negative
      * count for it), and the vertex index of a very large one leaves int. */
     Mesh rl = { 0 };
-    if (hm.data && hm.width >= 2 && hm.height >= 2 &&
+    if (iron_rl_image_pixels(heightmap, "Mesh.heightmap") && hm.width >= 2 && hm.height >= 2 &&
         ((int64_t)hm.width - 1) * ((int64_t)hm.height - 1) * 18 <= INT32_MAX) {
         rl = GenMeshHeightmap(hm, sz);
     }
@@ -7295,7 +7378,7 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Ima
     /* Up to 12 triangles of three vertices of three floats a pixel,
      * counted in int. */
     Mesh rl = { 0 };
-    if (cm.data && cm.width >= 1 && cm.height >= 1 &&
+    if (iron_rl_image_pixels(cubicmap, "Mesh.cubicmap") &&
         (int64_t)cm.width * (int64_t)cm.height * 12 * 3 * 3 <= INT32_MAX) {
         rl = GenMeshCubicmap(cm, sz);
     }
@@ -8237,7 +8320,8 @@ Iron_List_uint8_t Iron_image_export_to_memory(struct Iron_Image image,
     RL_USE(Image, image, img, &image, "Image.export_to_memory");
     const char *cft = iron_string_cstr(&file_type);
     int size = 0;
-    unsigned char *buf = ExportImageToMemory(img, cft ? cft : "", &size);
+    unsigned char *buf = NULL;
+    if (iron_rl_image_pixels(&image, "Image.export_to_memory")) buf = ExportImageToMemory(img, cft ? cft : "", &size);
     Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -8264,7 +8348,7 @@ struct Iron_Image Iron_image_kernel_convolution(struct Iron_Image image,
      * them) and makes a table of as many: the image is returned as it was
      * for a size the list does not hold (#1944). */
     if (kernel.items && kernel_size > 0 && (int64_t)kernel_size <= kernel.count) {
-        RL_TAKE(Image, image, img, &image, "Image.kernel_convolution");
+        RL_EDIT(img, image, "Image.kernel_convolution");
         ImageKernelConvolution(&img, kernel.items, (int)kernel_size);
         return hold_image(img);
     }
