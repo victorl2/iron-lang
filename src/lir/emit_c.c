@@ -8083,6 +8083,40 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
     }
 }
 
+/* The macro that repeats the expectation of `if Hint.likely(c)` on the branch,
+ * NULL when the condition has none. The hint's own result goes through a
+ * variable, and clang reads expectations before variables become values, so
+ * there it said nothing about the branch. */
+static const char *branch_hint(IronLIR_Func *fn, IronLIR_ValueId cond) {
+    bool turned = false;
+    while (cond != IRON_LIR_VALUE_INVALID && cond < (IronLIR_ValueId)arrlen(fn->value_table)) {
+        IronLIR_Instr *in = fn->value_table[cond];
+        if (!in) return NULL;
+        if (in->kind == IRON_LIR_NOT) {
+            turned = !turned;
+            cond = in->unop.operand;
+            continue;
+        }
+        if (in->kind != IRON_LIR_CALL) return NULL;
+        IronLIR_ValueId f = in->call.func_ptr;
+        if (f == IRON_LIR_VALUE_INVALID || f >= (IronLIR_ValueId)arrlen(fn->value_table) || !fn->value_table[f] ||
+            fn->value_table[f]->kind != IRON_LIR_FUNC_REF) return NULL;
+        const char *name = fn->value_table[f]->func_ref.func_name;
+        bool likely = strcmp(name, "iron_hint_likely") == 0;
+        if (!likely && strcmp(name, "iron_hint_unlikely") != 0) return NULL;
+        return likely != turned ? "iron_hint_likely" : "iron_hint_unlikely";
+    }
+    return NULL;
+}
+
+static void emit_branch_cond(Iron_StrBuf *sb, IronLIR_ValueId cond, IronLIR_Func *fn, EmitCtx *ctx) {
+    const char *hint = branch_hint(fn, cond);
+    if (hint) iron_strbuf_appendf(sb, "%s(", hint);
+    ctx->bare_cond = true;
+    emit_expr_to_buf(sb, cond, fn, ctx, ctx->current_block_id, 0);
+    if (hint) iron_strbuf_appendf(sb, ")");
+}
+
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     int ind = ctx->indent;
@@ -14887,8 +14921,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     case IRON_LIR_BRANCH:
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (");
-        ctx->bare_cond = true;
-        emit_expr_to_buf(sb, instr->branch.cond, fn, ctx, ctx->current_block_id, 0);
+        emit_branch_cond(sb, instr->branch.cond, fn, ctx);
         iron_strbuf_appendf(sb, ") goto %s; else goto %s;\n",
                             emit_resolve_label(fn, instr->branch.then_block, ctx->arena),
                             emit_resolve_label(fn, instr->branch.else_block, ctx->arena));
@@ -18173,9 +18206,7 @@ static void emit_structured_member_block(Iron_StrBuf *sb, IronLIR_Func *fn,
                     in->branch.else_block == fn->blocks[owner->header_bi]->id)) {
             emit_indent(sb, ctx->indent);
             iron_strbuf_appendf(sb, "if (");
-            ctx->bare_cond = true;
-            emit_expr_to_buf(sb, in->branch.cond, fn, ctx,
-                             ctx->current_block_id, 0);
+            emit_branch_cond(sb, in->branch.cond, fn, ctx);
             if (in->branch.then_block == fn->blocks[owner->header_bi]->id) {
                 iron_strbuf_appendf(sb, ") continue; else goto %s;\n",
                     emit_resolve_label(fn, in->branch.else_block, ctx->arena));
@@ -18215,7 +18246,8 @@ static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
     for (int ii = 0; ii < header->instr_count - 1; ii++)
         emit_instr(sb, header->instrs[ii], fn, ctx);
     emit_indent(sb, ctx->indent);
-    iron_strbuf_appendf(sb, "if (!( ");
+    const char *hint = branch_hint(fn, branch->branch.cond);
+    iron_strbuf_appendf(sb, "if (!%s( ", hint ? hint : "");
     emit_expr_to_buf(sb, branch->branch.cond, fn, ctx,
                      ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, " )) break;\n");
