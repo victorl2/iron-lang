@@ -1,0 +1,7 @@
+-- A channel, a lock and a guard have no methods through a pointer
+-- (manual 6.5, #2387).
+//iron:noborrow
+func main() {
+    val m: Box[Mutex[Int]] = Box(Mutex(2))
+    val g = m.unwrap().lock()
+}

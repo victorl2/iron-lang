@@ -253,7 +253,7 @@ var labelled = Image.draw_text(img, "label", Int32(10), Int32(10), Int32(20), BL
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTexture`
 
-Load image from file and upload to GPU in one step. `Texture.is_valid(tex)` tells whether it loaded; `Texture.unload(tex)` releases it.
+Load image from file and upload to GPU in one step. `Texture.is_valid(tex)` tells whether it loaded; `Texture.unload(tex)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val tex = Texture.load("sprite.png")
@@ -265,7 +265,7 @@ val tex = Texture.load("sprite.png")
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTextureFromImage`
 
-Upload an existing `Image` (CPU) to the GPU as a `Texture`.
+Upload an existing `Image` (CPU) to the GPU as a `Texture`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val img = Image.load("assets/player.png")
@@ -278,7 +278,7 @@ val tex = Image.to_texture(img)
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTextureCubemap`
 
-Unpack 6-face cubemap from a single Image using `CubemapLayout`.
+Unpack 6-face cubemap from a single Image using `CubemapLayout`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val img = Image.load("assets/player.png")
@@ -291,7 +291,7 @@ val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
 
 Category: [Texture loading](#texture-load) · raylib: `LoadRenderTexture`
 
-Allocate offscreen framebuffer. `rt.texture` is the color attachment. `RenderTexture.is_valid(rt)` tells whether it was created; `RenderTexture.unload(rt)` releases it.
+Allocate offscreen framebuffer. `rt.texture` is the color attachment. `RenderTexture.is_valid(rt)` tells whether it was created; `RenderTexture.unload(rt)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val rt = RenderTexture.load(Int32(800), Int32(600))
