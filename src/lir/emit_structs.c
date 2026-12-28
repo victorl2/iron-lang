@@ -660,7 +660,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     }
     SOA("}\n"
         "static inline void @_store(@ *self, int64_t i, $ v) {\n"
-        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n}\n");
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n");
+    /* And once it is written, for a view of more elements than a bounded
+     * vector in it has now (#3167). */
+    EACH {
+        if (!ms[f].type || !emit_may_run_under_view_pin(ctx)) continue;
+        Iron_StrBuf left = iron_strbuf_create(128);
+        if (emit_view_left_check(&left, 2, ctx, ms[f].type, "(*_c)", 0))
+            iron_strbuf_appendf(sb,
+                "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
+                "    const __typeof__(((%s *)0)->%s) *_c = self->soa ? &Iron_List_%s_col%d(self)[i]"
+                " : &self->items[i].%s;\n%s  }\n",
+                m, ms[f].name, m, f, ms[f].name, iron_strbuf_get(&left));
+        iron_strbuf_free(&left);
+    }
+    SOA("}\n");
 
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,
@@ -1796,6 +1810,13 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                                  "    %s %s;\n", c_type, field_c);
         }
     }
+    /* A struct without members has size 0 in the C clang accepts. As the
+     * first member of another one it takes no `0` of a `{0}` (#2628), a
+     * list divides by its size (#3031), and its elements share one address:
+     * it gets a byte, like a variant without a payload. */
+    if (!od || (od->field_count == 0 && !od->extends_name &&
+                !ir_has_subtype(ctx->module, td->name)))
+        iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
 
     iron_strbuf_appendf(&ctx->struct_bodies, "};\n");
     iron_strbuf_appendf(&ctx->struct_bodies,
@@ -2536,6 +2557,8 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
          * or of an object declared `nocopy` in it, as for an assignment
          * of the place by its name (`$lent_changed_whole`, #2938). */
         if (emit_impl_lent_single(ctx, im)) {
+            /* (one that left its array by value was asked for by the
+             * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
                 iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
@@ -3292,9 +3315,13 @@ void emit_extern_prototypes(EmitCtx *ctx) {
                 "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
                 "}\n"
+                "static inline %s iron_task_wrap_detached(Iron_Handle *h) {\n"
+                "    iron_handle_detach(h);\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(NULL) };\n"
+                "}\n"
                 "static inline %s iron_task_take(%s h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
-                "}\n", handle, handle, handle, handle, handle);
+                "}\n", handle, handle, handle, handle, handle, handle, handle);
             break;
         }
     }

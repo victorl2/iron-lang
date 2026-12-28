@@ -7305,32 +7305,52 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
             break;
         }
     }
-    /* The callee can assign null to a `var` parameter of type `T?`, and a
-     * place declared `T` cannot hold it: a value of type T converts to T?,
-     * the place does not (#2491). */
+    /* For the passes that count this as a write of the place (E0208). */
+    if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
+    else if (arg->kind == IRON_NODE_FIELD_ACCESS) ((Iron_FieldAccess *)arg)->is_var_arg = true;
+    else if (arg->kind == IRON_NODE_INDEX) ((Iron_IndexExpr *)arg)->is_var_arg = true;
+    /* The callee writes a value of its own type into the caller's place, so
+     * the two types must be the same: that a value of the one converts to
+     * the other is not enough. A `var` parameter of type `T?` can be
+     * assigned null, which a place declared `T` cannot hold (#2491), and one
+     * of type `func()` a function that is not thread-safe, which a place
+     * declared `threadsafe func()` promises never to hold (#3401). Two
+     * conversions are safe because the program checks the write as it runs:
+     * an object given as its interface stops at an assignment of another
+     * implementor, and a list keeps its storage alignment when it is
+     * replaced (iron_list_realign). */
     Iron_Type *place_t = ((Iron_ExprNode *)arg)->resolved_type;
-    if (param_t && param_t->kind == IRON_TYPE_NULLABLE && place_t &&
-        place_t->kind != IRON_TYPE_NULLABLE && place_t->kind != IRON_TYPE_NULL &&
-        place_t->kind != IRON_TYPE_ERROR && is_lvalue_expression(arg) &&
-        types_assignable(param_t, place_t)) {
+    if (param_t && place_t && param_t->kind != IRON_TYPE_ERROR &&
+        place_t->kind != IRON_TYPE_NULL && place_t->kind != IRON_TYPE_ERROR &&
+        is_lvalue_expression(arg) && !iron_type_equals(param_t, place_t) &&
+        types_assignable(param_t, place_t) &&
+        !(param_t->kind == IRON_TYPE_INTERFACE && place_t->kind == IRON_TYPE_OBJECT) &&
+        !(param_t->kind == IRON_TYPE_ARRAY && place_t->kind == IRON_TYPE_ARRAY)) {
         const char *want = iron_type_to_string(param_t, ctx->arena);
         const char *got = iron_type_to_string(place_t, ctx->arena);
-        char msg[384], help[384];
+        const char *pname = pp->name ? pp->name : "<unnamed>";
+        char msg[384], help[512];
         snprintf(msg, sizeof(msg),
                  "argument for `var` parameter '%s' type mismatch: expected a place of type "
-                 "'%s', got '%s'", pp->name ? pp->name : "<unnamed>", want, got);
-        snprintf(help, sizeof(help),
-                 "the function may assign null to '%s', which a '%s' cannot hold: declare what "
-                 "you pass as '%s'", pp->name ? pp->name : "<unnamed>", got, want);
+                 "'%s', got '%s'", pname, want, got);
+        if (param_t->kind == IRON_TYPE_NULLABLE)
+            snprintf(help, sizeof(help),
+                     "the function may assign null to '%s', which a '%s' cannot hold: declare what "
+                     "you pass as '%s'", pname, got, want);
+        else if (param_t->kind == IRON_TYPE_FUNC)
+            snprintf(help, sizeof(help),
+                     "the function may assign '%s' a function that is not thread-safe, which a "
+                     "'%s' cannot hold: declare the parameter as '%s', or what you pass as '%s'",
+                     pname, got, got, want);
+        else
+            snprintf(help, sizeof(help),
+                     "the function may assign '%s' any '%s', which a '%s' cannot hold: declare "
+                     "what you pass as '%s'", pname, want, got, want);
         emit_error(ctx, IRON_ERR_ARG_TYPE, arg->span,
                    iron_arena_strdup(ctx->arena, msg, strlen(msg)),
                    iron_arena_strdup(ctx->arena, help, strlen(help)));
         return;
     }
-    /* For the passes that count this as a write of the place (E0208). */
-    if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
-    else if (arg->kind == IRON_NODE_FIELD_ACCESS) ((Iron_FieldAccess *)arg)->is_var_arg = true;
-    else if (arg->kind == IRON_NODE_INDEX) ((Iron_IndexExpr *)arg)->is_var_arg = true;
     if (arg->kind == IRON_NODE_INDEX) {
         Iron_Type *indexed = check_expr(ctx, ((Iron_IndexExpr *)arg)->object);
         if (indexed && indexed->kind == IRON_TYPE_SIMD) {
@@ -11306,7 +11326,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             (iron_type_is_integer(st) || iron_type_is_float(st) ||
                              st->kind == IRON_TYPE_BOOL || st->kind == IRON_TYPE_STRING ||
                              st->kind == IRON_TYPE_ENUM || st->kind == IRON_TYPE_OBJECT ||
-                             st->kind == IRON_TYPE_ARRAY ||
+                             st->kind == IRON_TYPE_ARRAY || st->kind == IRON_TYPE_FUNC ||
                              (st->kind == IRON_TYPE_PTR && !st->ptr.is_unchecked))) {
                             char msg[512];
                             snprintf(msg, sizeof(msg),
