@@ -1,0 +1,14 @@
+-- raylib's C functions, declared by the program instead of the binding.
+extern func InitWindow(width: Int32, height: Int32, title: String) -> Void
+extern func WindowShouldClose() -> Bool
+
+func main() {
+    InitWindow(64, 48, "c")
+    var rounds = 0
+    while not WindowShouldClose() {
+        rounds += 1
+        println("round {rounds}")
+        if rounds == 3 { break }
+    }
+    println("after {rounds}")
+}

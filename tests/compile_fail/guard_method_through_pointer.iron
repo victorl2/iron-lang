@@ -1,0 +1,8 @@
+-- A guard has no methods through a pointer (manual 6.5, #2387).
+//iron:noborrow
+func main() {
+    val m = Mutex(2)
+    val g = m.lock()
+    val p = Ptr.of(g)
+    println("{p.get()}")
+}

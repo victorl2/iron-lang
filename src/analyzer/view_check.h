@@ -17,6 +17,29 @@
 void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena *arena,
                      Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
+/* An end that no expression and no assignment stands for: a local ends with
+ * its block, the binding of a match arm with the arm, the variable of a loop
+ * over a map with the round, a temporary with its full expression, and what
+ * a `for` loop runs over or a `match` is on when it is left (#3130). */
+typedef enum {
+    IRON_VIEW_END_LOCAL,
+    IRON_VIEW_END_PAYLOAD,
+    IRON_VIEW_END_ROUND,
+    IRON_VIEW_END_TEMPORARY,
+    IRON_VIEW_END_ARGUMENT,
+    IRON_VIEW_END_LEFT
+} Iron_ViewEndKind;
+
+typedef struct Iron_ViewEnd {
+    Iron_ViewEndKind   kind;
+    const Iron_Node   *at;       /* the declaration, the pattern, the loop, the expression */
+    const char        *name;     /* of the binding; NULL for a temporary, `_` for the parts
+                                  * of a tuple that are given no name */
+    /* The `drop` blocks that run there, at least one. */
+    const Iron_Node  **blocks;
+    int                block_count;
+} Iron_ViewEnd;
+
 /* The same flow for another reader (borrow_structural.c, #2228): which views
  * are read after which events. `may_change` is asked, at each expression and
  * each assignment of `root` in the order they take effect, about each view
@@ -49,7 +72,11 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * asked about), 1 otherwise (a value that may be read out of a copy). When the place is
  * reached through a view (`v[i].f`), every value that view may be is read
  * when the call returns: the call is asked about it as about any view made
- * before, and `live` is told for the call itself, with `held` set (#2747).
+ * before, and `live` is told for the call itself, with `held` 1 (#2747), or
+ * 2 when the call is given the address of bytes that lie in the element
+ * itself (also told for an argument written after that operand): a change that puts another element there (a reverse, a sort) is
+ * then one the call minds and the view does not (#3081). `may_change` is
+ * asked before that is known, and answers for both.
  * `under` is set for every event that ran between the place where the
  * address of such an operand was made for certain (`holds` says 2) and
  * the return of the call: the call itself, a later operand of it, a
@@ -65,7 +92,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
-    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
+    void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, int held,
                  bool under, bool past, bool copied);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part,
                   bool past);
@@ -104,6 +131,24 @@ typedef struct Iron_ViewLive {
      * given for a `var` parameter. The argument may be one `lends` was asked
      * about, and the view is read after the call. */
     void (*left)(void *ctx, const Iron_Node *origin);
+    /* (may be NULL) Set before the flow starts when some call of the
+     * function is given the address of bytes in an element of a view
+     * (`held` 2). */
+    bool *in_element;
+    /* (may be NULL, both or none) As `may_change` and `live`, for the end
+     * `end`, which `may_end` is asked about once, for every view: the same
+     * one for every way the scope is left, allocated in the arena given to
+     * iron_view_live(). A binding that holds nothing there (a
+     * local that was moved out by `take()`, a `var` that is null) has no
+     * end. */
+    bool (*may_end)(void *ctx, const Iron_ViewEnd *end);
+    void (*live_end)(void *ctx, const Iron_ViewEnd *end, Iron_Node *origin, bool part, bool held,
+                     bool under, bool past, bool copied);
+    /* (with them) The blocks of what is kept for `n`, a call, an operation
+     * or a `for` loop, when the place it was read from was changed
+     * meanwhile: the kept value may be the last one. Appended to `blocks`
+     * (stb_ds). */
+    void (*kept)(void *ctx, const Iron_Node *n, const Iron_Node ***blocks);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A Result dropped as a statement warns (W0620), and warnings stop a build
+# A Result dropped as a statement, lost with a task or under a name that is
+# never read warns (W0620, #3274), and warnings stop a build
 # when the setting says so (#2078):
 #
 #   - W0620 is reported at each statement of the fixture that drops a
@@ -82,6 +83,17 @@ for cmd in check build run; do
     if grep -q '^ran$' <<< "${out}"; then fail "${cmd}: the program ran"; fi
     [ ! -e drops ] || fail "${cmd}: a binary was written"
 done
+# A task that nothing awaits and a name that is never read count too (#3274).
+cat > unread.iron <<'IRON'
+func risky() -> Result[Int, String] { return Result.Err("lost") }
+func main() {
+    spawn("lost") { return risky() }
+    val unread = risky()
+    val _ = spawn("on purpose") { return risky() }
+}
+IRON
+stops "${SUMMARY}" "${IRONC}" check --warnings-as-errors unread.iron
+grep -q '^error: 2 warnings treated as errors' <<< "${out}" || { echo "${out}"; fail "unread.iron: wrong count"; }
 # Every warning, not only W0620.
 stops "${SUMMARY}" "${IRONC}" check --warnings-as-errors narrow.iron
 grep -q '^warning\[W0601\]' <<< "${out}" || fail "narrow.iron: no W0601"
@@ -97,11 +109,11 @@ grep -q '^ran$' <<< "${out}" || fail "clean.iron did not run"
 printf 'func main() {\n    val x: Int = "text"\n}\n' > wrong.iron
 if out="$("${IRONC}" check --warnings-as-errors wrong.iron 2>&1)"; then fail "wrong.iron accepted"; fi
 if grep -qE "${SUMMARY}" <<< "${out}"; then fail "wrong.iron: an error is counted as a warning"; fi
-# --format=json: the same document, and the status says it failed.
+# --format=json: the diagnostic stays a warning, and the run says it failed.
 if json="$("${IRONC}" check --format=json --warnings-as-errors drops.iron 2>/dev/null)"; then
     fail "check --format=json --warnings-as-errors succeeded"
 fi
-grep -q '"warnings": 1' <<< "${json}" || fail "json: the warning is not counted as a warning"
+grep -q '"success": false, "errors": 0, "warnings": 1' <<< "${json}" || fail "json: the warning is not counted as a warning"
 
 # 3. The manifest key, through iron.
 mkdir -p pkg/src pkg/tests && cd pkg

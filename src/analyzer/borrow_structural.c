@@ -190,6 +190,8 @@ static void place_lent(Place *out, int depth, int lent) {
 
 typedef enum { HOLD_FOR, HOLD_ELEMENT, HOLD_VIEW } HoldKind;
 
+typedef enum { TURNED_NOT, TURNED_ARGUMENT, TURNED_ELEMENT } Turned;   /* Hold.turned */
+
 /* What a view that is held (HOLD_VIEW) is a view of: see view_hit(). */
 typedef enum {
     VIEW_OF_LIST,      /* a growable list: the view points into its buffer */
@@ -230,7 +232,9 @@ typedef struct {
      * what moves or replaces the list it sits in ends a view of it, which
      * a view of a list or of something under it would outlive. */
     ViewOf    whole;
-    bool      owns;          /* what the view reads owns memory: a String, or elements that do */
+    /* What the view reads owns memory (a String, or elements that do), or a
+     * view of a part of it may end by itself (parts_end). */
+    bool      owns;
     const Iron_Node *origin; /* where the view was taken */
     /* HOLD_VIEW: the event is a call that borrows an element through the
      * view until it returns (#2747); nothing reads the view after it. */
@@ -267,9 +271,11 @@ typedef struct {
     bool             kept;
     /* HOLD_VIEW: not a view, but an argument the call hands out a view of
      * (Iron_ViewLive.lends): held until the call returns, against elements
-     * that change places. Every other change under a lent argument is the
-     * rule of the operands' to report (#3081). */
-    bool             turned;
+     * that change places (TURNED_ARGUMENT), or an element that a call was
+     * given the address of through the view (TURNED_ELEMENT, element_held).
+     * Every other change under a lent argument is the rule of the operands'
+     * to report, and one under an element is reported for the view (#3081). */
+    Turned           turned;
 } Hold;
 
 static bool view_is_part(const Hold *h);
@@ -277,6 +283,8 @@ static bool view_of_param(ViewOf v) { return v == VIEW_OF_PARAM || v == VIEW_OF_
 static void hold_part(Hold *h);
 
 typedef struct ViewsLive { const Iron_Node *key; Hold *value; } ViewsLive;   /* stb_ds array of holds */
+typedef struct { const Iron_ViewEnd *end; Hold *holds; } EndHolds;
+typedef struct ViewsEnded { const Iron_Node *key; EndHolds *value; } ViewsEnded;
 /* A view the parameter of a lambda is given: the list, and whether it is an
  * array of fixed size or a bounded vector (read_site). */
 typedef struct ViewGiven { Place place; bool fixed; } ViewGiven;
@@ -296,7 +304,8 @@ typedef struct {
     struct { const Iron_Node *event, *origin; uintptr_t part; } key;
     unsigned char value;   /* the answer, or TOLD_* (told_live) */
 } MayChange;
-enum { TOLD = 1, TOLD_UNDER = 2, TOLD_READ = 4 };   /* Hold.under, not Hold.copied */
+/* Hold.under, not Hold.copied, held as an element as well (element_held) */
+enum { TOLD = 1, TOLD_UNDER = 2, TOLD_READ = 4, TOLD_ELEMENT = 8 };
 
 static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
@@ -356,6 +365,14 @@ typedef struct {
     bool             unknown_event; /* report_unknown, or report_given_held for a change that may be
                                      * of another object, is asking for its door (#2963) */
     ViewsLive       *views_live;    /* event -> the views read after it that it may change */
+    /* A declaration, a pattern, a loop or an expression -> what ends
+     * there without an expression of its own, and the views read after it
+     * that its `drop` blocks may change (#3130). `ending`: the one whose
+     * blocks are being compared, for the report. */
+    ViewsEnded      *views_ended;
+    const Iron_ViewEnd *ending;
+    Iron_KeptOperand *kept_operands;   /* stb_ds, once `kept_read` is set */
+    bool             kept_read;
     ViewsLive       *views_given;   /* argument -> the views it may be (view_is_given) */
     ViewsLive       *lambda_views;  /* view parameter of a lambda -> the views a callee gives it */
     /* The lambda bound to a `val` that the second walk reads where it runs
@@ -377,6 +394,7 @@ typedef struct {
      * has no name (element_parts_add). */
     ViewsLive       *element_parts;
     MayChange       *may_change;    /* an event, where a view was taken, of a part -> view_may_change() */
+    bool             in_element;    /* some call holds bytes in an element of a view (element_held) */
     NodeSet         *lent_args;     /* the arguments held as Hold.turned */
     MayChange       *told_live;     /* the pairs view_is_live() has held */
     MayChange       *told_given;    /* an operand and where a view was taken: view_is_given() */
@@ -2231,6 +2249,15 @@ typedef struct {
      * String above all, is left with those of another value. Read by
      * view_hit() alone (#3081). */
     bool               reorders;
+    /* `reorders`: of elements that no view reads bytes of by itself (a
+     * number, an object of numbers). Only a call that was given the address
+     * of one minds (element_held). */
+    bool               plain;
+    /* `shrinks`, on a bounded vector whose elements own nothing: nothing is
+     * freed and no element moves to another block, so only a view minds,
+     * which is longer than the vector from there on (#3167). Read by
+     * view_hit() alone. */
+    bool               counted;
     Iron_Span          cause;      /* where the function does it */
 } Effect;
 
@@ -2601,7 +2628,7 @@ static bool names_may_change(void *ctx, Iron_Node *event, Iron_Node *origin, boo
     return false;
 }
 
-static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
+static void names_live(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, int held,
                        bool under, bool past, bool copied) {
     (void)under; (void)past; (void)copied;
     (void)ctx; (void)event; (void)origin; (void)part; (void)held;
@@ -3123,7 +3150,7 @@ static bool same_effect(const Effect *a, const Effect *b) {
         a->handle != b->handle || a->shrinks != b->shrinks || a->inside != b->inside ||
         a->owned != b->owned || a->stored != b->stored || a->lent != b->lent ||
         a->builder != b->builder || !same_part(&a->part, &b->part) ||
-        a->reorders != b->reorders ||
+        a->reorders != b->reorders || a->plain != b->plain || a->counted != b->counted ||
         a->viewed != b->viewed)
         return false;
     if (a->root == ROOT_SHARED && !iron_type_equals(a->elem, b->elem)) return false;
@@ -3169,7 +3196,8 @@ static uint64_t effect_key(const Effect *e) {
                  (e->replaced ? 1ull << 40 : 0) | (e->is_table ? 1ull << 41 : 0) |
                  (e->whole ? 1ull << 42 : 0) | (e->handle ? 1ull << 43 : 0) |
                  (e->shrinks ? 1ull << 44 : 0) | (e->inside ? 1ull << 45 : 0) |
-                 (e->builder ? 1ull << 46 : 0) | (e->reorders ? 1ull << 47 : 0);
+                 (e->builder ? 1ull << 46 : 0) | (e->reorders ? 1ull << 47 : 0) |
+                 (e->counted ? 1ull << 48 : 0);
     h = (h ^ x) * 0x100000001b3ull;
     h = (h ^ (uint64_t)(uintptr_t)e->global) * 0x100000001b3ull;
     for (int i = 0; i < e->depth; i++) {
@@ -3738,14 +3766,23 @@ static bool handle_kept(const EffectWalk *w, const Effect *e, Iron_Span at) {
     return false;
 }
 
-/* A bounded vector whose elements own memory, and a method that takes
- * elements out of it (`pop`, `remove`, `clear`): they are released where
- * they sit, under a loop that reads them in place (Hold.fixed). */
-static bool loses_owned(const Iron_Type *t, const char *method) {
+/* A bounded vector and a method that takes elements out of it (`pop`,
+ * `remove`, `clear`). One whose elements own memory releases them where they
+ * sit, under a loop that reads them in place (Hold.fixed); the elements of
+ * any other are only counted no longer, which a view minds
+ * (Effect.counted). */
+static bool is_bounded(const Iron_Type *t) {
     t = reached(t);
-    return t && method && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
-           t->array.is_bounded && !t->array.was_fixed && gives_back(t->array.elem, 0) &&
-           is_shrink(method);
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 &&
+           t->array.is_bounded && !t->array.was_fixed;
+}
+
+static bool loses_elements(const Iron_Type *t, const char *method) {
+    return method && is_bounded(t) && is_shrink(method);
+}
+
+static bool only_counted(const Iron_Type *t) {
+    return is_bounded(t) && !gives_back(reached(t)->array.elem, 0);
 }
 
 static bool has_element_step(const Place *place) {
@@ -3775,7 +3812,7 @@ static bool is_element_set(const Iron_MethodCallExpr *mc, const Iron_Type **elem
 
 /* Does a value of this type hold bytes that a view may read where the value
  * sits: the text of a String, which lies in the String itself when it is
- * short, or a bounded vector whose elements own memory? What lies in a
+ * short, or a bounded vector, which may be a shorter one? What lies in a
  * buffer of its own (the elements of a growable list, the text of a
  * builder, a table, what a handle is to) goes along with the value. */
 static bool holds_viewed_bytes(const Iron_Type *t, int depth) {
@@ -3788,8 +3825,7 @@ static bool holds_viewed_bytes(const Iron_Type *t, int depth) {
             return holds_viewed_bytes(t->nullable.inner, depth + 1);
         case IRON_TYPE_ARRAY:
             if (t->array.size < 0) return false;
-            return t->array.is_bounded ? gives_back(t->array.elem, 0)
-                                       : holds_viewed_bytes(t->array.elem, depth + 1);
+            return t->array.is_bounded || holds_viewed_bytes(t->array.elem, depth + 1);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
                 if (holds_viewed_bytes(t->tuple.elem_types[i], depth + 1)) return true;
@@ -3822,6 +3858,17 @@ static bool holds_viewed_bytes(const Iron_Type *t, int depth) {
     }
 }
 
+/* May a view of something that lies in an element of this type end without
+ * the element: of what it owns, or of a bounded vector in it (#3167)? */
+static bool parts_end(const Iron_Type *elem) {
+    return gives_back(elem, 0) || holds_viewed_bytes(elem, 0);
+}
+
+static bool plain_elements(const Iron_Type *t) {
+    t = reached(t);
+    return t && t->kind == IRON_TYPE_ARRAY && !holds_viewed_bytes(t->array.elem, 0);
+}
+
 /* Does the method `m` of a value of type `t` make the elements change
  * places where they are, under a view of bytes in one of them
  * (Effect.reorders)? An `insert()` into a growable list is a change of the
@@ -3832,7 +3879,9 @@ static bool is_reorder(const Iron_Type *t, const char *m) {
     if (strcmp(m, "reverse") != 0 && strcmp(m, "sort") != 0 &&
         !(strcmp(m, "insert") == 0 && t->array.is_bounded && t->array.size >= 0))
         return false;
-    return holds_viewed_bytes(t->array.elem, 0);
+    /* (Of a list or an array, whatever its elements are: a call may hold the
+     * address of one it was given through a view, element_held.) */
+    return !t->array.is_bounded || holds_viewed_bytes(t->array.elem, 0);
 }
 
 static bool element_place(const Place *list, const Iron_Type *list_type, Place *out) {
@@ -3906,7 +3955,7 @@ static bool view_alone_minds(const Iron_Type *t) {
 }
 
 /* The elements at `place` change places (Effect.reorders). */
-static void reorder_effect(EffectWalk *w, const Place *place, Iron_Span at) {
+static void reorder_effect(EffectWalk *w, const Place *place, bool plain, Iron_Span at) {
     Effect e;
     memset(&e, 0, sizeof(e));
     if (!effect_root(place, w->decl, &e)) return;
@@ -3917,6 +3966,7 @@ static void reorder_effect(EffectWalk *w, const Place *place, Iron_Span at) {
     e.inside = true;
     e.replaced = true;
     e.reorders = true;
+    e.plain = plain;
     e.viewed = w->viewed;
     e.cause = at;
     add_effect(e.root == ROOT_BEHIND ? &w->routed : &w->found, &e);
@@ -4359,10 +4409,10 @@ static void effect_site(void *ctx, Iron_Node *n) {
             if (((place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t))) ||
                  behind_list(mc->object, t, &place)) &&
                 element_place(&place, reached(t), &el))
-                reorder_effect(w, &el, n->span);
+                reorder_effect(w, &el, plain_elements(t), n->span);
             { w->viewed = false; return; }
         }
-        if (mc->method && (table || is_growable_list(t) || loses_owned(t, mc->method)) &&
+        if (mc->method && (table || is_growable_list(t) || loses_elements(t, mc->method)) &&
             is_change(mc->method, table) &&
             place_of(mc->object, &place) && !(place.depth > 0 && is_handle(t)) &&
             effect_root(&place, w->decl, &e)) {
@@ -4372,6 +4422,7 @@ static void effect_site(void *ctx, Iron_Node *n) {
             e.part = place.part;
             e.is_table = table;
             e.shrinks = !table && is_shrink(mc->method);
+            e.counted = only_counted(t);
             add_found(w, &e);
             { w->viewed = false; return; }
         }
@@ -4379,7 +4430,7 @@ static void effect_site(void *ctx, Iron_Node *n) {
          * (#2646): the object the handle is to, and the path to the list.
          * `l.lines.push(x)` with `lines` a `shared [T]` is its `items`. */
         Place behind;
-        if (mc->method && (table || is_growable_list(t) || loses_owned(t, mc->method)) &&
+        if (mc->method && (table || is_growable_list(t) || loses_elements(t, mc->method)) &&
             is_change(mc->method, table) && behind_of(mc->object, &behind) &&
             (behind.depth > 0 || rc_list_items(t)) && behind.depth < PLACE_MAX) {
             Effect b;
@@ -4394,6 +4445,7 @@ static void effect_site(void *ctx, Iron_Node *n) {
             b.part = behind.part;
             b.is_table = table;
             b.shrinks = !table && is_shrink(mc->method);
+            b.counted = only_counted(t);
             add_effect(&w->routed, &b);
         }
         if (mc->method && !table && is_growable_list(t) && is_change(mc->method, false) &&
@@ -5883,7 +5935,7 @@ typedef struct {
     /* Hold.copied: a default build reads what it needs before the change,
      * so the report at the caller stays with the checker (#3001). */
     bool             copied;
-    bool             turned;   /* HOLD_VIEW: Hold.turned */
+    Turned           turned;   /* HOLD_VIEW: Hold.turned */
     /* HOLD_VIEW, not 0: the view is read after the function ran the
      * function it was given for params[runs - 1] (the receiver counted).
      * What is changed is what that function changes: `change` says
@@ -6837,6 +6889,8 @@ static void note_clashes(Structural *c, const Place *place, const Effect *how, b
     change.text = how->text;
     change.builder = how->builder;
     change.reorders = how->reorders;
+    change.plain = how->plain;
+    change.counted = how->counted;
     change.is_table = table;
     change.cause = cause;
     for (int k = (int)arrlen(c->holds) - 1 + own_count; k >= 0; k--) {
@@ -7009,12 +7063,13 @@ static bool is_call_node(const Iron_Node *n);
     "make the change before or after the call, or give the call a copy of the element"
 
 static const char *view_label(const Hold *h) {
-    if (h->turned) return "lent here to a call that returns a view of it";
-    return h->lent ? VIEW_LENT_LABEL : VIEW_LABEL;
+    if (h->turned == TURNED_ARGUMENT) return "lent here to a call that returns a view of it";
+    return h->lent || h->turned ? VIEW_LENT_LABEL : VIEW_LABEL;
 }
 static const char *view_hint(const Hold *h) {
-    if (h->turned) return "make the change before the call, or give the call a copy bound to a `val`";
-    return h->lent ? VIEW_LENT_HINT : VIEW_HINT;
+    if (h->turned == TURNED_ARGUMENT)
+        return "make the change before the call, or give the call a copy bound to a `val`";
+    return h->lent || h->turned ? VIEW_LENT_HINT : VIEW_HINT;
 }
 
 /* ── A function value of an origin the code does not show (#2376) ────────── */
@@ -7117,6 +7172,8 @@ static bool runs_unknown(Structural *c, const Iron_Node *n) {
     return runs;
 }
 
+static bool in_bounded_under(const Place *place, const Place *held);
+
 /* May a function value of an origin the code does not show change what the
  * view `h` reads? A global, and what lies behind a pointer or a handle, it
  * may: it was made somewhere that can name them. A local of this function
@@ -7128,10 +7185,13 @@ static bool unknown_reaches(Structural *c, const Hold *h) {
     if (h->kind != HOLD_VIEW || h->turned || view_of_param(h->view_of)) return false;
     if (header_view_of_list(c->decl, h)) return false;
     const Place *p = &h->place;
-    /* An array of fixed size, or a bounded vector of elements that own
-     * nothing, outside every list: no change ends a view of it (view_hit). */
-    if ((h->view_of == VIEW_OF_FIXED || (h->view_of == VIEW_OF_BOUNDED && !h->owns)) &&
-        p->stored <= 0 && p->within <= 0 && !(h->owns && has_element_step(p)))
+    /* An array of fixed size that is in no list, no bounded vector, no
+     * optional value and no interface value: no change ends a view of it
+     * (view_hit). */
+    Place whole = *p;
+    whole.depth = 0;
+    if (h->view_of == VIEW_OF_FIXED && p->stored <= 0 && p->within <= 0 &&
+        !(h->owns && has_element_step(p)) && !in_bounded_under(&whole, p))
         return false;
     if (place_is_global(p)) return true;
     if (p->root_is_handle || p->root_is_rc || p->root_is_list_handle || p->through_shared)
@@ -7813,6 +7873,8 @@ static bool clash_given(Structural *c, const Iron_Node *call, const Iron_Node *f
         change.text = kf->change.text;
         change.builder = kf->change.builder;
         change.reorders = kf->change.reorders;
+        change.plain = kf->change.plain;
+        change.counted = kf->change.counted;
         change.is_table = table;
         change.cause = kf->change.cause;
         c->clash_later = kf->later;
@@ -7901,6 +7963,8 @@ static bool function_changes_held(Structural *c, const Iron_Node *call, const Ir
         change.text = e->text;
         change.builder = e->builder;
         change.reorders = e->reorders;
+        change.plain = e->plain;
+        change.counted = e->counted;
         change.is_table = table;
         change.cause = e->cause;
         clash_add(c, &hold, h, span, holder, &change);
@@ -8396,6 +8460,8 @@ static bool clash_placed(Structural *c, const Iron_Node *call, const Iron_Node *
     change.text = k->change.text;
     change.builder = k->change.builder;
     change.reorders = k->change.reorders;
+    change.plain = k->change.plain;
+    change.counted = k->change.counted;
     change.is_table = table;
     change.cause = k->change.cause;
     hold.elem = k->hold.elem;
@@ -9208,7 +9274,7 @@ static void report_given_unknown(Structural *c, const Iron_Node *call, const Giv
     } else {
         place_text(place, name, sizeof(name));
         const char *verb = e->reorders ? "reorders" : e->builder ? "changes" : e->replaced ? "replaces"
-                         : e->inside ? "changes" : "adds to or removes from";
+                         : e->inside ? "changes" : e->counted ? "removes from" : "adds to or removes from";
         if (g->beside) {
             char handle[160];
             place_text(g->beside, handle, sizeof(handle));
@@ -9659,6 +9725,8 @@ static bool given_meets_hold(Structural *c, const Iron_Node *call, const Iron_No
                         change.text = es[e].text;
                         change.builder = es[e].builder;
                         change.reorders = es[e].reorders;
+                        change.plain = es[e].plain;
+                        change.counted = es[e].counted;
                         change.is_table = table;
                         change.cause = es[e].cause;
                         clash_add(c, &hold, h, kf->span, kf->holder, &change);
@@ -9807,6 +9875,10 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
                         if (e->root != ROOT_GLOBAL && e->root != ROOT_SHARED &&
                             e->root != ROOT_BEHIND)
                             continue;
+                        /* (No view minds it. That the unknown function calls
+                         * this one with the address of a number it has through
+                         * a view is let be: to sort numbers is common.) */
+                        if (e->reorders && e->plain) continue;
                         if (c->collect) { arrfree(through); return false; }
                         Place place;
                         bool table;
@@ -9829,6 +9901,7 @@ static bool given_meets(Structural *c, const Iron_Node *call, HolderKind kind, i
                 given_clash_put(c, RUNS_UNKNOWN, at, g, span, holder);
                 return false;
             case GIVEN_CHANGE:
+                if (g->change.reorders && g->change.plain) return false;
                 if (g->far || (g->has_place && place_is_far(&g->place))) {
                     if (c->collect) return false;
                     report_given_unknown(c, call, g, &g->change, g->has_place ? &g->place : NULL);
@@ -10081,6 +10154,7 @@ static bool given_meets_beside(Structural *c, const Iron_Node *call, HolderKind 
          * clash without the handle answers. */
         switch (g->kind) {
             case GIVEN_CHANGE:
+                if (g->change.reorders && g->change.plain) return false;
                 if (g->local) {
                     if (c->collect) return false;
                     report_given_unknown(c, call, g, &g->change, g->has_place ? &g->place : NULL);
@@ -10260,6 +10334,8 @@ static bool given_placed(Structural *c, const Iron_Node *call, const Iron_Node *
                 mine.text = k->change.text;
                 mine.builder = k->change.builder;
                 mine.reorders = k->change.reorders;
+                mine.plain = k->change.plain;
+                mine.counted = k->change.counted;
                 mine.is_table = g.table;
                 mine.cause = k->change.cause;
                 g.change = mine;
@@ -10460,17 +10536,19 @@ static void stage_gives(Structural *c, const Iron_Node *call) {
  *     back when the builder, or anything it is in, is given another value
  *     or a list on the way to it loses the element it is in. The builder
  *     itself may move with the list it is stored in: the buffer stays;
- *   - an array of fixed size or a bounded vector: it is stored where it
- *     sits, and what replaces it is written to the same bytes, which the
- *     view then reads. Nothing ends it there. A bounded vector that loses
- *     elements leaves the view longer than the vector: what it reads past
- *     the end was given back when the elements own memory (`owns`), and so
- *     was all of it when the vector was replaced by a shorter one;
+ *   - an array of fixed size: it is stored where it sits, and what replaces
+ *     it is written to the same bytes, which the view then reads. Nothing
+ *     ends it there;
+ *   - a bounded vector: stored the same way, and it has a length. When it
+ *     loses elements, or is given another value, which may be shorter, the
+ *     view may read past its end: elements it no longer has (#3167), given
+ *     back when they own memory. An element that is assigned, added or
+ *     moved leaves every index of the view with an element;
  *   - any of the last three stored in an element of a growable list (a
  *     String of 23 bytes or less is stored where it sits as well): the view
  *     points into the buffer of that list, and ends as a pointer to an
  *     element of it does (`inner`). A list or a bounded vector on the way
- *     that loses the element ends what the view reads when that owns memory.
+ *     that loses the element ends the view.
  *
  * An element that is given another value where it sits ends nothing: a view
  * reads the element that is there (the variable of a `for` loop over a view
@@ -10601,6 +10679,20 @@ static bool part_place(const Place *place, const Place *held, int *n, Place *out
 
 static bool view_hit_at(const Effect *e, const Place *place, bool table, const Hold *h);
 
+/* Is what `held` names in an element of a bounded vector that lies in
+ * `place`, or is it? The vector that is written there may be a shorter one,
+ * without that element. */
+static bool in_bounded_under(const Place *place, const Place *held) {
+    if (!is_prefix(place, held)) return false;
+    const Iron_Type *root = held->behind ? held->behind : binding_type(held->root);
+    for (int i = place->depth; i < held->depth; i++) {
+        if (!is_element_step(held->path[i])) continue;
+        const Iron_Type *t = path_type(root, held->path, i, ELEMENT);
+        if (!t || is_bounded(t)) return true;
+    }
+    return false;
+}
+
 static bool view_hit(const Effect *e, const Place *place, bool table, const Hold *h) {
     if (e->handle || view_of_param(h->view_of)) return false;
     /* Two handles that may be to one object (#2646). */
@@ -10635,6 +10727,16 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
     /* A view of the place or of something stored under it: any change of
      * the place or under it may have ended what the view reads (#2695). */
     if (h->view_of == VIEW_OF_PART && is_prefix(&h->place, place)) return true;
+    /* An element of what the view is of: another one lies there once they
+     * change places, and, in an array that sits where it is, once those of
+     * a list around it do. A bounded vector is let be: the manual says of
+     * one that is reversed while an element is lent that the call goes on
+     * with the value that is there (#3160). */
+    if (h->turned == TURNED_ELEMENT)
+        return !h->kept && h->view_of != VIEW_OF_BOUNDED &&
+               ((place->depth == h->place.depth + 1 && is_prefix(&h->place, place)) ||
+                (h->view_of == VIEW_OF_FIXED && is_prefix(place, &h->place) &&
+                 place->depth >= h->place.stored && has_element_step(place)));
     /* Elements that change places take along what lies in a buffer of their
      * own: only bytes in the element itself are left to another value. (A
      * view of a part of the list was answered above.) The variable of a loop
@@ -10642,11 +10744,11 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
     if (e->reorders)
         return !h->kept &&
                (h->view_of == VIEW_OF_TEXT || h->view_of == VIEW_OF_PART ||
-                (h->view_of == VIEW_OF_BOUNDED && h->owns) || (h->turned && h->owns)) &&
+                h->view_of == VIEW_OF_BOUNDED || (h->turned && h->owns)) &&
                is_prefix(place, &h->place) && place->depth >= h->place.stored;
     Place inner;
     bool has_inner = view_inner(h, &inner);
-    bool counted = h->view_of == VIEW_OF_BOUNDED && h->owns;
+    bool counted = h->view_of == VIEW_OF_BOUNDED;
     if (e->replaced) {
         if (has_inner && is_prefix(place, &inner)) return true;
         /* The array lies in an optional value or in an interface value
@@ -10657,6 +10759,7 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
             place->depth < h->place.within && is_prefix(place, &h->place) &&
             (place->depth < h->place.within - 1 || !e->filled))
             return true;
+        if (h->view_of == VIEW_OF_FIXED) return in_bounded_under(place, &h->place);
         return (h->view_of == VIEW_OF_TEXT || h->view_of == VIEW_OF_BUILDER || counted) &&
                is_prefix(place, &h->place);
     }
@@ -10668,7 +10771,7 @@ static bool view_hit_at(const Effect *e, const Place *place, bool table, const H
     if (has_inner && same_place(place, &inner)) return true;
     if (!e->shrinks) return false;
     if (has_inner && holds_element_to(place, &inner)) return true;
-    if (h->owns && holds_element_to(place, &h->place)) return true;
+    if (holds_element_to(place, &h->place)) return true;
     return counted && same_place(place, &h->place);
 }
 
@@ -10746,16 +10849,16 @@ static bool view_source_hold_of(const Iron_Node *e, Hold *h, bool behind) {
 
 /* What the result of a call may be a view of, when the call was given
  * what `h` holds: that, or a list, an array or a String stored anywhere
- * under it when its elements own memory. A String and a builder have
+ * under it when a view of a part of an element may end (parts_end). A String and a builder have
  * nothing under them. */
 static void hold_part(Hold *h) {
     if (h->view_of == VIEW_OF_PARAM) {
         const Iron_Node *d = h->place.root ? h->place.root->decl_node : NULL;
         const Iron_Type *t = d && d->kind == IRON_NODE_PARAM ? ((const Iron_Param *)d)->resolved_type
                                                              : NULL;
-        if (!is_view(t) || gives_back(t->view.elem, 0)) h->view_of = VIEW_OF_PARAM_PART;
+        if (!is_view(t) || parts_end(t->view.elem)) h->view_of = VIEW_OF_PARAM_PART;
     } else if (h->view_of == VIEW_OF_LIST) {
-        if (gives_back(h->elem, 0)) { h->view_of = VIEW_OF_PART; h->owns = true; }
+        if (parts_end(h->elem)) { h->view_of = VIEW_OF_PART; h->owns = true; }
     } else if ((h->view_of == VIEW_OF_BOUNDED || h->view_of == VIEW_OF_FIXED) && h->owns) {
         h->whole = h->view_of;
         h->view_of = VIEW_OF_PART;
@@ -10812,8 +10915,8 @@ static bool view_hold_by_type(const Iron_Type *t, Hold *h) {
     /* (The stub of a library is written after the lowering, which has every
      * array of fixed size as a bounded vector.) */
     h->view_of = t->array.is_bounded && !t->array.was_fixed ? VIEW_OF_BOUNDED : VIEW_OF_FIXED;
-    h->owns = gives_back(t->array.elem, 0);
-    return h->owns || h->place.stored > 0 || h->place.within > 0;
+    h->owns = parts_end(t->array.elem);
+    return true;
 }
 
 /* The hold of the view taken at `origin`, as the flow names it: the
@@ -11418,6 +11521,20 @@ static bool lent_argument(const Structural *c, const Iron_Node *origin) {
     return hmlen(c->lent_args) > 0 && hmgeti(((Structural *)c)->lent_args, origin) >= 0;
 }
 
+/* What a call holds that is given the address of bytes in an element of the
+ * view `h`: the element as it lies there, which a reverse() or a sort()
+ * leaves to another one. The view itself goes on, and every other change
+ * under it is a change under `h`. */
+static bool element_held(const Hold *h, Hold *element) {
+    if (h->turned || h->kept ||
+        (h->view_of != VIEW_OF_LIST && h->view_of != VIEW_OF_FIXED && h->view_of != VIEW_OF_PARAM))
+        return false;
+    *element = *h;
+    element->turned = TURNED_ELEMENT;
+    element->owns = true;
+    return true;
+}
+
 typedef struct { Structural *c; const Hold *h; bool may; } MayAsk;
 
 static void may_change_site(void *ctx, Iron_Node *n) {
@@ -11444,7 +11561,7 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
     for (int i = 0; !may && i < count; i++) {
         Hold h = holds[i];
         if (part) hold_part(&h);
-        h.turned = lent_argument(c, origin);
+        h.turned = lent_argument(c, origin) ? TURNED_ARGUMENT : TURNED_NOT;
         /* (For each view a name of the event may be: read_site.) */
         MayAsk ask = { c, &h, false };
         read_site(c->decl, may_change_site, &ask, n, NULL);
@@ -11456,27 +11573,58 @@ static bool view_may_change(void *ctx, Iron_Node *n, Iron_Node *origin, bool par
             read_site(c->decl, may_change_site, &ask, n, NULL);
             may = ask.may;
         }
+        Hold element;
+        if (may || !c->in_element || !element_held(&h, &element)) continue;
+        ask.h = &element;
+        read_site(c->decl, may_change_site, &ask, n, NULL);
+        may = ask.may;
     }
     if (made) arrfree(holds);
     hmput(c->may_change, asked.key, may);
     return may;
 }
 
+/* May one of these `drop` and `copy` blocks change something away from the
+ * value it is of? */
+static bool blocks_reach_far(Structural *c, const Iron_Node *const *blocks, int count) {
+    bool far = false;
+    for (int b = 0; !far && b < count; b++) {
+        if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
+        const Effect *effects = effects_of(blocks[b]);
+        for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
+        effects = routed_of(blocks[b]);
+        for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
+        if (!far) far = iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b]);
+    }
+    return far;
+}
+
+/* Iron_ViewLive.may_end: the second walk compares what the blocks change
+ * with the view. */
+static bool view_may_end(void *ctx, const Iron_ViewEnd *end) {
+    return blocks_reach_far((Structural *)ctx, end->blocks, end->block_count);
+}
+
+/* Iron_ViewLive.kept. For the function that is checked only: read for its
+ * callers it is an error of the checked modes itself. */
+static void view_kept(void *ctx, const Iron_Node *n, const Iron_Node ***blocks) {
+    Structural *c = (Structural *)ctx;
+    if (!c->fn) return;
+    if (!c->kept_read) {
+        c->kept_read = true;
+        iron_borrow_kept_operands(c->fn, c->summaries, c->arena, c->diags, &c->kept_operands);
+    }
+    for (int i = 0; i < (int)arrlen(c->kept_operands); i++)
+        if (c->kept_operands[i].op == n) iron_borrow_blocks_of_kept(c->kept_operands[i].operand, blocks);
+}
+
 static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
     bool call = is_call_node(n);
     if (c->blocks) {
         const Iron_Node **blocks = NULL;
-        bool far = false;
         iron_borrow_blocks_at(n, c->read_in_place, &blocks);
         iron_borrow_blocks_replaced(c->decl, n, &blocks);
-        for (int b = 0; !far && b < (int)arrlen(blocks); b++) {
-            if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
-            const Effect *effects = effects_of(blocks[b]);
-            for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
-            effects = routed_of(blocks[b]);
-            for (int i = 0; !far && i < (int)arrlen(effects); i++) far = effect_is_far(&effects[i]);
-            if (!far) far = iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b]);
-        }
+        bool far = blocks_reach_far(c, blocks, (int)arrlen(blocks));
         arrfree(blocks);
         if (far) return true;
     }
@@ -11591,59 +11739,95 @@ static bool view_hold_may_change(Structural *c, Iron_Node *n, const Hold *h) {
  * is told of twice when it is read in its arm and after it. */
 static uintptr_t told_as(bool part, bool past) { return (uintptr_t)part | (uintptr_t)past << 1; }
 
-/* The view taken at `origin` is read after `n`, which may change it. One
- * of the payload of a `match` that is read while the arm runs (`past` is
- * not set) reads what the arm keeps, whatever happens to the subject: it is
- * held on the binding alone (hold_in_arm), and what a checked build says
- * about a change of the subject is the operand rule's (E0377). */
-static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, bool lent,
-                         bool under, bool past, bool copied) {
-    Structural *c = (Structural *)ctx;
+/* `h` is held in `*live`, the holds of what happens at `n`. */
+static void hold_live(Structural *c, const Iron_Node *n, const Hold *h, bool lent, bool under,
+                      bool copied, Hold **live) {
+    Hold *held = *live;
+    for (int i = 0; i < (int)arrlen(held); i++) {
+        if (held[i].origin != h->origin || held[i].view_of != h->view_of ||
+            held[i].turned != h->turned ||
+            !same_place(&held[i].place, &h->place))
+            continue;
+        /* Read after the call as well: that is what is said. */
+        if (!lent) held[i].lent = false;
+        if (under) held[i].under = true;
+        if (!copied) held[i].copied = false;
+        return;
+    }
+    arrput(held, *h);
+    arrlast(held).lent = lent;
+    arrlast(held).under = under;
+    arrlast(held).copied = copied;
+    arrlast(held).kept = view_in_round(h, n) || captured_copy(c->decl, h->origin);
+    *live = held;
+}
+
+/* Adds the holds of the views made at `origin` to `*live`, those that are
+ * read after what happens at `n`. One of the payload of a `match` that is
+ * read while the arm runs (`past` is not set) reads what the arm keeps,
+ * whatever happens to the subject: it is held on the binding alone
+ * (hold_in_arm), and what a checked build says about a change of the subject
+ * is the operand rule's (E0377). */
+static void add_live_holds(Structural *c, const Iron_Node *n, const Iron_Node *origin, bool part,
+                           int lent, bool under, bool past, bool copied, Hold **live) {
     int count;
     bool made;
-    /* Told once for a pair, as long as the flow names no other view on
-     * the way to an element (the holds of `origin` are then the same). */
-    MayChange told = { { n, origin, told_as(part, past) },
-                       (unsigned char)(TOLD | (under ? TOLD_UNDER : 0) | (copied ? 0 : TOLD_READ)) };
-    if (!part && hmlen(c->view_elements)) {
-        /* (told again when it is under a pointer, or read where it lies,
-         * and was not before) */
-        unsigned char before = hmget(c->told_live, told.key);
-        if ((before | told.value) == before) return;
-        hmput(c->told_live, told.key, (unsigned char)(before | told.value));
-    }
     const Hold *may_be = view_holds_of(c, origin, &count, &made);
     for (int b = 0; b < count; b++) {
         /* (The second walk says which of them the event changes.) */
-        Hold as_part = may_be[b];
+        Hold as_part = may_be[b], element;
         if (part) hold_part(&as_part);
-        as_part.turned = lent_argument(c, origin);
+        as_part.turned = lent_argument(c, origin) ? TURNED_ARGUMENT : TURNED_NOT;
         const Hold *h = &as_part;
         Hold in_arm;
         if (h->place.arm && !past) {
             if (!hold_in_arm(h, &in_arm)) continue;
             h = &in_arm;
         }
-        ptrdiff_t at = hmgeti(c->views_live, (const Iron_Node *)n);
-        Hold *held = at >= 0 ? c->views_live[at].value : NULL;
-        bool known = false;
-        for (int i = 0; !known && i < (int)arrlen(held); i++) {
-            known = held[i].origin == h->origin && held[i].view_of == h->view_of &&
-                    same_place(&held[i].place, &h->place);
-            /* Read after the call as well: that is what is said. */
-            if (known && !lent) held[i].lent = false;
-            if (known && under) held[i].under = true;
-            if (known && !copied) held[i].copied = false;
-        }
-        if (known) continue;
-        arrput(held, *h);
-        arrlast(held).lent = lent;
-        arrlast(held).under = under;
-        arrlast(held).copied = copied;
-        arrlast(held).kept = view_in_round(h, n) || captured_copy(c->decl, h->origin);
-        hmput(c->views_live, (const Iron_Node *)n, held);
+        hold_live(c, n, h, lent != 0, under, copied, live);
+        /* (The element is given by its address: it is read where it lies.) */
+        if (lent == 2 && element_held(h, &element))
+            hold_live(c, n, &element, true, under, false, live);
     }
     if (made) arrfree(may_be);
+}
+
+/* Iron_ViewLive.live_end. */
+static void view_end_is_live(void *ctx, const Iron_ViewEnd *end, Iron_Node *origin, bool part,
+                             bool lent, bool under, bool past, bool copied) {
+    Structural *c = (Structural *)ctx;
+    ptrdiff_t at = hmgeti(c->views_ended, end->at);
+    EndHolds *ends = at >= 0 ? c->views_ended[at].value : NULL;
+    int i = 0;
+    while (i < (int)arrlen(ends) && ends[i].end != end) i++;
+    if (i == (int)arrlen(ends)) {
+        EndHolds one = { end, NULL };
+        arrput(ends, one);
+    }
+    add_live_holds(c, end->at, origin, part, lent, under, past, copied, &ends[i].holds);
+    hmput(c->views_ended, end->at, ends);
+}
+
+/* The view taken at `origin` is read after `n`, which may change it. */
+static void view_is_live(void *ctx, Iron_Node *n, Iron_Node *origin, bool part, int lent,
+                         bool under, bool past, bool copied) {
+    Structural *c = (Structural *)ctx;
+    /* Told once for a pair, as long as the flow names no other view on
+     * the way to an element (the holds of `origin` are then the same). */
+    MayChange told = { { n, origin, told_as(part, past) },
+                       (unsigned char)(TOLD | (under ? TOLD_UNDER : 0) | (copied ? 0 : TOLD_READ) |
+                                       (lent == 2 ? TOLD_ELEMENT : 0)) };
+    if (!part && hmlen(c->view_elements)) {
+        /* (told again when it is under a pointer, read where it lies,
+         * or held as an element, and was not before) */
+        unsigned char before = hmget(c->told_live, told.key);
+        if ((before | told.value) == before) return;
+        hmput(c->told_live, told.key, (unsigned char)(before | told.value));
+    }
+    ptrdiff_t at = hmgeti(c->views_live, (const Iron_Node *)n);
+    Hold *held = at >= 0 ? c->views_live[at].value : NULL;
+    add_live_holds(c, n, origin, part, lent, under, past, copied, &held);
+    if (held) hmput(c->views_live, (const Iron_Node *)n, held);
 }
 
 /* A call of a function value: one this function was given, or one read out
@@ -11724,6 +11908,8 @@ static bool span_in(Iron_Span in, Iron_Span out) {
     return in.end_line < out.end_line || (in.end_line == out.end_line && in.end_col <= out.end_col);
 }
 
+static void hold_live_views(Structural *c, const Hold *held, Hold **holds);
+
 /* The views read after `n` that it may change, appended to `holds`. The
  * flow read the body of a lambda where it is written: a view of the
  * function that is read after that is not one that is read after the
@@ -11732,7 +11918,10 @@ static bool span_in(Iron_Span in, Iron_Span out) {
  * the lambda took itself are the only ones (#2547). */
 static void views_live_at(Structural *c, const Iron_Node *n, Hold **holds) {
     ptrdiff_t at = c->view_pass ? hmgeti(c->views_live, n) : -1;
-    const Hold *held = at >= 0 ? c->views_live[at].value : NULL;
+    hold_live_views(c, at >= 0 ? c->views_live[at].value : NULL, holds);
+}
+
+static void hold_live_views(Structural *c, const Hold *held, Hold **holds) {
     for (int i = 0; i < (int)arrlen(held); i++) {
         Hold h = held[i];
         if (c->own_views &&
@@ -11805,7 +11994,8 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
         behind_text(&shown, shown_name, sizeof(shown_name));
         behind_text(&hold->place, held_name, sizeof(held_name));
         const char *what = e->builder ? "change" : e->reorders ? "reorder" : e->replaced ? "replace" : "add to or remove from";
-        if (!same_place(&shown, &hold->place) && !e->replaced && !e->builder) what = "remove from";
+        if (e->counted || (!same_place(&shown, &hold->place) && !e->replaced && !e->builder))
+            what = "remove from";
         snprintf(does, does_size, "%s%s %s%s", third_person ? "may " : "", what, shown_name, through);
         if (same_place(&shown, &hold->place)) snprintf(of, of_size, "it");
         else snprintf(of, of_size, "%s", held_name);
@@ -11820,7 +12010,7 @@ static void view_change_text(const Effect *e, const Place *place, const Hold *ho
         verb = third_person ? "may add to or remove from" : "add to or remove from";
     else if (e->replaced)
         verb = third_person ? "replaces" : "replace";
-    else if (!same && place && holds_element_to(place, &hold->place) && e->shrinks)
+    else if (e->counted || (!same && place && holds_element_to(place, &hold->place) && e->shrinks))
         verb = third_person ? "removes from" : "remove from";
     else
         verb = third_person ? "adds to or removes from" : "add to or remove from";
@@ -12048,6 +12238,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *named, cons
             if (report_ends(c, at, true, &met)) return;
             continue;
         }
+        if (how->counted) continue;      /* for a view alone */
         if (element_change(place, replaced, how->owned, h)) {
             report_element(c, at, h, place, replaced, table, how->builder, own_body);
             if (report_ends(c, at, true, &met)) return;
@@ -12617,6 +12808,43 @@ static void report_clash(Structural *c, const Iron_Node *call, const Iron_Node *
 
 /* A value of a type whose `drop` or `copy` block changes a held list is
  * used where it may end, be replaced or be copied. */
+#define VIEW_END_HINT \
+    "read what is needed from the view before the value ends, or take the view after that; a" \
+    " value declared around everything that reads the view ends later"
+
+/* What ends (Structural.ending) and the block `who` it runs, which `what`
+ * (view_change_text) while a view of `of` is in use. */
+static void end_text(const Iron_ViewEnd *end, const char *who, const char *what, const char *of,
+                     char *msg, size_t size) {
+    char subject[200];
+    const char *name = end->name ? end->name : "?";
+    switch (end->kind) {
+        case IRON_VIEW_END_LOCAL:
+            snprintf(subject, sizeof(subject), "`%s` ends with the block it is declared in", name);
+            break;
+        case IRON_VIEW_END_PAYLOAD:
+            snprintf(subject, sizeof(subject), "`%s` ends with the match arm that binds it", name);
+            break;
+        case IRON_VIEW_END_ROUND:
+            snprintf(subject, sizeof(subject), "`%s` ends with each round of the loop", name);
+            break;
+        case IRON_VIEW_END_LEFT:
+            snprintf(subject, sizeof(subject),
+                     "this value ends when the `for` or the `match` it is made for is left");
+            break;
+        case IRON_VIEW_END_ARGUMENT:
+            snprintf(subject, sizeof(subject), "a value made or kept for this call ends when it returns");
+            break;
+        case IRON_VIEW_END_TEMPORARY:
+        default:
+            snprintf(subject, sizeof(subject),
+                     "a value made in this expression and not kept ends with the statement");
+            break;
+    }
+    snprintf(msg, size, "%s, which runs %s: it %s, while a view of %s is in use", subject, who,
+             what, of);
+}
+
 static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *block,
                          const Effect *e, const Hold *hold) {
     /* Once per block and function: every later use of such a value under
@@ -12668,13 +12896,19 @@ static void report_block(Structural *c, const Iron_Node *at, const Iron_Node *bl
         bool table, behind = e->root == ROOT_BEHIND && effect_lands(e, NULL, NULL, &place, &table);
         view_change_text(e, place.root || behind ? &place : NULL, hold, true, what, sizeof(what), of,
                          sizeof(of));
-        snprintf(msg, sizeof(msg),
-                 "this value may be copied, replaced or ended here, which runs %s: it %s, while a "
-                 "view of %s is in use",
-                 who, what, of);
+        if (c->ending)
+            end_text(c->ending, who, what, of, msg, sizeof(msg));
+        else
+            snprintf(msg, sizeof(msg),
+                     "this value may be copied, replaced or ended here, which runs %s: it %s, while "
+                     "a view of %s is in use",
+                     who, what, of);
         snprintf(label, sizeof(label), "%s does that%s", who, where);
         view_door(c, hold, at)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL,
-                           at->span, msg, label, hold->span, view_label(hold), view_hint(hold));
+                           at->span, msg, label, hold->span,
+                           c->ending ? "the view is taken here and read after that"
+                                     : view_label(hold),
+                           c->ending ? VIEW_END_HINT : view_hint(hold));
         return;
     }
     Place may;
@@ -13253,7 +13487,8 @@ static void report_value_change(Structural *c, const Iron_Node *call, const Iron
     snprintf(msg, sizeof(msg), "%s so that it %s while a view of %s is in use", lead, does, of);
     snprintf(label, sizeof(label), "`%s` does that%s", who, where);
     view_door(c, hold, call)(c->fn, c->arena, c->diags, IRON_ERR_BORROW_STRUCTURAL, call->span, msg,
-                       label, hold->span, VIEW_LABEL, VIEW_HINT);
+                       label, hold->span, hold->turned ? view_label(hold) : VIEW_LABEL,
+                       hold->turned ? view_hint(hold) : VIEW_HINT);
 }
 
 /* A change the call that is being placed makes through a function it gives
@@ -13285,6 +13520,8 @@ static bool value_change_met(Structural *c, const Iron_Node *call, const Iron_No
         k.change.text = e->text;
         k.change.builder = e->builder;
         k.change.reorders = e->reorders;
+        k.change.plain = e->plain;
+        k.change.counted = e->counted;
         k.change.handle = e->handle;
         k.change.is_table = table;
         k.change.cause = e->cause;
@@ -13496,6 +13733,8 @@ static bool run_changes(Structural *c, const Iron_Node *call, const Iron_Node *h
         change.text = e->text;
         change.builder = e->builder;
         change.reorders = e->reorders;
+        change.plain = e->plain;
+        change.counted = e->counted;
         change.is_table = table;
         change.cause = e->cause;
         clash_add(c, &hold, h, span, holder, &change);
@@ -13670,6 +13909,8 @@ static bool value_fn_placed(Structural *c, const Iron_Node *call, const Iron_Nod
         change.text = kf->change.text;
         change.builder = kf->change.builder;
         change.reorders = kf->change.reorders;
+        change.plain = kf->change.plain;
+        change.counted = kf->change.counted;
         change.is_table = table;
         change.cause = kf->change.cause;
         clash_add(c, &hold, &h, kf->span, kf->holder, &change);
@@ -14053,6 +14294,8 @@ static void lambda_value_changes(Structural *c, const Iron_Node *lambda, const P
         e.text = sunk[i].how.text;
         e.builder = sunk[i].how.builder;
         e.reorders = sunk[i].how.reorders;
+        e.plain = sunk[i].how.plain;
+        e.counted = sunk[i].how.counted;
         e.handle = sunk[i].how.handle;
         e.is_table = sunk[i].table;
         e.cause = sunk[i].how.cause;
@@ -14319,6 +14562,8 @@ static bool givens_with(Structural *c, const Iron_Node *call, const Iron_Node *c
                 named.text = sunk[i].how.text;
                 named.builder = sunk[i].how.builder;
                 named.reorders = sunk[i].how.reorders;
+                named.plain = sunk[i].how.plain;
+                named.counted = sunk[i].how.counted;
                 named.handle = sunk[i].how.handle;
                 named.is_table = g.table;
                 named.cause = sunk[i].how.cause;
@@ -14459,7 +14704,7 @@ static const Place *part_hit(const Effect *e, const Place *place, bool table, co
 
 static bool effect_hits_at(const Effect *e, const Place *place, bool table, const Hold *h) {
     /* Held against the statements of the loop's own body alone. */
-    if (h->elements_only) return false;
+    if (h->elements_only || e->counted) return false;
     /* A loop over a list of a value the function was given pins it. */
     if (h->place.lent != 0) return false;
     if (element_change(place, e->replaced, e->owned, h)) return true;
@@ -14640,24 +14885,47 @@ static bool call_restructures(Structural *c, const Iron_Node *call, const Hold *
  * run where it ends, is replaced or is copied are calls made here (#1725).
  * What they change away from the value is checked against the holds in
  * force. */
+static void block_list_changes(Structural *c, const Iron_Node *n, const Iron_Node *const *blocks,
+                               int block_count);
+
 static void block_changes(Structural *c, const Iron_Node *n) {
     const Iron_Node **blocks = NULL;
     iron_borrow_blocks_at(n, c->read_in_place, &blocks);
-    bool met = false;
     /* The value an assignment replaces ends at the statement: the flow of
      * the views has no event for the target (#2614). For a loop the walk
      * asks where it visits the target itself. */
     if (c->view_pass) iron_borrow_blocks_replaced(c->decl, n, &blocks);
-    for (int b = 0; b < (int)arrlen(blocks); b++) {
+    block_list_changes(c, n, blocks, (int)arrlen(blocks));
+    arrfree(blocks);
+}
+
+/* What ends at `n` without an expression of its own (#3130): the views
+ * that are read after it are held while its blocks run. */
+static void end_changes(Structural *c, const Iron_Node *n) {
+    ptrdiff_t at = hmgeti(c->views_ended, n);
+    const EndHolds *ends = at >= 0 ? c->views_ended[at].value : NULL;
+    for (int i = 0; i < (int)arrlen(ends); i++) {
+        int before = (int)arrlen(c->holds);
+        hold_live_views(c, ends[i].holds, &c->holds);
+        c->ending = ends[i].end;
+        if ((int)arrlen(c->holds) > c->barrier)
+            block_list_changes(c, n, ends[i].end->blocks, ends[i].end->block_count);
+        c->ending = NULL;
+        arrsetlen(c->holds, before);
+    }
+}
+
+static void block_list_changes(Structural *c, const Iron_Node *n, const Iron_Node *const *blocks,
+                               int block_count) {
+    bool met = false;
+    for (int b = 0; b < block_count; b++) {
         if (blocks[b] == c->decl || !effect_decl(blocks[b])) continue;
         /* A block that runs a function value read out of storage. */
         if (iron_borrow_operand_function_runs_unknown(c->summaries, blocks[b])) {
             for (int k = (int)arrlen(c->holds) - 1; k >= c->barrier; k--)
                 if (report_ends(c, n, unknown_held(c, n, blocks[b], &c->holds[k], c->holds[k].span,
-                                                   c->decl, false), &met)) {
-                    arrfree(blocks);
+                                                   c->decl, false), &met))
                     return;
-                }
         }
         /* What the block changes, and for a view that is held what it
          * changes through an interface (routed_of). */
@@ -14723,14 +14991,11 @@ static void block_changes(Structural *c, const Iron_Node *n) {
                 }
                 if (hit) {
                     report_block(c, n, blocks[b], e, h);
-                    if (!report_ends(c, n, true, &met)) continue;
-                    arrfree(blocks);
-                    return;
+                    if (report_ends(c, n, true, &met)) return;
                 }
             }
         }
     }
-    arrfree(blocks);
 }
 
 /* `apply(mutate)`: a named function given for a parameter the callee
@@ -16236,7 +16501,8 @@ static void direct_behind(Structural *c, Iron_Node *n) {
         how.inside = true;
         how.replaced = true;
         how.reorders = true;
-    } else if ((table || is_growable_list(t) || loses_owned(t, mc->method)) &&
+        how.plain = plain_elements(t);
+    } else if ((table || is_growable_list(t) || loses_elements(t, mc->method)) &&
                is_change(mc->method, table)) {
         /* `l.lines.push(x)` with `lines` a `shared [T]`: its `items`. */
         if (place.depth == 0) {
@@ -16245,6 +16511,7 @@ static void direct_behind(Structural *c, Iron_Node *n) {
             place.root_is_list_handle = true;
         }
         how.shrinks = !table && is_shrink(mc->method);
+        how.counted = only_counted(t);
         how.is_table = table;
     } else {
         return;
@@ -16286,6 +16553,7 @@ static void direct_change(Structural *c, Iron_Node *n) {
                 how.inside = true;
                 how.replaced = true;
                 how.reorders = true;
+                how.plain = plain_elements(t);
                 if ((local_place(c, mc->object, &place) || shared_place(mc->object, &place)) &&
                     element_place(&place, reached(t), &el))
                     changed(c, n, &el, &how, "reorder");
@@ -16308,11 +16576,12 @@ static void direct_change(Structural *c, Iron_Node *n) {
                     changed(c, n, &place, &how, "change");
                 break;
             }
-            if ((!table && !is_growable_list(t) && !loses_owned(t, mc->method)) ||
+            if ((!table && !is_growable_list(t) && !loses_elements(t, mc->method)) ||
                 !is_change(mc->method, table))
                 break;
             if (!local_place(c, mc->object, &place) && !shared_place(mc->object, &place)) break;
             how.shrinks = is_shrink(mc->method);
+            how.counted = only_counted(t);
             how.is_table = table;
             changed(c, n, &place, &how,
                     strcmp(mc->method, "push") == 0 || strcmp(mc->method, "insert") == 0
@@ -16454,6 +16723,7 @@ static bool walk_visit(Iron_Visitor *v, Iron_Node *n) {
         views_live_at(c, n, &c->holds);
         if ((int)arrlen(c->holds) > c->barrier) block_changes(c, n);
         arrsetlen(c->holds, before);
+        if (c->view_pass && hmlen(c->views_ended)) end_changes(c, n);
     }
     switch ((int)n->kind) {
         case IRON_NODE_CONSTRUCT:
@@ -16534,6 +16804,15 @@ static void walk_leave(Iron_Visitor *v, Iron_Node *n) {
     }
 }
 
+static void views_ended_free(Structural *c) {
+    for (int i = 0; i < (int)hmlen(c->views_ended); i++) {
+        for (int k = 0; k < (int)arrlen(c->views_ended[i].value); k++)
+            arrfree(c->views_ended[i].value[k].holds);
+        arrfree(c->views_ended[i].value);
+    }
+    hmfree(c->views_ended);
+}
+
 /* The views of the function that are read after something that may change
  * what they are a view of (#2228). The first walk held the loops and the
  * elements; when it met a view, the flow of the view check says which views
@@ -16544,10 +16823,17 @@ static void view_round(Structural *c, Iron_Node *root) {
     if (!c->saw_view || !c->program) return;
     Iron_Arena scratch = iron_arena_create(4096);
     Iron_ViewLive client = { c, view_may_change, view_is_live, view_is_given, view_element,
-                             view_call_holds, view_call_carries, &g_view_memo, NULL, view_call_lends, view_call_left };
+                             view_call_holds, view_call_carries, &g_view_memo, NULL, view_call_lends, view_call_left,
+                             &c->in_element,
+                             c->blocks ? view_may_end : NULL,
+                             c->blocks ? view_end_is_live : NULL,
+                             c->blocks ? view_kept : NULL };
     iron_view_live(c->program, root, &scratch, &client);
-    iron_arena_free(&scratch);
-    if (hmlen(c->views_live) == 0 && hmlen(c->views_given) == 0) return;
+    arrfree(c->kept_operands);
+    if (hmlen(c->views_live) == 0 && hmlen(c->views_given) == 0 && hmlen(c->views_ended) == 0) {
+        iron_arena_free(&scratch);
+        return;
+    }
     /* A lambda that is called by this function with a view for a
      * parameter is read again where it runs: the first walk read it
      * before it knew what the parameter is a view of (#2696). Every
@@ -16567,6 +16853,9 @@ static void view_round(Structural *c, Iron_Node *root) {
     Iron_Visitor v = { c, walk_visit, walk_leave };
     iron_ast_walk(root, &v);
     c->view_pass = false;
+    /* (The ends are in the arena of the flow.) */
+    views_ended_free(c);
+    iron_arena_free(&scratch);
 }
 
 /* An effect as a number that is the same in every run. */
@@ -16577,7 +16866,8 @@ static uint64_t effect_hash(uint64_t h, const Effect *e) {
                  (e->owned ? 1ull << 46 : 0) | (e->text ? 1ull << 47 : 0) |
                  ((uint64_t)e->stored << 48) | (e->builder ? 1ull << 56 : 0) |
                  (e->viewed ? 1ull << 57 : 0) | ((uint64_t)e->lent << 58);
-    if (e->reorders) x ^= 0x5bd1e995u;
+    if (e->reorders) x ^= e->plain ? 0x5bd1e994u : 0x5bd1e995u;
+    if (e->counted) x ^= 0x5bd1e996u;
     h = (h ^ x) * 0x100000001b3ull;
     if (e->within || e->filled)
         h = (h ^ ((uint64_t)e->within << 1 | (e->filled ? 1u : 0u))) * 0x100000001b3ull;
@@ -16815,6 +17105,8 @@ static const struct { char mark; size_t at; } k_marks[] = {
     { 'o', offsetof(Effect, owned) },    { 'i', offsetof(Effect, inside) },
     { 'x', offsetof(Effect, text) },     { 'b', offsetof(Effect, builder) },
     { 'v', offsetof(Effect, viewed) },   { 'm', offsetof(Effect, reorders) },
+    { 'n', offsetof(Effect, plain) },
+    { 'c', offsetof(Effect, counted) },
 };
 #define MARK_COUNT ((int)(sizeof(k_marks) / sizeof(k_marks[0])))
 
@@ -16903,7 +17195,7 @@ static void st_clash(StubText *t, const Clash *k) {
     if (k->fixed) st_put(t, "fixed,");
     if (k->owns) st_put(t, "owns,");
     if (k->under) st_put(t, "under,");
-    if (k->turned) st_put(t, "turned,");
+    if (k->turned) st_put(t, k->turned == TURNED_ARGUMENT ? "turned," : "element,");
     if (k->later) st_put(t, "later,");
     if (k->changed) st_put(t, "changed,");
     if (k->kind == HOLD_VIEW) st_put(t, k_view_of[k->view_of]);
@@ -17463,7 +17755,8 @@ static bool sr_clash(StubRead *r, Clash *k) {
     k->fixed = sr_take(r, "fixed,");
     k->owns = sr_take(r, "owns,");
     k->under = sr_take(r, "under,");
-    k->turned = sr_take(r, "turned,");
+    k->turned = sr_take(r, "turned,") ? TURNED_ARGUMENT
+              : sr_take(r, "element,") ? TURNED_ELEMENT : TURNED_NOT;
     k->later = sr_take(r, "later,");
     k->changed = sr_take(r, "changed,");
     if (k->kind == HOLD_VIEW && !sr_view_of(r, &k->view_of)) r->ok = false;
