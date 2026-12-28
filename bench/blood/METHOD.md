@@ -54,7 +54,8 @@ and compare of memory do not count, on any side. The validator refuses an Iron
 row under `idiomatic-safe` whose hot path is anything else, and one that names a
 C file and does not say `runtime-c`.
 
-Today every row here is `runtime-c`:
+The rows of `lz4` are `iron-safe`: the codec and the checksum of its frames
+are in `src/stdlib/compress.iron`. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
@@ -63,7 +64,7 @@ Today every row here is `runtime-c`:
 | `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 | `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
 
-These rows say how fast a program of a user is. They are not evidence of what
+The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
 code written in Iron does, and are not to be the headline of their suite.
 
 ## Publishable or exploratory
