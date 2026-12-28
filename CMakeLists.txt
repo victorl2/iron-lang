@@ -2487,6 +2487,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # The first set lane of a mask of 16 bytes, without its bits (#3519).
+    if(NOT WIN32)
+        add_test(NAME test_first_lane
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/first_lane.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_first_lane PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "first_lane OK")
+    endif()
     # A task that is still running when main returns uses the globals and
     # the runtime's worker pools until the process ends (#1929, #2049):
     # the programs of the issues run several times under valgrind, where
