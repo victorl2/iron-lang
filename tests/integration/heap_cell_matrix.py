@@ -88,6 +88,7 @@ func by_pointer(p: *Num) -> Int { return p.x }
 func grow(var xs: [String]) { xs.push("b") }
 func put_one(var m: Map[String, String]) { m.put("b", "c") }
 func wipe(a: Arena) { a.reset() }
+func run(f: func() -> Void) { f() }
 func first(xs: [String]) -> String { return xs[0] }
 func size(s: String) -> Int { return s.len() }
 func text_of(p: Pick) -> String {
@@ -140,8 +141,8 @@ KINDS = {
         'view_loop': 'for s in k.view() { println(s) }', 'view_mut': 'for s in k.view_mut() { println(s) }',
         'var_argument': 'grow(k)', 'element': show('k[0]'), 'set': 'k[0] = long(7)', 'loop': 'for s in k { println(s) }',
         'argument': show('first(k)'), 'assign': f'k = [{LONG}, "b"]', 'slice': show('k[0..1].len()'),
-        'in_lambda': 'val f = func() -> String { return first(k) }\n    println(f())',
-        'assign_in_lambda': 'val f = func() -> Void { k = [long(8)] }\n    f()'}),
+        'in_lambda': 'run(func() -> Void { println(first(k)) })',
+        'assign_in_lambda': 'run(func() -> Void { k = [long(8)] })'}),
     'ints': ('[3, 1, 2]', {
         'sum': show('k.sum()'), 'sort': 'k.sort()', 'reverse': 'k.reverse()',
         'add': 'k[1] += 4', 'stages': show('k.map(func(v: Int) -> Int { return v + 1 }).sum()'),
@@ -174,7 +175,7 @@ KINDS = {
         'argument': 'println(text_of(k))', 'binding': 'val c = k\n    println(text_of(c))',
         'assign': 'k = Pick.One(long(9))'}),
     'tuple': ('(long(1), 1)', {
-        'parts': 'val (a, b) = k\n    println("{a} {b}")', 'argument': show('second(k)'),
+        'parts': 'val (s, n) = k\n    println("{s} {n}")', 'argument': show('second(k)'),
         'binding': 'val c = k\n    println("{second(c)}")', 'assign': 'k = (long(9), 2)'}),
     'optional': ('maybe(true)', {
         'test': show('k == null'), 'narrowed': 'if k != null { println(k) }',

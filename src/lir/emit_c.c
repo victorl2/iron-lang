@@ -2667,7 +2667,7 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             return;
         }
     }
-    if (in && in->kind == IRON_LIR_PTR_LOAD && emit_val_is_heap_fat_ptr(fn, in->ptr_load.fp)) {
+    if (in && in->kind == IRON_LIR_PTR_LOAD && in->ptr_load.names_cell) {
         /* The value of a heap or an arena binding lies in its cell: an
          * element of a fixed array, or the implementor inside an interface
          * value, is changed there and not in the value that was read. */
@@ -4901,7 +4901,7 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
                pin->alloca.alloc_type->kind != IRON_TYPE_PTR;
     }
     /* (the value behind a heap or an arena binding) */
-    if (in->kind == IRON_LIR_PTR_LOAD) return emit_val_is_heap_fat_ptr(fn, in->ptr_load.fp);
+    if (in->kind == IRON_LIR_PTR_LOAD) return in->ptr_load.names_cell;
     if (in->kind == IRON_LIR_GET_FIELD && in->field.field) {
         IronLIR_ValueId obj = in->field.object;
         if (emit_val_is_any_fat_ptr(fn, obj) || emit_val_is_heap_ptr(fn, obj) ||
@@ -10299,6 +10299,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     hmput(ctx->fusion_dead, (const void *)dr, true);
                 }
                 break;  /* skip normal CALL emission */
+            }
+        }
+
+        if (instr->call.checks_cell && instr->call.arg_count > 0 && ctx->capture_alias_map) {
+            ptrdiff_t cell_ci = hmgeti(ctx->capture_alias_map, instr->call.args[0]);
+            if (cell_ci >= 0) {
+                Iron_CaptureEntry *cap = &ctx->current_captures[ctx->capture_alias_map[cell_ci].value];
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_check_ptr(%s_e->%s, \"<captured heap binding>\", %u);\n",
+                                    cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
+                                    (unsigned)instr->span.line);
             }
         }
 

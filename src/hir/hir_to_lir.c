@@ -1294,7 +1294,19 @@ static IronLIR_ValueId read_handle_value(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e,
     if (as_handle || !handle_read_as_value(e) || !ctx->current_block ||
         block_is_terminated(ctx->current_block) || !fat_handle_value_source(ctx, v, &source))
         return v;
-    return iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source, e->type, e->span)->id;
+    IronLIR_Instr *read = iron_lir_ptr_load(ctx->current_func, ctx->current_block, v, source,
+                                            e->type, e->span);
+    read->ptr_load.names_cell = true;
+    return read->id;
+}
+
+/* `val c = h`: the value read for the name `h` is the value of `c` from here
+ * on, which is a copy, not the cell of `h`. */
+static void read_is_a_copy(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
+    IronLIR_Instr *def = v != IRON_LIR_VALUE_INVALID &&
+                         v < (IronLIR_ValueId)arrlen(ctx->current_func->value_table)
+                         ? ctx->current_func->value_table[v] : NULL;
+    if (def && def->kind == IRON_LIR_PTR_LOAD) def->ptr_load.names_cell = false;
 }
 
 static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
@@ -9231,7 +9243,9 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     if (expr->method_call.object->kind == IRON_HIR_EXPR_IDENT) {
                         ptrdiff_t ai = hmgeti(ctx->var_alloca_map,
                             expr->method_call.object->ident.var_id);
-                        if (ai >= 0) self_val = ctx->var_alloca_map[ai].value;
+                        /* (The slot of a `heap` box holds its handle.) */
+                        if (ai >= 0 && !handle_cell_type(ctx, expr->method_call.object->ident.var_id))
+                            self_val = ctx->var_alloca_map[ai].value;
                     }
                     TempOwned *temps = NULL;
                     if (self_val == IRON_LIR_VALUE_INVALID) {
@@ -14237,7 +14251,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
              * cells; any other copy gets cells of its own, #483.) */
             bool var_enum_borrows = type && type->kind == IRON_TYPE_ENUM &&
                                     enum_has_boxed_payload(type) && stmt->let.borrows;
-            if (!boxed && !var_is_capture(ctx, vid) && !var_enum_borrows &&
+            /* (A slot that holds the handle of a cell is not dropped: `free`
+             * drops the value in the cell.) */
+            bool var_holds_handle = stmt->let.init && (stmt->let.init->kind == IRON_HIR_EXPR_HEAP ||
+                                                       stmt->let.init->kind == IRON_HIR_EXPR_ARENA_ALLOC);
+            if (!boxed && !var_holds_handle && !var_is_capture(ctx, vid) && !var_enum_borrows &&
                 type_needs_drop(type, ctx->program) && ctx->defer_depth > 0 &&
                 ctx->drop_stacks && ctx->defer_depth <= (int)arrlen(ctx->drop_stacks)) {
                 IronLIR_DropEntry de = { alloca_id, type, false, false, NULL, false, 0, 0, NULL, 0, 0, 0 };
@@ -14364,6 +14382,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                         hmput(ctx->var_alloca_map, vid, own);
                         iron_lir_store(ctx->current_func, ctx->current_block, own, init_val, span);
                     } else {
+                        if (!stmt->let.borrows) read_is_a_copy(ctx, init_val);
                         hmput(ctx->val_binding_map, vid, init_val);
                         hmput(ctx->var_scope_map, vid, cur_scope_id(ctx));
                         /* The value belongs to the scope that first bound it: a
@@ -14657,6 +14676,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                             move_replaced(ctx, &replaced, at, tgt_type, span);
                         else
                             emit_owned_drop(ctx, at, tgt_type, span);
+                        IronLIR_Block *in_b = ctx->current_block;
+                        IronLIR_Instr *given_up = in_b->instr_count > 0
+                                                  ? in_b->instrs[in_b->instr_count - 1] : NULL;
+                        if (at == slot && given_up && given_up->kind == IRON_LIR_CALL)
+                            given_up->call.checks_cell = true;
                     }
                     if (at == slot)
                         iron_lir_store(ctx->current_func, ctx->current_block, slot, val, span);

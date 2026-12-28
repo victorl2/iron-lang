@@ -172,6 +172,17 @@ func in_arena() {
     println("{t} {h[2]} {name_of(c)}")
 }
 
+// A copy has an address of its own.
+func copies() {
+    var k = heap row()
+    val c = k
+    val w = c.view()
+    k[0] = 77
+    println("{w[0] == 77} {w.len()}")
+    free k
+    println("{w[0] == 77}")
+}
+
 // A binding that was not made with `heap` keeps the value itself.
 func plain() {
     var h = [1]
@@ -192,6 +203,7 @@ func main() {
     objects()
     println("{optional(5)}")
     in_arena()
+    copies()
     plain()
     g_list.push(4)
     println("{total(g_list)} {area_of(g_shape)} {g_noisy.n}")
