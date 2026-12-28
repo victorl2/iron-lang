@@ -1305,6 +1305,9 @@ static struct TaskSleep {
 } s_task_sleep[TASK_SLEEP_SLOTS];
 
 static struct TaskSleep *task_sleep_slot(const Iron_Handle *h) {
+    /* Which waiters share a slot would depend on the address, and a seed
+     * would not repeat its run: under a schedule all share one. */
+    if (iron_sched_on) return &s_task_sleep[0];
     uint64_t x = (uint64_t)(uintptr_t)h * 0x9e3779b97f4a7c15u;
     return &s_task_sleep[x >> 58];
 }
