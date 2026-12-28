@@ -10765,15 +10765,50 @@ list (`xs[0].c.take()`).
 
 Left: two objects that own no memory and are equal in every field are taken
 for one another, and a changed one without a `val` field for any other of its
-type; both stop, and neither shows a wrong value. An object that is replaced
-or released under the call, not changed, is not found when it owns no memory,
-was changed since it left, or lies in a variable of its own: the callee reads
-it as it ended.
+type; both stop, and neither shows a wrong value.
+
+**An assignment that replaces such an object (#3233).** A release gives
+`gone_released` an address and a size, so only an object that owns memory and
+is as it left is found there: the bytes of a few numbers can be anything's. An
+assignment knows the type of what it replaces. `replace_ends_nocopy` in
+`hir_to_lir.c` says for which targets, and `$lent_changed_ends(place)` asks
+before anything of the old value is released or overwritten, with the value
+and the indexes evaluated (`$lent_changed_whole`, which goes by the address,
+stays behind the store). Where the store reads the old value to release it,
+the question names that read; elsewhere it names the target by a read of its
+own (`ask_replace_ends`), with the indexes that run code as the store
+evaluated them. That read and what is below it is never written as a
+statement, and does not keep the store's own read from being folded into it
+(`asked_reads` in `iron_lir_compute_inline_eligible`). The index is checked in
+the question (`place_addr_checked`): the store has not checked it yet. The emitter
+writes `IRON_LENT_ENDS_CHECK` with `<T>_lent_objects`, the walk of the note,
+and gathers a row of a list in columns first. `iron_lent_gone_replaced` compares
+each object with the entries of its own type by the rule of a change
+(`gone_changes`): equal, or changed since and not told apart by a `val` field.
+`clear` of a bounded vector and the assignment to a `var` parameter of an
+interface type (`<I>_store_ref`) ask too.
+A variable that some `take()` moves, or that has no initializer, may hold no
+object but zeroes (`$lent_changed_ends_var`): there zeroes are not taken for an
+object that was changed. One without an initializer whose type holds such an
+object starts as zeroes for that reason.
+
+Not stopped: an object that is moved on, or that ends with no assignment (an
+element that is removed and dropped, a list that is cleared, a variable that
+goes out of scope). An assignment of `null` replaces it, as where the object
+has not left. Nothing the program can read differs from what the callee
+has. An object with a `drop` block, which would run there, never gets that
+far: such an element does not leave its array during the round (#2382).
+Not found (#3234): an object that was moved, after it left, into an interface
+value, or behind a list, a map, a `Box` or a handle, when that value as a whole
+is replaced (`kk[0] = [R(99)]`, `m.put(1, R(99))`): the question is asked for
+the objects in the bytes of the target.
 Fixtures: `operand_kept/changed_*_loop_variable_stored_again`,
-`kept_lent_array_loop_variable_stored_again`, `test_track_finds_*` and
+`changed_array_loop_variable_replaced_*`,
+`kept_lent_array_loop_variable_stored_again`,
+`kept_lent_array_loop_variable_others_replaced`, `test_track_finds_*` and
 `test_track_hands_*` in `tests/unit/test_runtime_match_hold.c`, and
 `tests/integration/for_round/lent_stored_again_matrix.py` (288 programs, each
-run 15 times; the suite runs every 29th).
+run 18 times; the suite runs every 29th).
 
 The guard of such a call is taken on a copy of the bytes the round read
 (`_rv`), not on the slot of the array the loop reads them from: the read of

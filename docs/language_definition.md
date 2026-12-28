@@ -8066,8 +8066,8 @@ keeps an operand that is in use by value, in every mode:
   lost other elements, since the loop began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
   nothing. An element that `pop`, `remove` or `take` handed out during the
-  loop is followed to where it was stored: changing the object there while
-  the call runs stops the program. Such an object is known by its value. Two
+  loop is followed to where it was stored: changing or replacing the object
+  there while the call runs stops the program. Such an object is known by its value. Two
   that own no memory and are equal in every field are not told apart, and
   one that was changed after it left is told from others of its type by its
   `val` fields; where nothing tells them apart the program stops. A
