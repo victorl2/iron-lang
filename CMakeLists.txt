@@ -3738,6 +3738,13 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # The benchmark receipts in bench/blood/results are whole and their
+    # numbers follow from their samples (#3371). It measures nothing.
+    if(NOT WIN32)
+        add_test(NAME test_blood_receipts COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/tests/ci/test_blood_receipts.py)
+        set_tests_properties(test_blood_receipts PROPERTIES LABELS "unit" TIMEOUT 300)
+    endif()
     # Generated input of `test` blocks, --fuzz and --replay (#3262).
     add_test(NAME test_blocks_generated
              COMMAND ${Python3_EXECUTABLE}
