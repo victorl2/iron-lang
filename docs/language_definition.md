@@ -8824,6 +8824,37 @@ the program has ("Values that hide state" below).
   that writes it may not overlap: each must be awaited before the spawn
   runs again. In a borrow-checked function this
   replaces the warning `W0604`.
+<!-- unreleased -->
+- **A value lent under another name.** What a task reads through a checked
+  pointer, a list or `var` parameter, the variable of a `for` over a list,
+  a payload a `match` lends or a pointer kept in an object, a list or a
+  global is the storage of someone else, and the code that started the
+  task may reach the same storage by its own name: `board.n = 1` while the
+  task reads `p.n`, with `val p: *Board = board`. While the task may run,
+  neither side may write what the other uses under any name (`E0379`).
+  The checker compares places. A pointer is the place it was made from; a
+  `var` pointer is what it was last given before the task, on every path;
+  a pointer in a list, an object or the result of a call is any it may
+  have been given there. Two fields by different names, two elements by
+  different literal indexes, `len()` and an element, and two locals are
+  apart. A write is what it is for a captured `var`, below; a method that
+  is not `readonly` or `pure` writes all of its receiver, and a call all
+  of a `var` argument and all of each global the function writes. A part
+  of a `shared` object may be that part of any object of the type, unless
+  both are new objects held by locals. Uses under one lock (`val g =
+  m.lock()` before each, on the same `m`) are ordered.
+
+  Two parameters, or a parameter and a global, are one value only when a
+  caller makes them so. The function is accepted, and the call that gives
+  it one value under both names is the error, through any number of
+  functions: `work(board.xs, board)` where `work` starts a task that reads
+  its list and writes its `var` parameter beside it. Give the call a copy,
+  or use the value after the `await`. The stub of a library says which
+  parameters a function gives to a task and which it writes, not in what
+  order, so a call of one that gives one value as both is an error. An
+  object, a tuple, an enum or an optional captured from a `val` is the
+  task's copy and lends nothing.
+<!-- /unreleased -->
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and a `shared` handle to an object that can be written may not be
   sent from a binding the sender uses again, itself or through a second
@@ -9052,6 +9083,32 @@ func main() {
     await t
 }
 ```
+
+<!-- unreleased -->
+The owner writes what the task reads through a pointer; after the `await`
+it may:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+object Board {
+    var best: Int
+    init() {
+        self.best = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    var board = Board()
+    val p: *Board = board
+    val t = spawn("reader") {
+        println("{p.best}")
+    }
+    board.best = 7
+    await t
+}
+```
+<!-- /unreleased -->
 
 A value that hides state does not cross, whatever holds it:
 
@@ -14557,7 +14614,7 @@ codes cited in this manual:
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
-| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
+| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var`<!-- unreleased -->, or a value lent under another name,<!-- /unreleased --> is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |

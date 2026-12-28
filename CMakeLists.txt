@@ -328,6 +328,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_operands.c
     src/analyzer/thread_safety.c
     src/analyzer/borrow_tasks.c
+    src/analyzer/borrow_lent.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_reach.c
     src/analyzer/borrow_elide.c
@@ -2747,6 +2748,19 @@ if(NOT WIN32)
         )
         set_tests_properties(test_view_global_positions PROPERTIES
             LABELS "integration;borrow")
+    endif()
+    # A value a task was lent under one name and its owner uses under
+    # another (#3494): each way to lend it is E0379 in the three modes and
+    # its correct neighbours are accepted. (`--tsan` runs them all.)
+    if(NOT WIN32)
+        add_test(
+            NAME test_lent_names_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/lent_names_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_lent_names_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "lent_names_matrix OK")
     endif()
     # The programs of #2608 (98: a call written in the initializer of a
     # global): each is accepted or rejected as its twin with the call moved
@@ -6709,6 +6723,14 @@ if(Python3_EXECUTABLE)
     # against the source (#1721): every task gets the verdict of the
     # generator's model from both, and with `--same-name` the consumer
     # declares globals with the names of the library's.
+    # Generated programs that lend a value under one name and use it under
+    # another, against a model that knows the storage (#3494).
+    add_test(NAME lent_names_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_names_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_names_fuzz 1 600 -j2)
+    set_tests_properties(lent_names_fuzz PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
     add_test(NAME stub_thread_fuzz
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/stub_thread_fuzz.py
             $<TARGET_FILE:iron> ${CMAKE_BINARY_DIR}/stub_thread_fuzz 1 400)

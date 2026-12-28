@@ -54,6 +54,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
@@ -940,6 +941,9 @@ typedef struct Window {
      * the window is followed in: a task one of them leaves running runs on
      * after the lambda returns (#2353). */
     const struct Via *via;   /* stb_ds */
+    /* Collect the nodes that run while the task may, and compare nothing
+     * (iron_borrow_spawn_window). */
+    Iron_Node ***beside;     /* stb_ds */
 } Window;
 
 /* A lambda around the spawn. One held by a local `val` that is only
@@ -2037,6 +2041,13 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
     if (w->pub && w->pub->is_channel && !s->lost && !w->unended &&
         is_flag_call(n, w->pub->flag, "recv"))
         s->active = false;
+    if (w->beside) {
+        if (!s->active || !iron_flow_final(f)) return;
+        arrput(*w->beside, n);
+        CallArgs called = call_args(w->c->summaries, n);
+        callback_access(w, n, &called);
+        return;
+    }
     if (w->holders && s->active && iron_flow_final(f) && !w->found) {
         /* A field read or written through a handle, and what a call may
          * write: a method does with `self`, and a callee with what it is
@@ -2216,7 +2227,7 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
     }
     /* What another task started in the window does, the starter does as far
      * as the objects without an identity go: both run beside the task. */
-    if (other_task && !w->sym && w->holders) body_access(w, n);
+    if (other_task && !w->sym && (w->holders || w->beside)) body_access(w, n);
     return IRON_FLOW_CLOSURE_SKIP;
 }
 
@@ -3598,6 +3609,56 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
     Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
                  .active_on_entry = !start, .renews = renews };
     return run_window(w, root);
+}
+
+void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
+                              Iron_Node ***beside) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena,
+              .cancel = cancel_flag };
+    Window w = { .c = &c, .start = spawn, .beside = beside };
+    (void)run_window(w, root);
+    ctx_release(&c);
+}
+
+const Iron_Node *iron_borrow_written_place(const Iron_Node *node) { return written_place(node); }
+
+const Iron_Node *iron_borrow_call_receiver(Iron_Program *program,
+                                           const Iron_BorrowSummaries *summaries,
+                                           const Iron_Node *call, bool *may_change) {
+    const Iron_Node *target = iron_borrow_call_target(summaries, call);
+    Ctx c = { .program = program, .summaries = summaries };
+    *may_change = changed_receiver(&c, call, target) != NULL;
+    ctx_release(&c);
+    return call_receiver(call, target);
+}
+
+void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
+                                    const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                                    const Iron_Node *call, const void ***objects) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    CallAccess *acc = NULL;
+    call_accesses(&c, call, &acc);
+    for (ptrdiff_t i = 0; i < arrlen(acc); i++)
+        if (!acc[i].x && !acc[i].reads && acc[i].type) arrput(*objects, acc[i].type);
+    arrfree(acc);
+    ctx_release(&c);
+}
+
+void iron_borrow_type_shared_objects(const Iron_Type *t, const void ***objects) {
+    const void **seen = NULL;
+    reach_types(t, objects, &seen, 0);
+    arrfree(seen);
+}
+
+const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name) { return global_key(g, name); }
+
+const Iron_Type *iron_borrow_global_type(const Iron_Node *g, const char *name) { return global_type(g, name); }
+
+void iron_borrow_hidden_table(Iron_Program *program, bool on) {
+    if (on) hidden_build(program);
+    else hidden_free();
 }
 
 /* Does the task write what `sym` holds, on some path through its body? */

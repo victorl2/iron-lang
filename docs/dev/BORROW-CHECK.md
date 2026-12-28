@@ -3300,6 +3300,83 @@ and what stays accepted in
 `tests/integration/borrow_accept/thread_parallel_for_pointer_near.iron`
 (under ThreadSanitizer in `test_borrow_tsan`).
 
+### A value lent to a task and written under its owner's name (#3494)
+
+An awaited task may capture a checked pointer, a list parameter, a `var`
+parameter and the variable of a loop. The rule for a captured `var` looks
+for uses of the captured *binding* beside the task, so `board.n = k` was
+accepted beside a task that reads `p.n` with `val p: *Board = board`, in
+every mode, and so was each other way to give one storage two names: the
+pointer in a field, a list, a payload or a global, `row` and `rows` of a
+loop, two arguments of one call, an argument and the global it is, a
+part of a `shared` object. Each is a data race under ThreadSanitizer.
+
+**Rule** (`borrow_lent.c`, after the rules of every function, whole
+program). Each use in the task and each use beside it (the window
+`borrow_threads.c` walks for a captured `var`, so an await, a branch and a
+loop mean what they mean there) is taken to its *places*: a root (a local,
+a parameter, a global, a `shared` object by its type, whatever a function
+value touches) and up to 16 steps (a field, an element, what a pointer
+kept in a parameter leads to). `pointed_to` follows a pointer to what it
+was made from and `follow_local` a local to everything it is given; a
+`var` pointer has what the last assignment that every path to the task
+passes gave it, or a later one. Two uses are `E0379` when their roots may
+be one, no step tells them apart, one writes, and no lock is held at both
+(`locks_at`). A pair in which both sides name the binding itself, or a
+handle, is left to the rules that were there.
+
+**At a call.** A pair with a parameter on a side that is not decided in
+the function is a fact of it (`Pair`), as for #2305: every call places it
+through the arguments (`use_at_call`), where it is reported, dropped, or a
+fact of the caller, to a fixed point. A function has at most 32 exact
+pairs; past them only the roots are kept, which ends a recursion that adds
+a step each time. A call through an interface takes the pairs of every
+implementor, one of an unknown function value those of every function with
+as many parameters.
+
+**Not lent.** What a task captures from a `val` by copy (an object, a
+tuple, an enum, an optional) and an object parameter by value, whose
+owner's write stops the program while the call runs ("a value that is in
+use was changed").
+
+**Precision.** The callee is known by its summary: a `var` argument is
+written whole, a global a callee writes is written whole. The model calls
+a refusal that needs this `coarse` and fails on any other.
+
+**The handle of a global.** A `shared` object is known by its type. A
+function that writes `g.v` beside a task that holds `val h = g` is refused
+so (the rule for handles does not see it: the call has no handle), and any
+other `shared Cell` would be too. It is told apart when `g` is the only
+handle to its object (`sole_handle`): a global `val`, not `pub`, made with a new object
+that holds no handle, whose name only reaches into it (`g.f`, `g.m()`) in
+the whole program. Once `g` is copied, stored, returned, given to a
+function or asked for a `weak`, any handle of its type may be it.
+
+Not found: a function that writes the object of a global through a local
+(`val n = g`, `n.v = 3`) is not known to write the global (#3664).
+
+**Cost.** Nothing for a program with no task: one walk for a `spawn`. The
+calls are visited only when some function has a pair. The cache is not
+concerned: the pass runs after it and stores nothing in it.
+
+**Libraries.** The stub of a library carries no pairs. `library_pairs`
+makes them from what it says, `task(q), writes(b)`: each parameter given
+to a task against each other parameter and global the function writes, so
+a library that awaits before it writes is refused such a call too.
+
+**Model.** `tests/fuzz/lent_names_fuzz.py`, on its own: programs of
+pointers, references, lists of pointers, loop variables, handles, a global
+and functions of one to three parameters, run by a model that knows the
+storage and orders events with vector clocks. Seeds 1 to 6000, before and
+after: 235 races accepted, 355 refused by this rule, 135 by others; none
+accepted, 608 and 110. `tests/integration/lent_names_matrix.py` holds
+each form and each near miss in the three modes, and under ThreadSanitizer
+with `--tsan`.
+
+One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
+(#2339), which stops at a stale pointer on every run. The rule does not ask
+whether a channel puts the write before the read, as for a captured `var`.
+
 ### One value under two names of a function with a parallel `for` (#2305)
 
 The element rule (#2215) knows a value by its root binding. Two roots a
@@ -15349,8 +15426,8 @@ initializer of a global, on which the loan rules do not run
 (`_global_initializer`). Two that are not of this rule and are open for
 every pointer: a closure made before the pointer is stored in the `var`
 it captures (#2338, `_closure_stored_later`) and a task that reads the
-pointer after the function ended what it points into (#2339,
-`_task_reads`). And one of B3: a loop over a list behind the pointer
+pointer after the function freed what it points into (#2339; a place
+assigned beside the task is `E0379` since #3494, `_task_reads`). And one of B3: a loop over a list behind the pointer
 whose body calls a method of the value that replaces the object the list
 is in (#2341, `for_list_behind_iface_pointer_replaced_inside`). A receiver replaced while its own method
 runs is the B3 gap of the table below (the four `receiver_*` programs of
