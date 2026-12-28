@@ -2566,6 +2566,12 @@ int iron_build(const char *source_path, const char *output_path,
      * backend package (ml_backend.h), which is looked up below. */
     if (iron_detect_import(source, source_path, "ml", &detect_arena)) {
         opts.use_ml = true;
+        if (s_virtual_tasks) {
+            /* libtorch keeps the gradient mode and the like for each OS
+             * thread, and a task would leave them behind. */
+            fprintf(stderr, "error: a program that imports ml cannot be built with IRON_TASKS=virtual yet\n");
+            return 1;
+        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/ml.iron",
                                 line_markers);

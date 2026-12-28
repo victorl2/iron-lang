@@ -75,12 +75,13 @@ void __sanitizer_finish_switch_fiber(void *fake, const void **bottom_old, size_t
 #pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 #endif
 
-/* The locks of this file, as unseen as the rest of it. */
+/* iron_spin.h, as unseen by the sanitizer as the rest of this file. */
 static __attribute__((noinline)) void vt_lock_slow(iron_spin_t *l) {
     unsigned round = 0;
-    do iron_spin_wait(&round);
-    while (atomic_load_explicit(&l->held, memory_order_relaxed) ||
-           atomic_exchange_explicit(&l->held, true, memory_order_acquire));
+    do {
+        iron_spin_wait(&round);
+    } while (atomic_load_explicit(&l->held, memory_order_relaxed) ||
+             atomic_exchange_explicit(&l->held, true, memory_order_acquire));
 }
 static inline void vt_lock(iron_spin_t *l) {
     if (__builtin_expect(atomic_exchange_explicit(&l->held, true, memory_order_acquire), 0)) vt_lock_slow(l);
@@ -1430,7 +1431,8 @@ static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
             __builtin_ia32_pause();
         }
     }
-    while (atomic_exchange_explicit(&m->state, 2, memory_order_acquire) != 0) {
+    for (;;) {
+        if (atomic_exchange_explicit(&m->state, 2, memory_order_acquire) == 0) return;
         iron_sched_point();
         Waiter w;
         waiter_init(&w, m, NULL);
