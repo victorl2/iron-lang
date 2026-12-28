@@ -529,6 +529,45 @@ void test_utf8_to_utf16_argument_errors(void) {
     TEST_ASSERT_TRUE(all_aa(buf, 4));
 }
 
+/* The count passes over ASCII in blocks (#3276): it must be what stepping
+ * from lead byte to lead byte gives, for any bytes, wherever a block ends
+ * and however a text is put together. */
+static size_t count_by_steps(const char *d, size_t n) {
+    size_t c = 0;
+    for (size_t i = 0; i < n; c++) {
+        unsigned char ch = (unsigned char)d[i];
+        i += ch < 0x80 ? 1 : (ch & 0xE0) == 0xC0 ? 2 : (ch & 0xF0) == 0xE0 ? 3 : 4;
+    }
+    return c;
+}
+
+void test_codepoint_count_matches_steps_for_any_bytes(void) {
+    enum { SIZE = 400 };
+    char text[SIZE];
+    uint32_t r = 12345;
+    /* One byte in `rare` is not ASCII; 1 makes every byte arbitrary. */
+    static const unsigned rare[] = {1, 3, 20, 100, 1000};
+    for (size_t kind = 0; kind < sizeof rare / sizeof rare[0]; kind++) {
+        for (size_t n = 0; n <= SIZE; n++) {
+            for (size_t i = 0; i < n; i++) {
+                r = r * 1664525u + 1013904223u;
+                text[i] = (char)((r >> 8) % rare[kind] == 0 ? (r >> 24) | 0x80 : (r >> 24) & 0x7f);
+            }
+            Iron_String whole = iron_string_from_cstr(text, n);
+            TEST_ASSERT_EQUAL_UINT64(count_by_steps(text, n), iron_string_codepoint_count(&whole));
+            size_t cut = n ? r % n : 0;
+            Iron_String head = iron_string_from_cstr(text, cut);
+            Iron_String tail = iron_string_from_cstr(text + cut, n - cut);
+            Iron_String joined = iron_string_concat_append(&head, &tail);
+            TEST_ASSERT_EQUAL_UINT64(count_by_steps(text, n), iron_string_codepoint_count(&joined));
+            iron_string_release(&joined);
+            iron_string_release(&tail);
+            iron_string_release(&head);
+            iron_string_release(&whole);
+        }
+    }
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -541,6 +580,7 @@ int main(void) {
     RUN_TEST(test_empty_string);
     RUN_TEST(test_codepoint_count_ascii);
     RUN_TEST(test_codepoint_count_utf8);
+    RUN_TEST(test_codepoint_count_matches_steps_for_any_bytes);
     RUN_TEST(test_string_equals_same);
     RUN_TEST(test_string_equals_different);
     RUN_TEST(test_string_equals_different_length);

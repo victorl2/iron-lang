@@ -173,7 +173,7 @@ const char *emit_object_type_name(const char *name, EmitCtx *ctx) {
  * The returned string is arena-allocated or a static literal. */
 /* C symbols the runtime and standard library headers declare (Iron_log_info,
  * Iron_time_now, ...), set by the build before emission, and the C names
- * of the program's free functions that would collide with one (#524):
+ * of the program's functions and methods that would collide with one (#524):
  * those get an Iron_u_ prefix instead of Iron_. */
 static struct { char *key; bool value; } *g_reserved_c_names = NULL;
 static struct { char *key; char *value; } *g_func_renames = NULL;
@@ -202,7 +202,7 @@ void emit_plan_func_renames(IronLIR_Module *module) {
     if (!module || shlen(g_reserved_c_names) == 0) return;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *f = module->funcs[fi];
-        if (!f || !f->name || !f->is_user_func || f->is_extern) continue;
+        if (!f || !f->name || (!f->is_user_func && !f->is_user_method) || f->is_extern) continue;
         if (strcmp(f->name, "main") == 0) continue;
         char cname[512];
         snprintf(cname, sizeof(cname), "Iron_%s", f->name);
@@ -216,6 +216,18 @@ void emit_plan_func_renames(IronLIR_Module *module) {
 
 const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
     if (!name) return "NULL";
+    /* The dispatcher of an interface method. A name of the program that
+     * starts with `_iron_` is encoded, and the length tells where the
+     * interface's name ends, so nothing else has this C name. */
+    size_t iface_len = iron_lir_dispatcher_iface_len(name);
+    if (iface_len > 0) {
+        size_t cap = strlen(name) + 48;
+        char *buf = (char *)iron_arena_alloc(arena, cap, 1);
+        if (!buf) iron_oom_abort("emit_helpers.c:emit_mangle_func_name dispatcher");
+        snprintf(buf, cap, "Iron__iron_dispatch%zu_%.*s_%s", iface_len, (int)iface_len, name,
+                 name + iface_len + 1);
+        return buf;
+    }
     /* The generated process entry point calls this exact C symbol. */
     if (strcmp(name, "main") == 0) return "Iron_main";
     /* Builtins already have an Iron_ namespace and cannot be redeclared by
@@ -1729,14 +1741,21 @@ const char *emit_vname(IronLIR_ValueId id) {
 /* The synthetic parameter id denotes the value at the incoming address.
  * Keeping it an lvalue also lets a nested call reborrow the same storage. */
 static _Thread_local const IronLIR_Func *lent_params_func;
-void emit_set_lent_parameters(const IronLIR_Func *fn) {
+static _Thread_local EmitCtx *lent_params_ctx;
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx) {
     lent_params_func = fn;
+    lent_params_ctx = ctx;
 }
 
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id) {
     if (lent_params_func && id > 0 && id <= (IronLIR_ValueId)lent_params_func->param_count &&
         lent_params_func->param_is_lent && lent_params_func->param_is_lent[id - 1]) {
-        iron_strbuf_appendf(sb, "(*%s)", emit_vname(id));
+        const Iron_Type *pt = lent_params_func->params[id - 1].type;
+        if (lent_params_ctx && iron_type_lends_plain(pt))
+            iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, %s)",
+                                emit_type_to_c(pt, lent_params_ctx), emit_vname(id));
+        else
+            iron_strbuf_appendf(sb, "(*%s)", emit_vname(id));
         return;
     }
     iron_strbuf_appendf(sb, "%s", emit_vname(id));
@@ -5774,24 +5793,19 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */
 
-/* `Iron_<type lowercased>`: the prefix of a user method's C name. The
- * method lowering in hir_to_lir.c lowercases the type name up to its first
- * `_`, so an instance of a generic key object keeps its type arguments as
- * they are (`Iron_tagged__String_hash`; lowercasing them all named an
- * undefined `Iron_tagged__string_hash`). */
-static const char *hash_method_prefix(EmitCtx *ctx, const char *type_name) {
-    size_t n = strlen(type_name);
-    char *buf = (char *)iron_arena_alloc(ctx->arena, n + 6, 1);
-    if (!buf) iron_oom_abort("emit_helpers.c:hash_method_prefix");
-    memcpy(buf, "Iron_", 5);
-    bool lower = true;
-    for (size_t i = 0; i < n; i++) {
-        char c = type_name[i];
-        if (c == '_') lower = false;
-        buf[5 + i] = (lower && c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
-    }
-    buf[5 + n] = '\0';
-    return buf;
+/* The C name of method `method` of a key object. The method lowering in
+ * hir_to_lir.c lowercases the type name up to its first `_`, so an instance
+ * of a generic key object keeps its type arguments as they are
+ * (`Iron_tagged__String_hash`; lowercasing them all named an undefined
+ * `Iron_tagged__string_hash`). */
+static const char *hash_method_name(EmitCtx *ctx, const char *type_name, const char *method) {
+    size_t cap = strlen(type_name) + strlen(method) + 2;
+    char *buf = (char *)iron_arena_alloc(ctx->arena, cap, 1);
+    if (!buf) iron_oom_abort("emit_helpers.c:hash_method_name");
+    snprintf(buf, cap, "%s_%s", type_name, method);
+    for (size_t i = 0; buf[i] && buf[i] != '_'; i++)
+        if (buf[i] >= 'A' && buf[i] <= 'Z') buf[i] = (char)(buf[i] + ('a' - 'A'));
+    return emit_mangle_func_name(buf, ctx->arena);
 }
 
 /* The interface `Hashable`, the one interface type that is a key type. */
@@ -5825,12 +5839,12 @@ static const char *hash_key_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *
         case IRON_TYPE_OBJECT: {
             if (!k->object.decl || !k->object.decl->name) return NULL;
             const char *tc = emit_type_to_c(k, ctx);
-            const char *lower = hash_method_prefix(ctx, k->object.decl->name);
+            const char *hash_c = hash_method_name(ctx, k->object.decl->name, "hash");
             bool lent = hash_self_lent(k);
             Iron_StrBuf sb = iron_strbuf_create(96);
-            iron_strbuf_appendf(protos, "int64_t %s_hash(%s%s self);\n", lower, tc,
+            iron_strbuf_appendf(protos, "int64_t %s(%s%s self);\n", hash_c, tc,
                                 lent ? " const *" : "");
-            iron_strbuf_appendf(&sb, "iron_hash_u64((uint64_t)%s_hash(%sk))", lower,
+            iron_strbuf_appendf(&sb, "iron_hash_u64((uint64_t)%s(%sk))", hash_c,
                                 lent ? "" : "*");
             const char *r = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
             iron_strbuf_free(&sb);
@@ -5840,7 +5854,7 @@ static const char *hash_key_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBuf *
             /* A `Hashable` key (#1214): through the hash() dispatcher,
              * declared with the dispatchers in the prototypes. */
             if (hash_key_is_hashable_iface(k))
-                return "iron_hash_u64((uint64_t)Iron_hashable_hash(*k))";
+                return "iron_hash_u64((uint64_t)Iron__iron_dispatch8_Hashable_hash(*k))";
             return NULL;
         default: return NULL;
     }
@@ -5854,13 +5868,13 @@ static const char *hash_key_eq_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBu
      * equal, and an implementor's equals sees only its own type. */
     if (hash_key_is_hashable_iface(k))
         return "((a->tag & ~IRON_IFACE_REF) == (b->tag & ~IRON_IFACE_REF) && "
-               "Iron_hashable_equals(*a, *b))";
+               "Iron__iron_dispatch8_Hashable_equals(*a, *b))";
     if (k->kind == IRON_TYPE_INTERFACE) return NULL;
     if (k->kind != IRON_TYPE_OBJECT) return "(*a == *b)";
     if (!k->object.decl || !k->object.decl->name) return NULL;
     const char *tc = emit_type_to_c(k, ctx);
     const char *name = k->object.decl->name;
-    const char *lower = hash_method_prefix(ctx, name);
+    const char *equals_c = hash_method_name(ctx, name, "equals");
     /* A key type the program never constructs (a `Counter[Pt]()` whose
      * table stays empty): its Hashable conversion is not emitted (dead
      * implementor), so the comparison, which can never run, must not
@@ -5879,16 +5893,16 @@ static const char *hash_key_eq_expr(EmitCtx *ctx, const Iron_Type *k, Iron_StrBu
     bool lent = hash_self_lent(k);
     const char *self_arg = lent ? "a" : "*a";
     iron_strbuf_appendf(protos,
-        "bool %s_equals(%s%s self, Iron_Hashable other);\n"
+        "bool %s(%s%s self, Iron_Hashable other);\n"
         "static inline Iron_Hashable Iron_Hashable_from_%s(%s val);\n",
-        lower, tc, lent ? " const *" : "", name, tc);
+        equals_c, tc, lent ? " const *" : "", name, tc);
     Iron_StrBuf sb = iron_strbuf_create(160);
     if (indirect)
         iron_strbuf_appendf(&sb,
-            "({ Iron_Hashable _hb = Iron_Hashable_from_%s(*b); bool _r = %s_equals(%s, _hb); "
-            "iron_mem_free(_hb.data.%s); _r; })", name, lower, self_arg, name);
+            "({ Iron_Hashable _hb = Iron_Hashable_from_%s(*b); bool _r = %s(%s, _hb); "
+            "iron_mem_free(_hb.data.%s); _r; })", name, equals_c, self_arg, name);
     else
-        iron_strbuf_appendf(&sb, "%s_equals(%s, Iron_Hashable_from_%s(*b))", lower, self_arg,
+        iron_strbuf_appendf(&sb, "%s(%s, Iron_Hashable_from_%s(*b))", equals_c, self_arg,
                             name);
     const char *r = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
     iron_strbuf_free(&sb);
