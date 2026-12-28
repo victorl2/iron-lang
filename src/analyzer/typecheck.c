@@ -6758,14 +6758,19 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
     }
     /* copy() duplicates a dynamic list and take() moves its buffer out,
      * leaving the receiver empty, so take() needs a mutable receiver.
-     * Fixed-size arrays and bounded vectors are plain values. */
-    if (strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
+     * Fixed-size arrays and bounded vectors are plain values: they have no
+     * storage of their own for free() to give back either (#2345). */
+    bool frees = strcmp(m, "free") == 0;
+    if (frees || strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
         if (arr_type->array.size >= 0 || arr_type->array.is_bounded) {
             char msg[256];
             snprintf(msg, sizeof(msg), "'%s' is only available on dynamic lists, not '%s'",
                      m, iron_type_to_string(arr_type, ctx->arena));
             emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
-                       "fixed-size arrays and bounded vectors are copied by value");
+                       !frees ? "fixed-size arrays and bounded vectors are copied by value"
+                       : arr_type->array.is_bounded
+                           ? "a bounded vector has no storage to give back; use clear() to end its elements"
+                           : "a fixed-size array has no storage to give back; it ends with its scope");
             return result;
         }
         if (m[0] == 'c' && nocopy_element(arr_type->array.elem))
@@ -6796,10 +6801,12 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
         (void)iterated_collection_changed(ctx, mc->object, mc->span,
                                     strcmp(m, "push") == 0 || strcmp(m, "insert") == 0
                                         ? "add to" : "remove from");
-    /* Mutating a list or array needs a mutable path to it (#174). */
+    /* Mutating a list or array needs a mutable path to it (#174). free()
+     * too: through a parameter that is only read it ended the storage of
+     * the caller's list, which the caller freed again (#2345). */
     if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "set") == 0 ||
         strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 ||
+        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 || frees ||
         strcmp(m, "sort") == 0 || strcmp(m, "set_unchecked") == 0) {
         check_array_mutable(ctx, mc->object, mc->span, "modify");
     }
