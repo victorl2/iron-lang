@@ -12920,8 +12920,8 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  * code names the binding `vid` where that could release a part of its
  * value. Reading a part of it as a value (an operand, the value of a
  * binding or an assignment, an index, an argument of a type that owns
- * nothing) and asking a list or a String for its length or an element
- * release nothing, and neither does writing a part that owns nothing.
+ * nothing), copying it, and asking a list or a String for its length or an
+ * element release nothing, and neither does writing a part that owns nothing.
  * Everything else that names it counts. `uses` are identifiers that stand
  * for the arm's own view of the subject, which are not looked at. */
 typedef struct {
@@ -12993,7 +12993,9 @@ static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool r
         if (builtin && (strcmp(m, "get") == 0 || strcmp(m, "get_unchecked") == 0))
             return expr_may_replace(w, o, read) ||
                    exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, true);
-        bool asks = builtin && (strcmp(m, "len") == 0 || strcmp(m, "is_empty") == 0);
+        /* (`x.copy()`, "$copy" once lowered, reads x; "$take" moves it.) */
+        bool asks = (builtin && (strcmp(m, "len") == 0 || strcmp(m, "is_empty") == 0)) ||
+                    (m && strcmp(m, "$copy") == 0);
         return expr_may_replace(w, o, asks) ||
                exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, asks);
     }
