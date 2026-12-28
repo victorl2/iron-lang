@@ -142,7 +142,8 @@ enum {
     HTTP_E_HEADERS_TOO_LARGE = 13,
     HTTP_E_BODY_TOO_LARGE = 14,
     HTTP_E_CLOSED = 16,
-    HTTP_E_OUT_OF_MEMORY = 17
+    HTTP_E_OUT_OF_MEMORY = 17,
+    HTTP_E_CANCELLED = 18
 };
 
 #define HTTP_LAST_NAME_CAP 4097
@@ -301,6 +302,8 @@ static int64_t http_last_end(int64_t code) {
             http_last.kind = HTTP_E_TIMED_OUT; return code;
         case IRON_ERR_NET_NO_MEMORY:
             http_last.kind = HTTP_E_OUT_OF_MEMORY; return code;
+        case IRON_ERR_NET_CANCELLED:
+            http_last.kind = HTTP_E_CANCELLED; return code;
         default: break;
     }
     if (http_last.tls_failed && iron_tls_error_code(&http_last.tls) == code) {
@@ -319,6 +322,17 @@ static int64_t http_last_end(int64_t code) {
     else if (strcmp(http_last.phase, "receive") == 0) http_last.kind = HTTP_E_RECEIVE;
     else http_last.kind = HTTP_E_CONNECT;
     return code;
+}
+
+/* Begins a call that may wait, in `phase`. True when the task was asked to
+ * stop before it: the call then ends as Cancelled without having touched
+ * the network (#3348). One under way ends at its next wait. */
+static bool http_last_begin_wait(int64_t timeout, const char *phase) {
+    http_last_begin(timeout);
+    if (!iron_task_cancelled()) return false;
+    http_last.phase = phase;
+    http_last_end(IRON_ERR_NET_CANCELLED);
+    return true;
 }
 
 int64_t iron_http_last_code(void) { return http_last.code; }
@@ -1798,7 +1812,7 @@ Iron_HttpServer Iron_http__listen(Iron_String host, int64_t port) {
 Iron_HttpConnection Iron_httpserver__accept(Iron_HttpServer server,
                                             int64_t timeout) {
     Iron_HttpConnection out = { -1, 0 };
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "accept")) return out;
     http_last.phase = "accept";
     if (timeout < 0) {
         http_last_end(http_bad_argument("timeout"));
@@ -2011,8 +2025,8 @@ static int64_t https_accept_tcp(Iron_HttpsServer server, int64_t timeout,
 
 Iron_HttpsPendingConnection Iron_httpsserver__accept_tcp(
     Iron_HttpsServer server, int64_t timeout) {
-    Iron_HttpsPendingConnection out;
-    http_last_begin(timeout);
+    Iron_HttpsPendingConnection out = { -1, 0 };
+    if (http_last_begin_wait(timeout, "accept")) return out;
     http_last_end(https_accept_tcp(server, timeout, &out));
     return out;
 }
@@ -2038,10 +2052,11 @@ static int64_t https_handshake(Iron_HttpsPendingConnection connection,
     Iron_TcpSocket socket = { pending->fd, 0 };
     Iron_TlsServerContext *context = pending->context;
     free(pending);
-    if (timeout < 0) {
+    /* (the connection is consumed, whatever the handshake gives) */
+    if (timeout < 0 || iron_task_cancelled()) {
         Iron_tcpsocket_close(socket);
         iron_tls_server_context_free(context);
-        return http_bad_argument("timeout");
+        return timeout < 0 ? http_bad_argument("timeout") : IRON_ERR_NET_CANCELLED;
     }
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     Iron_TlsStreamResult tls = iron_tls_server_accept(
@@ -2090,7 +2105,7 @@ void Iron_httpspendingconnection_close(Iron_HttpsPendingConnection connection) {
 Iron_HttpsConnection Iron_httpsserver__accept(Iron_HttpsServer server,
                                               int64_t timeout) {
     Iron_HttpsConnection out = { -1, 0 };
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "accept")) return out;
     if (timeout < 0) {
         http_last.phase = "accept";
         http_last_end(http_bad_argument("timeout"));
@@ -2405,7 +2420,7 @@ Iron_HttpRequest Iron_httpconnection__read_request(Iron_HttpConnection connectio
                                                     int64_t max_body_bytes,
                                                     int64_t timeout) {
     Iron_HttpRequest out = http_request_empty();
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "receive")) return out;
     void *hold = NULL;
     int refused = iron_net_hold(connection.fd, connection.stamp, &hold);
     if (refused) {
@@ -2425,7 +2440,7 @@ Iron_HttpRequest Iron_httpsconnection__read_request(Iron_HttpsConnection connect
                                                      int64_t max_body_bytes,
                                                      int64_t timeout) {
     Iron_HttpRequest out = http_request_empty();
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "receive")) return out;
     HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
         HTTP_HANDLE_TLS_CONNECTION, connection.tls);
     if (!state) {
@@ -2636,7 +2651,7 @@ static int64_t send_response_transport(HttpTransport transport,
 int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
                                   Iron_HttpResponse response,
                                   bool keep_alive, int64_t timeout) {
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "send")) return http_last.code;
     void *hold = NULL;
     int refused = iron_net_hold(connection.fd, connection.stamp, &hold);
     if (refused) {
@@ -2652,7 +2667,7 @@ int64_t Iron_httpconnection__send(Iron_HttpConnection connection,
 int64_t Iron_httpsconnection__send(Iron_HttpsConnection connection,
                                    Iron_HttpResponse response,
                                    bool keep_alive, int64_t timeout) {
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "send")) return http_last.code;
     HttpTlsConnection *state = (HttpTlsConnection *)http_handle_pin(
         HTTP_HANDLE_TLS_CONNECTION, connection.tls);
     if (!state) {
@@ -2901,7 +2916,7 @@ Iron_HttpResponse Iron_http__request(Iron_String method, Iron_String url,
                                       int64_t max_body_bytes, bool insecure,
                                       int64_t timeout) {
     Iron_HttpResponse out = http_response_empty();
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "connect")) return out;
     Iron_String no_ca = http_str("");
     if (http_last_end(http_request_once(method, url, headers, body,
                                         max_body_bytes, timeout, no_ca,
@@ -2915,7 +2930,7 @@ Iron_HttpResponse Iron_http__request_with_ca(
     Iron_String method, Iron_String url, Iron_String headers, Iron_String body,
     int64_t max_body_bytes, Iron_String ca_file, int64_t timeout) {
     Iron_HttpResponse out = http_response_empty();
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "connect")) return out;
     if (http_last_end(http_request_once(method, url, headers, body,
                                         max_body_bytes, timeout, ca_file,
                                         false, &out)) != 0)
@@ -3050,8 +3065,11 @@ static HttpClientSlot *http_client_acquire(HttpClientState *client,
             }
         }
         int remaining = Iron_deadline_remaining_ms(deadline);
-        if (remaining <= 0 || !http_client_wait(client, remaining)) {
-            *error = IRON_ERR_NET_TIMEOUT;
+        int slice = iron_task_wait_slice(remaining);
+        bool cancelled = iron_task_cancelled();
+        if (cancelled || remaining <= 0 ||
+            (!http_client_wait(client, slice) && slice == remaining)) {
+            *error = cancelled ? IRON_ERR_NET_CANCELLED : IRON_ERR_NET_TIMEOUT;
             http_client_unlock(client);
             return NULL;
         }
@@ -3228,7 +3246,7 @@ static int64_t http_client_request(
             headers, headers_length, body, body_length, deadline);
         if (error) {
             http_client_slot_close(slot);
-            if (attempt == 0 && retry_safe && was_reused &&
+            if (attempt == 0 && retry_safe && was_reused && error != IRON_ERR_NET_CANCELLED &&
                 Iron_deadline_remaining_ms(deadline) > 0) continue;
             break;
         }
@@ -3244,6 +3262,7 @@ static int64_t http_client_request(
                 error == IRON_ERR_TLS_IO ||
                 error == IRON_ERR_HTTP_TRUNCATED_MESSAGE;
             if (attempt == 0 && retry_safe && was_reused && stale_transport &&
+                error != IRON_ERR_NET_CANCELLED &&
                 Iron_deadline_remaining_ms(deadline) > 0) {
                 http_response_reset(out);
                 continue;
@@ -3262,7 +3281,7 @@ Iron_HttpResponse Iron_httpclient__request(
     Iron_String headers_value, Iron_String body_value,
     int64_t max_body_bytes, int64_t timeout) {
     Iron_HttpResponse out = http_response_empty();
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "pool")) return out;
     /* Pinned for the whole request: a close in another task waits for it
      * (and makes a request waiting for a connection return at once). */
     HttpClientState *client = (HttpClientState *)http_handle_pin(
@@ -4157,7 +4176,7 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
 Iron_HttpConnection Iron_httppollernative_next(int64_t h, int64_t timeout) {
     HttpPollerState *st = (HttpPollerState *)(intptr_t)h;
     Iron_HttpConnection out = { -1, 0 };
-    http_last_begin(timeout);
+    if (http_last_begin_wait(timeout, "accept")) return out;
     http_last.phase = "accept";
     if (!st) {
         http_last_end(IRON_ERR_NET_CLOSED);
@@ -4219,8 +4238,13 @@ Iron_HttpConnection Iron_httppollernative_next(int64_t h, int64_t timeout) {
             code = IRON_ERR_NET_TIMEOUT;
             break;
         }
+        if (iron_task_cancelled()) {
+            code = IRON_ERR_NET_CANCELLED;
+            break;
+        }
         int wait = remaining;
         if ((uint64_t)wait > sweep_every) wait = (int)sweep_every;
+        wait = iron_task_wait_slice(wait);
         http_poller_wait(st, wait);
         if (timeout == 0 && !st->ready_count && !st->closed && st->fail_sys == 0) {
             code = IRON_ERR_NET_TIMEOUT;

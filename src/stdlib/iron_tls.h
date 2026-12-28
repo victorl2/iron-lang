@@ -25,7 +25,9 @@ typedef enum {
     IRON_TLS_WRITE = 10,
     IRON_TLS_CLOSED_BY_PEER = 11,   /* detail: the phase, "handshake" or "write" */
     IRON_TLS_TIMED_OUT = 12,        /* detail: the phase, "handshake", "read" or "write" */
-    IRON_TLS_OUT_OF_MEMORY = 13
+    IRON_TLS_OUT_OF_MEMORY = 13,
+    IRON_TLS_CANCELLED = 14         /* the task was asked to stop (#3348); detail: as TIMED_OUT.
+                                     * The modules built on TLS report their own Cancelled. */
 } Iron_TlsErrorKind;
 
 /* What a failed TLS operation knows. A plain value: it owns nothing and
@@ -81,7 +83,7 @@ typedef struct {
 /* The code of iron_errors.h the modules built on TLS still report until
  * they carry the record themselves (#1881, #1882, #1885): 0 for
  * IRON_TLS_OK, IRON_ERR_NET_TIMEOUT for a TIMED_OUT, IRON_ERR_NET_NO_MEMORY
- * for an OUT_OF_MEMORY, an IRON_ERR_TLS_* otherwise. */
+ * for an OUT_OF_MEMORY, IRON_ERR_NET_CANCELLED for a CANCELLED, an IRON_ERR_TLS_* otherwise. */
 int64_t iron_tls_error_code(const Iron_TlsError *error);
 
 /* The thread's last TLS error. Every function below that fails records its

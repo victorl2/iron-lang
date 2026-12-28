@@ -345,6 +345,7 @@ add_library(iron_compiler STATIC
     src/analyzer/diag_json.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
+    src/analyzer/unread_result.c
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
@@ -1304,6 +1305,18 @@ add_test(NAME diag_result_discarded
         -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.forbidden
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
 
+# W0620 where the failure is held and never looked at (#3274): a task that
+# nothing awaits, a name that is never read. result_unread.iron marks each
+# line that must warn; no other line may. The language server agrees.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME diag_result_unread
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_unread.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(diag_result_unread PROPERTIES
+        PASS_REGULAR_EXPRESSION "result_unread OK" TIMEOUT 600)
+endif()
+
 # A call or field read on a receiver that already failed adds no error.
 add_test(NAME diag_error_receiver
     COMMAND ${CMAKE_COMMAND}
@@ -1722,10 +1735,10 @@ if(NOT WIN32)
     set -e; \
     F=\"${CMAKE_SOURCE_DIR}/src/stdlib/iron_time_web.c\"; \
     test -f \"$F\" || { echo 'FAIL: iron_time_web.c missing'; exit 1; }; \
-    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
+    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_sleep_ns Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
       grep -q \"$sym\" \"$F\" || { echo \"FAIL: $sym missing from iron_time_web.c\"; exit 1; }; \
     done; \
-    echo 'OK: all 9 iron_time.h symbols present in iron_time_web.c'"
+    echo 'OK: all 10 iron_time.h symbols present in iron_time_web.c'"
     )
     set_tests_properties(test_iron_time_web_symbols PROPERTIES
         LABELS "unit;web-portability"
@@ -2528,6 +2541,31 @@ if(NOT WIN32)
             LABELS "integration;tsan" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
+    endif()
+    # TaskGroup (#3348): requests to stop that race with the end of a task,
+    # as they are, under schedules and under the thread sanitizer; answers
+    # nobody reads under valgrind; panics, misuse and a wait that goes on.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_group
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/task_group.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_group PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
+    # ch.close() and ch.next() (#3611): a close that races with those that
+    # send, receive and wait, as task_group above.
+    if(NOT WIN32)
+        add_test(
+            NAME test_channel_close
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/channel_close.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_channel_close PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "channel_close OK")
     endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read

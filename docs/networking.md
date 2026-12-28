@@ -107,25 +107,31 @@ For JSON POST requests, use `Http.post_json`. Literal braces must be escaped
 because unescaped `{...}` is Iron string interpolation:
 
 ```iron
-val response = Http.post_json(
+match Http.post_json(
     "http://127.0.0.1:8080/api/items",
     "\{\"name\":\"anvil\"\}",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 `Http.request(method, url, headers, body, max_body_bytes, timeout)` is the
 bounded general form:
 
 ```iron
-val response = Http.request(
+match Http.request(
     "PUT",
     "http://127.0.0.1:8080/api/items/42",
     "Authorization: Bearer dev-token\r\nContent-Type: application/json",
     "\{\"name\":\"hammer\"\}",
     1048576,  -- maximum decoded response body
     5000,     -- complete request budget
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 User headers are raw `Name: value` lines separated by CRLF, written
@@ -205,8 +211,12 @@ func serve(server: HttpServer) {
     while served < 100 {
         match HttpServer.accept(server, 60000) {
             Result.Ok(connection) -> {
+                -- Nothing awaits this task, so it reports its own failure.
                 spawn("connection") {
-                    return handle(connection)
+                    match handle(connection) {
+                        Result.Ok(_) -> {}
+                        Result.Err(e) -> println("request failed: {e}")
+                    }
                 }
                 served += 1
             }
@@ -312,20 +322,26 @@ exact include and library paths it validated to that compiler, including
 Homebrew's keg-only OpenSSL location.
 
 ```iron
-val response = Http.get("https://example.com/api/status", 5000)
+match Http.get("https://example.com/api/status", 5000) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 Private PKI and local development certificates can be supplied explicitly for
 GET or any custom REST method:
 
 ```iron
-val response = Http.get_with_ca(
+match Http.get_with_ca(
     "https://localhost:8443/",
     "cert.pem",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 
-val created = Http.request_with_ca(
+match Http.request_with_ca(
     "POST",
     "https://localhost:8443/api/items",
     "Content-Type: application/json",
@@ -333,7 +349,10 @@ val created = Http.request_with_ca(
     1048576,
     "cert.pem",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 `Http.get_insecure` and `Http.request_insecure` are explicitly unsafe
@@ -463,7 +482,7 @@ func main() {
                 }
                 Result.Err(e) -> println("receive failed: {e}")
             }
-            val closed = WebSocket.close(socket, 1000, "done", 5000)
+            val _ = WebSocket.close(socket, 1000, "done", 5000)
         }
         Result.Err(e) -> {
             match e {
@@ -561,6 +580,7 @@ Every call after it, through any copy, fails with `WebSocketError.Closed`.
 | `Closed` | this program closed or aborted the socket, or already sent its close frame | |
 | `Transport(number, text, inside)` | the connection ended or failed without a close frame | the system's error number (0 for a plain end of the stream), its text, and whether a frame or a message of several frames was cut |
 | `TimedOut(usable)` | the deadline passed | whether the socket is still usable |
+| <!-- unreleased -->`Cancelled(usable)` | the task was asked to stop ([a task that is asked to stop](#a-task-that-is-asked-to-stop)) | whether the socket is still usable, as for `TimedOut`<!-- /unreleased --> |
 | `Failed` | an earlier receive or send stopped inside a frame | |
 | `OutOfMemory` | | |
 
@@ -801,6 +821,7 @@ A status outside 2xx is not a failure: it is `Ok(response)` with
 | `Send(errno, message, sent)` | Sending failed, for example because the peer went away; `sent` is the bytes sent before it. |
 | `Receive(status, errno, message)` | Receiving failed, for example a connection reset. |
 | `TimedOut(phase, status, timeout)` | The budget of `timeout` milliseconds ended. `phase` says where: `"connect"`, `"tls"`, `"send"`, `"receive"`, `"pool"` (an `HttpClient` request waiting for a free connection) or `"accept"` (`accept`, `accept_tcp` and `HttpPoller.next` with nothing to return). |
+| <!-- unreleased -->`Cancelled(phase, status)` | The task was asked to stop ([a task that is asked to stop](#a-task-that-is-asked-to-stop)). `phase` is one of those of `TimedOut`: up to `"tls"`, and in `"pool"`, nothing of the request was sent; from `"send"` on the server may have acted on it.<!-- /unreleased --> |
 | `Truncated(status, received)` | The peer closed before the message was complete; `received` is the bytes of the message that arrived. `Truncated(0, 0)` from `read_request` is a client that closed a connection it no longer uses. |
 | `Malformed(status, part)` | The message is not HTTP; `part` is what was wrong: `"status line"`, `"request line"`, `"target"`, `"host"`, `"header"`, `"content-length"`, `"transfer-encoding"`, `"chunk"`, `"trailer"`, `"expect"`, `"informational"` (too many 1xx responses and no final one). |
 | `UnsupportedTransfer(status)` | A transfer coding other than `chunked`. |
@@ -929,6 +950,7 @@ The variants of `NetError`, each with what the failure knows:
 | `PermissionDenied(endpoint, errno)` | The system refused, for example a privileged port. |
 | `Reset(endpoint, errno, written)` | The connection was reset or aborted, or the peer no longer reads; `written` is the bytes a write got out before it. |
 | `TimedOut(endpoint, timeout, written)` | The budget of `timeout` milliseconds ended; `written` as for `Reset`. |
+| <!-- unreleased -->`Cancelled(endpoint, written)` | The task was asked to stop ([a task that is asked to stop](#a-task-that-is-asked-to-stop)); `written` as for `Reset`.<!-- /unreleased --> |
 | `MessageTooLarge(endpoint, length)` | A datagram of `length` bytes is larger than can be sent. |
 | `OutOfMemory` | |
 | `Closed` | The program closed the socket, before the call or while it waited. |
@@ -952,6 +974,49 @@ returns within a tenth of a second). None of them can reach a file or
 socket the program opened since, even when the system gave it the same
 descriptor number. Closing a listener is how an accept loop in another task
 is told to stop.
+<!-- unreleased -->
+
+### A task that is asked to stop
+
+A task of a `TaskGroup` can be asked to stop (manual, section 7.6): by
+`g.cancel()`, by a time limit, by the winner of a `race`. A call of `net`, `http`
+or `websocket` that waits then ends within about ten milliseconds with the case
+`Cancelled` of its error, and one that is made afterwards sends nothing and
+takes nothing. The time limits of the calls stay as they are.
+
+`Cancelled` means that the answer is not known, not that nothing happened.
+A request that was sent stays sent:
+
+```iron
+func order(url: String) -> String {
+    match Http.post_json(url, "\{\"buy\":100}", 5000) {
+        Result.Ok(response) -> return "answered {response.status}"
+        Result.Err(e) -> {
+            match e {
+                HttpError.Cancelled(phase, _) -> {
+                    if phase == "send" or phase == "receive" { return "may be out: ask the broker" }
+                    return "not sent"
+                }
+                else -> return "failed: {e}"
+            }
+        }
+    }
+}
+
+func main() {
+    val g = TaskGroup()
+    val t = spawn("order", g) { return order("http://127.0.0.1:8080/orders") }
+    println(g.await_within(500, t))
+}
+```
+
+A `TcpSocket.write` that ended this way says how much went out. A
+`WebSocket` whose `Cancelled` holds `true` can be used again, by a task that was
+not asked; with `false` a frame was cut and the connection has failed.
+`close` and `abort` always work: `WebSocket.close` in such a task sends its close
+frame and does not wait for the peer's. A name that the system is looking up for
+`Net.tcp_dial` or for a client is waited for; `Net.lookup_host` is not.
+<!-- /unreleased -->
 
 ## UDP
 
@@ -1079,7 +1144,7 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
                 connection, Http.json_response(200, "\{\"ok\":true}"), request.keep_alive, 5000)
             if sent.is_ok() and request.keep_alive {
                 -- A connection the poller cannot watch is closed by park.
-                poller.park(connection)
+                val _ = poller.park(connection)
             } else {
                 poller.discard(connection)
             }
@@ -1139,7 +1204,7 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) {
             val sent = HttpConnection.send_response_keep_alive(
                 connection, Http.text_response(200, "ok"), request.keep_alive, 5000)
             if sent.is_ok() and request.keep_alive {
-                poller.park(connection)
+                val _ = poller.park(connection)
             } else {
                 poller.discard(connection)
             }

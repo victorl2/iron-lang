@@ -527,6 +527,11 @@ error: 70000 is not a port
 no such file: /nonexistent/iron_llms.txt
 ```
 
+A `Result` that nothing reads warns (`W0620`): a call that returns one as a
+statement<!-- unreleased -->, a `val r = f()` whose `r` is never used, and a task that returns
+one and is never awaited (`spawn("x") { return f() }`): use `match` inside
+a detached task<!-- /unreleased -->. `val _ = f()` drops it on purpose.
+
 `net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
@@ -635,6 +640,73 @@ for by nothing, and the end of `main` stops it. A handle waits for ever when
 its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
+
+A receiver that does not know how many items come reads with `ch.next()`, a
+`T?` that is `null` once the channel was closed with `ch.close()` and is empty.
+Close it when nobody sends any more: `send` on a closed channel stops the
+program, and so does `recv` when no item is left.
+
+```iron
+func main() {
+    val lines = Channel[String](2)
+    val reader = spawn("reader") {
+        var n = 0
+        while true {
+            val line = lines.next()
+            if line == null { break }
+            n += line.len()
+        }
+        return n
+    }
+    for word in ["one", "two", "three"] { lines.send(word) }
+    lines.close()
+    println("{await reader}")
+}
+```
+
+```output
+11
+```
+
+To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
+the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
+waits for its tasks and gives their own answers, an `Ok` that came late too. The
+end of the group waits for all its tasks without asking them to stop.
+
+```iron
+func count(limit: Int) -> Int {
+    var n = 0
+    while n < limit and not Tasks.cancelled() { n += 1 }
+    return n
+}
+
+func main() {
+    val g = TaskGroup()
+    val slow = spawn("slow", g) { return count(4000000000000000000) }
+    val n = g.await_within(20, slow)        -- after 20 ms asks the task to stop
+    println("{n < 4000000000000000000}")
+    val a = spawn("a", g) { return count(10) }
+    val b = spawn("b", g) { return count(20) }
+    val both = g.all([a.take(), b.take()])  -- in the order given; an Err asks the rest to stop
+    println("{both[0]} {both[1]}")
+    g.cancel()                              -- asks every task of g; does not wait
+}
+```
+
+```output
+true
+10 20
+```
+
+`g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`
+(as at the end of a closed channel),
+`ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
+MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
+`WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
+plain `recv`, `send`, `lock` or `await` keeps waiting: do not use `recv()` in a task
+that has to stop. A cancelled request may already have been sent: look at the
+phase, the bytes or the flag before repeating it.
 <!-- /unreleased -->
 
 ## Standard library
@@ -647,7 +719,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
-| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
+| `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
 | `log` | `Log` | `info`, `warn`, `error`, `debug`, `set_level` |

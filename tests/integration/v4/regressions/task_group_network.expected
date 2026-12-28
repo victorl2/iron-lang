@@ -1,0 +1,24 @@
+read: written; Cancelled, nothing written; Cancelled, nothing written
+the peer: got hello, then 0 bytes
+write: Cancelled, a part written
+accept: Cancelled, nothing written
+recvfrom: Cancelled, nothing written
+dial, asked before: Cancelled, nothing written
+lookup, asked before: Cancelled, nothing written
+the server has POST /order
+order: Cancelled(receive, 0); Cancelled(connect, 0)
+the server has GET /holds
+for a connection of the pool: Cancelled(pool, 0)
+the other request: status 200
+accept: Cancelled(accept, 0)
+poller: Cancelled(accept, 0)
+the TLS handshake: Cancelled(tls, 0)
+the peer has text subscribe
+receive: Cancelled(usable true); Cancelled(usable true)
+the peer has close 1000
+the server has a client
+connect: Cancelled(undelivered true)
+the server has the statement
+insert: Cancelled(undelivered false), open false; Closed
+for a connection of the pool: Cancelled(undelivered true), held: true
+the server has something else

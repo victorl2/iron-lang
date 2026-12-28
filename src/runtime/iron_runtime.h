@@ -2211,6 +2211,12 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+/* `ch.send(v)` on a closed channel, and `ch.recv()` on one that is empty too
+ * (#3611). Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* A ranked lock taken while the thread holds one whose rank is not higher
  * (#3344). Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -3307,6 +3313,8 @@ typedef struct Iron_Handle {
     void           *result;
     void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
     bool            lent_stop;  /* iron_lent_awaited_take of the starter */
+    void           *token;      /* started in a TaskGroup (#3348), or NULL */
+    bool            failed;     /* the result is a Result.Err */
     /* What it runs: one of the two. */
     void          (*fn)(void *);
     void          (*result_fn)(void *, struct Iron_Handle *);
@@ -3327,6 +3335,38 @@ void *iron_task_await(Iron_IronTaskTicket *ticket);
  * `handle` is not used again. */
 void iron_handle_detach(Iron_Handle *handle);
 
+/* ── TaskGroup: tasks that can be asked to stop (#3348) ──────────────────────
+ * Manual 7.6. A task started in a group can be asked to stop; whoever asks
+ * waits for it. The waits that end early look at the request themselves:
+ * nothing is ever stopped in the middle. */
+typedef struct IronTaskGroup IronTaskGroup;
+uint8_t *IronTaskGroupOpen(void);
+/* Waits for every task of the group. */
+void     IronTaskGroupClose(uint8_t *group);
+void     IronTaskGroupCancel(uint8_t *group);
+/* The group of the next bound spawn of this thread, set by generated code
+ * right before it starts the task. */
+extern _Thread_local IronTaskGroup *iron_task_group_next;
+
+/* Was the task this thread runs asked to stop? False outside a group. */
+bool iron_task_cancelled(void);
+bool IronTaskCancelled(void);   /* Tasks.cancelled() */
+/* How long a wait that cannot be woken may last before it looks at the
+ * request again: `ms` itself in a task nobody can ask to stop. */
+int  iron_task_wait_slice(int ms);
+/* Can the task this thread runs be asked to stop? */
+bool iron_task_in_group(void);
+/* In such a task: waits until the time is over or the task is asked to stop. */
+void iron_task_sleep_ms(int64_t ms);
+
+/* The tasks given to one await_within, all or race. `add` takes them over
+ * from their handles, the wait gives them back finished and ends the watch. */
+uint8_t *IronTaskWatchOpen(uint8_t *group, int64_t count, const char *call);
+void     IronTaskWatchAdd(uint8_t *watch, Iron_IronTaskTicket *ticket);
+void     IronTaskWatchWithin(uint8_t *watch, int64_t ms);
+void     IronTaskWatchAll(uint8_t *watch);
+int64_t  IronTaskWatchRace(uint8_t *watch);
+
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
  * (may be NULL), for the message when the system refuses the thread. */
@@ -3345,25 +3385,37 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
  */
 typedef struct Iron_Channel Iron_Channel;
 
-/* Channel API */
-Iron_Channel *Iron_channel_create(int capacity);
-/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
- * with the Iron line of the call (#1878). */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line);
-#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
+/* Channel API. `Channel[T](capacity)` holds items of `item_size` bytes: put
+ * moves the item in, take moves the oldest one out. A capacity below 1 or
+ * above INT_MAX is a panic with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line);
+#define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
+bool          Iron_channel_put(Iron_Channel *ch, const void *item);
+bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
+/* No item goes in any more, and those that wait are woken (#3611). put then
+ * answers false, its item still the caller's; take does once the items that
+ * were queued are gone. A second close does nothing. */
+void          Iron_channel_close(Iron_Channel *ch);
+/* take, in a task that can be asked to stop (#3348): false once it was, and
+ * then the items stay in the channel, or as take does. */
+bool          Iron_channel_recv_or_stop(Iron_Channel *ch, void *out);
+/* put, in such a task: false also when the channel is full and the task was
+ * asked to stop, and then `item` is still the caller's. */
+bool          Iron_channel_send_or_stop(Iron_Channel *ch, const void *item);
 void          Iron_channel_retain(Iron_Channel *ch);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
-void         *Iron_channel_recv(Iron_Channel *ch);
-bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
-void          Iron_channel_destroy(Iron_Channel *ch);
-/* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
- * each still-queued box payload before freeing the box (NULL = free only —
- * the historical behavior Iron_channel_destroy preserves). The per-T glue
- * (emit_helpers.c) passes the element type's destructor trampoline when T
- * has a drop/close obligation. */
+/* The items nobody received are given to `elem_drop`, in their slots; the
+ * per-T glue (emit_helpers.c) passes the destructor of the element type
+ * when it has one. */
 void          Iron_channel_destroy_with(Iron_Channel *ch,
                                         void (*elem_drop)(void *));
+void          Iron_channel_destroy(Iron_Channel *ch);
+/* A channel of pointers, for C callers. */
+Iron_Channel *Iron_channel_create(int capacity);
+bool          Iron_channel_send(Iron_Channel *ch, void *item);
+void         *Iron_channel_recv(Iron_Channel *ch);
+bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
 /* ── Iron_Mutex (value-wrapping mutex) ───────────────────────────────────────
  * Wraps a value so that all access must go through lock/unlock.

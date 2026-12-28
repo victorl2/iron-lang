@@ -95,6 +95,7 @@ pub func mysql_error_text(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(_, _, message) -> message
         MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Cancelled(_) -> "the request was stopped"
         MysqlError.Tls(tls, _) -> tls_error_text(tls)
         MysqlError.Protocol(message) -> message
         MysqlError.PacketTooLarge(size, limit) -> "a packet of {size} bytes from the server exceeds max_allowed_packet ({limit})"
@@ -122,6 +123,7 @@ pub func mysql_error_text(e: MysqlError) -> String {
 pub func db_status(e: MysqlError) -> Int {
     return match e {
         MysqlError.Network(_, _, _, _) -> 503
+        MysqlError.Cancelled(_) -> 503
         MysqlError.Tls(_, _) -> 503
         MysqlError.Protocol(_) -> 503
         MysqlError.PacketTooLarge(_, _) -> 503

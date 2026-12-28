@@ -1,0 +1,51 @@
+-- A TaskGroup under the borrow checker (#3348): a write that an `await` in
+-- the block orders, new objects given on a channel, what a lock guards, and
+-- the three calls that wait for a list of tasks.
+object Order {
+    var qty: Int
+    init(qty: Int) { self.qty = qty }
+}
+
+func filled(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs { n += x }
+    return n
+}
+
+func sends(g: TaskGroup, ch: Channel[shared Order], n: Int) -> Task[Bool] {
+    val t = spawn("sends", g) { return ch.send_or_stop(shared Order(n)) }
+    return t.take()
+}
+
+func main() {
+    val g = TaskGroup()
+    val ch = Channel[shared Order](4)
+    val total = Mutex(0)
+    val xs = [1, 2, 3]
+    var written = 0
+    val lends = spawn("lends", g) {
+        written = 5
+        return filled(xs)
+    }
+    val sum = await lends
+    println("{sum} {written}")
+    val sent = g.all([sends(g, ch, 1), sends(g, ch, 2)])
+    println("{sent[0]} {sent[1]}")
+    for i in range(4) {
+        spawn("adds", g) {
+            val l = total.lock()
+            l.set(l.get() + 1)
+        }
+    }
+    val takes = spawn("takes", g) {
+        var qty = 0
+        for i in range(2) {
+            val m = ch.recv_or_stop()
+            if m != null { qty += m.qty }
+        }
+        return qty
+    }
+    println("{g.await_within(3600000, takes)}")
+    val first = g.race([sends(g, ch, 3)])
+    println("{first[0]}")
+}

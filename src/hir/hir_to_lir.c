@@ -22,6 +22,7 @@
 #include "lir/c_names.h"
 #include "diagnostics/diagnostics.h"
 #include "analyzer/types.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
 #include "vendor/stb_ds.h"
@@ -9406,6 +9407,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             const char *on = type->object.decl->name;
             const char *fname = NULL;
             const Iron_Type *res_elem = NULL;   /* see emit_resolve_resource_calls */
+            const Iron_Type *glue_elem = NULL;  /* the same, for a call that is given no value of it */
             /* Mutex.new(v) -> Iron_Mutex_<T>_new ; Channel.new(cap) ->
              * Iron_Channel_<T>_new ; FileHandle.open(path) ->
              * Iron_FileHandle_adopt. */
@@ -9420,11 +9422,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = expr->method_call.arg_count > 1 ? "Iron_Mutex_%s_new_ranked" : "Iron_Mutex_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "Channel") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
-                       strcmp(on, "Channel") == 0) {
-                /* Channel.new(capacity) is element-agnostic: it constructs an
-                 * opaque Iron_Channel* via the runtime create. The per-T glue
-                 * is only needed for send/recv, so no elem is required here. */
-                fname = "Iron_channel_create_i64";
+                       strcmp(on, "Channel") == 0 && type->object.elem) {
+                /* The ring holds the items themselves, so the runtime is
+                 * told their size (#3542). The argument is the capacity,
+                 * not a value of the element type. */
+                fname = "Iron_Channel_%s_new";
+                glue_elem = type->object.elem;
             } else if (strcmp(ns, "RWLock") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "RWLock") == 0 && type->object.elem) {
                 fname = expr->method_call.arg_count > 1 ? "Iron_RWLock_%s_new_ranked" : "Iron_RWLock_%s_new";
@@ -9472,7 +9475,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 int cargc = (int)arrlen(cargs);
                 IronLIR_Instr *cref = iron_lir_func_ref(ctx->current_func,
                     ctx->current_block, fname, NULL, span);
-                cref->func_ref.res_elem = res_elem;
+                cref->func_ref.res_elem = res_elem ? res_elem : glue_elem;
                 IronLIR_Instr *ccall = iron_lir_call(ctx->current_func,
                     ctx->current_block, NULL, cref->id, cargs, cargc, type, span);
                 release_owned_temps(ctx, &ftemps, span);
@@ -9626,8 +9629,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = strcmp(m, "get") == 0 ? "Iron_MutexGuard_%s_get" : "Iron_MutexGuard_%s_set";
                 res_elem = elem;
             } else if (strcmp(rn, "Channel") == 0 &&
-                       (strcmp(m, "send") == 0 || strcmp(m, "recv") == 0) && elem) {
-                fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send" : "Iron_Channel_%s_recv";
+                       (iron_channel_sends(m) || iron_channel_receives(m) ||
+                        strcmp(m, "close") == 0) && elem) {
+                fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send"
+                      : strcmp(m, "recv") == 0 ? "Iron_Channel_%s_recv"
+                      : strcmp(m, "next") == 0 ? "Iron_Channel_%s_next"
+                      : strcmp(m, "close") == 0 ? "Iron_Channel_%s_close"
+                      : strcmp(m, "send_or_stop") == 0 ? "Iron_Channel_%s_send_or_stop"
+                                                       : "Iron_Channel_%s_recv_or_stop";
                 res_elem = elem;
             } else if (strcmp(rn, "FileHandle") == 0 && strcmp(m, "close") == 0) {
                 fname = "Iron_FileHandle_close";
@@ -9690,7 +9699,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                      * the lock or the channel from then on, likewise. */
                     bool lends = is_hash && hash_method_lends_arg(m, i);
                     bool takes = (is_hash && !lends) ||
-                                 (res_elem && (strcmp(m, "set") == 0 || strcmp(m, "send") == 0));
+                                 (res_elem && (strcmp(m, "set") == 0 || iron_channel_sends(m)));
                     if (lends) {
                         av = note_operand(ctx, &htemps, ae, av,
                                           operand_needs_hold(ctx, expr->method_call.args,

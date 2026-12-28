@@ -606,6 +606,7 @@ a connection that cannot answers every command with `MysqlError.Closed`
 | `BadUrl(message)` | the URL does not parse; the message names the part (`invalid port`) | none |
 | `PoolTimeout(waited, max)` | no pooled connection within `acquire_timeout` milliseconds; `max` is the pool's size | none was handed out |
 | `PoolClosed` | the pool was closed | none was handed out |
+| <!-- unreleased -->`Cancelled(not_delivered)` | the task was asked to stop (manual, section 7.6), before the call or while it waited: for the server, for a connection, or for the pool | not usable when a command was under way or the connection was being made, usable when the call had not begun<!-- /unreleased --> |
 | `ResultTooLarge` | the rows do not fit in 4 GiB | not usable |
 | `LocalInfile` | the server asked for a local file (`LOAD DATA LOCAL INFILE`), which is refused | usable |
 | `OutOfMemory` | an allocation failed | ask `is_open()` |
@@ -618,6 +619,11 @@ read, or the connection could not be made: the dial, the TLS handshake or
 the server's greeting failed before any statement was sent), so repeating it cannot
 run it twice. `false` means it may have run: an `INSERT` or a `COMMIT`
 whose reply was lost must be checked, not repeated blindly.
+<!-- unreleased -->The value of `Cancelled` answers the same question: a task that was asked to stop
+while it waited for the reply to an `INSERT` gets `Cancelled(false)`. The
+connection is closed then, so the server rolls back a transaction that was open;
+a `COMMIT` that was under way may have taken effect. A pooled connection that a
+cancelled task gives back is closed too, and the pool opens another.<!-- /unreleased -->
 
 ```iron
 func safe_to_repeat(e: MysqlError) -> Bool {

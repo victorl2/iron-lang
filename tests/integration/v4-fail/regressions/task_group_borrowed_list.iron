@@ -1,0 +1,9 @@
+-- @expected-error: E0328
+-- The end of a group waits for its tasks, and still a task without an
+-- await in its block borrows no list: the list below ends before the
+-- group does (#3348).
+func main() {
+    val g = TaskGroup()
+    val xs = [1, 2]
+    spawn("t", g) { println("{xs[0]}") }
+}

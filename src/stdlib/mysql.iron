@@ -61,6 +61,13 @@ enum MysqlError {
     -- of a reply was read; always true for a connection that could not
     -- be made). The connection is no longer usable.
     Network(Int, Int, String, Bool),
+    -- The task was asked to stop (TaskGroup, manual 7.6), before the call
+    -- or while it waited. True: the command is known not to have reached
+    -- the server, as for Network. False: the server may have received it
+    -- and may have carried it out. A command that had begun leaves the
+    -- connection no longer usable; the server then rolls its transaction
+    -- back.
+    Cancelled(Bool),
     -- A TLS failure: what TLS knows (TlsError: tls.iron), and the same
     -- not-delivered flag. The connection is no longer usable.
     Tls(TlsError, Bool),
@@ -132,6 +139,7 @@ object MysqlFailure {
     -- this is called at once.
     readonly func error() -> MysqlError {
         if self.server { return MysqlError.Server(self.code, self.sqlstate, self.message) }
+        if self.code == 1025 { return MysqlError.Cancelled(self.undelivered) }
         if self.tls { return MysqlError.Tls(__tls_error(), self.undelivered) }
         if self.code >= 1000 and self.code < 1100 { return MysqlError.Network(self.code, self.a, self.message, self.undelivered) }
         if self.code == 7001 { return MysqlError.Auth(self.message) }

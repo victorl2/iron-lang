@@ -1,0 +1,168 @@
+-- ch.close() and ch.next() (#3611, manual 7.2): what is queued is still
+-- received in order, the end is null every time, and those that wait are
+-- woken.
+interface Shape { readonly func area() -> Int }
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+
+object Batch {
+    val name: String
+    val rows: [Int]
+    val wide: [Int; 4]
+}
+
+nocopy object Token {
+    val id: Int
+    drop { println("drop {self.id}") }
+}
+
+func num(x: Int?) -> Int {
+    if x == null { return 0 }
+    return x
+}
+
+val logged = Channel[String](8)
+
+func drain(ch: Channel[Int]) -> Int {
+    var sum = 0
+    while true {
+        val item = ch.next()
+        if item == null { break }
+        sum += item
+    }
+    return sum
+}
+
+func in_order() {
+    val ch = Channel[Int](5)
+    for i in range(5) { ch.send(i + 1) }
+    ch.close()
+    val a = ch.next()
+    val b = ch.recv()
+    val c = ch.recv_or_stop()
+    println("{num(a)} {b} {num(c)} {drain(ch)}")
+    println("{ch.next() == null} {ch.next() == null} {ch.recv_or_stop() == null}")
+    ch.close()
+    println("{ch.next() == null} {ch.send_or_stop(9)} {ch.next() == null}")
+}
+
+func values() {
+    val shapes = Channel[Shape](2)
+    shapes.send(Square(3))
+    shapes.close()
+    val s = shapes.next()
+    if s != null { println("area {s.area()}") }
+    println("{shapes.next() == null}")
+
+    val batches = Channel[Batch](2000)
+    for i in range(1500) { batches.send(Batch("b{i}", [i, i], [i, i, i, i])) }
+    batches.close()
+    var good = 0
+    while true {
+        val b = batches.next()
+        if b == null { break }
+        if b.name == "b{good}" and b.rows.sum() == 2 * good and b.wide[3] == good { good += 1 }
+    }
+    println("{good} in order")
+}
+
+func dropped() {
+    val ch = Channel[Token](2)
+    ch.send(Token(1))
+    ch.send(Token(2))
+    ch.close()
+    println("sent {ch.send_or_stop(Token(3))}")
+    val t = ch.next()
+    if t != null { println("took {t.id}") }
+}
+
+func woken_receivers() {
+    val ch = Channel[Int](2)
+    var tasks: [Task[Int]] = []
+    for i in range(3) {
+        val t = spawn("reader") { return drain(ch) }
+        tasks.push(t.take())
+    }
+    for i in range(100) { ch.send(i) }
+    ch.close()
+    var sum = 0
+    while tasks.len() > 0 { sum += await tasks.pop() }
+    println("readers {sum}")
+}
+
+-- A sender that waits for room is told that its item did not go in.
+func woken_sender() {
+    val ch = Channel[Int](1)
+    ch.send(1)
+    val g = TaskGroup()
+    val t = spawn("sender", g) { return ch.send_or_stop(2) }
+    ch.close()
+    println("sender {await t} {drain(ch)}")
+}
+
+-- `next` goes on in a task that was asked to stop, as `recv` does.
+func asked_to_stop() {
+    val ch = Channel[Int](1)
+    val g = TaskGroup()
+    g.cancel()
+    val whole = spawn("whole", g) { return drain(ch) }
+    for i in range(10) { ch.send(1) }
+    ch.close()
+    println("whole {await whole}")
+
+    val jobs = Channel[Int](1)
+    val h = TaskGroup()
+    val ends = spawn("ends", h) {
+        val none = jobs.recv_or_stop() == null
+        return none and not Tasks.cancelled()
+    }
+    jobs.close()
+    println("closed and not asked {await ends}")
+}
+
+func say(text: String) { logged.send(text) }
+
+func producer(ch: Channel[Int], n: Int) -> Int {
+    defer ch.close()
+    for i in range(n) {
+        if i == 3 { return i }
+        ch.send(i)
+    }
+    return n
+}
+
+func main() {
+    in_order()
+    values()
+    dropped()
+    woken_receivers()
+    woken_sender()
+    asked_to_stop()
+
+    val ch = Channel[Int](1)
+    val p = spawn("producer") { return producer(ch, 10) }
+    println("deferred {drain(ch)} {await p}")
+
+    val handle = shared Channel[Int](2)
+    val other = handle
+    other.send(4)
+    other.close()
+    println("shared {num(handle.next())} {handle.next() == null}")
+
+    val w = spawn("log") {
+        say("one")
+        say("two")
+        logged.close()
+    }
+    var lines = 0
+    while true {
+        val line = logged.next()
+        if line == null { break }
+        println(line)
+        lines += 1
+    }
+    await w
+    println("{lines} lines")
+}

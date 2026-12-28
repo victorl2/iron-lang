@@ -1270,7 +1270,7 @@ void iron_sched_init_from_env(void) {
 void iron_sched_point_slow(void) {}
 void iron_sched_why_slow(const char *what, const char *name) { (void)what; (void)name; }
 void iron_sched_refuse_slow(const char *what) { (void)what; }
-bool iron_sched_sleep_ms(int64_t ms) { (void)ms; return false; }
+bool iron_sched_sleep_ns(int64_t ns) { (void)ns; return false; }
 bool iron_sched_clock(bool wall, uint64_t *ns) { (void)wall; (void)ns; return false; }
 static bool sched_spin(void) { return false; }
 
@@ -1638,21 +1638,43 @@ void iron_rwlock_wrunlock(iron_rwlock_t *l) {
 }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
-/* Bounded wait on CLOCK_REALTIME (may jump during an NTP slew; accepted). */
+/* A wait with a limit. `Time.sleep` in a task of a TaskGroup and its time
+ * limits rest on it, so it does not follow the wall clock where the system
+ * has a wait on another one (glibc 2.30, macOS): a clock set back an hour
+ * would have made it an hour longer. */
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30))
+#define IRON_COND_CLOCKWAIT 1
+#define TIMEDWAIT_CLOCK CLOCK_MONOTONIC
+/* (declared only with _GNU_SOURCE) */
+int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *until);
+#elif !defined(__APPLE__)
+#define TIMEDWAIT_CLOCK CLOCK_REALTIME
+#endif
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
     bool expired;
     if (sched_cond_wait(COND(cv), MUTEX(lock), timeout_ms, &expired))
         return expired ? IRON_TIMEDWAIT_EXPIRED : IRON_TIMEDWAIT_OK;
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+#if defined(__APPLE__)
+    ts.tv_sec  = timeout_ms / 1000;
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    int rc = pthread_cond_timedwait_relative_np(COND(cv), MUTEX(lock), &ts);
+#else
+    clock_gettime(TIMEDWAIT_CLOCK, &ts);
     ts.tv_sec  += timeout_ms / 1000;
     ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) {
         ts.tv_sec  += 1;
         ts.tv_nsec -= 1000000000L;
     }
+#ifdef IRON_COND_CLOCKWAIT
+    int rc = pthread_cond_clockwait(COND(cv), MUTEX(lock), TIMEDWAIT_CLOCK, &ts);
+#else
     int rc = pthread_cond_timedwait(COND(cv), MUTEX(lock), &ts);
+#endif
+#endif
     if (rc == 0)          return IRON_TIMEDWAIT_OK;
     if (rc == ETIMEDOUT)  return IRON_TIMEDWAIT_EXPIRED;
     return IRON_TIMEDWAIT_ERROR;
@@ -2095,7 +2117,7 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  *   Windows: a console control handler runs in a thread of its own and
  *     interrupts nothing, so the handler sets an event and the sleep of
  *     the main thread waits on that event with the time as its limit
- *     (iron_os_sleep_ms). */
+ *     (iron_os_sleep_ns). */
 /* Written by a handler in any thread and read by any thread: only through
  * the atomic builtins, which are safe in a signal handler. */
 static int os_shutdown_signo = 0;
@@ -2145,7 +2167,7 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
     }
 }
 
-/* Time.sleep on Windows, ms > 0. A sleep of the main thread ends when the
+/* Time.sleep and Time.sleep_ns on Windows, ns > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
  * As on POSIX, a signal that was recorded while the main thread was awake
  * cuts no later sleep: the event is cleared when the sleep begins.
@@ -2177,7 +2199,7 @@ static bool os_sleep_by_timer(void) {
     }
     return route == 1;
 }
-void iron_os_sleep_ms(int64_t ms) {
+void iron_os_sleep_ns(int64_t ns) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
     if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
     if (ev) {
@@ -2197,7 +2219,7 @@ void iron_os_sleep_ms(int64_t ms) {
      * step is the 0x7fffffff ms of the wait with a limit. */
     const uint64_t unit = 10000u;                      /* 100 ns in a ms */
     const uint64_t longest = (uint64_t)0x7fffffffu * unit;
-    uint64_t whole = (uint64_t)ms > UINT64_MAX / unit ? UINT64_MAX : (uint64_t)ms * unit;
+    uint64_t whole = ((uint64_t)ns + 99u) / 100u;
     LARGE_INTEGER freq, start, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);

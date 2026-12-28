@@ -1,0 +1,6 @@
+-- @expected-error: E0326
+-- A parallel `for` runs on a Pool: a TaskGroup has no workers (#3348).
+func main() {
+    val g = TaskGroup()
+    for i in range(3) parallel(g) { println("x") }
+}

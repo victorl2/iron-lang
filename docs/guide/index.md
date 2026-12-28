@@ -10,6 +10,9 @@ One page per topic, each readable on its own: the rules, a compiled example for 
 - [generics-and-interfaces](generics-and-interfaces.md): interfaces, type parameters, function values
 - [borrow-checking](borrow-checking.md): what is refused, what stops at run time, how to write around it
 - [concurrency](concurrency.md): tasks, channels, locks, parallel loops
+<!-- unreleased -->
+- [cancellation](cancellation.md): task groups; asking tasks to stop, time limits, the first answer of several
+<!-- /unreleased -->
 - [projects](projects.md): packages, files, commands, code of others
 - [testing](testing.md): test blocks and assertions
 - [ffi](ffi.md): calling C

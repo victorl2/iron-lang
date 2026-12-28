@@ -1,0 +1,527 @@
+-- Sockets, HTTP, WebSocket and MySQL in a task that is asked to stop
+-- (#3348, manual 7.6). A call that waits gives its enum's `Cancelled`, and
+-- what the case says is what a program that sends orders has to know: how
+-- many bytes went out, whether the request was sent, whether the statement
+-- can have reached the server. A call made after the task was asked sends
+-- nothing at all. Closing still works.
+--
+-- Each server is a task of `main` that says when it has what the client
+-- sent; only then is the client asked. The time limits end a hang.
+import http
+import mysql
+import net
+import websocket
+
+val WAIT = 120000
+
+func bytes(values: [Int]) -> String {
+    var s = ""
+    for v in values {
+        s = s + String.from_byte(v)
+    }
+    return s
+}
+
+-- One packet: the payload's length in three bytes, the sequence number.
+func packet(seq: Int, payload: String) -> String {
+    val n = payload.byte_len()
+    return bytes([n % 256, (n / 256) % 256, n / 65536, seq]) + payload
+}
+
+-- A string with its length in front (shorter than 251 bytes).
+func lenstr(s: String) -> String {
+    return String.from_byte(s.byte_len()) + s
+}
+
+-- The server's greeting (protocol 10). `tls` adds the capability CLIENT_SSL.
+func greeting(plugin: String, tls: Bool) -> String {
+    -- LONG_PASSWORD, LONG_FLAG, CONNECT_WITH_DB, PROTOCOL_41, TRANSACTIONS,
+    -- SECURE_CONNECTION, MULTI_STATEMENTS, MULTI_RESULTS, PS_MULTI_RESULTS,
+    -- PLUGIN_AUTH, PLUGIN_AUTH_LENENC_CLIENT_DATA, DEPRECATE_EOF
+    var low = 1 + 4 + 8 + 512 + 8192 + 32768
+    if tls {
+        low += 2048
+    }
+    val high = 1 + 2 + 4 + 8 + 32 + 256
+    var p = String.from_byte(10) + "8.4.0-stand-in" + String.from_byte(0)
+    p = p + bytes([42, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0])
+    p = p + bytes([low % 256, low / 256, 255, 2, 0, high % 256, high / 256, 21])
+    p = p + bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    p = p + bytes([9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0])
+    return packet(0, p + plugin + String.from_byte(0))
+}
+
+func ok_packet(seq: Int) -> String {
+    return packet(seq, bytes([0, 0, 0, 2, 0, 0, 0]))
+}
+
+
+func listen_from(first: Int) -> (TcpListener, Int) {
+    var p = first
+    while p < first + 200 {
+        match Net.tcp_listen("127.0.0.1", p) {
+            Result.Ok(cand) -> return (cand, p)
+            Result.Err(_) -> {}
+        }
+        p += 1
+    }
+    return (TcpListener(-1, 0), 0)
+}
+
+func net_text(e: NetError) -> String {
+    match e {
+        NetError.Cancelled(_, written) -> {
+            if written == 0 { return "Cancelled, nothing written" }
+            return "Cancelled, a part written"
+        }
+        else -> return "{e}"
+    }
+}
+
+func http_text(e: HttpError) -> String {
+    return match e {
+        HttpError.Cancelled(phase, code) -> "Cancelled({phase}, {code})"
+        else -> "{e}"
+    }
+}
+
+func ws_text(e: WebSocketError) -> String {
+    return match e {
+        WebSocketError.Cancelled(usable) -> "Cancelled(usable {usable})"
+        else -> "{e}"
+    }
+}
+
+func my_text(e: MysqlError) -> String {
+    return match e {
+        MysqlError.Cancelled(undelivered) -> "Cancelled(undelivered {undelivered})"
+        else -> "{e}"
+    }
+}
+
+func read_text(r: Result[String?, NetError]) -> String {
+    match r {
+        Result.Ok(got) -> {
+            if got == null { return "closed" }
+            return "got {got}"
+        }
+        Result.Err(e) -> return net_text(e)
+    }
+}
+
+func write_text(r: Result[Void, NetError]) -> String {
+    return match r {
+        Result.Ok(_) -> "written"
+        Result.Err(e) -> net_text(e)
+    }
+}
+
+-- Everything the peer sent until it closed.
+func rest(s: TcpSocket) -> Int {
+    var n = 0
+    while true {
+        match TcpSocket.read(s, 65536, WAIT) {
+            Result.Ok(got) -> {
+                if got == null { break }
+                n += got.byte_len()
+            }
+            Result.Err(_) -> break
+        }
+    }
+    return n
+}
+
+func sockets() {
+    val (l, port) = listen_from(35200)
+    val g = TaskGroup()
+    val hello = Channel[Bool](1)
+    -- A read under way, and then a write that must not go out.
+    val reads = spawn("reads", g) {
+        match Net.tcp_dial("127.0.0.1", port, WAIT) {
+            Result.Ok(s) -> {
+                val sent = write_text(TcpSocket.write(s, "hello", WAIT))
+                val got = read_text(TcpSocket.read(s, 100, WAIT))
+                val late = write_text(TcpSocket.write(s, "buy 100", WAIT))
+                TcpSocket.close(s)
+                return "{sent}; {got}; {late}"
+            }
+            Result.Err(e) -> return net_text(e)
+        }
+        return ""
+    }
+    val peer = spawn("peer") {
+        match TcpListener.accept(l, WAIT) {
+            Result.Ok(s) -> {
+                val first = read_text(TcpSocket.read(s, 100, WAIT))
+                hello.send(true)
+                val more = rest(s)
+                TcpSocket.close(s)
+                return "{first}, then {more} bytes"
+            }
+            Result.Err(e) -> return net_text(e)
+        }
+        return ""
+    }
+    val _ = hello.recv()
+    g.cancel()
+    println("read: {await reads}")
+    println("the peer: {await peer}")
+
+    -- A write whose peer stops reading.
+    val g2 = TaskGroup()
+    val part = Channel[Bool](1)
+    val done = Channel[Bool](1)
+    val writes = spawn("writes", g2) {
+        match Net.tcp_dial("127.0.0.1", port, WAIT) {
+            Result.Ok(s) -> {
+                val sent = write_text(TcpSocket.write(s, "x".repeat(30000000), WAIT))
+                TcpSocket.close(s)
+                return sent
+            }
+            Result.Err(e) -> return net_text(e)
+        }
+        return ""
+    }
+    val slow = spawn("slow") {
+        match TcpListener.accept(l, WAIT) {
+            Result.Ok(s) -> {
+                val _ = TcpSocket.read(s, 100, WAIT)
+                part.send(true)
+                val _ = done.recv()
+                TcpSocket.close(s)
+            }
+            Result.Err(e) -> println(net_text(e))
+        }
+    }
+    val _ = part.recv()
+    g2.cancel()
+    println("write: {await writes}")
+    done.send(true)
+    await slow
+
+    -- accept, recvfrom, and calls made after the request.
+    val g3 = TaskGroup()
+    val accepts = spawn("accepts", g3) {
+        return match TcpListener.accept(l, WAIT) {
+            Result.Ok(_) -> "accepted"
+            Result.Err(e) -> net_text(e)
+        }
+    }
+    val packets = spawn("packets", g3) {
+        match Net.udp_bind("127.0.0.1", 0) {
+            Result.Ok(u) -> {
+                val got = match UdpSocket.recvfrom(u, 100, WAIT) {
+                    Result.Ok(_) -> "a packet"
+                    Result.Err(e) -> net_text(e)
+                }
+                UdpSocket.close(u)
+                return got
+            }
+            Result.Err(e) -> return net_text(e)
+        }
+        return ""
+    }
+    println("accept: {g3.await_within(20, accepts)}")
+    println("recvfrom: {g3.await_within(20, packets)}")
+    g3.cancel()
+    val dials = spawn("dials", g3) {
+        return match Net.tcp_dial("127.0.0.1", port, WAIT) {
+            Result.Ok(_) -> "dialled"
+            Result.Err(e) -> net_text(e)
+        }
+    }
+    println("dial, asked before: {await dials}")
+    val looks = spawn("looks up", g3) {
+        return match Net.lookup_host("localhost", WAIT) {
+            Result.Ok(_) -> "found"
+            Result.Err(e) -> net_text(e)
+        }
+    }
+    println("lookup, asked before: {await looks}")
+    TcpListener.close(l)
+}
+
+func status(r: Result[HttpResponse, HttpError]) -> String {
+    return match r {
+        Result.Ok(answer) -> "status {answer.status}"
+        Result.Err(e) -> http_text(e)
+    }
+}
+
+-- One request that is read, and answered when `answers` says so.
+func one_request(server: HttpServer, seen: Channel[String], answers: Channel[Bool]) {
+    match HttpServer.accept(server, WAIT) {
+        Result.Ok(c) -> {
+            match HttpConnection.read_request(c, 16384, 65536, WAIT) {
+                Result.Ok(r) -> {
+                    seen.send("{r.method} {r.target}")
+                    if answers.recv() {
+                        val _ = HttpConnection.send_response(c, Http.text_response(200, "ok"), WAIT)
+                    }
+                }
+                Result.Err(e) -> seen.send(http_text(e))
+            }
+            HttpConnection.close(c)
+        }
+        Result.Err(e) -> seen.send(http_text(e))
+    }
+}
+
+-- A server that takes the connection and never says a word of TLS.
+func handshake() {
+    val (l, port) = listen_from(35300)
+    val began = Channel[Int](1)
+    val mute = spawn("mute") {
+        match TcpListener.accept(l, WAIT) {
+            Result.Ok(s) -> {
+                val _ = TcpSocket.read(s, 1, WAIT)
+                began.send(1)
+                val _ = rest(s)
+                TcpSocket.close(s)
+            }
+            Result.Err(e) -> println(net_text(e))
+        }
+    }
+    val g = TaskGroup()
+    val t = spawn("https", g) {
+        return status(Http.post_json("https://127.0.0.1:{port}/order", "\{}", WAIT))
+    }
+    val _ = began.recv()
+    g.cancel()
+    println("the TLS handshake: {await t}")
+    await mute
+    TcpListener.close(l)
+}
+
+func requests() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    val seen = Channel[String](4)
+    val answers = Channel[Bool](4)
+    val url = "http://127.0.0.1:{port}"
+
+    val g = TaskGroup()
+    val s1 = spawn("server") { one_request(server, seen, answers) }
+    val order = spawn("order", g) {
+        val first = status(Http.post_json("{url}/order", "\{}", WAIT))
+        -- never sent
+        val second = status(Http.post_json("{url}/again", "\{}", WAIT))
+        return "{first}; {second}"
+    }
+    println("the server has {seen.recv()}")
+    g.cancel()
+    println("order: {await order}")
+    answers.send(false)
+    await s1
+
+    -- A client whose only connection is in use, and one that waits for it.
+    val client = HttpClient.open(url, "", false, 1, WAIT).expect("open")
+    val s2 = spawn("server") { one_request(server, seen, answers) }
+    val holds = spawn("holds") {
+        return status(HttpClient.request(client, "GET", "/holds", "", "", 65536, WAIT))
+    }
+    println("the server has {seen.recv()}")
+    val g2 = TaskGroup()
+    val waits = spawn("waits", g2) {
+        return status(HttpClient.request(client, "GET", "/waits", "", "", 65536, WAIT))
+    }
+    println("for a connection of the pool: {g2.await_within(20, waits)}")
+    answers.send(true)
+    println("the other request: {await holds}")
+    await s2
+    HttpClient.close(client)
+
+    -- The server's own waits.
+    val g3 = TaskGroup()
+    val accepts = spawn("accepts", g3) {
+        return match HttpServer.accept(server, WAIT) {
+            Result.Ok(_) -> "a connection"
+            Result.Err(e) -> http_text(e)
+        }
+    }
+    println("accept: {g3.await_within(20, accepts)}")
+    HttpServer.close(server)
+
+    val served = Http.listen("127.0.0.1", 0).expect("listen")
+    val poller = Http.poller(served, 600000).expect("poller")
+    val next = spawn("next", g3) {
+        return match poller.next(WAIT) {
+            Result.Ok(_) -> "a connection"
+            Result.Err(e) -> http_text(e)
+        }
+    }
+    println("poller: {g3.await_within(20, next)}")
+    poller.close()
+    HttpServer.close(served)
+}
+
+func sockets_of_the_web() {
+    val server = Http.listen("127.0.0.1", 0).expect("listen")
+    val port = HttpServer.port(server).expect("port")
+    val told = Channel[String](4)
+    val peer = spawn("peer") {
+        match HttpServer.accept(server, WAIT) {
+            Result.Ok(c) -> match HttpConnection.read_request(c, 16384, 1024, WAIT) {
+                Result.Ok(r) -> match HttpConnection.upgrade_websocket(c, r, 65536, WAIT) {
+                    Result.Ok(ws) -> {
+                        while true {
+                            match WebSocket.receive(ws, WAIT) {
+                                Result.Ok(m) -> match m {
+                                    WebSocketMessage.Text(t) -> told.send("text {t}")
+                                    WebSocketMessage.Close(code, _) -> {
+                                        told.send("close {code}")
+                                        break
+                                    }
+                                    else -> {}
+                                }
+                                Result.Err(e) -> {
+                                    told.send(ws_text(e))
+                                    break
+                                }
+                            }
+                        }
+                        WebSocket.abort(ws)
+                    }
+                    Result.Err(e) -> told.send("{e}")
+                }
+                Result.Err(e) -> told.send("{e}")
+            }
+            Result.Err(e) -> told.send("{e}")
+        }
+    }
+    val g = TaskGroup()
+    val quotes = spawn("quotes", g) {
+        match WebSocket.connect("ws://127.0.0.1:{port}/x", "", 65536, WAIT) {
+            Result.Ok(ws) -> {
+                val _ = WebSocket.send_text(ws, "subscribe", WAIT)
+                val got = match WebSocket.receive(ws, WAIT) {
+                    Result.Ok(_) -> "a message"
+                    Result.Err(e) -> ws_text(e)
+                }
+                val late = match WebSocket.send_text(ws, "buy", WAIT) {
+                    Result.Ok(_) -> "sent"
+                    Result.Err(e) -> ws_text(e)
+                }
+                val _ = WebSocket.close(ws, 1000, "", WAIT)
+                return "{got}; {late}"
+            }
+            Result.Err(e) -> return ws_text(e)
+        }
+        return ""
+    }
+    println("the peer has {told.recv()}")
+    g.cancel()
+    println("receive: {await quotes}")
+    println("the peer has {told.recv()}")
+    await peer
+    HttpServer.close(server)
+}
+
+-- One connection: the greeting, the answer to the login, and then what
+-- the client sends, which is never answered.
+func silent_database(l: TcpListener, greets: Bool, has: Channel[String]) {
+    match TcpListener.accept(l, WAIT) {
+        Result.Ok(s) -> {
+            if greets {
+                val _ = TcpSocket.write(s, greeting("mysql_native_password", false), WAIT)
+                val _ = TcpSocket.read(s, 65536, WAIT)
+                val _ = TcpSocket.write(s, ok_packet(2), WAIT)
+                match TcpSocket.read(s, 65536, WAIT) {
+                    Result.Ok(got) -> {
+                        if got == null { has.send("nothing") }
+                        elif got.contains("INSERT") { has.send("the statement") }
+                        else { has.send("something else") }
+                    }
+                    Result.Err(e) -> has.send(net_text(e))
+                }
+            } else {
+                has.send("a client")
+            }
+            val _ = rest(s)
+            TcpSocket.close(s)
+        }
+        Result.Err(e) -> has.send(net_text(e))
+    }
+}
+
+func my_config(port: Int) -> MysqlConfig {
+    var c = MysqlConfig("127.0.0.1", port, "tester", "secret", "shop")
+    c.tls = MysqlTls.Disabled
+    c.connect_timeout = WAIT
+    c.timeout = WAIT
+    return c
+}
+
+func ran(r: Result[Void, MysqlError]) -> String {
+    return match r {
+        Result.Ok(_) -> "ran"
+        Result.Err(e) -> my_text(e)
+    }
+}
+
+func two_inserts(port: Int) -> Result[String, MysqlError] {
+    var conn = try Mysql.connect(my_config(port))
+    val first = ran(conn.run("INSERT INTO orders VALUES (1)"))
+    val second = ran(conn.run("INSERT INTO orders VALUES (2)"))
+    return Result.Ok("{first}, open {conn.is_open()}; {second}")
+}
+
+func database() {
+    val (l, port) = listen_from(35400)
+    val has = Channel[String](4)
+    val d1 = spawn("silent") { silent_database(l, false, has) }
+    val g = TaskGroup()
+    val connects = spawn("connects", g) {
+        return match Mysql.connect(my_config(port)) {
+            Result.Ok(_) -> "connected"
+            Result.Err(e) -> my_text(e)
+        }
+    }
+    println("the server has {has.recv()}")
+    g.cancel()
+    println("connect: {await connects}")
+    await d1
+
+    val d2 = spawn("database") { silent_database(l, true, has) }
+    val g2 = TaskGroup()
+    val inserts = spawn("inserts", g2) {
+        return match two_inserts(port) {
+            Result.Ok(s) -> s
+            Result.Err(e) -> my_text(e)
+        }
+    }
+    println("the server has {has.recv()}")
+    g2.cancel()
+    println("insert: {await inserts}")
+    await d2
+
+    -- The only connection of a pool is in use.
+    val d3 = spawn("database") { silent_database(l, true, has) }
+    var one = MysqlPoolOptions(1, 1)
+    one.acquire_timeout = WAIT
+    match Mysql.open_pool(my_config(port), one) {
+        Result.Ok(conns) -> {
+            val g3 = TaskGroup()
+            match conns.acquire() {
+                Result.Ok(held) -> {
+                    val waits = spawn("waits", g3) { return ran(conns.run("INSERT INTO orders VALUES (3)")) }
+                    println("for a connection of the pool: {g3.await_within(20, waits)}, held: {held.is_open()}")
+                }
+                Result.Err(e) -> println(my_text(e))
+            }
+            conns.close()
+        }
+        Result.Err(e) -> println(my_text(e))
+    }
+    println("the server has {has.recv()}")
+    await d3
+    TcpListener.close(l)
+}
+
+func main() {
+    sockets()
+    requests()
+    handshake()
+    sockets_of_the_web()
+    database()
+}

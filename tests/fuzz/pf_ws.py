@@ -762,6 +762,7 @@ func ws_err(e: WebSocketError) -> String {
         WebSocketError.Closed -> { return "Closed" }
         WebSocketError.Transport(number, text, inside) -> { return "Transport({number},{q(text)},{inside})" }
         WebSocketError.TimedOut(usable) -> { return "TimedOut({usable})" }
+        WebSocketError.Cancelled(usable) -> { return "Cancelled({usable})" }
         WebSocketError.Failed -> { return "Failed" }
         WebSocketError.OutOfMemory -> { return "OutOfMemory" }
     }

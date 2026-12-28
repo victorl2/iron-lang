@@ -674,7 +674,7 @@ static bool name_in(const char *name, const char *const *list) {
 /* The types whose methods synchronize threads (manual 7.5.2). */
 static bool sync_type(const char *name) {
     static const char *const k[] = { "Channel", "Mutex", "MutexGuard", "RWLock", "RWReadGuard",
-                                     "RWWriteGuard", "AtomicInt", "AtomicBool", "Pool",
+                                     "RWWriteGuard", "AtomicInt", "AtomicBool", "Pool", "TaskGroup",
                                      "IronTaskHandle", "Task", NULL };
     return name_in(name, k);
 }
