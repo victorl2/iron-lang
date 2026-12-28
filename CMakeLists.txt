@@ -408,6 +408,7 @@ add_library(iron_stdlib STATIC
     src/stdlib/iron_websocket.c
     src/stdlib/iron_json.c
     src/stdlib/iron_encoding.c
+    src/stdlib/iron_testing.c
     src/stdlib/iron_crypto.c
     src/stdlib/iron_mysql.c
 )
@@ -2224,6 +2225,16 @@ if(NOT WIN32)
             LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "self_capture_matrix OK")
     endif()
+    # An arena held by an object is destroyed once, with the object (#1872).
+    if(NOT WIN32)
+        add_test(
+            NAME test_arena_field_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/arena_field_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_arena_field_memcheck PROPERTIES
+            LABELS "integration;codegen;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_field_memcheck (OK|SKIPPED)")
+    endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
     if(NOT WIN32)
@@ -2248,6 +2259,21 @@ if(NOT WIN32)
         set_tests_properties(test_optional_pin_matrix PROPERTIES
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
+    endif()
+    # A `nocopy` object that is no optional, given where the parameter is the
+    # optional of its type (#3180): each program does what it does with a
+    # parameter of the object's own type, under valgrind.
+    if(NOT WIN32)
+        foreach(shard 1 2 3)
+            add_test(
+                NAME test_plain_in_optional_matrix_${shard}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/plain_in_optional_matrix.py
+                        $<TARGET_FILE:ironc> --jobs 4 --shard ${shard}/3
+            )
+            set_tests_properties(test_plain_in_optional_matrix_${shard} PROPERTIES
+                LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "plain_in_optional_matrix OK")
+        endforeach()
     endif()
     # A `nocopy` value in an optional, given by value and read at the
     # caller's place after the place was left null or given another value
@@ -2551,6 +2577,22 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # A view of a place that a running task changes is pinned while it is
+        # read (#3004): what the view is of by where the handle of the task
+        # goes by what the task does, ordered by channels, under valgrind.
+        foreach(_part 1 2)
+            add_test(NAME test_view_task_pins_matrix_${_part}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --part ${_part}/2)
+            set_tests_properties(test_view_task_pins_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+                PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+        endforeach()
+        add_test(NAME test_view_task_pins_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/library.py
+                ${CMAKE_BINARY_DIR})
+        set_tests_properties(test_view_task_pins_library PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300)
     endif()
     # A callee that assigns a place of interface type changes what lies in
     # the value it held (#2609): the matrix of what is under the narrowed
@@ -2568,6 +2610,21 @@ if(NOT WIN32)
         set_tests_properties(test_iface_field_assign_matrix PROPERTIES
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
+    endif()
+    # The order of the C types (#1668): what holds a field (an object, an
+    # enum, an instance of a generic one, an implementor) by how the field
+    # reaches its element (inline, a list, a table, a lock) by what the
+    # element is, the holder itself included. Every program that `check`
+    # accepts builds and runs.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_order_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/type_order_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_type_order_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "type_order_matrix OK")
     endif()
     # A view of an array stored in an optional value, and code the function
     # calls that ends that value (#3021): ways of reaching the array by ways
@@ -3011,6 +3068,14 @@ if(NOT WIN32)
         set_tests_properties(test_for_view_of_list PROPERTIES
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "for_view_of_list OK")
+    endif()
+    # A slice whose width the C compiler knows has a check of its own: it
+    # takes and refuses the ranges the general one does (#3410).
+    if(NOT WIN32)
+        add_test(NAME test_view_slice_width
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_slice_width.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_slice_width PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "view_slice_width OK")
     endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
@@ -3603,6 +3668,14 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # Generated input of `test` blocks, --fuzz and --replay (#3262).
+    add_test(NAME test_blocks_generated
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/generated_test.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_blocks_generated PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 3600
+        PASS_REGULAR_EXPRESSION "generated_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name
@@ -4115,6 +4188,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_part_write_matrix (OK|SKIPPED)")
 
+    # Elements that change places under a view of bytes in one of them
+    # (`reverse()`, `sort()`, `insert()` of a bounded vector, #3081): what the
+    # view is of by what is done to it, against E0377 and under valgrind.
+    add_test(NAME test_view_reorder_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_reorder_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
     # shared handle replaces it, in a loop over a view, a slice, an array and
@@ -4207,6 +4290,20 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # The same change made by a `drop` block that runs as the task ends
+    # (#3182): the task came out of a call, so no expression names it, and the
+    # view is pinned while it is read (#3004). What the task holds, what the
+    # view is of, how the block reaches it, how the handle gets to the `await`,
+    # and a task that a library starts, under valgrind.
+    foreach(_part 1 2)
+        add_test(NAME test_view_task_drops_${_part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/drops.py
+                ${CMAKE_BINARY_DIR} --jobs 4 --part ${_part}/2)
+        set_tests_properties(test_view_task_drops_${_part} PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    endforeach()
 
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
@@ -4368,6 +4465,13 @@ if(Python3_EXECUTABLE)
     add_test(NAME diagnostic_docs
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_docs.py)
     set_tests_properties(diagnostic_docs PROPERTIES LABELS "spec" TIMEOUT 30)
+
+    # The guide cards (docs/guide/, #3248): the size limit, the shape, the
+    # index, and no example kept in two documents. Their examples are compiled
+    # by the Doc Test workflow.
+    add_test(NAME guide_cards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
+    set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
 
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
@@ -4629,6 +4733,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_concurrency_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "concurrency_failure_convention OK")
+        # The order of ranked locks: a debug build stops at a lock taken out
+        # of order with both lines, a release build carries no check (#3344).
+        add_test(NAME test_lock_rank
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/lock_rank.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_lock_rank PROPERTIES
+            LABELS "stdlib;tsan" TIMEOUT 900 PASS_REGULAR_EXPRESSION "lock_rank OK")
         # The Decimal type: every operation and rounding mode against cases
         # computed by Python's decimal, the limits, its panics, and that
         # its fields are private (#1900).
@@ -4637,6 +4748,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_decimal PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "decimal OK")
+        # The binary module: every reader at every offset of a record and
+        # every writer against Python's struct, and a synthetic bar and
+        # trade cut short at every byte (#3267).
+        add_test(NAME test_binary
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/binary.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_binary PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).
@@ -5734,6 +5853,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_lent_matrix (OK|SKIPPED)")
     endif()
+    # A type match on an interface value in an element of a view is lent it
+    # (#3172): the place in the element, the view (named, unnamed, a slice,
+    # writable, a parameter, at a computed index; the place by the name of
+    # its list for comparison), the implementor and what the arm changes
+    # first, built in the default mode and with --release and run under
+    # valgrind: no drop block runs twice. One program in fifteen here; the
+    # whole matrix (matrix.py without --stride) when the lending changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_type_match_view_element_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/type_match_view_element/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/type_match_view_element_matrix -j 4 --stride 15)
+        set_tests_properties(test_type_match_view_element_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_view_element_matrix (OK|SKIPPED)")
+    endif()
     # The element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
     # to its function is kept for the call (#2266): every kind of element
     # by every stage, form of the function, place of the list and change
@@ -5765,6 +5899,22 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_var_iface_ref_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "var_iface_ref_matrix (OK|SKIPPED)")
+    endif()
+    # An implementor written into a place of interface type is converted,
+    # whatever the place is (a binding, a global, a result, a field reached
+    # through a captured variable or a column, ...) and wherever the object
+    # comes from (a parameter, `self`, a heap object, ...) (#2046). One
+    # program in two here; the whole matrix (without --stride) when the
+    # conversion or a store changes.
+    if(NOT WIN32)
+        add_test(
+            NAME test_iface_slot_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_slot_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --stride 2
+        )
+        set_tests_properties(test_iface_slot_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "iface_slot_matrix OK")
     endif()
     # A list in use by a `for` loop or a stage (`forEach`, `map`, `filter`,
     # `reduce`, a chain of them) cannot lose its buffer (#1842): every
@@ -6246,6 +6396,28 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_unheld_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_unheld_matrix (OK|SKIPPED)")
+        # The pin of a view in a function with two parameters that are one
+        # place only when the program runs (#3001): what the view is of and what
+        # changes it, by how the two become one place, by whether they are.
+        # One program in five here; the whole matrix, and --release, when
+        # the pin of a view changes.
+        add_test(NAME test_view_param_pins_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_param_pins/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_param_pins_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_param_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "view_param_pins_matrix (OK|SKIPPED)")
+        # One place given for two names of a function is E0377 on every
+        # build (#3001): what the function views and changes, by how the
+        # call writes the one place twice, and near misses that a plain
+        # check accepts and that run clean. One program in three here (the
+        # whole matrix takes about a minute).
+        add_test(NAME test_place_given_twice_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/place_given_twice/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/place_given_twice_matrix -j 4 --stride 3)
+        set_tests_properties(test_place_given_twice_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "place_given_twice_matrix (OK|SKIPPED)")
         # A view of something in a list of a value lent by value is E0377
         # on every build when the element is replaced under another name
         # (#2966): every shape of a view by every change, and the ways the

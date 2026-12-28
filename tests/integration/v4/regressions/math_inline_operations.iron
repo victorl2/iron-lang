@@ -1,0 +1,26 @@
+-- Math.sqrt, Math.floor and Math.ceil are compiled in place. The results are
+-- those of the runtime's functions, for zeros, infinities, numbers too large
+-- to have a fraction, a negative operand, and a function value.
+-- (tests/lir/check_math_inline.py reads the compiled loop.)
+import math
+
+func root(x: Float) -> Float { return Math.sqrt(x) }
+
+func apply(f: func(Float) -> Float, x: Float) -> Float { return f(x) }
+
+func main() {
+    val zero = 0.0
+    val inf = 1.0 / zero
+    val big = 4503599627370497.0
+    for x in [0.0, -0.0, 0.25, 2.0, 16.0, inf] {
+        println("{root(x)} {Math.floor(x)} {Math.ceil(x)}")
+    }
+    for x in [-0.5, 0.5, 1.5, 2.5, -1.5, -2.0, big, -big, -inf] {
+        println("{Math.floor(x)} {Math.ceil(x)}")
+    }
+    val nan = root(-1.0)
+    println("{nan} {nan == nan} {apply(root, 9.0)}")
+    var total = 0.0
+    for i in range(1000) { total += Math.sqrt(Float(i)) }
+    println("{total}")
+}

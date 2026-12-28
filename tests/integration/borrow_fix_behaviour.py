@@ -43,6 +43,15 @@ RUN_SECONDS = 300
 # with the issue that holds the hole. Take a trap out when its issue closes.
 FREED_READ = {
 }
+# Traps whose program reads no freed memory, but bytes of another value: the
+# elements changed places under the view, and the text of the one that came is
+# what is printed. That is the defect the error is about, so the fixed program
+# prints the other text. The same as above: its output is not compared.
+OTHER_VALUE = {
+    "view_reordered_by_drop.iron": "#3081",
+    "view_reordered_lent.iron": "#3081",
+    "view_reordered_lent_later.iron": "#3081",
+}
 VALGRIND = shutil.which("valgrind")
 
 
@@ -134,7 +143,7 @@ def one(args):
             compared += 1
             if code != 0:
                 stopped += 1
-            if name in FREED_READ:
+            if name in FREED_READ or name in OTHER_VALUE:
                 # nothing to compare the output with; the exit status still is
                 same = code == code2
             else:

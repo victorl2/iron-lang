@@ -228,6 +228,8 @@ static int ironc_command(int argc, char **argv) {
     bool emit_c = false;
     bool test_build = false;
     const char *test_filter = NULL;
+    const char *test_fuzz = NULL, *test_replay = NULL;   /* --fuzz, --replay */
+    bool in_package = false;
     bool force_comptime = false;
     bool dump_ir_passes = false;
     bool no_optimize = false;
@@ -379,6 +381,18 @@ static int ironc_command(int argc, char **argv) {
                 fprintf(stderr, "%s: --pkg-name requires a value\n", IRON_BINARY_NAME);
                 return 1;
             }
+        } else if (strcmp(cmd, "test") == 0 && (strcmp(argv[i], "--fuzz") == 0 ||
+                                                strcmp(argv[i], "--replay") == 0)) {
+            if (i + 1 == argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "error: %s requires a value\n", argv[i]);
+                return 1;
+            }
+            const char **slot = argv[i][2] == 'f' ? &test_fuzz : &test_replay;
+            *slot = argv[++i];
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--fuzz=", 7) == 0) {
+            test_fuzz = argv[i] + 7;
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--replay=", 9) == 0) {
+            test_replay = argv[i] + 9;
         } else if (strcmp(argv[i], "--packed-source") == 0) {
             /* Internal (iron): the source is a package packed into one
              * file (target/combined.iron, target/tests.iron), whose files
@@ -389,6 +403,7 @@ static int ironc_command(int argc, char **argv) {
              * combined package source are relative to. */
             if (i + 1 < argc) {
                 iron_comptime_set_package_root(argv[++i]);
+                in_package = true;
             } else {
                 fprintf(stderr, "%s: --package-root requires a value\n", IRON_BINARY_NAME);
                 return 1;
@@ -876,8 +891,18 @@ static int ironc_command(int argc, char **argv) {
          * run every test_*.iron program in it (a file with its own main). */
         const char *path = source_file ? source_file : ".";
         size_t pl = strlen(path);
-        if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0)
-            return iron_test_file(path, test_filter);
+        if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0) {
+            char command[1100];
+            snprintf(command, sizeof(command), "ironc test %s", path);
+            IronTestOpts topts = { test_filter, test_fuzz, test_replay,
+                                   in_package ? "iron test" : command };
+            return iron_test_file(path, &topts);
+        }
+        if (test_fuzz || test_replay) {
+            fprintf(stderr, "error: %s takes a .iron file with `test` blocks, not a directory\n",
+                    test_fuzz ? "--fuzz" : "--replay");
+            return 1;
+        }
         return iron_test(path);
     }
 

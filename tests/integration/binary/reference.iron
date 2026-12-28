@@ -1,0 +1,111 @@
+-- Reads every number of a record at every offset, and writes the values of
+-- a file, for the comparison with Python's struct (binary.sh, #3267).
+import binary
+import io
+
+func file(path: String) -> String {
+    return IO.read_file(path).expect("a file reference.py made")
+}
+
+func failure(e: BinaryError) -> String {
+    return match e {
+        BinaryError.Truncated(offset, required, remaining) -> "truncated {offset} {required} {remaining}"
+        BinaryError.NegativeOffset(offset, required) -> "negative {offset} {required}"
+    }
+}
+
+func shown[T](r: Result[T, BinaryError]) -> String {
+    return match r {
+        Result.Ok(n) -> "ok {n}"
+        Result.Err(e) -> failure(e)
+    }
+}
+
+func read(kind: String, record: Bytes, at: Int) -> String {
+    if kind == "i16_le" { return shown(Binary.read_i16_le(record, at)) }
+    if kind == "u16_le" { return shown(Binary.read_u16_le(record, at)) }
+    if kind == "i32_le" { return shown(Binary.read_i32_le(record, at)) }
+    if kind == "u32_le" { return shown(Binary.read_u32_le(record, at)) }
+    if kind == "i64_le" { return shown(Binary.read_i64_le(record, at)) }
+    if kind == "u64_le" { return shown(Binary.read_u64_le(record, at)) }
+    if kind == "i16_be" { return shown(Binary.read_i16_be(record, at)) }
+    if kind == "u16_be" { return shown(Binary.read_u16_be(record, at)) }
+    if kind == "i32_be" { return shown(Binary.read_i32_be(record, at)) }
+    if kind == "u32_be" { return shown(Binary.read_u32_be(record, at)) }
+    if kind == "i64_be" { return shown(Binary.read_i64_be(record, at)) }
+    if kind == "u64_be" { return shown(Binary.read_u64_be(record, at)) }
+    if kind == "f32_le" {
+        return match Binary.read_f32_le(record, at) {
+            Result.Ok(x) -> "ok {x.to_bits()}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    if kind == "f64_le" {
+        return match Binary.read_f64_le(record, at) {
+            Result.Ok(x) -> "ok {x.to_bits()}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    if kind == "f32_be" {
+        return match Binary.read_f32_be(record, at) {
+            Result.Ok(x) -> "ok {x.to_bits()}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    if kind == "f64_be" {
+        return match Binary.read_f64_be(record, at) {
+            Result.Ok(x) -> "ok {x.to_bits()}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    return "unknown kind"
+}
+
+-- The bits of a value, written in decimal as an unsigned number.
+func bits_of(text: String) -> UInt64 {
+    var bits = UInt64(0)
+    for i in range(text.byte_len()) {
+        bits = bits * 10 + UInt64(text.byte_at(i) - 48)
+    }
+    return bits
+}
+
+func write(var out: StringBuilder, kind: String, bits: UInt64) {
+    if kind == "i16_le" { Binary.write_i16_le(out, Int16.from_bits(UInt16(bits & 65535))) }
+    if kind == "u16_le" { Binary.write_u16_le(out, UInt16(bits & 65535)) }
+    if kind == "i32_le" { Binary.write_i32_le(out, Int32.from_bits(UInt32(bits & 4294967295))) }
+    if kind == "u32_le" { Binary.write_u32_le(out, UInt32(bits & 4294967295)) }
+    if kind == "i64_le" { Binary.write_i64_le(out, Int.from_bits(UInt(bits))) }
+    if kind == "u64_le" { Binary.write_u64_le(out, bits) }
+    if kind == "i16_be" { Binary.write_i16_be(out, Int16.from_bits(UInt16(bits & 65535))) }
+    if kind == "u16_be" { Binary.write_u16_be(out, UInt16(bits & 65535)) }
+    if kind == "i32_be" { Binary.write_i32_be(out, Int32.from_bits(UInt32(bits & 4294967295))) }
+    if kind == "u32_be" { Binary.write_u32_be(out, UInt32(bits & 4294967295)) }
+    if kind == "i64_be" { Binary.write_i64_be(out, Int.from_bits(UInt(bits))) }
+    if kind == "u64_be" { Binary.write_u64_be(out, bits) }
+    if kind == "f32_le" { Binary.write_f32_le(out, Float32.from_bits(UInt32(bits & 4294967295))) }
+    if kind == "f64_le" { Binary.write_f64_le(out, Float.from_bits(bits)) }
+    if kind == "f32_be" { Binary.write_f32_be(out, Float32.from_bits(UInt32(bits & 4294967295))) }
+    if kind == "f64_be" { Binary.write_f64_be(out, Float.from_bits(bits)) }
+}
+
+func main(args: [String]) {
+    val dir = args[0]
+    val record = file("{dir}/record.bin")
+    var lines = StringBuilder()
+    for line in file("{dir}/reads.expected").split("\n") {
+        if line == "" { continue }
+        val f = line.split(" ")
+        val at = f[1].to_int().expect("an offset")
+        lines.push_str("{f[0]} {at} {read(f[0], record.bytes(), at)}\n")
+    }
+    IO.write_file("{dir}/reads.txt", lines.finish()).expect("reads.txt")
+
+    var out = StringBuilder()
+    for line in file("{dir}/values.txt").split("\n") {
+        if line == "" { continue }
+        val f = line.split(" ")
+        write(out, f[0], bits_of(f[1]))
+    }
+    IO.write_file("{dir}/written.bin", out.finish()).expect("written.bin")
+}
