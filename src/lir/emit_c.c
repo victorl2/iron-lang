@@ -21475,6 +21475,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     ctx.lifted_funcs    = iron_strbuf_create(1024);
     ctx.implementations = iron_strbuf_create(4096);
     ctx.main_wrapper    = iron_strbuf_create(256);
+    ctx.debug_anchors   = iron_strbuf_create(64);
 
     ctx.emitted_optionals = NULL;
     ctx.literal_cache = NULL;
@@ -22152,6 +22153,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                         ctx.implementations.len);
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.main_wrapper),
                         ctx.main_wrapper.len);
+    iron_strbuf_append(&output, iron_strbuf_get(&ctx.debug_anchors),
+                        ctx.debug_anchors.len);
 
     /* Arena-dup the final string */
     const char *result = iron_arena_strdup(arena, iron_strbuf_get(&output),
