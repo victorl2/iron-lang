@@ -34,6 +34,10 @@ const char *iron_lir_fusion_unsafe_reason(IronLIR_FusionSafety *s, IronLIR_Func 
  * stages of a chain without pinning their order. */
 bool iron_lir_fusion_instr_is_value_only(IronLIR_Func *fn, IronLIR_Instr *in);
 
+/* True for a call in `fn` of a function that passes the proof above: running
+ * it before or after a stage makes no difference. */
+bool iron_lir_fusion_call_is_safe(IronLIR_FusionSafety *s, IronLIR_Func *fn, IronLIR_Instr *in);
+
 /* True for a value whose copies need no bookkeeping: numbers, Bool, and
  * objects and tuples made only of those, with no drop or copy hook and not
  * nocopy. Only such values may flow through a stage of a fused loop. */
