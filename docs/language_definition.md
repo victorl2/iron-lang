@@ -10601,6 +10601,51 @@ calls, or under another name) would wait for itself; the program panics
 instead, with `Mutex lock already held by this thread` (or
 `RWLock read lock ...`, `RWLock write lock ...`).
 
+<!-- unreleased -->
+**The order of locks, checked by rank (a prototype).** Two threads that take
+the same two locks in opposite orders can each wait for the other for ever,
+and most runs of such a program do not. A lock may be given a rank, an `Int`,
+as a second argument: `Mutex(value, rank)`, `RWLock(value, rank)`. A thread
+that holds ranked locks may then take only a lock whose rank is lower than
+the rank of each of them. Taking one of an equal or a higher rank stops the
+program before it waits, and names both places:
+
+```text
+iron: Mutex lock of rank 2 taken while this thread holds a lock of rank 1
+  site: app.iron:9
+  held: Mutex lock of rank 1, taken at app.iron:8
+```
+
+```iron
+val accounts = Mutex(100, 2)
+val journal = Mutex(0, 1)
+
+func main() {
+    val a = accounts.lock()
+    val j = journal.lock()      -- rank 1 under rank 2: in order
+    j.set(a.get())
+    println("{j.get()}")
+}
+```
+
+```output
+100
+```
+
+- A lock without a rank is not checked and does not count for the others, so
+  ranks can be added to a few locks at a time.
+- A guard counts from the `lock()`, `read()` or `write()` that made it until
+  it releases the lock. Two read guards of one `RWLock` are allowed; a write
+  guard taken under a read guard of the same lock is an equal rank and stops
+  the program.
+- The check is in every build but a `--release` one. A release build
+  evaluates the rank, as any argument, and checks nothing.
+- It reports an order that a run took. A program that runs without a report
+  has not been shown to be free of deadlocks: another run may take another
+  path, and tasks can wait for each other through locks without a rank,
+  through a channel or through `await`, which have no rank.
+<!-- /unreleased -->
+
 ```iron
 func main() {
     val ch = Channel[Int](4)

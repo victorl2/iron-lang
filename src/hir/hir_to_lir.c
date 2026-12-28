@@ -9218,7 +9218,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "__hash.create";
             } else if (strcmp(ns, "Mutex") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                 strcmp(on, "Mutex") == 0 && type->object.elem) {
-                fname = "Iron_Mutex_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_Mutex_%s_new_ranked" : "Iron_Mutex_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "Channel") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "Channel") == 0) {
@@ -9228,7 +9228,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = "Iron_channel_create_i64";
             } else if (strcmp(ns, "RWLock") == 0 && strcmp(expr->method_call.method, "new") == 0 &&
                        strcmp(on, "RWLock") == 0 && type->object.elem) {
-                fname = "Iron_RWLock_%s_new";
+                fname = expr->method_call.arg_count > 1 ? "Iron_RWLock_%s_new_ranked" : "Iron_RWLock_%s_new";
                 res_elem = type->object.elem;
             } else if (strcmp(ns, "FileHandle") == 0 &&
                        strcmp(expr->method_call.method, "_adopt") == 0 &&
@@ -9247,6 +9247,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                     IronHIR_Expr *ae = expr->method_call.args[i];
                     IronLIR_ValueId av = lower_expr(ctx, ae);
                     if (borrows) note_owned_temp(ctx, &ftemps, ae, av, span);
+                    if (res_elem && i > 0) {   /* the rank, an Int */
+                        arrput(cargs, av);
+                        continue;
+                    }
                     /* Mutex(v) / RWLock(v) own their value from now on: a
                      * copy out of a place is retained or fixed up, a
                      * temporary moves in (as Map.put does). */
