@@ -54,7 +54,7 @@ void AnnotateIgnoreWritesBegin(const char *file, int line);
 void AnnotateIgnoreWritesEnd(const char *file, int line);
 /* OpenSSL keeps an error queue and random state for each OS thread. Tasks
  * use them one after the other, which this sanitizer cannot see. */
-__attribute__((weak, used, visibility("default"))) const char *__tsan_default_suppressions(void) {
+__attribute__((used, visibility("default"))) const char *__tsan_default_suppressions(void) {
     return "race:libcrypto.so\nrace:libssl.so\n";
 }
 /* What `p` stands for is given on here, and taken there. */
@@ -830,17 +830,15 @@ static void carrier_run(Carrier *c, IronVt *v) {
 
 /* Sleeps until there is something to do. False: the carrier ends. */
 static bool carrier_sleep(Carrier *c) {
-    bool extra = c->index >= s_carriers_base;
+    bool extra = c->index >= s_carriers_base, looked = c->searching;
+    c->searching = false;           /* (from here on who wakes it writes that) */
     vt_lock(&s_idle_lock);
     c->idle = true;
     c->next_idle = s_idle;
     s_idle = c;
     atomic_fetch_add(&s_nidle, 1);
     vt_unlock(&s_idle_lock);
-    if (c->searching) {
-        c->searching = false;
-        atomic_fetch_sub(&s_nsearching, 1);
-    }
+    if (looked) atomic_fetch_sub(&s_nsearching, 1);
     atomic_thread_fence(memory_order_seq_cst);
     iron_sched_point();
 
