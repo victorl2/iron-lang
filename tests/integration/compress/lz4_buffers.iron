@@ -1,0 +1,560 @@
+-- lz4_buffers.iron: Lz4.compress_block, decompress_block, compress_frame
+-- and decompress_frame, which are written in Iron, beside liblz4, which is
+-- behind Lz4.compress and Lz4.decompress.
+--
+--   lz4_buffers edges
+--       Data of many lengths and shapes, each through every direction:
+--       Iron to Iron, Iron to liblz4, liblz4 to Iron, into buffers of the
+--       exact length and one byte shorter. The bytes around a buffer must
+--       not change. The last line has the digest of every block and every
+--       frame that was written.
+--   lz4_buffers fuzz COUNT SEED DIR
+--       COUNT blocks and frames changed at random (from generated data and
+--       the .lz4 files of DIR): Iron and liblz4 must both refuse one, or
+--       both give the same data. Two differences are allowed, where Iron
+--       refuses what the format rules out and liblz4 may read it: a match
+--       at distance 0, and a last match less than 5 bytes from the end.
+--   lz4_buffers malformed
+--       Blocks and frames with one thing wrong each, and what is said of it.
+--   lz4_buffers write DIR
+--       The data of `edges` as files, for scripts that run liblz4 itself.
+import compress
+import io
+import os
+
+val GUARD: Int = 64
+
+object Random {
+    var state: UInt64
+
+    init(state: UInt64) {
+        self.state = state
+    }
+
+    func next() -> UInt64 {
+        self.state = self.state * 6364136223846793005 + 1442695040888963407
+        val x = self.state ^ (self.state >> 29)
+        return (x * 13787848793156543929) >> 16
+    }
+
+    func below(limit: Int) -> Int {
+        return Int(self.next() % UInt64(limit))
+    }
+}
+
+func text_of(data: Bytes) -> String {
+    var out = StringBuilder.with_capacity(data.len() + 1)
+    out.spare(data.len()).copy_from(data)
+    out.commit(data.len())
+    return out.finish()
+}
+
+func same(a: Bytes, b: Bytes) -> Bool {
+    if a.len() != b.len() { return false }
+    for i in range(a.len()) {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}
+
+func bytes_of(data: Bytes) -> [UInt8] {
+    var out = fill(data.len(), UInt8(0))
+    out.view_mut().copy_from(data)
+    return out
+}
+
+func digest(start: UInt64, data: Bytes) -> UInt64 {
+    var h = start
+    for i in range(data.len()) { h = (h ^ UInt64(data[i])) * 1099511628211 }
+    return h
+}
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func stop(what: String) {
+    println("lz4_buffers: {what}")
+    OS.exit(1)
+}
+
+func name_of(e: CompressError) -> String {
+    return Compress.describe(e)
+}
+
+-- Data of one shape. 0 zeros, 1 random bytes, 2 four letters, 3 random
+-- bytes with short repeats now and then, 4 a repeat 65535 bytes back, 5 a
+-- repeat 65536 bytes back (too far), and from 6 on a period of shape - 5.
+func shaped(shape: Int, length: Int) -> [UInt8] {
+    var data = fill(length, UInt8(0))
+    var random = Random(UInt64(shape * 1000003 + length))
+    if shape == 0 { return data }
+    var period = 0
+    if shape == 4 { period = 65535 }
+    if shape == 5 { period = 65536 }
+    if shape >= 6 { period = shape - 5 }
+    for i in range(length) {
+        if period > 0 and i >= period and (shape >= 6 or i % 97 < 40) {
+            data[i] = data[i - period]
+        } elif shape == 2 {
+            data[i] = UInt8(97 + random.below(4))
+        } elif shape == 3 and i >= 300 and i % 300 < 5 {
+            data[i] = data[i - 300]
+        } else {
+            data[i] = UInt8(random.below(256))
+        }
+    }
+    return data
+}
+
+-- `block` as a frame with nothing but it: independent blocks of up to
+-- 4 MiB, no checksum, no length.
+func framed(block: Bytes) -> [UInt8] {
+    var out: [UInt8] = [4, 34, 77, 24, 96, 112, 115]
+    push_u32(out, block.len())
+    for i in range(block.len()) { out.push(block[i]) }
+    push_u32(out, 0)
+    return out
+}
+
+func push_u32(var out: [UInt8], value: Int) {
+    for i in range(4) { out.push(UInt8((value >> (8 * i)) & 255)) }
+}
+
+-- Runs one operation into the middle of a buffer of `room` bytes and
+-- checks that nothing around it changed. 0 compress_block, 1
+-- decompress_block, 2 compress_frame, 3 decompress_frame.
+func run(op: Int, data: Bytes, room: Int, var into: [UInt8]) -> Result[Int, CompressError] {
+    for i in range(GUARD) {
+        into[i] = 165
+        into[GUARD + room + i] = 90
+    }
+    var result: Result[Int, CompressError] = Result.Ok(0)
+    val out = into.view_mut().slice(GUARD, GUARD + room)
+    if op == 0 { result = Lz4.compress_block(data, out) }
+    elif op == 1 { result = Lz4.decompress_block(data, out) }
+    elif op == 2 { result = Lz4.compress_frame(data, out) }
+    else { result = Lz4.decompress_frame(data, out) }
+    for i in range(GUARD) {
+        if into[i] != 165 or into[GUARD + room + i] != 90 { stop("operation {op} wrote outside its buffer of {room} bytes") }
+    }
+    match result {
+        Result.Ok(count) -> { if count < 0 or count > room { stop("operation {op} gave the count {count} for {room} bytes") } }
+        Result.Err(_) -> {}
+    }
+    return result
+}
+
+func done(op: Int, data: Bytes, room: Int, var into: [UInt8], what: String) -> Int {
+    match run(op, data, room, into) {
+        Result.Ok(count) -> { return count }
+        Result.Err(e) -> { stop("{what}, operation {op} into {room} bytes: {name_of(e)}") }
+    }
+    return 0
+}
+
+func too_large(op: Int, data: Bytes, room: Int, var into: [UInt8], what: String) {
+    match run(op, data, room, into) {
+        Result.Ok(count) -> { stop("{what}, operation {op} fits {count} bytes into {room}") }
+        Result.Err(e) -> {
+            match e {
+                CompressError.TooLarge(limit) -> { if limit != room { stop("{what}: the limit is {limit} and not {room}") } }
+                else -> { stop("{what}, operation {op} into {room} bytes: {name_of(e)}") }
+            }
+        }
+    }
+}
+
+object Totals {
+    var cases: Int
+    var blocks: UInt64
+    var frames: UInt64
+
+    init(start: UInt64) {
+        self.cases = 0
+        self.blocks = start
+        self.frames = start
+    }
+}
+
+func check(shape: Int, length: Int, var totals: Totals) {
+    val what = "shape {shape}, {length} bytes"
+    val data = shaped(shape, length)
+    val plain = data.view()
+    var packed = fill(Lz4.frame_bound(length) + Lz4.block_bound(length) + 2 * GUARD, UInt8(0))
+    var back = fill(length + 2 * GUARD, UInt8(0))
+
+    val size = done(0, plain, Lz4.block_bound(length), packed, what)
+    val block = bytes_of(packed.view().slice(GUARD, GUARD + size))
+    totals.blocks = digest(totals.blocks, block.view())
+    if done(0, plain, size, packed, what) != size or not same(packed.view().slice(GUARD, GUARD + size), block.view()) {
+        stop("{what}: another block in a buffer of its length")
+    }
+    too_large(0, plain, size - 1, packed, what)
+    if done(1, block.view(), length, back, what) != length or not same(back.view().slice(GUARD, GUARD + length), plain) {
+        stop("{what}: the block does not give the data")
+    }
+    if length > 0 { too_large(1, block.view(), length - 1, back, what) }
+    if length > 0 and length <= 4194304 {
+        val archive = framed(block.view())
+        val read = Lz4.decompress(text_of(archive.view())).expect("liblz4 reads the block")
+        if not same(read.bytes(), plain) { stop("{what}: liblz4 reads other data from the block") }
+    }
+
+    val whole = done(2, plain, Lz4.frame_bound(length), packed, what)
+    val frame = bytes_of(packed.view().slice(GUARD, GUARD + whole))
+    totals.frames = digest(totals.frames, frame.view())
+    if done(2, plain, whole, packed, what) != whole { stop("{what}: another frame in a buffer of its length") }
+    too_large(2, plain, whole - 1, packed, what)
+    val read = Lz4.decompress(text_of(frame.view())).expect("liblz4 reads the frame")
+    if not same(read.bytes(), plain) { stop("{what}: liblz4 reads other data from the frame") }
+    if done(3, frame.view(), length, back, what) != length or not same(back.view().slice(GUARD, GUARD + length), plain) {
+        stop("{what}: the frame does not give the data")
+    }
+    if length > 0 { too_large(3, frame.view(), length - 1, back, what) }
+
+    -- What liblz4 writes: linked blocks, the fast and the dense levels.
+    for level in [1, 9] {
+        val theirs = Lz4.compress(text_of(plain), level).expect("liblz4 compresses")
+        if done(3, theirs.bytes(), length, back, what) != length or not same(back.view().slice(GUARD, GUARD + length), plain) {
+            stop("{what}: the frame of liblz4 at level {level} does not give the data")
+        }
+    }
+    totals.cases = totals.cases + 1
+}
+
+func lengths_of(shape: Int) -> [Int] {
+    var lengths: [Int] = []
+    for n in range(100) { lengths.push(n) }
+    for n in [127, 128, 255, 256, 269, 270, 271, 274, 319, 320, 321, 400, 524, 525, 639, 640, 641, 1000, 5000] { lengths.push(n) }
+    if shape <= 8 {
+        for n in [65535, 65536, 65537, 65546, 65547, 65548, 131072, 200000] { lengths.push(n) }
+    }
+    if shape == 2 or shape == 4 {
+        for n in [4194303, 4194304, 4194305, 4194317, 4259840, 9000000] { lengths.push(n) }
+    }
+    return lengths
+}
+
+func edges() {
+    var totals = Totals(14695981039346656037)
+    for shape in range(42) {
+        for length in lengths_of(shape) { check(shape, length, totals) }
+    }
+    println("edges OK {totals.cases} {hex(totals.blocks)} {hex(totals.frames)}")
+}
+
+func change(var data: [UInt8], from: Int, var random: Random) {
+    val changes = 1 + random.below(4)
+    for step in range(changes) {
+        if data.len() <= from { return }
+        val at = from + random.below(data.len() - from)
+        match random.below(7) {
+            0 -> { data[at] = UInt8(random.below(256)) }
+            1 -> { data[at] = data[at] ^ UInt8(1 << random.below(8)) }
+            2 -> { data[at] = 255 }
+            3 -> { data[at] = 0 }
+            4 -> {
+                -- One more byte.
+                data.push(0)
+                for i in range(data.len() - 1 - at) { data[data.len() - 1 - i] = data[data.len() - 2 - i] }
+                data[at] = UInt8(random.below(256))
+            }
+            5 -> {
+                for i in range(data.len() - 1 - at) { data[at + i] = data[at + i + 1] }
+                data.pop()
+            }
+            else -> { if random.below(4) == 0 { while data.len() > at { data.pop() } } }
+        }
+    }
+}
+
+func u32_at(data: Bytes, at: Int) -> Int {
+    return Int(data.load_u64_le_or(at, 0) & 4294967295)
+}
+
+-- The byte at `at`, or 1 past the end of a frame that was cut.
+func byte_at(data: Bytes, at: Int) -> Int {
+    if at >= data.len() { return 1 }
+    return Int(data[at])
+}
+
+-- Whether a block of the frames has a match at distance 0 or a match that
+-- fewer than 5 bytes of data follow. The format calls both invalid, and Iron
+-- refuses them. liblz4 gives bytes of its own choice for the first, and
+-- reads the second when the buffer has room to spare.
+func breaks_format(frames: Bytes) -> Bool {
+    var frame = frames
+    while frame.len() >= 8 {
+        var used = 8 + u32_at(frame, 4)
+        if byte_at(frame, 0) == 4 {
+            used = blocks_end(frame)
+            if used < 0 { return true }
+        }
+        if used >= frame.len() { return false }
+        frame = frame.slice(used, frame.len())
+    }
+    return false
+}
+
+-- Where the first frame ends; -1 when it has a match as above.
+func blocks_end(frame: Bytes) -> Int {
+    val flags = byte_at(frame, 4)
+    var at = 7
+    if (flags & 8) != 0 { at += 8 }
+    while at + 4 <= frame.len() {
+        val word = u32_at(frame, at)
+        at += 4
+        if word == 0 { return at + (flags & 4) }
+        val end = at + (word & 2147483647)
+        var p = at
+        while word < 2147483648 and p < end {
+            val token = byte_at(frame, p)
+            p += 1
+            var run = token >> 4
+            if run == 15 {
+                while byte_at(frame, p) == 255 {
+                    run += 255
+                    p += 1
+                }
+                run += byte_at(frame, p)
+                p += 1
+            }
+            p += run
+            if p >= end { break }
+            -- A distance, a token and 5 bytes.
+            if end - p < 8 { return -1 }
+            if byte_at(frame, p) == 0 and byte_at(frame, p + 1) == 0 { return -1 }
+            p += 2
+            if (token & 15) == 15 {
+                while byte_at(frame, p) == 255 { p += 1 }
+                p += 1
+            }
+        }
+        at = end
+        if (flags & 16) != 0 { at += 4 }
+    }
+    return frame.len()
+}
+
+func hex_of(data: Bytes) -> String {
+    var text = ""
+    for i in range(data.len()) { text = text + hex(UInt64(data[i])).byte_slice(14, 16) }
+    return text
+}
+
+func fuzz(count: Int, seed: Int, dir: String) {
+    var random = Random(UInt64(seed))
+    var files: [String] = []
+    for name in IO.list_files(dir).expect("the directory of archives").split("\n") {
+        if name.ends_with(".lz4") { files.push(IO.read_file("{dir}/{name}").expect("an archive")) }
+    }
+    val room = 9437184
+    var buffer = fill(room + 2 * GUARD, UInt8(0))
+    var small = fill(8192 + 2 * GUARD, UInt8(0))
+    var accepted = 0
+    var skipped = 0
+    var allowed = 0
+    for round in range(count) {
+        var archive: [UInt8] = []
+        var payload = 0
+        val kind = random.below(8)
+        if kind == 0 and files.len() > 0 {
+            archive = bytes_of(files[random.below(files.len())].bytes())
+            change(archive, 0, random)
+        } else {
+            val data = shaped(random.below(20), random.below(1500))
+            if kind == 1 {
+                val theirs = Lz4.compress(text_of(data.view()), 1 + random.below(12)).expect("compress")
+                archive = bytes_of(theirs.bytes())
+                change(archive, 0, random)
+            } else {
+                var packed = fill(Lz4.block_bound(data.len()), UInt8(0))
+                val size = Lz4.compress_block(data.view(), packed.view_mut()).expect("a block")
+                var block = bytes_of(packed.view().slice(0, size))
+                change(block, 0, random)
+                if kind < 5 {
+                    archive = framed(block.view())
+                    payload = block.len()
+                } else {
+                    -- Two linked blocks of up to 64 KiB, the second changed.
+                    var head: [UInt8] = [4, 34, 77, 24, 64, 64, 192]
+                    archive = head.take()
+                    push_u32(archive, size)
+                    for i in range(size) { archive.push(packed[i]) }
+                    push_u32(archive, block.len())
+                    for i in range(block.len()) { archive.push(block[i]) }
+                    push_u32(archive, 0)
+                }
+            }
+        }
+        var ours = -1
+        var why = ""
+        match run(3, archive.view(), room, buffer) {
+            Result.Ok(n) -> { ours = n }
+            Result.Err(e) -> {
+                why = name_of(e)
+                match e {
+                    CompressError.TooLarge(_) -> { ours = -2 }
+                    CompressError.Unsupported(_) -> { ours = -2 }
+                    else -> {}
+                }
+            }
+        }
+        if ours == -2 {
+            skipped = skipped + 1
+            continue
+        }
+        match Lz4.decompress(text_of(archive.view())) {
+            Result.Ok(theirs) -> {
+                if why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
+                    allowed = allowed + 1
+                    continue
+                }
+                if ours < 0 { stop("round {round} seed {seed}: only liblz4 reads it ({why}): {hex_of(archive.view())}") }
+                if not same(theirs.bytes(), buffer.view().slice(GUARD, GUARD + ours)) {
+                    stop("round {round} seed {seed}: other data: {hex_of(archive.view())}")
+                }
+                accepted = accepted + 1
+            }
+            Result.Err(e) -> {
+                if ours >= 0 { stop("round {round} seed {seed}: only Iron reads it ({name_of(e)}): {hex_of(archive.view())}") }
+                if why != name_of(e) {
+                    if why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
+                        allowed = allowed + 1
+                        continue
+                    }
+                    stop("round {round} seed {seed}: '{why}' and liblz4 '{name_of(e)}': {hex_of(archive.view())}")
+                }
+            }
+        }
+        if payload > 0 {
+            -- The block alone, into a buffer that may be too short.
+            val block = archive.view().slice(11, 11 + payload)
+            val space = random.below(8192)
+            match run(1, block, space, small) {
+                Result.Ok(n) -> { if n != ours { stop("round {round} seed {seed}: the block alone gives {n} bytes and not {ours}") } }
+                Result.Err(e) -> {
+                    if ours >= 0 and ours <= space { stop("round {round} seed {seed}: the block alone: {name_of(e)}") }
+                }
+            }
+        }
+    }
+    println("fuzz OK {count} accepted {accepted} skipped {skipped} allowed {allowed}")
+}
+
+func from_hex(text: String) -> [UInt8] {
+    var out: [UInt8] = []
+    var high = -1
+    val digits = text.bytes()
+    for i in range(digits.len()) {
+        var digit = Int(digits[i]) - 48
+        if digit > 9 { digit -= 39 }
+        if digit < 0 { continue }
+        if high < 0 {
+            high = digit
+        } else {
+            out.push(UInt8((high << 4) + digit))
+            high = -1
+        }
+    }
+    return out
+}
+
+-- `op` (1 a block, 3 frames) on `data` into `room` bytes says `expected`.
+func says(op: Int, data: String, room: Int, expected: String) {
+    var into = fill(room + 2 * GUARD, UInt8(0))
+    val input = from_hex(data)
+    var got = ""
+    match run(op, input.view(), room, into) {
+        Result.Ok(count) -> { got = "{count} bytes" }
+        Result.Err(e) -> { got = name_of(e) }
+    }
+    if got != expected { stop("{data} into {room} bytes: '{got}' and not '{expected}'") }
+}
+
+func malformed() {
+    val cut = name_of(CompressError.Truncated)
+    val corrupt = name_of(CompressError.Corrupt)
+    val sum = name_of(CompressError.BadChecksum)
+    val other = name_of(CompressError.NotThisFormat)
+    -- Blocks.
+    says(1, "", 8, cut)
+    says(1, "00", 0, "0 bytes")
+    says(1, "50 61 62 63 64 65", 5, "5 bytes")
+    says(1, "50 61 62 63 64 65", 4, name_of(CompressError.TooLarge(4)))
+    says(1, "50 61 62 63 64", 64, cut)
+    says(1, "f0", 64, cut)
+    says(1, "f0 ff ff", 64, cut)
+    says(1, "1f 61 01 00 00 50 61 61 61 61 61", 64, "25 bytes")
+    says(1, "1f 61 01 00 00 50 61 61 61 61 61", 24, name_of(CompressError.TooLarge(24)))
+    says(1, "1f 61 01 00 00 50 61 61 61 61 61", 19, name_of(CompressError.TooLarge(19)))
+    -- A match at distance 0, before the data, and at the start.
+    says(1, "1f 61 00 00 00 50 61 61 61 61 61", 64, corrupt)
+    says(1, "1f 61 02 00 00 50 61 61 61 61 61", 64, corrupt)
+    says(1, "0f 01 00 00 50 61 61 61 61 61 61", 64, corrupt)
+    says(1, "1f 61 ff ff 00 50 61 61 61 61 61", 64, corrupt)
+    -- The end inside a distance, inside a length, and after a match.
+    says(1, "1f 61 01", 64, cut)
+    says(1, "1f 61 01 00 ff ff ff ff ff ff ff", 8192, cut)
+    says(1, "10 61 01 00", 64, cut)
+    -- 86 bytes of data with 3 bytes after the last match, where 5 have to
+    -- be: liblz4 refuses it into 97 bytes and reads it into 98.
+    val early = "f00d6162646262646264646264626164636164646363646263636163636311001062090011641f00" +
+    "52636461616330008063626162646463622900c164636462616361646162626217003061626400000000"
+    for room in [86, 97, 98, 200] { says(1, early.byte_slice(0, 156), room, cut) }
+    -- Frames.
+    says(3, "", 64, cut)
+    says(3, "04 22 4d", 64, cut)
+    says(3, "05 22 4d 18", 64, other)
+    says(3, "00", 64, other)
+    says(3, "04 22 4d 18 60 70", 64, cut)
+    says(3, "04 22 4d 18 60 70 73 00 00 00 00", 0, "0 bytes")
+    says(3, "04 22 4d 18 60 70 73 00 00 00", 64, cut)
+    says(3, "04 22 4d 18 60 70 74 00 00 00 00", 64, sum)
+    says(3, "04 22 4d 18 62 70 73 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 60 30 73 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 60 f0 73 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 60 71 73 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 a0 70 73 00 00 00 00", 64, "the archive is not supported: an lz4 frame of an unsupported version")
+    -- Stored blocks: whole, longer than its frame allows, cut.
+    says(3, "04 22 4d 18 60 70 73 03 00 00 80 61 62 63 00 00 00 00", 3, "3 bytes")
+    says(3, "04 22 4d 18 60 70 73 03 00 00 80 61 62 63 00 00 00 00", 2, name_of(CompressError.TooLarge(2)))
+    says(3, "04 22 4d 18 60 70 73 01 00 40 80 61 62 63 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 60 70 73 ff ff ff ff 61 62 63 00 00 00 00", 64, corrupt)
+    says(3, "04 22 4d 18 60 70 73 ff ff 00 80 61 62 63 00 00 00 00", 64, cut)
+    -- Frames to skip, and bytes after a frame.
+    says(3, "50 2a 4d 18 02 00 00 00 61 62", 64, "0 bytes")
+    says(3, "5f 2a 4d 18 03 00 00 00 61 62", 64, cut)
+    says(3, "5f 2a 4d 18 ff ff ff ff 61 62", 64, cut)
+    says(3, "04 22 4d 18 60 70 73 00 00 00 00 61", 64, corrupt)
+    says(3, "04 22 4d 18 60 70 73 00 00 00 00 04 22", 64, cut)
+    println("malformed OK")
+}
+
+func write(dir: String) {
+    var index = 0
+    for shape in range(42) {
+        for length in lengths_of(shape) {
+            IO.write_file("{dir}/{index}", text_of(shaped(shape, length).view())).expect("a file")
+            index = index + 1
+        }
+    }
+    println("write OK {index}")
+}
+
+func main(args: [String]) {
+    if args.len() == 1 and args[0] == "edges" { edges() }
+    elif args.len() == 1 and args[0] == "malformed" { malformed() }
+    elif args.len() == 4 and args[0] == "fuzz" {
+        fuzz(args[1].to_int().expect("COUNT"), args[2].to_int().expect("SEED"), args[3])
+    } elif args.len() == 2 and args[0] == "write" { write(args[1]) }
+    else { stop("edges | malformed | fuzz COUNT SEED DIR | write DIR") }
+}
