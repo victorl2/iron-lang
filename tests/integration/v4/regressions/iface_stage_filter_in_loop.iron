@@ -1,0 +1,44 @@
+-- #2378: `filter` on a list of interface values inside a loop, with a
+-- function read from a global, a field and the variable of a loop.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+object Tag impl Shape {
+    val s: String
+    readonly func area() -> Int { return self.s.len() }
+}
+object Res impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    copy { }
+    drop { println("drop {self.n}") }
+}
+func up(s: Shape) -> Shape { return Dot(s.area() + 1) }
+func show(s: Shape) { print("{s.area()} ") }
+func big(s: Shape) -> Bool { return s.area() > 1 }
+val g: func(Shape) -> Bool = big
+object F { val f: func(Shape) -> Bool }
+func main() {
+    var xs: [Shape] = []
+    xs.push(Dot(1))
+    xs.push(Res(2))
+    val fs = [big, func(s: Shape) -> Bool { return s.area() < 2 }]
+    val o = F(big)
+    for i in range(2) {
+        println("{xs.filter(g).len()}")
+        println("{xs.filter(o.f).len()}")
+        for f in fs { println("f {xs.filter(f).len()}") }
+        val k = xs.filter(g)
+        println("{k[0].area()}")
+    }
+    var n = 0
+    while n < 2 {
+        n += xs.filter(big).filter(g).len()
+    }
+    println("{n}")
+}
