@@ -34,6 +34,11 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc>
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/inlined_pointer_result.iron)
     set_tests_properties(test_lir_inlined_pointer_calls PROPERTIES LABELS "lir")
+    add_test(NAME test_lir_fixed_array_length
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_fixed_array_length.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/fixed_array_constant_length.iron)
+    set_tests_properties(test_lir_fixed_array_length PROPERTIES LABELS "lir")
     add_test(NAME test_lir_var_param_generations
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_var_param_generations.py
                 $<TARGET_FILE:ironc>

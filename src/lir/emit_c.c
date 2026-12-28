@@ -2326,6 +2326,22 @@ static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in) {
     return src && src->kind == IRON_TYPE_NULLABLE;
 }
 
+/* The length an index into the bounded vector `array` is checked against, as
+ * an int64_t: the constant N for an array of fixed size whose elements are
+ * plain values (iron_type_fixed_len), else the length it holds. The C
+ * compiler proves `i < 5` in a counted loop; it knows nothing of a field. */
+static void emit_bvec_len(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                          IronLIR_ValueId array, IronLIR_BlockId bid, int depth) {
+    int fixed = iron_type_fixed_len(emit_get_value_type(fn, array));
+    if (fixed > 0) {
+        iron_strbuf_appendf(sb, "(int64_t)%d", fixed);
+        return;
+    }
+    iron_strbuf_appendf(sb, "(int64_t)");
+    emit_expr_to_buf(sb, array, fn, ctx, bid, depth);
+    iron_strbuf_appendf(sb, ".len");
+}
+
 /* `v[i]` on a View / ViewMut: the element at v.ptr[i], checked against
  * v.len unless the bounds pass proved the check redundant. Writes `V.ptr[idx]`
  * (the caller adds ` = value` or uses it as an expression). */
@@ -6524,9 +6540,9 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 } else {
                     iron_strbuf_appendf(sb, ".data[iron_bounds_idx(");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ", (int64_t)");
-                    emit_expr_to_buf(sb, instr->index.array, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ".len, IRON_SITE)]");
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_bvec_len(sb, fn, ctx, instr->index.array, use_block_id, depth + 1);
+                    iron_strbuf_appendf(sb, ", IRON_SITE)]");
                 }
             } else if (use_direct) {
                 /* LIST-01: dynamic List direct .items path — guard against count. */
@@ -9950,13 +9966,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "if ((uint64_t)(");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ") >= (uint64_t)");
-                emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb,
-                    ".len) iron_panic_bvec_oob(IRON_SITE, ");
+                emit_bvec_len(sb, fn, ctx, instr->index.array, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ") iron_panic_bvec_oob(IRON_SITE, ");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ", (int64_t)");
-                emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ".len);\n");
+                iron_strbuf_appendf(sb, ", ");
+                emit_bvec_len(sb, fn, ctx, instr->index.array, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 }
                 /* result = bv.data[i] */
                 emit_indent(sb, ind);
@@ -10167,9 +10182,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_indent(sb, ind + 1);
                     iron_strbuf_appendf(sb, "if ((uint64_t)(");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ") >= (uint64_t)_bv->len) iron_panic_bvec_oob(IRON_SITE, ");
+                    int fixed = iron_type_fixed_len(arr_t);
+                    char len[32];
+                    if (fixed > 0) snprintf(len, sizeof(len), "%d", fixed);
+                    else snprintf(len, sizeof(len), "_bv->len");
+                    iron_strbuf_appendf(sb, ") >= (uint64_t)%s) iron_panic_bvec_oob(IRON_SITE, ", len);
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ", (int64_t)_bv->len);\n");
+                    iron_strbuf_appendf(sb, ", (int64_t)%s);\n", len);
                 }
                 emit_indent(sb, ind + 1);
                 if (instr->index.bounds_unchecked) {
