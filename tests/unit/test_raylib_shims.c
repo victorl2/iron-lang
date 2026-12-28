@@ -2077,6 +2077,36 @@ static void freed_in_window(void) {
     assert(font.glyphCount == 4 && font.texture._held != standard.texture._held);
     assert(Iron_font_measure_ex(font, text, 10, 1).x > 0);
     Iron_font_unload(font);
+
+    /* What cannot be read as a font is not the default font: the program
+     * could not tell that its own did not load (#1924). */
+    assert(Iron_font_is_valid(standard));
+    static uint8_t zeros[4096];
+    FILE *file = fopen("raylib_shims_zeros.ttf", "wb");
+    assert(file && fwrite(zeros, 1, sizeof(zeros), file) == sizeof(zeros) && fclose(file) == 0);
+    Iron_List_uint8_t bytes = {.items = zeros, .count = sizeof(zeros), .capacity = sizeof(zeros)};
+    Iron_List_int32_t no_points = {0};
+    Iron_String zeros_ttf = iron_string_from_cstr("raylib_shims_zeros.ttf", 22);
+    Iron_String missing_png = iron_string_from_cstr("raylib_shims_missing.png", 24);
+    Iron_String ttf = iron_string_from_cstr(".ttf", 4), other = iron_string_from_cstr(".txt", 4);
+    struct Iron_Image plain = Iron_image_color(no_image, 4, 4, white);
+    struct Iron_Font unread[] = {
+        Iron_font_load(no_font, zeros_ttf),
+        Iron_font_load(no_font, missing_png),
+        Iron_font_load_ex(no_font, zeros_ttf, 20, no_points),
+        Iron_font_from_memory(no_font, ttf, bytes, sizeof(zeros), 20, no_points),
+        Iron_font_from_memory(no_font, other, bytes, sizeof(zeros), 20, no_points),
+        Iron_font_from_memory(no_font, ttf, bytes, 0, 20, no_points),
+        Iron_font_from_image(no_font, &plain, key, 'a'),
+    };
+    for (size_t i = 0; i < sizeof(unread) / sizeof(unread[0]); i++) {
+        assert(!Iron_font_is_valid(unread[i]));
+        assert(unread[i].baseSize == 0 && unread[i].glyphCount == 0 && unread[i].texture.id == 0);
+        assert(Iron_font_measure_ex(unread[i], text, 10, 1).x >= 0);
+        Iron_font_unload(unread[i]);
+    }
+    Iron_image_unload(plain);
+    remove("raylib_shims_zeros.ttf");
     STOPS(Iron_font_measure_ex(font, text, 10, 1), "Font.measure_ex uses a Font");
     STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
     STOPS(Iron_font_get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
