@@ -1017,6 +1017,45 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
     abort();
 }
 
+/* A ranked lock taken while the thread holds one whose rank is not higher
+ * (#3344): the order in which the program takes its locks is not the one
+ * the ranks say, and with another thread in the other order both could wait
+ * for ever. `kind` is "Mutex", "RWLock read" or "RWLock write".
+ * JSON channel:  {"panic":"lock_order","site":{...},"lock":"Mutex","rank":N,
+ *                 "held_site":{...},"held_lock":"Mutex","held_rank":N}
+ * Text channel:  iron: Mutex lock of rank 2 taken while this thread holds a lock of rank 1
+ *                  site: <file>:<line>
+ *                  held: Mutex lock of rank 1, taken at <file>:<line>
+ *                  help: ... */
+void iron_panic_lock_order(const char *kind, int64_t rank, const char *site_file, int site_line,
+                           const char *held_kind, int64_t held_rank, const char *held_file,
+                           int held_line) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic("locks taken out of the order of their ranks", site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    const char *hf = held_file ? held_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"lock_order\",\"site\":", stderr);
+        write_json_site(sf, site_line);
+        fprintf(stderr, ",\"lock\":\"%s\",\"rank\":%lld,\"held_site\":", kind, (long long)rank);
+        write_json_site(hf, held_line);
+        fprintf(stderr, ",\"held_lock\":\"%s\",\"held_rank\":%lld}\n", held_kind,
+                (long long)held_rank);
+    } else {
+        fprintf(stderr, "iron: %s lock of rank %lld taken while this thread holds a lock of rank %lld\n",
+                kind, (long long)rank, (long long)held_rank);
+        fprintf(stderr, "  site: %s:%d\n  held: %s lock of rank %lld, taken at %s:%d\n", sf, site_line,
+                held_kind, (long long)held_rank, hf, held_line);
+        fputs("  help: a thread that holds a ranked lock may take only locks of a lower rank\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A bound of random_float as text: the shortest decimal that reads back as
  * the same double, or nan, inf, -inf. */
 static void format_float_bound(char *buf, size_t cap, double v) {

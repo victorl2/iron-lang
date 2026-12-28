@@ -333,6 +333,33 @@ segments). The `crypto` area cross-checks AEAD ciphertexts with Python's
 `cryptography` package when it is installed (`pip install --target DIR
 cryptography` and `PYTHONPATH=DIR` work in the iron-dev container).
 
+## JSON on every target
+
+`tests/json/targets/targets.py` (#3343) builds one program over the `json`
+module with `--simd=off`, `--simd=baseline`, the default dispatch, and for
+WebAssembly with and without SIMD, and gives each the same documents. For
+every document the program prints what `Json.parse`, `JsonDoc.parse`,
+`JsonDoc.vector` and `JsonReader` say (the value with the bits of each float,
+or the error with its byte offset, line, column and text), the verdict of
+`Json.validate`, the text the value is written as, and the result under small
+limits. Every line must equal the one of the scalar build. The documents are
+a fixed corpus that puts characters of two to four bytes, escapes, runs of
+backslashes, malformed UTF-8 and errors at every offset around the edges of
+the 64-byte blocks, and random documents and mutants of
+`tests/json/fuzz/gen.py` moved by a prefix.
+
+```sh
+python3 tests/json/targets/targets.py build/ironc /tmp/jt 7 200000 --web require
+python3 tests/json/targets/targets.py build/ironc /tmp/jt 0 0 --batch doc.hex
+```
+
+The WebAssembly builds need `emcc` and `node` on `PATH`; without them the
+native builds are compared and the run says so (`--web require` fails
+instead). A document two builds disagree about is written to
+`OUTDIR/fail/`, with both lines and the fields that differ. ctest runs a
+short window (`prog_fuzz_json_targets`), the `web` workflow the same window
+with the WebAssembly builds, and `fuzz.yml` 200,000 documents.
+
 ## Shapes and operations
 
 `tests/fuzz/shape_fuzz.py` (generator: `tests/fuzz/shape_gen.py`, #1194)
