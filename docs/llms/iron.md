@@ -623,9 +623,10 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `http` | | HTTP/HTTPS clients and servers; `Http.poller` for keep-alive servers |
 | `websocket` | | WS/WSS clients and server upgrades |
 | `url` | | URL parsing and encoding |
+| <!-- unreleased -->`testing` | `Gen` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)` (see Tests)<!-- /unreleased --> |
 | `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
 | <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip 1 to 9, lz4 1 to 12. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
-| <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_i32_le(bytes, offset)`, `read_u32_le`, `read_f64_le` give a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_f64_le(out, value)` appends the exact bits to a `StringBuilder`; `le` is little-endian. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
+| <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
 | `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader` |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
@@ -817,6 +818,33 @@ test "add" {
     assert_eq(add(2, 3), 5)
 }
 ```
+<!-- unreleased -->
+
+For a property that must hold for every input, draw the input from a `Gen`;
+there is no parameter or annotation on the test:
+
+<!-- doctest-test -->
+```iron
+import testing
+
+test "sorting keeps every item" {
+    val g = Gen()
+    val xs = g.list(0, 20, func(g: Gen) -> Int { return g.int(-100, 100) })
+    var ys = xs.copy()
+    ys.sort()
+    assert_eq(len(ys), len(xs))
+    for x in xs {
+        assert(ys.contains(x))
+    }
+}
+```
+
+`iron test` runs it on 16 fixed cases; `iron test --fuzz 5000` (cases for each
+test) or `--fuzz 30s` (`s`, `m`, `h`) goes on with new ones. A failure is made
+smaller and printed with its values and a token; `iron test --replay <token>`
+runs exactly that case. Draw every value in the test itself, not in a task,
+and not outside a `test` block: both panic.
+<!-- /unreleased -->
 
 ## Known gaps (current alpha)
 
