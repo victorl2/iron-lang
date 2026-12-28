@@ -6245,6 +6245,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     /* Per-function residuals (may already be freed, but safe to call on NULL) */
     hmfree(ctx->adt_boxed_allocas);
     hmfree(ctx->boxed_early);
+    shfree(ctx->cell_entries);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */

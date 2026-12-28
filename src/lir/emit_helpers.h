@@ -223,6 +223,13 @@ typedef struct {
     /* per function: results already moved into the cell of the recursive
      * value they are a payload of (emit_box_early) */
     struct { IronLIR_ValueId key; bool value; } *boxed_early;
+    /* the name of the cell the result of the call written next goes to
+     * (emit_block_instr), and the functions with an entry that returns its
+     * result in a cell (emit_has_cell_entry) */
+    const char *cell_result;
+    struct { char *key; bool value; } *cell_entries;
+    bool cell_entries_known;
+    enum { EMIT_SIG_PLAIN, EMIT_SIG_BODY, EMIT_SIG_CELL } signature_form;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;

@@ -10892,6 +10892,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* The cells made to convert object arguments for this call. */
         size_t call_text_at = sb->len;
         EmitLentCell *lent_cells = NULL;
+        /* The cell the result is wanted in (emit_block_instr). */
+        const char *cell_result = ctx->cell_result;
+        ctx->cell_result = NULL;
         /* Phase 49: Fusion chain dispatch — skip interior nodes, emit fused loop at terminal */
         if (ctx->fusion_chain_member) {
             ptrdiff_t fc_idx = hmgeti(ctx->fusion_chain_member, instr->id);
@@ -14789,6 +14792,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "void *_cptr%u = ", (unsigned)instr->id);
         } else if (c_string_result) {
             iron_strbuf_appendf(sb, "const char *_cstr%u = ", (unsigned)instr->id);
+        } else if (cell_result) {
+            iron_strbuf_appendf(sb, "%s *%s = ", emit_type_to_c(instr->type, ctx), cell_result);
         } else if (!is_void) {
             if (!is_hoisted) {
                 iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
@@ -14808,7 +14813,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (fd->is_extern && fd->extern_c_name) {
                 iron_strbuf_appendf(sb, "%s(", fd->extern_c_name);
             } else {
-                iron_strbuf_appendf(sb, "%s(", emit_mangle_func_name(fd->name, ctx->arena));
+                iron_strbuf_appendf(sb, "%s%s(", emit_mangle_func_name(fd->name, ctx->arena),
+                                    cell_result ? "__cell" : "");
             }
         } else {
             /* Indirect call: check if func_ptr is a FUNC_REF — if so, emit
@@ -14832,7 +14838,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
                     if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
                 }
-                iron_strbuf_appendf(sb, "%s(", c_name);
+                iron_strbuf_appendf(sb, "%s%s(", c_name, cell_result ? "__cell" : "");
                 emitted_direct = true;
                 /* An intrinsic helper macro that builds a value of the
                  * call's type (a view, list, optional, StringBuilder)
@@ -18633,7 +18639,9 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     const char *ret_c = fn->return_type
                         ? emit_type_to_c(fn->return_type, ctx)
                         : "void";
-    iron_strbuf_appendf(sb, "%s %s(", ret_c, c_name);
+    iron_strbuf_appendf(sb, "%s %s%s%s(", ret_c, ctx->signature_form == EMIT_SIG_CELL ? "*" : "", c_name,
+                        ctx->signature_form == EMIT_SIG_CELL ? "__cell"
+                        : ctx->signature_form == EMIT_SIG_BODY ? "__body" : "");
     for (int i = 0; i < fn->param_count; i++) {
         if (i > 0) iron_strbuf_appendf(sb, ", ");
         /* HIR pipeline param ID convention:
@@ -19033,21 +19041,17 @@ static bool emit_loop_conflicts_with_split(EmitStructuredLoop *loop,
  * Only when the parent, later in the same block, is the one use of the
  * child: nothing leaves the function between the two, so nothing else has
  * the child to release. */
-static void emit_box_early(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
-                           IronLIR_Block *block, int ii) {
+static IronLIR_Instr *emit_boxed_in_block(IronLIR_Func *fn, IronLIR_Block *block, int ii, int *slot) {
     IronLIR_Instr *in = block->instrs[ii];
     Iron_Type *t = in->type;
     if (in->kind != IRON_LIR_CALL || in->id == IRON_LIR_VALUE_INVALID || !t ||
-        t->kind != IRON_TYPE_ENUM || !t->enu.payload_is_boxed || !ctx->opt_info ||
-        !ctx->opt_info->use_counts || hmgeti(ctx->inline_eligible, in->id) >= 0)
-        return;
-    ptrdiff_t ui = hmgeti(ctx->opt_info->use_counts, in->id);
-    if (ui < 0 || ctx->opt_info->use_counts[ui].value != 1) return;
+        t->kind != IRON_TYPE_ENUM || !t->enu.payload_is_boxed)
+        return NULL;
     for (int j = ii + 1; j < block->instr_count; j++) {
         IronLIR_Instr *c = block->instrs[j];
         if (c->kind != IRON_LIR_CONSTRUCT || !c->construct.type ||
             c->construct.type->kind != IRON_TYPE_ENUM || !c->construct.type->enu.payload_is_boxed ||
-            c->construct.field_count < 2 || hmgeti(ctx->inline_eligible, c->id) >= 0)
+            c->construct.field_count < 2)
             continue;
         IronLIR_Instr *tag = emit_def_instr(fn, c->construct.field_vals[0]);
         Iron_EnumDecl *ed = c->construct.type->enu.decl;
@@ -19059,15 +19063,110 @@ static void emit_box_early(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
         for (int k = 0; boxed && ev && k < ev->payload_count && k + 1 < c->construct.field_count; k++) {
             if (c->construct.field_vals[k + 1] != in->id || !boxed[k]) continue;
-            const char *tc = emit_type_to_c(t, ctx);
-            emit_indent(sb, ctx->indent);
-            iron_strbuf_appendf(sb, "%s *__box_%u_%d = %s_cell(", tc, (unsigned)c->id, k, tc);
-            emit_val(sb, in->id);
-            iron_strbuf_appendf(sb, ");\n");
-            hmput(ctx->boxed_early, in->id, true);
-            return;
+            *slot = k;
+            return c;
         }
     }
+    return NULL;
+}
+
+/* Is a result of `fn` boxed right after a call? Such a function is written
+ * as a body and two entries (emit_split_entries): the one of its name, and
+ * `<name>__cell`, which returns the result in its cell, so that a value of
+ * several words does not go through the caller's frame. The body is
+ * compiled into both. Not in a debugging build, where a function is one
+ * function, nor where a hint of the program is about its one copy. */
+static bool emit_has_cell_entry(EmitCtx *ctx, IronLIR_Func *fn) {
+    if (!fn || !fn->name || fn->is_extern || fn->is_library_decl || fn->block_count == 0 ||
+        g_emit_line_directives || fn->multiversion || fn->target_features || fn->param_lends_source ||
+        fn->dispatch_of || is_lifted_func(fn->name) || emit_func_use_sret(fn) ||
+        (fn->hints & (IRON_HINT_INLINE | IRON_HINT_NOINLINE | IRON_HINT_COLD)) ||
+        !fn->return_type || fn->return_type->kind != IRON_TYPE_ENUM ||
+        !fn->return_type->enu.payload_is_boxed)
+        return false;
+    if (!ctx->cell_entries_known) {
+        ctx->cell_entries_known = true;
+        for (int fi = 0; fi < ctx->module->func_count; fi++) {
+            IronLIR_Func *caller = ctx->module->funcs[fi];
+            for (int bi = 0; caller && bi < caller->block_count; bi++) {
+                IronLIR_Block *block = caller->blocks[bi];
+                for (int ii = 0; ii < block->instr_count; ii++) {
+                    int slot;
+                    if (!emit_boxed_in_block(caller, block, ii, &slot)) continue;
+                    const char *name = emit_direct_callee_name(caller, block->instrs[ii]);
+                    if (name) shput(ctx->cell_entries, name, true);
+                }
+            }
+        }
+    }
+    return shgeti(ctx->cell_entries, fn->name) >= 0;
+}
+
+/* The two entries of a function whose body was written as `<name>__body`. */
+static void emit_split_entries(EmitCtx *ctx, IronLIR_Func *fn) {
+    Iron_StrBuf *out = &ctx->implementations;
+    const char *name = emit_mangle_func_name(fn->name, ctx->arena);
+    for (int cell = 0; cell < 2; cell++) {
+        ctx->signature_form = cell ? EMIT_SIG_CELL : EMIT_SIG_PLAIN;
+        if (cell) {
+            iron_strbuf_appendf(&ctx->prototypes, "__attribute__((unused)) static ");
+            emit_func_signature(&ctx->prototypes, fn, ctx, true);
+            iron_strbuf_appendf(out, "static ");
+        }
+        emit_func_signature(out, fn, ctx, false);
+        ctx->signature_form = EMIT_SIG_PLAIN;
+        iron_strbuf_appendf(out, " {\n    return ");
+        if (cell) iron_strbuf_appendf(out, "%s_cell(", emit_type_to_c(fn->return_type, ctx));
+        iron_strbuf_appendf(out, "%s__body(", name);
+        for (int i = 0; i < fn->param_count; i++) {
+            const char *arg = emit_vname(i + 1);
+            iron_strbuf_appendf(out, "%s%s", i ? ", " : "", arg);
+            if ((fn->param_is_var && fn->param_is_var[i]) || (fn->param_is_lent && fn->param_is_lent[i]) ||
+                !fn->params[i].type || fn->params[i].type->kind != IRON_TYPE_ARRAY)
+                continue;
+            ArrayParamMode mode = emit_get_array_param_mode(ctx, fn->name, i);
+            if (mode == ARRAY_PARAM_CONST_PTR || mode == ARRAY_PARAM_MUT_PTR)
+                iron_strbuf_appendf(out, ", %s_len", arg);
+        }
+        iron_strbuf_appendf(out, "%s);\n}\n", cell ? ")" : "");
+    }
+}
+
+/* One instruction of a block, and the cell of its result where the result
+ * is a child moved into its parent early (emit_boxed_in_block). */
+static void emit_block_instr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                             IronLIR_Block *block, int ii) {
+    IronLIR_Instr *in = block->instrs[ii];
+    int slot = 0;
+    IronLIR_Instr *parent = ctx->opt_info && ctx->opt_info->use_counts
+                            ? emit_boxed_in_block(fn, block, ii, &slot) : NULL;
+    if (parent) {
+        ptrdiff_t ui = hmgeti(ctx->opt_info->use_counts, in->id);
+        if (ui < 0 || ctx->opt_info->use_counts[ui].value != 1 ||
+            hmgeti(ctx->inline_eligible, in->id) >= 0 || hmgeti(ctx->inline_eligible, parent->id) >= 0)
+            parent = NULL;
+    }
+    if (!parent) {
+        emit_instr(sb, in, fn, ctx);
+        return;
+    }
+    hmput(ctx->boxed_early, in->id, true);
+    char cell[48];
+    snprintf(cell, sizeof(cell), "__box_%u_%d", (unsigned)parent->id, slot);
+    const char *callee = emit_direct_callee_name(fn, in);
+    bool hoisted = ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, in->id) >= 0;
+    if (!hoisted && callee && emit_has_cell_entry(ctx, emit_find_lir_func_by_name(ctx, callee))) {
+        ctx->cell_result = cell;
+        emit_instr(sb, in, fn, ctx);
+        ctx->cell_result = NULL;
+        return;
+    }
+    emit_instr(sb, in, fn, ctx);
+    const char *tc = emit_type_to_c(in->type, ctx);
+    emit_indent(sb, ctx->indent);
+    iron_strbuf_appendf(sb, "%s *%s = %s_cell(", tc, cell, tc);
+    emit_val(sb, in->id);
+    iron_strbuf_appendf(sb, ");\n");
 }
 
 static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
@@ -19115,8 +19214,7 @@ static void emit_structured_member_block(Iron_StrBuf *sb, IronLIR_Func *fn,
                     emit_resolve_label(fn, in->branch.then_block, ctx->arena));
             }
         } else {
-            emit_instr(sb, in, fn, ctx);
-            emit_box_early(sb, fn, ctx, blk, ii);
+            emit_block_instr(sb, fn, ctx, blk, ii);
         }
     }
 }
@@ -19820,6 +19918,7 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
             iron_strbuf_free(&body);
         } else {
             emit_func_body_into(ctx, fn, &ctx->implementations);
+            if (emit_has_cell_entry(ctx, fn)) emit_split_entries(ctx, fn);
         }
         if (fn->target_features)
             iron_strbuf_appendf(&ctx->implementations, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
@@ -20913,7 +21012,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         iron_strbuf_appendf(sb, "#else\n");
     }
     if (fn->multiversion) iron_strbuf_appendf(sb, "IRON_SIMD_CLONE ");
+    if (emit_has_cell_entry(ctx, fn)) {
+        iron_strbuf_appendf(sb, "static inline __attribute__((always_inline)) ");
+        ctx->signature_form = EMIT_SIG_BODY;
+    }
     emit_func_signature(sb, fn, ctx, false);
+    ctx->signature_form = EMIT_SIG_PLAIN;
     iron_strbuf_appendf(sb, " {\n");
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
     emit_tre_layout_checks(sb, fn, ctx);
@@ -21833,8 +21937,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             iron_strbuf_appendf(sb, "    __builtin_unreachable();\n");
         } else {
             for (int ii = 0; ii < block->instr_count; ii++) {
-                emit_instr(sb, block->instrs[ii], fn, ctx);
-                emit_box_early(sb, fn, ctx, block, ii);
+                emit_block_instr(sb, fn, ctx, block, ii);
             }
         }
     }
