@@ -2767,6 +2767,9 @@ size_t       iron_string_byte_len(const Iron_String *s);
 __attribute__((pure))
 #endif
 size_t       iron_string_codepoint_count(const Iron_String *s);
+/* 5^q for q from -342 to 308 (row q + 342), 128 bits, {high, low}: what a
+ * decimal is read with (iron_pow5.h). */
+extern const uint64_t iron_pow5_128[651][2];
 bool         iron_string_equals(const Iron_String *a, const Iron_String *b);
 int          iron_string_compare(const Iron_String *a, const Iron_String *b);
 Iron_String  iron_string_concat(const Iron_String *a, const Iron_String *b);
