@@ -619,8 +619,8 @@ def edge_data():
                                   for i in range(0, 150000, 30000)),
         "steep code": b"".join(bytes([i]) * (1 << i) for i in range(18)),
     }, **far, **{"%d bytes" % n: text[:n] for n in (1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 63, 64, 65, 257,
-                                                 258, 259, 4095, 4096, 4097, 4104, 8192, 32767, 32768,
-                                                 32769, 65535, 65536, 65537)})
+                                                 258, 259, 4095, 4096, 4097, 4103, 4104, 4105, 8192,
+                                                 8199, 32767, 32768, 32769, 65535, 65536, 65537)})
 
 
 def deflated(data, level=6, wbits=15, memory=8, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None):
