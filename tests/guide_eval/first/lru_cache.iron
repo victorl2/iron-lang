@@ -1,0 +1,60 @@
+// A least-recently-used cache: the values by key, and the keys in the
+// order of their last use, the oldest first.
+object LruCache {
+    val capacity: Int
+    var values: Map[Int, String]
+    var order: [Int]
+
+    init(capacity: Int) {
+        assert(capacity > 0, "a cache needs room for one entry")
+        self.capacity = capacity
+        self.values = Map[Int, String]()
+        self.order = []
+    }
+
+    // Moves a key to the most recent end of the order.
+    func touch(key: Int) {
+        var i = 0
+        while i < self.order.len() {
+            if self.order[i] == key {
+                val _ = self.order.remove(i)
+                break
+            }
+            i += 1
+        }
+        self.order.push(key)
+    }
+
+    func get(key: Int) -> String? {
+        val value = self.values.find(key)
+        if value == null { return null }
+        self.touch(key)
+        return value
+    }
+
+    func put(key: Int, value: String) {
+        if not self.values.has(key) and self.values.len() >= self.capacity {
+            val oldest = self.order.remove(0)
+            val _ = self.values.remove(oldest)
+        }
+        self.values.put(key, value)
+        self.touch(key)
+    }
+}
+
+func show(value: String?) -> String {
+    if value == null { return "-" }
+    return value
+}
+
+func main() {
+    var cache = LruCache(2)
+    cache.put(1, "one")
+    cache.put(2, "two")
+    println(show(cache.get(1)))
+    cache.put(3, "three")
+    println(show(cache.get(2)))
+    println(show(cache.get(3)))
+    cache.put(1, "uno")
+    println(show(cache.get(1)))
+}

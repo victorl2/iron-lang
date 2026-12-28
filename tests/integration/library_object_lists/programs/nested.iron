@@ -1,0 +1,4 @@
+func main() {
+    val b = nested(1)
+    println("{b[1][0].xs[0]}")
+}
