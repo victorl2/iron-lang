@@ -1439,7 +1439,8 @@ static bool emit_addr_is_inline_element(IronLIR_Func *fn, IronLIR_Instr *ad) {
  * argument of such a call (#2848; IronLIR_Instr.call.keeps_no_pointer,
  * addr_of.for_call_arg), marked on the function as it is emitted: no pass
  * runs after this that could give such a pointer a second use. */
-static void emit_mark_addressed_slots(IronLIR_Func *fn);
+static void emit_mark_addressed_slots(IronLIR_Func *fn, EmitCtx *ctx);
+static bool fusion_type_is_trivial(EmitCtx *ctx, const Iron_Type *type, int depth);
 /* How often each value of a function is used, and the values an address is
  * taken in or a call is given, made on first use. */
 typedef struct {
@@ -1569,7 +1570,7 @@ static bool emit_pointer_is_short_lived(IronLIR_Func *fn, int bi, int ii, EmitUs
 }
 
 static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
-    emit_mark_addressed_slots(fn);
+    emit_mark_addressed_slots(fn, ctx);
     struct { IronLIR_ValueId key; int value; } *uses = NULL;
     bool counted = false;
     EmitUseCounts counts = {0};
@@ -1675,12 +1676,44 @@ static IronLIR_ValueId emit_place_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
     return IRON_LIR_VALUE_INVALID;
 }
 
+/* Whether every argument of `call` that is the value `v` is copied into the
+ * callee: the parameter of a function of the program has the C type of the
+ * value and not a pointer to it, and the value is a number, a Bool, or an
+ * object or a tuple that runs no code when it is copied or dropped. The
+ * callee has bytes of its own and is not told where `v` was read from. A
+ * pointer or a view among those bytes is no way back to that place either:
+ * one into it was made by an instruction that marks the slot itself (#3404). */
+static bool emit_call_copies_value(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *call,
+                                   IronLIR_ValueId v) {
+    const Iron_Type *vt = emit_get_value_type(fn, v);
+    if (v == call->call.func_ptr || !fusion_type_is_trivial(ctx, vt, 0)) return false;
+    IronLIR_Instr *ref = emit_def_instr(fn, call->call.func_ptr);
+    const char *name = call->call.func_decl ? call->call.func_decl->name
+                       : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+    IronLIR_Func *cf = name ? emit_find_ir_func(ctx, name) : NULL;
+    if (!cf || cf->is_extern || cf->block_count == 0 || cf->param_count != call->call.arg_count)
+        return false;
+    for (int i = 0; i < call->call.arg_count; i++) {
+        if (call->call.args[i] != v) continue;
+        if ((i == 0 && (call->call.self_by_addr || call->call.self_through_handle ||
+                        cf->is_mut_receiver_method || cf->is_init)) ||
+            (call->call.args_by_addr && call->call.args_by_addr[i]) ||
+            (cf->param_is_var && cf->param_is_var[i]) ||
+            (cf->param_is_lent && cf->param_is_lent[i]) ||
+            (cf->param_lends_source && cf->param_lends_source[i]) ||
+            !cf->params[i].type || !iron_type_equals(cf->params[i].type, vt))
+            return false;
+    }
+    return true;
+}
+
 /* Mark the local slots no pointer is made into (alloca.never_addressed): a
  * store to one ends no generation. A place in the slot is given by its
  * address to a pointer, a call (a receiver, a `var` argument, a view), a
  * slice and what shares the slot with a closure or a task; every other
- * instruction reads the value, unless it is given the slot itself. */
-static void emit_mark_addressed_slots(IronLIR_Func *fn) {
+ * instruction reads the value, unless it is given the slot itself. So does
+ * a call whose parameter takes a copy of the value. */
+static void emit_mark_addressed_slots(IronLIR_Func *fn, EmitCtx *ctx) {
     for (int bi = 0; bi < fn->block_count; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
             IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
@@ -1721,7 +1754,10 @@ static void emit_mark_addressed_slots(IronLIR_Func *fn) {
                 if (value_only) continue;
                 IronLIR_ValueId slot = emit_place_slot(fn, o);
                 IronLIR_Instr *a = slot != IRON_LIR_VALUE_INVALID ? emit_def_instr(fn, slot) : NULL;
-                if (a) a->alloca.never_addressed = false;
+                if (!a || !a->alloca.never_addressed) continue;
+                if (in->kind == IRON_LIR_CALL && !slot_itself && emit_call_copies_value(fn, ctx, in, o))
+                    continue;
+                a->alloca.never_addressed = false;
             }
         }
 }
