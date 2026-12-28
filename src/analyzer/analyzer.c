@@ -587,7 +587,8 @@ static Iron_AnalyzeResult analyze_buffer_once(const char         *source,
     Iron_Node *ast = iron_parse(&parser);
     arrfree(tokens);
     /* What the text of a program that did not parse says is not known. */
-    if (diags->error_count > 0) ((Iron_Program *)ast)->texts = NULL;
+    if (diags->error_count > 0 && ast->kind == IRON_NODE_PROGRAM)
+        ((Iron_Program *)ast)->texts = NULL;
     /* Phase 3 NAV-15: expose the parsed AST in the result even when we
      * bail out to cancellation between passes — NAV consumers can still
      * render partial trees. */
