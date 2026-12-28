@@ -4633,6 +4633,15 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_float_text_round_trip PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "float_text OK")
+        # A Float from its text: the bits of 200000 numbers against
+        # correctly rounded ones, the middle of two Floats among them, the
+        # form of a number, and the reason and position when there is none
+        # (#3395).
+        add_test(NAME test_float_read
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/float_read.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_float_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "float_read OK")
         # OS: an exit status outside 0..255 is a panic with the Iron line,
         # and shutdown_signal() is null before a signal, 15 after SIGTERM
         # and 2 after SIGINT (#1876).
