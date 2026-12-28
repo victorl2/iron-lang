@@ -1,0 +1,200 @@
+// A binding made with `heap` or in an arena is used like the value (manual
+// 6.2): a loop, an element, an argument, a match, a capture, an assignment
+// (#2393, #2939, #2865, #2825), an optional (#2800), a global (#2723, #2650).
+object Bag {
+    var n: Int
+    var xs: [Int]
+    init(n: Int) {
+        self.n = n
+        self.xs = [n, n]
+    }
+}
+object Noisy {
+    val n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape {
+    readonly func area() -> Int
+    func grow()
+}
+object Square impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    func grow() { self.n += 1 }
+}
+object Label impl Shape {
+    var s: String
+    init(n: Int) { self.s = "a label that is long enough to be on the heap {n}" }
+    readonly func area() -> Int { return self.s.len() }
+    func grow() { self.s += "!" }
+}
+enum Pick { None, Name(String), Count(Int) }
+
+func text(s: String) -> String { return s + "!" }
+func total(xs: [Int]) -> Int {
+    var t = 0
+    for x in xs { t += x }
+    return t
+}
+func name_of(p: Pick) -> String {
+    return match p {
+        Pick.Name(s) -> s
+        Pick.Count(n) -> "{n}"
+        Pick.None -> "none"
+    }
+}
+func second(t: (Int, String)) -> String {
+    val (a, b) = t
+    return b
+}
+func area_of(s: Shape) -> Int { return s.area() }
+func row() -> [Int; 3] {
+    val r: [Int; 3] = [1, 2, 3]
+    return r
+}
+func run(f: func() -> Void) { f() }
+
+func lists() {
+    var h = heap [1, 2, 3]
+    defer free h
+    for x in h { println("{x}") }
+    h[1] = 20
+    h[1] += 1
+    println("{h[1]} {total(h)} {h.map(func(v: Int) -> Int { return v * 2 }).sum()}")
+    h = [7]
+    println("{h.len()} {total(h)}")
+    run(func() { h = [8, 9] })
+    println("{h.len()} {total(h)}")
+    val names = heap ["a" + "b", "c"]
+    for s in names { println(s) }
+    println(names[0])
+    free names
+}
+
+func texts() {
+    var h = heap text("ab")
+    println(h)
+    println("{h.len()} {h == "ab!"} " + h)
+    h += "c"
+    val c = h
+    run(func() { h = text("in a lambda") })
+    println("{c} {h}")
+    free h
+}
+
+func enums() {
+    var h = heap Pick.Name("a" + "b")
+    match h {
+        Pick.Name(s) -> { println(s) }
+        else -> { println("other") }
+    }
+    println(name_of(h))
+    h = Pick.Count(4)
+    println(name_of(h))
+    free h
+    val t = heap (1, "x" + "y")
+    val (a, b) = t
+    println("{a} {b} {second(t)}")
+    free t
+}
+
+func shapes() {
+    var h: Shape = heap Square(3)
+    h.grow()
+    println("{h.area()} {area_of(h)}")
+    h = Square(9)
+    match h {
+        Square(s) -> { println("{s.n}") }
+        else -> { println("other") }
+    }
+    run(func() { h = Label(1) })
+    match h {
+        Label(s) -> {
+            free h
+            println(s.s)
+        }
+        else -> { println("other") }
+    }
+    val v: Shape = heap Square(5)
+    println("{area_of(v)}")
+    if v is Square { println("square {v.n}") }
+    free v
+}
+
+func fixed() {
+    var h = heap row()
+    h[1] = 9
+    for x in h { println("{x}") }
+    free h
+}
+
+func objects() {
+    var h = heap Bag(1)
+    h = Bag(2)
+    println("{h.n} {h.xs[1]}")
+    run(func() { h = Bag(3) })
+    println("{h.n}")
+    free h
+    val a = Arena(4096)
+    var q = heap(in: a) Square(1)
+    run(func() { q = heap(in: a) Square(50) })
+    println("{q.n}")
+    var r = heap Noisy(1)
+    r = Noisy(2)
+    println("assigned")
+    free r
+    println("freed")
+}
+
+func optional(k: Int) -> Int {
+    var o: Bag? = heap Bag(k)
+    defer free o
+    if o != null {
+        o.n += 1
+        println("{o.n} {o.xs[0]}")
+    }
+    o = null
+    println("{o == null}")
+    val p: Bag? = heap Bag(k)
+    defer free p
+    if p != null { return p.n }
+    return 0
+}
+
+func in_arena() {
+    val a = Arena(4096)
+    val h = heap(in: a) row()
+    var t = 0
+    for x in h { t += x }
+    val c = heap(in: a) Pick.Count(5)
+    println("{t} {h[2]} {name_of(c)}")
+}
+
+// A binding that was not made with `heap` keeps the value itself.
+func plain() {
+    var h = [1]
+    h = heap [2, 3]
+    println("{total(h)}")
+}
+
+var g_list = heap [1, 2, 3]
+val g_shape: Shape = heap Square(6)
+val g_noisy = heap Noisy(100)
+
+func main() {
+    lists()
+    texts()
+    enums()
+    shapes()
+    fixed()
+    objects()
+    println("{optional(5)}")
+    in_arena()
+    plain()
+    g_list.push(4)
+    println("{total(g_list)} {area_of(g_shape)} {g_noisy.n}")
+    g_list = heap [5]
+    println("{g_list[0]}")
+}

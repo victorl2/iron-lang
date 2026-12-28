@@ -2667,6 +2667,15 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             return;
         }
     }
+    if (in && in->kind == IRON_LIR_PTR_LOAD && emit_val_is_heap_fat_ptr(fn, in->ptr_load.fp)) {
+        /* The value of a heap or an arena binding lies in its cell: an
+         * element of a fixed array, or the implementor inside an interface
+         * value, is changed there and not in the value that was read. */
+        iron_strbuf_appendf(sb, "((%s *)(", emit_type_to_c(in->type, ctx));
+        emit_expr_to_buf(sb, in->ptr_load.fp, fn, ctx, use_block_id, 0);
+        iron_strbuf_appendf(sb, ").addr)");
+        return;
+    }
     {
         /* A receiver reached through a pointer value (`p.m()`, p: *T):
          * the pointee is the storage. */
@@ -4891,6 +4900,8 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
                pin->alloca.alloc_type->kind != IRON_TYPE_WEAK_RC &&
                pin->alloca.alloc_type->kind != IRON_TYPE_PTR;
     }
+    /* (the value behind a heap or an arena binding) */
+    if (in->kind == IRON_LIR_PTR_LOAD) return emit_val_is_heap_fat_ptr(fn, in->ptr_load.fp);
     if (in->kind == IRON_LIR_GET_FIELD && in->field.field) {
         IronLIR_ValueId obj = in->field.object;
         if (emit_val_is_any_fat_ptr(fn, obj) || emit_val_is_heap_ptr(fn, obj) ||
@@ -9209,8 +9220,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * goes to the columns, #2924.) */
                     const char *row_store = cap->is_heap_handle ? NULL : column_object(ctx, cap->type);
                     if (row_store) ref_store = true;
+                    /* A value given to a captured `heap` or arena binding
+                     * goes where the handle points; a new allocation
+                     * replaces the handle (#2865, #2825). */
+                    bool into_cell = cap->is_heap_handle &&
+                                     !emit_val_is_any_fat_ptr(fn, instr->store.value);
                     emit_indent(sb, ind);
-                    if (row_store)
+                    if (into_cell) {
+                        iron_strbuf_appendf(sb, "iron_check_ptr(*_e->%s, \"<captured heap binding>\", %u);\n",
+                                            cap_c_name(cap->name, ctx), (unsigned)instr->span.line);
+                        emit_indent(sb, ind);
+                    }
+                    if (into_cell)
+                        iron_strbuf_appendf(sb, "*((%s *)(*_e->%s).addr) = ", emit_type_to_c(cap->type, ctx),
+                                            cap_c_name(cap->name, ctx));
+                    else if (row_store)
                         iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(_e->%s, ", row_store,
                                             cap_c_name(cap->name, ctx));
                     else if (ref_store)
@@ -16378,7 +16402,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         continue;
                     }
                     Iron_Type *cap_ty = cap_meta[ci].type;
-                    if (!cap_ty) continue;
+                    /* (A captured heap binding is its handle: the env owns
+                     * nothing of the value behind it.) */
+                    if (!cap_ty || cap_meta[ci].is_heap_handle) continue;
                     /* The env's reference to a captured lock, channel or
                      * arena (#2610). */
                     if (emit_closure_handle_release(&ctx->struct_bodies, ctx, &cap_meta[ci])) {
@@ -16506,7 +16532,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "iron_cell_retain(_env_%u->%s);\n",
                                         instr->id, cap_c_name(cap_meta[ci].name, ctx));
                 }
-                if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                     cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",
@@ -16761,7 +16787,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
                     iron_strbuf_appendf(sb, ";\n");
-                    if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",
@@ -16851,7 +16877,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
                     iron_strbuf_appendf(sb, ";\n");
-                    if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",

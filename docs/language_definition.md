@@ -1842,6 +1842,14 @@ not in a type annotation (`E0273`, `E0297`; `shared T` is a type, section 2.7); 
 collection allocation; `heap` of a number or `Bool` is a type mismatch
 (`E0202`).
 
+<!-- unreleased -->
+The value `heap` allocates is an object, a list, an array of fixed size, a
+map, a set, a `String`, an enum, a tuple, an optional, an interface value or
+a function value. The binding is read, passed and assigned like a value of
+that type (section 6.2). A `shared` or `weak` handle and a pointer have no
+`heap` form (`E0202`).
+<!-- /unreleased -->
+
 ### 3.9 Type tests
 
 `x is T` is `true` when the interface value `x` currently holds an object
@@ -4082,6 +4090,13 @@ memory back, and it makes the generation check first: a second `free` stops
 before anything is dropped. The check is made at every use of the binding,
 whatever the value is (a method of a list or a map, a view, a copy into a
 field or another binding).
+
+Assigning a value to a `var` made with `heap` stores it in the allocation,
+where the old value is dropped; assigning a new `heap` allocation replaces
+the allocation itself, and the old one must have been freed. A global made
+with `heap`, and a binding that was not made with `heap` and is assigned a
+`heap` allocation, keep the value itself: it is dropped like any other
+value of a binding, and `free` of it is `E0212`.
 <!-- /unreleased -->
 
 ```iron
