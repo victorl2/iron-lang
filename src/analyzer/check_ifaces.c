@@ -997,7 +997,8 @@ static const char *notes_of(const char *s, const char *stop) {
 }
 
 /* Does the interface x of a slice say what y does? It may say more: that a
- * function changes anything (`all unlisted`) where the program knows what. */
+ * function changes anything (`all unlisted`) where the program knows what, or
+ * that nothing (then y has no such line). */
 static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
     static const char k_changes[] = "//iron:changes ";
     const char *x_stop = x + xn, *y_stop = y + yn;
@@ -1006,6 +1007,12 @@ static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
         const char *yl = memchr(y, '\n', (size_t)(y_stop - y));
         if (!xl) xl = x_stop;
         if (!yl) yl = y_stop;
+        static const char k_none[] = "//iron:clashes exact;";
+        if ((size_t)(xl - x) == sizeof(k_none) - 1 && memcmp(x, k_none, sizeof(k_none) - 1) == 0 &&
+            (yl - y < 14 || memcmp(y, k_none, 14) != 0)) {
+            x = xl < x_stop ? xl + 1 : x_stop;
+            continue;
+        }
         const char *xs = x, *ys = y;
         size_t k = sizeof(k_changes) - 1;
         if ((size_t)(xl - x) > k + 3 && (size_t)(yl - y) > k && memcmp(x, k_changes, k) == 0 &&
