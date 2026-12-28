@@ -2783,6 +2783,21 @@ void         iron_string_release(Iron_String *s);
 /* Registers one more owner of the string's characters (a copy of the value
  * that will be released on its own). No-op for inline and interned strings. */
 void         iron_string_retain(const Iron_String *s);
+/* Only a String with counted storage calls the two functions: one of up to
+ * IRON_STRING_SSO_MAX bytes and an interned one have nothing to count, and
+ * most Strings are short. */
+static inline void iron_string_retain_inline(const Iron_String *s) {
+    if (s && (s->heap.flags & 3u) == 1u) iron_string_retain(s);
+}
+static inline void iron_string_release_inline(Iron_String *s) {
+    if (!s) return;
+    if ((s->heap.flags & 3u) == 1u) iron_string_release(s);
+    else __builtin_memset(s, 0, sizeof(*s));
+}
+#ifndef IRON_STRING_COUNT_FUNCTIONS
+#define iron_string_retain(s)  iron_string_retain_inline(s)
+#define iron_string_release(s) iron_string_release_inline(s)
+#endif
 /* In-place construction for producers of binary data (iron_string.c):
  * alloc gives `byte_len` writable bytes through *bytes, seal keeps the
  * first `byte_len` once they are written. *s must not move in between. */
