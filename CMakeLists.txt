@@ -3279,6 +3279,16 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "foreign_callbacks OK"
             TIMEOUT 600
         )
+        # Bytes that change while a program reads them through a view (#3610).
+        add_test(
+            NAME test_changing_bytes
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/changing_bytes.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_changing_bytes PROPERTIES
+            LABELS "integration;codegen"
+            PASS_REGULAR_EXPRESSION "changing_bytes OK"
+            TIMEOUT 900
+        )
         # The happens-before litmus tests of manual 7.5.2 under the thread
         # sanitizer (#1162).
         add_test(

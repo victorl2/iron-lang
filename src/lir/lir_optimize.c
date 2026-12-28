@@ -3098,6 +3098,21 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 }
             }
 
+            /* An element of a view is read by a statement of its own, once.
+             * The C of some users names an operand twice (the index of a list
+             * element: once in the check, once in the access), and the bytes
+             * behind a view may change between two reads: those of a mapped
+             * file (#3610), or a buffer that foreign code fills. */
+            if (in->kind == IRON_LIR_GET_INDEX && in->id != IRON_LIR_VALUE_INVALID) {
+                IronLIR_ValueId from = in->index.array;
+                Iron_Type *from_t = NULL;
+                if (from < (IronLIR_ValueId)arrlen(fn->value_table) && fn->value_table[from])
+                    from_t = fn->value_table[from]->type;
+                else if (from >= 1 && from <= (IronLIR_ValueId)fn->param_count)
+                    from_t = fn->params[from - 1].type;
+                if (from_t && from_t->kind == IRON_TYPE_VIEW) hmput(excluded, in->id, true);
+            }
+
             /* Phase 41: GET_INDEX on interface-typed array → split collection lookup
              * (switch statement, can't be inlined). Exclude the result. */
             if (in->kind == IRON_LIR_GET_INDEX) {
