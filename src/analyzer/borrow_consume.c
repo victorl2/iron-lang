@@ -1616,7 +1616,7 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         if (iron_path_facts_words(&c.conds, c.words) > CONSUME_CONDITION_WORDS + 1) c.conds.count = 0;
         Iron_FlowClient client = { &c, sizeof(uint64_t) * state_words(&c),
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
-                                   NULL, cs_closure, NULL, NULL };
+                                   NULL, cs_closure, NULL, NULL, NULL };
         bool ok = iron_flow_run_assuming(&client, root, arena, cancel_flag, cs_assume);
         /* A spawned body runs on its own thread: what it frees, awaits and
          * then uses of its own is checked from a clean state. Analyzing

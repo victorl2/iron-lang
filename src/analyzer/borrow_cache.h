@@ -15,8 +15,9 @@
  *     it, which B3 reads from its body;
  *   - for a function that starts a task, every write of a global by any
  *     function of the program, which the thread rule reads;
- *   - the `drop` blocks each of its assignments may run, by the type of the
- *     place: for an interface, those of the objects that implement it;
+ *   - the `drop` blocks each of its assignments may run, and the end of each
+ *     of its locals, by the type of the place: for an interface, those of the
+ *     objects that implement it;
  *   - the stamp of every function it calls. Functions are processed
  *     callees first, a group of mutually recursive ones together, so an
  *     edit that leaves a function's stamp and summary as they were changes
