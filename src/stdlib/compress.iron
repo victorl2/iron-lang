@@ -589,7 +589,7 @@ func __lz4_encode(src: Bytes, out: ViewMut[UInt8], table: ViewMut[UInt32], small
                     val ahead = src.slice(next, next + 11).load_u64_le_or(0, 0)
                     if UInt64(from) <= UInt64(n - 11) {
                         diff = src.slice(from, from + 11).load_u64_le_or(0, 0) ^ word
-                        if ((diff & 4294967295) | (UInt64(ip - from) >> 16)) == 0 {
+                        if (diff & 4294967295) == 0 and ip - from < 65536 {
                             found = true
                             break
                         }
@@ -667,7 +667,7 @@ func __lz4_encode(src: Bytes, out: ViewMut[UInt8], table: ViewMut[UInt32], small
             pending = false
             if UInt64(from) <= UInt64(n - 11) {
                 diff = src.slice(from, from + 11).load_u64_le_or(0, 0) ^ word
-                pending = ((diff & 4294967295) | (UInt64(ip - from) >> 16)) == 0
+                pending = (diff & 4294967295) == 0 and ip - from < 65536
             }
             if not pending {
                 ip += 1
@@ -955,15 +955,15 @@ func __lz4_hash_end(lanes: View[UInt32], tail: Bytes, length: Int) -> UInt32 {
     if length >= 16 {
         h = lanes[0].rotate_left(1) + lanes[1].rotate_left(7) + lanes[2].rotate_left(12) + lanes[3].rotate_left(18)
     }
-    h += UInt32(length & 4294967295)
+    h = h + UInt32(length & 4294967295)
     var i = 0
     while tail.len() - i >= 4 {
-        h += UInt32(tail.load_u64_le_or(i, 0) & 4294967295) * 3266489917
+        h = h + UInt32(tail.load_u64_le_or(i, 0) & 4294967295) * 3266489917
         h = h.rotate_left(17) * 668265263
         i += 4
     }
     while i < tail.len() {
-        h += UInt32(tail[i]) * 374761393
+        h = h + UInt32(tail[i]) * 374761393
         h = h.rotate_left(11) * 2654435761
         i += 1
     }
