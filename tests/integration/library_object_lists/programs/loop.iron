@@ -1,0 +1,7 @@
+func main() {
+    for r in rows(1) { println("{r.xs[0]}") }
+    for i in range(2) {
+        val b = rows(i * 10)
+        println("round {b[0].xs[0]}")
+    }
+}

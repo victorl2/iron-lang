@@ -1,0 +1,11 @@
+-- B3 (#3167): the bounded vector lies in an element of a list, and the
+-- elements change places: the one that comes may be shorter.
+object Few { val xs: [Int; <=3] }
+var g: [Few] = [Few([1, 2, 3]), Few([4])]
+func change() { g.reverse() }
+//iron:borrow
+func main() {
+    val v = g[0].xs.view()
+    change()
+    println("{v[2]}")
+}
