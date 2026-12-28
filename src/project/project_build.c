@@ -922,6 +922,13 @@ static bool is_link_flag(const char *arg) {
     return arg[0] == '-' && (arg[1] == 'L' || arg[1] == 'l') && arg[2] != '\0';
 }
 
+/* --build-manifest[=FILE], --build-manifest-value=, --check-build-manifest=
+ * (cli/build_manifest.h). */
+static bool is_manifest_flag(const char *arg) {
+    return strncmp(arg, "--build-manifest", 16) == 0 ||
+           strncmp(arg, "--check-build-manifest", 22) == 0;
+}
+
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
  * allowed[] (NULL-terminated), and more than max_positional arguments
  * that are not flags. Both used to be ignored silently. */
@@ -1528,7 +1535,8 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
-        "--borrow-audit", NULL };
+        "--borrow-audit", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
+        "--check-build-manifest=", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
@@ -1551,6 +1559,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     const char *output_override = NULL;   /* -o / --output */
     const char *passthrough[16];
     int passthrough_count = 0;
+    bool manifest_check = false;   /* --check-build-manifest: nothing is built */
     char **run_args = NULL;
     int run_arg_count = 0;
     for (int i = 2; i < argc; i++) {
@@ -1568,6 +1577,9 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         } else if (strcmp(argv[i], "--ml-backend") == 0 || strncmp(argv[i], "--ml-backend=", 13) == 0) {
             /* cmd_project put it in IRON_ML_BACKEND for ironc */
             if (argv[i][12] == '\0') i++;
+        } else if (is_manifest_flag(argv[i])) {
+            /* any number of them: forwarded below, not in passthrough */
+            if (strncmp(argv[i], "--check-", 8) == 0) manifest_check = true;
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&
                    strcmp(argv[i], "--debug") != 0 && strcmp(argv[i], "--gdb") != 0 &&
@@ -1843,7 +1855,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* Keep link arguments in user order and let ironc enforce its limit. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
         if (option_takes_value(argv[i])) i++;
-        else if (is_link_flag(argv[i])) path_list_add(&args, argv[i]);
+        else if (is_link_flag(argv[i]) || is_manifest_flag(argv[i])) path_list_add(&args, argv[i]);
     }
     if (target) {
         char tflag[160];
@@ -1871,7 +1883,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 8. Print compiling status */
     char detail[512];
     snprintf(detail, sizeof(detail), "%s v%s", proj->name, proj->version);
-    iron_print_status(colors, "Compiling", detail);
+    iron_print_status(colors, manifest_check ? "Checking" : "Compiling", detail);
 
     /* 9. Time the build and invoke ironc */
     double t_start = get_time_sec();
@@ -1889,7 +1901,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 10. Report result.
      * Phase 94 LIB-04: status line differentiates "release [optimized]" from
      * "dev [unoptimized]" based on whether --release was passed to iron build. */
-    if (ret == 0) {
+    if (ret == 0 && !manifest_check) {
         snprintf(detail, sizeof(detail), "%s [%s] in %.2fs",
                  release ? "release" : "dev",
                  release ? "optimized" : "unoptimized",
