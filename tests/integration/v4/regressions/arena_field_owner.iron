@@ -1,0 +1,98 @@
+-- An arena held by an object is a field like any other (#1872): the C type
+-- of the field is the arena's handle, and the arena is destroyed once, with
+-- the object, wherever the object is.
+object Node {
+    val x: Int
+}
+object Pool1 {
+    val a: Arena
+    val id: Int
+}
+object Outer {
+    val inner: Pool1
+    val name: String
+}
+object Slot[T] {
+    val item: T
+}
+object Growing {
+    var a: Arena
+    init(n: Int) { self.a = Arena(n) }
+    func grow() { self.a = Arena(self.a.capacity() * 2) }
+}
+object Maybe {
+    val a: Arena?
+}
+object Closing {
+    val a: Arena
+    drop { println("closing {self.a.capacity()}") }
+}
+interface Sized {
+    readonly func size() -> Int
+}
+object Held impl Sized {
+    val a: Arena
+    readonly func size() -> Int { return self.a.capacity() }
+}
+object Plain impl Sized {
+    val n: Int
+    readonly func size() -> Int { return self.n }
+}
+
+val shelf = Pool1(Arena(256), 9)
+
+func made(n: Int) -> Pool1 { return Pool1(Arena(n), n) }
+func size_of(p: Pool1) -> Int { return p.a.capacity() }
+func arena_size(a: Arena) -> Int { return a.capacity() }
+func run(f: func() -> Int) -> Int { return f() }
+
+func main() {
+    val p = Pool1(Arena(1024), 1)
+    in p.a {
+        val n = heap Node(3)
+        println("{n.x} {p.a.used() > 0}")
+    }
+    p.a.reset()
+    val q = heap(in: p.a) Node(4)
+    println("{q.x} {size_of(p)} {arena_size(p.a)} {run(func() -> Int { return p.a.capacity() })}")
+
+    val o = Outer(made(64), "outer")
+    val s = Slot[Arena](Arena(32))
+    println("{o.inner.a.capacity()} {o.name} {s.item.capacity()} {shelf.a.capacity()}")
+
+    var g = Growing(16)
+    g.grow()
+    println("{g.a.capacity()}")
+    g.a = Arena(48)
+    println("{g.a.capacity()}")
+    g = Growing(8)
+    println("{g.a.capacity()}")
+
+    val none = Maybe(null)
+    println("{none.a == null}")
+
+    var ps: [Pool1] = [made(1), made(2)]
+    ps.push(made(3))
+    val last = ps.pop()
+    println("{ps.len()} {last.a.capacity()}")
+    val moved = last.take()
+    println("{moved.a.capacity()}")
+
+    val h = heap made(5)
+    println("{h.a.capacity()}")
+    free h
+    val sh = shared Closing(Arena(6))
+    val sh2 = sh
+    println("{sh2.a.capacity()}")
+
+    var sizes: [Sized] = [Held(Arena(10)), Plain(20)]
+    sizes.push(Held(Arena(30)))
+    var sum = 0
+    for z in sizes { sum = sum + z.size() }
+    println("{sum}")
+
+    val t = spawn("t") { println("task {size_of(made(7))}") }
+    await t
+    val c = Closing(Arena(12))
+    println("end {c.a.used()}")
+}
