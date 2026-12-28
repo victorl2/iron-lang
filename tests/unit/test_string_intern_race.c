@@ -115,10 +115,42 @@ void test_intern_table_race_free(void) {
     TEST_ASSERT_TRUE(true);
 }
 
+/* A string that no thread has counted yet is counted by all of them at once
+ * (#3397): each gets the same number, and the detector sees no race. */
+static Iron_String s_shared;
+
+static void *count_fn(void *arg) {
+    (void)arg;
+    Iron_String mine = s_shared;
+    iron_string_retain(&mine);
+    int64_t n = iron_string_len_p(&mine);
+    iron_string_release(&mine);
+    return (void *)(intptr_t)n;
+}
+
+void test_first_count_of_a_shared_string_race_free(void) {
+    char text[4000];
+    memset(text, 'a', sizeof text);
+    memcpy(text + 1000, "\xE2\x82\xAC", 3);
+    for (int round = 0; round < 50; round++) {
+        pthread_t tids[N_WORKERS];
+        s_shared = iron_string_from_cstr(text, sizeof text);
+        for (int i = 0; i < N_WORKERS; i++)
+            TEST_ASSERT_EQUAL_INT(0, pthread_create(&tids[i], NULL, count_fn, NULL));
+        for (int i = 0; i < N_WORKERS; i++) {
+            void *n = NULL;
+            pthread_join(tids[i], &n);
+            TEST_ASSERT_EQUAL_INT(3998, (int)(intptr_t)n);
+        }
+        iron_string_release(&s_shared);
+    }
+}
+
 /* ── Unity main ──────────────────────────────────────────────────────────── */
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_intern_table_race_free);
+    RUN_TEST(test_first_count_of_a_shared_string_race_free);
     return UNITY_END();
 }

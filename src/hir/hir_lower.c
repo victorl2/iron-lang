@@ -434,6 +434,15 @@ static bool narrowed_is_unwrap(Iron_Type *decl, Iron_Type *narrowed) {
            narrowed->kind != IRON_TYPE_ERROR;
 }
 
+/* The binding itself, where a null check or a type test narrowed it: what is
+ * freed is its allocation (#2800). */
+static IronHIR_Expr *narrowed_binding(IronHIR_Expr *e) {
+    while (e && e->kind == IRON_HIR_EXPR_CAST && e->cast.value &&
+           (e->cast.value->kind == IRON_HIR_EXPR_CAST || e->cast.value->kind == IRON_HIR_EXPR_IDENT))
+        e = e->cast.value;
+    return e;
+}
+
 static bool global_is_destructure(Iron_Node *decl) {
     return decl && decl->kind == IRON_NODE_VAL_DECL &&
            ((Iron_ValDecl *)decl)->binding_count > 0;
@@ -829,6 +838,13 @@ static void method_hir_name(char *out, size_t cap, const char *type_name,
     snprintf(out, cap, "%s_%s", type_name, method_name);
     for (int ci = 0; out[ci] && out[ci] != '_'; ci++)
         if (out[ci] >= 'A' && out[ci] <= 'Z') out[ci] = (char)(out[ci] + ('a' - 'A'));
+}
+
+/* The HIR name of the function of `md`, a method or a block. */
+static void method_decl_hir_name(char *out, size_t cap, const Iron_MethodDecl *md) {
+    /* (The suffix begins with the `_` that method_hir_name writes.) */
+    method_hir_name(out, cap, md->type_name,
+                    md->is_copy ? &IRON_COPY_BLOCK_SUFFIX[1] : md->method_name);
 }
 
 typedef struct { char *key; int value; } NameSet;
@@ -2706,7 +2722,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Free ──────────────────────────────────────────────────────────────── */
     case IRON_NODE_FREE: {
         Iron_FreeStmt *fs = (Iron_FreeStmt *)node;
-        IronHIR_Expr  *val = lower_expr_hir(ctx, fs->expr);
+        IronHIR_Expr  *val = narrowed_binding(lower_expr_hir(ctx, fs->expr));
         IronHIR_Stmt  *s   = iron_hir_stmt_free(mod, val, span);
         iron_hir_block_add_stmt(blk, s);
         return NULL;
@@ -2715,7 +2731,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Leak ──────────────────────────────────────────────────────────────── */
     case IRON_NODE_LEAK: {
         Iron_LeakStmt *ls = (Iron_LeakStmt *)node;
-        IronHIR_Expr  *val = lower_expr_hir(ctx, ls->expr);
+        IronHIR_Expr  *val = narrowed_binding(lower_expr_hir(ctx, ls->expr));
         IronHIR_Stmt  *s   = iron_hir_stmt_leak(mod, val, span);
         iron_hir_block_add_stmt(blk, s);
         return NULL;
@@ -4230,12 +4246,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             /* Build mangled name: typeName_methodName (lowercase type name
              * to match Iron's C convention: Iron_io_read_file, not Iron_IO_read_file) */
             char mangled[256];
-            snprintf(mangled, sizeof(mangled), "%s_%s",
-                     md->type_name, md->method_name);
-            for (int ci = 0; mangled[ci] && mangled[ci] != '_'; ci++) {
-                if (mangled[ci] >= 'A' && mangled[ci] <= 'Z')
-                    mangled[ci] = (char)(mangled[ci] + ('a' - 'A'));
-            }
+            method_decl_hir_name(mangled, sizeof(mangled), md);
 
             /* For empty-body stubs (C-implemented methods), skip self param
              * to match the C runtime signature. Instance methods with bodies
@@ -4590,11 +4601,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
     if (!md->body) return;
 
     char mangled[256];
-    snprintf(mangled, sizeof(mangled), "%s_%s", md->type_name, md->method_name);
-    for (int ci = 0; mangled[ci] && mangled[ci] != '_'; ci++) {
-        if (mangled[ci] >= 'A' && mangled[ci] <= 'Z')
-            mangled[ci] = (char)(mangled[ci] + ('a' - 'A'));
-    }
+    method_decl_hir_name(mangled, sizeof(mangled), md);
 
     IronHIR_Func *fn = find_hir_func(ctx->module, mangled);
     if (!fn) return;
@@ -5122,6 +5129,14 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
             /* May activate more globals (fixed point) and queue lambda
              * lifts (processed by pass 3, which runs after this). */
             IronHIR_Expr *init_e = as ? NULL : lower_expr_hir(ctx, init_ast);
+            /* A global made with `heap` lives until the program ends, and
+             * nothing frees it (E0212): the global itself is where the value
+             * is kept, and it is dropped at the end like any other. Kept in
+             * a cell, the handle had no place in the global (#2723), or the
+             * cell was lost once the value was copied out of it (#2650). */
+            while (init_e && (init_e->kind == IRON_HIR_EXPR_HEAP || init_e->kind == IRON_HIR_EXPR_ARENA_ALLOC))
+                init_e = init_e->kind == IRON_HIR_EXPR_HEAP ? init_e->heap.inner
+                                                            : init_e->arena_alloc.inner;
             /* Constant data: initialized statically, no assignment (so it
              * also holds its value before __iron_module_init runs). */
             if (!as && decl->kind == IRON_NODE_VAL_DECL && global_init_is_const(init_e, gtype)) {

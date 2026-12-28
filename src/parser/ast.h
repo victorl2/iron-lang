@@ -584,6 +584,12 @@ typedef struct {
     Iron_Node         *source_body;
 } Iron_MethodDecl;
 
+/* What follows the type's name in the name of the function a `copy` block is
+ * lowered to. An object may also have a method named `copy`, whose function
+ * is `<type>_copy` (#2276): the space keeps the two apart, since no name of
+ * a program has one. (A method named `drop` is refused, E0237.) */
+#define IRON_COPY_BLOCK_SUFFIX "_copy block"
+
 /* Number of leading entries of md->params that are the receiver: 1 for a
  * method declared in a body (`self`) or in receiver form, 0 for the
  * standalone `func Type.m()` form and for a `static func`. */

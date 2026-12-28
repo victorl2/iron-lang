@@ -514,7 +514,7 @@ static IoRead io_read_to_end(FILE *file, int64_t max_bytes,
         iron_string_release(&text);
         return io_read_failed(saved);
     }
-    iron_string_seal_text(&text, length);
+    iron_string_seal_bytes(&text, length);
     IoRead out;
     out.data = text;
     out.error = 0;
