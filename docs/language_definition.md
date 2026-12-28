@@ -13595,7 +13595,12 @@ bytes_written)`, `TimedOut(endpoint, timeout, bytes_written)`,
 closed the socket)<!-- unreleased -->, `Cancelled(endpoint, bytes_written)` (the task was asked
 to stop, section 7.6)<!-- /unreleased --> and `Other(endpoint, errno, message)`. `format` of an
 address value that names no address stops the program.
-`http` provides a server (`Http.listen`, `HttpServer.accept`,
+<!-- unreleased -->`Net.poller() -> Result[NetPoller, NetError]` waits for many sockets at once:
+`poller.add(socket, token, NetInterest.Read)` watches a `TcpSocket`, a
+`TcpListener` or a `UdpSocket`, and `poller.wait(timeout) ->
+Result[[NetReady], NetError]` gives the tokens of those that are ready. The
+poller owns no socket, and closing a socket removes it.
+<!-- /unreleased -->`http` provides a server (`Http.listen`, `HttpServer.accept`,
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,

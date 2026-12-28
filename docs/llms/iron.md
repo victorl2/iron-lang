@@ -555,6 +555,12 @@ Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
 `Http.header(headers, name)` returns `String?`. `websocket`, `json`,
 `crypto` and `mysql` return a `Result` too, with `WebSocketError`, `JsonError`,
 `CryptoError` and `MysqlError`.
+<!-- unreleased -->
+To serve many connections from one task, use `Net.poller()`:
+`poller.add(socket, token, NetInterest.Read)`, then `poller.wait(timeout)`
+gives a `[NetReady]` with `token`, `readable` and `writable`. After it, call
+`read`, `write` and `accept` with a timeout of 0.
+<!-- /unreleased -->
 
 ## Memory
 

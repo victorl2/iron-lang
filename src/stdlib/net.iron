@@ -349,3 +349,202 @@ patch object Net {
 
     static func _lookup_host(name: String, timeout: Int) -> [Address] {}
 }
+
+-- ── Waiting for many sockets: NetPoller (#3609) ──────────────────────────
+--
+-- A read, a write or an accept waits for one socket, so a program that
+-- uses only those needs a thread for each connection it waits on. A
+-- NetPoller watches any number of sockets and wait() gives those that are
+-- ready:
+--
+--   val poller = Net.poller().expect("a poller")
+--   poller.add(listener, 0, NetInterest.Read).expect("a listener")
+--   while running {
+--       match poller.wait(1000) {
+--           Result.Ok(ready) -> {
+--               for r in ready { serve(r.token, r.readable, r.writable) }
+--           }
+--           Result.Err(e) -> {
+--               match e {
+--                   NetError.TimedOut(_, _, _) -> {}    -- nothing was ready
+--                   else -> running = false
+--               }
+--           }
+--       }
+--   }
+--
+-- Level-triggered: a socket is given by every wait for as long as it is
+-- ready. After a wait, read, write and accept with a timeout of 0 try once
+-- and do not wait; a write that does not fit is NetError.TimedOut with the
+-- number of bytes that were taken.
+--
+-- The poller owns no socket. Closing a socket, through any copy of the
+-- value, removes it; closing the poller, or the end of its last handle,
+-- leaves the sockets open. Every method may be called from any task, also
+-- while another one is in wait().
+
+-- What a socket is watched for. Neither keeps the socket and its token and
+-- reports nothing, not even a peer that closed.
+enum NetInterest {
+    Read,
+    Write,
+    Both,
+    Neither,
+}
+
+-- A socket that is ready: the token it was added with, and what for. A
+-- connection whose peer closed it, or that failed, is ready for whatever it
+-- is watched for; the read or the write that follows says which it was.
+object NetReady {
+    val token: Int
+    val readable: Bool
+    val writable: Bool
+}
+
+-- The sockets of this module that a poller can watch. The two methods are
+-- the library's.
+interface NetPollable {
+    readonly func _poll_fd() -> Int
+    readonly func _poll_stamp() -> Int
+}
+
+//iron:caps none
+patch object TcpSocket impl NetPollable {
+    readonly func _poll_fd() -> Int { return self.fd }
+    readonly func _poll_stamp() -> Int { return self.stamp }
+}
+
+//iron:caps none
+patch object TcpListener impl NetPollable {
+    readonly func _poll_fd() -> Int { return self.fd }
+    readonly func _poll_stamp() -> Int { return self.stamp }
+}
+
+//iron:caps none
+patch object UdpSocket impl NetPollable {
+    readonly func _poll_fd() -> Int { return self.fd }
+    readonly func _poll_stamp() -> Int { return self.stamp }
+}
+
+object NetPollerCore {
+    val handle: Int
+
+    drop {
+        NetPollerNative.free(self.handle)
+    }
+}
+
+object NetPoller {
+    val core: shared NetPollerCore
+}
+
+-- Native entry points (iron_net.c). Not part of the public API.
+//iron:caps net
+object NetPollerNative {}
+patch object NetPollerNative {
+    static func open() -> Int {}
+    static func add(h: Int, fd: Int, stamp: Int, token: Int, interest: Int) -> Int {}
+    static func change(h: Int, fd: Int, stamp: Int, interest: Int) -> Int {}
+    static func remove(h: Int, fd: Int, stamp: Int) {}
+    static func wait(h: Int, timeout: Int) -> [Int] {}
+    static func wake(h: Int) {}
+    static func close(h: Int) {}
+    static func free(h: Int) {}
+    static func count(h: Int) -> Int {}
+
+    -- 1 to read, 2 to write.
+    static func bits(interest: NetInterest) -> Int {
+        match interest {
+            NetInterest.Read -> return 1
+            NetInterest.Write -> return 2
+            NetInterest.Both -> return 3
+            NetInterest.Neither -> return 0
+        }
+        return 0
+    }
+
+    -- The thread's last network error, for the methods of NetPoller. They
+    -- are readonly: they change the system's state and not the handle.
+    static func failed() -> Bool { return Net._error_kind() != 0 }
+    static func failure(timeout: Int) -> NetError { return Net._error("", "", timeout) }
+}
+
+patch object Net {
+    -- A poller that watches nothing yet. It fails when the system gives no
+    -- descriptor for it (NetError.Other with the error number).
+    static func poller() -> Result[NetPoller, NetError] {
+        val h = NetPollerNative.open()
+        if Net._error_kind() != 0 { return Result.Err(Net._error("", "", 0)) }
+        return Result.Ok(NetPoller(shared NetPollerCore(h)))
+    }
+}
+
+patch object NetPoller {
+    -- Watches a socket. `token` is the program's own number for it, given
+    -- back by wait(); the poller does not look at it. A socket that is
+    -- closed, and any socket once the poller is closed, is NetError.Closed.
+    -- One that a poller already watches is
+    -- NetError.InvalidArgument("socket"): a socket is in one poller at a
+    -- time.
+    readonly func add[S: NetPollable](socket: S, token: Int, interest: NetInterest) -> Result[Void, NetError] {
+        if NetPollerNative.add(self.core.handle, socket._poll_fd(), socket._poll_stamp(), token, NetPollerNative.bits(interest)) != 0 {
+            return Result.Err(NetPollerNative.failure(0))
+        }
+        return Result.Ok()
+    }
+
+    -- Watches a socket for something else from now on; its token stays. A
+    -- socket this poller does not watch is
+    -- NetError.InvalidArgument("socket"), one that is closed
+    -- NetError.Closed.
+    readonly func change[S: NetPollable](socket: S, interest: NetInterest) -> Result[Void, NetError] {
+        if NetPollerNative.change(self.core.handle, socket._poll_fd(), socket._poll_stamp(), NetPollerNative.bits(interest)) != 0 {
+            return Result.Err(NetPollerNative.failure(0))
+        }
+        return Result.Ok()
+    }
+
+    -- Stops watching a socket, which stays open. Nothing happens for one
+    -- this poller does not watch. A wait() that starts later does not give
+    -- it; one in another task that is just returning still may.
+    readonly func remove[S: NetPollable](socket: S) {
+        NetPollerNative.remove(self.core.handle, socket._poll_fd(), socket._poll_stamp())
+    }
+
+    -- The sockets that are ready, as soon as there is one; at most 1024,
+    -- and the next wait gives the others. None within the budget is
+    -- NetError.TimedOut. An empty list means that wake() ended the wait. A
+    -- poller that is closed, before the call or while it waits, is
+    -- NetError.Closed.
+    readonly func wait(timeout: Int) -> Result[[NetReady], NetError] {
+        val found = NetPollerNative.wait(self.core.handle, timeout)
+        if NetPollerNative.failed() { return Result.Err(NetPollerNative.failure(timeout)) }
+        var ready: [NetReady] = []
+        var i = 0
+        while i + 1 < found.len() {
+            val what = found[i + 1]
+            ready.push(NetReady(found[i], (what & 1) != 0, (what & 2) != 0))
+            i += 2
+        }
+        return Result.Ok(ready.take())
+    }
+
+    -- Ends one wait() early: one that is under way, or else the next. For a
+    -- loop that also takes work from other tasks: leave the work, then
+    -- wake. A wait that finds sockets ready at the same moment gives those,
+    -- so look for work after every wait, not only after an empty list.
+    readonly func wake() {
+        NetPollerNative.wake(self.core.handle)
+    }
+
+    -- Watches nothing any more and makes every wait() fail with
+    -- NetError.Closed. The sockets stay open.
+    readonly func close() {
+        NetPollerNative.close(self.core.handle)
+    }
+
+    -- How many sockets are watched, those for NetInterest.Neither included.
+    readonly func count() -> Int {
+        return NetPollerNative.count(self.core.handle)
+    }
+}

@@ -177,6 +177,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "HttpsPendingConnection", "context" },
     { "HttpPollerCore", "handle" },
     { "HttpPoller", "core" },
+    { "NetPollerCore", "handle" },
+    { "NetPoller", "core" },
     { "JsonBuffer", "handle" },
     { "JsonWriter", "buf" },
     { "JsonBuildContext", "reserved" },
