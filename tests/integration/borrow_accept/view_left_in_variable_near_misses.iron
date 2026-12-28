@@ -1,0 +1,26 @@
+-- B3 (#3081), near misses of a view that a call leaves in a variable.
+func nm(i: Int) -> String { return "name number {i} long enough for the heap" }
+var vfs = nm(5)
+var other = nm(6)
+func chg() { vfs = nm(7) }
+func chg_other() { other = nm(8) }
+func setv(var dst: Bytes, p: String) { dst = p.bytes() }
+//iron:borrow
+func main() {
+    val loc = nm(8)
+    var r = loc.bytes()
+    setv(r, vfs)
+    println("{r[0]}")
+    chg()
+    setv(r, vfs)
+    chg_other()
+    println("{r.to_string()}")
+    for i in range(2) {
+        setv(r, vfs)
+        println("{r.to_string()}")
+        chg()
+    }
+    setv(r, loc)
+    chg()
+    println("{r.to_string()}")
+}
