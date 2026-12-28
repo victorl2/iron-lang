@@ -3,6 +3,7 @@ import {Theme, type ThemeMode} from '@astryxdesign/core/theme';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import {defaultThemeSlug, themeModes, themes} from './astryx-themes';
+import './home.css';
 
 const mode = (themeModes as Record<string, ThemeMode>)[defaultThemeSlug] ?? 'system';
 
