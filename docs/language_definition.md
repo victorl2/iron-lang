@@ -956,7 +956,9 @@ A view cannot be stored in a field, global, list, map, nullable, tuple,
 closure or detached task (`E0369`).<!-- unreleased --> Nor is a view the payload of an enum:
 the declaration of an enum with such a payload is the error, as a field
 of that type is, and so is a value of a generic enum whose type argument
-is a view.<!-- /unreleased --> A function may return a view only when
+is a view. A view is not put on the heap either (`heap xs.view()`), and a
+list stage does not make a list of views (`rows.map(f)` with a function
+that returns a view): loop over the rows and take the view of each.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter.<!-- unreleased --> A lambda is held to these rules as a named function is,
 wherever it is written, the initializer of a global included: a call
