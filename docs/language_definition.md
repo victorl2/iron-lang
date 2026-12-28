@@ -6173,6 +6173,40 @@ list, and a call that holds a pointer to an element sees the new value.
 The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
 
+<!-- unreleased -->
+A method called through a `shared` handle that lies in an element
+(`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
+Its receiver is the object behind the handle, which lies in no list, and
+the call keeps the handle until the method returns. The list may grow, or
+lose the element, while the method runs:
+
+```iron
+object Quote {
+    var price: Int
+    init(price: Int) { self.price = price }
+    readonly func after(f: func() -> Void) -> Int {
+        f()
+        return self.price
+    }
+}
+
+func main() {
+    var quotes: [shared Quote] = [shared Quote(10), shared Quote(20)]
+    println("{quotes[1].after(func() { quotes.clear() })}")   -- 20
+}
+```
+
+The element is borrowed as before when
+
+- the method may change its receiver (it is not `readonly` or `pure`);
+- the object holds a `nocopy` value or a lock, also in a list of its own;
+- the receiver is a part of the object (`slots[i].h.part.peek(f)`), or a
+  value in the element (`slots[i].part.peek(f)`);
+- an argument may lie in an element as well. A number, a `Bool`, a `String`,
+  a function, and a variable or a field of one do not. A parameter may;
+- the call returns a view or a pointer.
+<!-- /unreleased -->
+
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
 

@@ -18111,6 +18111,59 @@ error in the library reports and nothing else: the diff of `src/stdlib`
 against `main` is 39 added lines, every one a `//iron:` hint or a comment,
 so no library function was rewritten and no benchmark can move.
 
+### A `shared` handle in an element as the receiver (#3285)
+
+`slots[i].h.peek(f)`, with `h` a `shared` handle and `f` a function that
+clears `slots`, was E0377: `start_call_read` holds the lists a receiver is
+found in (`element_lists`), and the way from `slots` to the object goes
+through an element.
+
+**The rule** (`handle_receiver_kept`). There is no hold for the receiver when
+its type is a `shared` handle on an object, the callee is a method the code
+names that is `readonly` or `pure`, the object holds no `nocopy` part and no
+lock (`iron_type_held_nocopy_part`), the result is no view and no pointer,
+and no argument can lie in an element: each is a literal, a lambda, an
+operation, a number, a `Bool`, a `String` or a function value, or a variable
+(not a parameter, not `self`) or a field of one that no pointer leads to.
+
+**Why it is right.** The object behind the handle lies in no list. The
+generated code reads the handle once, before the call, and keeps it until the
+method has returned when something the call runs may release it (#2580,
+`note_operand` and `KEPT_RECEIVER_HANDLE` in `hir_to_lir.c`). It does so
+whatever the checker says: B3 drops no run-time check. So the list may move
+its elements, and the element may be removed or given another handle: what
+the method reads stays.
+
+**What the conditions are for.** Each names a case where the generated code
+does something else, and `compile_fail/borrow/structural_handle_receiver_*`
+has a program for each:
+
+- a method that may change its receiver is given an address through the
+  element, and the list is pinned (`mut_method`, `mut_method_grow`);
+- an object with a `nocopy` part or a lock is not kept but guarded, with a
+  pin of the list (#2916; `nocopy_part`, `lock`, `generic_nocopy`);
+- a part of the object is no handle, and the part is what is guarded
+  (`part_behind`), as is a value in the element (`value_field`);
+- a value lent as an argument is guarded where it lies and has no hold of
+  its own, so the hold of the receiver was what found the change
+  (`argument_in_element`, `argument_get`, `argument_of_param`,
+  `argument_of_self`). The hold of a handle given as an argument is its own
+  (`same_handle`).
+
+The hold of a loop (`loop`) and of a view (`view`) over the list are other
+holds, and stay.
+
+**Not accepted, and right to run:** the object with a `nocopy` part or a lock,
+whose list the call pins (stopped at run time too, #2916); a parameter given
+as an argument when the caller lent it no element; an argument that is a call
+(`h.with(make(), f)`); a method through a `*T` in an element.
+
+**Tests.** `borrow_accept/structural_handle_receiver`, 14 programs in
+`compile_fail/borrow`, `operand_kept/kept_lent_handle_in_columns` (was an
+over-rejection in `rejections.txt`), and the area `handlerecv` of
+`prog_fuzz.py borrow` (`prog_fuzz_borrow_handlerecv`, seeds 1 to 150), whose
+breaks stop at run time and whose near misses are exact.
+
 ## Not followed
 
 The rules see a separate block for each expanded `comptime for` field.

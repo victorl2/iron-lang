@@ -6514,6 +6514,16 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_chanreach PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=chanreach")
+    # A method called through a `shared` handle that lies in an element, while
+    # the list changes under it (#3285). Seeds of their own. A break that is
+    # accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_handlerecv
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_handlerecv 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_handlerecv_runtime)
+    set_tests_properties(prog_fuzz_borrow_handlerecv PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=handlerecv")
     # take() on an optional place is the write `place = null` (#1473): each
     # case gets the same verdict, and does the same when run, written with
     # the take, with the assignment and with a call that assigns.
