@@ -4551,6 +4551,14 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # IO.replace_file: the order of its calls, what is left when each
+        # step fails or the process is killed there (a preloaded library
+        # injects the fault, on Linux), and several writers at once (#3269).
+        add_test(NAME test_replace_file
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/replace_file.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} ${CMAKE_C_COMPILER})
+        set_tests_properties(test_replace_file PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "replace_file OK")
         # The backtester example: the committed results byte for byte, from
         # text and binary bars, in debug and release, and every failure as a
         # message (#1784).

@@ -12052,6 +12052,7 @@ a failed write.
 | `read_lines(path) -> Result[[String], IOError]` | the lines of the file, without their line endings (LF or CRLF) |
 | `write_file(path, content) -> Result[Void, IOError]` | replaces the file's contents, creating the file when it does not exist |
 | `append_file(path, content) -> Result[Void, IOError]` | adds to the end of the file, creating it when it does not exist |
+| <!-- unreleased -->`replace_file(path, content) -> Result[ReplaceSync, ReplaceError]` | replaces the file so that a crash or a power failure leaves the old contents or the new, whole (section 9.5.2)<!-- /unreleased --> |
 | `copy_file(src, dst, overwrite: Bool) -> Result[Int, IOError]` | copies a file; the value is the number of bytes copied. A failed copy leaves no destination |
 | `move_file(src, dst, overwrite: Bool) -> Result[Void, IOError]` | moves a file; without `overwrite` a destination that another process creates meanwhile is never replaced, and a move to another file system publishes only a complete copy |
 | `file_info(path) -> Result[FileInfo, IOError]` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix: Int }`. A path that does not exist is `Ok` with `exists` false |
@@ -12359,6 +12360,104 @@ closed: true
 done
 true
 ```
+
+<!-- unreleased -->
+#### 9.5.2 Replacing a file durably: `IO.replace_file`
+
+`write_file` empties a file and then fills it: a program that stops in
+between leaves half of it. `IO.replace_file(path, content)` is for a file
+that must never be seen that way, a checkpoint or a state that is read
+after a restart. It does these steps, in this order:
+
+1. creates a file with a name nobody else has (`.iron-replace-...`) in the
+   directory of `path`;
+2. writes all of `content` to it;
+3. syncs it: the contents are on the device;
+4. puts it in the place of `path` in one step of the file system;
+5. syncs the directory: the new entry is on the device.
+
+Whoever opens `path` at any moment, another process included, finds the
+old contents or the new, whole. The same holds after a crash of the program
+or of the machine. When there is no file at `path`, the call creates it.
+
+The result says how far it came:
+
+| Result | `path` now | After a power failure |
+|---|---|---|
+| `Ok(ReplaceSync.Complete)` | the new contents | the new contents |
+| `Ok(ReplaceSync.ContentsOnly)` | the new contents | the new or the old, whole: the system has no way to sync a directory |
+| `Err(ReplaceError.NotReplaced(e))` | as it was before the call | as it was |
+| `Err(ReplaceError.Uncertain(e))` | the new contents, or the system can no longer say | the new or the old, whole |
+
+`e` is the `IOError` of the step that failed, with `path` as its path;
+`DiskFull(path, written)` counts the bytes of the new file, which is
+removed. After `Uncertain` the program may go on with the new contents, but
+must not tell anyone that they are safe; calling `replace_file` again is
+how it finds out.
+
+```iron
+import io
+
+func save(path: String, state: String) -> String {
+    match IO.replace_file(path, state) {
+        Result.Ok(sync) -> return match sync {
+            ReplaceSync.Complete -> "saved"
+            ReplaceSync.ContentsOnly -> "saved, the directory not synced"
+        }
+        Result.Err(failure) -> return match failure {
+            ReplaceError.NotReplaced(_) -> "not saved, the checkpoint before it stands"
+            ReplaceError.Uncertain(_) -> "saved, perhaps not for good"
+        }
+    }
+}
+
+func main() {
+    val path = "/tmp/iron_manual_checkpoint.txt"
+    println(save(path, "position 41"))
+    println(save(path, "position 42"))
+    println(IO.read_file(path).expect("the checkpoint"))
+    println(save("/tmp/iron_manual_no_directory/checkpoint.txt", "position 43"))
+    IO.delete_file(path).expect("the checkpoint is deleted")
+}
+```
+
+```output
+saved
+saved
+position 42
+not saved, the checkpoint before it stands
+```
+
+**One call, one file.** Two files cannot be replaced in one step. A
+checkpoint that names other files, or says how far they are written, is
+true only if those are on the device first: `sync` each of them (section
+9.5.1), and only then replace the checkpoint. Keep the checkpoint before
+it under another name if the program must be able to go back.
+
+**It waits for the device.** A sync takes as long as the device takes,
+often milliseconds. A program that must not wait does this in a task of its
+own.
+
+**What is kept.** The permissions of the file that was at `path` are given
+to the new one; its owner, extended attributes and other names (hard links)
+are not. A symbolic link at `path` is itself replaced, not the file it
+leads to. A directory, a pipe or a device at `path` is an error. A process
+that is killed before step 4 leaves its `.iron-replace-` file behind; it is
+never read again and can be deleted when no replacement is running.
+
+**It never copies.** `move_file` copies when the two paths are on
+different devices. Here the new file is made in the directory of `path`,
+and if the system refuses the replacement there, the call fails with
+`NotReplaced`.
+
+**Platforms.** On Linux the syncs are `fsync` of the file and of the
+directory; on macOS `F_FULLFSYNC`, which also empties the cache of the
+drive, or `fsync` where the file system does not have it. Windows has no
+sync of a directory: the replacement is `MoveFileEx` with
+`MOVEFILE_REPLACE_EXISTING` and `MOVEFILE_WRITE_THROUGH`, and the best
+result there is `ContentsOnly`. A device that reports a sync it did not do
+cannot be found out.
+<!-- /unreleased -->
 
 ### 9.6 `time` (import)
 
