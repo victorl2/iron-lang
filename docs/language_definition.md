@@ -5606,6 +5606,105 @@ the text report adds a line with that count when there are any. This is how a pa
 that has the checker off finds what would have to change before turning it
 on.
 
+<!-- unreleased -->
+**The entry point.** The counts above are those of the whole package: they
+start from every function in it. The part headed `entry point main` starts
+from `main` and says what a run of the program can reach that the checker
+takes on trust or did not verify, with one call path to each, a shortest
+one, and the line of each call:
+
+```iron
+extern func c_fill(p: *Int)
+
+//iron:noborrow
+func bridge() {
+    val x = 7
+    c_fill(x)
+}
+
+func main() {
+    bridge()
+}
+```
+
+```text
+entry point main: reaches 2 functions the checker takes on trust or did not verify
+  vouched       bridge  example.iron:4
+    main -> bridge (vouched) at example.iron:10
+  assumed       c_fill  example.iron:1
+    main -> bridge (vouched) at example.iron:10 -> c_fill (assumed) at example.iron:6
+```
+
+With an empty `main` it reaches none, while the totals and the foreign
+boundary of the package stay the same. `--borrow-entry=NAME`, beside
+`--report-borrow`, starts from another function, a method (`Slot.set`) or a
+`test` block (`test "name"`); without it, a program that has no `main`, such
+as a library, has no such part.
+
+What counts as reached:
+
+- every call, and the `drop`, `copy`, `hash` and `equals` the compiler calls;
+- through an interface, the method of every type that implements it;
+- a function whose value is taken in reached code, whoever calls it later: a
+  list's `map` or a C library may, and no call in the program shows it. A
+  function that only unreached code takes is not reached;
+- the initializers of all globals, which run before `main`. A function only
+  they reach is marked `before it`.
+
+A call through a function value or an interface is listed as `unresolved`,
+with the functions it may call as far as the reached code shows them. All of
+them are followed. A function value that C code or a library made is not among
+them, and when there is none the report says so. The initializers of a used
+library's globals are listed there too: its stub does not say what they
+reach.
+
+In the JSON this part is `entry` (`null` where there is none): `name`,
+`file`, `line`, `stamp` and `fully_verified` of the function; `reached`, the
+number of functions reached by origin; `assumptions`; and `unresolved`, each
+with its `kind` (`function_value`, `interface` or `library_initializers`),
+the function it is `in`, its place and its `candidates`. An assumption has its
+`name`, `kind`, `group`, `file`, `line`, `stamp`, `origin` and `summary`, a
+`reason` when it fails a rule, `vouch` for a vouched function, `from`
+(`entry` or `initializer`) and `path`: the functions from the entry point to
+it, each after the first with its `call` (`file`, `line`, `column`, and
+`via`: `call`, `interface`, `value` or `inserted`). The standard library's
+functions are there too; the text form counts them on one line. The
+assumptions are sorted by name.
+
+`origin`, which every entry of `functions` has as well, says where what is
+known of a function comes from:
+
+| `origin` | In the text | Meaning |
+|---|---|---|
+| `inferred` | (not listed) | the checker analyzed its body, and the body breaks no rule |
+| `failed_rule` | `unverified` | the checker analyzed its body, and it breaks a rule |
+| `incomplete_analysis` | `not finished` | the analysis did not finish: nothing is proved |
+| `generated_contract` | `library` | the stamp and the summary a library's own build wrote into its stub |
+| `trusted_declaration` | `vouched`, `declared` | a declaration stands for it: `//iron:noborrow`, a summary the standard library declares, or a signature of plain values only |
+| `missing_summary` | `assumed` | it has no Iron body and no summary, and a value it takes or returns can hold a pointer, a handle, a list or a function: the default summary stands for it, and nothing checks that |
+
+`missing_summary` is wider than the `"summary": "assumed"` of
+`foreign_boundary`, which looks for a pointer, a view or a function in the
+signature itself.
+
+What the rules themselves are known to miss belongs to no function. It is
+under `rule_limits`: each rule with known gaps, with its `rule`, `title` and
+`limit`. Neither it nor `entry` changes what the checker reports or which
+run-time checks a build may drop (6.9.16).
+
+The report is the same for the same sources, so CI can keep a list and fail
+when the entry point reaches something new, also when no total changed:
+
+```sh
+iron check --report-borrow=json |
+    jq -r '.entry.assumptions[] | "\(.origin) \(.name): \(.summary)"' > reached.txt
+diff trusted.txt reached.txt
+```
+
+The JSON has `"version": 2` since `entry`, `origin` and `rule_limits` were
+added; every key of version 1 is there as it was.
+<!-- /unreleased -->
+
 #### 6.9.3 Raw memory stays in vouched functions
 
 An object field or enum payload can carry raw memory through a parameter

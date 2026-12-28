@@ -227,6 +227,7 @@ static int ironc_main(int argc, char **argv) {
     bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
+    const char *borrow_entry = NULL;   /* --borrow-entry: the function its entry view starts at */
     bool format_json = false; /* check --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
@@ -399,6 +400,8 @@ static int ironc_main(int argc, char **argv) {
                         argv[i] + 16);
                 return 1;
             }
+        } else if (strncmp(argv[i], "--borrow-entry=", 15) == 0) {
+            borrow_entry = argv[i] + 15;
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
         } else if (strcmp(argv[i], "--emit-witness") == 0) {
@@ -706,6 +709,13 @@ static int ironc_main(int argc, char **argv) {
         return 1;
     }
 
+    if (borrow_entry && (!report_borrow || !borrow_entry[0])) {
+        fprintf(stderr, "error: --borrow-entry names the function the entry view of "
+                        "--report-borrow starts at: %s check --report-borrow "
+                        "--borrow-entry=main\n", IRON_BINARY_NAME);
+        return 1;
+    }
+
     if (strcmp(cmd, "build") == 0) {
         if (!source_file) {
             fprintf(stderr, "%s build: missing source file\n", IRON_BINARY_NAME);
@@ -794,7 +804,8 @@ static int ironc_main(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
+        IronCheckOpts check_opts = { .report_borrow = report_borrow,
+                                     .borrow_entry = borrow_entry, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
                                      .report_caps = report_caps,

@@ -330,6 +330,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_tasks.c
     src/analyzer/borrow_threads.c
     src/analyzer/borrow_reach.c
+    src/analyzer/borrow_entry.c
     src/analyzer/borrow_elide.c
     src/analyzer/borrow_summary.c
     src/analyzer/borrow_stub.c
@@ -3349,6 +3350,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "borrow_stub OK"
         TIMEOUT 300
     )
+    # What the entry point reaches that is taken on trust (#3338).
+    if(Python3_FOUND)
+        add_test(NAME test_borrow_entry
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/borrow_entry_test.py
+                         $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+        set_tests_properties(test_borrow_entry PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "borrow_entry_test OK")
+    endif()
     # Calls into a library through its stub use the library's signatures (#1616).
     add_test(
         NAME test_stub_abi

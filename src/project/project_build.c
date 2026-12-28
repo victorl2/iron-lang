@@ -625,6 +625,7 @@ static bool is_borrow_flag(const char *arg) {
     return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
            strncmp(arg, "--borrow-check=", 15) == 0 ||
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
+           strncmp(arg, "--borrow-entry=", 15) == 0 ||
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
@@ -1934,7 +1935,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
-        "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
+        "--report-borrow", "--report-borrow=", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };

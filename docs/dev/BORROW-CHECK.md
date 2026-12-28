@@ -41,7 +41,14 @@ functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
 view or a function on the default summary is marked `assumed`
-(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing. The checker never
+(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing.
+The view of one entry point (`borrow_entry.c`, #3338) is report data too,
+built only when `iron_borrow_entry_request` asked for it. It walks the same
+sites with one difference: a call through a function value has no targets, and
+a function is reached where its value is taken in reached code. That covers a
+callback given to code without a body, which the sites do not show, and leaves
+out one that only unreached code takes; `fully_verified` still goes by every
+value taken in the program. The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
 stamp says. The one way a stamp can drop a check is `elide_checks` in a
 release build, for rules marked eligible, and none is (see "Dropping
