@@ -1801,6 +1801,7 @@ static void path_program(char *out, size_t size, const char *params, const char 
              "enum Way { Up, Down }\n"
              "func turn() -> Bool { return true }\n"
              "func flip(var x: Bool) { x = not x }\n"
+             "func see(x: Bool) { }\n"
              "func f(%s) {\n %s\n val b = P(2)\n var v = Holder(b)\n"
              " { val a = P(1)\n if %s { v = Holder(a) }\n }\n"
              " %s\n if %s { println(\"{v.p.hp}\") }\n}\n",
@@ -1856,6 +1857,22 @@ void test_read_under_the_complement_of_the_condition_of_a_borrow(void) {
         { "", "var c = turn()", "c", "c = not c", "not c", false },
         { "", "var c = turn()", "c", "flip(c)", "not c", false },
         { "var c: Bool", "", "c", "c = not c", "not c", false },
+        { "", "var c = turn()", "c", "c = turn()", "not c", false },
+        { "", "var c = turn()", "c", "if turn() { c = false }", "not c", false },
+        { "", "var c = turn()", "c", "for i in range(2) { c = not c }", "not c", false },
+        { "", "var c = turn()\n val g = func() { c = false }", "c", "g()", "not c", false },
+        { "", "var c = turn()\n val g = func() { println(\"{c}\") }", "c", "g()", "not c", false },
+        { "", "var c = turn()", "c", "see(c)", "not c", false },
+        { "", "var n = 1", "n < 3", "n += 4", "n >= 3", false },
+        { "", "var n = 1\n val p: *Int = n", "n < 3", "", "n >= 3", false },
+        { "m: Int", "var n = 1", "n < m", "n = m", "n >= m", false },
+        /* a `var` that nothing changes between them (#3387) */
+        { "", "var c = turn()", "c", "", "not c", true },
+        { "", "var c = turn()", "c", "", "c", false },
+        { "", "var c = turn()\n c = turn()", "c", "println(\"{c}\")", "not c", true },
+        { "", "var c = turn()\n var d = turn()", "c", "d = c and turn()", "not c", true },
+        { "", "var n = 1\n while n < 9 { n += 2 }", "n < 3", "", "n >= 3", true },
+        { "", "var q: Int? = 1", "q == null", "", "q != null", true },
         { "", "", "turn()", "", "not turn()", false },
         { "xs: [Bool]", "", "xs[0]", "", "not xs[0]", false },
     };

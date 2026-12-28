@@ -70,6 +70,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
             another way that asks the same (#3387); drawn only when
             PF_BORROW_AREAS names it.
 
+  condvars  a program of `paths` or `freepaths` with each condition in a
+            `var`, which some of them change on the way (#3387); drawn only
+            when PF_BORROW_AREAS names it.
+
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
            through helpers that share them out, a chain of helpers or two
@@ -13730,6 +13734,51 @@ def area_freepaths(g):
 
 
 OWN['freepaths'] = area_freepaths
+
+
+def area_condvars(g):
+    """A program of `paths` or `freepaths` whose conditions are held by a
+    `var` (#3387) that is given another value in some of them: between two
+    tests, under a third one, by a closure or by a function it is lent to."""
+    b = g.pick(area_paths, area_freepaths, area_freepaths)(g)
+    g.tag('condvars')
+    names = [m.group(1) for m in (re.match(r'^ *va[lr] (go|other|n) = ', x) for x in b.lines) if m]
+    lines = [re.sub(r'^( *)val (go|other|n) = ', r'\1var \2 = ', x) for x in b.lines]
+    if not names:
+        b.lines = lines
+        return b
+    name = g.rng.choice(names)
+    first = next(i for i, x in enumerate(lines) if re.match(rf'^ *var {name} = ', x))
+    depth = len(lines[first]) - len(lines[first].lstrip())
+    spots = []       # where a statement can stand in the block that declares it
+    for i in range(first + 1, len(lines) + 1):
+        d = len(lines[i]) - len(lines[i].lstrip()) if i < len(lines) else 0
+        if i < len(lines) and d == depth and lines[i].strip()[0] != '}':
+            spots.append(i)
+        if d < depth or (d == depth and lines[i].strip() == '}' and depth > 4):
+            break
+    if spots and g.chance(0.5):
+        value = g.k() if name == 'n' else g.pick(f'not {name}', f'cond({g.k()})')
+        change = f'{name} = {value}'
+        how = g.pick('plain', 'plain', 'plain', 'under', 'lent', 'closure')
+        g.tag('changed', how)
+        if how == 'under':
+            change = f'if cond({g.k()}) {{ {change} }}'
+        elif how == 'lent':
+            kind = 'Int' if name == 'n' else 'Bool'
+            top = f'func alter(var x: {kind}) {{ x = {"3" if name == "n" else "not x"} }}'
+            if top not in g.tops:
+                g.tops.append(top)
+            change = f'alter({name})'
+        elif how == 'closure':
+            change = f'val alter = func() {{ {name} = {"3" if name == "n" else "not " + name} }}\nalter()'
+        at = g.rng.choice(spots)
+        lines[at:at] = [' ' * depth + x for x in change.split('\n')]
+    b.lines = lines
+    return b
+
+
+OWN['condvars'] = area_condvars
 
 
 OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}

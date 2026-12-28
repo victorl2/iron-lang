@@ -1,0 +1,24 @@
+// The `var` is assigned under another condition between the tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Bool, again: Bool) {
+    var first = start
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    if again {
+        first = false
+    }
+    if not (first) {
+        println("{a.hp}")
+    }
+}
+func main() {
+    read(true, true)
+}

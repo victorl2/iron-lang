@@ -30,26 +30,113 @@ static bool cond_enum_constant(const Iron_Node *e) {
 }
 
 /* Whether a binding of this optional type is null cannot change while the
- * binding is in scope. A `val` has storage of its own. A parameter is only
+ * binding is in scope and not assigned. A local has storage of its own. A parameter is only
  * lent what the caller holds, unless it is copied: a plain value or a
  * pointer. A `weak` handle and a Box say more by being null than what was
  * stored in them. */
 static bool cond_null_fixed(const Iron_Node *decl, const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_NULLABLE || !t->nullable.inner) return false;
     const Iron_Type *inner = t->nullable.inner;
-    if (cond_plain_type(inner) || inner->kind == IRON_TYPE_PTR)
-        return decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_PARAM;
+    bool local = decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_VAR_DECL;
+    if (cond_plain_type(inner) || inner->kind == IRON_TYPE_PTR) return local || decl->kind == IRON_NODE_PARAM;
     if (inner->kind == IRON_TYPE_WEAK_RC) return false;
     if (inner->kind == IRON_TYPE_OBJECT &&
         (!inner->object.decl || !inner->object.decl->name || strcmp(inner->object.decl->name, "Box") == 0))
         return false;
-    return decl->kind == IRON_NODE_VAL_DECL;
+    return local;
 }
 
-/* A local that is never given another value: a `val`, a parameter that is
- * not `var`, a loop variable. */
-static bool cond_fixed_binding(const Iron_FlowBindings *t, Iron_FlowBinding b) {
-    if (!b.decl || iron_flow_binding_index(t, b) < 0) return false;
+/* The names a condition may be made of. */
+typedef struct {
+    const Iron_FlowBindings *table;
+    Iron_Node *root;
+    bool       vars;         /* a `var` that only assignments can change, too */
+    bool       met_var;      /* a condition was left out because of one */
+    bool       looked;       /* `shared` is filled */
+    struct { const Iron_Node *key; bool value; } *shared;   /* stb_ds: cond_shared_vars */
+    struct { const Iron_Node *key; bool value; } *read;     /* stb_ds: names that are only read or assigned */
+    int        closures;     /* open closures and `defer`s */
+} CondNames;
+
+static bool cond_own_control(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_DEFER ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static void cond_only_read(CondNames *c, const Iron_Node *e) {
+    if (e && e->kind == IRON_NODE_IDENT) hmput(c->read, e, true);
+}
+
+/* A `var` can change without being assigned: through a pointer to it, by a
+ * function or a method it is lent to, in a closure, a task or a `defer`.
+ * Every mention that is not the target of an assignment, an operand, a
+ * condition or a part of a text counts as one of those. */
+static bool cond_shared_visit(Iron_Visitor *v, Iron_Node *n) {
+    CondNames *c = v->ctx;
+    if (cond_own_control(n)) c->closures++;
+    switch ((int)n->kind) {
+        case IRON_NODE_ASSIGN:
+            cond_only_read(c, ((const Iron_AssignStmt *)n)->target);
+            break;
+        case IRON_NODE_UNARY:
+            if (((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_NOT ||
+                ((const Iron_UnaryExpr *)n)->op == (Iron_OpKind)IRON_TOK_MINUS)
+                cond_only_read(c, ((const Iron_UnaryExpr *)n)->operand);
+            break;
+        case IRON_NODE_BINARY:
+            cond_only_read(c, ((const Iron_BinaryExpr *)n)->left);
+            cond_only_read(c, ((const Iron_BinaryExpr *)n)->right);
+            break;
+        case IRON_NODE_IF:
+            cond_only_read(c, ((const Iron_IfStmt *)n)->condition);
+            for (int i = 0; i < ((const Iron_IfStmt *)n)->elif_count; i++)
+                cond_only_read(c, ((const Iron_IfStmt *)n)->elif_conds[i]);
+            break;
+        case IRON_NODE_WHILE:
+            cond_only_read(c, ((const Iron_WhileStmt *)n)->condition);
+            break;
+        case IRON_NODE_INTERP_STRING:
+            for (int i = 0; i < ((const Iron_InterpString *)n)->part_count; i++)
+                cond_only_read(c, ((const Iron_InterpString *)n)->parts[i]);
+            break;
+        case IRON_NODE_IDENT: {
+            const Iron_Node *decl = iron_flow_ident_binding(n).decl;
+            if (decl && decl->kind == IRON_NODE_VAR_DECL &&
+                (c->closures > 0 || hmgeti(c->read, (const Iron_Node *)n) < 0))
+                hmput(c->shared, decl, true);
+            break;
+        }
+        default:
+            break;
+    }
+    return true;
+}
+
+static void cond_shared_leave(Iron_Visitor *v, Iron_Node *n) {
+    if (cond_own_control(n)) ((CondNames *)v->ctx)->closures--;
+}
+
+/* A local `var` of the function that nothing but an assignment written in
+ * its body, outside every closure, can change. */
+static bool cond_assigned_only(CondNames *c, const Iron_Node *decl) {
+    if (((const Iron_VarDecl *)decl)->is_global) return false;
+    if (!c->looked) {
+        c->looked = true;
+        Iron_Visitor v = { c, cond_shared_visit, cond_shared_leave };
+        iron_ast_walk(c->root, &v);
+    }
+    return hmgeti(c->shared, decl) < 0;
+}
+
+/* A local whose value is known to be the same until it is declared again
+ * or assigned: a `val`, a parameter that is not `var`, a loop variable, or
+ * a `var` that only assignments change. */
+static bool cond_fixed_binding(CondNames *c, Iron_FlowBinding b) {
+    if (!b.decl || iron_flow_binding_index(c->table, b) < 0) return false;
+    if (b.decl->kind == IRON_NODE_VAR_DECL) {
+        if (!c->vars) c->met_var = true;
+        return c->vars && cond_assigned_only(c, b.decl);
+    }
     if (b.decl->kind == IRON_NODE_PARAM) return !((const Iron_Param *)b.decl)->is_var;
     if (b.decl->kind == IRON_NODE_VAL_DECL) return !((const Iron_ValDecl *)b.decl)->is_global;
     return b.decl->kind == IRON_NODE_FOR;
@@ -71,8 +158,8 @@ static const Iron_Node *cond_null_test(const Iron_Node *e) {
 }
 
 /* An expression whose value is the same each time it is evaluated while
- * its bindings are in scope. */
-static bool cond_fixed(const Iron_FlowBindings *t, const Iron_Node *e) {
+ * its bindings are in scope and not assigned. */
+static bool cond_fixed(CondNames *t, const Iron_Node *e) {
     if (!e) return false;
     switch ((int)e->kind) {
         case IRON_NODE_INT_LIT:
@@ -215,7 +302,7 @@ static bool cond_splits(const Iron_Node *e) {
 
 /* The conditions seen while looking for those worth following. */
 typedef struct {
-    const Iron_FlowBindings *table;
+    CondNames        *names;
     const Iron_Node  *seen[CONDITIONS_SEEN];
     bool              again[CONDITIONS_SEEN];
     int               count;
@@ -250,7 +337,7 @@ static bool cond_repeats(const CondScan *s, const Iron_Node *e) {
 static void cond_register(CondScan *s, const Iron_Node *e) {
     if (!e) return;
     if (!cond_op(e, IRON_TOK_NOT) &&
-        e->kind != IRON_NODE_BOOL_LIT && cond_fixed(s->table, e)) {
+        e->kind != IRON_NODE_BOOL_LIT && cond_fixed(s->names, e)) {
         int i = 0;
         while (i < s->count && !cond_relation(s->seen[i], e)) i++;
         if (i < s->count) {
@@ -290,17 +377,34 @@ static void cond_leave(Iron_Visitor *v, Iron_Node *n) {
     if (cond_repeated_body(n)) (void)arrpop(s->repeats);
 }
 
+/* Adds the conditions worth following that are not there yet. */
+static void cond_choose(Iron_PathConditions *out, CondNames *names) {
+    CondScan s;
+    memset(&s, 0, sizeof(s));
+    s.names = names;
+    Iron_Visitor v = { &s, cond_scan, cond_leave };
+    iron_ast_walk(names->root, &v);
+    arrfree(s.repeats);
+    for (int i = 0; i < s.count && out->count < IRON_PATH_CONDITIONS_MAX; i++)
+        if (s.again[i] && cond_literal(out, s.seen[i]) < 0) out->cond[out->count++] = s.seen[i];
+}
+
 void iron_path_conditions_plan(Iron_PathConditions *out, Iron_Node *root,
                                const Iron_FlowBindings *table) {
     memset(out, 0, sizeof(*out));
-    CondScan s;
-    memset(&s, 0, sizeof(s));
-    s.table = table;
-    Iron_Visitor v = { &s, cond_scan, cond_leave };
-    iron_ast_walk(root, &v);
-    arrfree(s.repeats);
-    for (int i = 0; i < s.count && out->count < IRON_PATH_CONDITIONS_MAX; i++)
-        if (s.again[i]) out->cond[out->count++] = s.seen[i];
+    CondNames names;
+    memset(&names, 0, sizeof(names));
+    names.table = table;
+    names.root = root;
+    cond_choose(out, &names);
+    out->unassigned = out->count;
+    /* The conditions over a `var` take the room that is left. */
+    if (names.met_var && out->count < IRON_PATH_CONDITIONS_MAX) {
+        names.vars = true;
+        cond_choose(out, &names);
+    }
+    hmfree(names.shared);
+    hmfree(names.read);
 }
 
 uint32_t iron_path_conditions_decided(const Iron_PathConditions *p, const Iron_Node *e,
@@ -331,6 +435,7 @@ static bool cond_mention_visit(Iron_Visitor *v, Iron_Node *n) {
 
 uint32_t iron_path_conditions_declared(const Iron_PathConditions *p, Iron_FlowBinding binding) {
     uint32_t gone = 0;
+    if (!binding.decl) return 0;
     for (int i = 0; i < p->count; i++) {
         CondMention m = { binding, false };
         Iron_Visitor v = { &m, cond_mention_visit, NULL };
