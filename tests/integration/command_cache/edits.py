@@ -13,7 +13,7 @@ fails too when the cache stops working.
 
 Usage: edits.py IRON_BIN CORPUS_DIR [--packages N] [--steps N] [--seed N] [--sanitized]
 """
-import argparse, hashlib, os, pathlib, platform, random, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, itertools, os, pathlib, platform, random, re, shutil, subprocess, sys, tempfile
 
 EXTRA = '''pub func extra_{n}(a: Int) -> Int {{
     return a * {k} + {j}
@@ -23,6 +23,10 @@ test "extra {n}" {{
     assert(extra_{n}(2) == {want})
 }}
 '''
+
+
+# The keys of iron.toml that stand under [build].
+BUILD_KEYS = ('simd', 'check_overflow')
 
 
 def extra(n, k, j, wrong=False):
@@ -43,7 +47,7 @@ def no_cache_here(iron):
 class Package:
     def __init__(self, iron, where, source, rng):
         self.iron, self.dir, self.rng = iron, where, rng
-        self.toml = {'borrow_check': None, 'warnings_as_errors': None, 'simd': None}
+        self.toml = {'borrow_check': None, 'warnings_as_errors': None, 'simd': None, 'check_overflow': None}
         self.flags, self.env = [], {}
         (where / 'src').mkdir(parents=True)
         (where / 'vendor' / 'dep' / 'src').mkdir(parents=True)
@@ -62,16 +66,17 @@ class Package:
 
     def write_toml(self):
         lines = ['[package]', 'name = "pkg"', 'version = "0.1.0"']
-        lines += [f'{k} = "{v}"' for k, v in self.toml.items() if v and k != 'simd']
-        if self.toml['simd']:
-            lines += ['[build]', f'simd = "{self.toml["simd"]}"']
+        lines += [f'{k} = "{v}"' for k, v in self.toml.items() if v and k not in BUILD_KEYS]
+        lines += ['[build]'] + [f'{k} = "{self.toml[k]}"' for k in BUILD_KEYS if self.toml[k]]
         self.write('iron.toml', '\n'.join(lines) + '\n')
 
     def run(self, cmd, *more):
         env = dict(os.environ, IRON_RESULT_CACHE_TRACE='1', **self.env)
         for name in ('IRON_NO_CACHE', 'IRON_NO_C_CACHE', 'IRON_BUILD_KEY_FILE', 'IRON_BUILD_KEY_DIR'):
             env.pop(name, None)
-        flags = self.flags if cmd == 'build' else [f for f in self.flags if f != '--release']
+        not_for = {'build': (), 'test': ('--release',),
+                   'check': ('--release', '--check-overflow', '--no-check-overflow')}[cmd]
+        flags = [f for f in self.flags if f not in not_for]
         r = subprocess.run([self.iron, cmd, *flags, *more], cwd=self.dir, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         trace = re.findall(r'^result cache: (.*)$', r.stdout, re.M)
@@ -143,14 +148,15 @@ class Package:
     def edit_toml(self):
         key, values = self.rng.choice([('borrow_check', [None, 'on', 'off', 'strict']),
                                        ('warnings_as_errors', [None, 'on']),
-                                       ('simd', [None, 'baseline', 'off'])])
+                                       ('simd', [None, 'baseline', 'off']),
+                                       ('check_overflow', [None, 'on', 'off'])])
         self.toml[key] = self.rng.choice(values)
         self.write_toml()
         return f'iron.toml: {key} = {self.toml[key]}'
 
     def edit_flags(self):
         self.flags = self.rng.choice([[], ['--release'], ['--borrow-check=strict'], ['--no-borrow-check'],
-                                      ['--warnings-as-errors']])
+                                      ['--warnings-as-errors'], ['--check-overflow'], ['--no-check-overflow']])
         return f'flags: {self.flags}'
 
     def edit_env(self):
@@ -257,6 +263,44 @@ def expect(what, pkg, cmd, *more, used):
         sys.exit(f'FAIL: {what}: the kept result is {"not " if used else ""}used\n{text}{trace}')
 
 
+OVERFLOW = """func bump(n: Int, by: Int) -> Int { return n + by }
+
+func main() {
+    println("{bump(9223372036854775807, 1)}")
+}
+
+test "bump" {
+    assert(bump(9223372036854775807, 1) < 0)
+}
+"""
+
+
+def overflow(iron, where):
+    """A build that checks integer overflow and one that does not never use
+    each other's result (#3613), whichever was made first and whether a flag
+    or iron.toml says it."""
+    for first in (False, True):
+        pkg = Package(iron, where / f'overflow_{first}', OVERFLOW, random.Random(1))
+        exe = pkg.dir / 'target' / 'pkg'
+        for cmd in ('build', 'test') if sys.platform == 'linux' else ('test',):
+            for by_file, checked, again in itertools.product((False, True), (first, not first, first), (False, True)):
+                pkg.flags = [] if by_file else ['--check-overflow' if checked else '--no-check-overflow']
+                pkg.toml['check_overflow'] = ('on' if checked else 'off') if by_file else None
+                pkg.write_toml()
+                code, text, trace = pkg.run(cmd)
+                what = f'{cmd}, checked: {checked}, by iron.toml: {by_file}, again: {again}'
+                # The result of a test that failed is not kept.
+                if again and 'used' not in trace and (cmd == 'build' or not checked):
+                    sys.exit(f'FAIL: {what}: the kept result is not used\n{text}{trace}')
+                if cmd == 'build':
+                    if code:
+                        sys.exit(f'FAIL: {what}: exit {code}\n{text}{trace}')
+                    r = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    code, text = r.returncode, r.stdout
+                if (code != 0) != checked or ('integer overflow' in text) != checked:
+                    sys.exit(f'FAIL: {what}: exit {code}\n{text}{trace}')
+
+
 def fixed(iron, where):
     """What the random edits do not reach: files that appear where the C
     compiler and the linker look first, and the switches."""
@@ -315,6 +359,7 @@ def main():
         sys.exit('FAIL: iron does not run')
     with tempfile.TemporaryDirectory(prefix='iron-command-cache-') as tmp:
         fixed(iron, pathlib.Path(tmp).resolve() / 'pkg')
+        overflow(iron, pathlib.Path(tmp).resolve())
     for source in rng.sample(programs, min(a.packages, len(programs))):
         with tempfile.TemporaryDirectory(prefix='iron-command-cache-') as tmp:
             pkg = Package(iron, pathlib.Path(tmp).resolve() / 'pkg', source.read_text(), rng)
