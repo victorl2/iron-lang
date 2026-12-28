@@ -13875,7 +13875,7 @@ byte 8: 8 bytes needed, 3 left
 <!-- /unreleased -->
 
 <!-- unreleased -->
-### 9.17 `regex` (import)
+### 9.18 `regex` (import)
 
 `import regex` gives `Regex`: regular expressions over text or bytes. The
 engine never backtracks. One search takes time bounded by the size of the
