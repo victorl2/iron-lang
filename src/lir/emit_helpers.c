@@ -296,14 +296,14 @@ const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
  * Otherwise falls back to emit_mangle_func_name(). */
 const char *emit_resolve_func_c_name(EmitCtx *ctx, const char *ir_name) {
     if (!ir_name) return "NULL";
-    for (int fi = 0; fi < ctx->module->func_count; fi++) {
+    for (int fi = iron_lir_module_first_func(ctx->module, ir_name); fi >= 0;
+         fi = iron_lir_module_next_func(ctx->module, fi)) {
         IronLIR_Func *f = ctx->module->funcs[fi];
-        if (strcmp(f->name, ir_name) == 0 && f->is_extern) {
-            if (f->extern_c_name) return f->extern_c_name;
-            /* No explicit extern_c_name -- fall through to emit_mangle_func_name
-             * (handles empty-body stubs that are marked extern internally) */
-            break;
-        }
+        if (!f->is_extern) continue;
+        if (f->extern_c_name) return f->extern_c_name;
+        /* No explicit extern_c_name -- fall through to emit_mangle_func_name
+         * (handles empty-body stubs that are marked extern internally) */
+        break;
     }
     return emit_mangle_func_name(ir_name, ctx->arena);
 }
@@ -1831,12 +1831,7 @@ ArrayParamMode emit_get_array_param_mode(EmitCtx *ctx, const char *func_name,
 
 /* Find an IronLIR_Func in the module by IR name. */
 IronLIR_Func *emit_find_ir_func(EmitCtx *ctx, const char *ir_name) {
-    if (!ir_name) return NULL;
-    for (int i = 0; i < ctx->module->func_count; i++) {
-        if (strcmp(ctx->module->funcs[i]->name, ir_name) == 0)
-            return ctx->module->funcs[i];
-    }
-    return NULL;
+    return iron_lir_module_find_func(ctx->module, ir_name);
 }
 
 /* ── Block label resolution ──────────────────────────────────────────────── */
