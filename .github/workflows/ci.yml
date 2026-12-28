@@ -440,6 +440,14 @@ jobs:
           chmod +x tests/integration/run_integration.sh
           tests/integration/run_integration.sh build/iron
 
+      # Every program of the repository that `ironc check` accepts has C
+      # that compiles, with and without --debug (docs/dev/ci-gates.md).
+      # Here and not in ctest: the job with the unsanitized compiler, once.
+      - name: Compile the C of every accepted program
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: python3 tests/integration/accepted_c.py build/ironc . --jobs 4
+
       - name: Read Emscripten version for the JSON smoke test
         if: contains(fromJSON(needs.scope.outputs.suites), 'json_web')
         id: json_emsdk

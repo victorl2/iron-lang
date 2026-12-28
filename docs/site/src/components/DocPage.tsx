@@ -74,7 +74,7 @@ export function DocPage({current, markdown: source, examples, header, sideNavSta
         height="auto"
         contentWidth={860}
         content={
-          <LayoutContent role="main" isScrollable={false} padding={8}>
+          <LayoutContent isScrollable={false} padding={8}>
             <VStack gap={6}>
               {header}
               <DocMarkdown headings={headings} examples={examples}>
