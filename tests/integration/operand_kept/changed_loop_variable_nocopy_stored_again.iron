@@ -1,0 +1,31 @@
+-- An element that is itself declared `nocopy` is taken out of its bounded
+-- vector and stored in a list before the call (#3104, #3106): the call is
+-- lent the loop's copy of it, and the object is changed where it is now.
+nocopy object Conn {
+    var open: Bool
+    var name: String
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Farm {
+    var conns: [Conn; <= 3]
+    init(i: Int) { self.conns = [Conn(i), Conn(i + 1)] }
+}
+var farms: [Farm] = [Farm(1)]
+var spare: [Conn] = []
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func away() { spare.push(farms[0].conns.remove(0)) }
+func main() {
+    for c in farms[0].conns {
+        away()
+        println("open {use(c, func() { spare[0].close() })}")
+    }
+}
