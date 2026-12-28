@@ -3850,6 +3850,12 @@ calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
 
 Allocation is not a capability: nearly every function allocates.
+<!-- unreleased -->
+The initializer of a global (section 5.7) runs before `main`, whether or
+not anything reads the global. It has the capabilities of what it calls, as
+a function does, and they belong to the initializer: a function that reads
+the global does not have them.
+<!-- /unreleased -->
 
 **Claiming a bound.** `//iron:caps` on the line above a function or method
 lists the capabilities it may use, separated by spaces or commas; `none`
@@ -3889,7 +3895,9 @@ are errors (`E0385`).
 
 **The package default.** `caps = "..."` in `iron.toml` (section 10.2) is
 the bound of every function of the package's `src/` that has no hint of its
-own and is not in an object that has one. `test` blocks and vendored code
+own and is not in an object that has one<!-- unreleased -->, and of the
+initializer of every global there: a global takes no `//iron:caps`, so what
+an initializer may do is what the package may<!-- /unreleased -->. `test` blocks and vendored code
 are not bound by it: a vendored package with its own `iron.toml` takes the
 `caps` of that manifest, other vendored code is not bound.
 
@@ -3900,7 +3908,8 @@ with `//iron:caps` above it or above its object (there, the bound of the
 object is the declaration of its runtime functions; its Iron methods are
 inferred). A library is used through its stub, which states the
 capabilities of each public function (section 6.9.11); a stub that states
-none has every capability.
+none has every capability.<!-- unreleased --> It does not state what the
+initializers of the library's globals do.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
@@ -3913,12 +3922,17 @@ io time  main  src/main.iron:20
 functions: 3, 1 with no capability, 1 bounded
 capabilities: io 2, time 1
 ```
+<!-- unreleased -->
+A global whose initializer has a capability has a line too, marked
+`(initializer)`; the others are not listed.
+<!-- /unreleased -->
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
 with `name`, `file`, `line`, `caps` and `bound` (lists of names; `bound` is
 `null` without one) and `via`, which for each capability names the first
 call that brings it in (`{"io": {"call": "IO.read_file", "line": 13}}`),
-and `totals`. The capabilities are a property of the call graph, separate
+and `totals`.<!-- unreleased --> Each also has `kind`, `function` or
+`initializer`.<!-- /unreleased --> The capabilities are a property of the call graph, separate
 from the borrow check: `--report-borrow` does not show them.
 
 The checks run in every build; the cost is one pass over the call graph
@@ -14341,7 +14355,7 @@ codes cited in this manual:
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
-| E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
+| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
 | E0386 | a lock guard kept anywhere but a local, a parameter or a temporary: in a field, an element, a tuple, an optional, a payload, a channel, a lock or a global, or returned (7.3) |
 | E0387 | a lock taken while a guard of it is still held by the same code: a named guard in scope, or another unnamed guard of the same full expression (7.3) |
