@@ -27,6 +27,32 @@ type = "bin"            # or "lib"
 iron = ">= 4.1.0"       # optional minimum compiler version
 ```
 
+<!-- unreleased -->
+### Diagnostics as JSON
+
+`--format=json` on `iron check`, `iron build` and `iron test` (and on
+`ironc`) prints one JSON object per line on standard output and no text
+there; status lines, test output and messages without a code are on standard
+error. Prefer it to reading the text form.
+
+- A line with `"type": "diagnostic"` has `code` (`"E0377"`), `severity`,
+  `message`, `file`, `span`, `label`, `notes` (each with `kind`, `message`,
+  `span`), `fix` and `explain` (the command that explains the code).
+- A `span` has `file`, `line`, `col`, `end_line`, `end_col`: 1-based, columns
+  in bytes, the end exclusive; `char_col` and `end_char_col` count characters.
+- `fix` is `null` or the best edit the compiler knows: apply all of its
+  `edits`, each replacing its span with `new_text`. `preferred` says it needs
+  no choice. `other_fixes` are alternatives, not more edits.
+- The last line has `"type": "summary"`: `success`, `errors`, `warnings` and
+  `tests` (`passed`, `failed`, `filtered_out`, or `null`). Without it the
+  compiler was stopped and the output is incomplete.
+- Every line has `schema_version`, now `1`; ignore fields you do not know.
+
+A run-time stop (a panic, a failed test) is not in this output: it is on
+standard error. The fields are in section 10.7 of the
+[reference manual](../language_definition.md).
+<!-- /unreleased -->
+
 ### No package manager
 
 Iron has no package manager, registry, or lockfile, and `iron.toml` has no

@@ -15,7 +15,7 @@
 #include "lsp/facade/edit/complete/resolve.h"
 #include "lsp/facade/edit/complete/buckets.h"
 #include "lsp/facade/edit/codeaction/codeaction.h"
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 /* Phase 4 Plan 04-05 (EDIT-09, D-08): organizeImports sentinel code
  * routes codeAction/resolve into the organize_imports facade. The
  * serializer below stamps data.code = ILSP_ORGANIZE_IMPORTS_SENTINEL
