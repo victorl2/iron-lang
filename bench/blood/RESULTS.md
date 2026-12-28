@@ -16,6 +16,9 @@ archives were checked by decompressing them, and their sizes are below.
 IRONC=build/ironc BLOOD=/path/to/blood bench/blood/run.sh
 ```
 
+The row "log regex, `regex` module" was measured later on the same day and
+machine; see [below](#log-regex-with-the-regex-module).
+
 ## Summary
 
 Wall time, median in ms. The ratio is Blood / Iron: above 1, Iron is faster.
@@ -25,6 +28,7 @@ of its programs for the case.
 | Case | Blood | Iron released | Iron with fixes | Ratio released | Ratio with fixes | Faster |
 |---|---:|---:|---:|---:|---:|---|
 | log regex | 13.04 (bgrep) | 33.92 | 22.29 | 0.38 | 0.59 | Blood |
+| log regex, `regex` module | 13.87 (bgrep) | - | 13.07 | - | 1.06 | Iron |
 | log regex, same program | 21.69 (same program) | 33.92 | 22.29 | 0.64 | 0.97 | tie |
 | log count | 6.02 (bgrep) | 17.31 | 5.90 | 0.35 | 1.02 | tie |
 | log count, same program | 5.74 (same program) | 17.31 | 5.90 | 0.33 | 0.97 | tie |
@@ -39,7 +43,8 @@ of its programs for the case.
 | deflate silesia level 6 | 865.33 (zlib) | 4408.79 | 4030.44 | 0.20 | 0.21 | Blood |
 
 With the fixes Iron ties `bgrep` on the count of a word, ties the same program
-in Blood on both searches of the log, and is slower than Blood everywhere
+in Blood on both searches of the log, is a little faster than `bgrep` on the
+regular expression with the `regex` module, and is slower than Blood everywhere
 else: 1.4 to 4.7 times. It is faster than ripgrep on both searches and than jq
 on the filter, with programs that do only the one job.
 
@@ -100,12 +105,31 @@ jq is the system's, linked to a shared library, so its size is left out.
 Sizes at level 6: Iron 68.22 MB, Blood 66.79 MB, libdeflate 67.51 MB, of
 211.94 MB.
 
+## log regex with the regex module
+
+The other "log regex" rows of Iron are of a search written by hand for the one
+pattern. `log_search.iron` now uses the `regex` module (#3291) and prints the
+same bytes. 31 runs of each program in turn, load 6.7, with the runtime file of
+#3287:
+
+| Program | Wall min | Wall median | CPU median | M instr | M cycles | Peak MB | Binary KB | bgrep / this |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Blood bgrep | 13.34 | 13.87 | 13.03 | 185.8 | 53.1 | 5.6 | 3563 | 1.00 |
+| Iron, `regex` module | 12.27 | 13.07 | 12.33 | 184.1 | 50.4 | 2.6 | 568 | 1.06 |
+| Iron, written by hand | 22.59 | 23.32 | 22.57 | 324.5 | 93.4 | 2.3 | 482 | 0.59 |
+
+The lead over `bgrep` is small: three more series of 21 runs, with a load of
+12 to 13, gave 1.15, 1.10 and 1.08, and the table shows the lowest of the
+four. Without #3287 the module's program takes 23.8 ms,
+because the characters of every chunk are counted a byte at a time. About a
+third of the 13 ms is reading the file.
+
 ## Where the time goes
 
 | Case | Cause | Issue |
 |---|---|---|
 | log count, log regex | every chunk read from a file had its characters counted a byte at a time | #3276, fixed by #3287 |
-| log regex | `bgrep` looks for a rare literal of the pattern and reads lines only around a hit; the hand-written search reads every line. The same program in Blood takes as long as in Iron. Iron has no regular expressions | #3291 |
+| log regex | `bgrep` looks for a rare literal of the pattern and reads lines only around a hit; the hand-written search reads every line. The same program in Blood takes as long as in Iron. The `regex` module looks for the literal too | #3291 |
 | json filter, json stream | `JsonReader` scans the document and copies every key and string before the first read; list pins in `skip`; digits read one at a time | #3280 |
 | floats | the text was read twice, the second time by `strtod` | #3277, halved by #3288 |
 | inflate | the CRC-32 came from tables | #3278, fixed by #3289 |
