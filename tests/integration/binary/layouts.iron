@@ -1,0 +1,177 @@
+-- Reads the records of four synthetic layouts, prints their values, and
+-- writes them again from the values (binary.sh, #3267): a trade of 40
+-- bytes, an arrival of 8, a quote of 24 and a depth of 112, padding
+-- included.
+import binary
+import io
+
+func file(path: String) -> String {
+    return IO.read_file(path).expect("a file reference.py made")
+}
+
+func failure(e: BinaryError) -> String {
+    return match e {
+        BinaryError.Truncated(offset, required, remaining) -> "truncated {offset} {required} {remaining}"
+        BinaryError.NegativeOffset(offset, required) -> "negative {offset} {required}"
+    }
+}
+
+object Trade {
+    val time: Int
+    val number: UInt32
+    val quantity: Int32
+    val price: Float
+    val buyer: UInt32
+    val seller: UInt32
+    val side: UInt16
+    val marker: UInt16
+}
+
+func read_trade(r: Bytes) -> Result[Trade, BinaryError] {
+    return Result.Ok(Trade(
+        try Binary.read_i64_le(r, 0),
+        try Binary.read_u32_le(r, 8),
+        try Binary.read_i32_le(r, 12),
+        try Binary.read_f64_le(r, 16),
+        try Binary.read_u32_le(r, 24),
+        try Binary.read_u32_le(r, 28),
+        try Binary.read_u16_le(r, 32),
+        try Binary.read_u16_le(r, 34)))
+}
+
+func write_padding(var out: StringBuilder, count: Int) {
+    for i in range(count) { out.push_byte(0) }
+}
+
+func write_trade(var out: StringBuilder, t: Trade) {
+    Binary.write_i64_le(out, t.time)
+    Binary.write_u32_le(out, t.number)
+    Binary.write_i32_le(out, t.quantity)
+    Binary.write_f64_le(out, t.price)
+    Binary.write_u32_le(out, t.buyer)
+    Binary.write_u32_le(out, t.seller)
+    Binary.write_u16_le(out, t.side)
+    Binary.write_u16_le(out, t.marker)
+    write_padding(out, 4)
+}
+
+object Quote {
+    val time: Int
+    val bid: Int32
+    val ask: Int32
+    val bid_quantity: UInt32
+    val ask_quantity: UInt32
+}
+
+func read_quote(r: Bytes) -> Result[Quote, BinaryError] {
+    return Result.Ok(Quote(
+        try Binary.read_i64_le(r, 0),
+        try Binary.read_i32_le(r, 8),
+        try Binary.read_i32_le(r, 12),
+        try Binary.read_u32_le(r, 16),
+        try Binary.read_u32_le(r, 20)))
+}
+
+func write_quote(var out: StringBuilder, q: Quote) {
+    Binary.write_i64_le(out, q.time)
+    Binary.write_i32_le(out, q.bid)
+    Binary.write_i32_le(out, q.ask)
+    Binary.write_u32_le(out, q.bid_quantity)
+    Binary.write_u32_le(out, q.ask_quantity)
+}
+
+object Level {
+    val price: Float
+    val quantity: UInt32
+    val orders: UInt16
+}
+
+object Depth {
+    val time: Int
+    val sequence: UInt32
+    val count: UInt16
+    val marker: UInt16
+    val levels: [Level]
+}
+
+func read_depth(r: Bytes) -> Result[Depth, BinaryError] {
+    val time = try Binary.read_i64_le(r, 0)
+    val sequence = try Binary.read_u32_le(r, 8)
+    val count = try Binary.read_u16_le(r, 12)
+    val marker = try Binary.read_u16_le(r, 14)
+    var levels: [Level] = []
+    for i in range(6) {
+        val at = 16 + 16 * i
+        val price = try Binary.read_f64_le(r, at)
+        val quantity = try Binary.read_u32_le(r, at + 8)
+        val orders = try Binary.read_u16_le(r, at + 12)
+        levels.push(Level(price, quantity, orders))
+    }
+    return Result.Ok(Depth(time, sequence, count, marker, levels.take()))
+}
+
+func write_depth(var out: StringBuilder, d: Depth) {
+    Binary.write_i64_le(out, d.time)
+    Binary.write_u32_le(out, d.sequence)
+    Binary.write_u16_le(out, d.count)
+    Binary.write_u16_le(out, d.marker)
+    for level in d.levels {
+        Binary.write_f64_le(out, level.price)
+        Binary.write_u32_le(out, level.quantity)
+        Binary.write_u16_le(out, level.orders)
+        write_padding(out, 2)
+    }
+}
+
+-- The text of one record, which is also written again behind `out`.
+func record(kind: String, r: Bytes, var out: StringBuilder) -> Result[String, BinaryError] {
+    if kind == "trade" {
+        val t = try read_trade(r)
+        write_trade(out, t)
+        return Result.Ok("{t.time} {t.number} {t.quantity} {t.price.to_bits()} {t.buyer} {t.seller} {t.side} {t.marker}")
+    }
+    if kind == "arrival" {
+        val time = try Binary.read_i64_le(r, 0)
+        Binary.write_i64_le(out, time)
+        return Result.Ok("{time}")
+    }
+    if kind == "quote" {
+        val q = try read_quote(r)
+        write_quote(out, q)
+        return Result.Ok("{q.time} {q.bid} {q.ask} {q.bid_quantity} {q.ask_quantity}")
+    }
+    val d = try read_depth(r)
+    write_depth(out, d)
+    var text = "{d.time} {d.sequence} {d.count} {d.marker}"
+    for level in d.levels {
+        text = "{text} {level.price.to_bits()} {level.quantity} {level.orders}"
+    }
+    return Result.Ok(text)
+}
+
+func layout(dir: String, kind: String, size: Int) {
+    val data = file("{dir}/{kind}s.bin")
+    var out = StringBuilder()
+    var at = 0
+    while at < data.byte_len() {
+        match record(kind, data.bytes().slice(at, at + size), out) {
+            Result.Ok(text) -> println("{kind} {text}")
+            Result.Err(e) -> println("{kind} {failure(e)}")
+        }
+        at += size
+    }
+    IO.write_file("{dir}/{kind}s_written.bin", out.finish()).expect("the records written again")
+    for cut in range(size) {
+        match record(kind, data.bytes().slice(0, cut), out) {
+            Result.Ok(_) -> println("{kind} cut to {cut}: read")
+            Result.Err(e) -> println("{kind} cut to {cut}: {failure(e)}")
+        }
+    }
+}
+
+func main(args: [String]) {
+    layout(args[0], "trade", 40)
+    layout(args[0], "arrival", 8)
+    layout(args[0], "quote", 24)
+    layout(args[0], "depth", 112)
+}

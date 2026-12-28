@@ -86,7 +86,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 30 | 27 | 3 | 3 | converted |
+| IO and FileHandle | 31 | 28 | 3 | 3 | converted |
 | Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
@@ -106,9 +106,11 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
+| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Total (TLS not added) | 3992 | 396 | 3596 | 138 | |
+| Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
+| Total (TLS not added) | 4009 | 413 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -222,7 +224,7 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 30. Follow the rule: 27. Do not: 3.
+Fallible operations: 31. Follow the rule: 28. Do not: 3.
 
 The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
 
@@ -237,7 +239,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 | `static func create_dir(path: String) -> Result[Void, IOError]`, `static func delete_file(path: String) -> Result[Void, IOError]`, `static func list_files(dir_path: String) -> Result[String, IOError]` (3) | `Err(IOError)`. A directory that is already there is `Ok` for `create_dir`; a missing file is `NotFound` for `delete_file`. | fine: Result | unchanged |
 | `static func write_stdout(s: String) -> Result[Void, IOError]`, `static func write_stderr(s: String) -> Result[Void, IOError]` (2) | `Err(IOError)` with `"stdout"` or `"stderr"` as the path. | fine: Result | unchanged |
 | `static func open(path: String, mode: OpenMode) -> Result[shared FileHandle, IOError]` (on `FileHandle`) | `Err(IOError)`; `NotFound` for a file opened with `OpenMode.Read` that does not exist, `IsDirectory` for a directory in every mode. The file of an `Ok` is closed when the last reference to the handle ends. | fine: Result | unchanged |
-| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (2) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
+| `readonly func read(max_bytes: Int) -> Result[String, IOError]`, `readonly func read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]`, `readonly func read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` (on `FileHandle`) (3) | `Err(IOError)` with the path the file was opened with: `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for writing only, `Other(path, errno, message)` for `read_at` on a file that cannot be positioned (a pipe). `Ok("")` at the end of the file is the answer, not a failure. A negative `offset` or `max_bytes` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func write(data: String) -> Result[Void, IOError]`, `readonly func write_at(offset: Int, data: String) -> Result[Void, IOError]`, `readonly func truncate(size: Int) -> Result[Void, IOError]`, `readonly func sync() -> Result[Void, IOError]` (on `FileHandle`) (4) | `Err(IOError)`: `DiskFull(path, written)` with the bytes of that write that reached the file, `Closed(path)` through a handle that was closed, `Other(path, 9, ...)` through one opened for reading only. A negative `offset` or `size`, and `write_at` on a handle opened with `OpenMode.Append`, are panics. | fine: Result (panic on a broken invariant) | unchanged |
 | `readonly func seek(offset: Int) -> Result[Void, IOError]`, `readonly func position() -> Result[Int, IOError]`, `readonly func size() -> Result[Int, IOError]` (on `FileHandle`) (3) | `Err(IOError)`: `Other(path, errno, message)` for a file that has no position (a pipe), `Closed(path)` through a handle that was closed. A negative `offset` is a panic. | fine: Result (panic on a broken invariant) | unchanged |
 | `static func open(path: String) -> Result[LineReader, IOError]`, `func next() -> Result[String?, IOError]` (on `LineReader`) (2) | `Err(IOError)` as `FileHandle.open` with `OpenMode.Read` and as `read`; `TooLarge(path, limit)` for a line longer than a String holds; `Closed(path)` once the file was closed, by the reader or through another reference to the handle given to `LineReader.new(h)` (which cannot fail and is not a row). `Ok(null)` after the last line is the answer, not a failure. | fine: Result, absence as T? | unchanged |
@@ -321,7 +323,7 @@ Converted (#1878). The 1 is borderline and stays: `spawn` stops the program when
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
+| `func lock[T]() -> MutexGuard[T]` (on `Mutex`) | Panic `iron: panic: Mutex lock already held by this thread` when the calling thread holds the lock (`iron_panic_lock_reentry` in `iron_os.c`); a compile error (`E0387`) where the compiler sees both. A lock with a rank taken while the thread holds one whose rank is not higher: panic `iron: Mutex lock of rank N taken while this thread holds a lock of rank M` with both lines (`iron_panic_lock_order`), not in a `--release` build (#3344). A lock held by another thread is waited for without limit. | fine: panic on a broken invariant | unchanged |
 | `func read[T]() -> RWReadGuard[T]`, `func write[T]() -> RWWriteGuard[T]` (on `RWLock`) (2) | Panic `iron: panic: RWLock <read or write> lock already held by this thread` when the thread holds the lock for writing; any other failure of the system lock is a panic `RWLock <what> failed: <system message> (<code>)` (`iron_panic_lock_reentry`, `iron_panic_lock_failed` and `rwlock_fail` in `iron_os.c`). | fine: panic on a broken invariant | unchanged |
 | `static func new[T](capacity: Int) -> Channel[T]` (written `Channel[T](capacity)`) | Converted (#1878). Panic `iron: Channel with a capacity below 1`, or `iron: Channel with a capacity above 2147483647`, with the Iron line and the capacity given (`Iron_channel_create_i64` in `iron_threads.c`, `iron_panic_channel_capacity` in `iron_panic.c`). A capacity below 1 used to become 1 without a word, and the `Int` was cast to a C `int` first, so 4294967297 made a channel of capacity 1. | fine: panic on a broken invariant | unchanged |
 | `Pool(name: String, workers: Int)` | Prints `panic: Pool worker count out of range` and aborts when `workers` is below 1 or above the C `int` range (`IronWorkerPoolOpen` in `iron_threads.c`). | fine: panic on a broken invariant | unchanged |
@@ -889,3 +891,18 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
+### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
+
+Fallible operations: 0. Follow the rule: 0. Do not: 0.
+
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+
+### Binary (`src/stdlib/binary.iron`)
+
+Fallible operations: 16. Follow the rule: 16. Do not: 0.
+
+The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, and the same for `i16`, `u16`, `u32`, `i64`, `u64`, `f32` and `f64`, each in `_le` and `_be` (16) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |
