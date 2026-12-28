@@ -280,6 +280,8 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#       kept_lent_type_method_changing_temporary.iron (#2617): the same
+#       for a method that changes its receiver.
 #       kept_value_receiver_behind_handle.iron,
 #       kept_lent_value_receiver_handle_replaced_by_callee.iron,
 #       stopped_lent_value_receiver_behind_handle.iron, _behind_pointer.iron,
