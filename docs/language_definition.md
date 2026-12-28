@@ -2919,6 +2919,19 @@ assigns the fields. An `init` is not a method of an interface the object
 implements: a named `init` with the name of an interface's method is
 `E0205`.
 
+<!-- unreleased -->
+Until every field is assigned, `self` can be used only to name a field
+(`self.x`). A use of the object as a whole is `E0249`, as a method call is:
+giving it to a function (`register(self)`), copying it, binding it or storing
+it in another value. The code that received it would read a field that holds
+nothing, or end a value that was never made. `self.x += v` reads the field
+(`E0246`). The body of a lambda, a task or a parallel loop written in an
+`init` may read and store the fields assigned before it; reading another
+field there is `E0246`, and storing one is `E0249`. A `match` assigns a field
+when every arm does, as an `if` with an `else` does. A field that a `defer`
+stores is assigned where the block of the `defer` ends, not before.
+<!-- /unreleased -->
+
 `//iron:align=N` directly above an object, field, local `val` or local
 `var` raises its alignment to a power of two from 1 through 4096.
 `//iron:align=cacheline` means 64 bytes, or 128 on Apple arm64. An alignment
