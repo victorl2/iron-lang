@@ -9588,7 +9588,9 @@ lambda or a task is judged within that body. A call that ends the program
 checker does not rely on the program stopping there. A call to a function
 that `detaches` makes its caller `detaches` too. Two cases are correct but
 still count as detaching: a handle passed to a function that awaits it,
-and a handle moved into a list with `take()` and awaited from there.
+and a handle moved into a list with `take()` and awaited from there.<!-- unreleased -->
+A handle that ends in the function without an `await` counts as detaching
+too, though its end waits for the task (7.1).<!-- /unreleased -->
 
 ```iron
 func both(c: Bool) -> Int {
@@ -10775,9 +10777,11 @@ or a `defer` may leave unchanged, or a list that something else can
 reorder in between (a global, a list behind a `shared` handle or a pointer, a
 list a closure mentions, or a parameter once any function has been
 called).
-Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
+<!-- unreleased -->A handle that ends without having been awaited waits for its task and
+discards the result ("The end of a handle", below).<!-- /unreleased --><!-- released: Dropping the last handle lets the task finish and discards its result. --> A spawn expression may only appear as
 the initializer of a `val` or `var`, or as a statement (its result is then
-discarded and the task is never awaited). A bound spawn (`val h = spawn`)
+discarded and the task is never awaited)<!-- unreleased -->: nothing waits for it, as nothing
+waits for the task of `val _ = spawn(...)`<!-- /unreleased -->. A bound spawn (`val h = spawn`)
 runs on a new operating system thread. A spawn statement is a task for the
 runtime's worker pool, a fixed set of one thread per CPU core but one (the
 environment variable `IRON_WORKERS` sets another size): a
@@ -10801,7 +10805,8 @@ with the code that started it unless that code reads it only after the
 `await` (section 7.5): the write warns (`W0604`), and in a borrow-checked
 function a racing one is an error (`E0379`, 6.9.8). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
-ends first (always possible for a spawn that is never awaited): it holds its
+ends first<!-- unreleased --> (possible for a task without a handle, or one whose handle moved
+on)<!-- /unreleased --><!-- released: (always possible for a spawn that is never awaited) -->: it holds its
 own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `shared`
 value and `var`, borrows a captured list or `nocopy` value (which is why
 such a spawn must be awaited), and keeps its own copy of the other values. A
@@ -10832,6 +10837,91 @@ copied. Its destructor waits for submitted jobs before joining the workers.
 Both a spawn statement and a bound spawn accept a pool as their second
 argument, for example `val h = spawn("fetch", io) { return fetch() }`.
 A blocked task occupies one of the pool's workers until it can resume.
+<!-- unreleased -->
+
+**The end of a handle.** A task never outlives its handle. Where the life of
+a `Task` ends and nobody has awaited it, the program waits there until the
+task has finished, then drops its result. It does not matter what held the
+handle: a local when its block ends, by `return`, `try`, `break` or
+`continue` as well; a field, an element of a list or map, an optional, an
+enum payload, with the value that holds it; an object behind `shared`
+handles, with the last of them; a place that is assigned, for the handle it
+held before; `clear()`, `pop()` or `remove()` of a list whose result is not
+used; a call that returns a handle and stands as a statement. A handle that
+was awaited or moved with `take()` waits for nothing: the wait is where the
+handle it was moved to ends.
+
+```iron
+func work(n: Int) -> Int {
+    println("working")
+    return n
+}
+
+func book(ok: Bool) -> Int {
+    val t = spawn("work") { return work(1) }
+    if not ok { return -1 }     -- waits for the task here
+    return await t
+}
+
+func main() {
+    println("{book(false)}")
+}
+```
+
+```output
+working
+-1
+```
+
+So a `val t = spawn(...)` in the body of a loop that is never awaited runs
+the turns one after another. To start a task nobody waits for, write the
+`spawn` as a statement.
+
+Nothing waits in these cases:
+
+- a `spawn` statement and `val _ = spawn(...)`, which have no handle (the
+  second still runs on a thread of its own, as a bound spawn does). A handle
+  that a call returns is one: `val _ = start()` holds it to the end of the
+  block and waits there;
+- a global that holds a handle when `main` returns. Globals end with the
+  program, and the end of the program stops the tasks that still run, as
+  described above. Assigning such a global while the program runs does wait
+  for the task it held;
+- a panic, or `OS.exit`: the program ends at once;
+- a task that ends its own handle (it sets to `null` the shared field its
+  handle is in). It cannot wait for itself, and goes on without a handle.
+
+**A handle can wait for ever.** The task has to be able to finish at the
+place where its handle ends. Two shapes hang:
+
+<!-- doctest-skip: Both functions hang. tests/integration/task_handle_end_hangs.sh runs such programs with a time limit. -->
+```iron
+func total(m: Mutex[Int]) -> Int {
+    val g = m.lock()
+    val t = spawn("add") {
+        val h = m.lock()        -- waits for g
+        h.set(h.get() + 1)
+    }
+    return g.get()              -- hangs: t ends before g, and waits for the task
+}
+
+func ask(ok: Bool) -> Int {
+    val replies = Channel[Int](1)
+    val t = spawn("answer") { return replies.recv() * 2 }
+    if not ok { return -1 }     -- hangs: the task waits for a send that never comes
+    replies.send(21)
+    return await t
+}
+```
+
+In the first, locals end in reverse order of declaration (section 7.5), so
+the handle ends while the guard still holds the lock. The order is the same
+for every local, so that a task can use what was declared before its handle. Declare the handle
+before the guard, or give the guard a block of its own that ends before the
+handle does. In the second, send on every way out (a `defer` runs before the
+locals end), or start the task after the last early `return`. The compiler
+does not report either shape.
+<!-- /unreleased -->
 
 ```iron
 func sum_to(n: Int) -> Int {
