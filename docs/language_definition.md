@@ -10141,7 +10141,7 @@ would not have failed, and a check that cannot fail is not observable
 stop with the check's message where it should, and would go on with memory
 that is gone. That is the trade the setting makes, and why it is off by
 default and narrow.
-#### 6.9.17 A failing run for a rejection: `--emit-witness`
+#### 6.9.19 A failing run for a rejection: `--emit-witness`
 
 Every borrow-check error carries its loan path (6.9.14), which is the
 static witness: the steps by which the program would go wrong.

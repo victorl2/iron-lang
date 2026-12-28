@@ -12,6 +12,7 @@ yet is marked, and the site leaves it out until the next release.
 | Source | Published as |
 |---|---|
 | `docs/language_definition.md`, `guide.md`, `handling-failure.md`, `borrow-checking.md`, `networking.md`, `json.md`, `crypto.md`, `mysql.md`, `simd.md`, `ml.md`, `foreign-libraries.md`, `raylib.md` | one page each (`GUIDE_PAGES` in `docs/site/src/site.ts`) and a Markdown copy under `/llms/` |
+| `docs/language_definition.md`, cut at its numbered headings by `scripts/split_manual.py` | `/llms/manual/<number>.md`, with the contents in `index.md` |
 | `docs/site/content/raylib-reference/*.md` | `/raylib/reference/<name>.html` |
 | `docs/llms/iron.md` | `/llms/iron.md` and `llms-full.txt` |
 | `docs/guide/*.md`, the guide cards | `/llms/guide/<topic>.md`, listed in `llms.txt` with the lines of `docs/guide/index.md` |
