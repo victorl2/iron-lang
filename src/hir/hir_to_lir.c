@@ -13569,6 +13569,10 @@ static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     IronLIR_ValueId element = type_view_for_element(ctx, subj->ident.var_id, span);
     if (element == IRON_LIR_VALUE_INVALID && !type_view_needed(ctx, subj->ident.var_id)) return;
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    /* The slot comes first: it declares the pointer in C, and where nothing
+     * branched before the arm (an interface with one implementor needs no
+     * test) the call that sets the pointer is in the entry block too (#2588). */
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, stmt->let.type, "__type_view", span);
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                            "$match_view", NULL, span);
     if (!ref) return;
@@ -13582,7 +13586,6 @@ static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     IronLIR_Instr *ptr = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id,
                                        args, element == IRON_LIR_VALUE_INVALID ? 1 : 2, NULL, span);
     if (!ptr) return;
-    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, stmt->let.type, "__type_view", span);
     ctx->current_func->value_table[slot]->alloca.reference_param = ptr->id;
     ctx->current_func->has_type_view = true;
     IronHIR_VarId vv = stmt->let.var_id;
