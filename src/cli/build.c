@@ -2559,6 +2559,13 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* binary.iron is pure Iron (#3267), with no C module. */
+    if (iron_detect_import(source, source_path, "binary", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/binary.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is

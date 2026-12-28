@@ -556,6 +556,7 @@ IronHIR_Expr *iron_hir_expr_closure(IronHIR_Module *mod,
     e->closure.captures            = captures;
     e->closure.capture_count       = capture_count;
     e->closure.capture_var_ids     = NULL;
+    e->closure.capture_reads       = NULL;
     return e;
 }
 

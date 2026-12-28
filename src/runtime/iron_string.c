@@ -76,17 +76,48 @@ static inline void iron__ensure_intern_lock(void) {
 
 /* ── UTF-8 helpers ───────────────────────────────────────────────────────── */
 
-static size_t count_codepoints(const char *data, size_t byte_len) {
-    size_t count = 0;
+/* How many of the bytes from `d`, in whole blocks, come before the first
+ * block that holds a byte which is not ASCII. The fixed inner loop compiles
+ * to vector instructions. */
+#define ASCII_BLOCK 64
+static size_t ascii_blocks(const char *d, size_t n) {
     size_t i = 0;
-    while (i < byte_len) {
-        unsigned char c = (unsigned char)data[i];
-        if      ((c & 0x80) == 0x00) { i += 1; }
-        else if ((c & 0xE0) == 0xC0) { i += 2; }
-        else if ((c & 0xF0) == 0xE0) { i += 3; }
-        else                          { i += 4; }
-        count++;
+    for (; n - i >= ASCII_BLOCK; i += ASCII_BLOCK) {
+        unsigned char any = 0;
+        for (size_t k = 0; k < ASCII_BLOCK; k++) any |= (unsigned char)d[i + k];
+        if (any & 0x80) break;
     }
+    return i;
+}
+
+/* Counts the characters of `d` from byte `start`. Each step goes over the
+ * whole sequence its lead byte announces, also when the text ends before
+ * the sequence does; `*over` is how far the last step went past the end. */
+static void walk_codepoints(const char *d, size_t n, size_t start,
+                            size_t *count, size_t *over) {
+    size_t c = 0, i = start;
+    while (i < n) {
+        /* A step of one byte per character, for as long as all are ASCII. */
+        size_t ascii = ascii_blocks(d + i, n - i);
+        c += ascii;
+        i += ascii;
+        size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
+        while (i < stop) {
+            unsigned char ch = (unsigned char)d[i];
+            if      ((ch & 0x80) == 0x00) i += 1;
+            else if ((ch & 0xE0) == 0xC0) i += 2;
+            else if ((ch & 0xF0) == 0xE0) i += 3;
+            else                          i += 4;
+            c++;
+        }
+    }
+    *count = c;
+    *over = i > n ? i - n : 0;
+}
+
+static size_t count_codepoints(const char *data, size_t byte_len) {
+    size_t count, over;
+    walk_codepoints(data, byte_len, 0, &count, &over);
     return count;
 }
 
@@ -311,26 +342,11 @@ Iron_String iron_string_concat(const Iron_String *a, const Iron_String *b) {
  * value's view is unchanged (its length did not change); nothing else can
  * see the buffer.
  *
- * The character count stays exact and incremental: count_codepoints steps
+ * The character count stays exact and incremental: walk_codepoints steps
  * over a whole sequence from each lead byte, so a string whose last
  * sequence is cut short makes the walk end past its last byte. The heap
  * string's spare byte _padding[0] records that overshoot (0x80 | bytes)
  * for strings made here; for any other string it is computed once. */
-static void walk_codepoints(const char *d, size_t n, size_t start,
-                            size_t *count, size_t *over) {
-    size_t c = 0, i = start;
-    while (i < n) {
-        unsigned char ch = (unsigned char)d[i];
-        if      ((ch & 0x80) == 0x00) i += 1;
-        else if ((ch & 0xE0) == 0xC0) i += 2;
-        else if ((ch & 0xF0) == 0xE0) i += 3;
-        else                          i += 4;
-        c++;
-    }
-    *count = c;
-    *over = i > n ? i - n : 0;
-}
-
 Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b) {
     static const Iron_String empty_const;
     if (!a) a = &empty_const;
@@ -1163,6 +1179,102 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
     return negative ? value : -value;
 }
 
+#include "runtime/iron_pow5.h"
+
+/* The digits from `p`, appended to `*value` (which wraps: only the caller
+ * knows how many digits it holds). Returns where they end. The text is
+ * [s, end). Digits are read in groups of up to eight without a branch on how
+ * many there are, because the lengths of numbers in a file are hard to
+ * predict. */
+static const char *iron_parse_digits(const char *s, const char *p, const char *end, uint64_t *value) {
+    uint64_t v = *value;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    static const uint32_t pow10[] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+    while (p < end && end - s >= 8) {
+        uint64_t w;
+        if (end - p >= 8) memcpy(&w, p, 8);
+        else {
+            /* The last eight bytes of the text, without those before `p`. */
+            memcpy(&w, end - 8, 8);
+            w >>= 8 * (8 - (end - p));
+        }
+        w ^= UINT64_C(0x3030303030303030);
+        /* A digit is 0 to 9 now; any other byte sets its top bit here. A
+         * carry out of such a byte only reaches bytes after it. */
+        uint64_t other = (w | (w + UINT64_C(0x7676767676767676))) & UINT64_C(0x8080808080808080);
+        int digits = other ? __builtin_ctzll(other) >> 3 : 8;
+        if (digits == 0) break;
+        w <<= 8 * (8 - digits); /* as many zeros in front as are missing */
+        /* Join neighbours: to pairs, to groups of four, to the number. */
+        w = (w * 2561) >> 8;
+        w = ((w & UINT64_C(0x00FF00FF00FF00FF)) * 6553601) >> 16;
+        w = ((w & UINT64_C(0x0000FFFF0000FFFF)) * UINT64_C(42949672960001)) >> 32;
+        v = v * pow10[digits] + w;
+        p += digits;
+        if (digits < 8) break;
+    }
+#endif
+    while (p < end && *p >= '0' && *p <= '9') v = v * 10 + (uint64_t)(*p++ - '0');
+    *value = v;
+    return p;
+}
+
+/* Whether the processor rounds to nearest (foreign code can change it). The
+ * two sums differ in every other mode; `volatile` keeps the compiler from
+ * working them out. */
+static bool iron_rounds_to_nearest(void) {
+    static const volatile float tiny = 1e-38f;
+    float t = tiny;
+    return t + 1.0f == 1.0f - t;
+}
+
+/* The Float nearest to value * 10^exponent. False when this quick way does
+ * not give it: the result is subnormal or out of range, or the processor
+ * does not round to nearest. */
+static bool iron_decimal_to_double(uint64_t value, int64_t exponent, bool negative, double *out) {
+    static const double pow10[] = {
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+    };
+    if (value == 0) { *out = negative ? -0.0 : 0.0; return true; }
+    if (!iron_rounds_to_nearest()) return false;
+    if (value <= (UINT64_C(1) << 53) && exponent >= -22 && exponent <= 22) {
+        /* Both operands are exact, so the one operation rounds once. */
+        double d = (double)value;
+        d = exponent < 0 ? d / pow10[-exponent] : d * pow10[exponent];
+        *out = negative ? -d : d;
+        return true;
+    }
+    if (exponent < -342 || exponent > 308) return false;
+    /* Lemire (2021), Mushtak and Lemire (2023); the same steps as
+     * json_kernel_decimal_bits in kernels/json.iron. */
+    const uint64_t *scale = iron_pow5_128[exponent + 342];
+    int zeros = __builtin_clzll(value);
+    uint64_t w = value << zeros;
+    uint64_t hi = iron_mul_hi_u64(w, scale[0]), lo = w * scale[0];
+    if ((hi & 511) == 511) {
+        uint64_t sum = lo + iron_mul_hi_u64(w, scale[1]);
+        hi += sum < lo;
+        lo = sum;
+    }
+    int upper = (int)(hi >> 63), shift = upper + 9;
+    uint64_t mantissa = hi >> shift;
+    int64_t power = ((217706 * exponent) >> 16) + 63 + upper - zeros + 1023;
+    if (power <= 0) return false;
+    /* Exactly between two Floats: round to the even one. */
+    if (lo <= 1 && exponent >= -4 && exponent <= 23 && (mantissa & 3) == 1 && mantissa << shift == hi)
+        mantissa &= ~UINT64_C(1);
+    mantissa = (mantissa + (mantissa & 1)) >> 1;
+    if (mantissa >= UINT64_C(1) << 53) {
+        mantissa = UINT64_C(1) << 52;
+        power++;
+    }
+    if (power >= 2047) return false;
+    uint64_t bits = (mantissa & ~(UINT64_C(1) << 52)) | (uint64_t)power << 52 | (uint64_t)negative << 63;
+    memcpy(out, &bits, sizeof bits);
+    return true;
+}
+
 /* A decimal number: an optional sign, digits with an optional fraction (or
  * a fraction alone), an optional exponent; or one of the three words the
  * formatter writes for a value that has no digits: "inf", "-inf" and
@@ -1189,29 +1301,46 @@ static double iron_parse_float(const char *s, const char *end, int64_t *status) 
             return minus ? -(double)INFINITY : (double)INFINITY;
         }
     }
+    bool negative = *p == '-';
     if (*p == '+' || *p == '-') p++;
     const char *digits = p;
-    while (p < end && *p >= '0' && *p <= '9') p++;
+    uint64_t value = 0;
+    p = iron_parse_digits(s, p, end, &value);
     bool int_digits = p > digits;
     bool frac_digits = false;
+    int64_t digit_count = p - digits, exponent = 0;
     if (p < end && *p == '.') {
         const char *dot = p;
         p++;
         const char *f = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = iron_parse_digits(s, p, end, &value);
         frac_digits = p > f;
+        exponent = f - p;
+        digit_count += p - f;
         if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, dot); return 0.0; }
     }
     if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, p); return 0.0; }
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
+        bool minus = p < end && *p == '-';
         if (p < end && (*p == '+' || *p == '-')) p++;
         const char *e = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        uint64_t power = 0;
+        p = iron_parse_digits(s, p, end, &power);
         if (p == e) { *status = iron_parse_bad_at(s, p); return 0.0; }
+        if (p - e > 9) digit_count = INT64_MAX; /* may have wrapped: to strtod */
+        else exponent += minus ? -(int64_t)power : (int64_t)power;
     }
     int64_t tail = iron_parse_tail(s, p, end);
     if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
+    /* Up to 19 digits, zeros in front not counted, `value` holds them all. */
+    if (digit_count > 19 && digit_count != INT64_MAX)
+        for (const char *z = digits; z < end && (*z == '0' || *z == '.'); z++) digit_count -= *z == '0';
+    double quick;
+    if (digit_count <= 19 && iron_decimal_to_double(value, exponent, negative, &quick)) {
+        *status = IRON_PARSE_OK;
+        return quick;
+    }
     /* The text ends in a zero byte and only whitespace follows the number,
      * so strtod reads exactly [start, p). */
     double v = strtod(start, NULL);

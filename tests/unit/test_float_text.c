@@ -4,6 +4,7 @@
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
+#include <fenv.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -200,11 +201,96 @@ void test_to_fixed_against_libc(void) {
 #endif
 }
 
+/* to_float converts most numbers itself (#3277). The bits must be those of
+ * a correctly rounding strtod for every shape: any number of digits, zeros
+ * in front and behind, a dot anywhere, exponents up to and past the range,
+ * and texts that lie on or next to the middle of two Floats. */
+static void check_as_strtod(const char *text) {
+    bool ok;
+    double got = parse(text, &ok), want = strtod(text, NULL);
+    if (isinf(want)) {
+        TEST_ASSERT_FALSE_MESSAGE(ok, text);
+        return;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(ok, text);
+    TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), text);
+}
+
+static void random_number(char *text) {
+    size_t n = 0, digits = 1 + rng() % (rng() % 8 ? 19 : 45), dot = rng() % (digits + 1);
+    if (rng() % 2) text[n++] = rng() % 2 ? '-' : '+';
+    for (size_t zeros = rng() % 4 ? 0 : rng() % 30; zeros; zeros--) text[n++] = '0';
+    for (size_t i = 0; i < digits; i++) {
+        if (i == dot) text[n++] = '.';
+        text[n++] = (char)('0' + (rng() % 16 ? rng() % 10 : 0));
+    }
+    int wide = rng() % 4 == 0;
+    if (rng() % 2) n += (size_t)sprintf(text + n, "%c%d", rng() % 2 ? 'e' : 'E', (int)(rng() % (wide ? 800 : 60)) - (wide ? 420 : 30));
+    text[n] = 0;
+}
+
+void test_parse_gives_the_bits_of_strtod(void) {
+    static const char *const texts[] = {
+        "0", "-0.0", "0e999999999", "1e23", "9007199254740993", "9007199254740992.5", "9007199254740993e0",
+        "4503599627370496.5", "4503599627370497.5", "1.7976931348623157e308", "1.7976931348623158e308",
+        "1.7976931348623159e308", "2.2250738585072014e-308", "2.2250738585072011e-308", "5e-324", "2e-324",
+        "1e-400", "-1e-400", "1e400", "1e0000000000001", "1e-0000000000001", "1e99999999999999999999", "0.1e-99999999999999999999",
+        "00000000000000000000000000012345678901234567890", "0.00000000000000000000000000000000012345",
+        "12345678901234567890", "1234567890123456789", "18446744073709551616", "99999999", "123456789.12345678",
+    };
+    char text[256];
+    for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) check_as_strtod(texts[i]);
+    /* A fraction so long that its exponent must be counted, not capped. */
+    char *lots = malloc(200100);
+    TEST_ASSERT_NOT_NULL(lots);
+    memset(lots, '0', 200000);
+    lots[1] = '.';
+    memcpy(lots + 200000, "7e200000", 9);
+    check_as_strtod(lots);
+    free(lots);
+    for (int i = 0; i < 400000; i++) {
+        random_number(text);
+        check_as_strtod(text);
+    }
+    for (int i = 0; i < 200000; i++) {
+        double v = from_bits(rng() & UINT64_C(0x7fffffffffffffff));
+        if (!isfinite(v)) continue;
+        sprintf(text, "%.*g", 15 + (int)(rng() % 6), v);
+        check_as_strtod(text);
+        /* The middle of two neighbours below 2^63 is a short decimal. */
+        double whole = ldexp((double)(rng() >> 11 | UINT64_C(1) << 52), (int)(rng() % 10));
+        sprintf(text, "%.0f", whole);
+        uint64_t middle = strtoull(text, NULL, 10) + (uint64_t)((nextafter(whole, INFINITY) - whole) / 2);
+        for (int d = -1; d <= 1; d++) {
+            sprintf(text, "%llu", (unsigned long long)middle + (unsigned long long)(long long)d);
+            check_as_strtod(text);
+        }
+    }
+}
+
+void test_parse_follows_the_rounding_mode(void) {
+#if defined(FE_UPWARD) && defined(FE_DOWNWARD)
+    static const char *const texts[] = {"0.1", "1e23", "0.3", "65.613616999999977", "-2.7", "1234567890.123"};
+    static const int modes[] = {FE_UPWARD, FE_DOWNWARD};
+    for (size_t m = 0; m < 2; m++)
+        for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
+            bool ok;
+            fesetround(modes[m]);
+            double got = parse(texts[i], &ok), want = strtod(texts[i], NULL);
+            fesetround(FE_TONEAREST);
+            TEST_ASSERT_TRUE(ok);
+            TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), texts[i]);
+        }
+#endif
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_negative_zero_keeps_its_sign);
     RUN_TEST(test_special_values_read_back);
     RUN_TEST(test_random_patterns_round_trip);
+    RUN_TEST(test_parse_gives_the_bits_of_strtod);
+    RUN_TEST(test_parse_follows_the_rounding_mode);
     RUN_TEST(test_to_fixed_vectors);
     RUN_TEST(test_to_fixed_extremes);
     RUN_TEST(test_to_fixed_against_libc);
