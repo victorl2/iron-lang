@@ -80,6 +80,10 @@ int iron_borrow_contract_package_of(const char *filename);
 void iron_borrow_contracts_load(Iron_Program *program, struct Iron_BorrowSummaries *summaries,
                                 Iron_Arena *arena, Iron_DiagList *diags);
 
+/* After the load: does the next step read what a function reaches
+ * (borrow_reach.c)? True when a contract was read or the file is written. */
+bool iron_borrow_contracts_compare(void);
+
 /* Once every stamp is known: compares each body with its contract, or
  * writes the package's file when updating. `clean`: no error came before
  * the borrow pass, so the summaries are worth comparing or writing. */

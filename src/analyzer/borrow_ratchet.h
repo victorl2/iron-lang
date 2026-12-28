@@ -47,6 +47,10 @@ bool iron_borrow_ratchet_config_file_set(void);
 /* `iron check` with changed lines loaded: report new vouches. */
 void iron_borrow_ratchet_config_set_report_new(bool report);
 
+/* Does the check below compare or write the ratchet's numbers, which count
+ * what the reach pass finds? */
+bool iron_borrow_ratchet_counts(void);
+
 /* After the rules and the reach pass. `clean`: the program had no error
  * before the borrow pass, so its counts mean something. */
 void iron_borrow_ratchet_check(const Iron_Program *program, Iron_BorrowResult *result,

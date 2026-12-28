@@ -100,6 +100,15 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            IronBuildTarget target,
                                            const _Atomic bool *cancel_flag);
 
+/* Whether the analyses on this thread are asked for their diagnostics alone
+ * (default false; `ironc check` turns it on unless it reports on the borrow
+ * check). What only code generation, the reports and the editor read is then
+ * not computed: the marks of functions that take the address of a local, the
+ * interface registry (left empty) and what each function reaches, except
+ * where a diagnostic depends on it (borrow_reach.c). */
+void iron_analysis_set_diagnostics_only(bool on);
+bool iron_analysis_diagnostics_only(void);
+
 /* What an analysis leaves on its thread (the generic instances and the
  * interface answers) is released when its arena is freed on the same
  * thread. A thread whose last analysis's arena is freed elsewhere (the
