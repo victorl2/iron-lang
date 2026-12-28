@@ -17257,6 +17257,41 @@ is not a view read after the call: the operand has none of the keep it has
 by the name of its list. That is #2998. The same for a pointer to such an
 element that is kept (`view_element_pointer_kept_*`).
 
+### Two parameters that are one place when the program runs (#3001)
+
+`func run(var a: Crate, var b: Crate) { val v = a.hs.view()  b.more()
+println(v[1].note) }`, called as `run(cs[i], cs[j])`. When `i == j` the view
+is read after its list has grown; when they differ the program is right, so
+an error of every build would refuse programs that run. A plain check
+accepted it and a default build read freed memory.
+
+The function cannot tell which call it runs for, as a function behind a
+function value cannot (above), and gets the same pin:
+`iron_lir_pin_views_over_calls` pins each view that is read later over every
+instruction that may change a place that is not the function's own, when
+`view_pin_params_overlap()` says two of its parameters may be one place. One
+of the two is a parameter the function changes its caller's place through (a
+`var` parameter, a receiver of a method that is not `readonly`, a handle,
+a writable view, whose elements it may give other values),
+and by their types the place of one may be, hold or lie in that of the other
+(`view_pin_type_has`: fields, elements, optionals, handles, type arguments;
+an enum with payloads and an interface value may hold anything). A view
+parameter counts as what its elements lie in. Two numbers are no such pair:
+giving a number another value frees nothing.
+
+The end of a value the function holds itself is one of those instructions
+(`view_pin_drops`): the element that `xs[i] = v` replaced, and what `pop()`
+or `take()` moved into a local, came out of the place the view may be of and
+are freed as locals. That holds for the functions a function value may run
+as well.
+
+A stop is exact, as for any pin: it is made where what the view reads is
+freed, moves or leaves its place, so two places that differ never stop.
+
+`tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
+whether the two are one place, and two pairs of views of which one is
+writable, 340 programs, each under valgrind.
+
 ### A change under a pointer to an element reached through a view (#2821)
 
 `two(v[0], grow(ys))` with `val v = ys.view()` and `func two(p: *Holder,
@@ -17395,11 +17430,10 @@ a view of a list inside an element when the outer list grows
 (`val v = ys[0].subs.view()`, `two(v[1], grow(ys))`: runs right,
 rejected by the rule of the operands with the checker only).
 
-**Not closed here** (it reads freed memory in a default build through a
-view, and is its own cause): the view itself read after the change, with
-no address held, in a function whose caller gives one object twice
-(`run(cs[0], cs[0])` with `b.more()` and then `v[1].note` in `run`: the
-rule of one thing given twice compares names, #3001). A pointer that
+The view itself read after the change, with no address held, in a
+function whose caller gives one object twice (`run(cs[0], cs[0])` with
+`b.more()` and then `v[1].note` in `run`) is "One place given for two
+names" (#3001), below. A pointer that
 outlives its call and an operand that nothing kept are the next section.
 An element of a bounded vector shifted by `remove` under the pointer
 (#3000) reads the element that is at the index then, which is what the
@@ -17445,6 +17479,69 @@ leaves alone: accepted by a plain check, clean under valgrind in two
 builds, E0377 with the checker at its marked lines. `compile_fail/view_carried_element_*.iron` are the
 pointer an inner call returns and the keeper made with `heap` (E0376
 beside it with the checker).
+
+### One place given for two names (#3001)
+
+`func run(var a: Crate, var b: Crate) { val v = a.hs.view()  b.more()
+println(v[1].note) }` is right by itself. The clash it records for its
+callers was reported at `run(cs[0], cs[0])` by the checker alone: places
+are compared without their subscripts (I4), so the report is the one
+`run(cs[0], cs[1])` gets, which runs right. The rule of every build for
+one thing given twice (E0328, `check_var_list_alias`) compares plain
+names, so an element, a field, `self` beside a parameter and a receiver
+given as an argument got past it, and a default build read freed memory.
+
+`given_twice()` (`borrow_structural.c`) looks at the two arguments as they
+are written: the one for the root of the clash's hold and the one for the
+root of its change. They are one place when the steps are the same down to
+one binding (or `self`): the same fields, and subscripts that have one
+value (`same_value`: a literal, a binding, a field or the length of one,
+arithmetic). A
+subscript that names a `var` or a field counts only when no call and no
+lambda stands in the arguments, since it could change the binding between
+the two readings. One argument may also lie in the other (`run(c, c.hs)`).
+Then the callee names the rest of the way itself: an element step there
+that both sides go through is an element nobody compared (`into(cs[0],
+cs)` with a change of `l[1]`), and nothing is said. The clash placed at the
+call then has `Hold.twice`, and `view_reached_unseen()` sends the report
+through the door of every build. It makes no report the checker does not
+make.
+
+Below one argument given twice the callee's own subscripts are not
+compared (`a.xs[0]` viewed, `b.xs[1]` changed, with `run(w.c, w.c)`): that
+is an error too, as it is for one name given twice. The rewrite is a
+`copy()`, or one parameter.
+
+A call is reported once, for the first clash it meets. `three(cs[0],
+cs[1], cs[0])` with a callee that changes its second and then its third
+parameter meets the one that may be right first; that is no last word
+(`report_ends()`, #2996), so the others are asked as well, and
+`view_reported()` promotes the report for the certain one.
+
+Left as it was: a value given to a parameter that is no `var`, whose lists
+the call pins (the program stops), a view the round of a loop keeps, a
+hold that is no view (a loop, an element given by address), which is
+pinned, and a view that nothing reads after the change but the return of a
+call that borrows an element through it without having its address for
+certain (`v[1].peek(b.more())`, `Clash.copied`): that element may be a copy
+made before the change, as #2821 says of the same call with nothing given
+twice. The flow of the views tells the two readings apart (`copied` of
+`Iron_ViewLive.live`), and one other reading after the change is enough.
+
+**Two arguments that may be one place and are not written so**:
+`run(cs[i], cs[j])` with `i == j` when the program runs, and two `shared`
+handles to one object (`run(s.c, t.c)`). An error of every build would
+refuse the programs where they differ. They stop at run time, at the pin of
+the view ("Two parameters that are one place when the program runs").
+
+**Tests.** `tests/integration/place_given_twice/matrix.py`: 243 programs,
+ten bodies by nineteen ways of writing one place twice and by near misses
+(two elements, two fields, a function that reads its view before the
+change, a change of another part). A break is E0377 in the three modes
+and, built with `--no-borrow-check`, makes an invalid read under valgrind;
+a near miss is accepted by a plain check and runs clean.
+`compile_fail/view_given_twice_*.iron` are in
+`borrow_view_read_memcheck.sh`.
 
 ### What lies in an interface value (#2609)
 

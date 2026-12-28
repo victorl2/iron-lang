@@ -6699,6 +6699,14 @@ round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
 
+The call that makes two names one place because it is written with one place
+twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
+`run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
+other argument, where the function reads a view it took under one name after
+a change it made under the other. Give one of them a `copy()`. Two elements
+that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
+is on, and a default build stops at the change when they are one.
+
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
 change anything it can reach, and a function that is called through one
@@ -6712,7 +6720,11 @@ String or the `StringBuilder` is assigned) or takes an element the view
 reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
 value that changes something else, or gives an element another value where
 it sits, runs. A call through an interface and a call into a library are
-checked in the same way, since they may run a function value. To keep such
+checked in the same way, since they may run a function value. So is
+everything a function changes under a view when two of its parameters may
+be one place by their types (`func run(var a: Crate, var b: Crate)`, a
+receiver and a `var` parameter): `run(cs[i], cs[j])` runs when `i` and `j`
+differ, and stops at the change when they are equal. To keep such
 a program running, read what is needed before the call, take the view again
 after it, or take it of a `copy()`.
 <!-- /unreleased -->

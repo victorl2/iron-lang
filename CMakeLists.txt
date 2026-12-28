@@ -6282,6 +6282,28 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_element_unheld_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "view_element_unheld_matrix (OK|SKIPPED)")
+        # The pin of a view in a function with two parameters that are one
+        # place only when the program runs (#3001): what the view is of and what
+        # changes it, by how the two become one place, by whether they are.
+        # One program in five here; the whole matrix, and --release, when
+        # the pin of a view changes.
+        add_test(NAME test_view_param_pins_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_param_pins/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_param_pins_matrix -j 4 --stride 5)
+        set_tests_properties(test_view_param_pins_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "view_param_pins_matrix (OK|SKIPPED)")
+        # One place given for two names of a function is E0377 on every
+        # build (#3001): what the function views and changes, by how the
+        # call writes the one place twice, and near misses that a plain
+        # check accepts and that run clean. One program in three here (the
+        # whole matrix takes about a minute).
+        add_test(NAME test_place_given_twice_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/place_given_twice/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/place_given_twice_matrix -j 4 --stride 3)
+        set_tests_properties(test_place_given_twice_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "place_given_twice_matrix (OK|SKIPPED)")
         # A view of something in a list of a value lent by value is E0377
         # on every build when the element is replaced under another name
         # (#2966): every shape of a view by every change, and the ways the
