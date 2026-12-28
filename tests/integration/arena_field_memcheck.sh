@@ -2,7 +2,8 @@
 # An arena held by an object is destroyed once, with the object (#1872), and
 # one with several handles with the last of them (#3168, #3169):
 # v4/regressions/arena_field_owner.iron and arena_alloc_order.iron under
-# valgrind, the expected output, no memory error and no leak, in the default, --no-optimize, --release and
+# valgrind (and lock_field_assigned.iron: the lock a field held ends when
+# the field is assigned, #2317), the expected output, no memory error and no leak, in the default, --no-optimize, --release and
 # --borrow-check=on builds.
 # Usage: arena_field_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
@@ -13,7 +14,7 @@ command -v valgrind > /dev/null 2>&1 || { echo "arena_field_memcheck SKIPPED (no
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 cd "${work}" || exit 1
-for name in arena_field_owner arena_alloc_order; do
+for name in arena_field_owner arena_alloc_order lock_field_assigned; do
 for flag in "" --no-optimize --release --borrow-check=on; do
     SRC="${DIR}/${name}"
     "${IRONC}" build "${SRC}.iron" ${flag} -o app > build.log 2>&1 ||

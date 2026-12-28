@@ -71,12 +71,8 @@ PIN = 'list changed while a pointer to one of its elements is in use'
 GUARD = 'a part of a value that is in use was released'
 N = 3
 
-# A lock that is replaced by an assignment to its field is not destroyed
-# (#2317): these programs are run for memory errors and for what they
-# print, and their lost memory is not counted until that is fixed. (A list of locks,
-# `[Mutex[Int]]`, has no kind here: its C does not compile. Nor has an
-# element of a tuple, which is no place: a tuple is taken apart.)
-LOCK_ASSIGNED_LEAKS = ('mutex', 'rwlock')
+# (An element of a tuple has no kind here: it is no place, a tuple is taken
+# apart.)
 
 HEAD = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 '''
@@ -412,12 +408,11 @@ def cases():
 
 
 # What the guard of the call does not stop: an interface value is held by
-# its place, and a lock that is assigned leaks the one it replaces (#2317); a
-# `nocopy` object and an enum are released where they are assigned only
-# with the object they lie in. An element that owns nothing releases
+# its place; a `nocopy` object and an enum are released where they are
+# assigned only with the object they lie in. An element that owns nothing releases
 # nothing: the callee reads the variable's bytes and nothing stops.
 UNGUARDED_ELEM = ('gate', 'wgate', 'plain', 'wplain')
-GUARDED_PART = ('nested', 'vault')
+GUARDED_PART = ('nested', 'vault', 'mutex', 'rwlock')
 
 
 def expected(kind, call, other, place, change):
@@ -466,10 +461,9 @@ def run_one(ironc, work, case, expect_element):
     except subprocess.TimeoutExpired:
         q = None
     os.remove(plain)
-    leaks = 'none' if case[4] == 'part' and case[0] in LOCK_ASSIGNED_LEAKS else 'definite,indirect'
     try:
         p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
-                            f'--errors-for-leak-kinds={leaks}', exe],
+                            '--errors-for-leak-kinds=definite,indirect', exe],
                            capture_output=True, text=True, timeout=600, cwd=work)
     except subprocess.TimeoutExpired:
         p = None
