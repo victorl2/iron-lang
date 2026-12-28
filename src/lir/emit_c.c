@@ -13235,17 +13235,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         else if (strcmp(suffix, "_insert") == 0) coll_method = "insert";
                         else if (strcmp(suffix, "_remove") == 0) coll_method = "remove";
                         else if (strcmp(suffix, "_clear") == 0) coll_method = "clear";
+                        else if (strcmp(suffix, "_free") == 0) coll_method = "free";
                         else if (strcmp(suffix, "_reverse") == 0) coll_method = "reverse";
                     }
                 }
                 if (coll_method) {
                     /* Get interface info */
                     const char *sp_iface = ctx->split_collection_ids[sp_idx].value;
-                    /* push, len and clear work on the per-implementor
+                    /* push, len, clear and free work on the per-implementor
                      * arrays alone; every other method here walks or edits
                      * the order index. */
                     if (strcmp(coll_method, "push") != 0 && strcmp(coll_method, "len") != 0 &&
-                        strcmp(coll_method, "clear") != 0)
+                        strcmp(coll_method, "clear") != 0 && strcmp(coll_method, "free") != 0)
                         emit_split_note_order_use(ctx, sp_iface);
                     Iron_IfaceEntry *sp_entry = NULL;
                     if (ctx->iface_reg) {
@@ -13624,6 +13625,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         } else if (strcmp(coll_method, "insert") == 0 ||
                                    strcmp(coll_method, "remove") == 0 ||
                                    strcmp(coll_method, "clear") == 0 ||
+                                   strcmp(coll_method, "free") == 0 ||
                                    strcmp(coll_method, "reverse") == 0) {
                             /* Generated split list helpers (emit_split.c): the
                              * list by address, an inserted concrete object wrapped
@@ -13640,9 +13642,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 emit_val(sb, instr->id);
                                 iron_strbuf_appendf(sb, " = ");
                             }
+                            /* `free` ends the elements and the storage and
+                             * leaves the list empty and usable, as it does
+                             * a list of numbers: the end of the scope frees
+                             * it again (#2345). */
+                            bool frees = strcmp(coll_method, "free") == 0;
                             /* `clear` runs the drop glue of the elements
                              * and then gives the list its storage back
-                             * (#2009): the list that holds this one as (a
+                             * (#2009), and `free` runs the same glue: the list that holds this one as (a
                              * part of) an element is pinned and the shared
                              * object that holds it is kept for the call,
                              * as for the call of any method that may free
@@ -13650,7 +13657,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                              * leaves before). */
                             IronLIR_ValueId sc_list = IRON_LIR_VALUE_INVALID;
                             IronLIR_ValueId sc_holder = IRON_LIR_VALUE_INVALID;
-                            if (strcmp(coll_method, "clear") == 0 && instr->call.self_by_addr) {
+                            if ((frees || strcmp(coll_method, "clear") == 0) && instr->call.self_by_addr) {
                                 if (instr->call.pin_recv) sc_list = emit_elem_list(ctx, fn, self_arg, 0);
                                 if (sc_list != IRON_LIR_VALUE_INVALID &&
                                     get_stack_array_origin(ctx, sc_list) != IRON_LIR_VALUE_INVALID)
@@ -13683,7 +13690,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 iron_strbuf_appendf(sb, "); iron_rc_retain(_rchold%u);\n", (unsigned)instr->id);
                                 emit_indent(sb, ind);
                             }
-                            iron_strbuf_appendf(sb, "Iron_SplitList_%s_%s(", sp_iface, coll_method);
+                            iron_strbuf_appendf(sb, "Iron_SplitList_%s_%s(", sp_iface,
+                                                frees ? "free_empty" : coll_method);
                             emit_receiver_addr(sb, fn, ctx, self_arg, ctx->current_block_id);
                             for (int ai = 1; ai < instr->call.arg_count; ai++) {
                                 IronLIR_ValueId av = instr->call.args[ai];
