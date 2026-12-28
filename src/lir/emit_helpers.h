@@ -216,6 +216,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: results already moved into the cell of the recursive
+     * value they are a payload of (emit_box_early) */
+    struct { IronLIR_ValueId key; bool value; } *boxed_early;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;

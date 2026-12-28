@@ -2326,6 +2326,22 @@ static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in) {
     return src && src->kind == IRON_TYPE_NULLABLE;
 }
 
+/* The length an index into the bounded vector `array` is checked against, as
+ * an int64_t: the constant N for an array of fixed size whose elements are
+ * plain values (iron_type_fixed_len), else the length it holds. The C
+ * compiler proves `i < 5` in a counted loop; it knows nothing of a field. */
+static void emit_bvec_len(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                          IronLIR_ValueId array, IronLIR_BlockId bid, int depth) {
+    int fixed = iron_type_fixed_len(emit_get_value_type(fn, array));
+    if (fixed > 0) {
+        iron_strbuf_appendf(sb, "(int64_t)%d", fixed);
+        return;
+    }
+    iron_strbuf_appendf(sb, "(int64_t)");
+    emit_expr_to_buf(sb, array, fn, ctx, bid, depth);
+    iron_strbuf_appendf(sb, ".len");
+}
+
 /* `v[i]` on a View / ViewMut: the element at v.ptr[i], checked against
  * v.len unless the bounds pass proved the check redundant. Writes `V.ptr[idx]`
  * (the caller adds ` = value` or uses it as an expression). */
@@ -2666,6 +2682,15 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             emit_receiver_addr(sb, fn, ctx, p, use_block_id);
             return;
         }
+    }
+    if (in && in->kind == IRON_LIR_PTR_LOAD && in->ptr_load.names_cell) {
+        /* The value of a heap or an arena binding lies in its cell: an
+         * element of a fixed array, or the implementor inside an interface
+         * value, is changed there and not in the value that was read. */
+        iron_strbuf_appendf(sb, "((%s *)(", emit_type_to_c(in->type, ctx));
+        emit_expr_to_buf(sb, in->ptr_load.fp, fn, ctx, use_block_id, 0);
+        iron_strbuf_appendf(sb, ").addr)");
+        return;
     }
     {
         /* A receiver reached through a pointer value (`p.m()`, p: *T):
@@ -4891,6 +4916,8 @@ static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
                pin->alloca.alloc_type->kind != IRON_TYPE_WEAK_RC &&
                pin->alloca.alloc_type->kind != IRON_TYPE_PTR;
     }
+    /* (the value behind a heap or an arena binding) */
+    if (in->kind == IRON_LIR_PTR_LOAD) return in->ptr_load.names_cell;
     if (in->kind == IRON_LIR_GET_FIELD && in->field.field) {
         IronLIR_ValueId obj = in->field.object;
         if (emit_val_is_any_fat_ptr(fn, obj) || emit_val_is_heap_ptr(fn, obj) ||
@@ -5735,6 +5762,22 @@ static void emit_shift_expr(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func 
     iron_strbuf_appendf(sb, ", IRON_SITE)");
 }
 
+/* Does `==` or `!=` on two values of an enum with payloads compare more than
+ * the tags? Not when the enum has no equality (the checker allows only a
+ * variant without payload on one side), nor when one side is written as such
+ * a variant: equal tags then leave no payload to compare. */
+static bool enum_eq_reads_payload(IronLIR_Func *fn, IronLIR_Instr *instr, const Iron_Type *type) {
+    if (!iron_type_enum_has_equality(type)) return false;
+    IronLIR_ValueId sides[2] = { instr->binop.left, instr->binop.right };
+    for (int i = 0; i < 2; i++) {
+        IronLIR_Instr *def = emit_def_instr(fn, sides[i]);
+        if (def && def->kind == IRON_LIR_CONSTRUCT && def->construct.type &&
+            def->construct.type->kind == IRON_TYPE_ENUM && def->construct.field_count == 1)
+            return false;
+    }
+    return true;
+}
+
 /* The GET_FIELD reads a boxed slot of a recursive enum payload (field path
  * "data.Variant._N" with slot N boxed): the C field is a pointer to the value.
  * Both the statement and the inlined expression forms dereference it. */
@@ -6053,13 +6096,13 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             lty->enu.decl->has_payloads) {
             /* A tagged union: <Enum>_eq compares tag and payload; against a
              * unit variant of an enum without one, the tags decide. */
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, "((");
+            else iron_strbuf_appendf(sb, bare_cmp ? "(" : "((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
             iron_strbuf_appendf(sb, full ? ", " : ").tag == (");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? ")" : ").tag)");
+            iron_strbuf_appendf(sb, full ? ")" : bare_cmp ? ").tag" : ").tag)");
             break;
         }
         if (lty && lty->kind == IRON_TYPE_STRING) {
@@ -6122,7 +6165,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         }
         if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
             lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
@@ -6530,9 +6573,9 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 } else {
                     iron_strbuf_appendf(sb, ".data[iron_bounds_idx(");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ", (int64_t)");
-                    emit_expr_to_buf(sb, instr->index.array, fn, ctx, use_block_id, depth+1);
-                    iron_strbuf_appendf(sb, ".len, IRON_SITE)]");
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_bvec_len(sb, fn, ctx, instr->index.array, use_block_id, depth + 1);
+                    iron_strbuf_appendf(sb, ", IRON_SITE)]");
                 }
             } else if (use_direct) {
                 /* LIST-01: dynamic List direct .items path — guard against count. */
@@ -8539,7 +8582,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -8601,7 +8644,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -9215,8 +9258,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * goes to the columns, #2924.) */
                     const char *row_store = cap->is_heap_handle ? NULL : column_object(ctx, cap->type);
                     if (row_store) ref_store = true;
+                    /* A value given to a captured `heap` or arena binding
+                     * goes where the handle points; a new allocation
+                     * replaces the handle (#2865, #2825). */
+                    bool into_cell = cap->is_heap_handle &&
+                                     !emit_val_is_any_fat_ptr(fn, instr->store.value);
                     emit_indent(sb, ind);
-                    if (row_store)
+                    if (into_cell) {
+                        iron_strbuf_appendf(sb, "iron_check_ptr(*_e->%s, \"<captured heap binding>\", %u);\n",
+                                            cap_c_name(cap->name, ctx), (unsigned)instr->span.line);
+                        emit_indent(sb, ind);
+                    }
+                    if (into_cell)
+                        iron_strbuf_appendf(sb, "*((%s *)(*_e->%s).addr) = ", emit_type_to_c(cap->type, ctx),
+                                            cap_c_name(cap->name, ctx));
+                    else if (row_store)
                         iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(_e->%s, ", row_store,
                                             cap_c_name(cap->name, ctx));
                     else if (ref_store)
@@ -9956,13 +10012,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "if ((uint64_t)(");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ") >= (uint64_t)");
-                emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb,
-                    ".len) iron_panic_bvec_oob(IRON_SITE, ");
+                emit_bvec_len(sb, fn, ctx, instr->index.array, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ") iron_panic_bvec_oob(IRON_SITE, ");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ", (int64_t)");
-                emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
-                iron_strbuf_appendf(sb, ".len);\n");
+                iron_strbuf_appendf(sb, ", ");
+                emit_bvec_len(sb, fn, ctx, instr->index.array, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 }
                 /* result = bv.data[i] */
                 emit_indent(sb, ind);
@@ -10173,9 +10228,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_indent(sb, ind + 1);
                     iron_strbuf_appendf(sb, "if ((uint64_t)(");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ") >= (uint64_t)_bv->len) iron_panic_bvec_oob(IRON_SITE, ");
+                    int fixed = iron_type_fixed_len(arr_t);
+                    char len[32];
+                    if (fixed > 0) snprintf(len, sizeof(len), "%d", fixed);
+                    else snprintf(len, sizeof(len), "_bv->len");
+                    iron_strbuf_appendf(sb, ") >= (uint64_t)%s) iron_panic_bvec_oob(IRON_SITE, ", len);
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
-                    iron_strbuf_appendf(sb, ", (int64_t)_bv->len);\n");
+                    iron_strbuf_appendf(sb, ", (int64_t)%s);\n", len);
                 }
                 emit_indent(sb, ind + 1);
                 if (instr->index.bounds_unchecked) {
@@ -10281,6 +10340,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     hmput(ctx->fusion_dead, (const void *)dr, true);
                 }
                 break;  /* skip normal CALL emission */
+            }
+        }
+
+        if (instr->call.checks_cell && instr->call.arg_count > 0 && ctx->capture_alias_map) {
+            ptrdiff_t cell_ci = hmgeti(ctx->capture_alias_map, instr->call.args[0]);
+            if (cell_ci >= 0) {
+                Iron_CaptureEntry *cap = &ctx->current_captures[ctx->capture_alias_map[cell_ci].value];
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_check_ptr(%s_e->%s, \"<captured heap binding>\", %u);\n",
+                                    cap->is_mutable ? "*" : "", cap_c_name(cap->name, ctx),
+                                    (unsigned)instr->span.line);
             }
         }
 
@@ -15516,22 +15586,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             if (pib && payload_count > 0 && adt_ev->payload_count > 0) {
                 for (int pi = 0; pi < payload_count && pi < adt_ev->payload_count; pi++) {
-                    if (pib[pi]) {
+                    if (pib[pi] && hmgeti(ctx->boxed_early, instr->construct.field_vals[1 + pi]) < 0) {
                         Iron_Type ***vpt_box = instr->construct.type->enu.variant_payload_types;
                         const char *field_type = (vpt_box && vpt_box[variant_idx] && vpt_box[variant_idx][pi])
                             ? emit_type_to_c(vpt_box[variant_idx][pi], ctx) : "void";
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s *__box_%u_%d = (%s *)iron_mem_alloc(sizeof(%s));\n",
-                            field_type, (unsigned)instr->id, pi, field_type, field_type);
-                        /* FIX-02 Phase 67-02: OOM guard on boxed ADT field */
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb,
-                            "if (!__box_%u_%d) iron_oom_abort(\"emit_c boxed ADT\");\n",
-                            (unsigned)instr->id, pi);
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "*__box_%u_%d = ", (unsigned)instr->id, pi);
+                        iron_strbuf_appendf(sb, "%s *__box_%u_%d = %s_cell(",
+                            field_type, (unsigned)instr->id, pi, field_type);
                         emit_expr_to_buf(sb, instr->construct.field_vals[1 + pi], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
+                        iron_strbuf_appendf(sb, ");\n");
                     }
                 }
             }
@@ -16384,7 +16447,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         continue;
                     }
                     Iron_Type *cap_ty = cap_meta[ci].type;
-                    if (!cap_ty) continue;
+                    /* (A captured heap binding is its handle: the env owns
+                     * nothing of the value behind it.) */
+                    if (!cap_ty || cap_meta[ci].is_heap_handle) continue;
                     /* The env's reference to a captured lock, channel or
                      * arena (#2610). */
                     if (emit_closure_handle_release(&ctx->struct_bodies, ctx, &cap_meta[ci])) {
@@ -16512,7 +16577,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "iron_cell_retain(_env_%u->%s);\n",
                                         instr->id, cap_c_name(cap_meta[ci].name, ctx));
                 }
-                if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                     cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",
@@ -16767,7 +16832,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
                     iron_strbuf_appendf(sb, ";\n");
-                    if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",
@@ -16857,7 +16922,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
                     iron_strbuf_appendf(sb, ";\n");
-                    if (!cap_meta[ci].is_mutable && cap_meta[ci].type &&
+                    if (!cap_meta[ci].is_mutable && !cap_meta[ci].is_heap_handle && cap_meta[ci].type &&
                         cap_meta[ci].type->kind == IRON_TYPE_STRING) {
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_string_retain(&_env_%u->%s);\n",
@@ -17636,11 +17701,11 @@ typedef struct {
 } SimdTarget;
 
 static const SimdTarget simd_targets[] = {
-    {IRON_CPU_X86_V2, "defined(__x86_64__)", "arch=x86-64-v2", 3},
-    {IRON_CPU_X86_V3, "defined(__x86_64__)", "arch=x86-64-v3", 7},
-    {IRON_CPU_X86_V3_PCLMUL, "defined(__x86_64__)", "arch=x86-64-v3,pclmul", 135},
-    {IRON_CPU_X86_V4, "defined(__x86_64__)", "arch=x86-64-v4", 15},
-    {IRON_CPU_ARM_AES, "defined(__aarch64__)", "aes", 48},
+    {IRON_CPU_X86_V2, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V2", 3},
+    {IRON_CPU_X86_V3, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V3", 7},
+    {IRON_CPU_X86_V3_PCLMUL, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V3_PCLMUL", 135},
+    {IRON_CPU_X86_V4, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V4", 15},
+    {IRON_CPU_ARM_AES, "defined(__aarch64__)", "target(\"aes\")", 48},
 };
 
 enum { SIMD_TARGET_COUNT = sizeof(simd_targets) / sizeof(simd_targets[0]) };
@@ -17667,7 +17732,7 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     for (size_t i = 0; fn->target_features && i < SIMD_TARGET_COUNT; i++) {
         if (fn->target_features != simd_targets[i].feature) continue;
         iron_strbuf_appendf(sb, "\n#if %s && !defined(IRON_SIMD_SCALAR)\n"
-                            "__attribute__((target(\"%s\")))\n#endif\n",
+                            "__attribute__((%s))\n#endif\n",
                             simd_targets[i].arch, simd_targets[i].attr);
     }
     /* Each archive and its consumer synthesize independent closure/worker
@@ -18145,6 +18210,50 @@ static bool emit_loop_conflicts_with_split(EmitStructuredLoop *loop,
     return false;
 }
 
+/* A child of a recursive value (`Tree.Node(build(d), build(d))`) moves into
+ * its cell as soon as the call has returned it, not when the parent is
+ * built: the cell then lies beside the child's own cells, allocated just
+ * before it, and a walk or a drop of a large tree reads memory in order.
+ * Only when the parent, later in the same block, is the one use of the
+ * child: nothing leaves the function between the two, so nothing else has
+ * the child to release. */
+static void emit_box_early(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                           IronLIR_Block *block, int ii) {
+    IronLIR_Instr *in = block->instrs[ii];
+    Iron_Type *t = in->type;
+    if (in->kind != IRON_LIR_CALL || in->id == IRON_LIR_VALUE_INVALID || !t ||
+        t->kind != IRON_TYPE_ENUM || !t->enu.payload_is_boxed || !ctx->opt_info ||
+        !ctx->opt_info->use_counts || hmgeti(ctx->inline_eligible, in->id) >= 0)
+        return;
+    ptrdiff_t ui = hmgeti(ctx->opt_info->use_counts, in->id);
+    if (ui < 0 || ctx->opt_info->use_counts[ui].value != 1) return;
+    for (int j = ii + 1; j < block->instr_count; j++) {
+        IronLIR_Instr *c = block->instrs[j];
+        if (c->kind != IRON_LIR_CONSTRUCT || !c->construct.type ||
+            c->construct.type->kind != IRON_TYPE_ENUM || !c->construct.type->enu.payload_is_boxed ||
+            c->construct.field_count < 2 || hmgeti(ctx->inline_eligible, c->id) >= 0)
+            continue;
+        IronLIR_Instr *tag = emit_def_instr(fn, c->construct.field_vals[0]);
+        Iron_EnumDecl *ed = c->construct.type->enu.decl;
+        if (!ed || !tag || tag->kind != IRON_LIR_CONST_INT || tag->const_int.value < 0 ||
+            tag->const_int.value >= ed->variant_count)
+            continue;
+        int vi = (int)tag->const_int.value;
+        bool *boxed = c->construct.type->enu.payload_is_boxed[vi];
+        Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
+        for (int k = 0; boxed && ev && k < ev->payload_count && k + 1 < c->construct.field_count; k++) {
+            if (c->construct.field_vals[k + 1] != in->id || !boxed[k]) continue;
+            const char *tc = emit_type_to_c(t, ctx);
+            emit_indent(sb, ctx->indent);
+            iron_strbuf_appendf(sb, "%s *__box_%u_%d = %s_cell(", tc, (unsigned)c->id, k, tc);
+            emit_val(sb, in->id);
+            iron_strbuf_appendf(sb, ");\n");
+            hmput(ctx->boxed_early, in->id, true);
+            return;
+        }
+    }
+}
+
 static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
                                  EmitCtx *ctx, EmitStructuredLoop *loops,
                                  EmitStructuredLoop *loop, bool *emitted);
@@ -18191,6 +18300,7 @@ static void emit_structured_member_block(Iron_StrBuf *sb, IronLIR_Func *fn,
             }
         } else {
             emit_instr(sb, in, fn, ctx);
+            emit_box_early(sb, fn, ctx, blk, ii);
         }
     }
 }
@@ -18831,7 +18941,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
-                                 "#define IRON_SIMD_CLONE static __attribute__((target(\"%s\")))\n",
+                                 "#define IRON_SIMD_CLONE static __attribute__((%s))\n",
                                  t->arch, name, name, t->feature, t->attr);
         iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
         char suffix[12];
@@ -19505,6 +19615,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         /* Reset per-function inlining maps */
         hmfree(ctx->inline_eligible);
         ctx->inline_eligible = NULL;
+        hmfree(ctx->boxed_early);
+        ctx->boxed_early = NULL;
         hmfree(ctx->value_block);
         ctx->value_block = NULL;
 
@@ -20967,6 +21079,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         } else {
             for (int ii = 0; ii < block->instr_count; ii++) {
                 emit_instr(sb, block->instrs[ii], fn, ctx);
+                emit_box_early(sb, fn, ctx, block, ii);
             }
         }
     }

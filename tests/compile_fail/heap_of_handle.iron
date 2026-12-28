@@ -1,0 +1,16 @@
+// `heap` allocates an object or a collection: a `shared` or a `weak` handle
+// and a pointer have no heap form (#2393). Each passed the check and failed
+// in the C compiler.
+object Bag {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+
+func main() {
+    val a = heap shared Bag(1)                       // E0202
+    val s = shared Bag(2)
+    val b = heap s.weak()                            // E0202
+    val o = Bag(3)
+    val p: *Bag = o
+    val c = heap p                                   // E0202
+}
