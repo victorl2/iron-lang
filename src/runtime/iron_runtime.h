@@ -36,13 +36,14 @@
 #define IRON_NORETURN
 #endif
 
-/* LLVM's tail recursion elimination can overwrite a struct passed by value
- * (byval) to a recursive call while the caller still reads its own copy
- * after the call (clang 18 and 23 at -O1 and above; a call whose result is
- * unused is enough). A function that calls itself with such arguments is
- * marked to opt out. A struct passed in registers is not byval, and its
- * function keeps the loop; IRON_NO_TRE_WASM is for one that only WebAssembly
- * passes in memory (emit_func_tre in emit_c.c). */
+/* LLVM's tail recursion elimination makes wrong loops (clang 18 and 23, at
+ * -O1 and above): it can write the next call's struct over an argument
+ * passed in memory (byval) that the function still reads, or over the
+ * caller's own variable, and it can run a function that only reads memory
+ * before the call that writes it. A function that a call may lead back into
+ * is marked to opt out, unless none of these can happen (self_calls.h).
+ * IRON_NO_TRE_WASM is for one with a struct that only WebAssembly passes in
+ * memory (emit_func_tre in emit_c.c). */
 #if defined(__clang__)
 #define IRON_NO_TRE __attribute__((disable_tail_calls))
 #else
@@ -222,10 +223,48 @@ void     iron_view_text_check(const void *place, size_t size);
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_text_check((const void *)(place), (size_t)(size));            \
     } while (0)
+/* The same of `count` rows of one type that change places or are written
+ * where they are (`reverse()`, `sort()`, `insert()` of a bounded vector, an
+ * assignment, #3081). `lv` is a place in the first row that holds the bytes
+ * a view may read: a String, or a bounded vector whose elements own memory
+ * (`how` has IRON_VIEW_ROWS_ANY: any view that starts there minds, and not
+ * a view of bytes alone). With IRON_VIEW_ROWS_TURNED the rows are put in
+ * the reverse order, which leaves the middle one of an odd number. Named by
+ * type, so a view of bytes that are no text (`[UInt8; N]`) stops nothing. */
+#define IRON_VIEW_ROWS_ANY    1
+#define IRON_VIEW_ROWS_TURNED 2
+void     iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                              size_t size, int how);
+void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
+                              int (*cmp)(const void *, const void *));
+#define IRON_VIEW_ROWS_CHECK(base, count, lv, how)                                  \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                 (size_t)((const char *)&(lv) - (const char *)(base)),    \
+                                 sizeof(lv), (how));                                \
+    } while (0)
+/* `sort()` of a list or a bounded vector of Strings: one that is in order
+ * already leaves every row where it is. */
+#define IRON_VIEW_SORT_CHECK(base, count, cmp)                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), (cmp)); \
+    } while (0)
 #define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_range_check((const void *)(from), (size_t)(bytes));           \
+    } while (0)
+/* The `size` bytes at `from` move to `to`, one element away: the elements
+ * that move, and the one whose place they take or leave. */
+#define IRON_VIEW_SHIFT_CHECK(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {     \
+            const char *_sf = (const char *)(from), *_st = (const char *)(to);      \
+            iron_view_range_check(_sf < _st ? _sf : _st,                            \
+                                  (size_t)(size) + (size_t)(_sf < _st ? _st - _sf : _sf - _st)); \
+        }                                                                           \
     } while (0)
 #define IRON_VIEW_FREE_CHECK(block)                                                 \
     do {                                                                            \
@@ -508,6 +547,7 @@ extern _Thread_local bool iron_ending_on;
 void     iron_ending_begin(void);
 size_t   iron_ending_enter(const void *place, size_t size, const char *type);
 void     iron_ending_leave(size_t at);
+void     iron_ending_part(const void *place, size_t size);
 void     iron_ending_check(const void *place, size_t size, const char *type);
 void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
@@ -517,6 +557,10 @@ void     iron_closure_ended(void *env);
         ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
 #define IRON_ENDING_LEAVE()                                                         \
     do { if (_ending) iron_ending_leave(_ending); } while (0)
+/* A part of the value noted by IRON_ENDING_ENTER was released, and a later
+ * part runs code: a list, a map or a handle has no note of its own (#3213). */
+#define IRON_ENDING_PART(place)                                                     \
+    do { if (_ending) iron_ending_part((const void *)&(place), sizeof(place)); } while (0)
 #define IRON_ENDING_CHECK(place, size, type)                                        \
     do {                                                                            \
         if (__builtin_expect(iron_ending_on, 0))                                    \
@@ -701,7 +745,7 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
-        IRON_VIEW_RANGE_CHECK(to, size);                                            \
+        IRON_VIEW_SHIFT_CHECK(from, to, size);                                      \
     } while (0)
 /* The `count` values of `size` bytes each at `base` are about to be put
  * in the reverse order where they are (`reverse()` of a list, of an array
