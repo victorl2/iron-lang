@@ -1874,6 +1874,13 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                                  "    %s %s;\n", c_type, field_c);
         }
     }
+    /* A struct without members has size 0 in the C clang accepts. As the
+     * first member of another one it takes no `0` of a `{0}` (#2628), a
+     * list divides by its size (#3031), and its elements share one address:
+     * it gets a byte, like a variant without a payload. */
+    if (!od || (od->field_count == 0 && !od->extends_name &&
+                !ir_has_subtype(ctx->module, td->name)))
+        iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
 
     iron_strbuf_appendf(&ctx->struct_bodies, "};\n");
     iron_strbuf_appendf(&ctx->struct_bodies,
