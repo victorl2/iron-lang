@@ -8,7 +8,7 @@ Kinds of check:
           output, exit status and panic text from every build, and the
           output the generator's model expects:
               base        ironc build (C at -O3, every LIR pass)
-              release     --release (C at -O2)
+              release     --release (C at -O3)
               debug       --debug (C at -O0 -g, no LIR optimization, no
                           inlining, #line directives)
               debugbuild  --debug-build (debug allocator, no check elision)
