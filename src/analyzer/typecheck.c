@@ -6769,14 +6769,19 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
     }
     /* copy() duplicates a dynamic list and take() moves its buffer out,
      * leaving the receiver empty, so take() needs a mutable receiver.
-     * Fixed-size arrays and bounded vectors are plain values. */
-    if (strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
+     * Fixed-size arrays and bounded vectors are plain values: they have no
+     * storage of their own for free() to give back either (#2345). */
+    bool frees = strcmp(m, "free") == 0;
+    if (frees || strcmp(m, "copy") == 0 || strcmp(m, "take") == 0) {
         if (arr_type->array.size >= 0 || arr_type->array.is_bounded) {
             char msg[256];
             snprintf(msg, sizeof(msg), "'%s' is only available on dynamic lists, not '%s'",
                      m, iron_type_to_string(arr_type, ctx->arena));
             emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
-                       "fixed-size arrays and bounded vectors are copied by value");
+                       !frees ? "fixed-size arrays and bounded vectors are copied by value"
+                       : arr_type->array.is_bounded
+                           ? "a bounded vector has no storage to give back; use clear() to end its elements"
+                           : "a fixed-size array has no storage to give back; it ends with its scope");
             return result;
         }
         if (m[0] == 'c' && nocopy_element(arr_type->array.elem))
@@ -6807,10 +6812,12 @@ static Iron_Type *check_array_builtin_call(TypeCtx *ctx, Iron_MethodCallExpr *mc
         (void)iterated_collection_changed(ctx, mc->object, mc->span,
                                     strcmp(m, "push") == 0 || strcmp(m, "insert") == 0
                                         ? "add to" : "remove from");
-    /* Mutating a list or array needs a mutable path to it (#174). */
+    /* Mutating a list or array needs a mutable path to it (#174). free()
+     * too: through a parameter that is only read it ended the storage of
+     * the caller's list, which the caller freed again (#2345). */
     if (strcmp(m, "push") == 0 || strcmp(m, "pop") == 0 || strcmp(m, "set") == 0 ||
         strcmp(m, "insert") == 0 || strcmp(m, "remove") == 0 ||
-        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 ||
+        strcmp(m, "clear") == 0 || strcmp(m, "reverse") == 0 || frees ||
         strcmp(m, "sort") == 0 || strcmp(m, "set_unchecked") == 0) {
         check_array_mutable(ctx, mc->object, mc->span, "modify");
     }
@@ -7297,6 +7304,28 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
                        iron_arena_strdup(ctx->arena, help, strlen(help)));
             break;
         }
+    }
+    /* The callee can assign null to a `var` parameter of type `T?`, and a
+     * place declared `T` cannot hold it: a value of type T converts to T?,
+     * the place does not (#2491). */
+    Iron_Type *place_t = ((Iron_ExprNode *)arg)->resolved_type;
+    if (param_t && param_t->kind == IRON_TYPE_NULLABLE && place_t &&
+        place_t->kind != IRON_TYPE_NULLABLE && place_t->kind != IRON_TYPE_NULL &&
+        place_t->kind != IRON_TYPE_ERROR && is_lvalue_expression(arg) &&
+        types_assignable(param_t, place_t)) {
+        const char *want = iron_type_to_string(param_t, ctx->arena);
+        const char *got = iron_type_to_string(place_t, ctx->arena);
+        char msg[384], help[384];
+        snprintf(msg, sizeof(msg),
+                 "argument for `var` parameter '%s' type mismatch: expected a place of type "
+                 "'%s', got '%s'", pp->name ? pp->name : "<unnamed>", want, got);
+        snprintf(help, sizeof(help),
+                 "the function may assign null to '%s', which a '%s' cannot hold: declare what "
+                 "you pass as '%s'", pp->name ? pp->name : "<unnamed>", got, want);
+        emit_error(ctx, IRON_ERR_ARG_TYPE, arg->span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   iron_arena_strdup(ctx->arena, help, strlen(help)));
+        return;
     }
     /* For the passes that count this as a write of the place (E0208). */
     if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
@@ -13147,6 +13176,31 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             strcmp(pte->object.decl->name, "Set") == 0)) {
                     coll = pte->object.decl->name;
                 }
+                /* A channel, a lock or a guard is not reached through a
+                 * pointer either (manual 6.5): the call went to a runtime
+                 * function with the address of the handle, or to one that
+                 * does not exist (#2387). */
+                const char *sync = NULL;
+                if (pte->kind == IRON_TYPE_OBJECT && pte->object.decl && pte->object.decl->name) {
+                    static const char *const names[] = { "Channel", "Mutex", "RWLock", "MutexGuard",
+                                                         "RWReadGuard", "RWWriteGuard" };
+                    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+                        if (strcmp(pte->object.decl->name, names[i]) == 0) sync = names[i];
+                }
+                if (sync) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "method '%s' of a %s cannot be called through a pointer",
+                             mc->method ? mc->method : "?", sync);
+                    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                               strstr(sync, "Guard")
+                                   ? "call it on the binding that holds the guard"
+                                   : "keep it behind a `shared` handle, whose methods are its own, "
+                                     "or pass it to a `var` parameter");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    mc->resolved_type = result;
+                    break;
+                }
                 if (coll) {
                     char msg[256];
                     snprintf(msg, sizeof(msg),
@@ -13174,6 +13228,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              *   unwrap  -> *unchecked elem   (bare T*, escapes the Box)
              *   is_null -> Bool
              *   free    -> Void              (drops the heap allocation) */
+            /* `shared Box[T]`: the methods of the box the handle keeps. */
+            if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_RC && obj_type_mc->rc.inner &&
+                obj_type_mc->rc.inner->kind == IRON_TYPE_OBJECT &&
+                obj_type_mc->rc.inner->object.decl && obj_type_mc->rc.inner->object.decl->name &&
+                strcmp(obj_type_mc->rc.inner->object.decl->name, "Box") == 0)
+                obj_type_mc = obj_type_mc->rc.inner;
             if (obj_type_mc && obj_type_mc->kind == IRON_TYPE_OBJECT &&
                 obj_type_mc->object.decl &&
                 obj_type_mc->object.decl->name &&
