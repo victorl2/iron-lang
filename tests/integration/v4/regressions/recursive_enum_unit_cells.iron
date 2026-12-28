@@ -1,0 +1,166 @@
+-- A payload of a recursive enum that is the enum itself is kept in a heap
+-- cell. The cell of a variant without payload (`Tree.Empty`) is one constant
+-- for the program: every value that has such a child points at it, and it is
+-- never written, copied or freed. A child that a call returned moves into
+-- its cell before the next child is made.
+-- (tests/lir/check_recursive_enum_cells.py reads the generated C.)
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+enum Words[T] {
+    End,
+    Word(T, Words[T]),
+}
+
+-- More variants without payload than the table of constant cells has.
+enum Op {
+    A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17,
+    B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16, B17,
+    Pair(Op, Op),
+}
+
+-- A value larger than an entry of the table.
+enum Wide {
+    Nothing,
+    Row([Int; 12], Wide),
+}
+
+object Loud {
+    val name: String
+    drop { println("drop {self.name}") }
+}
+
+enum Chain {
+    Stop,
+    Link(Loud, Chain),
+}
+
+object Holder {
+    var tree: Tree
+    init(tree: Tree) { self.tree = tree }
+}
+
+func build(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Node(Tree.Empty, Tree.Empty) }
+    return Tree.Node(build(depth - 1), build(depth - 1))
+}
+
+func nodes(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> return 1 + nodes(l) + nodes(r)
+    }
+    return 0
+}
+
+func leaf(t: Tree) -> Bool {
+    match t {
+        Tree.Empty -> return false
+        Tree.Node(l, r) -> return l == Tree.Empty and Tree.Empty == r
+    }
+    return false
+}
+
+func mirror(t: Tree) -> Tree {
+    match t {
+        Tree.Empty -> return Tree.Empty
+        Tree.Node(l, r) -> return Tree.Node(mirror(r), mirror(l))
+    }
+    return Tree.Empty
+}
+
+func words(n: Int) -> Words[String] {
+    if n == 0 { return Words.End }
+    return Words.Word("w{n}", words(n - 1))
+}
+
+func join(w: Words[String]) -> String {
+    match w {
+        Words.End -> return "."
+        Words.Word(s, rest) -> return s + " " + join(rest)
+    }
+    return ""
+}
+
+func op_name(o: Op) -> String {
+    match o {
+        Op.A0 -> return "A0"
+        Op.B17 -> return "B17"
+        Op.Pair(a, b) -> return "(" + op_name(a) + " " + op_name(b) + ")"
+        else -> return "other"
+    }
+    return ""
+}
+
+func wide(n: Int) -> Wide {
+    if n == 0 { return Wide.Nothing }
+    return Wide.Row([n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, n], wide(n - 1))
+}
+
+func wide_sum(w: Wide) -> Int {
+    match w {
+        Wide.Nothing -> return 0
+        Wide.Row(row, rest) -> return row[0] + row[11] + wide_sum(rest)
+    }
+    return 0
+}
+
+-- The second child may fail when the first is already in its cell.
+func checked(depth: Int, fail: Bool) -> Result[Tree, String] {
+    if depth == 0 {
+        if fail { return Result.Err("no leaf") }
+        return Result.Ok(build(1))
+    }
+    return Result.Ok(Tree.Node(try checked(depth - 1, false), try checked(depth - 1, fail)))
+}
+
+func outcome(r: Result[Tree, String]) -> String {
+    match r {
+        Result.Ok(t) -> return "tree of {nodes(t)}"
+        Result.Err(e) -> return e
+    }
+    return ""
+}
+
+func chain() -> Chain {
+    return Chain.Link(Loud("first"), Chain.Link(Loud("second"), Chain.Stop))
+}
+
+func main() {
+    var t = build(3)
+    val before = t
+    t = Tree.Node(t, Tree.Empty)
+    println("{nodes(t)} {nodes(before)} {nodes(mirror(t))} {t == before} {before == build(3)} {t != Tree.Empty}")
+    println("{leaf(build(0))} {leaf(build(1))} {leaf(Tree.Empty)} {build(0) == Tree.Empty} {Tree.Empty == Tree.Empty}")
+
+    -- The place that is matched gets another value while the arm runs.
+    match t {
+        Tree.Empty -> println("empty")
+        Tree.Node(l, r) -> {
+            println("{nodes(l)} {nodes(r)} {r == Tree.Empty}")
+            t = Tree.Empty
+        }
+    }
+    println("{t == Tree.Empty}")
+
+    var h = Holder(Tree.Node(Tree.Empty, build(1)))
+    var held = [h.tree, Tree.Empty, build(2)]
+    h.tree = Tree.Empty
+    held[0] = Tree.Node(held[2], Tree.Empty)
+    held.push(held[0])
+    println("{nodes(h.tree)} {nodes(held[0])} {nodes(held[3])} {held.pop() == held[0]}")
+
+    println(join(words(4)))
+    println(op_name(Op.Pair(Op.Pair(Op.A0, Op.B17), Op.B17)))
+    println("{Op.Pair(Op.B16, Op.A3) == Op.Pair(Op.B16, Op.A3)} {Op.Pair(Op.B16, Op.A3) == Op.Pair(Op.B16, Op.B3)}")
+    println("{wide_sum(wide(5))}")
+    println("{outcome(checked(2, false))}, {outcome(checked(2, true))}")
+
+    val c = chain()
+    match c {
+        Chain.Stop -> println("stop")
+        Chain.Link(l, rest) -> println("link {l.name}")
+    }
+}
