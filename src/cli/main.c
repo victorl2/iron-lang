@@ -583,6 +583,11 @@ static int ironc_command(int argc, char **argv) {
             /* No kept result, borrow-check result or C object is used. */
             iron_borrow_cache_config_disable();
             iron_cc_cache_disable();
+        } else if (strcmp(argv[i], "--check-overflow") == 0) {
+            /* The last of the two wins, as above. */
+            iron_check_overflow_set(true);
+        } else if (strcmp(argv[i], "--no-check-overflow") == 0) {
+            iron_check_overflow_set(false);
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();

@@ -1,0 +1,8 @@
+-- stops: 2 -(-128) does not fit in Int8
+func opposite(x: Int8) -> Int8 { return -x }
+
+func apply[T](x: T, f: func(T) -> T) -> T { return f(x) }
+
+func main() {
+    println("not reached {apply(Int8(-128), opposite)}")
+}

@@ -158,7 +158,7 @@ object Decimal impl Hashable {
 
     -- The whole number `n`, with no digits after the point.
     static func from_int(n: Int) -> Decimal {
-        if n < 0 { return Decimal(UInt(0) - n.to_bits(), 0, true) }
+        if n < 0 { return Decimal(UInt(0).wrapping_sub(n.to_bits()), 0, true) }
         return Decimal(n.to_bits(), 0, false)
     }
 
@@ -166,7 +166,7 @@ object Decimal impl Hashable {
     -- outside 0..18 is a panic.
     static func from_scaled(units: Int, scale: Int) -> Decimal {
         val places = __decimal_places(scale)
-        if units < 0 { return Decimal(UInt(0) - units.to_bits(), places, true) }
+        if units < 0 { return Decimal(UInt(0).wrapping_sub(units.to_bits()), places, true) }
         return Decimal(units.to_bits(), places, false)
     }
 
@@ -197,7 +197,7 @@ object Decimal impl Hashable {
             if c < 48 or c > 57 { break }
             val d = UInt(c - 48)
             if mag > limit or (mag == limit and d > 5) { too_big = true }
-            mag = mag * 10 + d
+            mag = mag.wrapping_mul(10).wrapping_add(d)
             digits += 1
             i += 1
         }
@@ -208,7 +208,7 @@ object Decimal impl Hashable {
                 if c < 48 or c > 57 { break }
                 val d = UInt(c - 48)
                 if mag > limit or (mag == limit and d > 5) { too_big = true }
-                mag = mag * 10 + d
+                mag = mag.wrapping_mul(10).wrapping_add(d)
                 digits += 1
                 fraction += 1
                 i += 1
@@ -376,8 +376,8 @@ object Decimal impl Hashable {
         }
         var x = m ^ (p << 58)
         if self.negative { x = ~x }
-        x = (x ^ (x >> 30)) * 13787848793156543929
-        x = (x ^ (x >> 27)) * 10723151780598845931
+        x = (x ^ (x >> 30)).wrapping_mul(13787848793156543929)
+        x = (x ^ (x >> 27)).wrapping_mul(10723151780598845931)
         x = x ^ (x >> 31)
         return Int.from_bits(x)
     }

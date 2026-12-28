@@ -1,0 +1,6 @@
+-- stops: 4 9223372036854775807 + 4611686018427387906 does not fit in Int
+func main() {
+    var xs = [4611686018427387902, 1]
+    val t = xs.map(func(x: Int) -> Int { return x + 1 }).map(func(x: Int) -> Int { return x + 4611686018427387904 }).sum()
+    println("not reached {t}")
+}
