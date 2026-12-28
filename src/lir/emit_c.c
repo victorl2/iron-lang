@@ -12778,7 +12778,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_SplitList_%s ", sp_iface);
                             emit_val(sb, instr->id);
-                            iron_strbuf_appendf(sb, " = {0};\n");
+                            /* (Inside a loop the result is declared at the
+                             * top of the function and assigned here.) */
+                            iron_strbuf_appendf(sb, " = (Iron_SplitList_%s){0};\n", sp_iface);
                             /* Track result as split collection */
                             hmput(ctx->split_collection_ids, instr->id, sp_iface);
                             emit_indent(sb, ind);
