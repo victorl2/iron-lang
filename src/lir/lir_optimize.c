@@ -5342,6 +5342,24 @@ static bool gencheck_region_has_may_free(IronLIR_Func *fn,
     return barrier;
 }
 
+bool iron_lir_may_free_between(IronLIR_Func *fn, IronLIR_Instr *from, IronLIR_Instr *to,
+                               IronLIR_FuncSummaryEntry *summaries) {
+    IronLIR_Block *from_blk = NULL, *to_blk = NULL;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in == from) from_blk = blk;
+            if (in == to) to_blk = blk;
+            /* What another thread releases is not seen in the region. */
+            if (in->kind == IRON_LIR_SPAWN || in->kind == IRON_LIR_PARALLEL_FOR || in->kind == IRON_LIR_AWAIT)
+                return true;
+        }
+    }
+    return !from_blk || !to_blk ||
+           gencheck_region_has_may_free(fn, from_blk, from, to_blk, to, IRON_LIR_VALUE_INVALID, summaries);
+}
+
 /* Does block `bid` lie in loop `L`'s body? */
 static bool gencheck_block_in_loop(IronLIR_LoopInfo *L, IronLIR_BlockId bid) {
     return hmgeti(L->body_blocks, bid) >= 0;

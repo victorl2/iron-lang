@@ -1886,6 +1886,52 @@ void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx) {
     lent_params_ctx = ctx;
 }
 
+bool emit_enum_is_tagless(const Iron_Type *t, int *full, int *field) {
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl || !t->enu.decl->has_payloads ||
+        t->enu.decl->variant_count != 2 || !t->enu.payload_is_boxed) return false;
+    const Iron_EnumVariant *a = (const Iron_EnumVariant *)t->enu.decl->variants[0];
+    const Iron_EnumVariant *b = (const Iron_EnumVariant *)t->enu.decl->variants[1];
+    int with = a->payload_count > 0 ? 0 : 1;
+    const Iron_EnumVariant *v = with == 0 ? a : b;
+    if ((with == 0 ? b : a)->payload_count > 0 || !t->enu.payload_is_boxed[with]) return false;
+    for (int k = 0; k < v->payload_count; k++) {
+        if (!t->enu.payload_is_boxed[with][k]) continue;
+        if (full) *full = with;
+        if (field) *field = k;
+        return true;
+    }
+    return false;
+}
+
+const char *emit_enum_tag_open(const Iron_Type *t) {
+    return emit_enum_is_tagless(t, NULL, NULL) ? "((" : "(";
+}
+
+const char *emit_enum_tag_close(EmitCtx *ctx, const Iron_Type *t) {
+    int full = 0, field = 0;
+    if (!emit_enum_is_tagless(t, &full, &field)) return ").tag";
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    const char *some = emit_c_user_identifier(((Iron_EnumVariant *)t->enu.decl->variants[full])->name, ctx->arena);
+    const char *none = emit_c_user_identifier(((Iron_EnumVariant *)t->enu.decl->variants[1 - full])->name, ctx->arena);
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    iron_strbuf_appendf(&sb, ").data.%s._%d ? %s_TAG_%s : %s_TAG_%s)", some, field, tc, some, tc, none);
+    const char *out = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
+    iron_strbuf_free(&sb);
+    if (!out) iron_oom_abort("emit_helpers.c:emit_enum_tag_close");
+    return out;
+}
+
+const char *emit_enum_tag(EmitCtx *ctx, const Iron_Type *t, const char *lv) {
+    bool tagless = emit_enum_is_tagless(t, NULL, NULL);
+    Iron_StrBuf sb = iron_strbuf_create(128);
+    if (tagless) iron_strbuf_appendf(&sb, "((%s%s", lv, emit_enum_tag_close(ctx, t));
+    else iron_strbuf_appendf(&sb, "%s.tag", lv);
+    const char *out = iron_arena_strdup(ctx->arena, iron_strbuf_get(&sb), sb.len);
+    iron_strbuf_free(&sb);
+    if (!out) iron_oom_abort("emit_helpers.c:emit_enum_tag");
+    return out;
+}
+
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id) {
     if (lent_params_func && id > 0 && id <= (IronLIR_ValueId)lent_params_func->param_count &&
         lent_params_func->param_is_lent && lent_params_func->param_is_lent[id - 1]) {
@@ -2486,7 +2532,7 @@ static void emit_tagged_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, 
     const char *tc = e ? emit_mangle_name(e->iface_name, ctx->arena)
                        : emit_type_to_c((Iron_Type *)t, ctx);
     int count = e ? e->impl_count : t->kind == IRON_TYPE_ENUM ? t->enu.decl->variant_count : 0;
-    iron_strbuf_appendf(sb, "switch (%s.tag) {\n", lv);
+    iron_strbuf_appendf(sb, "switch (%s) {\n", emit_enum_tag(ctx, t, lv));
     for (int j = 0; j < count; j++) {
         Iron_IfaceImpl *im = e ? &e->impls[j] : NULL;
         Iron_EnumVariant *ev = e ? NULL : (Iron_EnumVariant *)t->enu.decl->variants[j];
@@ -3253,8 +3299,8 @@ static bool emit_ensure_lent_deep_fn(EmitCtx *ctx, const Iron_Type *t, const cha
             iron_strbuf_free(&arm);
         }
         if (arms.len > 0)
-            iron_strbuf_appendf(&body, "    switch (_p->tag) {\n%s    default:\n        break;\n    }\n",
-                                iron_strbuf_get(&arms));
+            iron_strbuf_appendf(&body, "    switch (%s) {\n%s    default:\n        break;\n    }\n",
+                                emit_enum_tag(ctx, t, "(*_p)"), iron_strbuf_get(&arms));
         iron_strbuf_free(&arms);
     }
     if (body.len == 0) {
@@ -3412,8 +3458,8 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
         }
         free(plv);
         if (arms.len > 0)
-            iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
-                                lv, iron_strbuf_get(&arms));
+            iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                                emit_enum_tag(ctx, t, lv), iron_strbuf_get(&arms));
         iron_strbuf_free(&arms);
     } else if (t->kind == IRON_TYPE_INTERFACE) {
         if (!iface_needs_glue(ctx, t, false)) return;
@@ -3794,10 +3840,11 @@ static void emit_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
         }
         free(pa);
         free(pb);
-        iron_strbuf_appendf(sb, "        if (%s.tag != %s.tag) return false;\n", a, b);
+        iron_strbuf_appendf(sb, "        if (%s != %s) return false;\n", emit_enum_tag(ctx, t, a),
+                            emit_enum_tag(ctx, t, b));
         if (arms.len > 0)
-            iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
-                                b, iron_strbuf_get(&arms));
+            iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                                emit_enum_tag(ctx, t, b), iron_strbuf_get(&arms));
         iron_strbuf_free(&arms);
     } else if (t->kind == IRON_TYPE_INTERFACE) {
         if (!t->interface.decl || !iface_entry_of(ctx, t)) {
@@ -3963,7 +4010,8 @@ static void emit_lent_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *
         }
     } else if (t->kind == IRON_TYPE_INTERFACE ||
                (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads)) {
-        iron_strbuf_appendf(sb, "        if (%s.tag != %s.tag) return 0;\n", a, b);
+        iron_strbuf_appendf(sb, "        if (%s != %s) return 0;\n", emit_enum_tag(ctx, t, a),
+                            emit_enum_tag(ctx, t, b));
     } else if (t->kind == IRON_TYPE_ENUM || t->kind == IRON_TYPE_BOOL || iron_type_is_numeric(t)) {
         iron_strbuf_appendf(sb, "        if (iron_mem_cmp(&%s, &%s, sizeof(%s)) != 0) return 0;\n", a, b, a);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.decl->is_nocopy &&
@@ -4080,8 +4128,8 @@ static void emit_lent_objects_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Typ
             iron_strbuf_free(&arm);
         }
         if (body.len > 0)
-            iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
-                                lv, iron_strbuf_get(&body));
+            iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                                emit_enum_tag(ctx, t, lv), iron_strbuf_get(&body));
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
         /* (The guard of a lock is declared `nocopy` too: its C struct is
          * not made of its fields, and what it stands for is the lock.) */
@@ -5452,8 +5500,8 @@ static void emit_copy_guard_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type 
                 iron_strbuf_free(&arm);
             }
             if (arms.len > 0)
-                iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
-                                    lv, iron_strbuf_get(&arms));
+                iron_strbuf_appendf(sb, "        switch (%s) {\n%s        default: break;\n        }\n",
+                                    emit_enum_tag(ctx, t, lv), iron_strbuf_get(&arms));
             iron_strbuf_free(&arms);
         }
     } else if (t->kind == IRON_TYPE_INTERFACE) {
@@ -5767,8 +5815,8 @@ static const char *adopt_func(EmitCtx *ctx, const Iron_Type *t) {
             free(plv);
         }
         if (arms.len > 0)
-            iron_strbuf_appendf(&body, "    switch (self->tag) {\n%s    default:\n        break;\n    }\n",
-                                iron_strbuf_get(&arms));
+            iron_strbuf_appendf(&body, "    switch (%s) {\n%s    default:\n        break;\n    }\n",
+                                emit_enum_tag(ctx, t, "(*self)"), iron_strbuf_get(&arms));
         iron_strbuf_free(&arms);
     } else if (t->kind == IRON_TYPE_INTERFACE) {
         Iron_IfaceEntry *e = iface_entry_of(ctx, t);
@@ -6245,7 +6293,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     /* Per-function residuals (may already be freed, but safe to call on NULL) */
     hmfree(ctx->adt_boxed_allocas);
     hmfree(ctx->boxed_early);
-    shfree(ctx->cell_entries);
+    hmfree(ctx->cell_named);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */
