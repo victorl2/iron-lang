@@ -16785,7 +16785,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     /* The arm of a match on it may be reading the value
                      * where it lies: it is moved out of the cell as one
                      * that is replaced is, which keeps it for that arm. */
-                    ReplacedValue freed = { IRON_LIR_VALUE_INVALID, NULL, false, IRON_LIR_VALUE_INVALID };
+                    ReplacedValue freed = { IRON_LIR_VALUE_INVALID, NULL, false, IRON_LIR_VALUE_INVALID, false };
                     move_replaced(ctx, &freed, val, ft, span);
                     release_replaced(ctx, &freed, span);
                 } else {
