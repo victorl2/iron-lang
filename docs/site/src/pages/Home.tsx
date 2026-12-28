@@ -19,7 +19,7 @@ import {GITHUB_REPO, type PageMeta} from '../site';
 export const meta: PageMeta = {
   title: 'Iron — A language for humans and machines alike',
   description:
-    'Iron is a general-purpose native programming language for tools, services, data processing, simulations, and games. Explicit memory control, first-class concurrency, and readable code.',
+    'Iron is a general-purpose native programming language for tools, services, data processing, simulations, and games. Explicit and safe memory control, first-class concurrency, and readable code.',
   path: '/',
 };
 

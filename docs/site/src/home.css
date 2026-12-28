@@ -133,7 +133,7 @@
   letter-spacing:inherit;
   color:#c7c0ba;
   margin:0;
-  text-wrap:pretty;
+  text-wrap:balance;
 }
 .pitch a {white-space:nowrap;color:#ff814e;text-decoration:underline;text-decoration-color:#ff854743;text-underline-offset:.23em}
 .pitch a:hover {text-decoration-color:currentColor}

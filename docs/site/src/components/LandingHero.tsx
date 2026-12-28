@@ -128,8 +128,8 @@ export function LandingHero() {
           and machines alike<span>.</span>
         </h1>
         <p className="pitch">
-          Iron compiles to <a href="#compiler">native code</a> with <a href="#memory">explicit memory</a> control <br />
-          and <a href="#concurrency">parallel loops</a>. No garbage collector.
+          Iron compiles to <a href="#compiler">native code</a> with <br />
+          <a href="#memory">explicit and safe memory</a> control. No garbage collector.
         </p>
       </div>
       <Installer />
