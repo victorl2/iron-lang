@@ -201,7 +201,7 @@ missing, `iron debug` and `iron dap` say which and how to get it, and
 an editor shows the same message when its debug session fails to start.
 Where the pieces come from:
 
-| | `iron debug` | `iron dap` (editors) |
+| Platform | `iron debug` | `iron dap` (editors) |
 |---|---|---|
 | macOS | lldb, from the Xcode Command Line Tools (`xcode-select --install`), which building already needs | Python 3 and `lldb-dap`, both from the Command Line Tools |
 | Linux | gdb or lldb from the distribution (`sudo apt install gdb`, `sudo dnf install gdb`) | Python 3 (installed on most distributions) and `lldb-dap` (`sudo apt install lldb`) or gdb 14 or later |

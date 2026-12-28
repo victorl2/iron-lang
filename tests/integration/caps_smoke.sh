@@ -232,6 +232,70 @@ printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "io"\n'
 expect_ok "${IRON}" check
 cd "${WORK}"
 
+# ── What an interface or a function value holds (#1776) ─────────────────
+# Each way such a value ends or is copied, by each place that holds it: the
+# blocks behind it print, and `check` says so. What the function is lent
+# (tests/integration/caps/held_values.iron) counts for its owner.
+held() {   # $1: name, $2: the one block Noisy has, $3: the body of a `//iron:caps none` function
+    cat > held.iron <<IRON
+object Noisy {
+    var n: Int
+    init(n: Int) { self.n = n }
+    $2 { println("$2 {self.n}") }
+}
+interface Thing { readonly func id() -> Int }
+patch object Noisy impl Thing { readonly func id() -> Int { return self.n } }
+object Plain impl Thing {
+    val n: Int
+    readonly func id() -> Int { return self.n }
+}
+object Crate { val t: Thing }
+object Calls {
+    var f: func() -> Int
+    init(f: func() -> Int) { self.f = f }
+}
+enum Slot { Empty, Full(Thing) }
+func mk(n: Int) -> Thing { return Noisy(n) }
+func mkf(n: Int) -> func() -> Int {
+    val k = Noisy(n)
+    return func() -> Int { return k.n }
+}
+var slot: Thing? = null
+var things: [Thing] = []
+var fslot: [func() -> Int] = []
+var fopt: Calls? = null
+
+//iron:caps none
+$3
+
+func main() {}
+IRON
+    out="$("${IRONC}" check held.iron 2>&1)" && { echo "${out}"; fail "held: $1 is accepted"; }
+    grep -qF '`quiet` may use `io`, which its `//iron:caps none` does not allow: it uses a value for which the compiler runs `Noisy.'"$2"'`, which calls `println`' <<< "${out}" \
+        || { echo "${out}"; fail "held: $1"; }
+    grep 'error\[' <<< "${out}" | grep -v E0384 && { echo "${out}"; fail "held: $1: another error"; }
+}
+held "optional set to null" drop 'func quiet() -> Int { slot = null
+    return 1 }'
+held "list emptied" drop 'func quiet() -> Int { things = []
+    return 1 }'
+held "list copied" copy 'func quiet() -> Int { val c = things.copy()
+    return c.len() }'
+held "copy of a parameter" copy 'func quiet(t: Thing) -> Int { val c = t.copy()
+    return 1 }'
+held "assigned through a var parameter" drop 'func quiet(var t: Thing) { t = Plain(1) }'
+held "field of an object" copy 'func quiet(c: Crate) -> Int { val d = c.copy()
+    return 1 }'
+held "payload of an enum" drop 'func quiet(var s: Slot) { s = Slot.Empty }'
+held "shared handle" drop 'func quiet(c: shared Crate) -> Int { val d = c
+    return 1 }'
+held "list of closures" drop 'func quiet() -> Int { fslot = []
+    return 1 }'
+held "closure in an optional object" drop 'func quiet() -> Int { fopt = null
+    return 1 }'
+held "closure in a field" drop 'func quiet(var c: Calls) { c.f = func() -> Int { return 1 } }'
+held "closure assigned through a var parameter" drop 'func quiet(var f: func() -> Int) { f = func() -> Int { return 1 } }'
+
 # ── A library's stub carries the capabilities ───────────────────────────
 mkdir -p lib/src
 cd lib
@@ -311,6 +375,35 @@ grep -q '`probe` may use `io`, which its `//iron:caps none` does not allow: it c
 grep -q '`hold` may use `io`, which its `//iron:caps none` does not allow: it uses a value of the library type `Closer`' <<< "${out}" \
     || { echo "${out}"; fail "stub block capabilities"; }
 grep -q '`measure` may use' <<< "${out}" && { echo "${out}"; fail "a function with no capability is reported"; }
+# The stub does not say what a closure or an interface value that comes from
+# the library holds: the owner of one can do anything. A function that is
+# lent one, or holds a value of an interface of the program, cannot (#1776).
+cat > held_use.iron <<'IRON'
+interface Own { readonly func id() -> Int }
+object Mine impl Own {
+    val n: Int
+    readonly func id() -> Int { return self.n }
+}
+
+var slots: [func() -> Int] = []
+var owned: [Own] = []
+
+//iron:caps none
+func ends() { slots = [] }
+
+//iron:caps none
+func calls(f: func() -> Int) -> Int { return f() }
+
+//iron:caps none
+func ends_own() { owned = [] }
+
+func main() {}
+IRON
+pack lib/target/files.iron-stub held_use.iron
+out="$("${IRONC}" check --packed-source package.iron 2>&1)" && { echo "${out}"; fail "closures that may come from a library"; }
+grep -q '`ends` may use `io`, `net`, .*a `func` value that may come from the library' <<< "${out}" \
+    || { echo "${out}"; fail "closures that may come from a library: no E0384"; }
+[ "$(grep -c 'error\[' <<< "${out}")" = 1 ] || { echo "${out}"; fail "closures that may come from a library: other errors"; }
 # A stub of an earlier format states none: its functions can do anything.
 sed 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 4/' lib/target/files.iron-stub > old.stub
 printf '//iron:caps none\nfunc measure(n: Int) -> Int {\n    return twice(n)\n}\n\nfunc main() {\n    println("{measure(1)}")\n}\n' > old_use.iron
