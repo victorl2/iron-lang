@@ -4730,6 +4730,17 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
+    # `free` before the last use, an inverted guard, `<=` for `<`. Every
+    # mutant must be refused, stop with its message or fail its test, in the
+    # default mode and with the borrow checker off and on. A short window
+    # here; the long runs are by hand and on the fuzz station
+    # (docs/dev/fuzzing.md).
+    add_test(NAME prog_fuzz_mutpair
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            mutpair $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_mutpair 1 40 -j4)
+    set_tests_properties(prog_fuzz_mutpair PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 3600)
     # The same oracle over operands read in place and changed by a later
     # operand of the same operation (#1522): seeds of their own, so the
     # programs above stay what they were. A break the checker accepts and a

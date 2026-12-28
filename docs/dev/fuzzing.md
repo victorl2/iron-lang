@@ -319,6 +319,45 @@ PF_BORROW_AREAS=paramcheck PF_BORROW_MEMCHECK=1 python3 tests/fuzz/prog_fuzz.py 
     borrow build/ironc /tmp/pf 1 700 -j4 --cached-runtime /tmp/pf_rt
 ```
 
+### Mutations whose outcome is known
+
+`cg_fuzz.py --suite mutate` (`pf_mutate.py`) changes programs at random and
+can only ask that nothing crashes. The `mutpair` area (`pf_mutpair.py`,
+ctest `prog_fuzz_mutpair`, #3342) makes one change whose effect is known in a
+program that says where it goes:
+
+| Rule | The mutation | What must happen |
+|---|---|---|
+| `move_free` | what ends a value (`free`, an arena's `reset` or `restore`, `clear`, `take`, `null` assigned, ...) moves before the last use | a diagnostic, or a stop with the message for that value |
+| `invert_guard` | the condition of an `if` or a `while` is turned around | a stop (index, division, empty list, missing key), a diagnostic (a null check, a type test), or a failing `test` block |
+| `le_bound` | `i < len` becomes `i <= len` | a stop with an out of bounds message; a failing `test` block where nothing is indexed |
+
+Each pair records what is required with the checker off and with it on, the
+diagnostics that count and the text of the stop. The program as written must
+be accepted and print what the generator computed. The mutant is then
+checked, built and run in the default mode, with `--borrow-check=off` and
+with `--borrow-check=on`, some with `--release`, `--debug`, `--debug-build`
+or `--no-optimize`. What it prints before it stops must be the beginning of
+the right output, so a stale value that is printed before the stop counts
+too. A mutant that is not killed as required is a survivor, and the run
+fails.
+
+```sh
+python3 tests/fuzz/prog_fuzz.py mutpair build/ironc /tmp/mp 1 2000 -j8
+python3 tests/fuzz/prog_fuzz.py --gen mutpair 17      # the program, the mutant, what is required
+```
+
+The run ends with a table by rule and mode (how many ran, by what they were
+killed, how many survived), also in `OUTDIR/mutpair_summary.json`. For each
+survivor `OUTDIR/fail/` has the program, the mutant, what happened, and
+`NAME.min.iron`, the mutant with everything deleted that the survival does
+not need (`PF_MUTPAIR_MIN=0` leaves that step out). File a survivor as an
+issue and add its rule, shape, mode and issue to `KNOWN` in `pf_mutpair.py`:
+it is then counted under `known` and does not fail the run. Remove the entry
+with the fix. A new shape is a function that returns the marked program, its
+output and what is required; the marks are listed above `known_mutant` in
+`pf_mutate.py`.
+
 `--asan RTDIR` and `--tsan RTDIR` build a sanitizer runtime into RTDIR
 (OpenSSL included where its headers are installed). `--helgrind RTDIR` and
 `--drd RTDIR` build programs and runtime at `-O0` with the runtime's
