@@ -6,7 +6,8 @@
  * One fixed point over the call graph infers, for every function and
  * method, what running it can do: its capabilities (analyzer/caps.h: I/O,
  * network, spawning, clocks, randomness, foreign code, deliberate aborts)
- * and whether it writes a module global. A function without an Iron body
+ * and whether it writes a module global. So it does for the initializer of
+ * each global. A function without an Iron body
  * has what its declaration states (`//iron:caps` in the standard library
  * and in library stubs); a program's own `extern func` has every
  * capability.
