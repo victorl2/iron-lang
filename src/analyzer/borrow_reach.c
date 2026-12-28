@@ -39,6 +39,7 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_contract.h"
 #include "analyzer/borrow_ratchet.h"
+#include "analyzer/borrow_entry.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/stdlib_reach.h"
@@ -56,6 +57,7 @@ typedef struct {
     int             *targets;    /* stb_ds: units */
     int              value_arity; /* >= 0: through a function value of that many parameters */
     bool             implicit;    /* the compiler inserts the call for a value of this type */
+    bool             iface;       /* through an interface: every implementor is a target */
 } Site;
 
 typedef struct {
@@ -95,6 +97,12 @@ typedef struct {
      * set aside (stdlib_reach.h) is asked: a unit that was not is no target
      * and no source. The walk is the same, so the answer is. */
     bool  only_elided;
+    /* For the view of an entry point (borrow_entry.h), only when a report
+     * asked for it. */
+    bool              entry;
+    Iron_BorrowEdge **taken;       /* per unit, stb_ds: the functions whose value it takes */
+    int             **lambdas;     /* per unit, stb_ds: the parameters of each lambda it writes */
+    Iron_Span       **builtin_at;  /* per unit, stb_ds: beside `builtins` */
 } Reach;
 
 /* Is `decl`, a unit of the result, one this walk asks about? */
@@ -145,6 +153,7 @@ static void add_decl_targets(Reach *x, Site *s, const Iron_Node *decl) {
     }
     ptrdiff_t at = hmgeti(x->impls, decl);
     if (at < 0) return;
+    s->iface = true;
     for (int i = 0; i < (int)arrlen(x->impls[at].value); i++) add_target(x, s, x->impls[at].value[i]);
 }
 
@@ -426,7 +435,7 @@ static void implicit_site(Reach *x, const Iron_Node *n) {
         at = hmgeti(x->of_type, t);
     }
     int *units = x->of_type[at].value;
-    Site s = { n, NULL, -1, true };
+    Site s = { n, NULL, -1, true, false };
     for (int i = 0; i < (int)arrlen(units); i++) {
         /* A block does not insert itself. */
         if (units[i] == x->cur || hmgeti(x->cur_seen, units[i]) >= 0) continue;
@@ -443,7 +452,7 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
         (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel))
         x->starts_task[x->cur] = true;
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL) {
-        Site s = { n, NULL, -1, false };
+        Site s = { n, NULL, -1, false, false };
         const Iron_Node *callee = iron_borrow_callee_of(x->table, n);
         if (n->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)n;
@@ -457,7 +466,10 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
                     bool known = false;
                     for (int i = 0; i < (int)arrlen(list) && !known; i++)
                         known = strcmp(list[i], sym->name) == 0;
-                    if (!known) arrput(x->builtins[x->cur], sym->name);
+                    if (!known) {
+                        arrput(x->builtins[x->cur], sym->name);
+                        if (x->entry) arrput(x->builtin_at[x->cur], n->span);
+                    }
                     if (!elide_func_type_plain(sym->type)) x->rough_builtin[x->cur] = true;
                 } else if (sym && sym->sym_kind == IRON_SYM_TYPE) {
                     /* `T(a, b)`: the type's `init`. */
@@ -477,7 +489,7 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_ConstructExpr *ce = (const Iron_ConstructExpr *)n;
         if (!ce->desugared && ce->type_name) {
-            Site s = { n, NULL, -1, false };
+            Site s = { n, NULL, -1, false, false };
             const Iron_Node *init = iron_borrow_init_decl(x->table, ce->type_name, ce->arg_count);
             if (init) add_decl_targets(x, &s, init);
             if (arrlen(s.targets) > 0) arrput(x->sites[x->cur], s);
@@ -488,10 +500,17 @@ static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION && sym->decl_node &&
             hmgeti(x->callee_ids, (const Iron_Node *)n) < 0) {
             int unit = unit_index(x, sym->decl_node);
-            if (unit >= 0) add_source(x, unit, decl_arity(sym->decl_node));
+            if (unit >= 0) {
+                add_source(x, unit, decl_arity(sym->decl_node));
+                if (x->entry) {
+                    Iron_BorrowEdge e = { unit, IRON_BORROW_VIA_VALUE, n->span };
+                    arrput(x->taken[x->cur], e);
+                }
+            }
         }
     } else if (n->kind == IRON_NODE_LAMBDA) {
         add_source(x, x->cur, ((const Iron_LambdaExpr *)n)->param_count);
+        if (x->entry) arrput(x->lambdas[x->cur], ((const Iron_LambdaExpr *)n)->param_count);
     }
     return true;
 }
@@ -1001,6 +1020,71 @@ static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_Borrow
     }
 }
 
+/* Where what is known of `f` comes from. A function without a body and
+ * without a summary is taken at the default summary; that says something
+ * only when a value it takes or returns can hold a pointer, a handle, a
+ * list or a function. */
+static Iron_BorrowOrigin origin_of(const Iron_BorrowFunc *f) {
+    if (f->reason_message == k_blocks_unknown) return IRON_BORROW_ORIGIN_MISSING;
+    if (f->library && f->stamp != IRON_BORROW_STAMP_FOREIGN) return IRON_BORROW_ORIGIN_CONTRACT;
+    if (f->stamp == IRON_BORROW_STAMP_FOREIGN) {
+        if (f->summary_declared)
+            return f->group == IRON_BORROW_GROUP_LIBRARY ? IRON_BORROW_ORIGIN_CONTRACT
+                                                         : IRON_BORROW_ORIGIN_DECLARED;
+        return is_assumed(f) || !elide_decl_plain(f->decl, true) ? IRON_BORROW_ORIGIN_MISSING
+                                                                 : IRON_BORROW_ORIGIN_DECLARED;
+    }
+    if (f->stamp == IRON_BORROW_STAMP_VOUCHED) return IRON_BORROW_ORIGIN_DECLARED;
+    if (f->incomplete) return IRON_BORROW_ORIGIN_INCOMPLETE;
+    return f->stamp == IRON_BORROW_STAMP_UNVERIFIED ? IRON_BORROW_ORIGIN_FAILED
+                                                    : IRON_BORROW_ORIGIN_INFERRED;
+}
+
+/* The call graph as borrow_entry.c reads it. Taken before the calls through
+ * a function value get their targets: there such a call goes nowhere, and
+ * the functions it may call are reached where their value is taken. */
+static void build_entry(const Reach *x, const Iron_Program *program, Iron_BorrowResult *result,
+                        const Iron_BorrowFunc *all, int count, Iron_Arena *arena) {
+    Iron_BorrowGraph g;
+    memset(&g, 0, sizeof(g));
+    g.units = all;
+    g.unit_count = count;
+    g.builtins = x->builtins;
+    g.builtin_at = x->builtin_at;
+    g.lambdas = x->lambdas;
+    g.edges = BORROW_ARRAY(arena, Iron_BorrowEdge *, (size_t)count);
+    g.open = BORROW_ARRAY(arena, Iron_BorrowOpenCall *, (size_t)count);
+    int *arity = BORROW_ARRAY(arena, int, (size_t)count);
+    memset(g.edges, 0, sizeof(*g.edges) * (size_t)count);
+    memset(g.open, 0, sizeof(*g.open) * (size_t)count);
+    for (int u = 0; u < count; u++) {
+        arity[u] = all[u].decl ? decl_arity(all[u].decl) : -1;
+        for (int i = 0; i < (int)arrlen(x->sites[u]); i++) {
+            const Site *s = &x->sites[u][i];
+            Iron_BorrowVia via = s->implicit ? IRON_BORROW_VIA_INSERTED
+                               : s->iface    ? IRON_BORROW_VIA_INTERFACE : IRON_BORROW_VIA_CALL;
+            for (int k = 0; k < (int)arrlen(s->targets); k++) {
+                Iron_BorrowEdge e = { s->targets[k], via, s->call->span };
+                arrput(g.edges[u], e);
+            }
+            if (s->value_arity >= 0 || s->iface) {
+                Iron_BorrowOpenCall c = { s->iface ? IRON_BORROW_UNRESOLVED_INTERFACE
+                                                   : IRON_BORROW_UNRESOLVED_VALUE,
+                                          s->value_arity, s->targets, (int)arrlen(s->targets),
+                                          s->call->span };
+                arrput(g.open[u], c);
+            }
+        }
+        for (int i = 0; i < (int)arrlen(x->taken[u]); i++) arrput(g.edges[u], x->taken[u][i]);
+    }
+    g.arity = arity;
+    iron_borrow_entry_build(program, result, &g, arena);
+    for (int u = 0; u < count; u++) {
+        arrfree(g.edges[u]);
+        arrfree(g.open[u]);
+    }
+}
+
 static int cmp_names(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
@@ -1037,6 +1121,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     x.only_elided = !facts;
     x.result = result;
     x.table = result->summaries;
+    x.entry = iron_borrow_entry_requested();
     for (int u = 0; u < count; u++) hmput(x.unit_of, funcs[u].decl, u);
     arrsetlen(x.sites, (size_t)count);
     memset(x.sites, 0, sizeof(Site *) * (size_t)count);
@@ -1069,6 +1154,17 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         memset(x.rough_builtin + real, 0, sizeof(bool) * (size_t)(count - real));
     }
 
+    if (x.entry) {
+        arrsetlen(x.taken, (size_t)count);
+        memset(x.taken, 0, sizeof(*x.taken) * (size_t)count);
+        arrsetlen(x.lambdas, (size_t)count);
+        memset(x.lambdas, 0, sizeof(*x.lambdas) * (size_t)count);
+        arrsetlen(x.builtin_at, (size_t)count);
+        memset(x.builtin_at, 0, sizeof(*x.builtin_at) * (size_t)count);
+    }
+    for (int u = 0; u < count; u++) all[u].origin = origin_of(&all[u]);
+    for (int u = 0; u < real; u++) funcs[u].origin = all[u].origin;
+
     Iron_Visitor walk = { &x, reach_visit, NULL };
     for (int u = 0; u < real; u++) {
         if (funcs[u].stamp == IRON_BORROW_STAMP_FOREIGN) continue;
@@ -1078,6 +1174,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         hmfree(x.cur_seen);
         iron_ast_walk(body, &walk);
     }
+
+    if (x.entry) build_entry(&x, program, result, all, count, arena);
 
     /* A call through a function value: whatever such a value may be. */
     bool elided = iron_stdlib_elided_any();
@@ -1246,7 +1344,14 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         arrfree(x.sites[u]);
         arrfree(x.builtins[u]);
         arrfree(callers[u]);
+        if (!x.entry) continue;
+        arrfree(x.taken[u]);
+        arrfree(x.lambdas[u]);
+        arrfree(x.builtin_at[u]);
     }
+    arrfree(x.taken);
+    arrfree(x.lambdas);
+    arrfree(x.builtin_at);
     arrfree(x.sites);
     arrfree(x.builtins);
     arrfree(x.starts_task);
