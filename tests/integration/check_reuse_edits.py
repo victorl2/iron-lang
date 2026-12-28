@@ -18,6 +18,13 @@ would have left out has something to say. An edit that breaks the program is
 mostly undone, and some of the others: only a program without errors adds to
 the table, and it meets states it has seen.
 
+The other direction is the one that matters most: a function that had nothing
+to report and has now, because of an edit somewhere else. So a program with an
+error in one function is edited in its *other* declarations until it has none;
+the check of that state fills the table, the edit is taken back, and the error
+has to be reported again. The programs the compiler has to refuse
+(tests/compile_fail and the others of the corpus) are where these come from.
+
 A package of two files and a vendored library goes through the same with
 `iron check`, and with edits of its manifest, new files and files renamed;
 --project does it with a copy of another package.
@@ -220,7 +227,7 @@ EDITS = [e_constant, e_constant, e_drop_line, e_drop_line, e_double_line, e_swap
 class Result:
     def __init__(self):
         self.problems, self.checks, self.left_out, self.reused, self.broken = [], 0, 0, 0, 0
-        self.last_failed = False
+        self.last_failed, self.turned = False, 0
 
 
 def compare(res, what, full_cmd, cmd, cwd, verify, forget=None):
@@ -338,6 +345,57 @@ pub func lib_twice(x: Int) -> Int { return x * factor }
 }
 
 
+def one_turn(ironc, path, seed):
+    """`path` has an error: found again after an edit elsewhere hid it?"""
+    rng, res = random.Random(seed), Result()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        wrong = f.read().split("\n")
+    with tempfile.TemporaryDirectory(prefix="iron-reuse-") as cwd:
+        table, prog = os.path.join(cwd, "table"), os.path.join(cwd, "prog.iron")
+        cmd = [ironc, "check", "--borrow-check=on", "--borrow-cache-dir=" + table, "prog.iron"]
+        full = [ironc, "check", "--borrow-check=on", "--no-borrow-cache", "prog.iron"]
+
+        def put(lines):
+            with open(prog, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+
+        put(wrong)
+        said = run(full, cwd, IRON_CHECK_REUSE="off")
+        at = [int(n) for n in re.findall(rb"^\S*prog\.iron:(\d+)", said[2], re.M)] or \
+             [int(n) for n in re.findall(rb"prog\.iron:(\d+)", said[2])]
+        if said[0] != 1 or not at:
+            return res
+        here = [b for b in blocks(wrong) if any(b[0] < n <= b[1] for n in at)]
+        others = [b for b in blocks(wrong) if b not in here]
+        # Best one that the function with the error names.
+        words = set(re.findall(r"\w+", " ".join("\n".join(wrong[a:b]) for a, b in here)))
+        others = [b for b in others if words & set(re.findall(
+            r"\b(?:func|object|interface|enum|val|var) (?:\w+\.)?(\w+)", "\n".join(wrong[b[0]:b[1]])))] \
+            or others
+        found = 0
+        for _ in range(20 if others else 0):
+            a, b = rng.choice(others)
+            part = wrong[a:b]
+            edit = rng.choice(EDITS + [e_drop_line, e_type, e_modifier] * 4)
+            edit(rng, part, [wrong])
+            right = wrong[:a] + part + wrong[b:]
+            if right == wrong:
+                continue
+            put(right)
+            if run(cmd, cwd)[0] != 0:
+                continue
+            put(wrong)
+            compare(res, "%s: right after %s of line %d, then as it was" % (path, edit.__name__, a + 1),
+                    full, cmd, cwd, False)
+            res.turned += 1
+            found += 1
+            if res.problems:
+                res.problems[0] += "\n--- the right program\n" + "\n".join(right)
+            if res.problems or found == 3:
+                break
+    return res
+
+
 def one_package(iron, texts, seed, edits, project):
     rng, res = random.Random(seed), Result()
     done, history = [], []
@@ -428,6 +486,7 @@ def main():
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--programs", type=int, default=60)
     ap.add_argument("--packages", type=int, default=6)
+    ap.add_argument("--turns", type=int, default=400, help="programs with an error to try; 0: all")
     ap.add_argument("--edits", type=int, default=12)
     ap.add_argument("--seed", type=int, default=3515)
     ap.add_argument("--iron", default="")
@@ -435,8 +494,12 @@ def main():
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
     iron = os.path.abspath(a.iron or os.path.join(os.path.dirname(ironc), "iron"))
-    texts = []
-    for rel in corpus(a.src):
+    texts, files = [], corpus(a.src)
+    refused = [f for f in files if "fail" in f or "error" in f or "reject" in f]
+    random.Random(a.seed).shuffle(refused)
+    if a.turns:
+        refused = refused[:a.turns]
+    for rel in files:
         with open(os.path.join(a.src, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
         if 3 <= text.count("func ") and len(text) < 60000:
@@ -446,19 +509,23 @@ def main():
         work = [ex.submit(one_program, ironc, texts, a.seed + i, a.edits) for i in range(a.programs)]
         work += [ex.submit(one_package, iron, texts, a.seed + i, a.edits, a.project)
                  for i in range(a.packages)]
+        work += [ex.submit(one_turn, ironc, os.path.join(os.path.abspath(a.src), rel), a.seed + i)
+                 for i, rel in enumerate(refused)]
         for f in concurrent.futures.as_completed(work):
             r = f.result()
             for p in r.problems:
                 print("FAIL " + p, flush=True)
             total.problems += r.problems
-            for k in ("checks", "left_out", "reused", "broken"):
+            for k in ("checks", "left_out", "reused", "broken", "turned"):
                 setattr(total, k, getattr(total, k) + getattr(r, k))
-    if not total.reused:
-        print("FAIL no function was ever left out: the test shows nothing")
-    if total.problems or not total.reused:
+    if not total.reused or (refused and not total.turned):
+        print("FAIL no function was left out, or no error hidden and found: the test shows nothing")
+        raise SystemExit(1)
+    if total.problems:
         raise SystemExit(1)
     print("check_reuse_edits OK: %d states checked (%d with errors), %d of them with functions left "
-          "out, %d functions in all" % (total.checks, total.broken, total.reused, total.left_out))
+          "out, %d functions in all; %d errors hidden by an edit elsewhere and found again" %
+          (total.checks, total.broken, total.reused, total.left_out, total.turned))
 
 
 if __name__ == "__main__":
