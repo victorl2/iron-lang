@@ -543,6 +543,14 @@ static void Vox_Build_Voxel(VoxArray3D* pvoxArray, int x, int y, int z, int matI
 	}
 }
 
+// Iron: the number at p, which can be at any address
+static unsigned int Vox_ReadUInt(const unsigned char* p)
+{
+	unsigned int value;
+	memcpy(&value, p, sizeof(value));
+	return value;
+}
+
 // MagicaVoxel *.vox file format Loader
 int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArray3D* pvoxarray)
 {
@@ -559,7 +567,7 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 	unsigned char* fileDataPtr = fileData;
 	unsigned char* endfileDataPtr = fileData + voxDataSize;
 
-	if (strncmp((char*)fileDataPtr, "VOX ", 4) != 0)
+	if (voxDataSize < 8 || strncmp((char*)fileDataPtr, "VOX ", 4) != 0)
 	{
 		return VOX_ERROR_INVALID_FORMAT; //"Not an MagicaVoxel File format"
 	}
@@ -568,7 +576,7 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 
 	// @raysan5: reviewed version loading
 	unsigned int version = 0;
-	version = ((unsigned int*)fileDataPtr)[0];
+	version = Vox_ReadUInt(fileDataPtr);
 	fileDataPtr += 4;
 
 	if (version != 150 && version != 200)
@@ -594,28 +602,41 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 
 	while (fileDataPtr < endfileDataPtr)
 	{
+		// Iron: the header of a chunk, and below what is read of it, has to be in the file
+		if (endfileDataPtr - fileDataPtr < 12) return VOX_ERROR_INVALID_FORMAT;
+
 		char szChunkName[5];
 		memcpy(szChunkName, fileDataPtr, 4);
 		szChunkName[4] = 0;
 		fileDataPtr += 4;
 
-		unsigned int chunkSize = *((unsigned int*)fileDataPtr);
+		unsigned int chunkSize = Vox_ReadUInt(fileDataPtr);
 		fileDataPtr += sizeof(unsigned int);
 
 		//unsigned long chunkTotalChildSize = *((unsigned long*)fileDataPtr);
 		fileDataPtr += sizeof(unsigned int);
 
+		if (chunkSize > (size_t)(endfileDataPtr - fileDataPtr)) return VOX_ERROR_INVALID_FORMAT;
+		unsigned char* endChunkPtr = fileDataPtr + chunkSize;	// Iron: where the next chunk is, whatever is read of this one
+
 		if (strcmp(szChunkName, "SIZE") == 0)
 		{
+			if (chunkSize < 12) return VOX_ERROR_INVALID_FORMAT;
+
 			//(4 bytes x 3 : x, y, z ) 
-			sizeX = *((unsigned int*)fileDataPtr);
+			sizeX = Vox_ReadUInt(fileDataPtr);
 			fileDataPtr += sizeof(unsigned int);
 
-			sizeY = *((unsigned int*)fileDataPtr);
+			sizeY = Vox_ReadUInt(fileDataPtr);
 			fileDataPtr += sizeof(unsigned int);
 
-			sizeZ = *((unsigned int*)fileDataPtr);
+			sizeZ = Vox_ReadUInt(fileDataPtr);
 			fileDataPtr += sizeof(unsigned int);
+
+			// Iron: a voxel is at 0..255 in each direction
+			if (sizeX == 0 || sizeY == 0 || sizeZ == 0) return VOX_ERROR_INVALID_FORMAT;
+			if (sizeX > 256 || sizeY > 256 || sizeZ > 256) return VOX_ERROR_INVALID_FORMAT;
+			Vox_FreeArrays(pvoxarray);	// Iron: of the model before this one
 
 			//Alloc vox array
 			Vox_AllocArray(pvoxarray, sizeX, sizeZ, sizeY);	//Reverse Y<>Z for left to right handed system
@@ -626,8 +647,10 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 
 			//(numVoxels : 4 bytes )
 			//(each voxel: 1 byte x 4 : x, y, z, colorIndex ) x numVoxels
-			numVoxels = *((unsigned int*)fileDataPtr);
+			if (chunkSize < 4) return VOX_ERROR_INVALID_FORMAT;
+			numVoxels = Vox_ReadUInt(fileDataPtr);
 			fileDataPtr += sizeof(unsigned int);
+			if (numVoxels > (chunkSize - 4) / 4) return VOX_ERROR_INVALID_FORMAT;
 
 			while (numVoxels > 0)
 			{
@@ -636,7 +659,9 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 				vz = *((unsigned char*)fileDataPtr++);
 				vi = *((unsigned char*)fileDataPtr++);
 
-				Vox_SetVoxel(pvoxarray, vx, vz, pvoxarray->sizeZ-vy-1, vi); //Reverse Y<>Z for left to right handed system
+				// Iron: not a voxel outside the size
+				if (vx < pvoxarray->sizeX && vz < pvoxarray->sizeY && vy < pvoxarray->sizeZ)
+					Vox_SetVoxel(pvoxarray, vx, vz, pvoxarray->sizeZ-vy-1, vi); //Reverse Y<>Z for left to right handed system
 
 				numVoxels--;
 			}
@@ -644,6 +669,8 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 		else if (strcmp(szChunkName, "RGBA") == 0)
 		{
 			VoxColor col;
+
+			if (chunkSize < 255 * 4) return VOX_ERROR_INVALID_FORMAT;
 
 			//(each pixel: 1 byte x 4 : r, g, b, a ) x 256
 			for (int i = 0; i < 256 - 1; i++)
@@ -657,15 +684,15 @@ int Vox_LoadFromMemory(unsigned char* pvoxData, unsigned int voxDataSize, VoxArr
 			}
 
 		}
-		else
-		{
-			fileDataPtr += chunkSize;
-		}
+
+		fileDataPtr = endChunkPtr;
 	}
 
 	//////////////////////////////////////////////////////////
 	// Building Mesh
 	//   TODO compute globals indices array
+
+	if (pvoxarray->m_arrayChunks == 0) return VOX_ERROR_INVALID_FORMAT;	// Iron: no SIZE chunk
 
 	// Init Arrays
 	initArrayVector3(&pvoxarray->vertices, 3 * 1024);
@@ -720,6 +747,7 @@ void Vox_FreeArrays(VoxArray3D* voxarray)
 
 	// Free arrays
 	freeArrayVector3(&voxarray->vertices);
+	freeArrayVector3(&voxarray->normals);	// Iron: they were not freed
 	freeArrayUShort(&voxarray->indices);
 	freeArrayColor(&voxarray->colors);
 }

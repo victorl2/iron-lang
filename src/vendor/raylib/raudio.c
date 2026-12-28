@@ -294,6 +294,11 @@ typedef struct tagBITMAPINFOHEADER {
     #define AUDIO_DEVICE_PERIOD_SIZE_IN_FRAMES 0    // Device latency. 0 defaults to 10ms
 #endif
 
+// Iron: the highest rate music has. A file can ask for 4 GHz, and mixing one period of that takes seconds
+#ifndef MAX_MUSIC_SAMPLE_RATE
+    #define MAX_MUSIC_SAMPLE_RATE         768000
+#endif
+
 #ifndef MAX_AUDIO_BUFFER_POOL_CHANNELS
     #define MAX_AUDIO_BUFFER_POOL_CHANNELS    16    // Audio pool channels
 #endif
@@ -832,10 +837,14 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
             wave.sampleRate = wav.sampleRate;
             wave.sampleSize = 16;
             wave.channels = wav.channels;
+
+            // Iron: the header says how many frames there are. A byte holds two at the most (ADPCM, one channel),
+            // and the wave has the frames that could be read
+            if (wav.totalPCMFrameCount > 2ULL*dataSize) wave.frameCount = 2*(unsigned int)dataSize;
             wave.data = (short *)RL_MALLOC((size_t)wave.frameCount*wave.channels*sizeof(short));
 
             // NOTE: Forcing conversion to 16bit sample size on reading
-            drwav_read_pcm_frames_s16(&wav, wave.frameCount, (drwav_int16 *)wave.data);
+            if (wave.data != NULL) wave.frameCount = (unsigned int)drwav_read_pcm_frames_s16(&wav, wave.frameCount, (drwav_int16 *)wave.data);
         }
         else TRACELOG(LOG_WARNING, "WAVE: Failed to load WAV data");
 
@@ -854,11 +863,30 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
             wave.sampleRate = info.sample_rate;
             wave.sampleSize = 16;       // By default, ogg data is 16 bit per sample (short)
             wave.channels = info.channels;
-            wave.frameCount = (unsigned int)stb_vorbis_stream_length_in_samples(oggData);  // NOTE: It returns frames!
-            wave.data = (short *)RL_MALLOC(wave.frameCount*wave.channels*sizeof(short));
 
-            // NOTE: Get the number of samples to process (be careful! asking for number of shorts, not bytes!)
-            stb_vorbis_get_samples_short_interleaved(oggData, info.channels, (short *)wave.data, wave.frameCount*wave.channels);
+            // Iron: the length is what the last page says, true or not. The buffer grows with the frames that are
+            // decoded, up to that length, and the wave has those frames
+            unsigned int length = (unsigned int)stb_vorbis_stream_length_in_samples(oggData);  // NOTE: It returns frames!
+            unsigned int capacity = 0;
+
+            while (wave.frameCount < length)
+            {
+                if (wave.frameCount == capacity)
+                {
+                    capacity = (capacity == 0)? 1 << 18 : (capacity > length/2)? length : capacity*2;
+                    if (capacity > length) capacity = length;
+                    void *grown = RL_REALLOC(wave.data, (size_t)capacity*wave.channels*sizeof(short));
+                    if (grown == NULL) break;
+                    wave.data = grown;
+                }
+
+                // NOTE: Get the number of samples to process (be careful! asking for number of shorts, not bytes!)
+                unsigned int frames = capacity - wave.frameCount;
+                if (frames > (1 << 18)) frames = 1 << 18;
+                int read = stb_vorbis_get_samples_short_interleaved(oggData, info.channels, (short *)wave.data + (size_t)wave.frameCount*wave.channels, frames*wave.channels);
+                if (read <= 0) break;
+                wave.frameCount += read;
+            }
             stb_vorbis_close(oggData);
         }
         else TRACELOG(LOG_WARNING, "WAVE: Failed to load OGG data");
@@ -917,6 +945,13 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
     }
 #endif
     else TRACELOG(LOG_WARNING, "WAVE: Data format not supported");
+
+    // Iron: no frame could be decoded
+    if ((wave.data == NULL) || (wave.frameCount == 0))
+    {
+        RL_FREE(wave.data);
+        return (Wave){ 0 };
+    }
 
     TRACELOG(LOG_INFO, "WAVE: Data loaded successfully (%i Hz, %i bit, %i channels)", wave.sampleRate, wave.sampleSize, wave.channels);
 
@@ -1376,6 +1411,7 @@ Music LoadMusicStream(const char *fileName)
             music.ctxData = ctxWav;
             int sampleSize = ctxWav->bitsPerSample;
             if (ctxWav->bitsPerSample == 24) sampleSize = 16;   // Forcing conversion to s16 on UpdateMusicStream()
+            if (sampleSize != 16) sampleSize = 32;  // Iron: UpdateMusicStream() reads the other sizes (8, 64, ...) as f32
 
             music.stream = LoadAudioStream(ctxWav->sampleRate, sampleSize, ctxWav->channels);
             music.frameCount = (unsigned int)ctxWav->totalPCMFrameCount;
@@ -1531,6 +1567,15 @@ Music LoadMusicStream(const char *fileName)
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: [%s] File format not supported", fileName);
 
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
+
     if (!musicLoaded)
     {
         TRACELOG(LOG_WARNING, "FILEIO: [%s] Music file could not be opened", fileName);
@@ -1569,6 +1614,7 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
             music.ctxData = ctxWav;
             int sampleSize = ctxWav->bitsPerSample;
             if (ctxWav->bitsPerSample == 24) sampleSize = 16;   // Forcing conversion to s16 on UpdateMusicStream()
+            if (sampleSize != 16) sampleSize = 32;  // Iron: UpdateMusicStream() reads the other sizes (8, 64, ...) as f32
 
             music.stream = LoadAudioStream(ctxWav->sampleRate, sampleSize, ctxWav->channels);
             music.frameCount = (unsigned int)ctxWav->totalPCMFrameCount;
@@ -1724,6 +1770,7 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
             ctxMod->modfile = newData;
             if (jar_mod_load(ctxMod, (void *)ctxMod->modfile, dataSize)) result = dataSize;
         }
+        else RL_FREE(newData);      // Iron
 
         if (result > 0)
         {
@@ -1744,6 +1791,15 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
     }
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: Data format not supported");
+
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
 
     if (!musicLoaded)
     {
@@ -1899,6 +1955,14 @@ void SeekMusicStream(Music music, float position)
     ma_mutex_unlock(&AUDIO.System.lock);
 }
 
+// Iron: whether to give up on a music that is read from its start again and again and has no frame there
+static bool StartAgainFails(int frameCountRead, bool *startAgain)
+{
+    if ((frameCountRead <= 0) && *startAgain) return true;
+    *startAgain = (frameCountRead <= 0);
+    return false;
+}
+
 // Update (re-fill) music buffers if data already processed
 void UpdateMusicStream(Music music)
 {
@@ -1947,6 +2011,7 @@ void UpdateMusicStream(Music music)
 
         int frameCountStillNeeded = framesToStream;
         int frameCountReadTotal = 0;
+        bool startAgain = false;    // Iron: the music was at its start, and no frame came
 
         switch (music.ctxType)
         {
@@ -1961,6 +2026,7 @@ void UpdateMusicStream(Music music)
                         frameCountReadTotal += frameCountRead;
                         frameCountStillNeeded -= frameCountRead;
                         if (frameCountStillNeeded == 0) break;
+                        if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                         else drwav_seek_to_first_pcm_frame((drwav *)music.ctxData);
                     }
                 }
@@ -1972,6 +2038,7 @@ void UpdateMusicStream(Music music)
                         frameCountReadTotal += frameCountRead;
                         frameCountStillNeeded -= frameCountRead;
                         if (frameCountStillNeeded == 0) break;
+                        if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                         else drwav_seek_to_first_pcm_frame((drwav *)music.ctxData);
                     }
                 }
@@ -1986,6 +2053,7 @@ void UpdateMusicStream(Music music)
                     frameCountReadTotal += frameCountRead;
                     frameCountStillNeeded -= frameCountRead;
                     if (frameCountStillNeeded == 0) break;
+                    if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                     else stb_vorbis_seek_start((stb_vorbis *)music.ctxData);
                 }
             } break;
@@ -1999,6 +2067,7 @@ void UpdateMusicStream(Music music)
                     frameCountReadTotal += frameCountRead;
                     frameCountStillNeeded -= frameCountRead;
                     if (frameCountStillNeeded == 0) break;
+                    if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                     else drmp3_seek_to_start_of_stream((drmp3 *)music.ctxData);
                 }
             } break;
@@ -2055,6 +2124,9 @@ void UpdateMusicStream(Music music)
         #endif
             default: break;
         }
+
+        // Iron: silence where no frame came, the buffer has those of another time
+        if (startAgain && (frameCountStillNeeded > 0)) memset((char *)AUDIO.System.pcmBuffer + frameCountReadTotal*frameSize, 0, frameCountStillNeeded*frameSize);
 
         UpdateAudioStreamInLockedState(music.stream, AUDIO.System.pcmBuffer, framesToStream);
     }
@@ -2122,7 +2194,7 @@ float GetMusicTimePlayed(Music music)
             int framesInBuffers = framesInFirstBuffer + framesInSecondBuffer;
             if (((unsigned int)framesInBuffers > music.frameCount) && !music.looping) framesInBuffers = music.frameCount;
             int framesSentToMix = music.stream.buffer->frameCursorPos%subBufferSize;
-            int framesPlayed = (framesProcessed - framesInBuffers + framesSentToMix)%(int)music.frameCount;
+            int framesPlayed = (music.frameCount == 0)? 0 : (framesProcessed - framesInBuffers + framesSentToMix)%(int)music.frameCount;
             if (framesPlayed < 0) framesPlayed += music.frameCount;
             secondsPlayed = (float)framesPlayed/music.stream.sampleRate;
             ma_mutex_unlock(&AUDIO.System.lock);

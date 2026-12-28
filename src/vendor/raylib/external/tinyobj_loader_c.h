@@ -158,6 +158,8 @@ static int until_space(const char *token) {
 static unsigned int length_until_newline(const char *token, unsigned int n) {
   unsigned int len = 0;
 
+  if (n == 0) return 0; /* Iron: nothing after the word */
+
   /* Assume token[n-1] = '\0' */
   for (len = 0; len < n - 1; len++) {
     if (token[len] == '\n') {
@@ -194,6 +196,8 @@ static int my_atoi(const char *c) {
     c++;
   }
   while (((*c) >= '0') && ((*c) <= '9')) { /* isdigit(*c) */
+    /* Iron: more than an int holds is an index no file has */
+    if (value > (0x7fffffff - 9) / 10) value = 0x7fffffff / 10 - 1;
     value *= 10;
     value += (int)(*c - '0');
     c++;
@@ -390,8 +394,10 @@ static int tryParseDouble(const char *s, const char *s_end, double *result) {
     read = 0;
     end_not_reached = (curr != s_end);
     while (end_not_reached && IS_DIGIT(*curr)) {
-      exponent *= 10;
-      exponent += (int)(*curr - 0x30);
+      if (exponent < 1000) { /* Iron: more is infinite, or 0, as well */
+        exponent *= 10;
+        exponent += (int)(*curr - 0x30);
+      }
       curr++;
       read++;
       end_not_reached = (curr != s_end);
@@ -508,6 +514,9 @@ char *dynamic_fgets(char **buf, unsigned int *size, FILE *file) {
   }
 
   do {
+    /* Iron: a line that is not full ends the file, or has a 0 in it */
+    if (strlen(*buf) + 1 < *size) break;
+
     old_size = *size;
     *size *= 2;
     *buf = (char*)TINYOBJ_REALLOC(*buf, *size);
@@ -609,7 +618,8 @@ static int hash_table_insert_value(unsigned long hash, long value, hash_table_t*
   {
     if (i >= hash_table->capacity)
       return HASH_TABLE_ERROR;
-    index = (start_index + (i * i)) % hash_table->capacity; 
+    /* Iron: one after another, was i * i, which does not reach every free entry */
+    index = (start_index + i) % hash_table->capacity;
   }
 
   entry = hash_table->entries + index;
@@ -722,6 +732,23 @@ static tinyobj_material_t *tinyobj_material_add(tinyobj_material_t *prev,
   return dst;
 }
 
+/* Iron: the names of a material, which a second line of the same kind replaces */
+static void free_material_names(tinyobj_material_t *material) {
+  TINYOBJ_FREE(material->name);
+  TINYOBJ_FREE(material->ambient_texname);
+  TINYOBJ_FREE(material->diffuse_texname);
+  TINYOBJ_FREE(material->specular_texname);
+  TINYOBJ_FREE(material->specular_highlight_texname);
+  TINYOBJ_FREE(material->bump_texname);
+  TINYOBJ_FREE(material->displacement_texname);
+  TINYOBJ_FREE(material->alpha_texname);
+}
+
+static void replace_name(char **name, char *new_name) {
+  TINYOBJ_FREE(*name);
+  *name = new_name;
+}
+
 static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
                                             unsigned int *num_materials_out,
                                             const char *filename,
@@ -779,6 +806,7 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
         num_materials++;
       } else {
         has_previous_material = 1;
+        free_material_names(&material); /* Iron: of lines before the first newmtl */
       }
 
       /* initial temporary material */
@@ -789,9 +817,10 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
 #ifdef _MSC_VER
       sscanf_s(token, "%s", namebuf, (unsigned)_countof(namebuf));
 #else
-      sscanf(token, "%s", namebuf);
+      /* Iron: a name longer than the buffer, or none */
+      if (sscanf(token, "%4095s", namebuf) != 1) namebuf[0] = '\0';
 #endif
-      material.name = my_strdup(namebuf, (unsigned int) (line_end - token));
+      material.name = my_strdup(namebuf, (unsigned int) strlen(namebuf));
 
       /* Add material to material table */
       if (material_table)
@@ -892,56 +921,56 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
     /* ambient texture */
     if ((0 == strncmp(token, "map_Ka", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.ambient_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.ambient_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* diffuse texture */
     if ((0 == strncmp(token, "map_Kd", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.diffuse_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.diffuse_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* specular texture */
     if ((0 == strncmp(token, "map_Ks", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.specular_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.specular_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* specular highlight texture */
     if ((0 == strncmp(token, "map_Ns", 6)) && IS_SPACE(token[6])) {
       token += 7;
-      material.specular_highlight_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.specular_highlight_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* bump texture */
     if ((0 == strncmp(token, "map_bump", 8)) && IS_SPACE(token[8])) {
       token += 9;
-      material.bump_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.bump_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* alpha texture */
     if ((0 == strncmp(token, "map_d", 5)) && IS_SPACE(token[5])) {
       token += 6;
-      material.alpha_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.alpha_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* bump texture */
     if ((0 == strncmp(token, "bump", 4)) && IS_SPACE(token[4])) {
       token += 5;
-      material.bump_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.bump_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
     /* displacement texture */
     if ((0 == strncmp(token, "disp", 4)) && IS_SPACE(token[4])) {
       token += 5;
-      material.displacement_texname = my_strdup(token, (unsigned int) (line_end - token));
+      replace_name(&material.displacement_texname, my_strdup(token, (unsigned int) (line_end - token)));
       continue;
     }
 
@@ -954,6 +983,8 @@ static int tinyobj_parse_and_index_mtl_file(tinyobj_material_t **materials_out,
     /* Flush last material element */
     materials = tinyobj_material_add(materials, num_materials, &material);
     num_materials++;
+  } else {
+    free_material_names(&material);
   }
 
   (*num_materials_out) = num_materials;
@@ -1016,11 +1047,15 @@ typedef struct {
   CommandType type;
 } Command;
 
+/* Iron: a line, or a face, that is longer than there is room for gives -1.
+ * It was an assertion, and without assertions a write past the buffer. */
 static int parseLine(Command *command, const char *p, unsigned int p_len,
                      int triangulate) {
   char linebuf[4096];
   const char *token;
-  assert(p_len < 4095);
+
+  command->type = COMMAND_EMPTY;
+  if (p_len >= 4095) return p[0] == '#' ? 0 : -1;
 
   memcpy(linebuf, p, p_len);
   linebuf[p_len] = '\0';
@@ -1088,6 +1123,7 @@ static int parseLine(Command *command, const char *p, unsigned int p_len,
       tinyobj_vertex_index_t vi = parseRawTriple(&token);
       skip_space_and_cr(&token);
 
+      if (num_f == TINYOBJ_MAX_FACES_PER_F_LINE) return -1;
       f[num_f] = vi;
       num_f++;
     }
@@ -1098,11 +1134,13 @@ static int parseLine(Command *command, const char *p, unsigned int p_len,
       unsigned int k;
       unsigned int n = 0;
 
-      tinyobj_vertex_index_t i0 = f[0];
+      tinyobj_vertex_index_t i0;
       tinyobj_vertex_index_t i1;
-      tinyobj_vertex_index_t i2 = f[1];
+      tinyobj_vertex_index_t i2;
 
-      assert(3 * num_f < TINYOBJ_MAX_FACES_PER_F_LINE);
+      if (num_f < 3) num_f = 0; /* Iron: a point or a line has no triangle */
+      if (num_f > 0 && 3 * (num_f - 2) > TINYOBJ_MAX_FACES_PER_F_LINE) return -1;
+      if (num_f > 0) { i0 = f[0]; i2 = f[1]; }
 
       for (k = 2; k < num_f; k++) {
         i1 = i2;
@@ -1119,7 +1157,6 @@ static int parseLine(Command *command, const char *p, unsigned int p_len,
 
     } else {
       unsigned int k = 0;
-      assert(num_f < TINYOBJ_MAX_FACES_PER_F_LINE);
       for (k = 0; k < num_f; k++) {
         command->f[k] = f[k];
       }
@@ -1271,7 +1308,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         line_infos[line_no].len = i - prev_pos;
          
 // ---- QUICK BUG FIX : https://github.com/raysan5/raylib/issues/3473
-        if ( i > 0 && buf[i-1] == '\r' ) line_infos[line_no].len--;
+        if ( line_infos[line_no].len > 0 && buf[i-1] == '\r' ) line_infos[line_no].len--;
 // --------
 
         prev_pos = i + 1;
@@ -1289,11 +1326,17 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   create_hash_table(HASH_TABLE_DEFAULT_SIZE, &material_table);
 
   /* 2. parse each line */
+  int refused = 0;
   {
     unsigned int i = 0;
     for (i = 0; i < num_lines; i++) {
       int ret = parseLine(&commands[i], &buf[line_infos[i].pos],
                           line_infos[i].len, flags & TINYOBJ_FLAG_TRIANGULATE);
+      if (ret < 0) {
+        fprintf(stderr, "TINYOBJ: line %u is too long, or a face of too many corners\n", i + 1);
+        refused = 1;
+        break;
+      }
       if (ret) {
         if (commands[i].type == COMMAND_V) {
           num_v++;
@@ -1316,6 +1359,12 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   /* line_infos are not used anymore. Release memory. */
   if (line_infos) {
     TINYOBJ_FREE(line_infos);
+  }
+
+  if (refused) {
+    TINYOBJ_FREE(commands);
+    destroy_hash_table(&material_table);
+    return TINYOBJ_ERROR_INVALID_PARAMETER;
   }
 
   /* Load material(if exits) */
