@@ -3343,9 +3343,10 @@ bool IronTaskCancelled(void);   /* Tasks.cancelled() */
 /* How long a wait that cannot be woken may last before it looks at the
  * request again: `ms` itself in a task nobody can ask to stop. */
 int  iron_task_wait_slice(int ms);
-/* Sleeps until the time is over or the task is asked to stop. False (and no
- * sleep) in a task nobody can ask to stop. */
-bool iron_task_sleep_ms(int64_t ms);
+/* Can the task this thread runs be asked to stop? */
+bool iron_task_in_group(void);
+/* In such a task: waits until the time is over or the task is asked to stop. */
+void iron_task_sleep_ms(int64_t ms);
 
 /* The tasks given to one await_within, all or race. `add` takes them over
  * from their handles, the wait gives them back finished and ends the watch. */

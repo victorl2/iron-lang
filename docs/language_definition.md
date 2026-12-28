@@ -11405,7 +11405,7 @@ before:
 
 | Wait | In a task that is asked to stop |
 |---|---|
-| `Time.sleep(ms)` | returns early |
+| `Time.sleep(ms)`, `Time.sleep_ns(ns)` | returns early |
 | `ch.recv_or_stop() -> T?` | gives `null`, also when messages are queued: they stay in the channel. Otherwise it is `next` (7.2). Not for a channel whose element type is optional (`E0220`), where `null` could be a message |
 | `ch.send_or_stop(v) -> Bool` | gives up where it would have to wait for room, and says whether it sent. With room it sends, unless the channel is closed (7.2). When it gives `false` the value is dropped |
 | a socket, HTTP, a WebSocket, MySQL | `Err` with the case `Cancelled` of its error enum. A call made after the task was asked sends nothing and takes nothing; one under way ends at its next wait, within about ten milliseconds. `Cancelled` says what is known: the bytes written, the phase of the request, whether the statement can have reached the server ([networking](networking.md), [MySQL](mysql.md)) |
@@ -12828,7 +12828,8 @@ true
 (milliseconds since the Unix epoch), `Time.now_ms() -> Int`
 and `Time.now_ns() -> Int` (milliseconds and nanoseconds of a monotonic clock
 with an arbitrary origin, for measuring durations), `Time.sleep(ms:
-Int)`, `Time.since(start: Float) -> Float` (seconds elapsed since a
+Int)`<!-- unreleased -->, `Time.sleep_ns(ns: Int)` (the same sleep for a time in
+nanoseconds: `Time.sleep_ns(due - Time.now_ns())` sleeps until a deadline)<!-- /unreleased -->, `Time.since(start: Float) -> Float` (seconds elapsed since a
 `Time.now()` value), and `Time.Timer(seconds: Float) -> Timer` with the
 fields `elapsed_ms` and `duration_ms` and the methods `done() -> Bool`,
 `update(dt: Float)` and `reset()` (the last two need a `var` timer).
@@ -12866,6 +12867,10 @@ depends on the system and on its load: on an idle machine `Time.sleep(1)`
 takes between one and two milliseconds on Linux and on Windows 10 (version
 1803) and later. On an older Windows a sleep ends on a tick of the system
 timer, up to 15.6 ms after its time.
+
+What is said of `Time.sleep` holds for `Time.sleep_ns` too. Linux adds up to
+50 microseconds to a sleep by itself, and Windows counts in steps of 100
+nanoseconds, so a very short sleep is mostly the system's part.
 
 <!-- /unreleased -->
 `Duration` is a length of time in nanoseconds, negative for a step toward

@@ -1244,13 +1244,10 @@ int iron_task_wait_slice(int ms) {
     return current_token && ms > IRON_CANCEL_SLICE_MS ? IRON_CANCEL_SLICE_MS : ms;
 }
 
-bool iron_task_sleep_ms(int64_t ms) {
+bool iron_task_in_group(void) { return current_token != NULL; }
+
+void iron_task_sleep_ms(int64_t ms) {
     IronTaskToken *t = current_token;
-    if (!t) return false;
-    if (ms <= 0) {
-        iron_sched_point();
-        return true;
-    }
     iron_mutex_t lock;
     iron_cond_t cond;
     IRON_MUTEX_INIT(lock);
@@ -1272,7 +1269,6 @@ bool iron_task_sleep_ms(int64_t ms) {
     waiter_remove(t, &w);
     IRON_COND_DESTROY(cond);
     IRON_MUTEX_DESTROY(lock);
-    return true;
 }
 
 /* ── Iron_Handle (spawn / await) ─────────────────────────────────────────── */
