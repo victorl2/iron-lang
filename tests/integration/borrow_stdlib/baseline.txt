@@ -17,7 +17,7 @@ module float.iron verified=0 vouched=0 foreign=1
 module hint.iron verified=0 vouched=0 foreign=2
 module http.iron verified=12 vouched=0 foreign=54
 module int.iron verified=0 vouched=0 foreign=2
-module io.iron verified=14 vouched=0 foreign=22
+module io.iron verified=15 vouched=0 foreign=23
 module json.iron verified=219 vouched=0 foreign=84
 module kernels/http_head.iron verified=11 vouched=0 foreign=0
 module kernels/json.iron verified=45 vouched=1 foreign=19
