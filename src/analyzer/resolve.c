@@ -2348,10 +2348,10 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
-    "arena", "atomic", "box", "channel", "compress", "crypto", "decimal", "encoding", "filehandle", "float",
+    "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "decimal", "encoding", "filehandle", "float",
     "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math",
     "ml", "mutex", "mysql", "net", "os",
-    "ptr", "raylib", "rwlock", "set", "string", "time", "url",
+    "ptr", "raylib", "rwlock", "set", "string", "testing", "time", "url",
     "websocket", NULL
 };
 
@@ -2459,8 +2459,9 @@ static bool in_prelude(const char *file) {
 /* The standard library modules a program names only after importing them
  * (manual 5.9). */
 static const char *const k_import_modules[] = {
+    "testing",
     "math", "io", "time", "log", "hint", "os", "atomic", "net", "http", "websocket", "url",
-    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", NULL
+    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", "binary", NULL
 };
 
 /* The module of k_import_modules that the prelude file `file` belongs to

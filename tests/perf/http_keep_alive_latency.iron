@@ -31,7 +31,7 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
             val sent = HttpConnection.send_response_keep_alive(connection, Http.json_response(200, body), request.keep_alive, 5000)
             if sent.is_ok() and request.keep_alive {
                 -- a connection the poller cannot take back is closed by park
-                val parked = poller.park(connection)
+                val _ = poller.park(connection)
             } else {
                 poller.discard(connection)
             }

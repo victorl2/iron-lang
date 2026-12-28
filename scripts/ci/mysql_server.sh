@@ -103,15 +103,20 @@ port_open() {
     (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
 }
 
+# Whether process $1 runs. A stopped server can stay behind as a zombie
+# where PID 1 does not reap.
+running() {
+    kill -0 "$1" 2>/dev/null || return 1
+    case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$1/status" 2>/dev/null) in
+        Z|X) return 1 ;;
+    esac
+}
+
 server_pid() {
     local pid
     [ -f "$dir/mysqld.pid" ] || return 1
     pid=$(cat "$dir/mysqld.pid" 2>/dev/null) || return 1
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
-    # A stopped server can stay behind as a zombie where PID 1 does not reap.
-    case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$pid/status" 2>/dev/null) in
-        Z|X) return 1 ;;
-    esac
+    [ -n "$pid" ] && running "$pid" || return 1
     echo "$pid"
 }
 
@@ -155,11 +160,12 @@ command)
 stop)
     if pid=$(server_pid); then
         kill "$pid" 2>/dev/null || true
+        # By its number: mysqld removes the pid file before it has ended.
         for _ in $(seq 1 600); do
-            server_pid >/dev/null || break
+            running "$pid" || break
             sleep 0.1
         done
-        if pid=$(server_pid); then
+        if running "$pid"; then
             echo "mysql_server.sh: mysqld $pid did not stop in 60 s; killing it" >&2
             kill -9 "$pid" 2>/dev/null || true
             sleep 0.5

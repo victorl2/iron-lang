@@ -1432,7 +1432,10 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 {
     Vector2 textSize = { 0 };
 
-    if ((font.texture.id == 0) || (text == NULL) || (text[0] == '\0')) return textSize; // Security check
+    // Iron: what is read is the glyphs, not the texture: a font loaded without a window has no texture
+    // and is measured too, or ImageTextEx() would draw nothing with it (#1938)
+    if ((font.glyphs == NULL) || (font.recs == NULL) || (font.glyphCount <= 0) || (font.baseSize <= 0) ||
+        (text == NULL) || (text[0] == '\0')) return textSize; // Security check
 
     int size = TextLength(text);    // Get size in bytes of text
     int tempByteCounter = 0;        // Used to count longer text line num chars

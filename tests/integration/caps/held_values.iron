@@ -1,0 +1,91 @@
+-- What an interface or a function value holds ends in the function that
+-- owns the value, and one that is only lent the value has none of the
+-- capabilities of those blocks (#1776): Noisy's `drop` and `copy` print.
+object Noisy {
+    val id: Int
+    drop {
+        println("dropped {self.id}")
+    }
+    copy {
+        println("copied {self.id}")
+    }
+}
+
+interface Thing {
+    readonly func num() -> Int
+}
+
+patch object Noisy impl Thing {
+    readonly func num() -> Int {
+        return 1
+    }
+}
+
+-- No object that implements it has a block.
+interface Quiet {
+    readonly func num() -> Int
+}
+
+object Still impl Quiet {
+    val id: Int
+    readonly func num() -> Int {
+        return self.id
+    }
+}
+
+object Holder {
+    val q: Quiet
+}
+
+//iron:caps none
+func lent(t: Thing) -> Int {
+    return t.num()
+}
+
+//iron:caps none
+func lent_on(t: Thing) -> Int {
+    return lent(t) + 1
+}
+
+//iron:caps none
+func apply(f: func(Int) -> Int, x: Int) -> Int {
+    return f(x)
+}
+
+//iron:caps none
+func apply_on(f: func(Int) -> Int, x: Int) -> Int {
+    val g = f
+    return apply(f, x) + g(x)
+}
+
+-- No closure with two parameters holds a value with a block.
+//iron:caps none
+func fold(xs: [Int]) -> Int {
+    var step: func(Int, Int) -> Int = func(a: Int, b: Int) -> Int { return a + b }
+    step = func(a: Int, b: Int) -> Int { return a * b }
+    var total = 1
+    for x in xs {
+        total = step(total, x)
+    }
+    return total
+}
+
+//iron:caps none
+func quiet() -> Int {
+    val h = Holder(Still(3))
+    var all: [Quiet] = [Still(4)]
+    all = []
+    return h.q.num() + all.len()
+}
+
+func adder(n: Noisy) -> func(Int) -> Int {
+    return func(x: Int) -> Int { return x + n.id }
+}
+
+func main() {
+    val t: Thing = Noisy(1)
+    println("{lent(t)} {lent_on(t)}")
+    val f = adder(Noisy(2))
+    println("{apply(f, 10)} {apply_on(f, 20)}")
+    println("{fold([2, 3])} {quiet()}")
+}

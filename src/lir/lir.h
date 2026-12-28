@@ -288,6 +288,12 @@ struct IronLIR_Instr {
              * under -Werror=switch-enum and stay untouched. Default NULL
              * via alloc_instr's memset. */
             const char *global_name;
+            /* With global_name: a local of `main` that the frame loop of a
+             * web build goes on using (web_main_loop_split.c), and not a
+             * module-level binding. The static is declared by the first
+             * function that names it, and `_vN` is a macro for it, so the
+             * emitter reads and writes it as it does a local. */
+            bool        frame_static;
             IronLIR_ValueId reference_param; /* slot aliases this incoming var parameter, or zero */
             /* The slot is the caller's place of the parameter
              * reference_param names (IronLIR_Func.param_lends_source): it
@@ -425,6 +431,10 @@ struct IronLIR_Instr {
              * if a future extern happens to share a prefix but takes its
              * receiver by value. */
             bool            self_by_addr;
+            /* The first argument is a captured `heap` or arena binding whose
+             * value is given up in its cell: the handle is checked before
+             * the call, as the store that follows checks it (#2865). */
+            bool            checks_cell;
             /* A `$copy` or `$drop` of an operand kept only because the
              * function named here may change the place it was read from
              * (#2050): iron_lir_hold_lent_params removes the pair when that
@@ -483,6 +493,15 @@ struct IronLIR_Instr {
              * the call is made (#3027): the read its bytes come from was
              * made for it alone and goes with it (prune_iter_pins). */
             bool            own_read;
+            /* On a `$lent_guard` (#3106): the operand is the variable of a
+             * `for` loop or a part of it in its bytes, so a value that is
+             * lent where it lies (an object declared `nocopy`) is lent as
+             * the loop's copy, and what a copy records is recorded where
+             * the element is. False on every other call. */
+            bool            of_loop_copy;
+            /* With `of_loop_copy`: only that record is made, and releasing
+             * the object where the element is stops nothing. */
+            bool            records_only;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -570,6 +589,12 @@ struct IronLIR_Instr {
              * the place is no optional (IRON_LENT_PLAIN_BIT, #3180). NULL
              * when there is none. */
             bool           *args_plain;
+            /* Which of them are given to a `var` parameter whose type is a
+             * handle (`shared T`, `weak T`): args[i] is or reads the
+             * handle, and the callee is given the address of the place
+             * that keeps it, not the handle, which is the address of the
+             * object (#2109). NULL when none is. */
+            bool           *args_handle_place;
             /* The callee may take a view of an argument it is given by
              * address (IronLIR_Func.param_lends_source, #2781): the view
              * outlives the call, so each such address is of a place or of
@@ -796,6 +821,10 @@ struct IronLIR_Instr {
             /* The value `free` drops: the cell is checked as `free` checks
              * it (iron_heap_free_check), not as a read (#2978). */
             bool               for_free;
+            /* The name of a binding made with `heap` or in an arena: its
+             * address is that of the cell. Any other read is a copy, with an
+             * address of its own (#2393). */
+            bool               names_cell;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.
@@ -990,7 +1019,7 @@ struct IronLIR_Func {
      * from, NULL for lambdas, spawn bodies and glue (#1133). */
     const struct Iron_Node *source_decl;
 
-    /* PARM-02: see the block comment above web_frame_captures. */
+    /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
     bool              *param_is_var;
     bool              *param_is_lent; /* const pointer to caller storage */
     /* A parameter that is given the address of the caller's place beside
@@ -1000,11 +1029,6 @@ struct IronLIR_Func {
      * function takes of the parameter is taken at the address (an ALLOCA
      * with source_param). NULL: none. */
     bool              *param_lends_source;
-
-    /* The var parameter flags select the C by-reference ABI and exclude caller-owned storage from value optimizations. */
-    Iron_CaptureEntry *web_frame_captures;
-    int                web_frame_capture_count;
-    IronLIR_ValueId   *web_frame_slots;  /* the ALLOCA of each web_frame_captures entry */
 
     /* Phase 20 PTR-10 (Plan 20-02b): propagated from
      * IronHIR_Func.takes_local_addr (which mirrors Iron_FuncDecl /
@@ -1102,6 +1126,9 @@ struct IronLIR_Module {
      * memsets the struct, so builds without globals are byte-identical). */
     IronLIR_Global    *globals;
     int                global_count;
+    /* One round of the frame loop of a web build, made from `main` by
+     * iron_lir_web_main_loop_split; NULL when there is no such loop. */
+    IronLIR_Func      *web_frame;
     /* Mirror of IronHIR_Module.library_inits (arena-owned). */
     const char       **library_inits;
     int                library_init_count;
@@ -1120,6 +1147,10 @@ struct IronLIR_Module {
     bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
+    /* An object declared `nocopy` can end with a function value: a closure
+     * of the module owns a share of a variable or a handle one can lie in
+     * (#3234, type_ends_nocopy in hir_to_lir.c). */
+    bool               closures_end_nocopy;
     /* The interfaces whose `[I, unordered]` loops hir_to_lir wrote by
      * position (#2286, iron_lir_ifaces_changed_by_position): such a loop
      * reads each element through the order of the list, and the emitter
@@ -1136,6 +1167,9 @@ struct IronLIR_Module {
     /* Test build (`ironc build --test`): the test names and their functions,
      * in declaration order; the emitted main dispatches to them. */
     bool          test_mode;
+    /* Some function pins a view (`$view_pin`): a write over a short text a
+     * view may read is looked at (IRON_VIEW_TEXT_CHECK). */
+    bool          pins_views;
     const char  **test_names;
     const char  **test_funcs;
     int           test_count;
@@ -1356,6 +1390,9 @@ void iron_lir_phi_add_incoming(IronLIR_Instr *phi, IronLIR_ValueId value,
 /* Helpers */
 bool iron_lir_is_terminator(IronLIR_InstrKind kind);
 
+/* Set preds and succs of every block from the terminators (lir_optimize.c). */
+void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn);
+
 /* Fixed operands followed by the instruction's variable-length operands.
  * Both the optimizer and verifier must see every use of a value. */
 typedef struct {
@@ -1408,6 +1445,11 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
  * Call it again with the result for the next one the first lies in. */
 IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
                                             IronLIR_ValueId *element);
+/* The same for the place argument `i` of `call` is given by address. The
+ * place of a handle that a null check narrowed is the value of the
+ * optional, where a receiver is the object behind the handle (#2109). */
+IronLIR_ValueId iron_lir_argument_pinned_below(IronLIR_Func *fn, IronLIR_Instr *call, int i,
+                                               IronLIR_ValueId *element);
 /* Whether `in` writes a value whose bytes may hold the flag of an
  * optional (iron_type_stores_optional) to a place a call could have
  * pinned: not a field of the object an `init` is making, and not a local

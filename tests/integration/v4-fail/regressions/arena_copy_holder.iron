@@ -1,0 +1,10 @@
+-- @expected-error: E0286
+-- An object that holds an arena has one owner, as one that holds a lock (#1872).
+object Pool1 {
+    val a: Arena
+}
+func main() {
+    val p = Pool1(Arena(1024))
+    val q = p
+    println("{q.a.capacity()}")
+}

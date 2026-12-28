@@ -1,0 +1,106 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func id() -> String
+    func grow()
+}
+object Small impl Shape {
+    var s: String
+    init(i: Int) { self.s = name(i) }
+    readonly func id() -> String { return "small " + self.s }
+    func grow() { self.s += "+" }
+}
+object Big impl Shape {
+    var s: String
+    var xs: [String]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    init(i: Int) { self.s = name(i)  self.xs = [name(i + 100)]  self.a = 1  self.b = 1  self.c = 1  self.d = 1  self.e = 1  self.f = 1  self.g = 1 }
+    readonly func id() -> String { return "big " + self.s + " {self.xs.len()}" }
+    func grow() { self.s += "+"  self.xs.push(self.s) }
+    drop { println("drop big {self.s}") }
+}
+object Box2 { var h: Shape
+ init(h: Shape) { self.h = h.copy() } }
+var kept: [Shape] = []
+var one: Shape = Small(0)
+func binds(var o: Shape) {
+    val a = o.copy()
+    o.grow()
+    println("binds {a.id()} | {o.id()}")
+}
+func pushes(var o: Shape) {
+    kept.push(o.copy())
+    o.grow()
+    println("pushes {kept[kept.len() - 1].id()} | {o.id()}")
+}
+func returns(var o: Shape) -> Shape { return o.copy() }
+func global(var o: Shape) { one = o.copy()
+ o.grow()
+ println("global {one.id()}") }
+func field(var o: Shape) -> Box2 { return Box2(o) }
+func literal(var o: Shape) { val l = [o.copy(), o.copy()]
+ o.grow()
+ println("literal {l[0].id()} {l[1].id()}") }
+func swaps(var o: Shape, var p: Shape) { val t = o.copy()
+ o = p.copy()
+ p = t.copy()
+ println("swaps {o.id()} | {p.id()}") }
+func itself(var o: Shape) { o = o.copy()
+ println("itself {o.id()}") }
+func handed(var o: Shape) { binds(o) }
+func optional(var o: Shape) { val q: Shape? = o.copy()
+ if q != null { println("optional {q.id()}") } }
+func show(s: Shape, f: func() -> Void) { f()
+ println("show {s.id()}") }
+func lends(var o: Shape) { show(o, func() { println("in") }) }
+func matches(var o: Shape) {
+    match o {
+        Small(s) -> { println("matches small {s.s}") }
+        Big(b) -> { println("matches big {b.s}")
+            o.grow() }
+    }
+    if o is Big { println("is big") }
+}
+func copies(var o: Shape) { val c = o.copy()
+ o = c.copy()
+ println("copies {o.id()}") }
+func loops(var o: Shape) { for i in range(3) { if o is Big { o.grow() } }
+ println("loops {o.id()}") }
+func all(var o: Shape) {
+    binds(o)
+    pushes(o)
+    val r = returns(o)
+    println("returned {r.id()}")
+    global(o)
+    val b = field(o)
+    println("field {b.h.id()}")
+    literal(o)
+    itself(o)
+    handed(o)
+    optional(o)
+    lends(o)
+    matches(o)
+    copies(o)
+    loops(o)
+}
+func main() {
+    var b = Big(1)
+    all(b)
+    println("b {b.id()}")
+    var xs: [Shape] = [Small(2), Big(3), Big(4)]
+    all(xs[0])
+    all(xs[1])
+    var bs: [Big, layout: soa] = [Big(5), Big(6)]
+    all(bs[1])
+    var u: Shape = Big(7)
+    all(u)
+    swaps(bs[0], bs[1])
+    swaps(u, b)
+    swaps(xs[0], xs[1])
+    println("end")
+}

@@ -1,0 +1,12 @@
+-- B3 (#3081): a view of a bounded vector in an element: the vector that
+-- comes to its place may be shorter.
+func s(i: Int) -> String { return "s{i}" }
+object Small { val xs: [String; <=3] }
+var g: [Small] = [Small([s(1), s(2)]), Small([s(3)])]
+func change() { g.reverse() }
+//iron:borrow
+func main() {
+    val v = g[0].xs.view()
+    change()
+    println(v[1])
+}

@@ -349,6 +349,9 @@ typedef enum {
 // Iron: a callback that is given back the value it was registered with. AudioCallback has no such parameter,
 // so a caller with a closure needs a C function for each registration, and has as many as it was compiled with
 typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
+// Iron: called once with that value when nothing will call the callback with it again, and never with
+// AUDIO.System.lock held: what the value keeps may end with it, and use the audio functions as it does (#1943)
+typedef void (*AudioContextRelease)(void *context);
 
 // Audio buffer struct
 struct rAudioBuffer {
@@ -359,6 +362,7 @@ struct rAudioBuffer {
     AudioCallback callback;         // Audio buffer callback for buffer filling on audio threads
     AudioContextCallback contextCallback;   // Iron: the same with a value of the caller's, used when callback is NULL
     void *context;
+    AudioContextRelease release;    // Iron: may be NULL
     rAudioProcessor *processor;     // Audio processor
 
     float volume;                   // Audio buffer volume
@@ -387,6 +391,7 @@ struct rAudioProcessor {
     AudioCallback process;          // Processor callback function
     AudioContextCallback contextProcess;    // Iron: the same with a value of the caller's, used when process is NULL
     void *context;
+    AudioContextRelease release;    // Iron: may be NULL
     rAudioProcessor *next;          // Next audio processor on the list
     rAudioProcessor *prev;          // Previous audio processor on the list
 };
@@ -469,6 +474,8 @@ void SetAudioBufferPan(AudioBuffer *buffer, float pan);
 void TrackAudioBuffer(AudioBuffer *buffer);
 void UntrackAudioBuffer(AudioBuffer *buffer);
 
+static void FreeAudioProcessors(rAudioProcessor *processor);    // Iron
+
 //----------------------------------------------------------------------------------
 // Module Functions Definition - Audio Device initialization and Closing
 //----------------------------------------------------------------------------------
@@ -480,7 +487,14 @@ void InitAudioDevice(void)
     ma_context_config ctxConfig = ma_context_config_init();
     ma_log_callback_init(OnLog, NULL);
 
-    ma_result result = ma_context_init(NULL, 0, &ctxConfig, &AUDIO.System.context);
+    // Iron: IRON_RAYLIB_AUDIO=null plays to miniaudio's null device, which takes the sound at
+    // the speed of a real one and discards it: a program can be run where no sound card is (#1943)
+    const ma_backend nullBackend = ma_backend_null;
+    const char *device = getenv("IRON_RAYLIB_AUDIO");
+    bool discard = (device != NULL) && (strcmp(device, "null") == 0);
+    if ((device != NULL) && (device[0] != '\0') && !discard) TRACELOG(LOG_WARNING, "IRON: IRON_RAYLIB_AUDIO=%s is not \"null\" and is ignored", device);
+
+    ma_result result = ma_context_init(discard? &nullBackend : NULL, discard? 1 : 0, &ctxConfig, &AUDIO.System.context);
     if (result != MA_SUCCESS)
     {
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize context");
@@ -627,6 +641,7 @@ AudioBuffer *LoadAudioBuffer(ma_format format, ma_uint32 channels, ma_uint32 sam
     audioBuffer->callback = NULL;
     audioBuffer->contextCallback = NULL;    // Iron
     audioBuffer->context = NULL;
+    audioBuffer->release = NULL;
     audioBuffer->processor = NULL;
 
     audioBuffer->playing = false;
@@ -655,6 +670,11 @@ void UnloadAudioBuffer(AudioBuffer *buffer)
     if (buffer != NULL)
     {
         UntrackAudioBuffer(buffer);
+
+        // Iron: its callback and its processors end with it
+        if (buffer->release != NULL) buffer->release(buffer->context);
+        FreeAudioProcessors(buffer->processor);
+
         ma_data_converter_uninit(&buffer->converter, NULL);
         RL_FREE(buffer->converterResidual);
         RL_FREE(buffer->data);
@@ -2342,33 +2362,47 @@ void SetAudioStreamCallback(AudioStream stream, AudioCallback callback)
     if (stream.buffer != NULL)
     {
         ma_mutex_lock(&AUDIO.System.lock);
+        AudioContextRelease release = stream.buffer->release;   // Iron
+        void *before = stream.buffer->context;
         stream.buffer->callback = callback;
-        stream.buffer->contextCallback = NULL;  // Iron
+        stream.buffer->contextCallback = NULL;
+        stream.buffer->context = NULL;
+        stream.buffer->release = NULL;
         ma_mutex_unlock(&AUDIO.System.lock);
+        if (release != NULL) release(before);
     }
 }
 
 // Iron: SetAudioStreamCallback() for a callback with a context
-void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context)
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context, AudioContextRelease release)
 {
     if (stream.buffer != NULL)
     {
         ma_mutex_lock(&AUDIO.System.lock);
+        AudioContextRelease releaseBefore = stream.buffer->release;
+        void *before = stream.buffer->context;
         stream.buffer->callback = NULL;
         stream.buffer->contextCallback = callback;
         stream.buffer->context = context;
+        stream.buffer->release = release;
         ma_mutex_unlock(&AUDIO.System.lock);
+        if (releaseBefore != NULL) releaseBefore(before);
     }
 }
 
 // Iron: Add a processor with a context at the end of a list, the one of a stream or (NULL) the one of the mixed output
 // NOTE: Detach{AudioStream,AudioMixed}Processor(NULL) removes every processor added here
-void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context)
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context, AudioContextRelease release)
 {
     rAudioProcessor *processor = (rAudioProcessor *)RL_CALLOC(1, sizeof(rAudioProcessor));
-    if (processor == NULL) return;
+    if (processor == NULL)
+    {
+        if (release != NULL) release(context);
+        return;
+    }
     processor->contextProcess = process;
     processor->context = context;
+    processor->release = release;
 
     ma_mutex_lock(&AUDIO.System.lock);
 
@@ -2381,6 +2415,18 @@ void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback
     *list = processor;
 
     ma_mutex_unlock(&AUDIO.System.lock);
+}
+
+// Iron: Free processors that are on no list of the mixer any more, linked by `next`
+static void FreeAudioProcessors(rAudioProcessor *processor)
+{
+    while (processor != NULL)
+    {
+        rAudioProcessor *next = processor->next;
+        if (processor->release != NULL) processor->release(processor->context);
+        RL_FREE(processor);
+        processor = next;
+    }
 }
 
 // Iron: Run a list of processors on the frames of a buffer
@@ -2425,6 +2471,7 @@ void DetachAudioStreamProcessor(AudioStream stream, AudioCallback process)
     ma_mutex_lock(&AUDIO.System.lock);
 
     rAudioProcessor *processor = stream.buffer->processor;
+    rAudioProcessor *detached = NULL;   // Iron: freed after the lock is given back
 
     while (processor)
     {
@@ -2437,13 +2484,15 @@ void DetachAudioStreamProcessor(AudioStream stream, AudioCallback process)
             if (prev) prev->next = next;
             if (next) next->prev = prev;
 
-            RL_FREE(processor);
+            processor->next = detached;
+            detached = processor;
         }
 
         processor = next;
     }
 
     ma_mutex_unlock(&AUDIO.System.lock);
+    FreeAudioProcessors(detached);
 }
 
 // Add processor to audio pipeline. Order of processors is important
@@ -2478,6 +2527,7 @@ void DetachAudioMixedProcessor(AudioCallback process)
     ma_mutex_lock(&AUDIO.System.lock);
 
     rAudioProcessor *processor = AUDIO.mixedProcessor;
+    rAudioProcessor *detached = NULL;   // Iron: freed after the lock is given back
 
     while (processor)
     {
@@ -2490,13 +2540,15 @@ void DetachAudioMixedProcessor(AudioCallback process)
             if (prev) prev->next = next;
             if (next) next->prev = prev;
 
-            RL_FREE(processor);
+            processor->next = detached;
+            detached = processor;
         }
 
         processor = next;
     }
 
     ma_mutex_unlock(&AUDIO.System.lock);
+    FreeAudioProcessors(detached);
 }
 
 //----------------------------------------------------------------------------------
