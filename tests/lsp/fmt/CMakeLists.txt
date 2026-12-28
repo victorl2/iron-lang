@@ -11,41 +11,12 @@
 if(IRON_BUILD_LSP)
     add_executable(test_fmt_quickfix_clean
         quickfix/test_fmt_quickfix_clean.c
-        # Quickfix registry + per-code handler TUs.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-        # Phase 12 Plan 12-02 (QF-02): synthesize default init for code 264.
-        # quickfix_object_no_init.c calls ilsp_facade_compile_for_nav, so
-        # the test must additionally link compile.c + diagnostics.c +
-        # nav/nav_common.c + nav/node_at.c + transport + obs (matches
-        # test_rename_prepare's link shape).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-        # Phase 12 Plan 12-03 (QF-03): multi-edit handler for code 262.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-        # Phase 12 Plan 12-03 (QF-04 + QF-05): 2-action / 1-or-2 action handlers.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-        # Phase 34 Plan 34-04 (LSP-06..09): 4 new memory-model quickfixes.
-        # registry.c references them so the link set must include each TU.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-        # Phase 34 Plan 34-04 (LSP-10): two-action readonly-memory handler.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
+        # The compiler's fixes as code actions.
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/compile.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/diagnostics.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/nav_common.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/node_at.c
-        # Phase 12 Plan 12-01 (D-23): shared body-indent helper consumed
-        # by quickfix_missing_return.c.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction_indent.c
         # Span -> LSP range converter (ilsp_span_to_lsp_range).
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/span.c
         # Document store (line_idx + ilsp_byte_of_line used by

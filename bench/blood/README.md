@@ -52,8 +52,9 @@ way, with the standard library where it has the piece.
 - **zlib and gzip.** Blood's benchmark uses the zlib container, which Iron's
   `compress` module does not have. Both hold the same deflate data; gzip ends
   with a CRC-32 instead of an Adler-32. "Blood gzip" reads the same archives
-  as Iron with `std.compress.gzip`. The archives are Iron's own (68.22 MB) for
-  the gzip rows and libdeflate's (67.51 MB) for the zlib rows.
+  as Iron with `std.compress.gzip`. The archives are Iron's own (68.22 MB,
+  and 66.78 MB with the encoder of #3279) for the gzip rows and libdeflate's
+  (67.51 MB) for the zlib rows.
 - **The output buffer.** Blood's driver decompresses into one buffer that it
   keeps; `Gzip.decompress` returns a new String each time.
 - **lz4.** The three programs do the same work into one buffer that they

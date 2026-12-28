@@ -30,8 +30,8 @@ case; it does one operation per run and prints its outcome.
      with a message.
   7. Two tasks read lines through one reader: every line once.
   8. An archive inside a file, through writer(file) and reader(file).
-  9. Gzip on whole buffers, which has a decoder of its own in front of
-     zlib (#3279): data at the edges of the format (runs, short
+  9. Gzip on whole buffers, which has a decoder and an encoder of its own
+     in front of zlib (#3279): data at the edges of the format (runs, short
      periods, matches at the largest distance and one past it, noise,
      changes between kinds) at every level, read back by zlib and by
      Gzip, and streams from zlib with every strategy, window and block
@@ -619,8 +619,8 @@ def edge_data():
                                   for i in range(0, 150000, 30000)),
         "steep code": b"".join(bytes([i]) * (1 << i) for i in range(18)),
     }, **far, **{"%d bytes" % n: text[:n] for n in (1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 63, 64, 65, 257,
-                                                 258, 259, 4095, 4096, 4097, 4104, 8192, 32767, 32768,
-                                                 32769, 65535, 65536, 65537)})
+                                                 258, 259, 4095, 4096, 4097, 4103, 4104, 4105, 8192,
+                                                 8199, 32767, 32768, 32769, 65535, 65536, 65537)})
 
 
 def deflated(data, level=6, wbits=15, memory=8, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None):
@@ -640,9 +640,14 @@ def whole_buffers(tool, work, quick):
     for name, plain in data.items():
         write(source, plain)
         for level in ((1, 6, 9) if quick else range(1, 10)):
-            got = tool.out("gzip", "pack", source, packed, level=level)
-            result = read(packed)
             tag = "gzip of %s at level %d" % (name, level)
+            if os.path.exists(packed):
+                os.remove(packed)
+            got = tool.out("gzip", "pack", source, packed, level=level)
+            if not os.path.exists(packed):
+                check(False, tag + ": " + got)
+                continue
+            result = read(packed)
             try:
                 ok = got == "ok %d" % len(result) and gzip_strict(result) == plain
             except Exception as problem:

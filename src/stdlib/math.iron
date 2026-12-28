@@ -1,4 +1,38 @@
 -- math.iron -- Iron wrapper for the Math stdlib module
+
+-- Moves the element at `root` of the heap in xs[low ..< low + size] (the
+-- largest element first) down to where neither child is larger.
+func __select_sift(xs: ViewMut[Int], low: Int, size: Int, root: Int) {
+    val moved = xs[low + root]
+    var at = root
+    while true {
+        var child = 2 * at + 1
+        if child >= size { break }
+        if child + 1 < size and xs[low + child + 1] > xs[low + child] { child += 1 }
+        if xs[low + child] <= moved { break }
+        xs[low + at] = xs[low + child]
+        at = child
+    }
+    xs[low + at] = moved
+}
+
+-- Sorts xs[low ..< high] in place, in time n log n for every input.
+func __select_heap_sort(xs: ViewMut[Int], low: Int, high: Int) {
+    var size = high - low
+    var root = size / 2 - 1
+    while root >= 0 {
+        __select_sift(xs, low, size, root)
+        root -= 1
+    }
+    while size > 1 {
+        size -= 1
+        val largest = xs[low]
+        xs[low] = xs[low + size]
+        xs[low + size] = largest
+        __select_sift(xs, low, size, 0)
+    }
+}
+
 object Math {
   val PI: Float
   val TAU: Float
@@ -32,4 +66,69 @@ patch object Math {
     readonly func log2(x: Float) -> Float {}
     readonly func exp(x: Float) -> Float {}
     readonly func hypot(a: Float, b: Float) -> Float {}
+
+    -- The element that a full sort would put at index `k` (0 for the
+    -- smallest), found without sorting: afterwards xs[k] is that element,
+    -- nothing before it is larger and nothing after it is smaller. Any
+    -- element of the view may move, and the order on each side of `k` is
+    -- not specified; the same input always gives the same arrangement.
+    -- Never an interpolation between two elements. `k` outside
+    -- 0 ..< xs.len() is an index out of bounds panic, before anything
+    -- moves.
+    //iron:caps none
+    static func select_kth(xs: ViewMut[Int], k: Int) -> Int {
+        -- Stops the program when `k` is not an index of the view.
+        var pivot = xs[k]
+        var low = 0
+        var high = xs.len()
+        -- The parts looked at may add up to eight times the range.
+        -- Ordinary input takes two or three; one made to defeat the choice
+        -- of the pivot is finished with a sort.
+        var budget = 8 * high
+        var draw = UInt64(high)
+        while high - low > 1 {
+            if budget < high - low {
+                __select_heap_sort(xs, low, high)
+                break
+            }
+            budget -= high - low
+            -- The median of three elements. Where they lie is drawn from a
+            -- fixed sequence, so that an order the input has, or gets from
+            -- the exchanges below, does not make each pivot a poor one.
+            draw = draw * 6364136223846793005 + 1442695040888963407
+            val a = xs[low + Int(draw >> 20) % (high - low)]
+            draw = draw * 6364136223846793005 + 1442695040888963407
+            val b = xs[low + Int(draw >> 20) % (high - low)]
+            draw = draw * 6364136223846793005 + 1442695040888963407
+            val c = xs[low + Int(draw >> 20) % (high - low)]
+            pivot = max(min(a, b), min(max(a, b), c))
+            -- Three parts: below the pivot, equal to it, above it.
+            var below = low
+            var at = low
+            var above = high
+            while at < above {
+                val x = xs[at]
+                if x < pivot {
+                    xs[at] = xs[below]
+                    xs[below] = x
+                    below += 1
+                    at += 1
+                } elif x > pivot {
+                    above -= 1
+                    xs[at] = xs[above]
+                    xs[above] = x
+                } else {
+                    at += 1
+                }
+            }
+            if k < below {
+                high = below
+            } elif k >= above {
+                low = above
+            } else {
+                break
+            }
+        }
+        return xs[k]
+    }
 }
