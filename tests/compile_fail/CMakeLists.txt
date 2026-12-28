@@ -57,6 +57,17 @@ if(NOT WIN32)
         set_tests_properties(test_${shapes} PROPERTIES
             LABELS "integration;compile-fail")
     endforeach()
+    # A place declared `T` given to a `var` parameter of type `T?`
+    # (#2491): E0217 on each marked line of var_param_optional_place.iron
+    # and nothing else, in every mode.
+    add_test(
+        NAME test_var_param_optional_place
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc var_param_optional_place
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_var_param_optional_place PROPERTIES
+        LABELS "integration;compile-fail")
     # `rows.get(i)` on a list of lists is the element `rows[i]` (#1982):
     # the marked error on each marked line of list_get_shapes.iron and
     # nothing else, in every mode.
