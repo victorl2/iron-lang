@@ -6162,6 +6162,32 @@ The parts:
   `copy` or `drop` block: `iron_lir_copy_is_retain`) is retained at entry
   (`$copy` of the parameter's slot, or `iron_rc_retain` for a handle) and
   let go before every return. A function whose bit is clear is unchanged.
+- A parameter of such a function is not held when the body reads neither it
+  nor anything it read out of it at or after an instruction that may change
+  a place of somebody else (`param_read_after_change`, #3497): until then
+  the caller's place is as it was. A number read out of it counts as such a
+  read, since a native may work at that address; only the operations on an
+  atomic number are over with their one access. A value of these that is
+  stored, captured, or given to a call beside the address of a place is not
+  followed, and the parameter is held.
+- A call through a handle in a `val` field of a parameter that is held as a
+  copy takes no count of its own (`emit_rc_receiver_needs_pin`): nothing
+  writes the parameter or the field, and the copy counts the handle until
+  the function returns.
+- A parameter that every caller holds is not held again
+  (`mark_held_by_callers`, `IRON_LIR_PARAM_HOLD_GIVEN`, #3526). Each call
+  must lend a value that stays until the call returns: a local of the caller
+  that owns it and that nothing else can replace, release or free (not
+  boxed, not captured, its address given to nobody, not given by address to
+  the same call), a parameter of the caller that is held or given in turn,
+  or a chain of `val` fields from one of these. The answer starts at "given"
+  for every parameter and takes back what a call does not grant until nothing
+  changes. A function reached in a way that is not a call by name (used as a
+  value, run by an interface, a `drop`, `copy`, `hash`, `equals` or
+  `to_string`, a task, exported by a library) keeps its hold.
+- The guard of a lock in a `val` field of an object that stays in this sense
+  counts neither the lock nor, where the handle is let go before the guard
+  and nothing sets the value in between, the handle `get` gives (`lend_locks`).
 - A parameter that is not held (a list, a map, an object whose copy is a
   clone or runs a block) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522
@@ -9691,7 +9717,7 @@ hold, so it counts until it is taken back.
 | Which places | `lent_guard_place`: a place with one address (`operand_place_has_address`); what `get` lends from a list, as the element `xs[i]` read again where that only reads (`match_hold_place`); what `get_unchecked` lends, which is lowered to the element where it is; and the places of #2580, below |
 | `Type.method(x)` | The receiver of a method that does not change it, written as the first argument, is noted as an operand of the call (`ufcs_static` in the lowering of a method call), as the receiver of `x.method()` is. Before, nothing was kept for it: a receiver that owns a list was read after the list was freed, and a temporary receiver was never dropped. Fixtures `released_lent_type_method`, `stopped_lent_type_method`, `kept_lent_type_method` |
 | Handed out | `pop()` and `remove(i)` of a growable list ask `IRON_LENT_HANDOUT_CHECK` as those of a bounded vector do (`Iron_List_<T>_pop`, `_remove` in iron_runtime.h and emit_structs.c): the new owner would drop the element where no guard looks. `remove`, `insert` and `reverse` of a bounded vector take the guards along (`IRON_MATCH_SHIFTED`, `IRON_MATCH_REVERSED`) when the element holds such a part, not only when it holds a held place |
-| When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts |
+| When it is removed | `prune_iter_pins`, with the fact that removes `$hold_pin`: nothing between the guard and its end changes a place that is not the function's own (shared_change.h). A release of such a part is the drop of a value that is not a local's, a `drop` block, a `take()` or a list changed by the runtime, each of which that table counts. The guard also goes when what changes neither is nor owns a guarded part (`iron_lir_instr_releases_part`, #3478): the question is written only where a value of such a type is released or moved, so a store asks by the type of the place it writes, and an interface value, a function value, foreign code and a place whose type is not known keep the guard |
 | Other passes | `iter_pin_glue` names both calls, so the regions of other pins and holds read them as quiet; `func_summary.c` and `shared_change.c` count them as freeing and changing nothing; `lir_collect_receiver_loads` roots the place so that the load is not forwarded to a stored copy |
 | Follows the value | As the guards of #2320: `iron_match_shifted_slow` (a list that grows, an element that shifts), `_moved_slow`, `_reversed_slow` |
 
@@ -17523,6 +17549,18 @@ as well.
 
 A stop is exact, as for any pin: it is made where what the view reads is
 freed, moves or leaves its place, so two places that differ never stop.
+
+*A view of bytes (#3508).* A pin costs an entry in a table, and a function
+that is given a text and grows a list of numbers took one for each call. The
+memory a `Bytes` reads belongs to a `String`, to a list, an array or a
+bounded vector of numbers of one byte, to a `StringBuilder` or to a native.
+A view of bytes is therefore pinned over an instruction only when that, or a
+function it calls, may release, replace or move something that owns such
+memory (`iron_lir_instr_changes_bytes`, a table of `shared_change.c` filled
+by the types of what is released and of the places that are written). An
+interface value, a function value, a value with a `drop` block and a native
+that is not known may do so, and keep the pin; an operation on an atomic
+number, taking a lock and reading the value behind it do not.
 
 `tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
 whether the two are one place, and two pairs of views of which one is

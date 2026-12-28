@@ -3091,7 +3091,26 @@ static bool emit_rc_receiver_needs_pin(IronLIR_Func *fn, IronLIR_ValueId v, int 
     IronLIR_Instr *d = emit_def_instr(fn, v);
     if (!d) return false;                                  /* a parameter */
     switch ((int)d->kind) {
-    case IRON_LIR_GET_FIELD:
+    case IRON_LIR_GET_FIELD: {
+        /* A `val` field of a parameter that the function holds a copy of
+         * for its whole body (iron_lir_hold_lent_params): nothing writes
+         * the parameter or that field, and the copy keeps a count of the
+         * handle until the function returns (#3497), or its callers do
+         * (#3526). */
+        IronLIR_ValueId o = d->field.object;
+        if (o < 1 || o > (IronLIR_ValueId)fn->param_count || !fn->param_hold ||
+            (fn->param_hold[o - 1] != IRON_LIR_PARAM_HOLD_COPY &&
+             fn->param_hold[o - 1] != IRON_LIR_PARAM_HOLD_GIVEN) ||
+            !d->field.field)
+            return true;
+        Iron_Type *ot = fn->params[o - 1].type;
+        Iron_ObjectDecl *od = ot && ot->kind == IRON_TYPE_OBJECT ? ot->object.decl : NULL;
+        for (int i = 0; od && i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->name && strcmp(f->name, d->field.field) == 0) return f->is_var;
+        }
+        return true;
+    }
     case IRON_LIR_GET_INDEX:
         return true;
     case IRON_LIR_LOAD: {

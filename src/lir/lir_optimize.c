@@ -8807,6 +8807,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
     IronLIR_SharedChangeEntry *byte_writes = NULL;   /* for the keep of a value that shares elements */
     IronLIR_SharedChangeEntry *written = NULL;  /* for the keep of a value that holds an interface value */
+    IronLIR_SharedChangeEntry *parts = NULL;    /* for a guard */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -8902,6 +8903,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                  * where it lies frees nothing, so the guard stays while
                  * the keep stays, by the same table of writes. */
                 if (guard) {
+                    if (!parts) parts = iron_lir_part_release_compute(module);
                     IronLIR_Instr *keep = NULL;
                     for (int kb = 0; kb < fn->block_count && !keep; kb++) {
                         IronLIR_Block *kblk = fn->blocks[kb];
@@ -8985,7 +8987,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             stopped = true;
                             break;
                         }
-                        if (iter_instr_may_change_list(module, fn, in, summaries, elem_hold ? nulls : shared, held)) may = true;
+                        /* (A guard answers only for a part whose release
+                         * runs code or gives a resource back: what changes
+                         * nothing of the kind cannot need it, #3478.) */
+                        if (iter_instr_may_change_list(module, fn, in, summaries, elem_hold ? nulls : shared, held) &&
+                            (!guard || by_copy || iron_lir_instr_releases_part(module, fn, in, parts)))
+                            may = true;
                         if (lent_iface && lent_implementor_may_be_written(module, fn, in, written)) may = true;
                         if (by_copy && in != pin &&
                             lent_copy_may_be_written(module, fn, in, writes, copy_root, false))
@@ -9216,6 +9223,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     iron_lir_shared_change_free(shared);
     iron_lir_shared_change_free(nulls);
     iron_lir_shared_change_free(written);
+    iron_lir_shared_change_free(parts);
     iron_lir_shared_change_free(writes);
     iron_lir_shared_change_free(byte_writes);
 }
@@ -11835,6 +11843,28 @@ static void view_reads_in_call(ViewReads *r, IronLIR_Module *module, IronLIR_Sha
     }
 }
 
+/* Is view `v` one of bytes (`Bytes`, `ViewMut[UInt8]`)? */
+static bool view_reads_byte_view(const ViewReads *r, int v) {
+    IronLIR_ValueId id = r->views[v];
+    IronLIR_Instr *d = id < (IronLIR_ValueId)arrlen(r->fn->value_table) ? r->fn->value_table[id] : NULL;
+    const Iron_Type *t = r->slots[v] ? d->alloca.alloc_type : view_pin_value_type(r->fn, id);
+    return t && t->kind == IRON_TYPE_VIEW && t->view.elem &&
+           (t->view.elem->kind == IRON_TYPE_UINT8 || t->view.elem->kind == IRON_TYPE_INT8);
+}
+
+static bool view_reads_of_bytes(const ViewReads *r, const uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (((set[v / 64] >> (v % 64)) & 1) && view_reads_byte_view(r, v)) return true;
+    return false;
+}
+
+/* Takes the views of bytes out of `set`: the instruction changes nothing
+ * they can read (iron_lir_instr_changes_bytes, #3508). */
+static void view_reads_leave_bytes(const ViewReads *r, uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (view_reads_byte_view(r, v)) set[v / 64] &= ~(1ull << (v % 64));
+}
+
 static void view_pin_glue(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Block *blk, const char *name,
                           IronLIR_ValueId slot, IronLIR_ValueId view, Iron_Span span) {
     if (view != IRON_LIR_VALUE_INVALID) module->pins_views = true;
@@ -11851,6 +11881,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     if (!module) return;
     ViewPinFuncs *funcs = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *bytes = NULL;    /* for the views of bytes */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -11886,6 +11917,11 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
                 }
                 view_reads_step(&r, in, live, after);
                 if (after) view_reads_in_call(&r, module, shared, in, after);
+                if (after && view_reads_of_bytes(&r, after)) {
+                    if (!bytes) bytes = iron_lir_bytes_change_compute(module);
+                    if (!iron_lir_instr_changes_bytes(module, fn, in, bytes))
+                        view_reads_leave_bytes(&r, after);
+                }
                 if (after) hmput(over, in, after);
             }
             free(live);
@@ -11937,6 +11973,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     }
     shfree(funcs);
     if (shared) iron_lir_shared_change_free(shared);
+    if (bytes) iron_lir_shared_change_free(bytes);
 }
 
 /* ── Views whose source a running task may change (#3004) ────────────────

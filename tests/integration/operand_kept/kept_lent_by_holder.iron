@@ -1,0 +1,204 @@
+-- #3526: a function takes no count of a parameter that every caller holds
+-- for the call. In each shape here some caller does not: the place the
+-- value was read from is replaced while the function runs, and what it
+-- reads afterwards is the value it was lent.
+object Part {
+    val text: String
+    init(n: Int) { self.text = "part number {n}, long enough for the heap" }
+}
+object Holder {
+    val part: shared Part
+    var other: shared Part
+    init(n: Int) {
+        self.part = shared Part(n)
+        self.other = shared Part(n + 1)
+    }
+}
+object Desk {
+    var holder: Holder
+    var parts: [shared Part]
+    init(n: Int) {
+        self.holder = Holder(n)
+        self.parts = [shared Part(n + 2), shared Part(n + 3)]
+    }
+}
+var g_part = shared Part(1)
+var g_holder = Holder(2)
+val g_desk = shared Desk(4)
+
+-- A field that may be written.
+func field_then(p: shared Part, h: shared Holder) -> String {
+    h.other = shared Part(100)
+    return p.text
+}
+-- The variable itself, given by address in the same call.
+func beside(p: shared Part, var slot: shared Part) -> String {
+    slot = shared Part(101)
+    return p.text
+}
+-- A variable a function value replaces.
+func after_call(p: shared Part, f: func() -> Void) -> String {
+    f()
+    return p.text
+}
+-- A global.
+func global_then(p: shared Part) -> String {
+    g_part = shared Part(102)
+    return p.text
+}
+-- A `val` field of an object that is replaced whole.
+func whole_then(p: shared Part, d: shared Desk) -> String {
+    d.holder = Holder(103)
+    return p.text
+}
+-- An element.
+func element_then(p: shared Part, d: shared Desk) -> String {
+    d.parts[0] = shared Part(104)
+    d.parts.pop()
+    return p.text
+}
+-- One caller that holds it, and a use as a value where nothing is known.
+func both_ways(p: shared Part) -> String {
+    g_part = shared Part(105)
+    return p.text
+}
+func through_value(f: func(shared Part) -> String) -> String { return f(g_part) }
+-- Handed on: the caller of the caller does not hold it.
+func hand_on(p: shared Part, n: Int) -> String {
+    if n > 0 { return hand_back(p, n - 1) }
+    g_part = shared Part(106)
+    return p.text
+}
+func hand_back(p: shared Part, n: Int) -> String { return hand_on(p, n) }
+-- A method of an interface: called through a value of the interface.
+interface Reader {
+    func read(p: shared Part) -> String
+}
+object Replacer impl Reader {
+    val n: Int
+    func read(p: shared Part) -> String {
+        g_part = shared Part(self.n)
+        return p.text
+    }
+}
+func dispatch(var r: Reader) -> String { return r.read(g_part) }
+-- The receiver is replaced while its method runs.
+patch object Holder {
+    func own_part() -> String { return whole_receiver(self.part) }
+}
+func whole_receiver(p: shared Part) -> String {
+    g_holder = Holder(107)
+    return p.text
+}
+-- An optional handle.
+func optional_then(p: shared Part?, d: shared Desk) -> String {
+    d.parts.clear()
+    if p != null { return p.text }
+    return "none"
+}
+-- What a parameter that is held owns is held with it.
+func inner(p: shared Part) -> String {
+    g_holder = Holder(108)
+    return p.text
+}
+func outer(h: Holder) -> String { return inner(h.part) }
+
+-- The guard of a lock whose object goes away while it is locked.
+nocopy object Safe {
+    val lock: Mutex[shared Part]
+    init(n: Int) { self.lock = Mutex(shared Part(n)) }
+}
+object Bank {
+    var safe: shared Safe
+    init(n: Int) { self.safe = shared Safe(n) }
+}
+func lock_then(bank: shared Bank) -> String {
+    val g = bank.safe.lock.lock()
+    bank.safe = shared Safe(110)
+    return g.get().text
+}
+func lock_held(safe: shared Safe, bank: shared Bank) -> String {
+    val g = safe.lock.lock()
+    bank.safe = shared Safe(111)
+    return whole_then(g.get(), g_desk)
+}
+-- What the lock guards is replaced while it is read.
+func guarded_then(safe: shared Safe) -> String {
+    val g = safe.lock.lock()
+    val was = g.get()
+    g.set(shared Part(112))
+    return was.text + ", " + g.get().text
+}
+func set_beside(p: shared Part, g: MutexGuard[shared Part]) -> String {
+    g.set(shared Part(113))
+    return p.text
+}
+func guard_beside(safe: shared Safe) -> String {
+    val g = safe.lock.lock()
+    return set_beside(g.get(), g)
+}
+
+-- A method through a handle in a field that is assigned under it: the call
+-- keeps the object, also when the method is written out where it is called.
+nocopy object Room {
+    val part: shared Part
+    init(n: Int) { self.part = shared Part(n) }
+}
+object House {
+    var room: shared Room
+    var rooms: [shared Room]
+    init(n: Int) {
+        self.room = shared Room(n)
+        self.rooms = [shared Room(n + 1)]
+    }
+}
+val g_house = shared House(50)
+func move_out(p: shared Part) -> String {
+    g_house.room = shared Room(114)
+    g_house.rooms[0] = shared Room(115)
+    return p.text
+}
+patch object Room {
+    func leave() -> String { return move_out(self.part) }
+    func leave_twice() -> String { return self.leave() + ", " + move_out(self.part) }
+}
+
+func main() {
+    println(g_house.room.leave())
+    println(g_house.room.leave_twice())
+    println(g_house.rooms[0].leave())
+    println(g_house.rooms[0].leave_twice())
+    val bank = shared Bank(40)
+    println(lock_then(bank))
+    println(lock_held(bank.safe, bank))
+    val safe = shared Safe(41)
+    println(lock_held(safe, bank))
+    println(guarded_then(safe))
+    println(guard_beside(safe))
+    val h = shared Holder(10)
+    println(field_then(h.other, h))
+    var cur = shared Part(20)
+    println(beside(cur, cur))
+    println(cur.text)
+    var seen = shared Part(21)
+    println(after_call(seen, func() { seen = shared Part(22) }))
+    println(seen.text)
+    println(global_then(g_part))
+    println(whole_then(g_desk.holder.part, g_desk))
+    println(element_then(g_desk.parts[0], g_desk))
+    val mine = shared Part(30)
+    println(both_ways(mine))
+    g_part = shared Part(109)
+    println(through_value(both_ways))
+    println(hand_on(mine, 3))
+    println(hand_on(g_part, 4))
+    var reader: Reader = Replacer(31)
+    println(dispatch(reader))
+    var replacer = Replacer(32)
+    println(replacer.read(mine))
+    println(g_holder.own_part())
+    println(optional_then(g_desk.parts[0], g_desk))
+    println(outer(g_holder))
+    println(outer(Holder(33)))
+    println(field_then(shared Part(34), h))
+}
