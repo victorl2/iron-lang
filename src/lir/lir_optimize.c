@@ -8807,6 +8807,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     IronLIR_SharedChangeEntry *writes = NULL;   /* for the keep of a value that owns a Box */
     IronLIR_SharedChangeEntry *byte_writes = NULL;   /* for the keep of a value that shares elements */
     IronLIR_SharedChangeEntry *written = NULL;  /* for the keep of a value that holds an interface value */
+    IronLIR_SharedChangeEntry *parts = NULL;    /* for a guard */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -8902,6 +8903,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
                  * where it lies frees nothing, so the guard stays while
                  * the keep stays, by the same table of writes. */
                 if (guard) {
+                    if (!parts) parts = iron_lir_part_release_compute(module);
                     IronLIR_Instr *keep = NULL;
                     for (int kb = 0; kb < fn->block_count && !keep; kb++) {
                         IronLIR_Block *kblk = fn->blocks[kb];
@@ -8985,7 +8987,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                             stopped = true;
                             break;
                         }
-                        if (iter_instr_may_change_list(module, fn, in, summaries, elem_hold ? nulls : shared, held)) may = true;
+                        /* (A guard answers only for a part whose release
+                         * runs code or gives a resource back: what changes
+                         * nothing of the kind cannot need it, #3478.) */
+                        if (iter_instr_may_change_list(module, fn, in, summaries, elem_hold ? nulls : shared, held) &&
+                            (!guard || by_copy || iron_lir_instr_releases_part(module, fn, in, parts)))
+                            may = true;
                         if (lent_iface && lent_implementor_may_be_written(module, fn, in, written)) may = true;
                         if (by_copy && in != pin &&
                             lent_copy_may_be_written(module, fn, in, writes, copy_root, false))
@@ -9216,6 +9223,7 @@ static void prune_iter_pins(IronLIR_Module *module) {
     iron_lir_shared_change_free(shared);
     iron_lir_shared_change_free(nulls);
     iron_lir_shared_change_free(written);
+    iron_lir_shared_change_free(parts);
     iron_lir_shared_change_free(writes);
     iron_lir_shared_change_free(byte_writes);
 }

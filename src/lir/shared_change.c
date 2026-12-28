@@ -82,11 +82,13 @@ static bool type_may_own(const Iron_Type *t) {
 typedef struct {
     IronLIR_Module *module;
     Iron_TypeSeen seen;                   /* the types it was in */
+    bool parts;                           /* also look for a part of type_holds_part */
 } GlueWalk;
 
 static GlueWalk glue_walk(IronLIR_Module *module) {
     GlueWalk w;
     w.module = module;
+    w.parts = false;
     iron_seen_init(&w.seen);
     return w;
 }
@@ -152,6 +154,7 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
             return false;
         }
         if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return true;
+        if (w->parts && (od->is_nocopy || strcmp(od->name, "FileHandle") == 0)) return true;
         if (!w->module || !w->module->user_glue_known) return true;
         ptrdiff_t gi = shgeti(w->module->user_glue, od->name);
         if (gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP))) return true;
@@ -171,6 +174,20 @@ static bool type_glue_runs_code(IronLIR_Module *module, const Iron_Type *t, bool
     bool runs = glue_runs_code(&w, t, copy);
     iron_seen_free(&w.seen);
     return runs;
+}
+
+/* Whether a value of type `t` is, or owns at any depth, a part that a guard
+ * on lent bytes answers for (`$lent_guard`, #2390): an object with a `drop`
+ * block, an object declared `nocopy`, a lock, a channel, a file, and what
+ * cannot be told (an interface value, a function value). The run-time
+ * question is written only where a value of such a type is released or moved
+ * (IRON_LENT_GUARD_CHECK). */
+static bool type_holds_part(IronLIR_Module *module, const Iron_Type *t) {
+    GlueWalk w = glue_walk(module);
+    w.parts = true;
+    bool holds = glue_runs_code(&w, t, false);
+    iron_seen_free(&w.seen);
+    return holds;
 }
 
 /* ── Values ──────────────────────────────────────────────────────────────── */
@@ -392,7 +409,10 @@ enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2, CHANGE_SHARED_
         * answer, by what it gave) */
        CHANGE_SHARED_BYTES_CALLEE = 4,
        CHANGE_IMPLEMENTOR = 5,
-       CHANGE_VIEWED = 6 };
+       CHANGE_VIEWED = 6,
+       /* the release or the move of a value that is or owns a part a guard
+        * answers for (type_holds_part, #3478) */
+       CHANGE_PARTS = 7 };
 
 /* The slot of an incoming `var` parameter of `fn`. */
 static bool var_param_slot(IronLIR_Func *fn, IronLIR_ValueId target) {
@@ -505,7 +525,8 @@ static bool store_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Valu
                           IronLIR_ValueId value, bool own_locals, bool part, int what) {
     if (own_locals && (part ? own_value_slot(fn, target) : own_slot(fn, target))) return false;
     /* Asked whether anything is written at all (#2319): a number is. */
-    if (what == CHANGE_WRITES) return true;
+    /* (CHANGE_PARTS: the place holds a guarded part, place_holds_part.) */
+    if (what == CHANGE_WRITES || what == CHANGE_PARTS) return true;
     /* Asked whether memory a lent value shares may be written (#2876): a
      * number stored in a variable is not, anything else that is written
      * is. */
@@ -558,8 +579,42 @@ bool iron_lir_call_hands_shared_place(IronLIR_Module *module, IronLIR_Func *fn, 
     return call_hands_shared_place(module, fn, in, false);
 }
 
+/* Whether what the store `in` replaces may be or own a part a guard answers
+ * for (type_holds_part). The type of the place says it, not that of the value:
+ * a null, or an implementor stored where an interface value lies, says nothing
+ * about what was there. A place whose type is not found may hold one. */
+static bool place_holds_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    const Iron_Type *t = value_type(fn, in->kind == IRON_LIR_STORE       ? in->store.ptr
+                                        : in->kind == IRON_LIR_PTR_STORE ? in->ptr_store.fp
+                                        : in->kind == IRON_LIR_SET_FIELD ? in->field.object
+                                                                         : in->index.array);
+    if (in->kind == IRON_LIR_PTR_STORE && (!t || t->kind != IRON_TYPE_PTR)) return true;
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    if (in->kind == IRON_LIR_SET_INDEX)
+        return !t || (t->kind == IRON_TYPE_VIEW    ? type_holds_part(module, t->view.elem)
+                      : t->kind == IRON_TYPE_ARRAY ? type_holds_part(module, t->array.elem)
+                                                   : true);
+    if (in->kind == IRON_LIR_SET_FIELD) {
+        if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
+        if (!od || t->object.elem || t->object.elem2 || !in->field.field) return true;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->name && strcmp(f->name, in->field.field) == 0)
+                return type_holds_part(module, field_type(od->fields[i]));
+        }
+        return true;
+    }
+    return type_holds_part(module, t);
+}
+
 static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                           IronLIR_SharedChangeEntry *map, bool own_locals, int what) {
+    if (what == CHANGE_PARTS &&
+        (in->kind == IRON_LIR_STORE || in->kind == IRON_LIR_PTR_STORE ||
+         in->kind == IRON_LIR_SET_FIELD || in->kind == IRON_LIR_SET_INDEX) &&
+        !place_holds_part(module, fn, in))
+        return false;
     switch (in->kind) {
     case IRON_LIR_STORE:
         return store_changes(module, fn, in->store.ptr, in->store.value, own_locals, false, what);
@@ -589,7 +644,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return true;
         if (what == CHANGE_IMPLEMENTOR && write_reaches_implementor(module, fn, in->ptr_store.fp, false))
             return true;
-        return what == CHANGE_WRITES || what == CHANGE_SHARED_BYTES ||
+        return what == CHANGE_WRITES || what == CHANGE_PARTS || what == CHANGE_SHARED_BYTES ||
                what == CHANGE_SHARED_BYTES_CALLEE ||
                (what == CHANGE_VIEWED && iron_type_stores_bounded(value_type(fn, in->ptr_store.value))) ||
                type_may_own(value_type(fn, in->ptr_store.value));
@@ -601,6 +656,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * handle was read out of, and that is what changes a place. */
         if (in->view_handle != 0) return false;
         Iron_Type *t = value_type(fn, in->rc_release.target);
+        if (what == CHANGE_PARTS) return type_holds_part(module, t);
         if (!own_locals || !own_handle(fn, in->rc_release.target)) return true;
         return type_glue_runs_code(module, t, false);
     }
@@ -698,14 +754,26 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             Iron_Type *t = value_type(fn, slot);
             if (type_glue_runs_code(module, t, !drop)) return true;
             if (!drop) return false;       /* a copy without a block retains what the slot holds */
-            if (!own_local_slot(fn, slot)) return true;
+            if (!own_local_slot(fn, slot)) return what != CHANGE_PARTS || type_holds_part(module, t);
             if (own_locals) return false;
+            if (what == CHANGE_PARTS) return type_holds_part(module, t);
             return !(t && (t->kind == IRON_TYPE_STRING ||
                            (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
                             t->nullable.inner->kind == IRON_TYPE_STRING)));
         }
         IronLIR_Func *cf = find_func(module, name);
-        if (what == CHANGE_VIEWED && !cf &&
+        /* A method of a list whose elements and arguments hold no such part
+         * writes that list and runs nothing. */
+        if (what == CHANGE_PARTS && iron_lir_list_call_runs_no_code(module, fn, in)) {
+            bool part = false;
+            for (int i = 0; i < in->call.arg_count && !part; i++) {
+                const Iron_Type *at = value_type(fn, in->call.args[i]);
+                if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+                part = type_holds_part(module, at);
+            }
+            if (!part) return false;
+        }
+        if ((what == CHANGE_VIEWED || what == CHANGE_PARTS) && !cf &&
             (strcmp(name, "iron_t_list_view") == 0 || strcmp(name, "iron_t_bvec_view") == 0 ||
              strcmp(name, "iron_t_view_index_of") == 0))
             return false;
@@ -809,6 +877,11 @@ bool iron_lir_instr_changes_viewed(IronLIR_Module *module, IronLIR_Func *fn, Iro
     return instr_changes(module, fn, in, map, own_locals, CHANGE_VIEWED);
 }
 
+bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map) {
+    return instr_changes(module, fn, in, map, false, CHANGE_PARTS);
+}
+
 /* ── The table ───────────────────────────────────────────────────────────── */
 
 bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name) {
@@ -860,6 +933,10 @@ IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module) 
 
 IronLIR_SharedChangeEntry *iron_lir_viewed_change_compute(IronLIR_Module *module) {
     return shared_compute(module, CHANGE_VIEWED);
+}
+
+IronLIR_SharedChangeEntry *iron_lir_part_release_compute(IronLIR_Module *module) {
+    return shared_compute(module, CHANGE_PARTS);
 }
 
 IronLIR_SharedChangeEntry *iron_lir_implementor_write_compute(IronLIR_Module *module) {
