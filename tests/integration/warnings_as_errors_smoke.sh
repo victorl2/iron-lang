@@ -109,11 +109,11 @@ grep -q '^ran$' <<< "${out}" || fail "clean.iron did not run"
 printf 'func main() {\n    val x: Int = "text"\n}\n' > wrong.iron
 if out="$("${IRONC}" check --warnings-as-errors wrong.iron 2>&1)"; then fail "wrong.iron accepted"; fi
 if grep -qE "${SUMMARY}" <<< "${out}"; then fail "wrong.iron: an error is counted as a warning"; fi
-# --format=json: the same document, and the status says it failed.
+# --format=json: the diagnostic stays a warning, and the run says it failed.
 if json="$("${IRONC}" check --format=json --warnings-as-errors drops.iron 2>/dev/null)"; then
     fail "check --format=json --warnings-as-errors succeeded"
 fi
-grep -q '"warnings": 1' <<< "${json}" || fail "json: the warning is not counted as a warning"
+grep -q '"success": false, "errors": 0, "warnings": 1' <<< "${json}" || fail "json: the warning is not counted as a warning"
 
 # 3. The manifest key, through iron.
 mkdir -p pkg/src pkg/tests && cd pkg

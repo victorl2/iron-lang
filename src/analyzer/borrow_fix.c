@@ -1,11 +1,12 @@
-/* borrow_fix.c — verified fixes for borrow-check errors (#1126), and the
- * JSON form of a diagnostic. See borrow_fix.h. */
+/* borrow_fix.c — verified fixes for borrow-check errors (#1126). See
+ * borrow_fix.h. */
 #include "analyzer/borrow_fix.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/caps.h"
 #include "analyzer/scope.h"
+#include "analyzer/source_text.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
@@ -14,72 +15,6 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* ── The text of the file ────────────────────────────────────────────────── */
-
-struct Tree;
-
-typedef struct {
-    const char *text;
-    size_t      len;
-    size_t     *starts;   /* offset of each line; starts[0] = 0 */
-    int         lines;
-    const struct Tree *tree;   /* the function's blocks, once built */
-} Src;
-
-static bool src_init(Src *s, const char *text, size_t len, Iron_Arena *arena) {
-    s->text = text;
-    s->len = len;
-    s->tree = NULL;
-    int lines = 1;
-    for (size_t i = 0; i < len; i++)
-        if (text[i] == '\n') lines++;
-    s->starts = (size_t *)iron_arena_alloc(arena, sizeof(size_t) * (size_t)(lines + 1),
-                                           _Alignof(size_t));
-    if (!s->starts) return false;
-    int at = 0;
-    s->starts[at++] = 0;
-    for (size_t i = 0; i < len; i++)
-        if (text[i] == '\n') s->starts[at++] = i + 1;
-    s->starts[at] = len;   /* one past the last line */
-    s->lines = lines;
-    return true;
-}
-
-/* Offset of (line, col), both 1-based; col may be one past the line. */
-static bool src_off(const Src *s, uint32_t line, uint32_t col, size_t *out) {
-    if (line == 0 || (int)line > s->lines || col == 0) return false;
-    size_t off = s->starts[line - 1] + (col - 1);
-    if (off > s->len) return false;
-    *out = off;
-    return true;
-}
-
-/* Offset of the start of `line` and of the line after it. */
-static size_t line_start(const Src *s, uint32_t line) {
-    return s->starts[line - 1];
-}
-static size_t line_next(const Src *s, uint32_t line) {
-    return (int)line < s->lines ? s->starts[line] : s->len;
-}
-
-static void pos_of(const Src *s, size_t off, uint32_t *line, uint32_t *col) {
-    int lo = 0, hi = s->lines - 1;
-    while (lo < hi) {
-        int mid = (lo + hi + 1) / 2;
-        if (s->starts[mid] <= off) lo = mid;
-        else hi = mid - 1;
-    }
-    *line = (uint32_t)lo + 1;
-    *col = (uint32_t)(off - s->starts[lo]) + 1;
-}
-
-/* The leading blanks of `line`. */
-static size_t indent_of(const Src *s, uint32_t line) {
-    size_t a = line_start(s, line), n = 0;
-    while (a + n < s->len && (s->text[a + n] == ' ' || s->text[a + n] == '\t')) n++;
-    return n;
-}
 
 /* Only blanks on `line` before column `col`. */
 static bool blank_before(const Src *s, uint32_t line, uint32_t col) {
@@ -360,7 +295,7 @@ static Iron_Span point_of(Iron_Span s) {
 /* ── Candidates ──────────────────────────────────────────────────────────── */
 
 typedef struct {
-    Iron_BorrowFix fix;
+    Iron_DiagFix fix;
     int            group;   /* candidates of one group are alternatives: the first that
                                passes is offered, the others are not tried */
 } Candidate;
@@ -419,9 +354,10 @@ static void add(Cands *c, const char *kind, const char *title, const char *effec
     if (!copy) return;
     memcpy(copy, edits, sizeof(Iron_FixEdit) * (size_t)n);
     Candidate *x = &c->items[c->count++];
-    x->fix = (Iron_BorrowFix){ kind, title, effect, cost, copy, n,
+    x->fix = (Iron_DiagFix){ kind, title, effect, cost, copy, n,
                                c->behaviour ? c->behaviour : IRON_FIX_CHANGES_ORDER,
-                               c->behaviour ? c->order : "its effects may run in another order" };
+                               c->behaviour ? c->order : "its effects may run in another order",
+                               false };
     x->group = group;
     c->behaviour = NULL;
     c->order = NULL;
@@ -663,10 +599,10 @@ static uint8_t type_blocks_caps(Cands *c, const Iron_Type *first) {
                 if (od) caps |= od->block_caps_known ? od->block_caps : IRON_CAP_ALL;
                 HELD(t->object.elem);
                 HELD(t->object.elem2);
-                /* `block_caps` counts the blocks the types of the fields
-                 * name, and not what a field of an interface, a function
-                 * or a type parameter holds: the fields are followed for
-                 * those. */
+                /* `block_caps` counts the blocks of what the fields hold as
+                 * the program shows it. With a library linked, a field of
+                 * any interface may hold a type nothing here describes: the
+                 * fields are followed for those. */
                 for (int i = 0; od && i < od->field_count; i++) {
                     const Iron_Field *fd = (const Iron_Field *)od->fields[i];
                     if (!fd || fd->kind != IRON_NODE_FIELD) continue;
@@ -2070,7 +2006,7 @@ static const char *fresh_name(Cands *c, const char *base) {
 }
 
 /* Two candidates that make the same edits are one. */
-static bool same_edits(const Iron_BorrowFix *a, const Iron_FixEdit *e, int n) {
+static bool same_edits(const Iron_DiagFix *a, const Iron_FixEdit *e, int n) {
     if (a->edit_count != n) return false;
     for (int i = 0; i < n; i++)
         if (a->edits[i].start != e[i].start || a->edits[i].end != e[i].end ||
@@ -2569,7 +2505,7 @@ static void gen_vouch_marked(Cands *c, Iron_Node *unit) {
 
 /* ── Checking a candidate ────────────────────────────────────────────────── */
 
-char *iron_borrow_fix_apply(const Iron_BorrowFix *fix, const char *text, size_t len,
+char *iron_borrow_fix_apply(const Iron_DiagFix *fix, const char *text, size_t len,
                             size_t *out_len) {
     /* Edits in order of position, none overlapping. */
     int n = fix->edit_count;
@@ -2663,7 +2599,7 @@ static bool passes(const Iron_Diagnostic *target, const Iron_DiagList *before,
     return true;
 }
 
-static bool verify(const Iron_BorrowFix *fix, const Iron_Diagnostic *target,
+static bool verify(const Iron_DiagFix *fix, const Iron_Diagnostic *target,
                    const Iron_DiagList *all, const Iron_BorrowResult *borrow, const char *file,
                    const char *text, size_t len, Iron_BorrowRecheck recheck, void *ctx) {
     size_t n = 0;
@@ -2680,20 +2616,20 @@ static bool verify(const Iron_BorrowFix *fix, const Iron_Diagnostic *target,
     return ok;
 }
 
-static bool keeps(const Iron_BorrowFix *f) {
+static bool keeps(const Iron_DiagFix *f) {
     return f->behaviour && strcmp(f->behaviour, IRON_FIX_KEEPS_BEHAVIOUR) == 0;
 }
 
 /* Does `a` rank after `b`: it costs more, or the same and only `b` keeps
  * the program's behaviour. */
-static bool fix_after(const Iron_BorrowFix *a, const Iron_BorrowFix *b) {
+static bool fix_after(const Iron_DiagFix *a, const Iron_DiagFix *b) {
     return a->cost > b->cost || (a->cost == b->cost && !keeps(a) && keeps(b));
 }
 
 int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
                       Iron_Program *program, const Iron_BorrowResult *borrow,
                       const char *text, size_t len, Iron_BorrowRecheck recheck, void *ctx,
-                      Iron_Arena *arena, Iron_BorrowFix **out, Iron_BorrowFixStats *stats) {
+                      Iron_Arena *arena, Iron_DiagFix **out, Iron_BorrowFixStats *stats) {
     *out = NULL;
     if (!target || !iron_borrow_rule_of_code(target->code) || target->level != IRON_DIAG_ERROR ||
         !program || !text || !recheck)
@@ -2769,8 +2705,8 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
         }
         c.items[j + 1] = x;
     }
-    Iron_BorrowFix *fixes = (Iron_BorrowFix *)iron_arena_alloc(
-        arena, sizeof(Iron_BorrowFix) * (size_t)c.count, _Alignof(Iron_BorrowFix));
+    Iron_DiagFix *fixes = (Iron_DiagFix *)iron_arena_alloc(
+        arena, sizeof(Iron_DiagFix) * (size_t)c.count, _Alignof(Iron_DiagFix));
     if (!fixes) return 0;
     int n = 0, tried = 0;
     int done_group = -1;
@@ -2790,7 +2726,7 @@ int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
     /* Cheapest first, then one that keeps the behaviour, then fewest
      * edits; stable. */
     for (int i = 1; i < n; i++) {
-        Iron_BorrowFix x = fixes[i];
+        Iron_DiagFix x = fixes[i];
         int j = i - 1;
         while (j >= 0 && (fix_after(&fixes[j], &x) ||
                           (fixes[j].cost == x.cost && keeps(&fixes[j]) == keeps(&x) &&
@@ -2899,30 +2835,6 @@ char *iron_packed_replace_file(const char *buf, size_t len, const char *file, co
     return out;
 }
 
-/* ── JSON ────────────────────────────────────────────────────────────────── */
-
-void iron_json_string(FILE *out, const char *s) {
-    if (!s) { fputs("null", out); return; }
-    fputc('"', out);
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p == '"' || *p == '\\') fprintf(out, "\\%c", *p);
-        else if (*p == '\n') fputs("\\n", out);
-        else if (*p == '\t') fputs("\\t", out);
-        else if (*p == '\r') fputs("\\r", out);
-        else if (*p < 0x20) fprintf(out, "\\u%04x", *p);
-        else fputc(*p, out);
-    }
-    fputc('"', out);
-}
-
-void iron_json_span(FILE *out, Iron_Span s) {
-    fputs("{\"file\": ", out);
-    iron_json_string(out, s.filename ? s.filename : "");
-    fprintf(out, ", \"line\": %u, \"col\": %u, \"end_line\": %u, \"end_col\": %u}",
-            (unsigned)s.line, (unsigned)s.col, (unsigned)end_line_of(s),
-            (unsigned)end_col_of(s) + 1);
-}
-
 const char *iron_borrow_unit_at(const Iron_BorrowResult *borrow, Iron_Span span) {
     const Iron_BorrowFunc *best = NULL;
     for (int i = 0; borrow && i < borrow->count; i++) {
@@ -2931,90 +2843,4 @@ const char *iron_borrow_unit_at(const Iron_BorrowResult *borrow, Iron_Span span)
         if (!best || span_size(f->decl->span) < span_size(best->decl->span)) best = f;
     }
     return best ? best->name : NULL;
-}
-
-void iron_borrow_fix_json(FILE *out, const Iron_BorrowFix *fix) {
-    fputs("{\"kind\": ", out);
-    iron_json_string(out, fix->kind);
-    fputs(", \"title\": ", out);
-    iron_json_string(out, fix->title);
-    fputs(", \"effect\": ", out);
-    iron_json_string(out, fix->effect);
-    fputs(", \"behaviour\": ", out);
-    iron_json_string(out, fix->behaviour ? fix->behaviour : IRON_FIX_CHANGES_ORDER);
-    fputs(", \"order\": ", out);
-    iron_json_string(out, fix->order);
-    fprintf(out, ", \"cost\": %d, \"edits\": [", fix->cost);
-    for (int i = 0; i < fix->edit_count; i++) {
-        const Iron_FixEdit *e = &fix->edits[i];
-        fputs(i ? ", {\"file\": " : "{\"file\": ", out);
-        iron_json_string(out, e->file ? e->file : "");
-        fprintf(out, ", \"line\": %u, \"col\": %u, \"end_line\": %u, \"end_col\": %u, \"new_text\": ",
-                (unsigned)e->line, (unsigned)e->col, (unsigned)e->end_line, (unsigned)e->end_col);
-        iron_json_string(out, e->new_text);
-        fputc('}', out);
-    }
-    fputs("]}", out);
-}
-
-void iron_diag_json_open(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
-                         const Iron_BorrowFix *fixes, int fix_count) {
-    const char *severity = d->level == IRON_DIAG_ERROR ? "error"
-                         : d->level == IRON_DIAG_WARNING ? "warning" : "note";
-    char code[16];
-    snprintf(code, sizeof(code), "%c%04d", d->level == IRON_DIAG_WARNING ? 'W' : 'E', d->code);
-    const char *rule = iron_borrow_rule_of_code(d->code);
-    fputs("{\"severity\": ", out);
-    iron_json_string(out, severity);
-    fputs(", \"code\": ", out);
-    iron_json_string(out, code);
-    fputs(", \"rule\": ", out);
-    iron_json_string(out, rule);
-    fputs(", \"function\": ", out);
-    iron_json_string(out, rule ? iron_borrow_unit_at(borrow, d->span) : NULL);
-    fputs(", \"message\": ", out);
-    iron_json_string(out, d->message);
-    fputs(", \"span\": ", out);
-    iron_json_span(out, d->span);
-    fputs(", \"label\": ", out);
-    iron_json_string(out, d->label);
-    fputs(", \"related\": ", out);
-    if (d->related_span.line) {
-        fputs("{\"span\": ", out);
-        iron_json_span(out, d->related_span);
-        fputs(", \"label\": ", out);
-        iron_json_string(out, d->related_label);
-        fputc('}', out);
-    } else {
-        fputs("null", out);
-    }
-    fputs(", \"note\": ", out);
-    iron_json_string(out, d->note);
-    fputs(", \"help\": ", out);
-    iron_json_string(out, d->suggestion);
-    fputs(", \"path\": [", out);
-    for (int i = 0; i < d->step_count; i++) {
-        fputs(i ? ", {\"role\": " : "{\"role\": ", out);
-        iron_json_string(out, d->steps[i].role);
-        fputs(", \"span\": ", out);
-        iron_json_span(out, d->steps[i].span);
-        fputs(", \"label\": ", out);
-        iron_json_string(out, d->steps[i].label);
-        fputc('}', out);
-    }
-    fputc(']', out);
-    if (fix_count >= 0) {
-        fputs(", \"fixes\": [", out);
-        for (int i = 0; i < fix_count; i++) {
-            if (i) fputs(", ", out);
-            iron_borrow_fix_json(out, &fixes[i]);
-        }
-        fputc(']', out);
-    }
-}
-
-void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
-                    const Iron_BorrowFix *fixes, int fix_count) {
-    iron_diag_json_open(out, d, borrow, fixes, fix_count);
-    fputc('}', out);
 }

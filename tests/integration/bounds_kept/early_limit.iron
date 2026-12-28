@@ -1,0 +1,19 @@
+-- The guard is computed before the loop and does not follow i.
+func f(xs: View[Int], start: Int) -> Int {
+    var total = 0
+    var i = 0
+    if start == 1 { i = 1 }
+    val limit = i + 2
+    while limit <= xs.len() {
+        total += xs[i]
+        i += 1
+        if i > 6 { break }
+    }
+    return total
+}
+
+func main() {
+    var a: [Int] = []
+    for k in range(3) { a.push(k + 1) }
+    println("{f(a.view(), 0)}")
+}
