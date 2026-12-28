@@ -25,7 +25,8 @@
 -- and not of the data.
 --
 -- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
--- (src/vendor), which are compiled into a program that imports compress.
+-- (src/vendor), which are compiled into a program that imports compress;
+-- Gzip.decompress has a faster decoder for whole buffers in front of zlib.
 
 -- Why data could not be compressed, decompressed, read or written.
 enum CompressError {

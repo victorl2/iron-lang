@@ -1070,7 +1070,9 @@ function of a program that starts a task, for a view in the task itself,
 and for the block of a parallel loop. A task that has ended before the
 view is taken, that waits (for a message or a lock) until the view has
 been read, or that changes something else, runs. So does one that gives an
-element another value where it sits: the view reads the new one. The pin
+element another value where it sits: the view reads the new one. A view
+of the payload of a `match` is checked in the same way once its arm has
+ended; while the arm runs it reads the value that was matched. The pin
 is not a lock: a view taken at the very moment the task makes the change
 is a data race, as any other read at that moment is, and taking the view
 under the lock or after the message that orders the two is what avoids
@@ -2851,7 +2853,11 @@ body assigns every field through `self` exactly once for `val` fields
 (`E0248`) and at least once for `var` fields on every path (`E0247`); it
 may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
-another `init` (`E0251`) or return a value (`E0252`). An object has at
+another `init` (`E0251`) or return a value (`E0252`).<!-- unreleased --> The first
+store of a field of `self` ends nothing. Every other assignment in an `init`,
+to a field that holds a value already or to a field of another object, ends
+the old value as an assignment anywhere else does: its `drop` block runs and
+what it owns is released.<!-- /unreleased --> An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
 spelling of `Name(args)`. An `init` makes a new object and is called
 only through the name of its type: on a value that exists (`x.init(args)`,
@@ -6873,6 +6879,45 @@ other, each given the handles of the one around it) is not accepted:
 A method called through an interface counts for what any type that
 implements it changes.
 
+The `drop` block of a value counts where the value ends, also where no
+expression says so: a local at the end of its block, a payload that a
+match arm copied (or the value a round of a loop over a map copied) at
+the end of the arm or the round, what a `for` or a `match` was entered
+with when it is left, and a value that is made in an expression and not
+kept when the call it was made for returns, or at the end of the
+statement. A view that was taken before that end and is read after it is
+`E0377` when the block changes what the view is of:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var orders: [String] = ["carry the overnight position"]
+var archive: [String] = ["yesterday"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { orders.push("close every position of {self.name}") }
+}
+
+func main() {
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning")
+        shown = orders.view()
+    }
+    println(shown[0])
+}
+```
+
+Take the view after the block, or declare the value around everything
+that reads the view. A local that was moved out by `take()`, that was
+returned or that is `null` on every path runs nothing at its end. A
+second name of a `shared` value (`val d = h`) counts once a call or an
+assignment may have ended the other holder. The type of the value says
+which blocks may run: an interface value may be any object that
+implements the interface, but for a `val` that is bound to a value of an
+object type.
+
 A function value whose function the code cannot see where it runs (one
 read from a field, a list element, a `var` or a global, the result of a
 call, a parameter of a lambda, or a parameter that a closure kept for
@@ -8028,11 +8073,11 @@ keeps an operand that is in use by value, in every mode:
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
   while one of its elements is lent by value`. The variable of a `for`
-  loop over an array of fixed size or a bounded vector, and the element a
-  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
-  for the element where it lies when the call starts: the array may have
-  been reversed, or have gained and lost other elements, since the loop
-  began. Where the element was replaced before the call, the object that
+  loop, and the element a `forEach`, `map`, `filter` or `reduce` of an
+  array of fixed size or a bounded vector gives its function, stand
+  for the element where it lies when the call starts: the list or the
+  array may have been reversed, or a bounded vector may have gained and
+  lost other elements, since the loop began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
   nothing. An element that `pop`, `remove` or `take` handed out during the
   loop is followed to where it was stored: changing the object there while
@@ -8046,10 +8091,20 @@ keeps an operand that is in use by value, in every mode:
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7): the operation reads it where it is kept and sees a change
-  made there. An object behind a `heap` or an arena binding is lent as the
+  (section 6.7): the operation reads it where it is kept and sees a change made there. An object behind a `heap` or an arena binding is lent as the
   same object in a variable is: given by value, it is read when the operand
-  is evaluated, before the later operands run.<!-- /unreleased -->
+  is evaluated, before the later operands run. The variable of
+  a `for` loop is not where the object is kept: an object declared
+  `nocopy` in it, or that is the element, is the loop's copy when it is
+  given to a parameter of its own type or is the receiver of a method, so
+  changing it where the list or the array has it stops the program with
+  `an object that is in use was changed`, as for a value that holds one.
+  Replacing the object there is no such change: the loop keeps what its
+  copy owns, and where nothing else stops the program (`a part of a value
+  that is in use was released`) the call goes on with the object it was
+  given.
+  A `forEach` over a growable list gives its function the element where
+  the list has it, and the function sees the change.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a

@@ -1108,6 +1108,12 @@ static struct {
      * element, the size of an element, and the loop the entry is of, a
      * number no other loop has (lent_handed_out, #3104). */
     IronLentParts parts; size_t whole_size; uint64_t loop;
+    /* With `track`: the bytes are one member of a row of a list kept in
+     * columns, whose other members lie elsewhere (iron_lent_track_row). */
+    bool column;
+    /* With `copy`: replacing the object ends the entry and does not stop
+     * the program (iron_lent_copy_ends_replaced). */
+    bool ends;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
 
@@ -1195,6 +1201,7 @@ static struct {
     unsigned char *bytes;
     uint64_t loop;
     bool changed, lent;
+    bool ends;                  /* releasing it ends the entry (iron_lent_copy_ends_replaced) */
     uintptr_t changed_at;       /* where it lay when it was changed */
 } *s_gone;
 static size_t s_ngone, s_gonecap;
@@ -1341,8 +1348,9 @@ static bool gone_released(uintptr_t lo, size_t size) {
         size_t step = s_gone[i].align, n = s_gone[i].size;
         for (uintptr_t at = (lo + step - 1) / step * step; !found && at - lo <= size && size - (at - lo) >= n; at += step)
             found = s_gone[i].same(s_gone[i].bytes, (const void *)at, false) == IRON_LENT_SAME_OWNS;
-        if (found && s_gone[i].lent) hit = hit || key_armed(s_gone[i].key);
-        if (found && !s_gone[i].lent) { gone_del(i); continue; }
+        bool stops = s_gone[i].lent && !s_gone[i].ends;
+        if (found && stops) hit = hit || key_armed(s_gone[i].key);
+        if (found && !stops) { gone_del(i); continue; }
         i++;
     }
     return hit;
@@ -1731,6 +1739,33 @@ void iron_lent_track_span(const void *span, const void *addr, size_t size, size_
     pin_unlock();
 }
 
+/* The same for one member, the `size` bytes at `off` of the element, of a
+ * row of a list kept in columns, whose block is `home`: the note a round of
+ * a loop over such a list takes under its own key (#3106). */
+void iron_lent_track_row(const void *key, const void *addr, size_t size, size_t off, size_t whole,
+                         const void *home, IronLentParts parts) {
+    if (!addr || size == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = key;
+    e.at = (uintptr_t)addr;
+    e.size = size;
+    e.count = 1;
+    e.off = off;
+    e.track = true;
+    e.column = true;
+    e.home = (uintptr_t)home;
+    e.parts = parts;
+    e.whole_size = whole;
+    pin_lock();
+    /* (the members of one row are of one loop) */
+    for (size_t g = s_nguards; g-- > 0 && !e.loop;)
+        if (s_guards[g].track && s_guards[g].key == key) e.loop = s_guards[g].loop;
+    if (!e.loop) e.loop = ++s_track_loops;
+    guard_put(&e);
+    pin_unlock();
+}
+
 /* The same for an array that lies in the variable at `base` of a loop
  * around this one, whose round is `round`: `addr` is in that variable, and
  * its elements are where the element of the outer loop is. */
@@ -1815,7 +1850,8 @@ void iron_lent_track_next(const void *span, size_t index, const void *key) {
  * `round` reads, where it lies now. What lay in a part that was replaced
  * since the loop began is no longer there: a guard of the whole value goes
  * to the parts that are left, and an object or an implementor with a part
- * of its own that was replaced is still the same one where it is. */
+ * of its own that was replaced is still the same one where it is. In a row
+ * kept in columns each member is recorded where its column has it. */
 void iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round) {
     uintptr_t lo = (uintptr_t)var;
     pin_lock();
@@ -1830,7 +1866,7 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             if (!s_guards[t].track || s_guards[t].key != round) continue;
             size_t a = s_guards[t].off, b = a + s_guards[t].size;
             if (a >= to || b <= from) continue;
-            if (one) {
+            if (one && !s_guards[t].column) {
                 if (best == (size_t)-1 || a < s_guards[best].off) best = t;
                 continue;
             }
@@ -1856,6 +1892,7 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             __typeof__(*s_gone) l = s_gone[i];
             l.key = key;
             l.lent = true;
+            l.ends = e.ends;
             gone_put(&l);
         }
         /* The entry on the variable goes at the end: it is emptied here,
@@ -1914,6 +1951,17 @@ void iron_lent_copy_guard_place(const void *key, const void *addr, size_t size) 
     guard_add_kind(key, addr, size, false, true, true, false, NULL, 0);
 }
 
+/* The records of `key` are of an object declared `nocopy` that a call is
+ * lent as the copy a loop has of it (#3106): the loop keeps what the copy
+ * owns, so replacing the object where it is recorded stops nothing, and
+ * the record ends there. */
+void iron_lent_copy_ends_replaced(const void *key) {
+    pin_lock();
+    for (size_t g = 0; g < s_nguards; g++)
+        if (s_guards[g].copy && s_guards[g].key == key) s_guards[g].ends = true;
+    pin_unlock();
+}
+
 /* Do the `size` bytes at `place`, an array of fixed size or a bounded
  * vector whose elements are about to change places, lie in the bytes of a
  * value an operation reads a copy of (iron_lent_copy_guard_place, in
@@ -1943,12 +1991,19 @@ bool iron_lent_copy_replaced(const void *place, size_t size) {
     bool hit = false;
     pin_lock();
     for (size_t g = 0; g < s_nguards && !hit; g++) {
-        if (!s_guards[g].copy || !s_guards[g].whole) continue;
+        if (!s_guards[g].copy || !s_guards[g].whole || s_guards[g].ends) continue;
         uintptr_t at = s_guards[g].at;
         if (at < lo || at - lo >= size || s_guards[g].size > size - (at - lo)) continue;
         hit = guard_armed(g);
     }
-    if (!hit) tracks_split(lo, size, true);     /* another value is there now */
+    if (!hit) {                                 /* another value is there now */
+        tracks_split(lo, size, true);
+        for (size_t g = s_nguards; g-- > 0;) {
+            uintptr_t at = s_guards[g].at;
+            if (s_guards[g].ends && at >= lo && at - lo < size && s_guards[g].size <= size - (at - lo))
+                guard_del(g);
+        }
+    }
     pin_unlock();
     return hit;
 }
