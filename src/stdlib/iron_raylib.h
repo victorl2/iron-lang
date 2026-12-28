@@ -395,8 +395,18 @@ void Iron_window_toggle_borderless_windowed(void);
 void Iron_window_maximize(void);
 void Iron_window_minimize(void);
 void Iron_window_restore(void);
-void Iron_window_set_state(uint32_t flags);
-void Iron_window_clear_state(uint32_t flags);
+/* Iron's [ConfigFlags]; an enum value has 32 bits. */
+#ifndef IRON_LIST_IRON_CONFIGFLAGS_STRUCT_DEFINED
+#define IRON_LIST_IRON_CONFIGFLAGS_STRUCT_DEFINED
+typedef struct Iron_List_Iron_ConfigFlags {
+    uint32_t *items;
+    int64_t   count;
+    int64_t   capacity;
+    uint16_t storage_align;
+} Iron_List_Iron_ConfigFlags;
+#endif
+void Iron_window_set_state(Iron_List_Iron_ConfigFlags flags);
+void Iron_window_clear_state(Iron_List_Iron_ConfigFlags flags);
 bool Iron_window_is_state(uint32_t flag);
 
 /* Window runtime properties (WIN-04) */
@@ -450,7 +460,7 @@ void Iron_window_take_screenshot(Iron_String filename);
 struct Iron_Image Iron_window_load_image_from_screen(void);
 
 /* Config flags + trace log + event waiting (WIN-08, WIN-10) */
-void Iron_window_set_config_flags(uint32_t flags);
+void Iron_window_set_config_flags(Iron_List_Iron_ConfigFlags flags);
 void Iron_window_set_trace_log_level(int32_t level);
 void Iron_window_enable_event_waiting(void);
 void Iron_window_disable_event_waiting(void);
@@ -525,19 +535,22 @@ struct Iron_Vector2  Iron_touch_get_position(int32_t index);
 int32_t              Iron_touch_get_point_id(int32_t index);
 int32_t              Iron_touch_get_point_count(void);
 
-/* Gestures (INPUT-12) — raylib uses `unsigned int` bitmask for SetGesturesEnabled
- * and IsGestureDetected; Iron-side stubs take the typed Gesture enum (which
- * lowers to int32_t at the FFI boundary, consistent with every other enum
- * parameter in the Phase 61/62 shim surface). The shim casts int32_t to
- * unsigned int. Multi-gesture masks are built by OR-ing Gesture ordinals
- * at the Iron call site — Iron's bitwise-OR on enum values (Phase 59
- * Bitwise Operators landed the underlying support; enum OR ergonomics may
- * need Phase 73 polish but the type is still `Gesture`, not raw int).
+/* Gestures (INPUT-12). raylib takes the set of gestures to look for as one
+ * number of flags, the binding as a list, which the shim combines.
  *
  * Namespace is PLURAL (`Gestures`) — locked by Plan 62-01 after ironc's
  * E0201 collision between `object Gesture {}` and `enum Gesture {}`. The
  * Iron-side enum `Gesture` is unchanged; only the namespace is plural. */
-void                 Iron_gestures_set_enabled(int32_t flags);
+#ifndef IRON_LIST_IRON_GESTURE_STRUCT_DEFINED
+#define IRON_LIST_IRON_GESTURE_STRUCT_DEFINED
+typedef struct Iron_List_Iron_Gesture {
+    uint32_t *items;
+    int64_t   count;
+    int64_t   capacity;
+    uint16_t storage_align;
+} Iron_List_Iron_Gesture;
+#endif
+void                 Iron_gestures_set_enabled(Iron_List_Iron_Gesture kinds);
 bool                 Iron_gestures_is_detected(int32_t gesture);
 int32_t              Iron_gestures_get_detected(void);  /* returns Gesture ordinal or 0 (NONE) */
 float                Iron_gestures_get_hold_duration(void);
@@ -1714,8 +1727,8 @@ void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int3
  * Consume the 16-slot Iron_Closure → AudioCallback trampoline built in
  * Plan 68-01 Task 3.  Iron `func(Int, UInt32) -> Void` lowers to Iron_Closure
  * at foreign-method boundary (verified via debug-build probe). */
-void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb);
-void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb);
+void Iron_audiostream_set_callback(struct Iron_AudioStream stream, Iron_Closure cb);
+void Iron_audiostream_attach_processor(struct Iron_AudioStream stream, Iron_Closure cb);
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream);
 void Iron_audio_attach_mixed_processor(Iron_Closure cb);
 void Iron_audio_detach_mixed_processor(void);
@@ -1832,12 +1845,12 @@ struct Iron_BoundingBox Iron_model_bounding_box(struct Iron_Model model);
 /* MODEL-03: Draw variants (6) */
 void Iron_model_draw(struct Iron_Model model, struct Iron_Vector3 position,
                      float scale, struct Iron_Color tint);
-void Iron_model_draw_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
+void Iron_model_draw_ex(struct Iron_Model model, struct Iron_Vector3 position,
                         struct Iron_Vector3 rotation_axis, float rotation_angle,
                         struct Iron_Vector3 scale, struct Iron_Color tint);
 void Iron_model_draw_wires(struct Iron_Model model, struct Iron_Vector3 position,
                            float scale, struct Iron_Color tint);
-void Iron_model_draw_wires_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
+void Iron_model_draw_wires_ex(struct Iron_Model model, struct Iron_Vector3 position,
                               struct Iron_Vector3 rotation_axis, float rotation_angle,
                               struct Iron_Vector3 scale, struct Iron_Color tint);
 /* Iron's [Matrix] lowers to Iron_List_Iron_Matrix in C (ARRAY_PARAM_LIST
@@ -1857,7 +1870,7 @@ typedef struct Iron_List_Iron_Matrix {
 
 /* MODEL-04: Mesh operations (7) */
 struct Iron_Mesh        Iron_mesh_upload(struct Iron_Mesh mesh, bool dynamic);
-void                    Iron_mesh_update_buffer(struct Iron_Mesh self, const struct Iron_Mesh *mesh, int32_t index,
+void                    Iron_mesh_update_buffer(struct Iron_Mesh mesh, int32_t index,
                                                 Iron_List_uint8_t data, int32_t data_size,
                                                 int32_t offset);
 void                    Iron_mesh_unload(struct Iron_Mesh mesh);
@@ -1869,7 +1882,7 @@ struct Iron_Mesh        Iron_mesh_gen_tangents(struct Iron_Mesh mesh);
 /* MODEL-05: Mesh draw (2) */
 void Iron_mesh_draw(struct Iron_Mesh mesh, const struct Iron_Material *material,
                     struct Iron_Matrix transform);
-void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mesh, const struct Iron_Material *material,
+void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, const struct Iron_Material *material,
                               Iron_List_Iron_Matrix transforms, int32_t instances);
 
 /* MODEL-06: Mesh generation (Plan 70-03) — 11 procedural mesh constructors.
@@ -1923,7 +1936,7 @@ Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_Strin
 struct Iron_Material    Iron_material_default(struct Iron_Material self);
 bool                    Iron_material_is_valid(struct Iron_Material material);
 void                    Iron_material_unload(struct Iron_Material material);
-struct Iron_Material    Iron_material_set_texture(struct Iron_Material self, const struct Iron_Material *material,
+struct Iron_Material    Iron_material_set_texture(struct Iron_Material material,
                                                   int32_t map_type,
                                                   const struct Iron_Texture *texture);
 struct Iron_Model       Iron_model_set_mesh_material(struct Iron_Model model,
