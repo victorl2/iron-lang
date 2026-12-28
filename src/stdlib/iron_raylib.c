@@ -561,8 +561,10 @@ static struct Iron_Music hold_music(Music r) {
  * raylib does not check. Which shims carry the guard is not a matter of
  * taste: tests/raylib/check_window_guards.py derives it from the call
  * graph of the vendored raylib and fails when a shim that reaches that
- * state has no guard. Loading and unloading resources, and queries, are
- * left to raylib's own handling (docs/raylib.md, "Without a window"). */
+ * state has no guard. A load into the GPU is one of them (#1938): raylib
+ * only logs a warning and gives an invalid handle. Fonts, which also serve
+ * the drawing into an Image, unloading and queries are left to raylib's
+ * own handling (docs/raylib.md, "Without a window"). */
 #define IRON_RL_NEED_WINDOW(call) \
     do { if (!IsWindowReady()) iron_panic_no_window(call); } while (0)
 
@@ -670,7 +672,8 @@ bool Iron_window_is_fullscreen(void) { return IsWindowFullscreen(); }
 bool Iron_window_is_hidden(void)     { return IsWindowHidden();     }
 bool Iron_window_is_minimized(void)  { return IsWindowMinimized();  }
 bool Iron_window_is_maximized(void)  { return IsWindowMaximized();  }
-bool Iron_window_is_focused(void)    { return IsWindowFocused();    }
+/* raylib keeps only "lost the focus", which nothing sets without a window. */
+bool Iron_window_is_focused(void)    { return IsWindowReady() && IsWindowFocused(); }
 bool Iron_window_is_resized(void)    { return IsWindowResized();    }
 
 /* Window state toggles (WIN-03) */
@@ -4564,6 +4567,7 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
 /* TEX-08: Texture load/unload/valid (4 shims). */
 
 struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path) {
+    IRON_RL_NEED_WINDOW("Texture.load");
     (void)self;
     const char *cpath = iron_string_cstr(&path);
     Texture2D t = LoadTexture(cpath ? cpath : "");
@@ -4571,6 +4575,7 @@ struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path
 }
 
 struct Iron_Texture Iron_image_to_texture(struct Iron_Image img) {
+    IRON_RL_NEED_WINDOW("Image.to_texture");
     RL_USE(Image, image, src, &img, "Image.to_texture");
     Texture2D t = LoadTextureFromImage(src);
     return hold_texture(t);
@@ -4590,6 +4595,7 @@ bool Iron_texture_is_valid(struct Iron_Texture tex) {
  * First RenderTexture-by-value RETURN at 44 B. */
 
 struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout) {
+    IRON_RL_NEED_WINDOW("Texture.load_cubemap");
     (void)self;
     RL_USE(Image, image, src, img, "Texture.load_cubemap");
     TextureCubemap tc = LoadTextureCubemap(src, (int)layout);
@@ -4597,6 +4603,7 @@ struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const st
 }
 
 struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height) {
+    IRON_RL_NEED_WINDOW("RenderTexture.load");
     (void)self;
     RenderTexture2D rt = LoadRenderTexture((int)width, (int)height);
     return hold_rendertexture(rt);
@@ -4719,6 +4726,7 @@ void Iron_texture_set_wrap(struct Iron_Texture tex, int32_t wrap) {
 }
 
 struct Iron_Texture Iron_texture_gen_mipmaps(struct Iron_Texture tex) {
+    IRON_RL_NEED_WINDOW("Texture.gen_mipmaps");
     RL_USE(Texture, texture, t, &tex, "Texture.gen_mipmaps");
     GenTextureMipmaps(&t);
     return iron_texture(t, HELD_Texture(&tex));
@@ -7651,6 +7659,7 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
  * See rcore.c:1302-1303: LoadShader calls LoadFileText only if path != NULL.
  * Iron users pass "" to get raylib's default shader for that stage. */
 struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path) {
+    IRON_RL_NEED_WINDOW("Shader.load");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_path);
     const char *fs_c = iron_string_cstr(&fs_path);
@@ -7664,6 +7673,7 @@ struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path
 /* SHADER-01: Same NULL-fallback convention for inline source code strings.
  * "vs_code" / "fs_code" are GLSL source text, NOT paths. */
 struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code) {
+    IRON_RL_NEED_WINDOW("Shader.load_from_memory");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_code);
     const char *fs_c = iron_string_cstr(&fs_code);
