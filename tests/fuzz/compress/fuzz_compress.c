@@ -18,8 +18,8 @@
  *
  * Built two ways:
  *   - with libFuzzer (IRON_ENABLE_FUZZING=ON), once per format
- *     (-DIRON_FUZZ_FORMAT=0|1|2): fuzz_compress_zstd, fuzz_compress_gzip,
- *     fuzz_compress_lz4. Seeds: tests/integration/compress/fixtures.
+ *     (-DIRON_FUZZ_FORMAT=0|1|2|3): fuzz_compress_zstd, fuzz_compress_gzip,
+ *     fuzz_compress_lz4, fuzz_compress_zlib. Seeds: tests/integration/compress/fixtures.
  *   - standalone (-DIRON_FUZZ_STANDALONE), in every build: it changes the
  *     seed files at random with a fixed seed and runs the same checks.
  *       test_compress_fuzz FORMAT ITERATIONS SEED SEED_DIR
@@ -109,7 +109,7 @@ static uint8_t *get_file(size_t *size) {
 /* The level the byte picks, among the cheap ones and the highest. */
 static int64_t level_of(uint8_t pick) {
     static const int64_t zstd[] = { 1, 3, 5, 19 }, gzip[] = { 1, 6, 9, 4 }, lz4[] = { 1, 2, 3, 12 };
-    const int64_t *levels = g_format == IRON_COMPRESS_ZSTD ? zstd : g_format == IRON_COMPRESS_GZIP ? gzip : lz4;
+    const int64_t *levels = g_format == IRON_COMPRESS_ZSTD ? zstd : g_format == IRON_COMPRESS_LZ4 ? lz4 : gzip;
     return levels[pick & 3];
 }
 
@@ -242,7 +242,7 @@ static int one_input(const uint8_t *data, size_t size) {
 #ifndef IRON_FUZZ_STANDALONE
 
 #ifndef IRON_FUZZ_FORMAT
-#error "IRON_FUZZ_FORMAT: 0 zstd, 1 gzip, 2 lz4"
+#error "IRON_FUZZ_FORMAT: 0 zstd, 1 gzip, 2 lz4, 3 zlib"
 #endif
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
@@ -272,25 +272,24 @@ static size_t below(size_t n) { return n ? (size_t)(rnd() % n) : 0; }
 
 int main(int argc, char **argv) {
     if (argc != 5) {
-        fprintf(stderr, "usage: %s zstd|gzip|lz4 ITERATIONS SEED SEED_DIR\n", argv[0]);
+        fprintf(stderr, "usage: %s zstd|gzip|lz4|zlib ITERATIONS SEED SEED_DIR\n", argv[0]);
         return 2;
     }
-    static const char *const names[] = { "zstd", "gzip", "lz4" };
-    static const char *const exts[] = { ".zst", ".gz", ".lz4" };
+    static const char *const names[] = { "zstd", "gzip", "lz4", "zlib" };
     /* The seed files of the format, by name (no directory listing: the
      * same program runs on every platform). */
-    static const char *const files[3][8] = {
+    static const char *const files[4][8] = {
         { "text.txt.zst", "text-19.zst", "text-nocheck.zst", "empty.txt.zst", "two-frames.zst",
           "skippable.zst", "text-dict.zst", NULL },
         { "text.txt.gz", "text-n9.gz", "empty.txt.gz", "two-members.gz", NULL },
         { "text.txt.lz4", "text-hc.lz4", "text-bd.lz4", "empty.txt.lz4", "two-frames.lz4",
           "skippable.lz4", "legacy.lz4", NULL },
+        { "text.txt.zz", "empty.txt.zz", "text-dict.zz", NULL },
     };
     g_format = -1;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
         if (strcmp(argv[1], names[i]) == 0) g_format = i;
     if (g_format < 0) return 2;
-    (void)exts;
     long iterations = strtol(argv[2], NULL, 10);
     g_rng = (uint64_t)strtoull(argv[3], NULL, 10) * 0x9E3779B97F4A7C15ull + 0x2694;
     iron_runtime_init(0, NULL);

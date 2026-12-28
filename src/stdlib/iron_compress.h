@@ -44,6 +44,7 @@
 #define IRON_COMPRESS_ZSTD 0
 #define IRON_COMPRESS_GZIP 1
 #define IRON_COMPRESS_LZ4  2
+#define IRON_COMPRESS_ZLIB 3
 
 /* The most bytes a String holds, and so the most a whole-buffer result or
  * a line can be. */
@@ -83,5 +84,6 @@ int64_t     Iron_compressnative_writer_finish(int64_t handle);
  * already gone. */
 void        Iron_compressnative_close(int64_t handle);
 void        Iron_compressnative_free(int64_t handle);
+void Iron_compressnative_check_level(int64_t format, int64_t level);
 
 #endif /* IRON_COMPRESS_H */

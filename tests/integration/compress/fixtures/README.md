@@ -27,3 +27,6 @@ line of 300 bytes, no line ending after the last line); `empty.txt` is empty.
 | `two-frames.lz4` | `cat text.txt.lz4 text-hc.lz4` |
 | `skippable.lz4` | as `skippable.zst`, around `text.txt.lz4` |
 | `legacy.lz4` | `lz4 -l text.txt legacy.lz4` (the legacy format: the test expects `NotThisFormat`) |
+| `text.txt.zz` | `zlib.compress(text, 6)` in Python, zlib 1.2.12 |
+| `empty.txt.zz` | `zlib.compress(b"", 6)` |
+| `text-dict.zz` | `zlib.compressobj(9, zdict=text[:200])` (the test expects `Unsupported`) |

@@ -86,7 +86,7 @@ PRIMARY_MODULES = {
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
     "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
-    "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
+    "compress": "Zstd, Gzip, Zlib and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
 }
 # Built-in types and runtime surfaces that need no import.

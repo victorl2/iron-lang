@@ -1,0 +1,101 @@
+-- #2374: a payload of a recursive enum that holds a nocopy object is lent
+-- to a function by its address: that of the boxed payload, not that of the
+-- slot which points to it.
+nocopy object Journal {
+    var name: String
+    init(name: String) { self.name = name }
+    readonly func size() -> Int { return self.name.len() }
+}
+enum Tree {
+    Leaf(Journal),
+    Node(Tree, Tree),
+}
+func size(j: Journal) -> Int { return j.name.len() }
+func count(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(j) -> return size(j) + j.size()
+        Tree.Node(a, b) -> return count(a) + count(b)
+    }
+}
+func depth(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(_) -> return 1
+        Tree.Node(a, b) -> {
+            val l = depth(a)
+            val r = depth(b)
+            if l > r { return l + 1 }
+            return r + 1
+        }
+    }
+}
+func both(l: Tree, r: Tree) -> Int { return count(l) * 1000 + count(r) }
+func maybe(t: Tree?) -> Int {
+    if t != null { return count(t) }
+    return 0
+}
+func same[T](t: T, f: func(T) -> Int) -> Int { return f(t) }
+func left(t: Tree) -> Int {
+    match t {
+        Tree.Node(a, b) -> {
+            match a {
+                Tree.Node(x, y) -> return 100 + count(x) + count(b) + both(x, y)
+                Tree.Leaf(_) -> return count(a)
+            }
+        }
+        else -> return 0
+    }
+}
+object Holder {
+    val t: Tree
+    readonly func total() -> Int { return count(self.t) + inner(self.t) }
+}
+func inner(t: Tree) -> Int {
+    match t {
+        Tree.Node(a, _) -> return count(a)
+        else -> return 0
+    }
+}
+enum Expr[T] {
+    Lit(T),
+    Neg(Expr[T]),
+    Pair(Int, Expr[T], Journal),
+}
+func ev(e: Expr[Int]) -> Int {
+    match e {
+        Expr.Lit(n) -> return n
+        Expr.Neg(x) -> return 0 - ev(x)
+        Expr.Pair(n, x, j) -> return n * ev(x) + j.size()
+    }
+}
+func held() {
+    val h = shared Holder(Tree.Node(Tree.Leaf(Journal("l")), Tree.Leaf(Journal("rr"))))
+    println("{h.total()}")
+    match h.t {
+        Tree.Node(a, b) -> println("{count(a)} {count(b)}")
+        else -> println("leaf")
+    }
+    val ts = [Tree.Node(Tree.Leaf(Journal("abc")), Tree.Leaf(Journal("d")))]
+    for t in ts {
+        match t {
+            Tree.Node(a, b) -> println("{count(a)} {count(b)}")
+            else -> println("leaf")
+        }
+    }
+    match ts[0] {
+        Tree.Node(a, b) -> println("{count(a) * 10 + count(b)}")
+        else -> println("leaf")
+    }
+}
+func main() {
+    val t = Tree.Node(Tree.Node(Tree.Leaf(Journal("l{1}")), Tree.Leaf(Journal("mid{2}"))), Tree.Leaf(Journal("r{33}")))
+    println("{count(t)} {depth(t)} {left(t)}")
+    val f = func(x: Tree) -> Int { return count(x) }
+    match t {
+        Tree.Node(a, b) -> {
+            println("{f(a)} {count(b)} {same(a, count)} {both(b, a)} {maybe(a)}")
+        }
+        else -> println("leaf")
+    }
+    held()
+    println("{ev(Expr.Pair(3, Expr.Neg(Expr.Lit(4)), Journal("ab")))}")
+}
