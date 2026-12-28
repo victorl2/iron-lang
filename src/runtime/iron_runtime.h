@@ -266,6 +266,18 @@ void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
                                   (size_t)(size) + (size_t)(_sf < _st ? _st - _sf : _sf - _st)); \
         }                                                                           \
     } while (0)
+/* `bv` is a bounded vector that was written: a pinned view of its elements
+ * that reaches past the ones it has now, or of what lies in one of those,
+ * stops the program (#3167). Asked of what is there after the write, so a
+ * vector that is as long as the one before it stops nothing. */
+void     iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size);
+#define IRON_VIEW_LEFT_CHECK(bv)                                                    \
+    iron_view_left_check((bv).data, (int64_t)(bv).len,                              \
+                         (int64_t)(sizeof((bv).data) / sizeof((bv).data[0])), sizeof((bv).data[0]))
+/* A value whose parts are not known by its type (an enum, an interface
+ * value) was written at `place`: a pinned view that starts inside it. One
+ * that starts where it does is of the elements around it. */
+void     iron_view_inside_check(const void *place, size_t size);
 #define IRON_VIEW_FREE_CHECK(block)                                                 \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \

@@ -12191,7 +12191,8 @@ static void task_ends_type(TaskViews *tv, TaskEnds *e, const Iron_Type *t) {
             task_ends_type(tv, e, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL);
         return;
     case IRON_TYPE_ARRAY:
-        if (t->array.size < 0 && !t->array.is_bounded)
+        /* (A bounded vector may get shorter, #3167.) */
+        if (t->array.size < 0 || t->array.is_bounded)
             shput(e->types, (char *)iron_type_to_string(t, tv->arena), true);
         task_ends_type(tv, e, t->array.elem);
         return;

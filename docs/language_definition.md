@@ -6820,9 +6820,23 @@ closure or a function a callee is given and runs, by an `init`, or by a
   a String that is stored in an element of a growable list: that list is
   added to, removed from or replaced (a String of 23 bytes or less is
   stored where it sits, and the view points into the buffer of the list);
+<!-- unreleased -->
+- a view of a bounded vector, whatever its elements are: the vector loses
+  elements (`pop`, `remove`, `clear`), it or what it is stored in is
+  assigned, or it lies in an element that changes places as above. The
+  view keeps the length it was taken with, and the vector may be shorter
+  than that from there on. Numbers count as well: nothing is freed, but
+  the view would read elements the vector no longer has. `push`, `insert`,
+  `reverse()`, `sort()` and the assignment of an element are accepted: the
+  vector has as many elements as before, or more;
+- a view of an array of fixed size that lies in an element of a bounded
+  vector: that vector loses elements, or it or what it is stored in is
+  assigned;
+<!-- /unreleased -->
+<!-- released:
 - a view of a bounded vector whose elements own memory: the vector loses
-  elements or is replaced<!-- unreleased -->, or it lies in an element that changes places as
-  above<!-- /unreleased -->.
+  elements or is replaced.
+-->
 <!-- unreleased -->
 - a view of anything that lies in the value an interface value holds (a
   list, an array of fixed size, a bounded vector or a String of the
@@ -6841,7 +6855,7 @@ closure or a function a callee is given and runs, by an `init`, or by a
 
 An element that is given another value where it sits is accepted: the view
 reads the element that is there. So are an array of fixed size that is
-replaced, and a list that grows around the list the view is of.<!-- unreleased --> So are
+replaced<!-- unreleased --> (outside a bounded vector)<!-- /unreleased -->, and a list that grows around the list the view is of.<!-- unreleased --> So are
 elements that change places under a view of the whole list, and under a view
 of what one of them keeps in a buffer of its own (a list in it, the bytes of
 a `StringBuilder` in it), which goes along with it. A call that is given such
@@ -6894,10 +6908,13 @@ stops with `value changed while a view of it is in use` when the function
 moves or frees it (the list grows past its capacity or is replaced, the
 String or the `StringBuilder` is assigned), takes an element the view
 reads out of its place (`pop`, `remove`, `insert`, `clear`), gives the bytes of a
-String the view reads to another one (`reverse()`, `sort()`) or empties the
-builder. A function
-value that changes something else, or gives an element another value where
-it sits, runs. A call through an interface and a call into a library are
+String the view reads to another one (`reverse()`, `sort()`), leaves a
+bounded vector with fewer elements than the view reads (an assignment of the
+vector or of what it is stored in, elements that change places around it) or
+empties the builder. A function
+value that changes something else, gives an element another value where
+it sits, or gives a bounded vector another value that is long enough for the
+view, runs. A call through an interface and a call into a library are
 checked in the same way, since they may run a function value. So is
 everything a function changes under a view when two of its parameters may
 be one place by their types (`func run(var a: Crate, var b: Crate)`, a

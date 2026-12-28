@@ -5128,6 +5128,94 @@ bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *ba
     return text || any;
 }
 
+/* The bounded vectors in a value of type `t` at `lv`, once it was written:
+ * a view that is pinned to one may read elements it no longer has (#3167).
+ * One whose elements own memory is asked before the write, by where the
+ * view starts (emit_view_rows_check). */
+bool emit_view_left_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *t,
+                          const char *lv, int depth) {
+    if (!t || !iron_type_stores_bounded(t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_NULLABLE:
+        /* (A null has zeros for its value: a vector without elements.) */
+        return emit_view_left_check(sb, ind, ctx, t->nullable.inner, view_text(ctx, "%s.value", lv), depth);
+    case IRON_TYPE_ARRAY: {
+        if (t->array.size < 0) return false;
+        bool fixed = !t->array.is_bounded || t->array.was_fixed;
+        if (!fixed && bvec_needs_glue(ctx, (Iron_Type *)t, false)) return false;
+        bool inner = emit_view_left_check(NULL, 0, ctx, t->array.elem, lv, depth + 1);
+        if (fixed && !inner) return false;
+        if (!sb) return true;
+        if (!fixed) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "IRON_VIEW_LEFT_CHECK(%s);\n", lv);
+        }
+        if (!inner) return true;
+        const char *row = strncmp(emit_type_to_c(t, ctx), "Iron_BVec_", 10) == 0
+                              ? view_text(ctx, "%s.data[_vk%d]", lv, depth)
+                              : view_text(ctx, "%s[_vk%d]", lv, depth);
+        emit_indent(sb, ind);
+        if (fixed)
+            iron_strbuf_appendf(sb, "for (int64_t _vk%d = 0; _vk%d < %lld; _vk%d++) {\n", depth, depth,
+                                (long long)t->array.size, depth);
+        else
+            iron_strbuf_appendf(sb, "for (int64_t _vk%d = 0; _vk%d < (int64_t)%s.len; _vk%d++) {\n", depth,
+                                depth, lv, depth);
+        emit_view_left_check(sb, ind + 1, ctx, t->array.elem, row, depth + 1);
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "}\n");
+        return true;
+    }
+    case IRON_TYPE_TUPLE: {
+        bool found = false;
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            found |= emit_view_left_check(sb, ind, ctx, t->tuple.elem_types[i],
+                                          view_text(ctx, "%s.v%d", lv, i), depth);
+        return found;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (t->object.elem || t->object.elem2) return false;     /* a map or a set */
+        if (!od || od->extends_name || od->generic_param_count > 0) break;
+        bool found = false;
+        for (int i = 0; i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->name)
+                found |= emit_view_left_check(sb, ind, ctx,
+                                              f->resolved_type ? f->resolved_type : f->field_type_cached,
+                                              view_text(ctx, "%s.%s", lv, emit_c_user_identifier(f->name, ctx->arena)),
+                                              depth);
+        }
+        return found;
+    }
+    case IRON_TYPE_NULL:
+        return false;
+    default:
+        break;
+    }
+    if (sb) {
+        emit_indent(sb, ind);
+        iron_strbuf_appendf(sb, "iron_view_inside_check(&%s, sizeof(%s));\n", lv, lv);
+    }
+    return true;
+}
+
+bool emit_view_left_rows(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *elem,
+                         const char *base, const char *count) {
+    if (!emit_view_left_check(NULL, 0, ctx, elem, "", 1)) return false;
+    if (!sb) return true;
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n");
+    emit_indent(sb, ind + 1);
+    iron_strbuf_appendf(sb, "for (int64_t _vk0 = 0; _vk0 < (int64_t)(%s); _vk0++) {\n", count);
+    emit_view_left_check(sb, ind + 2, ctx, elem, view_text(ctx, "%s[_vk0]", base), 1);
+    emit_indent(sb, ind + 1);
+    iron_strbuf_appendf(sb, "}\n");
+    emit_indent(sb, ind);
+    iron_strbuf_appendf(sb, "}\n");
+    return true;
+}
+
 /* Emit `list.contains(v)` / `list.sort()` inline when `instr` is a call to
  * Iron_List_<T>_contains / _sort on a dynamic list. Returns false when the
  * call is something else. */
@@ -5313,6 +5401,8 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     default:
         break;
     }
+    /* Elements that own nothing are asked about where a view may be pinned. */
+    bool viewed = emit_may_run_under_view_pin(ctx);
     if (strcmp(m, "pop") == 0) {
         iron_strbuf_appendf(sb,
             "if (_bv->len <= 0) iron_panic_bvec_oob(IRON_SITE, -1, _bv->len);\n");
@@ -5340,6 +5430,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
          * it, or into it, end (#2848). */
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
+        /* So does a view that reads it (#3167); IRON_SLOT_LEFT asks as well. */
+        if (viewed && !left_zero) {
+            iron_strbuf_appendf(sb, "IRON_VIEW_RANGE_CHECK(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[--_bv->len];\n");
         /* The slot owns nothing from here on (IRON_SLOT_LEFT, #2772). */
@@ -5384,6 +5479,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         if (left_zero) {
             iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
+        } else if (viewed) {
+            iron_strbuf_appendf(sb, "IRON_VIEW_RANGE_CHECK(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
+            emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb, "_bv->len = 0;\n");
     bvec_cleared:;
@@ -5424,8 +5522,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 1);\n");
         /* A view of the elements, or of bytes in one, would go on with
-         * those of the next (#3081). */
-        if (bvec_needs_glue(ctx, bt, false)) {
+         * those of the next (#3081), and past the last one (#3167). */
+        if (viewed || bvec_needs_glue(ctx, bt, false)) {
             emit_indent(sb, ind + 1);
             iron_strbuf_appendf(sb, "IRON_VIEW_RANGE_CHECK(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c);
@@ -5492,6 +5590,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         }
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "_bv->data[_bi] = _bx; _bv->len++;\n");
+        /* The vectors in the elements that moved lie in other slots now. */
+        if (viewed) emit_view_left_rows(sb, ind + 1, ctx, bt->array.elem, "_bv->data", "_bv->len");
     } else if (strcmp(m, "reverse") == 0) {
         if (ends_payloads) {
             /* (The middle element of an odd number stays where it is.) */
@@ -5521,6 +5621,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             "for (int64_t _i = 0, _j = (int64_t)_bv->len - 1; _i < _j; _i++, _j--) { "
             "%s _t = _bv->data[_i]; _bv->data[_i] = _bv->data[_j]; _bv->data[_j] = _t; }\n",
             elem_c);
+        if (viewed) emit_view_left_rows(sb, ind + 1, ctx, bt->array.elem, "_bv->data", "_bv->len");
     } else if (strcmp(m, "sort") == 0) {
         if (ends_payloads) {
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
@@ -7745,17 +7846,63 @@ bool emit_may_run_under_view_pin(const EmitCtx *ctx) {
     return ctx->module && (ctx->module->pins_views || ctx->lent_ranges_all);
 }
 
+/* A store to a variable no other code reaches. */
+static bool emit_stores_private(IronLIR_Func *fn, IronLIR_Instr *instr, EmitCtx *ctx) {
+    IronLIR_Instr *to = instr->kind == IRON_LIR_STORE ? emit_def_instr(fn, instr->store.ptr) : NULL;
+    return to && to->kind == IRON_LIR_ALLOCA && !to->alloca.global_name && !to->alloca.is_boxed &&
+           to->alloca.reference_param == 0 &&
+           !(ctx->capture_alias_map && hmgeti(ctx->capture_alias_map, instr->store.ptr) >= 0);
+}
+
+/* The type of the place `instr` writes, when a bounded vector may lie in it
+ * that other code has a view of, and the write may leave it shorter
+ * (#3167); NULL otherwise. */
+static const Iron_Type *emit_shortened_type(IronLIR_Func *fn, IronLIR_Instr *instr, EmitCtx *ctx) {
+    if (!emit_may_run_under_view_pin(ctx) || emit_stores_private(fn, instr, ctx)) return NULL;
+    const Iron_Type *place = NULL, *value;
+    if (instr->kind == IRON_LIR_STORE) {
+        IronLIR_Instr *to = emit_def_instr(fn, instr->store.ptr);
+        if (to && to->kind == IRON_LIR_ALLOCA) place = to->alloca.alloc_type;
+        value = emit_get_value_type(fn, instr->store.value);
+        if (to && to->kind == IRON_LIR_ALLOCA && to->alloca.reference_param && place &&
+            place->kind == IRON_TYPE_PTR && !(value && value->kind == IRON_TYPE_PTR))
+            place = place->ptr.pointee;
+    } else if (instr->kind == IRON_LIR_SET_INDEX) {
+        const Iron_Type *at = emit_get_value_type(fn, instr->index.array);
+        while (at && (at->kind == IRON_TYPE_RC || at->kind == IRON_TYPE_PTR || at->kind == IRON_TYPE_NULLABLE))
+            at = at->kind == IRON_TYPE_RC ? at->rc.inner : at->kind == IRON_TYPE_PTR ? at->ptr.pointee
+                                                                                    : at->nullable.inner;
+        if (at && at->kind == IRON_TYPE_ARRAY) place = at->array.elem;
+        else if (at && at->kind == IRON_TYPE_VIEW) place = at->view.elem;
+        value = emit_get_value_type(fn, instr->index.value);
+    } else if (instr->kind == IRON_LIR_SET_FIELD) {
+        const Iron_Type *ot = emit_get_value_type(fn, instr->field.object);
+        while (ot && (ot->kind == IRON_TYPE_RC || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_NULLABLE))
+            ot = ot->kind == IRON_TYPE_RC ? ot->rc.inner : ot->kind == IRON_TYPE_PTR ? ot->ptr.pointee
+                                                                                    : ot->nullable.inner;
+        const Iron_ObjectDecl *od = ot && ot->kind == IRON_TYPE_OBJECT ? ot->object.decl : NULL;
+        for (int i = 0; od && od->generic_param_count == 0 && i < od->field_count; i++) {
+            const Iron_Field *f = (const Iron_Field *)od->fields[i];
+            if (f && f->name && instr->field.field && strcmp(f->name, instr->field.field) == 0)
+                place = f->resolved_type ? f->resolved_type : f->field_type_cached;
+        }
+        value = emit_get_value_type(fn, instr->field.value);
+    } else if (instr->kind == IRON_LIR_PTR_STORE) {
+        value = emit_get_value_type(fn, instr->ptr_store.value);
+    } else {
+        return NULL;
+    }
+    if (!place) place = value;
+    return emit_view_left_check(NULL, 0, ctx, place, "", 0) ? place : NULL;
+}
+
 /* Whether `instr` writes over a place other code reaches in which a short
  * text may lie that a pinned view reads. */
 static bool emit_writes_over_text(IronLIR_Func *fn, IronLIR_Instr *instr, EmitCtx *ctx) {
     if (!emit_may_run_under_view_pin(ctx)) return false;
     IronLIR_ValueId value;
     if (instr->kind == IRON_LIR_STORE) {
-        IronLIR_Instr *to = emit_def_instr(fn, instr->store.ptr);
-        if (to && to->kind == IRON_LIR_ALLOCA && !to->alloca.global_name && !to->alloca.is_boxed &&
-            to->alloca.reference_param == 0 &&
-            !(ctx->capture_alias_map && hmgeti(ctx->capture_alias_map, instr->store.ptr) >= 0))
-            return false;
+        if (emit_stores_private(fn, instr, ctx)) return false;
         value = instr->store.value;
     } else if (instr->kind == IRON_LIR_SET_FIELD) {
         value = instr->field.value;
@@ -7782,7 +7929,10 @@ static const Iron_Type *emit_reversed_elem(IronLIR_Func *fn, EmitCtx *ctx, IronL
     if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded || !t->array.elem ||
         t->array.elem->kind == IRON_TYPE_INTERFACE || emit_list_has_columns(ctx, t))
         return NULL;
-    return emit_view_rows_check(NULL, 0, ctx, "", "", t->array.elem, "", 0, 0) ? t->array.elem : NULL;
+    return emit_view_rows_check(NULL, 0, ctx, "", "", t->array.elem, "", 0, 0) ||
+                   (emit_may_run_under_view_pin(ctx) &&
+                    emit_view_left_rows(NULL, 0, ctx, t->array.elem, "", ""))
+               ? t->array.elem : NULL;
 }
 
 /* The text of the call `X_reverse(<list>);` with the look at the elements
@@ -7807,7 +7957,15 @@ static void emit_reverse_checked(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_
     emit_indent(sb, ctx->indent);
     iron_strbuf_appendf(sb, "{ __typeof__(%.*s) _lr = %.*s;\n", (int)(end - arg), arg, (int)(end - arg), arg);
     emit_view_rows_check(sb, ctx->indent + 1, ctx, "_lr->items", "_lr->count", elem, "_lr->items[0]", 2, 0);
-    iron_strbuf_appendf(sb, "%.*s_lr); }\n%s", (int)(arg - line), line, end + strlen(");\n"));
+    if (emit_may_run_under_view_pin(ctx) &&
+        emit_view_left_rows(NULL, 0, ctx, elem, "", "")) {
+        iron_strbuf_appendf(sb, "%.*s_lr);\n", (int)(arg - line), line);
+        emit_view_left_rows(sb, ctx->indent + 1, ctx, elem, "_lr->items", "_lr->count");
+        emit_indent(sb, ctx->indent);
+        iron_strbuf_appendf(sb, "}\n%s", end + strlen(");\n"));
+    } else {
+        iron_strbuf_appendf(sb, "%.*s_lr); }\n%s", (int)(arg - line), line, end + strlen(");\n"));
+    }
     iron_strbuf_free(&tmp);
 }
 
@@ -7835,7 +7993,8 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
     bool replaces_emptied = iron_lir_store_replaces_emptied(fn, instr) &&
                             !(store_to && store_to->kind == IRON_LIR_ALLOCA && store_to->alloca.never_addressed);
     bool over_text = emit_writes_over_text(fn, instr, ctx);
-    if (!hold_key && (replaces_iface || replaces_emptied || over_text)) {
+    const Iron_Type *shortened = emit_shortened_type(fn, instr, ctx);
+    if (!hold_key && (replaces_iface || replaces_emptied || over_text || shortened)) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -7904,11 +8063,26 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * holds none (#2995): looked at once the value is written,
              * where the names of the assignment are in scope. */
             const char *rest = strchr(assign, '\n');
-            if (replaces_emptied && rest) {
+            if ((replaces_emptied || shortened) && rest) {
                 iron_strbuf_appendf(sb, "%.*s", (int)(rest + 1 - assign), assign);
-                iron_strbuf_appendf(sb, "%.*s", (int)(t - assign), assign);
-                iron_strbuf_appendf(sb, "IRON_PLACE_WRITTEN(&(%.*s), sizeof(%.*s));\n",
-                                    (int)(eq - t), t, (int)(eq - t), t);
+                if (replaces_emptied) {
+                    iron_strbuf_appendf(sb, "%.*s", (int)(t - assign), assign);
+                    iron_strbuf_appendf(sb, "IRON_PLACE_WRITTEN(&(%.*s), sizeof(%.*s));\n",
+                                        (int)(eq - t), t, (int)(eq - t), t);
+                }
+                /* So does a view that is pinned to more elements than the
+                 * vector now there has (#3167). */
+                if (shortened) {
+                    int in = ctx->indent;
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n");
+                    emit_indent(sb, in + 1);
+                    iron_strbuf_appendf(sb, "const __typeof__(%.*s) *_vp = &(%.*s);\n",
+                                        (int)(eq - t), t, (int)(eq - t), t);
+                    emit_view_left_check(sb, in + 1, ctx, shortened, "(*_vp)", 0);
+                    emit_indent(sb, in);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
                 iron_strbuf_appendf(sb, "%s", rest + 1);
             } else {
                 iron_strbuf_appendf(sb, "%s", assign);

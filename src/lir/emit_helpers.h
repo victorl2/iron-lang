@@ -851,6 +851,13 @@ bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *ba
 /* May a view be pinned while code of this program, or of a program that uses
  * this library, runs? Without one the checks of a view are not written. */
 bool emit_may_run_under_view_pin(const EmitCtx *ctx);
+/* The look at the bounded vectors in a place that was written, or in each
+ * of `count` rows at `base` (IRON_VIEW_LEFT_CHECK, #3167): false, and
+ * nothing written, when none can lie there. */
+bool emit_view_left_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *t,
+                          const char *lv, int depth);
+bool emit_view_left_rows(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const Iron_Type *elem,
+                         const char *base, const char *count);
 const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name);
 void emit_prescan_object_soa(EmitCtx *ctx);
 bool ir_is_runtime_provided_type(const char *name);

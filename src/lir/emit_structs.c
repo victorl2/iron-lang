@@ -660,7 +660,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     }
     SOA("}\n"
         "static inline void @_store(@ *self, int64_t i, $ v) {\n"
-        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n}\n");
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n");
+    /* And once it is written, for a view of more elements than a bounded
+     * vector in it has now (#3167). */
+    EACH {
+        if (!ms[f].type || !emit_may_run_under_view_pin(ctx)) continue;
+        Iron_StrBuf left = iron_strbuf_create(128);
+        if (emit_view_left_check(&left, 2, ctx, ms[f].type, "(*_c)", 0))
+            iron_strbuf_appendf(sb,
+                "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
+                "    const __typeof__(((%s *)0)->%s) *_c = self->soa ? &Iron_List_%s_col%d(self)[i]"
+                " : &self->items[i].%s;\n%s  }\n",
+                m, ms[f].name, m, f, ms[f].name, iron_strbuf_get(&left));
+        iron_strbuf_free(&left);
+    }
+    SOA("}\n");
 
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,

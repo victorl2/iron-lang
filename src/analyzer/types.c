@@ -1433,8 +1433,8 @@ bool iron_type_stores_optional(const Iron_Type *t) {
  * elements, or an optional with no value, which ends the pointers made to
  * the elements (#2848) and into the value (#2995). Every type that is not known says yes: a yes for a place that holds none
  * costs one load, a no would miss a write. */
-static bool stores_emptied(const Iron_Type *t, Iron_TypeSeen *seen) {
-    IRON_TYPE_WALK_START(bool, seen, stores_emptied(t, &start));
+static bool stores_emptied(const Iron_Type *t, bool optionals, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, stores_emptied(t, optionals, &start));
     if (!t) return true;
     if (!iron_type_enter(seen, t)) return false;
     if (iron_type_is_numeric(t)) return false;
@@ -1450,6 +1450,7 @@ static bool stores_emptied(const Iron_Type *t, Iron_TypeSeen *seen) {
         case IRON_TYPE_SIMD:
             return false;
         case IRON_TYPE_NULLABLE:
+            return optionals || stores_emptied(t->nullable.inner, optionals, seen);
         case IRON_TYPE_NULL:
             return true;
         case IRON_TYPE_INTERFACE:
@@ -1465,17 +1466,17 @@ static bool stores_emptied(const Iron_Type *t, Iron_TypeSeen *seen) {
                 if (!ev || ev->payload_count == 0) continue;
                 if (!t->enu.variant_payload_types[v]) return true;
                 for (int k = 0; k < ev->payload_count; k++)
-                    if (stores_emptied(t->enu.variant_payload_types[v][k], seen)) return true;
+                    if (stores_emptied(t->enu.variant_payload_types[v][k], optionals, seen)) return true;
             }
             return false;
         case IRON_TYPE_ARRAY:
             if (t->array.is_bounded) return true;
             if (t->array.size < 0) return false;
-            return stores_emptied(t->array.elem, seen);
+            return stores_emptied(t->array.elem, optionals, seen);
         case IRON_TYPE_TUPLE:
             if (!t->tuple.elem_types) return true;
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (stores_emptied(t->tuple.elem_types[i], seen)) return true;
+                if (stores_emptied(t->tuple.elem_types[i], optionals, seen)) return true;
             return false;
         case IRON_TYPE_OBJECT: {
             Iron_ObjectDecl *od = t->object.decl;
@@ -1488,7 +1489,7 @@ static bool stores_emptied(const Iron_Type *t, Iron_TypeSeen *seen) {
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
-                if (stores_emptied(ft, seen)) return true;
+                if (stores_emptied(ft, optionals, seen)) return true;
             }
             return false;
         }
@@ -1498,7 +1499,11 @@ static bool stores_emptied(const Iron_Type *t, Iron_TypeSeen *seen) {
 }
 
 bool iron_type_stores_emptied(const Iron_Type *t) {
-    return stores_emptied(t, NULL);
+    return stores_emptied(t, true, NULL);
+}
+
+bool iron_type_stores_bounded(const Iron_Type *t) {
+    return stores_emptied(t, false, NULL);
 }
 
 bool iron_type_stores_held_place(const Iron_Type *t) {

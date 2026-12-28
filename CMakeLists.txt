@@ -4310,6 +4310,17 @@ if(UNIX)
     set_tests_properties(test_view_reorder_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    # A bounded vector that gets shorter under a view of it, whatever its
+    # elements are (#3167): where it is kept by what is done to it, by name,
+    # in a loop, by a function value and by a task, under valgrind.
+    foreach(part RANGE 0 1)
+        add_test(NAME test_bounded_shorter_matrix_${part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/bounded_shorter/matrix.py
+                $<TARGET_FILE:ironc> --jobs 4 --part ${part}/2)
+        set_tests_properties(test_bounded_shorter_matrix_${part} PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+            PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    endforeach()
     # An element given to a call through a view, while the call reverses the
     # list: refused, or the call has the element it was given.
     add_test(NAME test_view_reorder_lent_element

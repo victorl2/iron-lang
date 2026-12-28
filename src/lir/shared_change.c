@@ -373,7 +373,8 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
  * null as well (#2336), or a write that may reach the bytes of an
  * implementor of an interface (#2490), or the release of memory a view may
  * be of (#2963: as the first, but a write through a view of values that own
- * nothing, taking a view and looking a number up in one are none). */
+ * nothing, taking a view and looking a number up in one are none, and a
+ * write that may leave a bounded vector shorter is one, #3167). */
 enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2, CHANGE_SHARED_BYTES = 3,
        /* (the same question asked of a callee for the table: a store
         * through one of its own `var` parameters is the caller's to
@@ -517,6 +518,9 @@ static bool store_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Valu
     /* A value that is or holds an optional may leave a place null that
      * held a value, whether or not it owns memory (#2336). */
     if (what == CHANGE_OPTIONALS && iron_type_stores_optional(vt)) return true;
+    /* A bounded vector may be shorter than the one that was there, which
+     * ends a view of it whatever its elements are (#3167). */
+    if (what == CHANGE_VIEWED && iron_type_stores_bounded(vt)) return true;
     return type_may_own(vt);
 }
 
@@ -561,7 +565,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * array of the new value's implementor, which may grow (#1562). */
         Iron_Type *at = value_type(fn, in->index.array);
         if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
-        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem))
+        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem) &&
+            !iron_type_stores_bounded(at->view.elem))
             return false;
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
@@ -575,6 +580,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return true;
         return what == CHANGE_WRITES || what == CHANGE_SHARED_BYTES ||
                what == CHANGE_SHARED_BYTES_CALLEE ||
+               (what == CHANGE_VIEWED && iron_type_stores_bounded(value_type(fn, in->ptr_store.value))) ||
                type_may_own(value_type(fn, in->ptr_store.value));
 
     case IRON_LIR_RC_RELEASE: {
