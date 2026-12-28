@@ -225,6 +225,8 @@ typedef struct Carrier {
     bool             to_fd;                     /* its last task waits for a descriptor now */
     uint64_t         seen_picks, seen_time;     /* by the monitor */
     uint64_t         asleep_since;              /* (also) */
+    int              asleep;                    /* (also) VT_NOT_RUN ... */
+    _Atomic bool     in_call;                   /* its task is in a function of a C library */
     int              index;
     bool             searching;
     bool             idle;                      /* under s_idle_lock */
@@ -828,6 +830,7 @@ static void carrier_run(Carrier *c, IronVt *v) {
     for (;;) {
         if (!v->locals) stack_take(c, v);
         v->carrier = c;
+        v->locals->in_call = &c->in_call;
         atomic_store_explicit(&c->current, v, memory_order_relaxed);
 #ifdef VT_TSAN
         if (!v->fiber) v->fiber = __tsan_create_fiber(0);
@@ -1145,11 +1148,15 @@ enum {
 };
 static int carrier_asleep(const Carrier *c) {
     if (iron_sched_on || !atomic_load(&c->clock_known)) return VT_IN_A_CALL;
+    /* Not run since it was seen asleep in a call: it still is. */
+    if (c->asleep == VT_IN_A_CALL) return VT_IN_A_CALL;
     char text[256];
     if (!carrier_file(c, "stat", text, sizeof(text))) return VT_FOR_A_LOCK;
     const char *end = strrchr(text, ')');       /* (after the name) */
     char state = end && end[1] == ' ' ? end[2] : '?';
     if (state == 'R') return VT_NOT_RUN;
+    /* What a C library waits for is its own matter. */
+    if (atomic_load_explicit(&c->in_call, memory_order_relaxed)) return VT_IN_A_CALL;
     if (state != 'S' || !carrier_file(c, "syscall", text, sizeof(text))) return VT_FOR_A_LOCK;
     char *after;
     long call = strtol(text, &after, 10);
@@ -1175,6 +1182,7 @@ static int carriers_look(uint64_t *picks, bool *ran) {
         if (!iron_sched_on && atomic_load(&c->clock_known) && clock_gettime(c->clock, &ts) == 0)
             used = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
         int asleep = in_task && p == c->seen_picks && used == c->seen_time ? carrier_asleep(c) : VT_NOT_RUN;
+        c->asleep = asleep;
         if (asleep == VT_NOT_RUN) {
             c->asleep_since = now;
             if (in_task && used >= c->seen_time) {
@@ -1206,7 +1214,8 @@ static void *monitor_main(void *arg) {
     (void)arg;
     iron_thread_set_name("iron monitor");
     uint64_t seen = 0, pause = VT_LOOK_NS;
-    int more = 1, stuck_for = 0;
+    int more = 1;
+    uint64_t stuck_since = vt_now(), added_at = 0;
     bool told = false, ran;
     while (!atomic_load(&s_stopping)) {
         if (atomic_load(&s_nidle) > 0) {
@@ -1219,8 +1228,8 @@ static void *monitor_main(void *arg) {
                 os_park(&s_monitor_park, VT_NEVER);     /* (woken meanwhile: the token comes) */
             }
             more = 1;
-            stuck_for = 0;
             (void)carriers_look(&seen, &ran);
+            stuck_since = vt_now();
             pause = VT_AGAIN_NS;
             continue;
         }
@@ -1234,18 +1243,21 @@ static void *monitor_main(void *arg) {
         seen = picks;
         int count = carriers_count();
         int wanted = held ? s_carriers_base - (count - blocked) : 0;
-        /* A millisecond in one task is no sign of a long one. And on a machine
-         * that has too much to do, neither are ten in which the carriers were
-         * not run: one more would wait with them. But ready tasks do not wait
-         * for ever there either: with a thread each they had their turn. */
-        stuck_for = held && stuck ? stuck_for + 1 : 0;
-        if (held && stuck && pause == VT_LOOK_NS && ((ran && count < 2 * s_carriers_base) || stuck_for >= 10)) {
+        /* A millisecond in one task is no sign of a long one, ten are. But on a
+         * machine that has too much to do not when the carriers were not run:
+         * one more would wait with them. Ready tasks do not wait for ever
+         * there either: with a thread each they had their turn. */
+        uint64_t now = vt_now();
+        if (!held || !stuck) stuck_since = now;
+        if (!stuck) more = 1;
+        uint64_t stuck_for = now - (stuck_since > added_at ? stuck_since : added_at);
+        if (held && ((stuck_for >= VT_LOOK_NS && ran && count < 2 * s_carriers_base) || stuck_for >= VT_LONG_NS)) {
             if (wanted < more) wanted = more;
             if (more < 64) more *= 2;
-        } else if (!stuck) {
-            more = 1;
+            added_at = now;
         }
-        pause = wanted > 0 && blocked > 0 ? VT_AGAIN_NS : VT_LOOK_NS;
+        /* While calls block and tasks wait, those that start may block next. */
+        pause = held && blocked > 0 ? VT_AGAIN_NS : VT_LOOK_NS;
         if (wanted <= 0) continue;
         carriers_join();
         if (count >= s_carriers_max && !told) {
