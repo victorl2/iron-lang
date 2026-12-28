@@ -8,6 +8,9 @@ BIN, DATA, ARCH = (os.path.abspath(p) for p in sys.argv[1:4])
 SILESIA = [f"{DATA}/silesia/{n}" for n in sorted(os.listdir(f"{DATA}/silesia"))]
 LOG, ARRAY = f"{DATA}/log50m.txt", f"{DATA}/array15m.json"
 SLOW = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}"
+# JsonReader.parse with lent text, JsonReader.stream, both together, and the
+# scanner that is written in Iron (JsonDoc.vector).
+MODES = ("lent", "stream", "stream-lent", "doc")
 FAILED = ".[] | select(.status >= 500) | .id"
 
 
@@ -32,6 +35,7 @@ cases = [
     case("json filter",
          ("Blood bjq", ["bjq", "-r", FAILED, ARRAY]),
          ("Iron", ["iron_json_filter", ARRAY]),
+         *((f"Iron {m}", ["iron_json_filter_modes", m, ARRAY]) for m in MODES),
          ("Blood same program", ["blood_controls", "filter", ARRAY]),
          ("jq", ["jq", "-r", FAILED, ARRAY])),
 ]
@@ -40,7 +44,8 @@ for name, iters in (("gsoc-2018", 20), ("twitter", 80), ("citm_catalog", 30), ("
     cases.append(case(f"json stream {name}",
                       ("Blood pull thin", ["blood-json-thin", "pull", path, iters]),
                       ("Blood pull release", ["blood-json-rel", "pull", path, iters]),
-                      ("Iron", ["iron_json_stream", path, iters])))
+                      ("Iron", ["iron_json_stream", path, iters]),
+                      *((f"Iron {m}", ["iron_json_stream_modes", m, path, iters]) for m in MODES)))
 cases += [
     case("floats canada",
          ("Blood thin", ["float_blood_thin", "--iters", "20", f"{DATA}/canada.txt"]),

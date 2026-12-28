@@ -16,7 +16,7 @@ src=$dir/src/blood tests=$dir/src/blood-benchmarks/benches deps=$dir/deps ws=$di
 mkdir -p "$dir/bin" "$dir/archives"
 bin=$(cd "$dir/bin" && pwd)
 
-for p in log_search json_filter json_stream floats gzip_files; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats gzip_files; do
     "$IRONC" build --release "$here/$p.iron" -o "$bin/iron_$p"
 done
 
