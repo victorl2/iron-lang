@@ -388,6 +388,9 @@ bool iron_type_stores_optional(const Iron_Type *t);
  * pointers to the elements the vector no longer has (#2848) and into the
  * value the optional no longer holds (#2995). Unknown types say yes. */
 bool iron_type_stores_emptied(const Iron_Type *t);
+/* The same of a bounded vector alone: a view of one ends when a shorter one
+ * takes its place (#3167). */
+bool iron_type_stores_bounded(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such

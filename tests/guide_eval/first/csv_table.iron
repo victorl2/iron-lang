@@ -1,0 +1,73 @@
+enum CsvError {
+    OpenQuote(Int),
+}
+
+// Splits CSV text into records of fields. A quoted field may hold
+// commas, line breaks and quotes written twice.
+func parse_csv(text: String) -> Result[[[String]], CsvError] {
+    var records: [[String]] = []
+    var fields: [String] = []
+    var field = ""
+    var quoted = false
+    var quote_at = 0
+    val n = text.len()
+    var i = 0
+    while i < n {
+        val c = text[i]
+        if quoted {
+            if c == "\"" {
+                if i + 1 < n and text[i + 1] == "\"" {
+                    field += "\""
+                    i += 1
+                } else {
+                    quoted = false
+                }
+            } else {
+                field += c
+            }
+        } elif c == "\"" {
+            quoted = true
+            quote_at = i
+        } elif c == "," {
+            fields.push(field)
+            field = ""
+        } elif c == "\n" {
+            fields.push(field)
+            field = ""
+            records.push(fields.take())
+        } else {
+            field += c
+        }
+        i += 1
+    }
+    if quoted { return Result.Err(CsvError.OpenQuote(quote_at)) }
+    if field.len() > 0 or fields.len() > 0 {
+        fields.push(field)
+        records.push(fields.take())
+    }
+    return Result.Ok(records)
+}
+
+func describe(e: CsvError) -> String {
+    return match e {
+        CsvError.OpenQuote(_) -> "error: open quote"
+    }
+}
+
+func print_table(text: String) {
+    match parse_csv(text) {
+        Result.Ok(records) -> {
+            for record in records {
+                var line = "{record.len()}"
+                for f in record { line += "|" + f.replace("\n", "/") }
+                println(line)
+            }
+        }
+        Result.Err(e) -> println(describe(e))
+    }
+}
+
+func main() {
+    print_table("name,note\nana,\"likes a, b\"\nbob,\"says \"\"hi\"\"\"\n\"c d\",\"two\nlines\"\n")
+    print_table("a,\"b")
+}
