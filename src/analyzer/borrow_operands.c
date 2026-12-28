@@ -4552,7 +4552,8 @@ static bool may_hand_out_view(const Iron_Node *op, const bool *address, int coun
  * caller's place, in every build: a change of that place while the call
  * holds it leaves the view on bytes that are gone or are another value,
  * and no run-time check stands in the way. */
-static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_Node *arg) {
+bool iron_borrow_operand_lends_source(const Iron_BorrowSummaries *summaries, const Iron_Node *op,
+                                      const Iron_Node *arg) {
     if (!op || !arg || (op->kind != IRON_NODE_CALL && op->kind != IRON_NODE_METHOD_CALL)) return false;
     /* The cheap question first: the call hands out a view (its result,
      * or a view it is given to assign). */
@@ -4565,7 +4566,7 @@ static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_No
     for (int i = 0; i < argc; i++)
         if (args[i] == arg) at = i;
     if (at < 0) return false;
-    const Iron_Node *callee = iron_borrow_call_target(c->summaries, (Iron_Node *)op);
+    const Iron_Node *callee = iron_borrow_call_target(summaries, (Iron_Node *)op);
     if (callee) {
         Iron_Node **params = NULL;
         int pcount = 0, recv = 0;
@@ -4584,6 +4585,10 @@ static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_No
     }
     const Iron_CallExpr *ce = (const Iron_CallExpr *)op;
     return ce->callee && iron_func_type_lends_source(expr_type(ce->callee), at);
+}
+
+static bool operand_lends_source(Operands *c, const Iron_Node *op, const Iron_Node *arg) {
+    return iron_borrow_operand_lends_source(c->summaries, op, arg);
 }
 
 /* Whether the call `op` gives some operand to such a parameter. */

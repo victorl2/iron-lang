@@ -256,6 +256,15 @@ static float HalfToFloat(unsigned short x);
 static unsigned short FloatToHalf(float x);
 static Vector4 *LoadImageDataNormalized(Image image);       // Load pixel data from image as Vector4 array (float normalized)
 
+// Iron: the bytes of an image are counted in int
+#define IMAGE_BYTES_MAX 0x7fffffffLL
+
+#define MIN(a,b) (((a)<(b))?(a):(b))
+#define MAX(a,b) (((a)>(b))?(a):(b))
+
+static bool ImageClipRectangle(Rectangle rec, int width, int height, int *x, int *y, int *w, int *h);
+static bool ImageCoordinate(float value, int *whole);
+
 //----------------------------------------------------------------------------------
 // Module Functions Definition
 //----------------------------------------------------------------------------------
@@ -719,7 +728,13 @@ unsigned char *ExportImageToMemory(Image image, const char *fileType, int *dataS
 #if SUPPORT_IMAGE_EXPORT
     if ((strcmp(fileType, ".png") == 0) || (strcmp(fileType, ".PNG") == 0))
     {
-        fileData = stbi_write_png_to_mem((const unsigned char *)image.data, image.width*channels, image.width, image.height, channels, dataSize);
+        // Iron: any other format is converted, as ExportImage() does
+        bool converted = (channels == 4) && (image.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        unsigned char *imgData = converted? (unsigned char *)LoadImageColors(image) : (unsigned char *)image.data;
+
+        if (imgData != NULL) fileData = stbi_write_png_to_mem(imgData, image.width*channels, image.width, image.height, channels, dataSize);
+
+        if (converted) RL_FREE(imgData);
     }
 #else
     TRACELOG(LOG_WARNING, "IMAGE: To export image, enable flag SUPPORT_IMAGE_EXPORT");
@@ -1130,10 +1145,48 @@ Image GenImageText(int width, int height, const char *text)
 //------------------------------------------------------------------------------------
 // Image manipulation functions
 //------------------------------------------------------------------------------------
+// Iron: the part of a rectangle that lies on an image of width x height, in whole pixels
+// False when there is none: a rectangle beside the image or of less than a pixel, or a NaN
+// NOTE: Computed in double, a float does not hold every size above 2^24
+static bool ImageClipRectangle(Rectangle rec, int width, int height, int *x, int *y, int *w, int *h)
+{
+    double left = rec.x, top = rec.y, across = rec.width, down = rec.height;
+
+    // The size left of a rectangle that starts before the image is rounded as a float: -7.8 + 40.8 is 33
+    if (left < 0) { across = (float)(across + left); left = 0; }
+    if (top < 0) { down = (float)(down + top); top = 0; }
+    if ((left + across) > width) across = width - left;
+    if ((top + down) > height) down = height - top;
+
+    if (!((left < width) && (top < height) && (across >= 1) && (down >= 1))) return false;
+
+    *x = (int)left;
+    *y = (int)top;
+    *w = (int)across;
+    *h = (int)down;
+
+    return true;
+}
+
+// Iron: the whole part of a coordinate, false for a NaN
+// NOTE: Held to a distance no image reaches and whose differences fit int
+static bool ImageCoordinate(float value, int *whole)
+{
+    if (value != value) return false;
+
+    if (value > 1.0e9f) value = 1.0e9f;
+    if (value < -1.0e9f) value = -1.0e9f;
+    *whole = (int)value;
+
+    return true;
+}
+
 // Copy an image to a new image
 Image ImageCopy(Image image)
 {
     Image newImage = { 0 };
+
+    if (image.data == NULL) return newImage;    // Iron: nothing to copy
 
     int width = image.width;
     int height = image.height;
@@ -1172,17 +1225,24 @@ Image ImageFromImage(Image image, Rectangle rec)
 {
     Image result = { 0 };
 
-    int bytesPerPixel = GetPixelDataSize(1, 1, image.format);
+    // Iron: only the part of the rectangle that lies on the image, no image when there is none
+    int x = 0, y = 0, width = 0, height = 0;
+    if ((image.data == NULL) || (image.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) ||
+        !ImageClipRectangle(rec, image.width, image.height, &x, &y, &width, &height)) return result;
 
-    result.width = (int)rec.width;
-    result.height = (int)rec.height;
-    result.data = RL_CALLOC((int)rec.width*(int)rec.height*bytesPerPixel, 1);
+    size_t bytesPerPixel = GetPixelDataSize(1, 1, image.format);
+
+    result.data = RL_CALLOC((size_t)width*height, bytesPerPixel);
+    if (result.data == NULL) return result;
+    result.width = width;
+    result.height = height;
     result.format = image.format;
     result.mipmaps = 1;
 
-    for (int y = 0; y < (int)rec.height; y++)
+    for (int row = 0; row < height; row++)
     {
-        memcpy(((unsigned char *)result.data) + y*(int)rec.width*bytesPerPixel, ((unsigned char *)image.data) + ((y + (int)rec.y)*image.width + (int)rec.x)*bytesPerPixel, (int)rec.width*bytesPerPixel);
+        memcpy((unsigned char *)result.data + (size_t)row*width*bytesPerPixel,
+               (unsigned char *)image.data + ((size_t)(row + y)*image.width + x)*bytesPerPixel, width*bytesPerPixel);
     }
 
     return result;
@@ -1195,48 +1255,23 @@ void ImageCrop(Image *image, Rectangle crop)
     // Security check to avoid program crash
     if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
 
-    // Security checks to validate crop rectangle
-    if (crop.x < 0) { crop.width += crop.x; crop.x = 0; }
-    if (crop.y < 0) { crop.height += crop.y; crop.y = 0; }
-    if ((crop.x + crop.width) > image->width) crop.width = image->width - crop.x;
-    if ((crop.y + crop.height) > image->height) crop.height = image->height - crop.y;
-    if ((crop.x > image->width) || (crop.y > image->height))
-    {
-        TRACELOG(LOG_WARNING, "IMAGE: Failed to crop, rectangle out of bounds");
-        return;
-    }
-
     if (image->mipmaps > 1) TRACELOG(LOG_WARNING, "Image manipulation only applied to base mipmap level");
     if (image->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "Image manipulation not supported for compressed formats");
     else
     {
-        int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
+        // Iron: the size of the buffer and the rows copied into it come from the same whole pixels
+        Image cropped = ImageFromImage(*image, crop);
 
-        unsigned char *croppedData = (unsigned char *)RL_MALLOC((int)(crop.width*crop.height)*bytesPerPixel);
-
-        // OPTION 1: Move cropped data line-by-line
-        for (int y = (int)crop.y, offsetSize = 0; y < (int)(crop.y + crop.height); y++)
+        if (cropped.data == NULL)
         {
-            memcpy(croppedData + offsetSize, ((unsigned char *)image->data) + (y*image->width + (int)crop.x)*bytesPerPixel, (int)crop.width*bytesPerPixel);
-            offsetSize += ((int)crop.width*bytesPerPixel);
+            TRACELOG(LOG_WARNING, "IMAGE: Failed to crop, rectangle out of bounds");
+            return;
         }
-
-        /*
-        // OPTION 2: Move cropped data pixel-by-pixel or byte-by-byte
-        for (int y = (int)crop.y; y < (int)(crop.y + crop.height); y++)
-        {
-            for (int x = (int)crop.x; x < (int)(crop.x + crop.width); x++)
-            {
-                //memcpy(croppedData + ((y - (int)crop.y)*(int)crop.width + (x - (int)crop.x))*bytesPerPixel, ((unsigned char *)image->data) + (y*image->width + x)*bytesPerPixel, bytesPerPixel);
-                for (int i = 0; i < bytesPerPixel; i++) croppedData[((y - (int)crop.y)*(int)crop.width + (x - (int)crop.x))*bytesPerPixel + i] = ((unsigned char *)image->data)[(y*image->width + x)*bytesPerPixel + i];
-            }
-        }
-        */
 
         RL_FREE(image->data);
-        image->data = croppedData;
-        image->width = (int)crop.width;
-        image->height = (int)crop.height;
+        image->data = cropped.data;
+        image->width = cropped.width;
+        image->height = cropped.height;
     }
 }
 
@@ -1468,7 +1503,7 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
 {
     Image imText = { 0 };
 #if SUPPORT_MODULE_RTEXT
-    if (text == NULL) return imText;
+    if ((text == NULL) || (text[0] == '\0')) return imText;
 
     int textLength = (int)strlen(text); // Get length of text in bytes
     int textOffsetX = 0;            // Image drawing position X
@@ -1477,6 +1512,18 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
     // NOTE: Text image is generated at font base size, later scaled to desired font size
     Vector2 imSize = MeasureTextEx(font, text, (float)font.baseSize, spacing);  // WARNING: Module required: rtext
     Vector2 textSize = MeasureTextEx(font, text, fontSize, spacing);
+
+    // Iron: a spacing or a font size can ask for a size no image has, at the font's own size or scaled:
+    // there is no image then (GenImageColor() counts the pixels in int, and a cast that leaves int is undefined)
+    double scale = (double)textSize.y/imSize.y;
+    double scaledWidth = imSize.x*scale, scaledHeight = imSize.y*scale;
+    if (!((imSize.x >= 1) && (imSize.y >= 1) && ((double)imSize.x*imSize.y*4 <= IMAGE_BYTES_MAX) &&
+          (scaledWidth >= 1) && (scaledHeight >= 1) && (scaledWidth*scaledHeight*4 <= IMAGE_BYTES_MAX) &&
+          (fabs((double)spacing)*textLength < 1.0e9)))
+    {
+        TRACELOG(LOG_WARNING, "IMAGE: Text has no size an image can have");
+        return imText;
+    }
 
     // Create image to store text
     imText = GenImageColor((int)imSize.x, (int)imSize.y, BLANK);
@@ -1513,13 +1560,12 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
     // Scale image depending on text size
     if (textSize.y != imSize.y)
     {
-        float scaleFactor = textSize.y/imSize.y;
-        TRACELOG(LOG_INFO, "IMAGE: Text scaled by factor: %f", scaleFactor);
+        TRACELOG(LOG_INFO, "IMAGE: Text scaled by factor: %f", scale);
 
         // Using nearest-neighbor scaling algorithm for default font
         // TODO: Allow defining the preferred scaling mechanism externally
-        if (font.texture.id == GetFontDefault().texture.id) ImageResizeNN(&imText, (int)(imSize.x*scaleFactor), (int)(imSize.y*scaleFactor));
-        else ImageResize(&imText, (int)(imSize.x*scaleFactor), (int)(imSize.y*scaleFactor));
+        if (font.texture.id == GetFontDefault().texture.id) ImageResizeNN(&imText, (int)scaledWidth, (int)scaledHeight);
+        else ImageResize(&imText, (int)scaledWidth, (int)scaledHeight);
     }
 #else
     imText = GenImageColor(200, 60, BLACK);     // Generating placeholder black image rectangle
@@ -1754,6 +1800,9 @@ void ImageResize(Image *image, int newWidth, int newHeight)
     // Security check to avoid program crash
     if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
 
+    // Iron: a size no image has
+    if ((newWidth < 1) || (newHeight < 1) || ((long long)newWidth*newHeight*(long long)sizeof(Color) > IMAGE_BYTES_MAX)) return;
+
     // Check if a fast path can be used on image scaling
     // It can be for 8 bit per channel images with 1 to 4 channels per pixel
     if ((image->format == PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) ||
@@ -1812,27 +1861,24 @@ void ImageResizeCanvas(Image *image, int newWidth, int newHeight, int offsetX, i
     if (image->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "Image manipulation not supported for compressed formats");
     else if ((newWidth != image->width) || (newHeight != image->height))
     {
-        Rectangle srcRec = { 0, 0, (float)image->width, (float)image->height };
-        Vector2 dstPos = { (float)offsetX, (float)offsetY };
+        // Iron: the part to copy in whole pixels, a float does not hold every size above 2^24
+        int srcX = 0, srcY = 0, srcWidth = image->width, srcHeight = image->height;
+        int dstX = offsetX, dstY = offsetY;
 
         if (offsetX < 0)
         {
-            srcRec.x = (float)-offsetX;
-            srcRec.width += (float)offsetX;
-            dstPos.x = 0;
+            srcX = -offsetX;
+            srcWidth += offsetX;
+            dstX = 0;
         }
-        else if ((offsetX + image->width) > newWidth) srcRec.width = (float)(newWidth - offsetX);
-
         if (offsetY < 0)
         {
-            srcRec.y = (float)-offsetY;
-            srcRec.height += (float)offsetY;
-            dstPos.y = 0;
+            srcY = -offsetY;
+            srcHeight += offsetY;
+            dstY = 0;
         }
-        else if ((offsetY + image->height) > newHeight) srcRec.height = (float)(newHeight - offsetY);
-
-        if (newWidth < srcRec.width) srcRec.width = (float)newWidth;
-        if (newHeight < srcRec.height) srcRec.height = (float)newHeight;
+        if (srcWidth > (newWidth - dstX)) srcWidth = newWidth - dstX;
+        if (srcHeight > (newHeight - dstY)) srcHeight = newHeight - dstY;
 
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
         unsigned char *resizedData = (unsigned char *)RL_CALLOC(newWidth*newHeight*bytesPerPixel, 1);
@@ -1853,11 +1899,11 @@ void ImageResizeCanvas(Image *image, int newWidth, int newHeight, int offsetX, i
         }
 
         // Copy old image to resized canvas
-        int dstOffsetSize = ((int)dstPos.y*newWidth + (int)dstPos.x)*bytesPerPixel;
+        int dstOffsetSize = (dstY*newWidth + dstX)*bytesPerPixel;
 
-        for (int y = 0; y < (int)srcRec.height; y++)
+        for (int y = 0; y < srcHeight; y++)
         {
-            memcpy(resizedData + dstOffsetSize, ((unsigned char *)image->data) + ((y + (int)srcRec.y)*image->width + (int)srcRec.x)*bytesPerPixel, (int)srcRec.width*bytesPerPixel);
+            memcpy(resizedData + dstOffsetSize, ((unsigned char *)image->data) + ((y + srcY)*image->width + srcX)*bytesPerPixel, srcWidth*bytesPerPixel);
             dstOffsetSize += (newWidth*bytesPerPixel);
         }
 
@@ -1877,11 +1923,20 @@ void ImageToPOT(Image *image, Color fill)
 
     // Calculate next power-of-two values
     // NOTE: Add the required amount of pixels at the right and bottom sides of image...
-    int potWidth = (int)powf(2, ceilf(logf((float)image->width)/logf(2)));
-    int potHeight = (int)powf(2, ceilf(logf((float)image->height)/logf(2)));
+    // Iron: in whole numbers, logf() rounds a large size to the wrong power
+    long long potWidth = 1, potHeight = 1;
+    while (potWidth < image->width) potWidth *= 2;
+    while (potHeight < image->height) potHeight *= 2;
+
+    // Iron: the new size can be one no image has
+    if (potWidth*potHeight*MAX(GetPixelDataSize(1, 1, image->format), 4) > IMAGE_BYTES_MAX)
+    {
+        TRACELOG(LOG_WARNING, "IMAGE: Power-of-two size is too large");
+        return;
+    }
 
     // Check if POT texture generation is required (if texture is not already POT)
-    if ((potWidth != image->width) || (potHeight != image->height)) ImageResizeCanvas(image, potWidth, potHeight, 0, 0, fill);
+    if ((potWidth != image->width) || (potHeight != image->height)) ImageResizeCanvas(image, (int)potWidth, (int)potHeight, 0, 0, fill);
 }
 
 // Crop image depending on alpha value
@@ -2487,8 +2542,6 @@ void ImageDither(Image *image, int rBpp, int gBpp, int bBpp, int aBpp)
         unsigned short bPixel = 0;
         unsigned short aPixel = 0;
 
-        #define MIN(a,b) (((a)<(b))?(a):(b))
-
         for (int y = 0; y < image->height; y++)
         {
             for (int x = 0; x < image->width; x++)
@@ -2634,10 +2687,21 @@ void ImageRotate(Image *image, int degrees)
         float sinRadius = sinf(rad);
         float cosRadius = cosf(rad);
 
-        int width = (int)(fabsf(image->width*cosRadius) + fabsf(image->height*sinRadius));
-        int height = (int)(fabsf(image->height*cosRadius) + fabsf(image->width*sinRadius));
+        float rotatedWidth = fabsf(image->width*cosRadius) + fabsf(image->height*sinRadius);
+        float rotatedHeight = fabsf(image->height*cosRadius) + fabsf(image->width*sinRadius);
 
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
+
+        // Iron: a long image needs a square of its length, more than an image can have
+        if ((double)rotatedWidth*rotatedHeight*MAX(bytesPerPixel, 4) > IMAGE_BYTES_MAX)
+        {
+            TRACELOG(LOG_WARNING, "IMAGE: Rotated size is too large (%.0f x %.0f)", rotatedWidth, rotatedHeight);
+            return;
+        }
+
+        int width = MAX((int)rotatedWidth, 1);
+        int height = MAX((int)rotatedHeight, 1);
+
         unsigned char *rotatedData = (unsigned char *)RL_CALLOC(width*height, bytesPerPixel);
 
         for (int y = 0; y < height; y++)
@@ -2649,8 +2713,8 @@ void ImageRotate(Image *image, int degrees)
 
                 if ((oldX >= 0) && (oldX < image->width) && (oldY >= 0) && (oldY < image->height))
                 {
-                    int x1 = (int)floorf(oldX);
-                    int y1 = (int)floorf(oldY);
+                    int x1 = MIN((int)floorf(oldX), image->width - 1);
+                    int y1 = MIN((int)floorf(oldY), image->height - 1);
                     int x2 = MIN(x1 + 1, image->width - 1);
                     int y2 = MIN(y1 + 1, image->height - 1);
 
@@ -2945,7 +3009,8 @@ Color *LoadImageColors(Image image)
 {
     if ((image.width == 0) || (image.height == 0)) return NULL; // Security check
 
-    Color *pixels = (Color *)RL_MALLOC(image.width*image.height*sizeof(Color));
+    // Iron: zeroed, the pixels of a compressed image are never filled in
+    Color *pixels = (Color *)RL_CALLOC(image.width*image.height, sizeof(Color));
 
     if (image.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "IMAGE: Pixel data retrieval not supported for compressed image formats");
     else
@@ -3494,29 +3559,22 @@ void ImageDrawPixel(Image *dst, int x, int y, Color color)
 // Draw pixel within an image (Vector version)
 void ImageDrawPixelV(Image *dst, Vector2 position, Color color)
 {
-    ImageDrawPixel(dst, (int)position.x, (int)position.y, color);
+    int x = 0, y = 0;   // Iron: whole parts that fit int
+    if (ImageCoordinate(position.x, &x) && ImageCoordinate(position.y, &y)) ImageDrawPixel(dst, x, y, color);
 }
 
-// Draw line within an image
-void ImageDrawLine(Image *dst, int startPosX, int startPosY, int endPosX, int endPosY, Color color)
+// Iron: draw a line whose steps go along x or along y, with `before` and `after` more pixels on each side of it
+// The lengths and the fixed-point position are counted in 64 bits, and only the pixels that lie on the image are
+// visited: the difference of two coordinates, and a length above 32767 << 16, leave int
+static void ImageDrawLineSteps(Image *dst, int startPosX, int startPosY, int endPosX, int endPosY, bool alongY, int before, int after, Color color)
 {
-    // Calculate differences in coordinates
-    int shortLen = endPosY - startPosY;
-    int longLen = endPosX - startPosX;
-    bool yLonger = false;
-
-    // Determine if the line is more vertical than horizontal
-    if (abs(shortLen) > abs(longLen))
-    {
-        // Swap the lengths if the line is more vertical
-        int temp = shortLen;
-        shortLen = longLen;
-        longLen = temp;
-        yLonger = true;
-    }
-
-    // Initialize variables for drawing loop
-    int endVal = longLen;
+    // Position and length along the steps, and across them
+    long long longStart = alongY? startPosY : startPosX;
+    long long shortStart = alongY? startPosX : startPosY;
+    long long longLen = (alongY? (long long)endPosY : (long long)endPosX) - longStart;
+    long long shortLen = (alongY? (long long)endPosX : (long long)endPosY) - shortStart;
+    long long longSize = alongY? dst->height : dst->width;
+    long long shortSize = alongY? dst->width : dst->height;
     int sgnInc = 1;
 
     // Adjust direction increment based on longLen sign
@@ -3527,37 +3585,42 @@ void ImageDrawLine(Image *dst, int startPosX, int startPosY, int endPosX, int en
     }
 
     // Calculate fixed-point increment for shorter length
-    int decInc = (longLen == 0)? 0 : (shortLen << 16)/longLen;
+    long long decInc = (longLen == 0)? 0 : (shortLen*65536)/longLen;
+
+    // First step on the image and the one after the last
+    long long first = MAX((sgnInc > 0)? -longStart : longStart - (longSize - 1), 0);
+    long long last = MIN((sgnInc > 0)? longSize - longStart : longStart + 1, longLen);
 
     // Draw the line pixel by pixel
-    if (yLonger)
+    for (long long i = first; i < last; i++)
     {
-        // If line is more vertical, iterate over y-axis
-        for (int i = 0, j = 0; i != endVal; i += sgnInc, j += decInc)
+        int along = (int)(longStart + sgnInc*i);
+        long long center = shortStart + ((i*decInc) >> 16);
+
+        for (long long across = MAX(center - before, 0); across <= MIN(center + after, shortSize - 1); across++)
         {
-            // Calculate pixel position and draw it
-            ImageDrawPixel(dst, startPosX + (j >> 16), startPosY + i, color);
+            if (alongY) ImageDrawPixel(dst, (int)across, along, color);
+            else ImageDrawPixel(dst, along, (int)across, color);
         }
     }
-    else
-    {
-        // If line is more horizontal, iterate over x-axis
-        for (int i = 0, j = 0; i != endVal; i += sgnInc, j += decInc)
-        {
-            // Calculate pixel position and draw it
-            ImageDrawPixel(dst, startPosX + i, startPosY + (j >> 16), color);
-        }
-    }
+}
+
+// Draw line within an image
+void ImageDrawLine(Image *dst, int startPosX, int startPosY, int endPosX, int endPosY, Color color)
+{
+    // Determine if the line is more vertical than horizontal
+    bool yLonger = llabs((long long)endPosY - startPosY) > llabs((long long)endPosX - startPosX);
+
+    ImageDrawLineSteps(dst, startPosX, startPosY, endPosX, endPosY, yLonger, 0, 0, color);
 }
 
 // Draw line within an image (Vector version)
 void ImageDrawLineV(Image *dst, Vector2 start, Vector2 end, Color color)
 {
     // Round start and end positions to nearest integer coordinates
-    int x1 = (int)(start.x + 0.5f);
-    int y1 = (int)(start.y + 0.5f);
-    int x2 = (int)(end.x + 0.5f);
-    int y2 = (int)(end.y + 0.5f);
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    if (!ImageCoordinate(start.x + 0.5f, &x1) || !ImageCoordinate(start.y + 0.5f, &y1) ||
+        !ImageCoordinate(end.x + 0.5f, &x2) || !ImageCoordinate(end.y + 0.5f, &y2)) return;
 
     // Draw a vertical line using ImageDrawLine function
     ImageDrawLine(dst, x1, y1, x2, y2, color);
@@ -3567,69 +3630,38 @@ void ImageDrawLineV(Image *dst, Vector2 start, Vector2 end, Color color)
 void ImageDrawLineEx(Image *dst, Vector2 start, Vector2 end, int thick, Color color)
 {
     // Round start and end positions to nearest integer coordinates
-    int x1 = (int)(start.x + 0.5f);
-    int y1 = (int)(start.y + 0.5f);
-    int x2 = (int)(end.x + 0.5f);
-    int y2 = (int)(end.y + 0.5f);
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    if (!ImageCoordinate(start.x + 0.5f, &x1) || !ImageCoordinate(start.y + 0.5f, &y1) ||
+        !ImageCoordinate(end.x + 0.5f, &x2) || !ImageCoordinate(end.y + 0.5f, &y2)) return;
 
     // Calculate differences in x and y coordinates
     int dx = x2 - x1;
     int dy = y2 - y1;
 
-    // Determine if the line is more horizontal or vertical
-    if ((dx != 0) && (abs(dy/dx) < 1))
-    {
-        // Line is more horizontal
+    // Pixels to draw on each side of the main line
+    if (thick < -1) return;
+    int before = (thick > 1)? (thick - 1)/2 : 0;
+    int after = (thick > 1)? thick/2 : 0;
 
-        // How many additional lines to draw
-        int wy = thick - 1;
-
-        // Draw the main line and lower half
-        for (int i = 0; i <= ((wy+1)/2); i++)
-        {
-            ImageDrawLine(dst, x1, y1 + i, x2, y2 + i, color);
-        }
-
-        // Draw the upper half
-        for (int i = 1; i <= (wy/2); i++)
-        {
-            ImageDrawLine(dst, x1, y1 - i, x2, y2 - i, color);
-        }
-    }
-    else if (dy != 0)
-    {
-        // Line is more vertical or perfectly horizontal
-
-        // How many additional lines to draw
-        int wx = thick - 1;
-
-        //Draw the main line and right half
-        for (int i = 0; i <= ((wx+1)/2); i++)
-        {
-            ImageDrawLine(dst, x1 + i, y1, x2 + i, y2, color);
-        }
-
-        // Draw the left half
-        for (int i = 1; i <= (wx/2); i++)
-        {
-            ImageDrawLine(dst, x1 - i, y1, x2 - i, y2, color);
-        }
-    }
+    // Iron: the slope is compared without the division (INT_MIN/-1), and the line is drawn once at its thickness
+    if (abs(dy) < abs(dx)) ImageDrawLineSteps(dst, x1, y1, x2, y2, false, before, after, color);    // Line is more horizontal
+    else if (dy != 0) ImageDrawLineSteps(dst, x1, y1, x2, y2, true, before, after, color);          // Line is more vertical
 }
 
 // Draw circle within an image
 void ImageDrawCircle(Image *dst, int centerX, int centerY, int radius, Color color)
 {
-    int x = 0;
-    int y = radius;
-    int decesionParameter = 3 - 2*radius;
+    // Iron: 64 bits, twice a radius and the sums with the center leave int
+    long long x = 0;
+    long long y = radius;
+    long long decesionParameter = 3 - 2*y;
 
     while (y >= x)
     {
-        ImageDrawRectangle(dst, centerX - x, centerY + y, x*2, 1, color);
-        ImageDrawRectangle(dst, centerX - x, centerY - y, x*2, 1, color);
-        ImageDrawRectangle(dst, centerX - y, centerY + x, y*2, 1, color);
-        ImageDrawRectangle(dst, centerX - y, centerY - x, y*2, 1, color);
+        ImageDrawRectangleRec(dst, (Rectangle){ (float)(centerX - x), (float)(centerY + y), (float)(x*2), 1.0f }, color);
+        ImageDrawRectangleRec(dst, (Rectangle){ (float)(centerX - x), (float)(centerY - y), (float)(x*2), 1.0f }, color);
+        ImageDrawRectangleRec(dst, (Rectangle){ (float)(centerX - y), (float)(centerY + x), (float)(y*2), 1.0f }, color);
+        ImageDrawRectangleRec(dst, (Rectangle){ (float)(centerX - y), (float)(centerY - x), (float)(y*2), 1.0f }, color);
         x++;
 
         if (decesionParameter > 0)
@@ -3644,26 +3676,36 @@ void ImageDrawCircle(Image *dst, int centerX, int centerY, int radius, Color col
 // Draw circle within an image (Vector version)
 void ImageDrawCircleV(Image *dst, Vector2 center, int radius, Color color)
 {
-    ImageDrawCircle(dst, (int)center.x, (int)center.y, radius, color);
+    int x = 0, y = 0;   // Iron: whole parts that fit int
+    if (ImageCoordinate(center.x, &x) && ImageCoordinate(center.y, &y)) ImageDrawCircle(dst, x, y, radius, color);
 }
 
 // Draw circle outline within an image
 void ImageDrawCircleLines(Image *dst, int centerX, int centerY, int radius, Color color)
 {
-    int x = 0;
-    int y = radius;
-    int decesionParameter = 3 - 2*radius;
+    // Iron: 64 bits, twice a radius and the sums with the center leave int
+    long long x = 0;
+    long long y = radius;
+    long long decesionParameter = 3 - 2*y;
 
     while (y >= x)
     {
-        ImageDrawPixel(dst, centerX + x, centerY + y, color);
-        ImageDrawPixel(dst, centerX - x, centerY + y, color);
-        ImageDrawPixel(dst, centerX + x, centerY - y, color);
-        ImageDrawPixel(dst, centerX - x, centerY - y, color);
-        ImageDrawPixel(dst, centerX + y, centerY + x, color);
-        ImageDrawPixel(dst, centerX - y, centerY + x, color);
-        ImageDrawPixel(dst, centerX + y, centerY - x, color);
-        ImageDrawPixel(dst, centerX - y, centerY - x, color);
+        const long long points[8][2] = {
+            { centerX + x, centerY + y },
+            { centerX - x, centerY + y },
+            { centerX + x, centerY - y },
+            { centerX - x, centerY - y },
+            { centerX + y, centerY + x },
+            { centerX - y, centerY + x },
+            { centerX + y, centerY - x },
+            { centerX - y, centerY - x }
+        };
+
+        for (int i = 0; i < 8; i++)
+        {
+            if ((points[i][0] >= 0) && (points[i][0] < dst->width) && (points[i][1] >= 0) && (points[i][1] < dst->height))
+                ImageDrawPixel(dst, (int)points[i][0], (int)points[i][1], color);
+        }
         x++;
 
         if (decesionParameter > 0)
@@ -3678,7 +3720,8 @@ void ImageDrawCircleLines(Image *dst, int centerX, int centerY, int radius, Colo
 // Draw circle outline within an image (Vector version)
 void ImageDrawCircleLinesV(Image *dst, Vector2 center, int radius, Color color)
 {
-    ImageDrawCircleLines(dst, (int)center.x, (int)center.y, radius, color);
+    int x = 0, y = 0;   // Iron: whole parts that fit int
+    if (ImageCoordinate(center.x, &x) && ImageCoordinate(center.y, &y)) ImageDrawCircleLines(dst, x, y, radius, color);
 }
 
 // Draw rectangle within an image
@@ -3690,20 +3733,26 @@ void ImageDrawRectangle(Image *dst, int posX, int posY, int width, int height, C
 // Draw rectangle within an image (Vector version)
 void ImageDrawRectangleV(Image *dst, Vector2 position, Vector2 size, Color color)
 {
-    ImageDrawRectangle(dst, (int)position.x, (int)position.y, (int)size.x, (int)size.y, color);
+    // Iron: whole numbers without a cast to int, which some floats do not fit
+    ImageDrawRectangleRec(dst, (Rectangle){ truncf(position.x), truncf(position.y), truncf(size.x), truncf(size.y) }, color);
 }
 
 // Draw rectangle within an image
-void ImageDrawRectangleRec(Image *dst, Rectangle rec, Color color)
+void ImageDrawRectangleRec(Image *dst, Rectangle bounds, Color color)
 {
     // Security check to avoid program crash
     if ((dst->data == NULL) || (dst->width == 0) || (dst->height == 0)) return;
 
+    // Iron: a NaN passes every check below, and a float does not hold every size above 2^24;
+    // the size left of a rectangle that starts before the image is still rounded as a float: -7.8 + 40.8 is 33
+    struct { double x, y, width, height; } rec = { bounds.x, bounds.y, bounds.width, bounds.height };
+    if (isnan(rec.x) || isnan(rec.y) || isnan(rec.width) || isnan(rec.height)) return;
+
     // Security check to avoid drawing out of bounds in case of bad user data
-    if (rec.x < 0) { rec.width += rec.x; rec.x = 0; }
-    if (rec.y < 0) { rec.height += rec.y; rec.y = 0; }
-    if (rec.width < 0) rec.width = 0;
-    if (rec.height < 0) rec.height = 0;
+    if (rec.x < 0) { rec.width = (float)(rec.width + rec.x); rec.x = 0; }
+    if (rec.y < 0) { rec.height = (float)(rec.height + rec.y); rec.y = 0; }
+    if (!(rec.width > 0)) rec.width = 0;
+    if (!(rec.height > 0)) rec.height = 0;
 
     // Clamp the size the the image bounds
     if ((rec.x + rec.width) >= dst->width) rec.width = dst->width - rec.x;
@@ -3742,15 +3791,29 @@ void ImageDrawRectangleRec(Image *dst, Rectangle rec, Color color)
 // Draw rectangle lines within an image
 void ImageDrawRectangleLines(Image *dst, Rectangle rec, int thick, Color color)
 {
-    ImageDrawRectangle(dst, (int)rec.x, (int)rec.y, (int)rec.width, thick, color);
-    ImageDrawRectangle(dst, (int)rec.x, (int)(rec.y + thick), thick, (int)(rec.height - thick*2), color);
-    ImageDrawRectangle(dst, (int)(rec.x + rec.width - thick), (int)(rec.y + thick), thick, (int)(rec.height - thick*2), color);
-    ImageDrawRectangle(dst, (int)rec.x, (int)(rec.y + rec.height - thick), (int)rec.width, thick, color);
+    // Iron: whole numbers without a cast to int, which some floats and sums do not fit
+    float x = truncf(rec.x), y = truncf(rec.y), width = truncf(rec.width);
+    float sideY = truncf(rec.y + thick), sideHeight = truncf(rec.height - thick*2.0f);
+
+    ImageDrawRectangleRec(dst, (Rectangle){ x, y, width, (float)thick }, color);
+    ImageDrawRectangleRec(dst, (Rectangle){ x, sideY, (float)thick, sideHeight }, color);
+    ImageDrawRectangleRec(dst, (Rectangle){ truncf(rec.x + rec.width - thick), sideY, (float)thick, sideHeight }, color);
+    ImageDrawRectangleRec(dst, (Rectangle){ x, truncf(rec.y + rec.height - thick), width, (float)thick }, color);
 }
 
 // Draw triangle within an image
 void ImageDrawTriangle(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color color)
 {
+    // Iron: vertices that fit int and whose products fit 64 bits, none for a NaN
+    int whole = 0;
+    Vector2 *vertices[3] = { &v1, &v2, &v3 };
+    for (int i = 0; i < 3; i++)
+    {
+        if (!ImageCoordinate(vertices[i]->x, &whole) || !ImageCoordinate(vertices[i]->y, &whole)) return;
+        vertices[i]->x = fmaxf(-1.0e9f, fminf(vertices[i]->x, 1.0e9f));
+        vertices[i]->y = fmaxf(-1.0e9f, fminf(vertices[i]->y, 1.0e9f));
+    }
+
     // Calculate the 2D bounding box of the triangle
     // Determine the minimum and maximum x and y coordinates of the triangle vertices
     int xMin = (int)((v1.x < v2.x)? ((v1.x < v3.x)? v1.x : v3.x) : ((v2.x < v3.x)? v2.x : v3.x));
@@ -3771,9 +3834,9 @@ void ImageDrawTriangle(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color col
 
     // Barycentric interpolation setup
     // Calculate the step increments for the barycentric coordinates
-    int w1XStep = (int)(v3.y - v2.y), w1YStep = (int)(v2.x - v3.x);
-    int w2XStep = (int)(v1.y - v3.y), w2YStep = (int)(v3.x - v1.x);
-    int w3XStep = (int)(v2.y - v1.y), w3YStep = (int)(v1.x - v2.x);
+    long long w1XStep = (long long)(v3.y - v2.y), w1YStep = (long long)(v2.x - v3.x);
+    long long w2XStep = (long long)(v1.y - v3.y), w2YStep = (long long)(v3.x - v1.x);
+    long long w3XStep = (long long)(v2.y - v1.y), w3YStep = (long long)(v1.x - v2.x);
 
     // If the triangle is a back face, invert the steps
     if (isBackFace)
@@ -3784,17 +3847,17 @@ void ImageDrawTriangle(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color col
     }
 
     // Calculate the initial barycentric coordinates for the top-left point of the bounding box
-    int w1Row = (int)((xMin - v2.x)*w1XStep + w1YStep*(yMin - v2.y));
-    int w2Row = (int)((xMin - v3.x)*w2XStep + w2YStep*(yMin - v3.y));
-    int w3Row = (int)((xMin - v1.x)*w3XStep + w3YStep*(yMin - v1.y));
+    long long w1Row = (long long)((xMin - v2.x)*w1XStep + w1YStep*(yMin - v2.y));
+    long long w2Row = (long long)((xMin - v3.x)*w2XStep + w2YStep*(yMin - v3.y));
+    long long w3Row = (long long)((xMin - v1.x)*w3XStep + w3YStep*(yMin - v1.y));
 
     // Rasterization loop
     // Iterate through each pixel in the bounding box
     for (int y = yMin; y <= yMax; y++)
     {
-        int w1 = w1Row;
-        int w2 = w2Row;
-        int w3 = w3Row;
+        long long w1 = w1Row;
+        long long w2 = w2Row;
+        long long w3 = w3Row;
 
         for (int x = xMin; x <= xMax; x++)
         {
@@ -3818,6 +3881,16 @@ void ImageDrawTriangle(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color col
 // Draw triangle with interpolated colors within an image
 void ImageDrawTriangleEx(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color c1, Color c2, Color c3)
 {
+    // Iron: vertices that fit int and whose products fit 64 bits, none for a NaN
+    int whole = 0;
+    Vector2 *vertices[3] = { &v1, &v2, &v3 };
+    for (int i = 0; i < 3; i++)
+    {
+        if (!ImageCoordinate(vertices[i]->x, &whole) || !ImageCoordinate(vertices[i]->y, &whole)) return;
+        vertices[i]->x = fmaxf(-1.0e9f, fminf(vertices[i]->x, 1.0e9f));
+        vertices[i]->y = fmaxf(-1.0e9f, fminf(vertices[i]->y, 1.0e9f));
+    }
+
     // Calculate the 2D bounding box of the triangle
     // Determine the minimum and maximum x and y coordinates of the triangle vertices
     int xMin = (int)((v1.x < v2.x)? ((v1.x < v3.x)? v1.x : v3.x) : ((v2.x < v3.x)? v2.x : v3.x));
@@ -3838,9 +3911,9 @@ void ImageDrawTriangleEx(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color c
 
     // Barycentric interpolation setup
     // Calculate the step increments for the barycentric coordinates
-    int w1XStep = (int)(v3.y - v2.y), w1YStep = (int)(v2.x - v3.x);
-    int w2XStep = (int)(v1.y - v3.y), w2YStep = (int)(v3.x - v1.x);
-    int w3XStep = (int)(v2.y - v1.y), w3YStep = (int)(v1.x - v2.x);
+    long long w1XStep = (long long)(v3.y - v2.y), w1YStep = (long long)(v2.x - v3.x);
+    long long w2XStep = (long long)(v1.y - v3.y), w2YStep = (long long)(v3.x - v1.x);
+    long long w3XStep = (long long)(v2.y - v1.y), w3YStep = (long long)(v1.x - v2.x);
 
     // If the triangle is a back face, invert the steps
     if (isBackFace)
@@ -3851,20 +3924,21 @@ void ImageDrawTriangleEx(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color c
     }
 
     // Calculate the initial barycentric coordinates for the top-left point of the bounding box
-    int w1Row = (int)((xMin - v2.x)*w1XStep + w1YStep*(yMin - v2.y));
-    int w2Row = (int)((xMin - v3.x)*w2XStep + w2YStep*(yMin - v3.y));
-    int w3Row = (int)((xMin - v1.x)*w3XStep + w3YStep*(yMin - v1.y));
+    long long w1Row = (long long)((xMin - v2.x)*w1XStep + w1YStep*(yMin - v2.y));
+    long long w2Row = (long long)((xMin - v3.x)*w2XStep + w2YStep*(yMin - v3.y));
+    long long w3Row = (long long)((xMin - v1.x)*w3XStep + w3YStep*(yMin - v1.y));
 
     // Calculate the inverse of the sum of the barycentric coordinates for normalization
-    float wInvSum = 255.0f/(w1Row + w2Row + w3Row);
+    long long wSum = w1Row + w2Row + w3Row;
+    float wInvSum = (wSum == 0)? 0.0f : 255.0f/wSum;    // Iron: no division by 0 for three points on a line
 
     // Rasterization loop
     // Iterate through each pixel in the bounding box
     for (int y = yMin; y <= yMax; y++)
     {
-        int w1 = w1Row;
-        int w2 = w2Row;
-        int w3 = w3Row;
+        long long w1 = w1Row;
+        long long w2 = w2Row;
+        long long w3 = w3Row;
 
         for (int x = xMin; x <= xMax; x++)
         {
@@ -3872,9 +3946,10 @@ void ImageDrawTriangleEx(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color c
             if ((w1 | w2 | w3) >= 0)
             {
                 // Compute the normalized barycentric coordinates
-                unsigned char aW1 = (unsigned char)((float)w1*wInvSum);
-                unsigned char aW2 = (unsigned char)((float)w2*wInvSum);
-                unsigned char aW3 = (unsigned char)((float)w3*wInvSum);
+                // Iron: the steps are whole numbers, with vertices between pixels a weight can leave 0..255
+                unsigned char aW1 = (unsigned char)fmaxf(0.0f, fminf((float)w1*wInvSum, 255.0f));
+                unsigned char aW2 = (unsigned char)fmaxf(0.0f, fminf((float)w2*wInvSum, 255.0f));
+                unsigned char aW3 = (unsigned char)fmaxf(0.0f, fminf((float)w3*wInvSum, 255.0f));
 
                 // Interpolate the color using the barycentric coordinates
                 Color finalColor = { 0 };
@@ -3903,9 +3978,13 @@ void ImageDrawTriangleEx(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color c
 // Draw triangle outline within an image
 void ImageDrawTriangleLines(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color color)
 {
-    ImageDrawLine(dst, (int)v1.x, (int)v1.y, (int)v2.x, (int)v2.y, color);
-    ImageDrawLine(dst, (int)v2.x, (int)v2.y, (int)v3.x, (int)v3.y, color);
-    ImageDrawLine(dst, (int)v3.x, (int)v3.y, (int)v1.x, (int)v1.y, color);
+    int x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0;     // Iron: whole parts that fit int
+    if (!ImageCoordinate(v1.x, &x1) || !ImageCoordinate(v1.y, &y1) || !ImageCoordinate(v2.x, &x2) ||
+        !ImageCoordinate(v2.y, &y2) || !ImageCoordinate(v3.x, &x3) || !ImageCoordinate(v3.y, &y3)) return;
+
+    ImageDrawLine(dst, x1, y1, x2, y2, color);
+    ImageDrawLine(dst, x2, y2, x3, y3, color);
+    ImageDrawLine(dst, x3, y3, x1, y1, color);
 }
 
 // Draw a triangle fan defined by points within an image (first vertex is the center)
@@ -3948,43 +4027,54 @@ void ImageDraw(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec, Color 
         Image *srcPtr = &src;       // Pointer to source image
         bool useSrcMod = false;     // Track source copy required
 
+        // Iron: the pixels to read and to write are worked out in whole numbers, each held to its image
         // Source rectangle out-of-bounds security checks
-        if (srcRec.x < 0) { srcRec.width += srcRec.x; srcRec.x = 0; }
-        if (srcRec.y < 0) { srcRec.height += srcRec.y; srcRec.y = 0; }
-        if ((srcRec.x + srcRec.width) > src.width) srcRec.width = src.width - srcRec.x;
-        if ((srcRec.y + srcRec.height) > src.height) srcRec.height = src.height - srcRec.y;
+        int srcX = 0, srcY = 0, srcWidth = 0, srcHeight = 0;
+        if (src.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB)
+        {
+            TRACELOG(LOG_WARNING, "Image drawing not supported for compressed formats");
+            return;
+        }
+        if (!ImageClipRectangle(srcRec, src.width, src.height, &srcX, &srcY, &srcWidth, &srcHeight)) return;
 
         // Check if source rectangle needs to be resized to destination rectangle
         // In that case, make a copy of source, and apply all required transform
-        if (((int)srcRec.width != (int)dstRec.width) || ((int)srcRec.height != (int)dstRec.height))
+        double newWidth = trunc(dstRec.width), newHeight = trunc(dstRec.height);
+        if ((srcWidth != newWidth) || (srcHeight != newHeight))
         {
+            if (!((newWidth >= 1) && (newHeight >= 1) && (newWidth*newHeight*sizeof(Color) <= IMAGE_BYTES_MAX)))
+            {
+                TRACELOG(LOG_WARNING, "IMAGE: Destination rectangle has no size an image can have");
+                return;
+            }
+
             srcMod = ImageFromImage(src, srcRec); // Create image from another image
-            ImageResize(&srcMod, (int)dstRec.width, (int)dstRec.height); // Resize to destination rectangle
-            srcRec = (Rectangle){ 0, 0, (float)srcMod.width, (float)srcMod.height };
+            ImageResize(&srcMod, (int)newWidth, (int)newHeight); // Resize to destination rectangle
+            if (srcMod.data == NULL) return;
+            srcX = 0;
+            srcY = 0;
+            srcWidth = srcMod.width;
+            srcHeight = srcMod.height;
 
             srcPtr = &srcMod;
             useSrcMod = true;
         }
 
         // Destination rectangle out-of-bounds security checks
-        if (dstRec.x < 0)
-        {
-            srcRec.x -= dstRec.x;
-            srcRec.width += dstRec.x;
-            dstRec.x = 0;
-        }
-        else if ((dstRec.x + srcRec.width) > dst->width) srcRec.width = dst->width - dstRec.x;
+        double dstX = dstRec.x, dstY = dstRec.y;
+        double fromX = srcX, fromY = srcY, copyWidth = srcWidth, copyHeight = srcHeight;
 
-        if (dstRec.y < 0)
-        {
-            srcRec.y -= dstRec.y;
-            srcRec.height += dstRec.y;
-            dstRec.y = 0;
-        }
-        else if ((dstRec.y + srcRec.height) > dst->height) srcRec.height = dst->height - dstRec.y;
+        if (dstX < 0) { fromX -= dstX; copyWidth += dstX; dstX = 0; }
+        if (dstY < 0) { fromY -= dstY; copyHeight += dstY; dstY = 0; }
+        if ((dstX + copyWidth) > dst->width) copyWidth = dst->width - dstX;
+        if ((dstY + copyHeight) > dst->height) copyHeight = dst->height - dstY;
 
-        if (dst->width < srcRec.width) srcRec.width = (float)dst->width;
-        if (dst->height < srcRec.height) srcRec.height = (float)dst->height;
+        // Nothing to draw beside the destination, nor at a NaN
+        if (!((dstX < dst->width) && (dstY < dst->height) && (copyWidth >= 1) && (copyHeight >= 1)))
+        {
+            if (useSrcMod) UnloadImage(srcMod);
+            return;
+        }
 
         // This blitting method is quite fast! The process followed is:
         // for every pixel -> [get_src_format/get_dst_format -> blend -> format_to_dst]
@@ -4020,19 +4110,19 @@ void ImageDraw(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec, Color 
         int strideSrc = GetPixelDataSize(srcPtr->width, 1, srcPtr->format);
         int bytesPerPixelSrc = strideSrc/(srcPtr->width);
 
-        unsigned char *pSrcBase = (unsigned char *)srcPtr->data + ((int)srcRec.y*srcPtr->width + (int)srcRec.x)*bytesPerPixelSrc;
-        unsigned char *pDstBase = (unsigned char *)dst->data + ((int)dstRec.y*dst->width + (int)dstRec.x)*bytesPerPixelDst;
+        unsigned char *pSrcBase = (unsigned char *)srcPtr->data + ((int)fromY*srcPtr->width + (int)fromX)*bytesPerPixelSrc;
+        unsigned char *pDstBase = (unsigned char *)dst->data + ((int)dstY*dst->width + (int)dstX)*bytesPerPixelDst;
 
-        for (int y = 0; y < (int)srcRec.height; y++)
+        for (int y = 0; y < (int)copyHeight; y++)
         {
             unsigned char *pSrc = pSrcBase;
             unsigned char *pDst = pDstBase;
 
             // Fast path: Avoid moving pixel by pixel if no blend required and same format
-            if (!blendRequired && (srcPtr->format == dst->format)) memcpy(pDst, pSrc, (int)(srcRec.width)*bytesPerPixelSrc);
+            if (!blendRequired && (srcPtr->format == dst->format)) memmove(pDst, pSrc, (int)copyWidth*bytesPerPixelSrc);   // Iron: an image can be drawn into itself
             else
             {
-                for (int x = 0; x < (int)srcRec.width; x++)
+                for (int x = 0; x < (int)copyWidth; x++)
                 {
                     colSrc = GetPixelColor(pSrc, srcPtr->format);
                     colDst = GetPixelColor(pDst, dst->format);
@@ -4058,14 +4148,14 @@ void ImageDraw(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec, Color 
         {
             Image mipmapDst = *dst;
             mipmapDst.data = (char *)mipmapDst.data + GetPixelDataSize(mipmapDst.width, mipmapDst.height, mipmapDst.format);
-            mipmapDst.width /= 2;
-            mipmapDst.height /= 2;
+            mipmapDst.width = MAX(mipmapDst.width/2, 1);     // Iron: a level is never of size 0
+            mipmapDst.height = MAX(mipmapDst.height/2, 1);
             mipmapDst.mipmaps--;
 
             Image mipmapSrc = src;
             mipmapSrc.data = (char *)mipmapSrc.data + GetPixelDataSize(mipmapSrc.width, mipmapSrc.height, mipmapSrc.format);
-            mipmapSrc.width /= 2;
-            mipmapSrc.height /= 2;
+            mipmapSrc.width = MAX(mipmapSrc.width/2, 1);     // Iron: a level is never of size 0
+            mipmapSrc.height = MAX(mipmapSrc.height/2, 1);
             mipmapSrc.mipmaps--;
 
             Rectangle mipmapSrcRec = srcRec;
@@ -4180,6 +4270,17 @@ TextureCubemap LoadTextureCubemap(Image image, int layout)
 
     cubemap.height = cubemap.width;
 
+    // Iron: a column of six squares is handed to OpenGL as it is, and the other layouts are drawn into one:
+    // no texture for a side of 0, for a column wider or narrower than its squares, for a compressed image
+    // that would have to be drawn, and for a side whose column has no size an image can have
+    if ((layout != CUBEMAP_LAYOUT_AUTO_DETECT) && ((image.data == NULL) || (cubemap.width < 1) ||
+        ((double)cubemap.width*cubemap.width*6*16 > IMAGE_BYTES_MAX) ||
+        ((layout == CUBEMAP_LAYOUT_LINE_VERTICAL)? (image.width != cubemap.width) : (image.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB))))
+    {
+        TRACELOG(LOG_WARNING, "IMAGE: Image does not have the cubemap layout");
+        return (TextureCubemap){ 0 };
+    }
+
     // Layout provided or already auto-detected
     if (layout != CUBEMAP_LAYOUT_AUTO_DETECT)
     {
@@ -4237,6 +4338,11 @@ TextureCubemap LoadTextureCubemap(Image image, int layout)
 
             UnloadImage(mipmapped);
         }
+
+        // Iron: the column has more levels than its faces, those after the face of one pixel are not of six faces
+        int faceMipmaps = 1;
+        while ((size >> faceMipmaps) > 0) faceMipmaps++;
+        if (faces.mipmaps > faceMipmaps) faces.mipmaps = faceMipmaps;
 
         // NOTE: Cubemap data is expected to be provided as 6 images in a single data array,
         // one after the other (that's a vertical image), following convention: +X, -X, +Y, -Y, +Z, -Z
@@ -5395,12 +5501,11 @@ int GetPixelDataSize(int width, int height, int format)
     double bytesPerPixel = (double)bpp/8.0;
     dataSize = (int)(bytesPerPixel*width*height); // Total data size in bytes
 
-    // Most compressed formats works on 4x4 blocks,
-    // if texture is smaller, minimum dataSize is 8 or 16
-    if ((width < 4) && (height < 4))
+    // Iron: compressed formats are blocks of 4x4 pixels, and a size that is not a multiple of 4 has whole
+    // blocks too: the bytes rlGetPixelDataSize() counts and hands to OpenGL
+    if ((format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) && (format <= PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA))
     {
-        if ((format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) && (format < PIXELFORMAT_COMPRESSED_DXT3_RGBA)) dataSize = 8;
-        else if ((format >= PIXELFORMAT_COMPRESSED_DXT3_RGBA) && (format < PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA)) dataSize = 16;
+        dataSize = (int)((double)((width + 3LL)/4)*((height + 3LL)/4)*bpp*2);
     }
 
     return dataSize;
