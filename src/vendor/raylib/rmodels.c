@@ -1122,6 +1122,19 @@ Model LoadModel(const char *fileName)
     // Make sure model transform is set to identity matrix!
     model.transform = MatrixIdentity();
 
+    // Iron: a bone the model does not have moves nothing
+    for (int i = 0; i < model.meshCount; i++)
+    {
+        Mesh *mesh = &model.meshes[i];
+        if ((mesh->boneIndices == NULL) || (mesh->boneWeights == NULL)) continue;
+        for (int j = 0; j < mesh->vertexCount*4; j++)
+        {
+            if (mesh->boneIndices[j] < model.skeleton.boneCount) continue;
+            mesh->boneIndices[j] = 0;
+            mesh->boneWeights[j] = 0.0f;
+        }
+    }
+
     if ((model.meshCount != 0) && (model.meshes != NULL))
     {
         // Upload vertex data to GPU (static meshes)
@@ -1134,6 +1147,7 @@ Model LoadModel(const char *fileName)
         TRACELOG(LOG_WARNING, "MATERIAL: [%s] Failed to load model material data, default to white material", fileName);
 
         model.materialCount = 1;
+        RL_FREE(model.materials);   // Iron: an array of none is allocated too, by a file of animations alone
         model.materials = (Material *)RL_CALLOC(model.materialCount, sizeof(Material));
         model.materials[0] = LoadMaterialDefault();
 
@@ -1189,8 +1203,10 @@ bool IsModelValid(Model model)
         if ((model.meshes[i].tangents != NULL) && (model.meshes[i].vboId[4] == 0)) { result = false; break; }  // Vertex tangents buffer not uploaded to GPU
         if ((model.meshes[i].texcoords2 != NULL) && (model.meshes[i].vboId[5] == 0)) { result = false; break; }  // Vertex texcoords2 buffer not uploaded to GPU
         if ((model.meshes[i].indices != NULL) && (model.meshes[i].vboId[6] == 0)) { result = false; break; }  // Vertex indices buffer not uploaded to GPU
+#if SUPPORT_GPU_SKINNING    // Iron: without it no buffer is made for these two, and a model with bones was never valid
         if ((model.meshes[i].boneIndices != NULL) && (model.meshes[i].vboId[7] == 0)) { result = false; break; }  // Vertex boneIndices buffer not uploaded to GPU
         if ((model.meshes[i].boneWeights != NULL) && (model.meshes[i].vboId[8] == 0)) { result = false; break; }  // Vertex boneWeights buffer not uploaded to GPU
+#endif
 
         // NOTE: Some OpenGL versions do not support VAO, so avoid below check
         //if (model.meshes[i].vaoId == 0) { result = false; break }
@@ -2141,6 +2157,17 @@ bool ExportMeshAsCode(Mesh mesh, const char *fileName)
     return result;
 }
 
+// Iron: the poses of bones the animations of a file can have in all, 640 MB of them:
+// a small file can ask for any number
+#define MAX_ANIMATION_TRANSFORMS (1 << 24)
+
+// Iron: the byte of a color component a file gives as a number, usually 0.0 to 1.0
+static unsigned char GetColorByte(float value)
+{
+    if (!(value > 0.0f)) return 0;
+    return (value < 1.0f)? (unsigned char)(value*255.0f) : 255;
+}
+
 #if SUPPORT_FILEFORMAT_OBJ || SUPPORT_FILEFORMAT_MTL
 // Process obj materials
 static void ProcessMaterialsOBJ(Material *materials, tinyobj_material_t *mats, int materialCount)
@@ -2159,18 +2186,18 @@ static void ProcessMaterialsOBJ(Material *materials, tinyobj_material_t *mats, i
         materials[m].maps[MATERIAL_MAP_DIFFUSE].texture = (Texture2D){ rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
         if (mats[m].diffuse_texname != NULL) materials[m].maps[MATERIAL_MAP_DIFFUSE].texture = LoadTexture(mats[m].diffuse_texname);  //char *diffuse_texname; // map_Kd
-        else materials[m].maps[MATERIAL_MAP_DIFFUSE].color = (Color){ (unsigned char)(mats[m].diffuse[0]*255.0f), (unsigned char)(mats[m].diffuse[1]*255.0f), (unsigned char)(mats[m].diffuse[2]*255.0f), 255 }; //float diffuse[3];
+        else materials[m].maps[MATERIAL_MAP_DIFFUSE].color = (Color){ GetColorByte(mats[m].diffuse[0]), GetColorByte(mats[m].diffuse[1]), GetColorByte(mats[m].diffuse[2]), 255 }; //float diffuse[3];
         materials[m].maps[MATERIAL_MAP_DIFFUSE].value = 0.0f;
 
         if (mats[m].specular_texname != NULL) materials[m].maps[MATERIAL_MAP_SPECULAR].texture = LoadTexture(mats[m].specular_texname);  //char *specular_texname; // map_Ks
-        materials[m].maps[MATERIAL_MAP_SPECULAR].color = (Color){ (unsigned char)(mats[m].specular[0]*255.0f), (unsigned char)(mats[m].specular[1]*255.0f), (unsigned char)(mats[m].specular[2]*255.0f), 255 }; //float specular[3];
+        materials[m].maps[MATERIAL_MAP_SPECULAR].color = (Color){ GetColorByte(mats[m].specular[0]), GetColorByte(mats[m].specular[1]), GetColorByte(mats[m].specular[2]), 255 }; //float specular[3];
         materials[m].maps[MATERIAL_MAP_SPECULAR].value = 0.0f;
 
         if (mats[m].bump_texname != NULL) materials[m].maps[MATERIAL_MAP_NORMAL].texture = LoadTexture(mats[m].bump_texname);  //char *bump_texname; // map_bump, bump
         materials[m].maps[MATERIAL_MAP_NORMAL].color = WHITE;
         materials[m].maps[MATERIAL_MAP_NORMAL].value = mats[m].shininess;
 
-        materials[m].maps[MATERIAL_MAP_EMISSION].color = (Color){ (unsigned char)(mats[m].emission[0]*255.0f), (unsigned char)(mats[m].emission[1]*255.0f), (unsigned char)(mats[m].emission[2]*255.0f), 255 }; //float emission[3];
+        materials[m].maps[MATERIAL_MAP_EMISSION].color = (Color){ GetColorByte(mats[m].emission[0]), GetColorByte(mats[m].emission[1]), GetColorByte(mats[m].emission[2]), 255 }; //float emission[3];
 
         if (mats[m].displacement_texname != NULL) materials[m].maps[MATERIAL_MAP_HEIGHT].texture = LoadTexture(mats[m].displacement_texname);  //char *displacement_texname; // disp
     }
@@ -3718,7 +3745,7 @@ BoundingBox GetMeshBoundingBox(Mesh mesh)
     Vector3 minVertex = { 0 };
     Vector3 maxVertex = { 0 };
 
-    if (mesh.vertices != NULL)
+    if ((mesh.vertices != NULL) && (mesh.vertexCount > 0))     // Iron: or a mesh of nothing
     {
         minVertex = (Vector3){ mesh.vertices[0], mesh.vertices[1], mesh.vertices[2] };
         maxVertex = (Vector3){ mesh.vertices[0], mesh.vertices[1], mesh.vertices[2] };
@@ -4425,13 +4452,30 @@ static Model LoadOBJ(const char *fileName)
     unsigned int flags = TINYOBJ_FLAG_TRIANGULATE;
     int ret = tinyobj_parse_obj(&objAttributes, &objShapes, &objShapeCount, &objMaterials, &objMaterialCount, fileText, dataSize, flags);
 
-    if (ret != TINYOBJ_SUCCESS)
+    // Iron: a corner without a vertex is not a model. One without a normal or a
+    // texture coordinate is, as when the file does not name them
+    if ((ret == TINYOBJ_SUCCESS) && (objAttributes.num_faces == 0)) ret = TINYOBJ_ERROR_EMPTY;
+    for (unsigned int i = 0; (ret == TINYOBJ_SUCCESS) && (i < objAttributes.num_face_num_verts); i++)
     {
-        TRACELOG(LOG_WARNING, "MODEL: Unable to read obj data %s", fileName);
-        return model;
+        tinyobj_vertex_index_t *corner = &objAttributes.faces[i];
+        if ((corner->v_idx < 0) || ((unsigned int)corner->v_idx >= objAttributes.num_vertices)) ret = TINYOBJ_ERROR_INVALID_PARAMETER;
+        if ((corner->vn_idx < 0) || ((unsigned int)corner->vn_idx >= objAttributes.num_normals)) corner->vn_idx = TINYOBJ_INVALID_INDEX;
+        if ((corner->vt_idx < 0) || ((unsigned int)corner->vt_idx >= objAttributes.num_texcoords)) corner->vt_idx = TINYOBJ_INVALID_INDEX;
     }
 
     UnloadFileText(fileText);
+
+    if (ret != TINYOBJ_SUCCESS)
+    {
+        TRACELOG(LOG_WARNING, "MODEL: Unable to read obj data %s", fileName);
+
+        // Iron: what was read is freed, and the working directory is what it was
+        tinyobj_attrib_free(&objAttributes);
+        tinyobj_shapes_free(objShapes, objShapeCount);
+        tinyobj_materials_free(objMaterials, objMaterialCount);
+        if (CHDIR(currentDir) != 0) TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to change working directory", currentDir);
+        return model;
+    }
 
     unsigned int faceVertIndex = 0;
     unsigned int nextShape = 1;
@@ -4641,6 +4685,25 @@ static Model LoadOBJ(const char *fileName)
 #endif
 
 #if SUPPORT_FILEFORMAT_IQM
+// Iron: whether count records of size bytes at an offset are inside a file
+static bool IsInFileIQM(int dataSize, unsigned int offset, unsigned int count, size_t size)
+{
+    return (offset <= (unsigned int)dataSize) && (count <= ((unsigned int)dataSize - offset)/size);
+}
+
+// Iron: the text at an offset of the texts of a file, as much of it as there is and fits
+static void CopyTextIQM(char *text, int textSize, const unsigned char *fileData, int dataSize, unsigned int ofsText, unsigned int ofsName)
+{
+    size_t from = (size_t)ofsText + ofsName;
+    int count = 0;
+    while ((count < textSize - 1) && (from + count < (size_t)dataSize) && (fileData[from + count] != 0))
+    {
+        text[count] = (char)fileData[from + count];
+        count++;
+    }
+    text[count] = 0;
+}
+
 // Load IQM mesh data
 static Model LoadIQM(const char *fileName)
 {
@@ -4760,7 +4823,7 @@ static Model LoadIQM(const char *fileName)
     // Read IQM header
     IQMHeader *iqmHeader = (IQMHeader *)fileDataPtr;
 
-    if (memcmp(iqmHeader->magic, IQM_MAGIC, sizeof(IQM_MAGIC)) != 0)
+    if ((dataSize < (int)sizeof(IQMHeader)) || (memcmp(iqmHeader->magic, IQM_MAGIC, sizeof(IQM_MAGIC)) != 0))
     {
         TRACELOG(LOG_WARNING, "MODEL: [%s] IQM file is not a valid model", fileName);
         UnloadFileData(fileData);
@@ -4775,6 +4838,64 @@ static Model LoadIQM(const char *fileName)
     }
 
     //fileDataPtr += sizeof(IQMHeader);       // Move file data pointer
+
+    // Iron: everything the header, the meshes, the triangles and the bones name has to be in the file
+    bool isInFile = IsInFileIQM(dataSize, iqmHeader->ofs_meshes, iqmHeader->num_meshes, sizeof(IQMMesh)) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_triangles, iqmHeader->num_triangles, sizeof(IQMTriangle)) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_vertexarrays, iqmHeader->num_vertexarrays, sizeof(IQMVertexArray)) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_joints, iqmHeader->num_joints, sizeof(IQMJoint)) &&
+        (iqmHeader->num_vertexes <= (unsigned int)dataSize);
+
+    for (unsigned int i = 0; isInFile && (i < iqmHeader->num_vertexarrays); i++)
+    {
+        IQMVertexArray array = { 0 };
+        memcpy(&array, fileDataPtr + iqmHeader->ofs_vertexarrays + i*sizeof(IQMVertexArray), sizeof(IQMVertexArray));
+
+        size_t size = 0;
+        if ((array.type == IQM_POSITION) || (array.type == IQM_NORMAL)) size = 3*sizeof(float);
+        else if (array.type == IQM_TEXCOORD) size = 2*sizeof(float);
+        else if ((array.type == IQM_BLENDINDEXES) || (array.type == IQM_BLENDWEIGHTS) || (array.type == IQM_COLOR)) size = 4;
+
+        if (size > 0) isInFile = IsInFileIQM(dataSize, array.offset, iqmHeader->num_vertexes, size);
+    }
+
+    unsigned long long totalVertexes = 0;
+    unsigned long long totalTriangles = 0;
+    for (unsigned int i = 0; isInFile && (i < iqmHeader->num_meshes); i++)
+    {
+        IQMMesh mesh = { 0 };
+        memcpy(&mesh, fileDataPtr + iqmHeader->ofs_meshes + i*sizeof(IQMMesh), sizeof(IQMMesh));
+
+        // Meshes can share vertices, but not all of a file many times
+        totalVertexes += mesh.num_vertexes;
+        totalTriangles += mesh.num_triangles;
+        isInFile = (totalVertexes <= (unsigned long long)iqmHeader->num_vertexes + (1 << 20)) &&
+            (totalTriangles <= (unsigned long long)iqmHeader->num_triangles + (1 << 20)) &&
+            (mesh.num_vertexes <= iqmHeader->num_vertexes) && (mesh.num_triangles <= iqmHeader->num_triangles) &&
+            (mesh.first_vertex <= iqmHeader->num_vertexes - mesh.num_vertexes) &&
+            (mesh.first_triangle <= iqmHeader->num_triangles - mesh.num_triangles);
+
+        for (unsigned int t = 0; isInFile && (t < mesh.num_triangles); t++)
+        {
+            IQMTriangle triangle = { 0 };
+            memcpy(&triangle, fileDataPtr + iqmHeader->ofs_triangles + (mesh.first_triangle + t)*sizeof(IQMTriangle), sizeof(IQMTriangle));
+            for (int k = 0; k < 3; k++) if (triangle.vertex[k] - mesh.first_vertex >= mesh.num_vertexes) isInFile = false;
+        }
+    }
+
+    for (unsigned int i = 0; isInFile && (i < iqmHeader->num_joints); i++)
+    {
+        IQMJoint joint = { 0 };
+        memcpy(&joint, fileDataPtr + iqmHeader->ofs_joints + i*sizeof(IQMJoint), sizeof(IQMJoint));
+        isInFile = (joint.parent < (int)iqmHeader->num_joints);
+    }
+
+    if (!isInFile)
+    {
+        TRACELOG(LOG_WARNING, "MODEL: [%s] IQM file is damaged", fileName);
+        UnloadFileData(fileData);
+        return model;
+    }
 
     // Meshes data processing
     imesh = (IQMMesh *)RL_MALLOC(iqmHeader->num_meshes*sizeof(IQMMesh));
@@ -4796,11 +4917,11 @@ static Model LoadIQM(const char *fileName)
     {
         //fseek(iqmFile, iqmHeader->ofs_text + imesh[a].name, SEEK_SET);
         //fread(name, sizeof(char), MESH_NAME_LENGTH, iqmFile);
-        memcpy(name, fileDataPtr + iqmHeader->ofs_text + imesh[i].name, MESH_NAME_LENGTH*sizeof(char));
+        CopyTextIQM(name, MESH_NAME_LENGTH, fileDataPtr, dataSize, iqmHeader->ofs_text, imesh[i].name);
 
         //fseek(iqmFile, iqmHeader->ofs_text + imesh[a].material, SEEK_SET);
         //fread(material, sizeof(char), MATERIAL_NAME_LENGTH, iqmFile);
-        memcpy(material, fileDataPtr + iqmHeader->ofs_text + imesh[i].material, MATERIAL_NAME_LENGTH*sizeof(char));
+        CopyTextIQM(material, MATERIAL_NAME_LENGTH, fileDataPtr, dataSize, iqmHeader->ofs_text, imesh[i].material);
 
         model.materials[i] = LoadMaterialDefault();
         model.materials[i].maps[MATERIAL_MAP_ALBEDO].texture = LoadTexture(TextFormat("%s/%s", basePath, material));
@@ -4863,6 +4984,7 @@ static Model LoadIQM(const char *fileName)
         {
             case IQM_POSITION:
             {
+                RL_FREE(vertex);    // Iron: a second array of the kind
                 vertex = (float *)RL_MALLOC(iqmHeader->num_vertexes*3*sizeof(float));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(vertex, iqmHeader->num_vertexes*3*sizeof(float), 1, iqmFile);
@@ -4881,6 +5003,7 @@ static Model LoadIQM(const char *fileName)
             } break;
             case IQM_NORMAL:
             {
+                RL_FREE(normal);    // Iron: a second array of the kind
                 normal = (float *)RL_MALLOC(iqmHeader->num_vertexes*3*sizeof(float));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(normal, iqmHeader->num_vertexes*3*sizeof(float), 1, iqmFile);
@@ -4899,6 +5022,7 @@ static Model LoadIQM(const char *fileName)
             } break;
             case IQM_TEXCOORD:
             {
+                RL_FREE(text);    // Iron: a second array of the kind
                 text = (float *)RL_MALLOC(iqmHeader->num_vertexes*2*sizeof(float));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(text, iqmHeader->num_vertexes*2*sizeof(float), 1, iqmFile);
@@ -4916,6 +5040,7 @@ static Model LoadIQM(const char *fileName)
             } break;
             case IQM_BLENDINDEXES:
             {
+                RL_FREE(blendi);    // Iron: a second array of the kind
                 blendi = (char *)RL_MALLOC(iqmHeader->num_vertexes*4*sizeof(char));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(blendi, iqmHeader->num_vertexes*4*sizeof(char), 1, iqmFile);
@@ -4933,6 +5058,7 @@ static Model LoadIQM(const char *fileName)
             } break;
             case IQM_BLENDWEIGHTS:
             {
+                RL_FREE(blendw);    // Iron: a second array of the kind
                 blendw = (unsigned char *)RL_MALLOC(iqmHeader->num_vertexes*4*sizeof(unsigned char));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(blendw, iqmHeader->num_vertexes*4*sizeof(unsigned char), 1, iqmFile);
@@ -4950,6 +5076,7 @@ static Model LoadIQM(const char *fileName)
             } break;
             case IQM_COLOR:
             {
+                RL_FREE(color);    // Iron: a second array of the kind
                 color = (unsigned char *)RL_MALLOC(iqmHeader->num_vertexes*4*sizeof(unsigned char));
                 //fseek(iqmFile, va[a].offset, SEEK_SET);
                 //fread(blendw, iqmHeader->num_vertexes*4*sizeof(unsigned char), 1, iqmFile);
@@ -4957,6 +5084,7 @@ static Model LoadIQM(const char *fileName)
 
                 for (unsigned int m = 0; m < iqmHeader->num_meshes; m++)
                 {
+                    RL_FREE(model.meshes[m].colors);
                     model.meshes[m].colors = (unsigned char *)RL_CALLOC(model.meshes[m].vertexCount*4, sizeof(unsigned char));
 
                     int vCounter = 0;
@@ -4986,7 +5114,7 @@ static Model LoadIQM(const char *fileName)
         model.skeleton.bones[i].parent = ijoint[i].parent;
         //fseek(iqmFile, iqmHeader->ofs_text + ijoint[a].name, SEEK_SET);
         //fread(model.bones[a].name, sizeof(char), BONE_NAME_LENGTH, iqmFile);
-        memcpy(model.skeleton.bones[i].name, fileDataPtr + iqmHeader->ofs_text + ijoint[i].name, BONE_NAME_LENGTH*sizeof(char));
+        CopyTextIQM(model.skeleton.bones[i].name, BONE_NAME_LENGTH, fileDataPtr, dataSize, iqmHeader->ofs_text, ijoint[i].name);
 
         // Bind pose (base pose)
         model.skeleton.bindPose[i].translation.x = ijoint[i].translate[0];
@@ -5079,7 +5207,7 @@ static ModelAnimation *LoadModelAnimationsIQM(const char *fileName, int *animCou
     // Read IQM header
     IQMHeader *iqmHeader = (IQMHeader *)fileDataPtr;
 
-    if (memcmp(iqmHeader->magic, IQM_MAGIC, sizeof(IQM_MAGIC)) != 0)
+    if ((dataSize < (int)sizeof(IQMHeader)) || (memcmp(iqmHeader->magic, IQM_MAGIC, sizeof(IQM_MAGIC)) != 0))
     {
         TRACELOG(LOG_WARNING, "MODEL: [%s] IQM file is not a valid model", fileName);
         UnloadFileData(fileData);
@@ -5089,6 +5217,42 @@ static ModelAnimation *LoadModelAnimationsIQM(const char *fileName, int *animCou
     if (iqmHeader->version != IQM_VERSION)
     {
         TRACELOG(LOG_WARNING, "MODEL: [%s] IQM file version not supported (%i)", fileName, iqmHeader->version);
+        UnloadFileData(fileData);
+        return NULL;
+    }
+
+    // Iron: everything the header, the bones and the animations name has to be in the file
+    unsigned long long framedataCount = (unsigned long long)iqmHeader->num_frames*iqmHeader->num_framechannels;
+    bool isInFile = IsInFileIQM(dataSize, iqmHeader->ofs_poses, iqmHeader->num_poses, sizeof(IQMPose)) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_anims, iqmHeader->num_anims, sizeof(IQMAnim)) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_joints, iqmHeader->num_joints, sizeof(IQMJoint)) &&
+        (framedataCount <= (unsigned long long)dataSize) &&
+        IsInFileIQM(dataSize, iqmHeader->ofs_frames, (unsigned int)framedataCount, sizeof(unsigned short)) &&
+        (iqmHeader->num_frames <= (unsigned int)dataSize);
+
+    unsigned int channelCount = 0;      // Channels the bones read in each frame
+    for (unsigned int i = 0; isInFile && (i < iqmHeader->num_poses); i++)
+    {
+        IQMPose pose = { 0 };
+        memcpy(&pose, fileDataPtr + iqmHeader->ofs_poses + i*sizeof(IQMPose), sizeof(IQMPose));
+        for (int k = 0; k < 10; k++) channelCount += (pose.mask >> k) & 1;
+        isInFile = (pose.parent < (int)iqmHeader->num_poses);
+    }
+    if (channelCount > iqmHeader->num_framechannels) isInFile = false;
+
+    unsigned long long transformCount = 0;
+    for (unsigned int i = 0; isInFile && (i < iqmHeader->num_anims); i++)
+    {
+        IQMAnim one = { 0 };
+        memcpy(&one, fileDataPtr + iqmHeader->ofs_anims + i*sizeof(IQMAnim), sizeof(IQMAnim));
+        transformCount += (unsigned long long)one.num_frames*(iqmHeader->num_poses + 1);
+        isInFile = (one.num_frames <= iqmHeader->num_frames) && (one.first_frame <= iqmHeader->num_frames - one.num_frames) &&
+            (transformCount <= MAX_ANIMATION_TRANSFORMS);
+    }
+
+    if (!isInFile)
+    {
+        TRACELOG(LOG_WARNING, "MODEL: [%s] IQM file is damaged", fileName);
         UnloadFileData(fileData);
         return NULL;
     }
@@ -5125,7 +5289,7 @@ static ModelAnimation *LoadModelAnimationsIQM(const char *fileName, int *animCou
 
         animations[a].keyframeCount = anim[a].num_frames;
         animations[a].keyframePoses = (Transform **)RL_CALLOC(anim[a].num_frames, sizeof(Transform *));
-        memcpy(animations[a].name, fileDataPtr + iqmHeader->ofs_text + anim[a].name, 32);
+        CopyTextIQM(animations[a].name, (int)sizeof(animations[a].name), fileDataPtr, dataSize, iqmHeader->ofs_text, anim[a].name);
         // TODO: Use animation framerate data?
         //animations[a].framerate = anim.framerate;
 
@@ -5272,6 +5436,13 @@ static cgltf_result LoadFileGLTFCallback(const struct cgltf_memory_options *memo
 
     if (filedata == NULL) return cgltf_result_io_error;
 
+    // Iron: size is what the glTF file says this one has, and what is read of it
+    if ((*size > 0) && ((cgltf_size)filesize < *size))
+    {
+        UnloadFileData(filedata);
+        return cgltf_result_data_too_short;
+    }
+
     *size = filesize;
     *data = filedata;
 
@@ -5282,6 +5453,146 @@ static cgltf_result LoadFileGLTFCallback(const struct cgltf_memory_options *memo
 static void ReleaseFileGLTFCallback(const struct cgltf_memory_options *memoryOptions, const struct cgltf_file_options *fileOptions, void *data, cgltf_size size)
 {
     UnloadFileData((unsigned char *)data);
+}
+
+#define GLTF_FRAMERATE 60.0f    // glTF animation framerate (frames per second)
+
+// Iron: whether a view is inside the bytes of its buffer
+static bool IsViewLoadedGLTF(const cgltf_buffer_view *view)
+{
+    return (view != NULL) && (view->buffer != NULL) && (view->buffer->data != NULL) &&
+        (view->offset <= view->buffer->size) && (view->size <= view->buffer->size - view->offset);
+}
+
+// Iron: whether count elements of size bytes, one every stride, are inside a view
+static bool IsInViewGLTF(const cgltf_buffer_view *view, cgltf_size offset, cgltf_size stride, cgltf_size count, cgltf_size size)
+{
+    if (!IsViewLoadedGLTF(view) || (count == 0) || (size == 0)) return false;
+    if ((offset > view->size) || (size > view->size - offset)) return false;
+    return (stride == 0)? (count <= INT_MAX/64) : (count - 1 <= (view->size - offset - size)/stride);
+}
+
+// Iron: whether all the values of an accessor can be read
+static bool IsAccessorLoadedGLTF(const cgltf_accessor *accessor)
+{
+    if ((accessor == NULL) || (accessor->count == 0) || (accessor->count > INT_MAX/64)) return false;
+
+    cgltf_size size = cgltf_calc_size(accessor->type, accessor->component_type);
+    if (!IsInViewGLTF(accessor->buffer_view, accessor->offset, accessor->stride, accessor->count, size)) return false;
+
+    if (accessor->is_sparse)
+    {
+        const cgltf_accessor_sparse *sparse = &accessor->sparse;
+        cgltf_size indexSize = cgltf_component_size(sparse->indices_component_type);
+        if (!IsInViewGLTF(sparse->indices_buffer_view, sparse->indices_byte_offset, indexSize, sparse->count, indexSize) ||
+            !IsInViewGLTF(sparse->values_buffer_view, sparse->values_byte_offset, size, sparse->count, size)) return false;
+    }
+
+    return true;
+}
+
+// Iron: whether no node is its own ancestor, a chain the transform of a node never reaches the end of
+static bool IsTreeGLTF(const cgltf_data *data)
+{
+    for (cgltf_size i = 0; i < data->nodes_count; i++)
+    {
+        cgltf_size depth = 0;
+        for (const cgltf_node *node = data->nodes[i].parent; node != NULL; node = node->parent)
+        {
+            if (++depth > data->nodes_count) return false;
+        }
+    }
+
+    return true;
+}
+
+// Iron: whether all that LoadGLTF() reads of the buffers for its meshes is there
+static bool IsModelLoadedGLTF(const cgltf_data *data)
+{
+    if (!IsTreeGLTF(data)) return false;
+
+    for (cgltf_size i = 0; i < data->nodes_count; i++)
+    {
+        const cgltf_mesh *mesh = data->nodes[i].mesh;
+        if (mesh == NULL) continue;
+
+        for (cgltf_size p = 0; p < mesh->primitives_count; p++)
+        {
+            const cgltf_primitive *primitive = &mesh->primitives[p];
+            if (primitive->type != cgltf_primitive_type_triangles) continue;
+
+            const cgltf_accessor *positions = NULL;
+            for (cgltf_size j = 0; j < primitive->attributes_count; j++)
+            {
+                if ((primitive->attributes[j].type == cgltf_attribute_type_position) && (positions == NULL)) positions = primitive->attributes[j].data;
+            }
+
+            // The formats read below. Without a vertex the rest has nothing to belong to
+            if ((positions == NULL) || (positions->type != cgltf_type_vec3) ||
+                ((positions->component_type != cgltf_component_type_r_32f) &&
+                 (positions->component_type != cgltf_component_type_r_16u) &&
+                 (positions->component_type != cgltf_component_type_r_16))) return false;
+
+            // The other attributes have a value for each vertex
+            for (cgltf_size j = 0; j < primitive->attributes_count; j++)
+            {
+                const cgltf_accessor *attribute = primitive->attributes[j].data;
+                if (!IsAccessorLoadedGLTF(attribute) || (attribute->count != positions->count)) return false;
+            }
+
+            // An index is one of a vertex
+            const cgltf_accessor *indices = primitive->indices;
+            if ((indices == NULL) || (indices->buffer_view == NULL)) continue;
+            if (!IsAccessorLoadedGLTF(indices)) return false;
+            const unsigned char *bytes = (const unsigned char *)indices->buffer_view->buffer->data + indices->buffer_view->offset + indices->offset;
+            for (cgltf_size k = 0; k < indices->count; k++, bytes += indices->stride)
+            {
+                unsigned int index = 0;
+                if (indices->component_type == cgltf_component_type_r_8u) index = bytes[0];
+                else if (indices->component_type == cgltf_component_type_r_16u) index = bytes[0] | (bytes[1] << 8);
+                else if (indices->component_type == cgltf_component_type_r_32u) memcpy(&index, bytes, sizeof(index));
+                if (index >= positions->count) return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// Iron: whether all that LoadModelAnimationsGLTF() reads is there, and is not more than fits in memory
+static bool AreAnimationsLoadedGLTF(const cgltf_data *data)
+{
+    if (!IsTreeGLTF(data) || (data->skins[0].joints_count == 0)) return false;
+
+    double transformCount = 0.0;
+    for (cgltf_size a = 0; a < data->animations_count; a++)
+    {
+        float duration = 0.0f;
+        for (cgltf_size j = 0; j < data->animations[a].channels_count; j++)
+        {
+            const cgltf_animation_sampler *sampler = data->animations[a].channels[j].sampler;
+            if ((sampler == NULL) || !IsAccessorLoadedGLTF(sampler->input) || !IsAccessorLoadedGLTF(sampler->output)) return false;
+
+            cgltf_size values = (sampler->interpolation == cgltf_interpolation_type_cubic_spline)? 3 : 1;
+            if (sampler->output->count/values < sampler->input->count) return false;
+
+            // What GetPoseAtTimeGLTF() writes is as large as the value it is given
+            cgltf_animation_path_type path = data->animations[a].channels[j].target_path;
+            if ((path == cgltf_animation_path_type_rotation) && (sampler->output->type != cgltf_type_vec4)) return false;
+            if (((path == cgltf_animation_path_type_translation) || (path == cgltf_animation_path_type_scale)) &&
+                (sampler->output->type != cgltf_type_vec3)) return false;
+
+            float time = 0.0f;
+            if (!cgltf_accessor_read_float(sampler->input, sampler->input->count - 1, &time, 1)) continue;
+            if (!(time < 1e9f)) return false;
+            duration = (time > duration)? time : duration;
+        }
+
+        transformCount += ((double)duration*GLTF_FRAMERATE + 1.0)*(double)data->skins[0].joints_count;
+        if (transformCount > MAX_ANIMATION_TRANSFORMS) return false;
+    }
+
+    return true;
 }
 
 // Load image from different glTF provided methods (uri, path, buffer_view)
@@ -5332,7 +5643,8 @@ static Image LoadImageFromCgltfImage(cgltf_image *cgltfImage, const char *texPat
             image = LoadImage(TextFormat("%s/%s", texPath, cgltfImage->uri));
         }
     }
-    else if ((cgltfImage->buffer_view != NULL) && (cgltfImage->buffer_view->buffer->data != NULL))    // Check if image is provided as data buffer
+    else if (IsViewLoadedGLTF(cgltfImage->buffer_view) && (cgltfImage->mime_type != NULL) &&
+        (cgltfImage->buffer_view->stride <= 1))    // Check if image is provided as data buffer
     {
         unsigned char *data = (unsigned char *)RL_MALLOC(cgltfImage->buffer_view->size);
         int offset = (int)cgltfImage->buffer_view->offset;
@@ -5430,15 +5742,18 @@ static Model LoadGLTF(const char *fileName)
 
     #define LOAD_ATTRIBUTE_CAST(accesor, numComp, srcType, dstPtr, dstType) \
     { \
-        int n = 0; \
-        srcType *buffer = (srcType *)accesor->buffer_view->buffer->data + accesor->buffer_view->offset/sizeof(srcType) + accesor->offset/sizeof(srcType); \
+        size_t n = 0; \
+        /* Iron: a value is copied, it can be at any address */ \
+        const unsigned char *buffer = (const unsigned char *)accesor->buffer_view->buffer->data + accesor->buffer_view->offset + accesor->offset; \
         for (unsigned int k = 0; k < accesor->count; k++) \
         {\
             for (int l = 0; l < numComp; l++) \
             {\
-                dstPtr[numComp*k + l] = (dstType)buffer[n + l];\
+                srcType value;\
+                memcpy(&value, buffer + n + l*sizeof(srcType), sizeof(srcType));\
+                dstPtr[numComp*k + l] = (dstType)value;\
             }\
-            n += (int)(accesor->stride/sizeof(srcType));\
+            n += accesor->stride;\
         }\
     }
 
@@ -5473,6 +5788,15 @@ static Model LoadGLTF(const char *fileName)
         // NOTE: If an uri is defined to base64 data or external path, it's automatically loaded
         result = cgltf_load_buffers(&options, data, fileName);
         if (result != cgltf_result_success) TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load mesh/material buffers", fileName);
+
+        // Iron: the loaders below read what the file names without a check
+        if (!IsModelLoadedGLTF(data))
+        {
+            TRACELOG(LOG_WARNING, "MODEL: [%s] glTF file is damaged, its buffers are not all there, or its vertices are not float or 16-bit vec3", fileName);
+            cgltf_free(data);
+            UnloadFileData(fileData);
+            return model;
+        }
 
         int primitivesCount = 0;
         bool dracoCompression = false;
@@ -5541,10 +5865,10 @@ static Model LoadGLTF(const char *fileName)
                     }
                 }
                 // Load base color factor (tint)
-                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.r = (unsigned char)(data->materials[i].pbr_metallic_roughness.base_color_factor[0]*255);
-                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.g = (unsigned char)(data->materials[i].pbr_metallic_roughness.base_color_factor[1]*255);
-                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.b = (unsigned char)(data->materials[i].pbr_metallic_roughness.base_color_factor[2]*255);
-                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.a = (unsigned char)(data->materials[i].pbr_metallic_roughness.base_color_factor[3]*255);
+                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.r = GetColorByte(data->materials[i].pbr_metallic_roughness.base_color_factor[0]);
+                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.g = GetColorByte(data->materials[i].pbr_metallic_roughness.base_color_factor[1]);
+                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.b = GetColorByte(data->materials[i].pbr_metallic_roughness.base_color_factor[2]);
+                model.materials[j].maps[MATERIAL_MAP_ALBEDO].color.a = GetColorByte(data->materials[i].pbr_metallic_roughness.base_color_factor[3]);
 
                 // Load metallic/roughness texture
                 if (data->materials[i].pbr_metallic_roughness.metallic_roughness_texture.texture)
@@ -5624,9 +5948,9 @@ static Model LoadGLTF(const char *fileName)
                     }
 
                     // Load emissive color factor
-                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.r = (unsigned char)(data->materials[i].emissive_factor[0]*255);
-                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.g = (unsigned char)(data->materials[i].emissive_factor[1]*255);
-                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.b = (unsigned char)(data->materials[i].emissive_factor[2]*255);
+                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.r = GetColorByte(data->materials[i].emissive_factor[0]);
+                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.g = GetColorByte(data->materials[i].emissive_factor[1]);
+                    model.materials[j].maps[MATERIAL_MAP_EMISSION].color.b = GetColorByte(data->materials[i].emissive_factor[2]);
                     model.materials[j].maps[MATERIAL_MAP_EMISSION].color.a = 255;
                 }
             }
@@ -5936,8 +6260,8 @@ static Model LoadGLTF(const char *fileName)
                         else TRACELOG(LOG_WARNING, "MODEL: [%s] Texcoords attribute data format not supported, use vec2 float", fileName);
 
                         int index = mesh->primitives[p].attributes[j].index;
-                        if (index == 0) model.meshes[meshIndex].texcoords = texcoordPtr;
-                        else if (index == 1) model.meshes[meshIndex].texcoords2 = texcoordPtr;
+                        if ((index == 0) && (model.meshes[meshIndex].texcoords == NULL)) model.meshes[meshIndex].texcoords = texcoordPtr;
+                        else if ((index == 1) && (model.meshes[meshIndex].texcoords2 == NULL)) model.meshes[meshIndex].texcoords2 = texcoordPtr;
                         else
                         {
                             TRACELOG(LOG_WARNING, "MODEL: [%s] No more than 2 texture coordinates attributes supported", fileName);
@@ -6007,9 +6331,9 @@ static Model LoadGLTF(const char *fileName)
                                     // Convert data to raylib color data type (4 bytes)
                                     for (unsigned int c = 0, k = 0; c < (attribute->count*4 - 3); c += 4, k += 3)
                                     {
-                                        model.meshes[meshIndex].colors[c] = (unsigned char)(temp[k]*255.0f);
-                                        model.meshes[meshIndex].colors[c + 1] = (unsigned char)(temp[k + 1]*255.0f);
-                                        model.meshes[meshIndex].colors[c + 2] = (unsigned char)(temp[k + 2]*255.0f);
+                                        model.meshes[meshIndex].colors[c] = GetColorByte(temp[k]);
+                                        model.meshes[meshIndex].colors[c + 1] = GetColorByte(temp[k + 1]);
+                                        model.meshes[meshIndex].colors[c + 2] = GetColorByte(temp[k + 2]);
                                         model.meshes[meshIndex].colors[c + 3] = 255;
                                     }
 
@@ -6051,7 +6375,7 @@ static Model LoadGLTF(const char *fileName)
                                     LOAD_ATTRIBUTE(attribute, 4, float, temp);
 
                                     // Convert data to raylib color data type (4 bytes), color data must be normalized
-                                    for (unsigned int c = 0; c < attribute->count*4; c++) model.meshes[meshIndex].colors[c] = (unsigned char)(temp[c]*255.0f);
+                                    for (unsigned int c = 0; c < attribute->count*4; c++) model.meshes[meshIndex].colors[c] = GetColorByte(temp[c]);
 
                                     RL_FREE(temp);
                                 }
@@ -6176,6 +6500,10 @@ static Model LoadGLTF(const char *fileName)
                 for (unsigned int j = 0; j < mesh->primitives[p].attributes_count; j++)
                 {
                     // NOTE: JOINTS_1 + WEIGHT_1 will be used for +4 joints influencing a vertex -> Not supported by raylib
+                    // Iron: so they do not replace JOINTS_0 and WEIGHTS_0, which were lost
+                    if ((mesh->primitives[p].attributes[j].type == cgltf_attribute_type_joints) && (model.meshes[meshIndex].boneIndices != NULL)) continue;
+                    if ((mesh->primitives[p].attributes[j].type == cgltf_attribute_type_weights) && (model.meshes[meshIndex].boneWeights != NULL)) continue;
+
                     if (mesh->primitives[p].attributes[j].type == cgltf_attribute_type_joints) // JOINTS_n (vec4: 4 bones max per vertex / u8, u16)
                     {
                         hasJoints = true;
@@ -6294,6 +6622,7 @@ static Model LoadGLTF(const char *fileName)
 
                     if (parentBoneId >= 0)
                     {
+                        RL_FREE(model.meshes[meshIndex].boneWeights);   // Iron: weights without joints
                         model.meshes[meshIndex].boneIndices = (unsigned char *)RL_CALLOC(model.meshes[meshIndex].vertexCount*4, sizeof(unsigned char));
                         model.meshes[meshIndex].boneWeights = (float *)RL_CALLOC(model.meshes[meshIndex].vertexCount*4, sizeof(float));
 
@@ -6482,8 +6811,6 @@ static bool GetPoseAtTimeGLTF(cgltf_interpolation_type interpolationType, cgltf_
     return true;
 }
 
-#define GLTF_FRAMERATE 60.0f    // glTF animation framerate (frames per second)
-
 static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount)
 {
     // glTF file loading
@@ -6502,6 +6829,7 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
     if (result != cgltf_result_success)
     {
         TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load glTF data", fileName);
+        UnloadFileData(fileData);
         *animCount = 0;
         return NULL;
     }
@@ -6509,7 +6837,16 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
     result = cgltf_load_buffers(&options, data, fileName);
     if (result != cgltf_result_success) TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load animation buffers", fileName);
 
-    if (result == cgltf_result_success)
+    // Iron: what is read below without a check has to be there
+    if ((result == cgltf_result_success) && (data->skins_count > 0) && !AreAnimationsLoadedGLTF(data))
+    {
+        TRACELOG(LOG_WARNING, "MODEL: [%s] glTF animations are damaged, or too long", fileName);
+        result = cgltf_result_invalid_gltf;
+    }
+
+    *animCount = 0;
+    if (result != cgltf_result_success) cgltf_free(data);
+    else
     {
         if (data->skins_count > 0)
         {
@@ -6520,7 +6857,9 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
             Transform worldTransform = { 0 };
             cgltf_float cgltf_worldTransform[16] = { 0 };
             cgltf_node *node = skin.joints[0];
-            cgltf_node_transform_world(node->parent, cgltf_worldTransform);
+            // Iron: the first joint can be a node without a parent
+            if (node->parent != NULL) cgltf_node_transform_world(node->parent, cgltf_worldTransform);
+            else for (int m = 0; m < 16; m += 5) cgltf_worldTransform[m] = 1.0f;
             Matrix worldMatrix = {
                 cgltf_worldTransform[0], cgltf_worldTransform[4], cgltf_worldTransform[8], cgltf_worldTransform[12],
                 cgltf_worldTransform[1], cgltf_worldTransform[5], cgltf_worldTransform[9], cgltf_worldTransform[13],
@@ -6539,7 +6878,6 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
                     cgltf_animation_channel *translate;
                     cgltf_animation_channel *rotate;
                     cgltf_animation_channel *scale;
-                    cgltf_interpolation_type interpolationType;
                 };
 
                 struct Channels *boneChannels = (struct Channels *)RL_CALLOC(animations[a].boneCount, sizeof(struct Channels));
@@ -6561,7 +6899,6 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
 
                     if (boneIndex == -1) continue; // Animation channel for a node not in the skeleton
 
-                    boneChannels[boneIndex].interpolationType = animData.channels[j].sampler->interpolation;
 
                     if (animData.channels[j].sampler->interpolation != cgltf_interpolation_type_max_enum)
                     {
@@ -6612,9 +6949,10 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
                         Quaternion rotation = {skin.joints[k]->rotation[0], skin.joints[k]->rotation[1], skin.joints[k]->rotation[2], skin.joints[k]->rotation[3]};
                         Vector3 scale = {skin.joints[k]->scale[0], skin.joints[k]->scale[1], skin.joints[k]->scale[2]};
 
+                        // Iron: each channel by the interpolation of its own sampler, not by that of the last one of the bone
                         if (boneChannels[k].translate)
                         {
-                            if (!GetPoseAtTimeGLTF(boneChannels[k].interpolationType, boneChannels[k].translate->sampler->input, boneChannels[k].translate->sampler->output, time, &translation))
+                            if (!GetPoseAtTimeGLTF(boneChannels[k].translate->sampler->interpolation, boneChannels[k].translate->sampler->input, boneChannels[k].translate->sampler->output, time, &translation))
                             {
                                 TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load translate pose data for bone %s", fileName, bones[k].name);
                             }
@@ -6622,7 +6960,7 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
 
                         if (boneChannels[k].rotate)
                         {
-                            if (!GetPoseAtTimeGLTF(boneChannels[k].interpolationType, boneChannels[k].rotate->sampler->input, boneChannels[k].rotate->sampler->output, time, &rotation))
+                            if (!GetPoseAtTimeGLTF(boneChannels[k].rotate->sampler->interpolation, boneChannels[k].rotate->sampler->input, boneChannels[k].rotate->sampler->output, time, &rotation))
                             {
                                 TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load rotate pose data for bone %s", fileName, bones[k].name);
                             }
@@ -6630,7 +6968,7 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
 
                         if (boneChannels[k].scale)
                         {
-                            if (!GetPoseAtTimeGLTF(boneChannels[k].interpolationType, boneChannels[k].scale->sampler->input, boneChannels[k].scale->sampler->output, time, &scale))
+                            if (!GetPoseAtTimeGLTF(boneChannels[k].scale->sampler->interpolation, boneChannels[k].scale->sampler->input, boneChannels[k].scale->sampler->output, time, &scale))
                             {
                                 TRACELOG(LOG_INFO, "MODEL: [%s] Failed to load scale pose data for bone %s", fileName, bones[k].name);
                             }
@@ -6699,6 +7037,7 @@ static Model LoadVOX(const char *fileName)
     if (ret != VOX_SUCCESS)
     {
         // Error
+        Vox_FreeArrays(&voxarray);  // Iron: what was read before the error
         UnloadFileData(fileData);
 
         TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load VOX data", fileName);
@@ -6802,7 +7141,10 @@ static Model LoadM3D(const char *fileName)
 
     if (fileData != NULL)
     {
-        m3d = m3d_load(fileData, m3d_loaderhook, m3d_freehook, NULL);
+        // Iron: m3d_load() is not told the size of the file, and reads as much as its header says
+        unsigned int m3dSize = 0;
+        if (dataSize >= 8) memcpy(&m3dSize, fileData + 4, sizeof(m3dSize));
+        if ((m3dSize >= 16) && (m3dSize <= (unsigned int)dataSize)) m3d = m3d_load(fileData, m3d_loaderhook, m3d_freehook, NULL);
 
         if (!m3d || M3D_ERR_ISFATAL(m3d->errcode))
         {
@@ -7164,11 +7506,15 @@ static ModelAnimation *LoadModelAnimationsM3D(const char *fileName, int *animCou
 
     if (fileData != NULL)
     {
-        m3d = m3d_load(fileData, m3d_loaderhook, m3d_freehook, NULL);
+        // Iron: m3d_load() is not told the size of the file, and reads as much as its header says
+        unsigned int m3dSize = 0;
+        if (dataSize >= 8) memcpy(&m3dSize, fileData + 4, sizeof(m3dSize));
+        if ((m3dSize >= 16) && (m3dSize <= (unsigned int)dataSize)) m3d = m3d_load(fileData, m3d_loaderhook, m3d_freehook, NULL);
 
         if (!m3d || M3D_ERR_ISFATAL(m3d->errcode))
         {
             TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load M3D data, error code %d", fileName, m3d? m3d->errcode : -2);
+            if (m3d) m3d_free(m3d);
             UnloadFileData(fileData);
             return NULL;
         }

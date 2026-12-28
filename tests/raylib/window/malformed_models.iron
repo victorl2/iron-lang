@@ -1,0 +1,37 @@
+-- A 3D model, its materials or its animations from a file that is short,
+-- damaged or not one at all: what loads is drawn, and what does not is not
+-- valid, or has no material or animation (#3495). The loaders themselves are
+-- run over every file of tests/raylib/assets by
+-- tests/unit/test_raylib_assets.c.
+
+import raylib
+
+func main() -> Int32 {
+    Window.init(Int32(64), Int32(64), "malformed models")
+    val camera = Camera3D(Vector3.of(Float32(3.0), Float32(3.0), Float32(3.0)), Vector3.zero(),
+                          Vector3.of(Float32(0.0), Float32(1.0), Float32(0.0)), Float32(45.0), CameraProjection.PERSPECTIVE)
+    for name in ["good/square.obj", "good/square.glb", "good/triangle.gltf", "good/bones.glb", "good/square.iqm",
+                 "good/voxels.vox", "bad/corner_9.obj", "bad/no_face.obj", "bad/index_9.glb",
+                 "bad/buffer_missing.gltf", "bad/node_of_itself.glb", "bad/index_9.iqm", "bad/magic_only.iqm",
+                 "bad/size_0.vox", "bad/magic_only.vox"] {
+        val path = "tests/raylib/assets/{name}"
+        val model = Model.load(path)
+        val animations = ModelAnimation.load(path)
+        println("{name}: {model.is_valid()} {model.meshCount} meshes, {animations.len()} animations")
+        if model.is_valid() {
+            Draw.begin()
+            Draw.begin_mode_3d(camera)
+            model.draw(Vector3.zero(), Float32(1.0), WHITE)
+            Draw.end_mode_3d()
+            Draw.end()
+        }
+        ModelAnimation.unload_all(animations)
+        model.unload()
+    }
+    for name in ["good/square.mtl", "good/forty_materials.mtl", "bad/no_material.mtl", "bad/zeros.mtl"] {
+        val materials = Material.load("tests/raylib/assets/{name}")
+        println("{name}: {materials.len()} materials")
+    }
+    Window.close()
+    return Int32(0)
+}

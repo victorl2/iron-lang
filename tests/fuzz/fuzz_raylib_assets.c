@@ -1,5 +1,5 @@
 /* The decoders of raylib behind the loaders of the binding (#1972): fonts,
- * pictures and sounds from bytes a program did not write. The first byte
+ * pictures, sounds and models from bytes a program did not write. The first byte
  * chooses the format, the rest is the file.
  *
  * How to run it: docs/dev/fuzzing.md.
@@ -11,6 +11,7 @@
 
 static const char *const formats[] = {
     ".ttf", ".otf", ".fnt", ".png", ".bmp", ".gif", ".qoi", ".dds", ".wav", ".qoa", ".mp3", ".ogg", ".mod", ".xm",
+    ".obj", ".mtl", ".gltf", ".glb", ".iqm", ".vox",
 };
 
 /* A picture of 65535 by 65535 pixels is a file of a few bytes in these three
