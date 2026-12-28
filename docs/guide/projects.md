@@ -111,7 +111,7 @@ done
 
 - `args` holds what follows the program's name. `OS.env(name)` is a `String?`.
 - `OS.exit(code)` ends at once; `defer` blocks do not run.
-- `IO.read_line()` is a `String?`: `null` at the end of the input.
+- `IO.read_line()` is a `String?` without the line break: `null` at the end of the input.
 
 ## Code of others
 

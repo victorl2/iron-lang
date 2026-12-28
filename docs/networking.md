@@ -107,25 +107,31 @@ For JSON POST requests, use `Http.post_json`. Literal braces must be escaped
 because unescaped `{...}` is Iron string interpolation:
 
 ```iron
-val response = Http.post_json(
+match Http.post_json(
     "http://127.0.0.1:8080/api/items",
     "\{\"name\":\"anvil\"\}",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 `Http.request(method, url, headers, body, max_body_bytes, timeout)` is the
 bounded general form:
 
 ```iron
-val response = Http.request(
+match Http.request(
     "PUT",
     "http://127.0.0.1:8080/api/items/42",
     "Authorization: Bearer dev-token\r\nContent-Type: application/json",
     "\{\"name\":\"hammer\"\}",
     1048576,  -- maximum decoded response body
     5000,     -- complete request budget
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 User headers are raw `Name: value` lines separated by CRLF, written
@@ -205,8 +211,12 @@ func serve(server: HttpServer) {
     while served < 100 {
         match HttpServer.accept(server, 60000) {
             Result.Ok(connection) -> {
+                -- Nothing awaits this task, so it reports its own failure.
                 spawn("connection") {
-                    return handle(connection)
+                    match handle(connection) {
+                        Result.Ok(_) -> {}
+                        Result.Err(e) -> println("request failed: {e}")
+                    }
                 }
                 served += 1
             }
@@ -312,20 +322,26 @@ exact include and library paths it validated to that compiler, including
 Homebrew's keg-only OpenSSL location.
 
 ```iron
-val response = Http.get("https://example.com/api/status", 5000)
+match Http.get("https://example.com/api/status", 5000) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 Private PKI and local development certificates can be supplied explicitly for
 GET or any custom REST method:
 
 ```iron
-val response = Http.get_with_ca(
+match Http.get_with_ca(
     "https://localhost:8443/",
     "cert.pem",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 
-val created = Http.request_with_ca(
+match Http.request_with_ca(
     "POST",
     "https://localhost:8443/api/items",
     "Content-Type: application/json",
@@ -333,7 +349,10 @@ val created = Http.request_with_ca(
     1048576,
     "cert.pem",
     5000,
-)
+) {
+    Result.Ok(response) -> println("{response.status} {response.body}")
+    Result.Err(e) -> println("request failed: {e}")
+}
 ```
 
 `Http.get_insecure` and `Http.request_insecure` are explicitly unsafe
@@ -463,7 +482,7 @@ func main() {
                 }
                 Result.Err(e) -> println("receive failed: {e}")
             }
-            val closed = WebSocket.close(socket, 1000, "done", 5000)
+            val _ = WebSocket.close(socket, 1000, "done", 5000)
         }
         Result.Err(e) -> {
             match e {
@@ -1210,7 +1229,7 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) -> Int {
                 connection, Http.json_response(200, "\{\"ok\":true}"), request.keep_alive, 5000)
             if sent.is_ok() and request.keep_alive {
                 -- A connection the poller cannot watch is closed by park.
-                poller.park(connection)
+                val _ = poller.park(connection)
             } else {
                 poller.discard(connection)
             }
@@ -1270,7 +1289,7 @@ func serve_one(poller: HttpPoller, connection: HttpConnection) {
             val sent = HttpConnection.send_response_keep_alive(
                 connection, Http.text_response(200, "ok"), request.keep_alive, 5000)
             if sent.is_ok() and request.keep_alive {
-                poller.park(connection)
+                val _ = poller.park(connection)
             } else {
                 poller.discard(connection)
             }

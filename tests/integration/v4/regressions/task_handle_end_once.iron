@@ -1,0 +1,210 @@
+-- Where a handle's life does not end, or its task was already waited for,
+-- nothing waits (#3296, manual 7.1 "The end of a handle"): a handle moved
+-- with take(), one that was awaited, one that is lent. Then what a dropped
+-- task leaves (its result, with its `drop` block), jobs of a pool with one
+-- worker, a task that ends its own handle, and the ways to write the two
+-- shapes that would hang.
+import atomic
+import time
+
+val ended = AtomicInt.new(0)
+val gate = Channel[Int](8)
+
+-- The task ends only when `gate` has a message: what is printed before the
+-- send was reached without waiting for the task.
+func held(n: Int) -> Task[Int] {
+    val t = spawn("held") {
+        gate.recv()
+        ended.add(1)
+        return n
+    }
+    val u = t.take()
+    return u.take()
+}
+
+func look(t: Task[Int]) -> Int { return 3 }
+
+nocopy object Worker {
+    val job: Task[Int]
+}
+
+func moved() {
+    var into: [Task[Int]] = []
+    if ended.get() == 0 {
+        val t = held(1)
+        println("lent {look(t)}")
+        into.push(t.take())
+    }
+    println("moved out of its block, {ended.get()} ended")
+    if ended.get() == 0 {
+        val w = Worker(into.pop())
+        println("moved into a field, {ended.get()} ended")
+        into.push(w.job.take())
+    }
+    println("moved back, {ended.get()} ended")
+    gate.send(1)
+    println("awaited {await into[0]}, {ended.get()} ended")
+    into.clear()
+    println("nothing left to wait for")
+}
+
+func awaited(first: Bool) -> Int {
+    val t = held(5)
+    gate.send(1)
+    if first { return await t }
+    return -1
+}
+
+object Note {
+    val name: String
+    drop { println("{self.name} dropped, {ended.get()} ended") }
+}
+
+func results() {
+    ended.set(0)
+    if ended.get() == 0 {
+        val t = spawn("note") {
+            Time.sleep(20)
+            ended.add(1)
+            return Note("a note with a name long enough for the heap")
+        }
+        println("the block ends")
+    }
+    println("after the block")
+    if ended.get() == 1 {
+        val t = spawn("list") { return ["one long enough to be on the heap", "two long enough to be on the heap"] }
+    }
+}
+
+val one = Pool("one", 1)
+
+func pooled() {
+    val outer = spawn("outer", one) {
+        val inner = spawn("inner", one) {
+            ended.add(1)
+            return 1
+        }
+        return 5
+    }
+    val r = await outer
+    println("inner task of a pool with one worker: {r}, {ended.get()} ended")
+    if r == 5 {
+        val a = spawn("a", one) { ended.add(1) }
+        val b = spawn("b", one) { ended.add(1) }
+    }
+    println("jobs of a pool: {ended.get()} ended")
+}
+
+-- `val _ = spawn(...)` keeps no handle: the end of the block does not wait.
+-- The task has a thread of its own, or runs on the pool it names, and drops
+-- its result itself.
+object Counted {
+    val name: String
+    drop { ended.add(1) }
+}
+
+func unnamed() {
+    val _ = spawn("unnamed") {
+        gate.recv()
+        return Counted("the result of an unnamed task")
+    }
+    val _ = spawn("unnamed", one) {
+        gate.recv()
+        ended.add(1)
+    }
+}
+
+func many() {
+    for i in range(200) {
+        val _ = spawn("quick") {
+            ended.add(1)
+            return "a result long enough to be on the heap {i}"
+        }
+    }
+    while ended.get() < 200 {
+        Time.sleep(1)
+    }
+}
+
+object Slot {
+    var job: Task[Int]?
+    init() { self.job = null }
+}
+
+val slot = Mutex(shared Slot())
+
+func own() {
+    val go = Channel[Int](1)
+    val gone = Channel[Int](1)
+    val finish = Channel[Int](1)
+    val last = Channel[Int](1)
+    val t = spawn("own") {
+        go.recv()
+        slot.lock().get().job = null
+        gone.send(1)
+        last.send(finish.recv() + 1)
+        return 1
+    }
+    slot.lock().get().job = t.take()
+    go.send(1)
+    println("ended its own handle {gone.recv()}")
+    finish.send(7)
+    println("and went on {last.recv()}")
+}
+
+val m = Mutex(1)
+
+func guard_after_handle() -> Int {
+    val t = spawn("add") {
+        val h = m.lock()
+        h.set(h.get() + 1)
+    }
+    val g = m.lock()
+    val seen = g.get()
+    return seen / seen
+}
+
+func guard_in_a_block() -> Int {
+    var seen = 0
+    if m.lock().get() > 0 {
+        val g = m.lock()
+        seen = g.get()
+    }
+    val t = spawn("add") {
+        val h = m.lock()
+        h.set(h.get() + 1)
+    }
+    return seen / seen
+}
+
+func sends_on_every_way(ok: Bool) -> Int {
+    val replies = Channel[Int](1)
+    val t = spawn("answer") { return replies.recv() * 2 }
+    defer replies.send(21)
+    if not ok { return -1 }
+    return 1
+}
+
+func main() {
+    moved()
+    ended.set(0)
+    println("{awaited(true)} {ended.get()} {awaited(false)} {ended.get()}")
+    results()
+    ended.set(0)
+    pooled()
+    ended.set(0)
+    many()
+    println("unnamed tasks: {ended.get()} ended")
+    ended.set(0)
+    unnamed()
+    println("left the block of two, {ended.get()} ended")
+    gate.send(1)
+    gate.send(1)
+    while ended.get() < 2 {
+        Time.sleep(1)
+    }
+    println("both ended, one by dropping its result")
+    own()
+    println("{guard_after_handle()} {guard_in_a_block()} {m.lock().get()}")
+    println("{sends_on_every_way(true)} {sends_on_every_way(false)}")
+}

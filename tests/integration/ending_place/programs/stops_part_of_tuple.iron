@@ -1,0 +1,7 @@
+-- A tuple assigned by the block of its second value, when the list in it has ended.
+object D { var id: Int
+    init(i: Int) { self.id = i }
+    drop { println("drop {self.id}")
+        if self.id == 1 { t = ([D(9)], D(8)) } } }
+var t: ([D], D) = ([D(2)], D(1))
+func main() { println("end") }
