@@ -386,9 +386,32 @@ void     iron_opt_pinned_panic(void);
  * may leave a place null. A call that sets the place to null and reads
  * the parameter no more goes on, and one given another value reads it. */
 void     iron_lent_value_null_panic(void);
+/* A place that is no optional, given where the parameter is the optional
+ * of its type and borrows its argument (#3180): a `nocopy` object `M` for
+ * a parameter `M?`. The parameter is the address of the caller's place, as
+ * it is for an optional; the place has no flag beside its value, so the
+ * address says it, with its highest bit, which no address of a process
+ * has. The value lies at the start of an optional: behind either address
+ * it is read the same way. `p` is the address as it was given:
+ *   IRON_LENT_PLACE   the place; only its `value` is read through it
+ *   IRON_LENT_FLAG    where to ask whether the place holds a value
+ *   IRON_LENT_SIZE    the bytes the place has
+ *   IRON_LENT_READ    the optional as a value */
+#define IRON_LENT_PLAIN_BIT ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+static const bool iron_lent_plain_flag __attribute__((unused)) = true;
+static inline const void *iron_lent_plain(const void *place) {
+    return (const void *)((uintptr_t)place | IRON_LENT_PLAIN_BIT);
+}
+#define IRON_LENT_IS_PLAIN(p) (((uintptr_t)(p) & IRON_LENT_PLAIN_BIT) != 0)
+#define IRON_LENT_PLACE(p) ((__typeof__(p))((uintptr_t)(p) & ~IRON_LENT_PLAIN_BIT))
+#define IRON_LENT_FLAG(p) (IRON_LENT_IS_PLAIN(p) ? &iron_lent_plain_flag : &(p)->has_value)
+#define IRON_LENT_SIZE(p) (IRON_LENT_IS_PLAIN(p) ? sizeof((p)->value) : sizeof(*(p)))
+#define IRON_LENT_READ(type, p) \
+    (IRON_LENT_IS_PLAIN(p) ? (type){ .value = IRON_LENT_PLACE(p)->value, .has_value = true } : *(p))
 #define IRON_LENT_VALUE_CHECK(place)                                                \
     do {                                                                            \
-        if (__builtin_expect(!(place)->has_value, 0)) iron_lent_value_null_panic(); \
+        const __typeof__(*(place)) *_lv = (place);                                  \
+        if (__builtin_expect(!*IRON_LENT_FLAG(_lv), 0)) iron_lent_value_null_panic(); \
     } while (0)
 #define IRON_OPT_PIN_CHECK()                                                        \
     do {                                                                            \

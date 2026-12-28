@@ -2255,6 +2255,21 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_pin_matrix (OK|SKIPPED)")
     endif()
+    # A `nocopy` object that is no optional, given where the parameter is the
+    # optional of its type (#3180): each program does what it does with a
+    # parameter of the object's own type, under valgrind.
+    if(NOT WIN32)
+        foreach(shard 1 2 3)
+            add_test(
+                NAME test_plain_in_optional_matrix_${shard}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/plain_in_optional_matrix.py
+                        $<TARGET_FILE:ironc> --jobs 4 --shard ${shard}/3
+            )
+            set_tests_properties(test_plain_in_optional_matrix_${shard} PROPERTIES
+                LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "plain_in_optional_matrix OK")
+        endforeach()
+    endif()
     # A `nocopy` value in an optional, given by value and read at the
     # caller's place after the place was left null or given another value
     # (#3068): what the parameter is, how it is read, what happens to the

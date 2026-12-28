@@ -565,6 +565,11 @@ struct IronLIR_Instr {
              * var-param callees (see run_function_inlining), so the flags
              * survive to emission untouched. */
             bool           *args_by_addr;
+            /* The same for an argument that is given by address where the
+             * parameter is the optional of its type: the address says that
+             * the place is no optional (IRON_LENT_PLAIN_BIT, #3180). NULL
+             * when there is none. */
+            bool           *args_plain;
             /* The callee may take a view of an argument it is given by
              * address (IronLIR_Func.param_lends_source, #2781): the view
              * outlives the call, so each such address is of a place or of
