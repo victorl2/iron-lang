@@ -63,7 +63,7 @@ main_iron "" 1
 check() {
     local name=$1; shift
     "${IRON}" check --report-borrow=json "$@" > "${name}.raw" 2> "${name}.err" && fail "${name}: the check passed"
-    grep -q '"version": 1' "${name}.raw" || { cat "${name}.err"; fail "${name}: no report"; }
+    grep -q '"version": 2' "${name}.raw" || { cat "${name}.err"; fail "${name}: no report"; }
     grep -q 'E0375' "${name}.err" || { cat "${name}.err"; fail "${name}: no E0375"; }
     [ "$(grep -c '^error' "${name}.err")" = 1 ] || { cat "${name}.err"; fail "${name}: other errors"; }
     grep '"cache":' "${name}.raw" > "${name}.cache" || true
