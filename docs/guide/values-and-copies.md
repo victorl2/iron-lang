@@ -37,7 +37,8 @@ func main() {
 
 - `x.copy()` makes a second, independent value. `x.take()` moves it: a list, map or set is left empty; any other local cannot be used until it is assigned again (`E0337`).
 - A fresh value (a literal, a constructor, the result of a call) moves by itself: `self.items = [1, 2]`, `return make()`.
-- `return xs` of a local moves it out. Returning a parameter needs `xs.copy()`.
+- `return xs` of a local moves it out. Anywhere else the move is written, also inside a returned value: `return Result.Ok(xs.take())`, `Holder(xs.take())`, `rows.push(xs.take())`. `take()` needs a `var`.
+- Returning a parameter needs `xs.copy()`.
 
 ```iron
 object Basket {
