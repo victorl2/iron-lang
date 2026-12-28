@@ -98,6 +98,8 @@ expect_error 'Channel[Int](1, 2)' "'Channel' is constructed with 1 argument, got
 # between two threads that each hold a ranked lock of their own is still one
 # (the check synchronises nothing). Skipped, and said so, where a sanitized
 # program cannot be built or a known race is missed.
+# (Few rounds: after some 10000 the thread sanitizer may miss the race when
+# the second thread starts late, in a program in C as well.)
 cat > race.iron <<'IRON'
 var hits = 0
 val left = Mutex(0, 1)
@@ -105,12 +107,12 @@ val right = Mutex(0, 1)
 
 func main() {
     val t = spawn("writer") {
-        for i in range(20000) {
+        for i in range(2000) {
             val g = left.lock()
             hits = hits + 1
         }
     }
-    for i in range(20000) {
+    for i in range(2000) {
         val g = right.lock()
         hits = hits + 1
     }
