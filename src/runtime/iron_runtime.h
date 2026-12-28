@@ -3002,10 +3002,11 @@ void iron_net_install_sigpipe_ignore(void);
 void    Iron_print(Iron_String s);
 void    Iron_println(Iron_String s);
 int64_t Iron_len(Iron_String s);
-int64_t Iron_min(int64_t a, int64_t b);
-int64_t Iron_max(int64_t a, int64_t b);
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi);
-int64_t Iron_abs(int64_t val);
+/* Here, so that a call of one is a comparison in the code that makes it. */
+static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
+static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
