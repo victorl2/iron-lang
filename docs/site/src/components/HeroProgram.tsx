@@ -1,5 +1,4 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Card} from '@astryxdesign/core/Card';
 import {Divider} from '@astryxdesign/core/Divider';
 import {CodeBlock} from '@astryxdesign/core/CodeBlock';
 import {HStack, VStack} from '@astryxdesign/core/Stack';
@@ -12,6 +11,7 @@ import assembly from '../../content/hero/subset_sum.asm.txt?raw';
 import generatedC from '../../content/hero/subset_sum.c.txt?raw';
 import {asm} from '../asmLanguage';
 import {iron} from '../ironLanguage';
+import {usePrefersReducedMotion} from './usePrefersReducedMotion';
 
 type StageId = 'iron' | 'c' | 'asm';
 type Mark = 'comptime' | 'simd' | 'fused';
@@ -139,18 +139,6 @@ const CODE_HEIGHT = 'calc(var(--spacing-4) * 23.25)';
 const FRAME_HEIGHT = 'calc(var(--spacing-4) * 26)';
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-function usePrefersReducedMotion(): boolean {
-  const [isReduced, setIsReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setIsReduced(query.matches);
-    const onChange = () => setIsReduced(query.matches);
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }, []);
-  return isReduced;
-}
-
 /** Runs of consecutive line numbers: [5, 9, 10] is 5 and 9 to 10. */
 function runsOf(lines: number[]): [number, number][] {
   const runs: [number, number][] = [];
@@ -270,9 +258,9 @@ function CodeOverlay({geometry, drawKey, scanKey, isStill}: {geometry: Geometry 
 }
 
 /**
- * The hero's program, followed through the compiler: its source, the C
- * generated from it and the machine code, with the two things the compiler
- * did for it (compile-time evaluation, loop fusion) marked in each.
+ * The example program, followed through the compiler: its source, the C
+ * generated from it and the machine code, with the three things the compiler
+ * did for it (compile-time evaluation, SIMD, loop fusion) marked in each.
  */
 export function HeroProgram() {
   const [stageId, setStageId] = useState<StageId>('iron');
@@ -334,12 +322,12 @@ export function HeroProgram() {
   }, [measure, stageId, lineKey, isStill]);
 
   return (
-    <Card padding={0} style={{overflow: 'hidden'}}>
+    <section className="stages" aria-label="Compiler output">
       <VStack gap={0}>
         <HStack paddingInline={2}>
-          <TabList value={stageId} onChange={value => setStageId(value as StageId)} size="sm">
+          <TabList role="tablist" aria-label="Compiler stage" value={stageId} onChange={value => setStageId(value as StageId)} size="sm">
             {STAGES.map(each => (
-              <Tab key={each.id} value={each.id} label={each.tab} />
+              <Tab panelId={`stage-${each.id}`} key={each.id} value={each.id} label={each.tab} />
             ))}
           </TabList>
         </HStack>
@@ -348,7 +336,7 @@ export function HeroProgram() {
         <VStack ref={frame} gap={0} style={{position: 'relative', minHeight: FRAME_HEIGHT, background: 'var(--color-syntax-background)'}}>
           {/* Every stage stays in the page; only the chosen one shows. */}
           {STAGES.map(each => (
-            <VStack key={each.id} data-stage={each.id} style={each.id === stageId ? undefined : HIDDEN}>
+            <VStack key={each.id} id={`stage-${each.id}`} role="tabpanel" aria-label={each.tab} data-stage={each.id} style={each.id === stageId ? undefined : HIDDEN}>
               <CodeBlock
                 code={each.code.replace(/\n+$/, '')}
                 language={each.language}
@@ -391,6 +379,6 @@ export function HeroProgram() {
           <Text type="code">exactly 9: 2 subsets, best fit under 25: 24</Text>
         </HStack>
       </VStack>
-    </Card>
+    </section>
   );
 }
