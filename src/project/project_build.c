@@ -1975,7 +1975,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
-        "--report-borrow", "--report-borrow=", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
+        "--report-borrow", "--report-borrow=", "--borrow-entry", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
@@ -1983,6 +1983,11 @@ static int cmd_check(int argc, char **argv) {
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--extern-header") == 0 || strcmp(argv[i], "--extern-header=") == 0) {
             fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+            return 1;
+        }
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
             return 1;
         }
     for (int i = 2; i < argc; i++)
