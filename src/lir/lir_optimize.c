@@ -308,6 +308,16 @@ static IronLIR_Func *find_ir_func(IronLIR_Module *module, const char *ir_name) {
 /* A library archive is called by programs built later, from the signatures
  * in its stub alone: every function of it keeps the signature its
  * declaration gives it (#1616). */
+static bool g_lock_ranks = false;
+
+void iron_lir_set_lock_ranks(bool on) {
+    g_lock_ranks = on;
+}
+
+bool iron_lir_lock_ranks(void) {
+    return g_lock_ranks;
+}
+
 static bool g_archive_abi = false;
 
 void iron_lir_set_archive_abi(bool on) {
@@ -8185,7 +8195,11 @@ static void mark_optional_pins(IronLIR_Module *module) {
                         if (place == IRON_LIR_VALUE_INVALID) continue;
                         way = opt_place_way(fn, place) & (OPT_WAY_ELEMENT | OPT_WAY_NARROWED);
                     } else {
+                        IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+                        IronLIR_ValueId below = iron_lir_argument_pinned_below(fn, in, ai, &element);
                         way = opt_place_way(fn, place);
+                        if (!way && below != IRON_LIR_VALUE_INVALID)
+                            way = OPT_WAY_OPTIONAL | opt_place_way(fn, below);
                     }
                     if (!way) continue;
                     if (by_addr && lent_value_waits(fn, blk, ii, place)) {

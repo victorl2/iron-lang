@@ -72,7 +72,8 @@ def suites_for_path(path):
         "scripts/build_llms.py", "scripts/check_branding.py",
         "scripts/test_branding.py", "scripts/check_site.py", "scripts/check_doc_examples.sh",
         "scripts/test_doc_examples.sh", "scripts/check_doc_links.py",
-        "scripts/check_diagnostic_docs.py", "scripts/grammar_check.py",
+        "scripts/check_diagnostic_docs.py", "scripts/check_guide_cards.py",
+        "scripts/grammar_check.py",
     }:
         # The documentation and site workflows already select their own inputs.
         return set()
