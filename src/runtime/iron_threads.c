@@ -2601,12 +2601,11 @@ void iron_threads_shutdown(void) {
 
 /* Another task may run before the access: a loop that waits for one of these
  * to change must not run alone under a schedule. */
-static inline void atomic_point(void) {
 #ifdef IRON_TASKS_VIRTUAL
-    iron_task_point();
+#define atomic_point() (iron_task_point(), iron_sched_point())
+#else
+#define atomic_point() iron_sched_point()
 #endif
-    iron_sched_point();
-}
 
 int64_t Iron_atomicnative_new(int64_t v) {
     int64_t *cell = (int64_t *)malloc(sizeof(int64_t));
