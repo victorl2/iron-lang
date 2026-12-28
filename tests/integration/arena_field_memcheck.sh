@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# An arena held by an object is destroyed once, with the object (#1872):
+# v4/regressions/arena_field_owner.iron under valgrind, the expected output,
+# no memory error and no leak, in the default, --no-optimize, --release and
+# --borrow-check=on builds.
+# Usage: arena_field_memcheck.sh IRONC_BIN TESTS_DIR
+set -uo pipefail
+IRONC="$1"
+SRC="$2/integration/v4/regressions/arena_field_owner"
+fail() { echo "FAIL: $*"; exit 1; }
+command -v valgrind > /dev/null 2>&1 || { echo "arena_field_memcheck SKIPPED (no valgrind)"; exit 0; }
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+cd "${work}" || exit 1
+for flag in "" --no-optimize --release --borrow-check=on; do
+    "${IRONC}" build "${SRC}.iron" ${flag} -o app > build.log 2>&1 ||
+        { cat build.log; fail "does not build (${flag:-default})"; }
+    valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+        ./app > out 2> vg || { cat vg; fail "memory error or leak (${flag:-default})"; }
+    diff "${SRC}.expected" out || fail "output differs (${flag:-default})"
+done
+echo "arena_field_memcheck OK"
