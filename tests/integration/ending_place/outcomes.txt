@@ -167,6 +167,9 @@ part_function-inner-same   # value assigned while it was ending
 part_function-inner-use   # function value called while it was ending
 part_function-object-same   # value assigned while it was ending
 part_function-object-use   # function value called while it was ending
+part_handle-behind-same   # value assigned while it was ending
+part_handle-inner-same   # value assigned while it was ending
+part_handle-object-same   # value assigned while it was ending
 part_holder-behind-same   # value assigned while it was ending
 part_holder-inner-same   # value assigned while it was ending
 part_holder-object-same   # value assigned while it was ending
