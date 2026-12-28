@@ -9,6 +9,10 @@ rejects documentation references to unknown codes.
 `emitted` means a current compiler path can produce the code. `reserved`
 keeps a number allocated for an internal check that is not currently reached.
 `retired` keeps compatibility with an older diagnostic and must not be reused.
+Each code also has an entry for the person or tool that meets it,
+`docs/diagnostics/<CODE>.md`: what it means, a minimal program that gets it,
+and the fix. The same script holds that every code has one; the doc tests
+compile the programs.
 The example column gives a minimal trigger or, for compiler-bug diagnostics,
 the invalid internal state being reported.
 
@@ -40,7 +44,7 @@ the invalid internal state being reported.
 | E0208 | `IRON_ERR_PARALLEL_MUTATION` | Parallel loop mutates an outer binding. | Increment an outer `var` in `for ... parallel`. | emitted |
 | E0209 | `IRON_ERR_IMPORT_NOT_FOUND` | Imported module or package path does not exist. | `import missing_module` | emitted |
 | E0210 | `IRON_ERR_SELF_OUTSIDE_METHOD` | `self` is used outside a method. | `func f() { println(self) }` | emitted |
-| E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | emitted |
+| E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | reserved |
 | E0212 | `IRON_ERR_FREE_NON_HEAP` | `free` targets a value not allocated with `heap`, or a `val` allocated in an arena with `heap(in: a)`, which is never freed individually. | `val p = P()` then `free p`. | emitted |
 | E0213 | `IRON_ERR_LEAK_NON_HEAP` | `leak` targets a non-heap value. | `val p = P()` then `leak p`. | emitted |
 | E0214 | `IRON_ERR_LEAK_RC` | `leak` targets a `shared` value. | `val p = shared P()` then `leak p`. | emitted |
@@ -65,7 +69,7 @@ the invalid internal state being reported.
 | E0233 | `IRON_ERR_BITWISE_NON_INT` | Bitwise operator receives a non-integer. | `true & false` | emitted |
 | E0234 | `IRON_ERR_MUT_FIELD_IMMUT_RECV` | Field write uses an immutable receiver. | Assign `p.x` where `p` is `val`. | emitted |
 | E0235 | `IRON_ERR_MUT_CALL_ON_VAL` | Mutating method is called on an immutable value. | Call `p.move()` where `p` is `val`. | emitted |
-| E0236 | `IRON_ERR_MUT_ON_PRIMITIVE` | `mut` receiver form is invalid for a primitive. | Declare a mutating receiver on `Int`. | emitted |
+| E0236 | `IRON_ERR_MUT_ON_PRIMITIVE` | `mut` receiver form is invalid for a primitive. | Declare a mutating receiver on `Int`. | reserved |
 | E0237 | `IRON_ERR_ACCESSOR_NAME_RESERVED` | Method collides with a generated accessor or destructor name. | Declare `drop` as an ordinary method. | emitted |
 | E0238 | `IRON_ERR_READONLY_WRITE_SELF` | Readonly method writes `self`. | Assign `self.x` in a `readonly func`. | emitted |
 | E0239 | `IRON_ERR_READONLY_CALLS_MUTATING` | Readonly method calls a mutating method. | Call `self.reset()` from a readonly method. | emitted |
@@ -235,7 +239,7 @@ the invalid internal state being reported.
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
 | W0607 | `IRON_WARN_UNREACHABLE_FREE` | A `free` is reached with the value already freed. | Write `free p` twice. | emitted |
 | W0610 | `IRON_WARN_DOC_COMMENT_TRUNCATED` | Documentation comment exceeds the stored line limit. | A `///` line longer than 8192 bytes. | emitted |
-| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | emitted |
+| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | reserved |
 | W0612 | `IRON_WARN_REDUNDANT_CAST` | Conversion leaves the type unchanged. | Convert an `Int` to `Int`. | emitted |
 | W0613 | `IRON_WARN_UNUSED_VAR` | Mutable local is never reassigned. | `var n = 1` followed only by reads. | emitted |
 | W0614 | `IRON_WARN_UNUSED_VAR_PARAM` | `var` parameter is never mutated. | Declare `func f(var n: Int)` and only read `n`. | emitted |
@@ -252,7 +256,7 @@ the invalid internal state being reported.
 | E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | Web main loop does not use the required canonical form. | Put the frame loop in an unsupported shape. | emitted |
 | E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Web main loop appears inside another control-flow construct. | Put it inside an `if`. | emitted |
 | E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Web main loop appears outside `main`. | Register it from a helper function. | emitted |
-| E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | emitted |
+| E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | reserved |
 | E0900 | `IRON_ERR_LIR_MISSING_TERMINATOR` | LIR block has no terminating instruction. | Compiler bug: block ends without return or branch. | emitted |
 | E0901 | `IRON_ERR_LIR_INVALID_BRANCH_TARGET` | LIR branch names an invalid block. | Compiler bug: branch target is out of range. | emitted |
 | E0902 | `IRON_ERR_LIR_USE_BEFORE_DEF` | LIR value is used before definition. | Compiler bug: instruction reads a later temporary. | emitted |
