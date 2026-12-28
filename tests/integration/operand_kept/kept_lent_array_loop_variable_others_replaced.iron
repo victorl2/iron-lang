@@ -1,0 +1,70 @@
+-- The element of the round left its array by value and was stored again, and
+-- its object owns no memory (#3233): under the call other objects of its type
+-- are replaced, made and moved, and nothing stops.
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+interface Named { readonly func nm() -> Int }
+object H impl Named {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+    readonly func nm() -> Int { return self.c.name }
+}
+object R {
+    var xs: [H; 2]
+    var some: [H; <= 3]
+    init(i: Int) {
+        self.xs = [H(i), H(i + 1)]
+        self.some = [H(i + 2)]
+    }
+}
+var rs: [R] = [R(10), R(20)]
+var cs: [R, layout: soa] = [R(30), R(40)]
+var maybe: R? = null
+func use(p: H, f: func() -> Void) -> Int {
+    f()
+    return p.c.name
+}
+func put(var h: H) { h = H(97) }
+func put_named(var h: Named) { h = H(96) }
+func rotate() { rs.push(rs.remove(0)) }
+func others() {
+    rs[1].xs[1] = H(99)
+    rs[0].xs = [H(98), H(98)]
+    put(rs[0].xs[0])
+    put_named(rs[0].xs[1])
+    rs[1].some[0].c = Conn(95)
+    rs[1].some.clear()
+    rs[1].some.push(H(94))
+    cs[0] = R(93)
+    cs[1].xs[0].c = Conn(92)
+    maybe = R(91)
+    maybe = null
+    -- a variable before its first value and after take()
+    var late: Conn
+    late = Conn(90)
+    var moved = H(89)
+    rs[1].some.push(moved.take())
+    moved = H(88)
+    -- the object itself moves on under the call
+    rs.insert(0, rs.pop())
+    println("{late.name} {moved.c.name} {rs[0].xs[1].c.name} {rs[1].xs[0].c.name} {rs[1].xs[1].c.name}")
+}
+func main() {
+    for x in rs[0].xs {
+        rotate()
+        println("{use(x, func() { others() })} {rs[0].xs[0].c.name}")
+        break
+    }
+    -- an array of the function that a function value replaces a part of
+    var own: [H; 2] = [H(1), H(2)]
+    val fill = func() { own[1].c = Conn(87) }
+    fill()
+    println("{own[1].c.name}")
+    println("{rs[0].some.len()} {cs[0].xs[0].c.name} {cs[1].xs[0].c.name}")
+}

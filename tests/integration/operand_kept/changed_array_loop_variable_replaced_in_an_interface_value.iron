@@ -1,0 +1,41 @@
+-- The object the call was given was taken out with the owner of its array
+-- and stored as an interface value. An assignment that replaces that value
+-- under the call stops the program (#3234), though the interface type names
+-- no object declared `nocopy`.
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+interface Named { readonly func nm() -> Int }
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R impl Named {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+    readonly func nm() -> Int { return self.xs[0].c.name }
+}
+object Plain impl Named {
+    val n: Int
+    readonly func nm() -> Int { return self.n }
+}
+var rs: [R] = [R(10), R(20)]
+var kept: Named = Plain(1)
+func use(p: H, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return p.c.name
+}
+func swap() { kept = Plain(2) }
+func main() {
+    for x in rs[0].xs {
+        kept = rs.remove(0)
+        println("{use(x, func() { swap() })}")
+    }
+}
