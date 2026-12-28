@@ -2664,6 +2664,47 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The same warning covers a failure that no later code can see:
+
+- **a task whose `Result` nobody can await.** A `spawn` without a handle
+  whose body returns a `Result`, a call that gives a `Task[Result[T, E]]`
+  and stands as a statement, and a handle of such a task that is never
+  named again. Take the `Result` apart inside the task, or bind the handle
+  and `await` it.
+- **a `Result` under a name that is never read.** A local `val` or `var`,
+  a name of a destructuring `val (a, b)` included. A mention of the name
+  anywhere is a read: in one branch only, in a closure, a task, a `defer`
+  or a string, as an argument or as the returned value. Assigning the
+  binding is not a read, so a `var` that is only written warns.
+
+A parameter, the variable of a `for`, a name of a pattern and a top-level
+binding are not reported, nor is a value that only holds a `Result` inside
+it (an optional, a tuple, a list). `_` says that the value is dropped on
+purpose; another name, `_r` for example, is a name like any other:
+
+```iron
+enum OrderError { Rejected(String) }
+
+func send(quantity: Int) -> Result[Int, OrderError] {
+    if quantity <= 0 { return Result.Err(OrderError.Rejected("no quantity")) }
+    return Result.Ok(quantity)
+}
+
+func main() {
+    spawn("order") { return send(0) }              -- W0620: nothing can await it
+    val sent = send(0)                             -- W0620: never read
+    val _ = spawn("order") { return send(0) }      -- on purpose
+    val _ = send(0)                                -- on purpose
+    val order = spawn("order") { return send(0) }
+    match await order {
+        Result.Ok(n) -> println("sent {n}")
+        Result.Err(e) -> println("failed: {e}")
+    }
+}
+```
+<!-- /unreleased -->
+
 A warning does not stop a build unless the build is told so
 (`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`,
 sections 10.2 and 10.4). No syntax in a source file turns one warning off
@@ -10546,7 +10587,9 @@ handle of type `Task[T]`, where `T` is the type of the returned value.
 A body that returns nothing (no `return`, or only bare `return`s) gives a
 `Task[Void]`: `await` of it waits for the task and has no value, so it is
 written as a statement of its own, like a call of a function that returns
-nothing (`E0388` when it is used as a value, section 2.1.1). `Task[Void]`
+nothing (`E0388` when it is used as a value, section 2.1.1).<!-- unreleased --> A task
+that returns a `Result` and is never awaited warns (`W0620`, section
+4.12): its failure is lost.<!-- /unreleased --> `Task[Void]`
 is written wherever a handle type is: a binding, a parameter, a result, a
 field, a `[Task[Void]]` list.
 A body that returns a value returns one on every path: a bare `return`
@@ -14613,7 +14656,7 @@ codes cited in this manual:
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
-| W0620 | a `Result` used as a statement, so that its `Err` is dropped (4.12) |
+| W0620 | a `Result` used as a statement<!-- unreleased -->, returned by a task that nothing awaits or held by a name that is never read<!-- /unreleased -->, so that its `Err` is dropped (4.12) |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 
