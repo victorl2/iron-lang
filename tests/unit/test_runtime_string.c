@@ -78,6 +78,41 @@ void test_string_equals_different_length(void) {
     TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
 }
 
+/* The lengths are compared where the texts are (#3457): the answer is that of
+ * the function for every pair of lengths around the inline limit, for texts
+ * that differ in the first or the last byte, and for an empty text whose
+ * other bytes are not zero. */
+void test_string_equals_inline_is_the_function(void) {
+    static const size_t lens[] = { 0, 1, 22, 23, 24, 25, 60 };
+    char bytes[64];
+    memset(bytes, 'a', sizeof bytes);
+    for (size_t i = 0; i < sizeof lens / sizeof *lens; i++) {
+        for (size_t j = 0; j < sizeof lens / sizeof *lens; j++) {
+            Iron_String a = iron_string_from_cstr(bytes, lens[i]);
+            Iron_String b = iron_string_from_cstr(bytes, lens[j]);
+            TEST_ASSERT_EQUAL(lens[i] == lens[j], iron_string_equals(&a, &b));
+            TEST_ASSERT_EQUAL((iron_string_equals)(&a, &b), iron_string_equals(&a, &b));
+            iron_string_release(&b);
+            if (lens[j] == 0) {
+                memset(&b, 0x7e, sizeof b);
+                b.sso.len = 0;
+                b.heap.flags = 0;
+                TEST_ASSERT_EQUAL(lens[i] == 0, iron_string_equals(&a, &b));
+            } else {
+                size_t at[2] = { 0, lens[j] - 1 };
+                for (int k = 0; k < 2; k++) {
+                    bytes[at[k]] = 'b';
+                    b = iron_string_from_cstr(bytes, lens[j]);
+                    bytes[at[k]] = 'a';
+                    TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
+                    iron_string_release(&b);
+                }
+            }
+            iron_string_release(&a);
+        }
+    }
+}
+
 void test_concat_sso(void) {
     Iron_String a   = iron_string_from_cstr("hello", 5);
     Iron_String b   = iron_string_from_cstr(" world", 6);
@@ -388,7 +423,7 @@ void test_utf16_inline_heap_and_long_results(void) {
     TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 24));
     TEST_ASSERT_EQUAL_UINT8(1, s.heap.flags & 0x01);
     TEST_ASSERT_EQUAL_size_t(24, iron_string_byte_len(&s));
-    TEST_ASSERT_EQUAL_UINT32(24, s.heap.codepoint_count);
+    TEST_ASSERT_EQUAL_size_t(24, iron_string_codepoint_count(&s));
     TEST_ASSERT_EQUAL_UINT8(0, (uint8_t)iron_string_cstr(&s)[24]);
     iron_string_release(&s);
     /* 11 two-byte characters and one ASCII: 23 bytes, inline. */
@@ -398,11 +433,10 @@ void test_utf16_inline_heap_and_long_results(void) {
     TEST_ASSERT_EQUAL_size_t(23, iron_string_byte_len(&s));
     TEST_ASSERT_EQUAL_size_t(12, iron_string_codepoint_count(&s));
     iron_string_release(&s);
-    /* 1000 surrogate pairs: 4000 bytes, 1000 characters, counted once. */
+    /* 1000 surrogate pairs: 4000 bytes, 1000 characters. */
     for (int i = 0; i < 2000; i += 2) { units[i] = 0xD83D; units[i + 1] = 0xDE00; }
     TEST_ASSERT_TRUE(iron_string_from_utf16(&s, units, 2000));
     TEST_ASSERT_EQUAL_size_t(4000, iron_string_byte_len(&s));
-    TEST_ASSERT_EQUAL_UINT32(1000, s.heap.codepoint_count);
     TEST_ASSERT_EQUAL_size_t(1000, iron_string_codepoint_count(&s));
     TEST_ASSERT_EQUAL_MEMORY("\xF0\x9F\x98\x80", iron_string_cstr(&s) + 3996, 4);
     iron_string_release(&s);
@@ -529,6 +563,50 @@ void test_utf8_to_utf16_argument_errors(void) {
     TEST_ASSERT_TRUE(all_aa(buf, 4));
 }
 
+/* A new heap string is not counted. The first question counts it, and the
+ * number stays in the block, for every copy of the value (#3397). */
+void test_characters_are_counted_when_asked_and_once(void) {
+    enum { SIZE = 1000 };
+    char text[SIZE];
+    memset(text, 'a', SIZE);
+    memcpy(text + 500, "\xC3\xA9", 2);
+    Iron_String part = iron_string_from_cstr(text, 600), rest = iron_string_from_cstr(text + 600, 400);
+    Iron_String made[4];
+    char *bytes;
+    made[0] = iron_string_from_cstr(text, SIZE);
+    iron_string_alloc_bytes(&made[1], SIZE + 50, &bytes);
+    memcpy(bytes, text, SIZE);
+    iron_string_seal_bytes(&made[1], SIZE);
+    made[2] = iron_string_concat(&part, &rest);
+    made[3] = Iron_string_substring(made[0], 0, SIZE - 1);
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_UINT32(IRON_STRING_COUNT_UNKNOWN, made[i].heap.codepoint_count);
+        Iron_String copy = made[i];
+        iron_string_retain(&copy);
+        TEST_ASSERT_EQUAL_INT64(SIZE - 1, iron_string_len_p(&made[i]));
+        /* Seen only if a later question walks the text again. */
+        made[i].heap.data[0] = (char)0xC3;
+        TEST_ASSERT_EQUAL_INT64(SIZE - 1, iron_string_len_p(&copy));
+        made[i].heap.data[0] = 'a';
+        iron_string_release(&copy);
+        TEST_ASSERT_EQUAL_INT64(SIZE - 1, iron_string_len_p(&made[i]));
+    }
+    /* A block that is sealed again at another length is counted again. */
+    iron_string_seal_bytes(&made[1], 600);
+    TEST_ASSERT_EQUAL_INT64(599, iron_string_len_p(&made[1]));
+    /* An append carries its own count, also where it grows in the block. */
+    Iron_String longer = iron_string_concat_append(&made[1], &rest);
+    TEST_ASSERT_EQUAL_INT64(999, iron_string_len_p(&longer));
+    TEST_ASSERT_EQUAL_INT64(599, iron_string_len_p(&made[1]));
+    /* An interned string has its count in the value. */
+    Iron_String literal = iron_string_from_literal(text, SIZE);
+    TEST_ASSERT_EQUAL_UINT32(SIZE - 1, literal.heap.codepoint_count);
+    for (int i = 0; i < 4; i++) iron_string_release(&made[i]);
+    iron_string_release(&longer);
+    iron_string_release(&part);
+    iron_string_release(&rest);
+}
+
 /* The count passes over ASCII in blocks (#3276): it must be what stepping
  * from lead byte to lead byte gives, for any bytes, wherever a block ends
  * and however a text is put together. */
@@ -579,11 +657,13 @@ int main(void) {
     RUN_TEST(test_heap_long_string);
     RUN_TEST(test_empty_string);
     RUN_TEST(test_codepoint_count_ascii);
+    RUN_TEST(test_characters_are_counted_when_asked_and_once);
     RUN_TEST(test_codepoint_count_utf8);
     RUN_TEST(test_codepoint_count_matches_steps_for_any_bytes);
     RUN_TEST(test_string_equals_same);
     RUN_TEST(test_string_equals_different);
     RUN_TEST(test_string_equals_different_length);
+    RUN_TEST(test_string_equals_inline_is_the_function);
     RUN_TEST(test_concat_sso);
     RUN_TEST(test_concat_heap);
     RUN_TEST(test_intern_deduplicates);

@@ -99,6 +99,24 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The cells of enum variants without payload. A payload that is the enum
+ * itself is kept in a cell of its own (`Node(Tree, Tree)`); the cell of a
+ * variant such as `Tree.Empty` holds nothing but its tag, so every value
+ * points at one constant cell for that tag instead of allocating. The table
+ * is the program's, whatever library built the value: a cell in it is
+ * recognised by its address, and is never written or freed. The tag is the
+ * first member of every enum with payloads (`enum`, four bytes). */
+#define IRON_UNIT_CELL_TAGS  32
+#define IRON_UNIT_CELL_BYTES 64
+typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
+extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
+#define IRON_UNIT_CELL_FITS(T, t) \
+    (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
+     (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
+static inline bool iron_is_unit_cell(const void *cell) {
+    return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);
+}
 
 /* ── List element borrows (#543) ─────────────────────────────────────────
  * A call that receives a pointer into a growable list's element (`f(&xs[i])`,
@@ -2130,6 +2148,14 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+/* A ranked lock taken while the thread holds one whose rank is not higher
+ * (#3344). Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_lock_order(const char *kind, int64_t rank, const char *site_file, int site_line,
+                           const char *held_kind, int64_t held_rank, const char *held_file,
+                           int held_line);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -2761,8 +2787,9 @@ const char  *iron_string_cstr(const Iron_String *s);
 const char  *(iron_string_extern_arg)(const Iron_String *s, const char *site_file, int site_line);
 #define iron_string_extern_arg(s) (iron_string_extern_arg)((s), IRON_SITE)
 size_t       iron_string_byte_len(const Iron_String *s);
-/* Reads the string only (the count of a string whose count is not cached
- * is computed, never stored), so clang may hoist it out of a loop. */
+/* The number of characters. It is counted once and kept in the string's own
+ * block, a word that only this function uses, so a caller sees no change and
+ * clang may hoist the call out of a loop. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((pure))
 #endif
@@ -2771,6 +2798,17 @@ size_t       iron_string_codepoint_count(const Iron_String *s);
  * decimal is read with (iron_pow5.h). */
 extern const uint64_t iron_pow5_128[651][2];
 bool         iron_string_equals(const Iron_String *a, const Iron_String *b);
+/* Most comparisons end at the lengths, which are in the two values: only two
+ * texts of one length that is not zero are read by a call. */
+static inline size_t iron_string_byte_len_inline(const Iron_String *s) {
+    return (s->heap.flags & 1u) ? (size_t)s->heap.byte_length : (size_t)s->sso.len;
+}
+static inline bool iron_string_equals_inline(const Iron_String *a, const Iron_String *b) {
+    size_t n = iron_string_byte_len_inline(a);
+    if (n != iron_string_byte_len_inline(b)) return false;
+    return n == 0 || iron_string_equals(a, b);
+}
+#define iron_string_equals(a, b) iron_string_equals_inline((a), (b))
 int          iron_string_compare(const Iron_String *a, const Iron_String *b);
 Iron_String  iron_string_concat(const Iron_String *a, const Iron_String *b);
 /* `s += t`: like concat, growing a uniquely owned buffer in place (#597). */
@@ -2783,12 +2821,26 @@ void         iron_string_release(Iron_String *s);
 /* Registers one more owner of the string's characters (a copy of the value
  * that will be released on its own). No-op for inline and interned strings. */
 void         iron_string_retain(const Iron_String *s);
+/* Only a String with counted storage calls the two functions: one of up to
+ * IRON_STRING_SSO_MAX bytes and an interned one have nothing to count, and
+ * most Strings are short. */
+static inline void iron_string_retain_inline(const Iron_String *s) {
+    if (s && (s->heap.flags & 3u) == 1u) iron_string_retain(s);
+}
+static inline void iron_string_release_inline(Iron_String *s) {
+    if (!s) return;
+    if ((s->heap.flags & 3u) == 1u) iron_string_release(s);
+    else __builtin_memset(s, 0, sizeof(*s));
+}
+#ifndef IRON_STRING_COUNT_FUNCTIONS
+#define iron_string_retain(s)  iron_string_retain_inline(s)
+#define iron_string_release(s) iron_string_release_inline(s)
+#endif
 /* In-place construction for producers of binary data (iron_string.c):
  * alloc gives `byte_len` writable bytes through *bytes, seal keeps the
  * first `byte_len` once they are written. *s must not move in between. */
 void         iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes);
 void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
-void         iron_string_seal_text(Iron_String *s, size_t byte_len);
 
 /* UTF-16 for foreign boundaries: for C adapters, not reachable from Iron
  * code (iron_string.c). Invalid input is an error result; nothing is ever
@@ -3257,6 +3309,8 @@ typedef struct {
      * Accessed with __atomic builtins rather than declared _Atomic: as an
      * _Atomic member, lldb on Windows read it as 0 (debug_dap_regress). */
     uint64_t holder;
+    int64_t rank;    /* of Mutex(value, rank), when `ranked` (#3344) */
+    bool    ranked;
 } Iron_Mutex;
 
 /* Mutex API */
@@ -3276,6 +3330,20 @@ void        Iron_mutex_destroy(Iron_Mutex *m);
  * on the wrapped value before freeing its storage (NULL = free only). */
 void        Iron_mutex_destroy_with(Iron_Mutex *m,
                                     void (*elem_drop)(void *));
+
+/* ── Lock order by rank (#3344, a prototype) ─────────────────────────────────
+ * Mutex(value, rank) and RWLock(value, rank) opt in. A thread that holds
+ * ranked locks may take only one of a lower rank than each; anything else
+ * stops the program before it waits (iron_panic_lock_order). Generated code
+ * calls these in every build but a --release one, which sets no rank and
+ * links none of them. `taken` is called before the lock is acquired and
+ * `released` after it was let go, on the thread that does it. */
+void Iron_mutex_set_rank(Iron_Mutex *m, int64_t rank);
+void Iron_mutex_rank_taken(Iron_Mutex *m, const char *file, int line);
+void Iron_mutex_rank_released(Iron_Mutex *m);
+void iron_rwlock_set_rank(iron_rwlock_t *l, int64_t rank);
+void iron_rwlock_rank_taken(iron_rwlock_t *l, bool shared, const char *file, int line);
+void iron_rwlock_rank_released(iron_rwlock_t *l);
 
 /* ── Lock / CondVar raw primitives ───────────────────────────────────────────
  * Thin wrappers around pthread_mutex_t and pthread_cond_t for use in
@@ -4342,8 +4410,8 @@ static inline int64_t Iron_string_byte_at_or(Iron_String self, int64_t i, int64_
     return iron_string_byte_at_or_p(&self, i, dflt);
 }
 
-/* Length in characters (code points): the cached count of a heap string,
- * otherwise counted. */
+/* Length in characters (code points): the count a string carries, or else
+ * the one iron_string_codepoint_count takes once and keeps. */
 static inline int64_t iron_string_len_p(const Iron_String *s) {
     if ((s->heap.flags & 0x01) && s->heap.codepoint_count != IRON_STRING_COUNT_UNKNOWN)
         return (int64_t)s->heap.codepoint_count;

@@ -256,6 +256,21 @@ Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool i
 void iron_type_track_fixed_arrays(void);
 void iron_type_fixed_arrays_as_bounded(void);
 
+/* The length of a value of type `t` where the backend may write it as a
+ * constant in an index check: N for a [T; N] of numbers or Bools, else -1.
+ *
+ * The representation has a length field that always holds N, but the C
+ * compiler sees only a field that was loaded from somewhere, so the check
+ * stayed in every loop. Numbers and Bools only: their storage is N plain
+ * values from the start, so an index below N reads the array whatever the
+ * field says, and there is no empty state to notice (an array whose elements
+ * own something can be left without them).
+ *
+ * -1 as well when the program also has a [T; <=N] of the same T and N: the
+ * two have one representation and one C name, and an instance of a generic
+ * type made for one may serve the other. */
+int iron_type_fixed_len(const Iron_Type *t);
+
 /* iron_type_to_string as the checker saw the type: a [T; N] that the backend
  * turned into [T; <=N] is spelled `[T; N]` again, at any depth. A library stub
  * names types for a consumer's checker, to which the two are different types. */
