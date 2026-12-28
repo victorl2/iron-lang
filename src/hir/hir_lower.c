@@ -2455,6 +2455,14 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = ((Iron_Ident *)ms->subject)->name;
             }
             bool subj_is_local = subj != IRON_HIR_VAR_INVALID;
+            /* An optional binding narrowed by a null check is read in place
+             * as the optional it is stored as, like one that is not narrowed
+             * (#2432). (A loop variable's HIR type is its iterable's.) */
+            if (subj_is_local && scrut_ty->kind == IRON_TYPE_INTERFACE) {
+                ptrdiff_t li = hmgeti(ctx->loop_elems, subj);
+                Iron_Type *stored = li >= 0 ? ctx->loop_elems[li].value : hir_var_type(mod, subj);
+                if (narrowed_is_unwrap(stored, scrut_ty)) scrut_ty = stored;
+            }
             if (subj == IRON_HIR_VAR_INVALID) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
