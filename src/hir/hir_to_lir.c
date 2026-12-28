@@ -10009,20 +10009,63 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             }
         }
 
+        /* Interface receiver: the callee is a generated dispatcher, not a
+         * HIR func. It takes the tagged union by POINTER when the interface
+         * signature is mutating (not readonly/pure) — see the dispatcher
+         * emitter in emit_c.c — so the receiver must be passed by address
+         * exactly like a concrete pointer-receiver method. */
+        Iron_FuncDecl *iface_sig = NULL;
+        /* (through a pointer to an interface value too, #575, and through
+         * a `shared` handle to one, #1202) */
+        Iron_Type *iface_recv_t = expr->method_call.object ? expr->method_call.object->type : NULL;
+        bool iface_through_handle = false;
+        if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_PTR && iface_recv_t->ptr.pointee)
+            iface_recv_t = iface_recv_t->ptr.pointee;
+        else if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_RC && iface_recv_t->rc.inner &&
+                 iface_recv_t->rc.inner->kind == IRON_TYPE_INTERFACE) {
+            iface_recv_t = iface_recv_t->rc.inner;
+            iface_through_handle = true;
+        }
+        if (!is_static_call &&
+            iface_recv_t &&
+            iface_recv_t->kind == IRON_TYPE_INTERFACE &&
+            iface_recv_t->interface.decl &&
+            expr->method_call.method) {
+            Iron_InterfaceDecl *idecl = iface_recv_t->interface.decl;
+            for (int mi = 0; mi < idecl->method_count; mi++) {
+                Iron_Node *msig = idecl->method_sigs[mi];
+                if (!msig || msig->kind != IRON_NODE_FUNC_DECL) continue;
+                Iron_FuncDecl *fd = (Iron_FuncDecl *)msig;
+                if (!fd->name || strcmp(fd->name, expr->method_call.method) != 0) continue;
+                iface_sig = fd;
+                break;
+            }
+        }
+
         /* Build mangled name with lowercase type name to match C convention
          * (Iron_time_now_ms, not Iron_Time_now_ms). We compute this early so
          * we can look up the target HIR function and decide whether to
          * synthesise a zero-init self for a static call into a method whose
          * body carries an implicit self param (Phase 59 P05). */
         size_t mlen = strlen(type_name) + 1 + strlen(expr->method_call.method) + 1;
-        char *mangled = (char *)iron_arena_alloc(ctx->lir_arena, mlen, 1);
-        if (!mangled) iron_oom_abort("hir_to_lir.c:lower_expr method_mangled_name");
-        snprintf(mangled, mlen, "%s_%s", type_name, expr->method_call.method);
+        char *method_name = (char *)iron_arena_alloc(ctx->lir_arena, mlen, 1);
+        if (!method_name) iron_oom_abort("hir_to_lir.c:lower_expr method_mangled_name");
+        snprintf(method_name, mlen, "%s_%s", type_name, expr->method_call.method);
         /* Lowercase the entire type name portion (e.g. IO → io, Time → time) */
-        for (size_t ci = 0; mangled[ci] && mangled[ci] != '_'; ci++) {
-            if (mangled[ci] >= 'A' && mangled[ci] <= 'Z')
-                mangled[ci] = (char)(mangled[ci] + ('a' - 'A'));
+        for (size_t ci = 0; method_name[ci] && method_name[ci] != '_'; ci++) {
+            if (method_name[ci] >= 'A' && method_name[ci] <= 'Z')
+                method_name[ci] = (char)(method_name[ci] + ('a' - 'A'));
         }
+        const char *mangled = method_name;
+
+        /* A dispatcher is named after the interface and the method, in a
+         * form no function or method can have: in the form of a method
+         * (`load_sum`), a function or a method of that name was called in
+         * its place, or gave the C two definitions of one name (#1693). */
+        if (iface_sig && iron_iface_sig_dispatchable(iface_sig))
+            mangled = iron_lir_dispatcher_name(ctx->lir_arena,
+                                               iface_recv_t->interface.decl->name,
+                                               iface_sig->name);
 
         /* Phase 59 P05: a static call (e.g. `Url.parse("...")`) may resolve
          * to a method declared with a body — hir_lower.c prepends `self` as
@@ -10086,41 +10129,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 break;
             }
         }
-        /* Interface receiver: the callee is a generated dispatcher, not a
-         * HIR func. It takes the tagged union by POINTER when the interface
-         * signature is mutating (not readonly/pure) — see the dispatcher
-         * emitter in emit_c.c — so the receiver must be passed by address
-         * exactly like a concrete pointer-receiver method. */
-        Iron_FuncDecl *iface_sig = NULL;
-        /* (through a pointer to an interface value too, #575, and through
-         * a `shared` handle to one, #1202) */
-        Iron_Type *iface_recv_t = expr->method_call.object ? expr->method_call.object->type : NULL;
-        bool iface_through_handle = false;
-        if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_PTR && iface_recv_t->ptr.pointee)
-            iface_recv_t = iface_recv_t->ptr.pointee;
-        else if (iface_recv_t && iface_recv_t->kind == IRON_TYPE_RC && iface_recv_t->rc.inner &&
-                 iface_recv_t->rc.inner->kind == IRON_TYPE_INTERFACE) {
-            iface_recv_t = iface_recv_t->rc.inner;
-            iface_through_handle = true;
-        }
-        if (!is_static_call &&
-            iface_recv_t &&
-            iface_recv_t->kind == IRON_TYPE_INTERFACE &&
-            iface_recv_t->interface.decl &&
-            expr->method_call.method) {
-            Iron_InterfaceDecl *idecl = iface_recv_t->interface.decl;
-            for (int mi = 0; mi < idecl->method_count; mi++) {
-                Iron_Node *msig = idecl->method_sigs[mi];
-                if (!msig || msig->kind != IRON_NODE_FUNC_DECL) continue;
-                Iron_FuncDecl *fd = (Iron_FuncDecl *)msig;
-                if (!fd->name || strcmp(fd->name, expr->method_call.method) != 0) continue;
-                iface_sig = fd;
-                if (!callee_is_mut_receiver)
-                    callee_is_mut_receiver = !(fd->is_readonly || fd->is_pure);
-                break;
-            }
-        }
-
+        if (iface_sig && !callee_is_mut_receiver)
+            callee_is_mut_receiver = !(iface_sig->is_readonly || iface_sig->is_pure);
         /* Build args: instance methods pass self as first arg, static methods
          * don't — except for the synth_self case above. */
         TempOwned *temps = NULL;
@@ -16677,6 +16687,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     ctx->cur_capture_count = hir_func->capture_count;
 
     lir_func->is_user_func = hir_func->is_user_func;
+    lir_func->is_user_method = hir_func->is_user_method;
     lir_func->is_fusible_hint   = hir_func->is_fusible_hint;
     lir_func->fusible_hint_span = hir_func->fusible_hint_span;
     lir_func->fusible_hint_name = hir_func->fusible_hint_name;

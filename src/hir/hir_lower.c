@@ -4413,6 +4413,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             f->is_runtime_stub = is_stub;
             f->is_library_decl = is_library_decl;
             f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
+            f->is_user_method = !is_stub && iron_stdlib_origin_classify(md->span.filename) == 0;
             f->source_decl = decl;
             if (md->is_fusible && !is_stub &&
                 iron_stdlib_origin_classify(md->span.filename) == 0) {

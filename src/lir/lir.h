@@ -980,6 +980,7 @@ struct IronLIR_Func {
     uint8_t            hints;
     /* From IronHIR_Func.is_user_func (#524). */
     bool               is_user_func;
+    bool               is_user_method;   /* IronHIR_Func.is_user_method */
     /* The declaration carries `//iron:fusible` (or `@fusible`): the hint's
      * location and the source name, for W0618 (fusion_safety.c). */
     bool               is_fusible_hint;
@@ -1282,6 +1283,15 @@ IronLIR_Instr *iron_lir_make_closure(IronLIR_Func *fn, IronLIR_Block *block,
                                     const char *lifted_func_name,
                                     IronLIR_ValueId *captures, int capture_count,
                                     Iron_Type *type, Iron_Span span);
+/* The function name of the dispatcher of `method` of the interface `iface`:
+ * `Load.sum`. No function or method has a dot in its name, so it is never
+ * taken for one (#1693). The dispatcher is emitted with the C and is no
+ * function of the module. */
+const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const char *method);
+/* How much of `func_name` is the interface's name, when it is the name of a
+ * dispatcher (the method follows the dot); 0 for any other name. */
+size_t iron_lir_dispatcher_iface_len(const char *func_name);
+
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,
                                 const char *func_name,
                                 Iron_Type *type, Iron_Span span);
