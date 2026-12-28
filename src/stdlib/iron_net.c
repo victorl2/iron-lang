@@ -690,6 +690,13 @@ static void iron_net_unpin(IronNetOwned *own) {
  * one its registration keeps, or, for a value that owns nothing, what the
  * system says of the descriptor. */
 static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
+    /* A loop over a poller ends each round of accepts with a TimedOut that
+     * names its listener, so the last text is kept. A stamp is never given
+     * twice and its address never changes. */
+    static _Thread_local struct {
+        int64_t stamp;
+        char    text[IRON_NET_ENDPOINT_CAP];
+    } known;
     if (fd < 0) return;
     IronNetAddress address;
     if (stamp == 0) {
@@ -699,8 +706,16 @@ static void iron_net_last_endpoint_of(int64_t fd, int64_t stamp, bool peer) {
         if (!e) return;
         address = e->address;
         net_unlock(e);
+        if (known.stamp == stamp) {
+            memcpy(net_last.endpoint, known.text, sizeof(known.text));
+            return;
+        }
     }
     iron_net_format_sockaddr(&address.any, net_last.endpoint, sizeof(net_last.endpoint));
+    if (stamp != 0) {
+        memcpy(known.text, net_last.endpoint, sizeof(known.text));
+        known.stamp = stamp;
+    }
 }
 
 static bool iron_net_closing(const IronNetOwned *own) {
