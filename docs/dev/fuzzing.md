@@ -54,7 +54,9 @@ with an automaton that has almost no memory.
 The engine written in Iron (`src/stdlib/regex_engine.iron`, #3396) is compared
 with the one in C on patterns and texts made the same way: the errors and
 their places, the matches, the groups, the matches asked for one at a time,
-and those of the simulation alone. `test_regex_engines` runs 20,000 patterns.
+and those of the simulation alone. One pattern in four is built around a
+literal, for the search that reads back from it and the groups filled in one
+pass. `test_regex_engines` runs 20,000 patterns.
 For more, or another seed:
 
 ```sh
