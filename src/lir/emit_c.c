@@ -16608,7 +16608,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, in_group ? "IronTaskGroup *%s = (IronTaskGroup *)("
                                              : "Iron_Pool *%s = (Iron_Pool *)(", pool_name);
-            emit_val(sb, instr->spawn.pool_val);   /* (a parameter is lent: a pointer) */
+            emit_val(sb, instr->spawn.pool_val);   /* a parameter is lent by address (#3096) */
             iron_strbuf_appendf(sb, ".handle);\n");
             /* A task of a group runs on a thread of its own. The start
              * takes the group from the thread, like `awaited` below. */
@@ -17133,8 +17133,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         const char *pool = "Iron_global_pool";
         if (instr->parallel_for.pool_val != IRON_LIR_VALUE_INVALID) {
             emit_indent(sb, inner);
-            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool = (Iron_Pool *)%s.handle;\n",
-                                emit_vname(instr->parallel_for.pool_val));
+            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool = (Iron_Pool *)");
+            emit_val(sb, instr->parallel_for.pool_val);
+            iron_strbuf_appendf(sb, ".handle;\n");
             pool = "iron__pool";
         }
         /* Thread count and chunk size */
