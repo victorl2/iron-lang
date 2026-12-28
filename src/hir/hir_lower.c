@@ -1713,7 +1713,11 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, raw_id, raw_type, NULL, false, span));
     IronHIR_Expr **args = NULL;
     arrput(args, iron_hir_expr_ident(mod, raw_id, "__spawn_result", raw_type, span));
-    IronHIR_Expr *wrap = iron_hir_expr_func_ref(mod, "iron_task_wrap", NULL, span);
+    /* `val _ = spawn(...)` keeps no handle, so nothing waits for the task
+     * at the end of the block (#3296). */
+    bool unnamed = binding && strcmp(binding, "_") == 0;
+    IronHIR_Expr *wrap = iron_hir_expr_func_ref(
+        mod, unnamed ? "iron_task_wrap_detached" : "iron_task_wrap", NULL, span);
     IronHIR_Expr *init = iron_hir_expr_call(mod, wrap, args, 1, type, span);
     IronHIR_VarId id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding), type, mutable);
     if (boxed) iron_hir_var_set_boxed(mod, id);

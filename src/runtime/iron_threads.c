@@ -867,7 +867,23 @@ typedef struct {
     void *pool_lent; /* Iron_Pool.lent of that pool */
 } HandleWrapper;
 
-static void destroy_abandoned_task(Iron_Handle *h) {
+/* The tasks whose bodies this thread is inside, the innermost first: a
+ * pool's worker that waits for a queued task runs it on its own stack
+ * (help_queued_handle). */
+typedef struct RunningTask {
+    const Iron_Handle  *handle;
+    struct RunningTask *outer;
+} RunningTask;
+static _Thread_local RunningTask *running_task;
+
+static bool runs_inside_task(const Iron_Handle *h) {
+    for (const RunningTask *t = running_task; t; t = t->outer)
+        if (t->handle == h) return true;
+    return false;
+}
+
+/* Ends a task that has finished and whose result nobody will take. */
+static void destroy_unread_task(Iron_Handle *h) {
     if (h->drop_result) h->drop_result(h->boxed_result ? h->result : &h->result);
     if (h->boxed_result) iron_mem_free_aligned(h->result);
     Iron_handle_destroy(h);
@@ -886,14 +902,18 @@ static void *handle_thread_fn(void *arg) {
     /* The task asks about the bytes the code that started it was lent
      * (#3029). */
     IronLentTask lent_was = iron_lent_task_begin(h->lent);
+    RunningTask self = {h, running_task};
+    running_task = &self;
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
+    running_task = self.outer;
     iron_lent_task_end(lent_was);
     if (pool_lent) iron_lent_ranges_pass(h->lent, pool_lent);
 
     /* The task has ended once nothing of it can run any more (#1929):
-     * before its `await` is woken, or, when nobody will await it, after
-     * its result was dropped (a `drop` block may read a global). */
+     * before the code that waits for it is woken, or, when the task has
+     * no handle any more, after its result was dropped (a `drop`
+     * block may read a global). */
     IRON_MUTEX_LOCK(h->lock);
     h->done = true;
     bool abandoned = h->abandoned;
@@ -901,7 +921,7 @@ static void *handle_thread_fn(void *arg) {
     IRON_COND_SIGNAL(h->cond);
     IRON_MUTEX_UNLOCK(h->lock);
     if (abandoned) {
-        destroy_abandoned_task(h);
+        destroy_unread_task(h);
         task_end(own_pool);
     }
     return NULL;
@@ -1034,10 +1054,7 @@ struct Iron_IronTaskTicket {
     _Atomic(Iron_Handle *) handle;
 };
 
-static void drop_ticket(void *value) {
-    Iron_IronTaskTicket *ticket = value;
-    Iron_Handle *h = atomic_load(&ticket->handle);
-    if (!h) return;
+void iron_handle_detach(Iron_Handle *h) {
     IRON_MUTEX_LOCK(h->lock);
     bool done = h->done;
     if (!done) {
@@ -1047,8 +1064,28 @@ static void drop_ticket(void *value) {
     IRON_MUTEX_UNLOCK(h->lock);
     if (done) {
         if (!h->pooled) IRON_THREAD_JOIN(h->thread);
-        destroy_abandoned_task(h);
+        destroy_unread_task(h);
     }
+}
+
+/* The end of a handle's life waits for its task and drops the result
+ * nobody took (#3296), whatever held the handle: a task never outlives it.
+ * A ticket that was moved or awaited is empty and waits for nothing.
+ *
+ * One task cannot be waited for: the one that ends its own handle (it
+ * empties the global or the shared object the handle was in). It is
+ * detached and releases itself when it finishes. */
+static void drop_ticket(void *value) {
+    Iron_IronTaskTicket *ticket = value;
+    Iron_Handle *h = atomic_load(&ticket->handle);
+    if (!h) return;
+    if (runs_inside_task(h)) {
+        iron_handle_detach(h);
+        return;
+    }
+    Iron_handle_wait(h);
+    iron_lent_ranges_joined(h->lent);
+    destroy_unread_task(h);
 }
 
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
