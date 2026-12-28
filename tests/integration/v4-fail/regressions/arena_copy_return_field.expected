@@ -1,0 +1,1 @@
+'p.a' is a nocopy Arena; return would copy it
