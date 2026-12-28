@@ -1,0 +1,65 @@
+-- #3214: an element is given to a call through a view, and a function value
+-- that runs meanwhile changes something else, or the element where it sits.
+-- Every one of these runs to its end. The checker cannot see what a function
+-- value does and refuses the marked lines.
+object Row {
+    var name: String
+    var count: Int
+    init(name: String, count: Int) {
+        self.name = name
+        self.count = count
+    }
+    func bump(f: func() -> Void) {
+        f()
+        self.count += 1
+    }
+}
+var rows: [Row] = [Row("first", 1), Row("second", 2), Row("third", 3)]
+var sizes: [Int; <=4] = [3, 1, 2]
+var log: [String] = []
+func note() { log.push("ran") }
+func last_out() {
+    val gone = rows.pop()
+    log.push(gone.name)
+}
+func rename() { rows[0] = Row("renamed", 10) }
+func turn() { rows.reverse() }
+func resize() { sizes = [7, 8, 9] }
+func show(row: *Row, f: func() -> Void) {
+    f()
+    println("{row.name} {row.count}")
+}
+func add(var n: Int, f: func() -> Void) {
+    f()
+    n += 100
+}
+func first(f: func() -> Void) {
+    val v = rows.view()
+    show(v[0], f)
+}
+func middle(f: func() -> Void) {
+    val v = rows.view()
+    show(v[1], f)
+}
+func raise(f: func() -> Void) {
+    var v = rows.view_mut()
+    v[0].bump(f) // E0377
+    add(v[0].count, f) // E0377
+}
+func size(f: func() -> Void) {
+    var v = sizes.view_mut()
+    add(v[0], f) // E0377
+}
+func main() {
+    val runs: [func(func() -> Void) -> Void] = [first, middle, raise, size]
+    runs[0](note) // E0377
+    -- The middle one of three stays where it is.
+    runs[1](turn) // E0377
+    runs[1](turn) // E0377
+    runs[2](note) // E0377
+    -- The element behind the one the call has.
+    runs[0](last_out) // E0377
+    runs[0](rename) // E0377
+    runs[3](resize) // E0377
+    println("{rows[0].count} {sizes[0]} {log.len()} {log[log.len() - 1]}")
+}

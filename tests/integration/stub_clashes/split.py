@@ -51,6 +51,9 @@ KNOWN = {
     'view_beside_near_misses': 'on',
     # The same for a function value that is given a view beside a function (#3218).
     'view_given_near_misses': 'on',
+    # Rejected against the stub alone: it does not say that a call which sets a
+    # view variable ends the view it had (#3408).
+    'view_left_in_variable_near_misses': 'default,on',
 }
 
 

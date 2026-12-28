@@ -2564,6 +2564,15 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_order PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+        # An element that a call was given through a view, by the way it is
+        # given and by the change, made by a function value or by a task
+        # (#3214): one program for each kind of list.
+        add_test(NAME test_view_value_pins_element
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_value_pins/element.py
+                $<TARGET_FILE:ironc> --jobs 4)
+        set_tests_properties(test_view_value_pins_element PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION " 0 failed")
         # And across a library: it pins what its own functions read (13
         # programs against its archive and stub).
         add_test(NAME test_view_value_pins_library
