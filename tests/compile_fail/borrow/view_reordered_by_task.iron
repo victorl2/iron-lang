@@ -1,0 +1,14 @@
+-- B3 (#3081): the change is made by a task the function starts.
+func s(i: Int) -> String { return "s{i}" }
+var g: [String] = [s(1), s(2), s(3)]
+func change() { g.reverse() }
+//iron:borrow
+func main() {
+    val v = g[0].bytes()
+    val t = spawn("turn") {
+        change()
+        return 1
+    }
+    val n = await t
+    println("{v[1]} {n}")
+}

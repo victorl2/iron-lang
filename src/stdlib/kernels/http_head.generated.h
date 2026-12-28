@@ -2198,7 +2198,7 @@ drop_cleanup_69_b71:;
 #undef IRON_SIMD_CLONE
 #if defined(__x86_64__)
 #define Iron_http_kernel_headers iron__simd_Iron_http_kernel_headers_1
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v2")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V2))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {
@@ -2709,7 +2709,7 @@ drop_cleanup_69_b71:;
 #endif
 #if defined(__x86_64__)
 #define Iron_http_kernel_headers iron__simd_Iron_http_kernel_headers_2
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V3))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {

@@ -84,7 +84,7 @@ static void tr_declare(Iron_Flow *f, void *s, Iron_FlowBinding b, const Iron_Nod
     (void)s; (void)init;
     if (!iron_flow_final(f)) return;
     char w[96];
-    snprintf(w, sizeof(w), "decl:%s", b.name);
+    snprintf(w, sizeof(w), "decl:%s", b.name ? b.name : "_");
     say((Tracer *)iron_flow_ctx(f), w);
 }
 
@@ -130,7 +130,7 @@ static void tr_exit(Iron_Flow *f, void *s, const Iron_Node *scope, const Iron_Fl
     snprintf(w, sizeof(w), "exit(%s):", kinds[kind]);
     for (int i = 0; i < count; i++) {
         if (i) strncat(w, ",", sizeof(w) - strlen(w) - 1);
-        strncat(w, locals[i].name, sizeof(w) - strlen(w) - 1);
+        strncat(w, locals[i].name ? locals[i].name : "_", sizeof(w) - strlen(w) - 1);
     }
     say((Tracer *)iron_flow_ctx(f), w);
 }
@@ -158,7 +158,7 @@ static const char *trace_of(const char *body_src, Iron_FlowClosureAction closure
     snprintf(src, sizeof(src), PRELUDE "%s", body_src);
     Iron_Program *p = parse(src);
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, tr_declare, tr_expr, tr_stmt,
-                          tr_exit, tr_closure, tr_func_exit, NULL };
+                          tr_exit, tr_closure, tr_func_exit, NULL, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     return t.trace;
 }
@@ -217,6 +217,51 @@ void test_defers_run_at_every_exit_last_first_before_locals(void) {
                  "}\n", IRON_FLOW_CLOSURE_SKIP));
 }
 
+/* Writes down the full expressions that are over, by the call they are. */
+static void tr_full(Iron_Flow *f, void *s, Iron_Node *stmt, Iron_Node *e, bool left) {
+    (void)s; (void)stmt;
+    if (!iron_flow_final(f)) return;
+    char w[96];
+    const char *name = e->kind == IRON_NODE_CALL &&
+                       ((Iron_CallExpr *)e)->callee->kind == IRON_NODE_IDENT
+        ? ((Iron_Ident *)((Iron_CallExpr *)e)->callee)->name : "value";
+    snprintf(w, sizeof(w), "%s:%s", left ? "left" : "over", name);
+    say((Tracer *)iron_flow_ctx(f), w);
+}
+
+/* The temporaries of an expression end after the statement took effect,
+ * and the subject of a `match` when it is left, by a jump as well, after
+ * the locals of the arm. The parts of a tuple without a name are one
+ * binding without a name. */
+void test_full_expressions_end_after_their_statement(void) {
+    static Tracer t;
+    memset(&t, 0, sizeof(t));
+    Iron_Program *p = parse(PRELUDE
+        "func num() -> Int { return 1 }\n"
+        "func t() -> Int {\n"
+        "    var x = num()\n"
+        "    x = num()\n"
+        "    if flag() { note(1) }\n"
+        "    val (_, z) = (num(), 1)\n"
+        "    match num() {\n"
+        "        1 -> {\n"
+        "            val y = 2\n"
+        "            return num()\n"
+        "        }\n"
+        "        else -> { note(3) }\n"
+        "    }\n"
+        "    return x\n"
+        "}\n");
+    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, tr_declare, tr_expr, tr_stmt,
+                          tr_exit, tr_closure, tr_func_exit, NULL, tr_full };
+    TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
+    TEST_ASSERT_EQUAL_STRING(
+        "call:num decl:x over:num call:num set:x over:num call:flag over:flag call:note1 over:note "
+        "call:num decl:_ decl:z over:value "
+        "call:num over:num decl:y over:value call:num return over:num exit(ret):y left:num "
+        "exit(ret):z,_,x call:note3 over:note left:num use:x return over:value exit(ret):z,_,x", t.trace);
+}
+
 /* A client that writes down how the scope is being left when a deferred
  * call runs. */
 static void kind_expr(Iron_Flow *f, void *s, Iron_Node *e) {
@@ -247,7 +292,7 @@ void test_deferred_statements_know_how_their_scope_is_left(void) {
         "    }\n"
         "}\n");
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, NULL, kind_expr, NULL,
-                          NULL, NULL, NULL, NULL };
+                          NULL, NULL, NULL, NULL, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     /* break; return (the loop body, then the function); the body's end;
      * the function's end. */
@@ -333,7 +378,7 @@ void test_func_exit_is_told_once(void) {
                                     "    if c {\n        return 1\n    }\n"
                                     "    return 2\n}\n");
     Iron_FlowClient c = { &t, 1, tr_init, tr_copy, tr_join, NULL, NULL, NULL, NULL, NULL,
-                          tr_func_exit, NULL };
+                          tr_func_exit, NULL, NULL };
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     TEST_ASSERT_EQUAL_INT(1, t.exits);
 }
@@ -389,7 +434,7 @@ static Iron_FlowClosureAction da_closure(Iron_Flow *f, void *s, Iron_Node *n,
 
 static Iron_FlowClient da_client(Assigned *a) {
     Iron_FlowClient c = { a, sizeof(uint64_t), da_init, da_copy, da_join, da_declare, da_expr,
-                          da_stmt, NULL, da_closure, NULL, NULL };
+                          da_stmt, NULL, da_closure, NULL, NULL, NULL };
     return c;
 }
 
@@ -642,7 +687,7 @@ void test_a_join_that_never_settles_is_an_error_not_a_hang(void) {
     Tracer t;
     memset(&t, 0, sizeof(t));
     Iron_Program *p = parse(PRELUDE "func t(c: Bool) {\n    while c {\n        note(1)\n    }\n}\n");
-    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, never_settles, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    Iron_FlowClient c = { &t, 1, tr_init, tr_copy, never_settles, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
     TEST_ASSERT_FALSE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
 }
 
@@ -861,7 +906,7 @@ static uint8_t left_by_condition(const char *body) {
     snprintf(src, sizeof(src), PRELUDE "func t(a: Int) {\n%s}\n", body);
     Iron_Program *p = parse(src);
     Iron_FlowClient c = { NULL, 1, le_init, le_copy, le_join, NULL, NULL, NULL, NULL, NULL,
-                          le_done, le_exit };
+                          le_done, le_exit, NULL };
     le_result = 2;
     TEST_ASSERT_TRUE(iron_flow_run(&c, func_named(p, "t"), &arena, NULL));
     return le_result;
@@ -903,6 +948,7 @@ int main(void) {
     RUN_TEST(test_a_finite_loop_can_need_more_than_the_default_pass_limit);
     RUN_TEST(test_deeply_nested_loops_terminate);
     RUN_TEST(test_cancel_flag_stops_the_engine);
+    RUN_TEST(test_full_expressions_end_after_their_statement);
     RUN_TEST(test_liveness_straight_line);
     RUN_TEST(test_liveness_across_loop_iterations_and_branches);
     RUN_TEST(test_liveness_drop_defer_and_closures);
