@@ -1,0 +1,46 @@
+-- #3081: a list of numbers that is sorted or reversed leaves no view on
+-- another value: views of it read the slots, and a call that has an element
+-- by value goes on. A function that sorts numbers may be given to a function
+-- value read out of storage.
+var fixed: [Int; 3] = [3, 1, 2]
+var grown: [Int] = [3, 1, 2]
+func order() {
+    fixed.sort()
+    grown.sort()
+}
+func turn() {
+    fixed.reverse()
+    grown.reverse()
+}
+func run(f: func() -> Void) { f() }
+func after(x: Int, f: func() -> Void) -> Int {
+    f()
+    return x
+}
+func total(v: View[Int], f: func() -> Void) -> Int {
+    var t = v[0] * 100
+    for x in v {
+        f()
+        t += x
+    }
+    return t + v[2] * 1000
+}
+//iron:borrow
+func dispatch() {
+    var runs: [func(func() -> Void) -> Void] = []
+    runs.push(run)
+    runs[0](order)
+    runs[0](turn)
+}
+//iron:borrow
+func main() {
+    val a = fixed.view()
+    val b = grown.view()
+    order()
+    println("{a[0]} {b[2]}")
+    println("{after(a[0], turn)} {after(b[0], turn)}")
+    println("{a[0]} {b[0]}")
+    println("{total(a, order)} {total(b, order)}")
+    dispatch()
+    println("{fixed[0]} {grown[0]}")
+}
