@@ -1,0 +1,30 @@
+-- The same where the value that is replaced has a `drop` block: it lies in
+-- what the call was lent, and the program stops before the block runs.
+interface S { readonly func tell() -> String }
+object A impl S { var t: String
+    init(n: Int) { self.t = "strategy number {n} long enough for the heap" }
+    readonly func tell() -> String { return self.t } }
+nocopy object K { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop k {self.n}") } }
+object B impl S { var k: K
+    init(n: Int) { self.k = K(n) }
+    readonly func tell() -> String { return "b {self.k.n}" } }
+object Engine { var s: S
+    var n: Int
+    init(s: Int) { self.s = pick(s)
+        self.n = s }
+    drop { println("drop engine {self.n}") } }
+func pick(i: Int) -> S { if i > 10 { return B(i) }
+    return A(i) }
+object Desk { var e: Engine
+    var l: String
+    init(i: Int) { self.e = Engine(i)
+        self.l = "desk {i} long enough for the heap xxxx" } }
+func look(d: Desk, f: func() -> Void) -> String {
+    f()
+    return "{d.e.s.tell()} {d.e.n}" }
+func main() {
+  var d = Desk(11)
+  println(look(d, func() { d.e.s = A(2) }))
+  println("end") }

@@ -1,0 +1,12 @@
+drop 1
+drop 7
+b
+drop 1
+name number 20 long enough for the heap name number 20 long enough for the heap
+drop 1
+drop 20
+name number 21 long enough for the heap name number 21 long enough for the heap
+drop 1
+drop 21
+end b
+drop 22
