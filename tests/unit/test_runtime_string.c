@@ -78,6 +78,41 @@ void test_string_equals_different_length(void) {
     TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
 }
 
+/* The lengths are compared where the texts are (#3457): the answer is that of
+ * the function for every pair of lengths around the inline limit, for texts
+ * that differ in the first or the last byte, and for an empty text whose
+ * other bytes are not zero. */
+void test_string_equals_inline_is_the_function(void) {
+    static const size_t lens[] = { 0, 1, 22, 23, 24, 25, 60 };
+    char bytes[64];
+    memset(bytes, 'a', sizeof bytes);
+    for (size_t i = 0; i < sizeof lens / sizeof *lens; i++) {
+        for (size_t j = 0; j < sizeof lens / sizeof *lens; j++) {
+            Iron_String a = iron_string_from_cstr(bytes, lens[i]);
+            Iron_String b = iron_string_from_cstr(bytes, lens[j]);
+            TEST_ASSERT_EQUAL(lens[i] == lens[j], iron_string_equals(&a, &b));
+            TEST_ASSERT_EQUAL((iron_string_equals)(&a, &b), iron_string_equals(&a, &b));
+            iron_string_release(&b);
+            if (lens[j] == 0) {
+                memset(&b, 0x7e, sizeof b);
+                b.sso.len = 0;
+                b.heap.flags = 0;
+                TEST_ASSERT_EQUAL(lens[i] == 0, iron_string_equals(&a, &b));
+            } else {
+                size_t at[2] = { 0, lens[j] - 1 };
+                for (int k = 0; k < 2; k++) {
+                    bytes[at[k]] = 'b';
+                    b = iron_string_from_cstr(bytes, lens[j]);
+                    bytes[at[k]] = 'a';
+                    TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
+                    iron_string_release(&b);
+                }
+            }
+            iron_string_release(&a);
+        }
+    }
+}
+
 void test_concat_sso(void) {
     Iron_String a   = iron_string_from_cstr("hello", 5);
     Iron_String b   = iron_string_from_cstr(" world", 6);
@@ -611,6 +646,42 @@ void test_codepoint_count_matches_steps_for_any_bytes(void) {
     }
 }
 
+/* Long text that is not ASCII is counted by several walks side by side
+ * (#3322), each from a guessed start. The count must be the plain one for
+ * arbitrary bytes, for walks that never meet (one length of sequence
+ * throughout, begun out of step) and for every length around a chunk. */
+void test_codepoint_count_of_long_text_matches_steps(void) {
+    enum { SIZE = 60000 };
+    char *text = (char *)malloc(SIZE);
+    TEST_ASSERT_NOT_NULL(text);
+    uint32_t r = 99;
+    static const char *const pattern[] = {
+        "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80", "\x80", "\xFF", "\xC3",
+        "\xE2", "a\xC3\xA9", "\xE2\x82\xAC\xC3\xA9", "\xF0\x9F\x98\x80z", "\xF0\x80\x80\xE0" };
+    enum { PATTERNS = sizeof pattern / sizeof pattern[0] };
+    for (size_t kind = 0; kind < PATTERNS + 3; kind++) {
+        size_t period = kind < PATTERNS ? strlen(pattern[kind]) : 0;
+        for (size_t i = 0; i < SIZE; i++) {
+            r = r * 1664525u + 1013904223u;
+            if (period) text[i] = pattern[kind][i % period];
+            else if (kind == PATTERNS) text[i] = (char)(r >> 24);
+            else if (kind == PATTERNS + 1) text[i] = (char)((r >> 24) | 0x80);
+            else text[i] = (char)(i / 700 % 2 ? 'x' : r >> 24);
+        }
+        for (size_t round = 0; round < 60; round++) {
+            r = r * 1664525u + 1013904223u;
+            size_t n = round < 40 ? 16384 * (1 + round % 3) + round - 20 : (r >> 8) % SIZE;
+            size_t from = (r >> 4) % 5;
+            if (from + n > SIZE) from = 0;
+            Iron_String whole = iron_string_from_cstr(text + from, n);
+            TEST_ASSERT_EQUAL_UINT64(count_by_steps(text + from, n),
+                                     iron_string_codepoint_count(&whole));
+            iron_string_release(&whole);
+        }
+    }
+    free(text);
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -625,9 +696,11 @@ int main(void) {
     RUN_TEST(test_characters_are_counted_when_asked_and_once);
     RUN_TEST(test_codepoint_count_utf8);
     RUN_TEST(test_codepoint_count_matches_steps_for_any_bytes);
+    RUN_TEST(test_codepoint_count_of_long_text_matches_steps);
     RUN_TEST(test_string_equals_same);
     RUN_TEST(test_string_equals_different);
     RUN_TEST(test_string_equals_different_length);
+    RUN_TEST(test_string_equals_inline_is_the_function);
     RUN_TEST(test_concat_sso);
     RUN_TEST(test_concat_heap);
     RUN_TEST(test_intern_deduplicates);

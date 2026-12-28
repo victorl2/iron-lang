@@ -1,0 +1,10 @@
+-- @expected-error: E0286
+-- A function does not give the arena of a field to its caller (#1872).
+object Pool1 {
+    val a: Arena
+}
+func inner(p: Pool1) -> Arena { return p.a }
+func main() {
+    val p = Pool1(Arena(1024))
+    println("{inner(p).capacity()}")
+}
