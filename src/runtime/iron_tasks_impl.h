@@ -52,6 +52,11 @@ void AnnotateIgnoreReadsBegin(const char *file, int line);
 void AnnotateIgnoreReadsEnd(const char *file, int line);
 void AnnotateIgnoreWritesBegin(const char *file, int line);
 void AnnotateIgnoreWritesEnd(const char *file, int line);
+/* OpenSSL keeps an error queue and random state for each OS thread. Tasks
+ * use them one after the other, which this sanitizer cannot see. */
+__attribute__((weak, used, visibility("default"))) const char *__tsan_default_suppressions(void) {
+    return "race:libcrypto.so\nrace:libssl.so\n";
+}
 /* What `p` stands for is given on here, and taken there. */
 #define VT_GIVES(p) __tsan_release(p)
 #define VT_TAKES(p) __tsan_acquire(p)

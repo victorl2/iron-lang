@@ -88,7 +88,8 @@ in this mode with `IRON_TASKS=virtual` in its environment.
   give way at a lock.
 - The thread sanitizer knows each task as a thread. It does not see the
   scheduler, whose own locks would put every two tasks in an order and hide
-  their races.
+  their races. Races inside OpenSSL are not reported: it keeps state for each
+  OS thread, which tasks share in turn.
 - valgrind and the address sanitizer know the stacks.
 - A debugger shows the tasks that run; one that waits is no thread and is not
   in its list.
