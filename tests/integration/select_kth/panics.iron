@@ -1,0 +1,15 @@
+-- An index outside the range stops the program with the index and the
+-- length (select_kth.sh, #3268).
+import math
+
+func main(args: [String]) {
+    var xs = [3, 1, 2]
+    var empty: [Int] = []
+    println("before")
+    val which = args[0]
+    if which == "past" { println("{Math.select_kth(xs.view_mut(), 3)}") }               -- @case past | index: 3 bound: 3
+    if which == "negative" { println("{Math.select_kth(xs.view_mut(), -1)}") }          -- @case negative | index: -1 bound: 3
+    if which == "empty" { println("{Math.select_kth(empty.view_mut(), 0)}") }           -- @case empty | index: 0 bound: 0
+    if which == "part" { println("{Math.select_kth(xs.view_mut().slice(0, 2), 2)}") }   -- @case part | index: 2 bound: 2
+    println("after")
+}

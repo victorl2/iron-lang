@@ -31,6 +31,7 @@
 extern char **environ;
 #endif
 
+#include "cli/json_summary.h"
 #include "cli/toml.h"
 #include "cli/semver.h"
 #include "cli/version.h"
@@ -1530,7 +1531,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
-        "--borrow-audit", NULL };
+        "--borrow-audit", "--format", "--format=", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
@@ -2073,7 +2074,7 @@ static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
-        "--fuzz", "--fuzz=", "--replay", "--replay=", "--allocations", "--allocations=", NULL };
+        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
@@ -2262,7 +2263,7 @@ void iron_project_ml_env(void) {
 
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
-int cmd_project(const char *cmd, int argc, char **argv) {
+static int run_project(const char *cmd, int argc, char **argv) {
     /* --no-c-cache reaches every ironc this command starts through the
      * environment (cc_cache.h); build and run also forward the flag. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
@@ -2302,4 +2303,41 @@ int cmd_project(const char *cmd, int argc, char **argv) {
         return 1;
     }
     return 1;
+}
+
+/* `--format=json` in a package: ironc writes the lines of the diagnostics to
+ * standard output, `iron` the last one. */
+static int json_project(const char *cmd, int argc, char **argv) {
+    const char *tmpdir = getenv("TMPDIR");
+#ifdef _WIN32
+    if (!tmpdir || !*tmpdir) tmpdir = getenv("TEMP");
+    if (!tmpdir || !*tmpdir) tmpdir = ".";
+#else
+    if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
+#endif
+    char path[4200];
+    snprintf(path, sizeof(path), "%s/iron_totals_XXXXXX", tmpdir);
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        fprintf(stderr, "error: --format=json: cannot create a file in %s: %s\n", tmpdir,
+                strerror(errno));
+        return 1;
+    }
+    close(fd);
+#ifdef _WIN32
+    _putenv_s(IRON_JSON_TOTALS_ENV, path);
+#else
+    setenv(IRON_JSON_TOTALS_ENV, path, 1);
+#endif
+    int ret = run_project(cmd, argc, argv);
+    IronJsonTotals totals = { 0 };
+    iron_json_totals_read(path, &totals);
+    unlink(path);
+    iron_json_summary_print(stdout, &totals, ret == 0);
+    return ret;
+}
+
+int cmd_project(const char *cmd, int argc, char **argv) {
+    return iron_json_stream_asked(argc, argv) ? json_project(cmd, argc, argv)
+                                              : run_project(cmd, argc, argv);
 }
