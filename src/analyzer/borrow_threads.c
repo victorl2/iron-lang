@@ -3844,7 +3844,7 @@ static Window run_window(Window w, Iron_Node *root) {
     Iron_FlowClient client = { &w, sizeof(WindowState) + bytes, window_init,
         window_copy, window_join, window_declare, window_node, window_node,
         w.rc || w.pub ? window_scope_exit : NULL, window_closure, window_exit,
-        w.pub ? window_loop_exit : NULL };
+        w.pub ? window_loop_exit : NULL, NULL };
     if (!iron_flow_run(&client, root, &scratch, c->cancel)) w.found = NULL;
     iron_arena_free(&scratch);
     w.rc = NULL;

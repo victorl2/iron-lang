@@ -484,4 +484,42 @@ for edit in "impl Step |Int" "|D"; do
     "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "swapped (${edit}): a warm cache rejected the first program"; }
 done
 
+# ── An object starts implementing the interface of a local that ends (#3130) ─
+ended_with() {   # $1: what follows `object D `
+    cat > src/main.iron <<IRON
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var xs: [String] = [name(1), name(2)]
+func grow() { for i in range(100) { xs.push(name(i)) } }
+interface Step { func run() -> Int }
+object D $1{
+    val n: Int
+    init() { self.n = 0 }
+    func run() -> Int { return self.n }
+    drop { grow() }
+}
+object Quiet impl Step {
+    val n: Int
+    init() { self.n = 0 }
+    func run() -> Int { return self.n }
+}
+func make() -> Step { return Quiet() }
+func inner() {
+    var v = xs.view()
+    if xs.len() > 1 {
+        val s: Step = make()
+        v = xs.view()
+    }
+    println(v[0].upper())
+}
+func main() { inner() }
+IRON
+}
+ended_with ""
+"${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "ended: the first program was rejected"; }
+ended_with "impl Step "
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "ended: uncached, accepted"
+grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; }
+"${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
+
 echo "borrow_cache_stale OK"
