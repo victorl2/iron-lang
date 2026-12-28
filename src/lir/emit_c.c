@@ -21298,6 +21298,17 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
 }
 
 /* The package whose archive is being written; NULL for a program. */
+/* Whether any emitted code pins the place of an optional's value or an
+ * element of a bounded vector. */
+static bool emit_pins_optional(EmitCtx *ctx) {
+    Iron_StrBuf *code[] = {&ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
+    for (size_t i = 0; i < sizeof(code) / sizeof(code[0]); i++) {
+        const char *text = iron_strbuf_get(code[i]);
+        if (text && (strstr(text, "iron_opt_pin(") || strstr(text, "iron_bvec_pin("))) return true;
+    }
+    return false;
+}
+
 static const char *g_emit_library_package = NULL;
 
 void iron_lir_emit_set_library_package(const char *package) {
@@ -22126,6 +22137,15 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     if (g_emit_library_package && !has_main && !module->test_mode) {
         emit_library_init(&ctx);
     }
+
+    /* A write asks the pins of its thread whether it took the value of an
+     * optional, or an element of a bounded vector, from under a call
+     * (IRON_OPT_PIN_CHECK, #2336). Only generated code pins one: in a program
+     * that never does there is nothing to ask. A library cannot tell what
+     * the program that calls it pins. */
+    if (!g_emit_library_package && !emit_pins_optional(&ctx))
+        iron_strbuf_appendf(&ctx.includes, "#undef IRON_OPT_PIN_CHECK\n"
+                                           "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */
     Iron_StrBuf output = iron_strbuf_create(8192);
