@@ -5914,6 +5914,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_lir_fusion_safety_free(ctx->fusion_safety);
     if (ctx->call_summaries_made)
         iron_lir_func_summaries_free((IronLIR_FuncSummaryEntry *)ctx->call_summaries);
+    hmfree(ctx->self_calls);
     ctx->fusion_safety = NULL;
     hmfree(ctx->monomorphic_collections);
     shfree(ctx->specialization_registry);
