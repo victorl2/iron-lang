@@ -45,6 +45,8 @@
 #       literal (also #2664 and the handle of #2579); a match in a `defer`
 #       block of a round; a match on a value one of whose implementors
 #       keeps the nocopy object in a list or a map of its own.
+#       view_element.iron is a match on an element of a view of an array
+#       and on a part of one (#3172), which was a copy that was dropped.
 #   type_match_lent/default_*.iron  accepted in the default mode only (the
 #       borrow checker rejects the call, E0377): a part of an enum
 #       parameter whose place the caller holds for the call (#2431). What
@@ -121,7 +123,7 @@ for f in "${TESTS}"/integration/type_match_lent/*.iron; do
     *) lent=$((lent + 1)) ;;
     esac
 done
-[ "${lent}" -ge 45 ] || fail "only ${lent} fixtures found"
+[ "${lent}" -ge 46 ] || fail "only ${lent} fixtures found"
 [ "${stops}" -ge 2 ] || fail "no fixture that stops found"
 
 quiet="${TESTS}/integration/type_match_lent_quiet.iron"
