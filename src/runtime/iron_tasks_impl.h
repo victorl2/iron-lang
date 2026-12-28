@@ -1139,8 +1139,13 @@ static bool carrier_runnable(const Carrier *c) {
     return end && end[1] == ' ' && end[2] == 'R';
 }
 
-/* How many carriers block. *picks: the tasks all of them have taken. */
-static int carriers_look(uint64_t *picks) {
+/* How many carriers block. *picks: the tasks all of them have taken. *ran:
+ * did those that are in a task and do not block have a processor for at least
+ * half of the time since the last look? */
+static int carriers_look(uint64_t *picks, bool *ran) {
+    static uint64_t looked;             /* (only the monitor looks) */
+    uint64_t now = vt_now(), time = now - looked, had = 0, wished = 0;
+    looked = now;
     int blocked = 0, n = atomic_load(&s_ncarriers);
     *picks = 0;
     for (int i = 0; i < n; i++) {
@@ -1152,11 +1157,17 @@ static int carriers_look(uint64_t *picks) {
         /* (a schedule does not depend on how fast the machine is) */
         if (!iron_sched_on && atomic_load(&c->clock_known) && clock_gettime(c->clock, &ts) == 0)
             used = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
-        if (in_task && p == c->seen_picks && used == c->seen_time && !carrier_runnable(c)) blocked++;
+        if (in_task && p == c->seen_picks && used == c->seen_time && !carrier_runnable(c)) {
+            blocked++;
+        } else if (in_task && used >= c->seen_time) {
+            had += used - c->seen_time;
+            wished += time;
+        }
         c->seen_picks = p;
         c->seen_time = used;
         *picks += p;
     }
+    *ran = iron_sched_on || had >= wished / 2;
     return blocked;
 }
 
@@ -1170,8 +1181,8 @@ static void *monitor_main(void *arg) {
     (void)arg;
     iron_thread_set_name("iron monitor");
     uint64_t seen = 0, pause = VT_LOOK_NS;
-    int more = 1;
-    bool told = false;
+    int more = 1, stuck_for = 0;
+    bool told = false, ran;
     while (!atomic_load(&s_stopping)) {
         if (atomic_load(&s_nidle) > 0) {
             atomic_store(&s_monitor_sleeps, true);
@@ -1183,22 +1194,27 @@ static void *monitor_main(void *arg) {
                 os_park(&s_monitor_park, VT_NEVER);     /* (woken meanwhile: the token comes) */
             }
             more = 1;
-            (void)carriers_look(&seen);
+            stuck_for = 0;
+            (void)carriers_look(&seen, &ran);
             pause = VT_AGAIN_NS;
             continue;
         }
         iron_sched_why("work", NULL);
         (void)os_park(&s_monitor_park, vt_now() + pause);
         uint64_t picks;
-        int blocked = carriers_look(&picks);
+        int blocked = carriers_look(&picks, &ran);
         if (atomic_load(&s_nidle) == 0) fds_look(true);
         bool held = atomic_load(&s_nidle) == 0 && (work_visible() || atomic_load(&s_due) <= vt_now());
         bool stuck = picks == seen;
         seen = picks;
         int count = carriers_count();
         int wanted = held ? s_carriers_base - (count - blocked) : 0;
-        /* (a millisecond in one task is no sign of a long one) */
-        if (held && stuck && pause == VT_LOOK_NS) {
+        /* A millisecond in one task is no sign of a long one. And on a machine
+         * that has too much to do, neither are ten in which the carriers were
+         * not run: one more would wait with them. But ready tasks do not wait
+         * for ever there either: with a thread each they had their turn. */
+        stuck_for = held && stuck ? stuck_for + 1 : 0;
+        if (held && stuck && pause == VT_LOOK_NS && (ran || stuck_for >= 10)) {
             if (wanted < more) wanted = more;
             if (more < 64) more *= 2;
         } else if (!stuck) {

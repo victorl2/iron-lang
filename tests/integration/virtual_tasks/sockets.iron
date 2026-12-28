@@ -143,6 +143,12 @@ func ends() {
     }
     val (first, second) = await a
     println("accepted {first.is_ok()} {second.is_ok()}")
+    for got in [first, second] {
+        match got {
+            Result.Ok(open) -> TcpSocket.close(open)
+            Result.Err(_) -> {}
+        }
+    }
     val b = spawn("accepts again") { return TcpListener.accept(l, LONG) }
     Time.sleep(5)
     TcpListener.close(l)
