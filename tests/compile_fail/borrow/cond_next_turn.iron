@@ -1,0 +1,28 @@
+// The condition is made again by each turn of the loop: the test of the
+// second turn says nothing of the loan the first one made (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func main() {
+    val b = heap P(2)
+    var v = V(b)
+    for i in range(2) {
+        val first = i == 0
+        val a = heap P(1)
+        if not first {
+            println("{v.p.hp}")
+        }
+        if first {
+            v = V(a)
+        }
+        free a
+    }
+    free b
+}

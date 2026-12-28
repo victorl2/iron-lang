@@ -4198,13 +4198,16 @@ object JsonReader {
     // The steps are in iron_json_reader.h, and the layout must match
     // Iron_JsonReader in iron_json.h: the checked text, the first
     // byte of the next token, a bit per open container (the innermost lowest,
-    // 1 for an object), how many of those bits are known, and what the next
-    // token is, as a tape opcode.
+    // 1 for an object), how many of those bits are known, what the next
+    // token is, as a tape opcode, and when that is an Int its value and the
+    // end of its text.
     val text: String
     var pos: Int
     var containers: UInt64
     var known: Int
     var next: Int
+    var number: Int
+    var end: Int
 
     init at_start(text: String) {
         self.text = text
@@ -4212,6 +4215,8 @@ object JsonReader {
         self.containers = 0
         self.known = 0
         self.next = 8
+        self.number = 0
+        self.end = 0
         JsonNative.reader_start(self)
     }
 
