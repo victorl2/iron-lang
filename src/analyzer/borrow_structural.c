@@ -17355,9 +17355,14 @@ const char *iron_borrow_structural_clashes_text(const Iron_Node *decl, Iron_Aren
      * global handle that is pointed elsewhere is asked about by the operand
      * rule alone; and where the summary says that a global is written, which
      * is a number that is written into it.) */
+    /* (In a slice of a program, analyzer/check_ifaces.h, what may change
+     * anything changes globals that are not there to be listed.) */
+    const Iron_OperandWrite *writes = iron_borrow_structural_writes_of(decl);
+    for (int i = 0; iron_origin_in_slice() && i < (int)arrlen(writes); i++)
+        if (writes[i].kind == IRON_OPW_ALL) inexact = true;
     const Iron_BorrowSummary *s = iron_borrow_summary_of(g_effect_summaries, decl);
     if (!inexact && (arrlen(lists[0]) + arrlen(lists[1]) > 0 ||
-                     arrlen(iron_borrow_structural_writes_of(decl)) > 0 ||
+                     arrlen(writes) > 0 ||
                      (s && (s->writes_globals || s->written_global_count > 0))))
         iron_strbuf_append(&out, "exact; ", 7);
     const char *got = iron_strbuf_get(&out);
