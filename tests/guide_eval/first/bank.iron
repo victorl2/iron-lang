@@ -1,0 +1,79 @@
+enum BankError {
+    UnknownAccount(String),
+    InsufficientFunds(Int),
+    InvalidAmount,
+}
+
+object Bank {
+    var balances: Map[String, Int]
+
+    init() {
+        self.balances = Map[String, Int]()
+    }
+
+    func open(name: String, cents: Int) {
+        self.balances.put(name, cents)
+    }
+
+    readonly func balance(name: String) -> Int {
+        return self.balances.get_or(name, 0)
+    }
+
+    func deposit(name: String, cents: Int) -> Result[Void, BankError] {
+        if cents <= 0 { return Result.Err(BankError.InvalidAmount) }
+        val have = self.balances.find(name)
+        if have == null { return Result.Err(BankError.UnknownAccount(name)) }
+        self.balances.put(name, have + cents)
+        return Result.Ok()
+    }
+
+    func withdraw(name: String, cents: Int) -> Result[Void, BankError] {
+        if cents <= 0 { return Result.Err(BankError.InvalidAmount) }
+        val have = self.balances.find(name)
+        if have == null { return Result.Err(BankError.UnknownAccount(name)) }
+        if have < cents { return Result.Err(BankError.InsufficientFunds(cents - have)) }
+        self.balances.put(name, have - cents)
+        return Result.Ok()
+    }
+
+    // Every check comes before the first change, so a failed transfer
+    // changes nothing.
+    func transfer(source: String, target: String, cents: Int) -> Result[Void, BankError] {
+        if cents <= 0 { return Result.Err(BankError.InvalidAmount) }
+        val have = self.balances.find(source)
+        if have == null { return Result.Err(BankError.UnknownAccount(source)) }
+        val other = self.balances.find(target)
+        if other == null { return Result.Err(BankError.UnknownAccount(target)) }
+        if have < cents { return Result.Err(BankError.InsufficientFunds(cents - have)) }
+        self.balances.put(source, have - cents)
+        self.balances.put(target, other + cents)
+        return Result.Ok()
+    }
+}
+
+func describe(e: BankError) -> String {
+    return match e {
+        BankError.UnknownAccount(name) -> "unknown account: {name}"
+        BankError.InsufficientFunds(missing) -> "insufficient funds: missing {missing}"
+        BankError.InvalidAmount -> "invalid amount"
+    }
+}
+
+func report(r: Result[Void, BankError]) {
+    match r {
+        Result.Ok(_) -> println("ok")
+        Result.Err(e) -> println(describe(e))
+    }
+}
+
+func main() {
+    var bank = Bank()
+    bank.open("ana", 10000)
+    bank.open("bob", 500)
+    report(bank.transfer("ana", "bob", 2500))
+    report(bank.transfer("bob", "ana", 5000))
+    report(bank.transfer("ana", "eve", 1))
+    report(bank.deposit("ana", -5))
+    println("ana {bank.balance("ana")}")
+    println("bob {bank.balance("bob")}")
+}
