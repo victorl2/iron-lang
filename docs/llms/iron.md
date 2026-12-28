@@ -600,6 +600,17 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The end of a task handle waits for its task: a `val t = spawn(...)` that is
+not awaited is waited for where `t` goes out of scope, on an early `return` or
+`try` too, and wherever else a handle ends (a field, a list, an optional set to
+`null`). A `spawn` written as a statement, or `val _ = spawn(...)`, is waited
+for by nothing, and the end of `main` stops it. A handle waits for ever when
+its task cannot finish there: do not hold `val g = m.lock()` declared before
+the handle of a task that locks `m` (declare the handle first), and do not
+return before the `send` the task waits for.
+<!-- /unreleased -->
+
 ## Standard library
 
 Import a module by its lowercase name, then call its functions on the

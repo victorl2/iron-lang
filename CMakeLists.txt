@@ -2500,6 +2500,19 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "tasks_at_exit_memcheck (OK|SKIPPED)")
     endif()
+    # The end of a task handle waits for the task (#3296): the shapes that
+    # wait for ever, a panic and OS.exit under a live handle, and the
+    # fixtures under valgrind and the thread sanitizer.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_handle_end
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/task_handle_end.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_handle_end PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "task_handle_end OK"
+            SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
