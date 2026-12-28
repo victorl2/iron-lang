@@ -9151,6 +9151,15 @@ the program has ("Values that hide state" below).
   both are new objects held by locals. Uses under one lock (`val g =
   m.lock()` before each, on the same `m`) are ordered.
 
+  A view is a part of what it was taken of, anywhere in it, so a use of a
+  view taken before the task is a use of the list. An element assigned,
+  `fill()` and `copy_from()` write it, and so does a call that is given a
+  `ViewMut` for a `ViewMut` parameter, unless the body of the function
+  shows that it only reads through it; a call through an interface or an
+  unknown function value always does. A view given for a `View` parameter
+  is only read. A view that a function hands back, or leaves in a `var`
+  view parameter, is a view of what the function was given.
+
   Two parameters, or a parameter and a global, are one value only when a
   caller makes them so. The function is accepted, and the call that gives
   it one value under both names is the error, through any number of

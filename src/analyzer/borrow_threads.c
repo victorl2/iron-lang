@@ -2263,7 +2263,7 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         if (!s->active || !iron_flow_final(f)) return;
         arrput(*w->beside, n);
         CallArgs called = call_args(w->c->summaries, n);
-        callback_access(w, n, &called);
+        callback_access(w, s, n, &called);
         return;
     }
     if (w->holders && s->active && iron_flow_final(f) && !w->found) {
