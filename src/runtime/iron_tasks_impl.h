@@ -1540,11 +1540,11 @@ void iron_mutex_lock(iron_mutex_t *lock) {
     uint32_t free_ = 0;
     if (!atomic_compare_exchange_strong_explicit(&m->state, &free_, 1, memory_order_acquire,
                                                  memory_order_relaxed)) mutex_lock_slow(m);
+    VT_TAKES(m);
     if (__builtin_expect(iron_sched_on, 0)) {
         mutex_name(m->holder, sizeof(m->holder));
         m->holder_id = mutex_who();
     }
-    VT_TAKES(m);
 }
 
 void iron_mutex_unlock(iron_mutex_t *lock) {
