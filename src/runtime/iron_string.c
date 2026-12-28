@@ -79,6 +79,15 @@ static size_t count_codepoints(const char *data, size_t byte_len) {
     size_t count = 0;
     size_t i = 0;
     while (i < byte_len) {
+        /* A block with no byte above 127 is as many characters as bytes. */
+        while (byte_len - i >= 32) {
+            uint64_t w[4];
+            memcpy(w, data + i, sizeof w);
+            if ((w[0] | w[1] | w[2] | w[3]) & UINT64_C(0x8080808080808080)) break;
+            i += 32;
+            count += 32;
+        }
+        if (i >= byte_len) break;
         unsigned char c = (unsigned char)data[i];
         if      ((c & 0x80) == 0x00) { i += 1; }
         else if ((c & 0xE0) == 0xC0) { i += 2; }
@@ -236,11 +245,34 @@ size_t iron_string_codepoint_count(const Iron_String *s) {
     return count_codepoints(s->sso.data, (size_t)s->sso.len);
 }
 
-bool iron_string_equals(const Iron_String *a, const Iron_String *b) {
+/* memcmp(a, b, n) == 0. A short text (a key, a name) is compared without a
+ * call: its first and its last bytes, which overlap. */
+static inline bool iron__same_bytes(const char *a, const char *b, size_t n) {
+    if (n > 16) return memcmp(a, b, n) == 0;
+    if (n >= 8) {
+        uint64_t x[2], y[2];
+        memcpy(&x[0], a, 8);
+        memcpy(&x[1], a + n - 8, 8);
+        memcpy(&y[0], b, 8);
+        memcpy(&y[1], b + n - 8, 8);
+        return !((x[0] ^ y[0]) | (x[1] ^ y[1]));
+    }
+    if (n >= 4) {
+        uint32_t x[2], y[2];
+        memcpy(&x[0], a, 4);
+        memcpy(&x[1], a + n - 4, 4);
+        memcpy(&y[0], b, 4);
+        memcpy(&y[1], b + n - 4, 4);
+        return !((x[0] ^ y[0]) | (x[1] ^ y[1]));
+    }
+    return !n || (a[0] == b[0] && a[n / 2] == b[n / 2] && a[n - 1] == b[n - 1]);
+}
+
+bool (iron_string_equals)(const Iron_String *a, const Iron_String *b) {
     size_t la = iron_string_byte_len(a);
     size_t lb = iron_string_byte_len(b);
     if (la != lb) return false;
-    return memcmp(iron_string_cstr(a), iron_string_cstr(b), la) == 0;
+    return iron__same_bytes(iron_string_cstr(a), iron_string_cstr(b), la);
 }
 
 /* Lexicographic order by bytes, which for UTF-8 is code point order.

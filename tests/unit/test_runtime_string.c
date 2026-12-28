@@ -78,6 +78,68 @@ void test_string_equals_different_length(void) {
     TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
 }
 
+/* A text of `len` bytes kept inline when it is short, or behind a pointer to
+ * a block of its own exactly as long as it, as a literal is. */
+static Iron_String kept(const char *text, size_t len, bool behind_pointer, char **block) {
+    *block = NULL;
+    if (!behind_pointer) return iron_string_from_cstr(text, len);
+    *block = malloc(len ? len : 1);
+    TEST_ASSERT_NOT_NULL(*block);
+    memcpy(*block, text, len);
+    return (Iron_String){.heap = {.data = *block, .byte_length = (uint32_t)len, .flags = 0x03}};
+}
+
+/* Every length, every way the two are kept, and a difference at every place. */
+void test_string_equals_every_length(void) {
+    char text[64], other[64];
+    for (size_t len = 0; len <= 40; len++) {
+        for (size_t i = 0; i < len; i++) text[i] = (char)(i * 37 + len);
+        for (int way = 0; way < 4; way++) {
+            char *block_a, *block_b;
+            Iron_String a = kept(text, len, way & 1, &block_a);
+            Iron_String b = kept(text, len, way & 2, &block_b);
+            TEST_ASSERT_TRUE(iron_string_equals(&a, &b));
+            TEST_ASSERT_TRUE((iron_string_equals)(&a, &b));
+            iron_string_release(&b);
+            free(block_b);
+            for (size_t at = 0; at < len; at++) {
+                memcpy(other, text, len);
+                other[at] ^= (char)(1 << at % 8);
+                b = kept(other, len, way & 2, &block_b);
+                TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
+                TEST_ASSERT_FALSE((iron_string_equals)(&a, &b));
+                iron_string_release(&b);
+                free(block_b);
+            }
+            if (len > 0) {
+                b = kept(text, len - 1, way & 2, &block_b);
+                TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
+                TEST_ASSERT_FALSE((iron_string_equals)(&a, &b));
+                iron_string_release(&b);
+                free(block_b);
+            }
+            iron_string_release(&a);
+            free(block_a);
+        }
+    }
+}
+
+/* The characters of a text with a wide one at every place. */
+void test_codepoint_count_every_place(void) {
+    static const char *const wide[] = {"", "\xC3\xA9", "\xE6\xBC\xA2", "\xF0\x9F\x98\x80"};
+    char text[160];
+    for (size_t before = 0; before <= 70; before++)
+        for (size_t after = 0; after <= 70; after += 7)
+            for (size_t w = 0; w < 4; w++) {
+                size_t n = strlen(wide[w]);
+                memset(text, 'a', sizeof text);
+                memcpy(text + before, wide[w], n);
+                Iron_String s = iron_string_from_cstr(text, before + n + after);
+                TEST_ASSERT_EQUAL_size_t(before + after + (n > 0), iron_string_codepoint_count(&s));
+                iron_string_release(&s);
+            }
+}
+
 void test_concat_sso(void) {
     Iron_String a   = iron_string_from_cstr("hello", 5);
     Iron_String b   = iron_string_from_cstr(" world", 6);
@@ -544,6 +606,8 @@ int main(void) {
     RUN_TEST(test_string_equals_same);
     RUN_TEST(test_string_equals_different);
     RUN_TEST(test_string_equals_different_length);
+    RUN_TEST(test_string_equals_every_length);
+    RUN_TEST(test_codepoint_count_every_place);
     RUN_TEST(test_concat_sso);
     RUN_TEST(test_concat_heap);
     RUN_TEST(test_intern_deduplicates);
