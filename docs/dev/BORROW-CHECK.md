@@ -17899,9 +17899,92 @@ three modes and reads freed memory when it is built without the rule. Its
 near misses are accepted and run clean. Two stores of one field in an
 `init` are E0377 as well, though the block does not run there yet (#1758).
 
-Not followed: a local that ends with an inner block, under a view taken in
-the block and kept in a variable outside it (#3130). The end of a scope is
-no event of the flow either.
+A value that ends without an assignment is the next section.
+
+### The end of a scope and of an expression (#3130)
+
+`if c { val d = D(); v = xs.view() }` and then `v[0]`: `d` ends with the
+block, its `drop` block grows `xs`, and `v` read freed memory in every
+build. The blocks of `D` counted at `D()`, where the value is made, and
+the view is taken after that. The flow of `view_check.c` had an event for
+expressions and assignments and none for an end.
+
+**The events.** `Iron_ViewLive.live_end` is `live` for an end
+(`Iron_ViewEnd`), which carries the blocks it runs; `may_end` says once for
+each end whether they change anything away from their value at all:
+
+| End | Where | What owns the value |
+|---|---|---|
+| a local | `scope_exit`, last declared first | a `val` or a `var`, by its type (`iron_borrow_blocks_of_local`); the parts of a tuple written `_` are one binding without a name |
+| a payload | `scope_exit` of the arm | the binding, when naming the type copies it; a type that is never copied implicitly is lent, and ends with the arm only when the subject was replaced meanwhile (`iron_borrow_blocks_of_payload`) |
+| a round | `scope_exit` of the loop | the variable of a loop over a map or a set, which copies each entry out unless it has a part that cannot be copied; an element of a list or an array is only named (`iron_borrow_blocks_of_round`) |
+| an argument | the return of the call | a value made for the call, but for one that cannot be copied, which lasts to the end of the expression |
+| a temporary | `Iron_FlowClient.full_expr`, new | what the expression makes and the statement does not keep |
+| what a `for` or a `match` is entered with | `full_expr` with `left` | the value it runs over or matches on, not what was made on the way to it; for a `match` also the temporary that a view or a pointer without a name in the subject is of, which the generated code keeps to the end of the match (`iron_borrow_blocks_of_match_sources`, the walk of `subject_bind_sources`, #3142) |
+
+`full_expr` is told of an initializer, the value and the target of an
+assignment, the value of a `return`, an expression that is a statement, a
+condition, an iterable and a subject, once the statement took effect, and
+where a `try` in the middle of the expression returns. The iterable and the
+subject themselves stay until the statement is left, also by `break` or
+`return`: the engine keeps a frame for them that is no scope. A client that
+does not ask for `full_expr` sees nothing of this. The blocks of the last
+three rows come from `iron_borrow_blocks_of_temporaries`.
+
+**What is kept for a call or a loop.** `pick(held, renew(), xs.view())`
+keeps the value it read out of `held` until it returns, and a `for` over an
+array of fixed size or a bounded vector runs over a copy of it. Both give
+back a reference that is the last one only when the place was changed
+meanwhile, which is what the operand rule asks: `iron_borrow_kept_operands`
+runs its comparison and returns the operands and the loops it finds,
+without reporting them (`Iron_ViewLive.kept`). The place unchanged, nothing
+ends. The variable of a loop over a list counts there as the element it is
+(`round_place`): the round does not keep it.
+
+**What a binding holds.** The state of the flow has two bits for each such
+binding. The first: it may hold a value. `take()`, `clear()` and `take()`
+of a list, a map or a set, `= null`, `= []` and `return d` clear it; an
+assignment, any other use of the name and a call that is given the name
+(`d.push(f(d.take()))`) set it, and a join keeps it when one path does.
+
+The second is for what several can hold: the value behind a `shared`
+handle, what a function value captured, the lock of a guard, a payload that
+is lent. `val d = h` ends a reference, and runs the block only when `h` was
+the other holder and ended first. So the blocks of an end are two lists
+(`Iron_EndBlocks`): `owned`, those of what the binding owns alone, and
+`late`, which are added when something ran since the binding was made that
+may have ended another holder: a call (but for operations that only read,
+`only_reads`), an assignment, `free`, an `await`, a copy that runs a `copy`
+block (`iron_borrow_copies_at`), another end. A binding
+that a lambda or a task names has both bits until its end, and in a
+function that starts a task every binding has the second.
+
+Left out, as no block runs: a `heap` value (`free` is a statement), the
+guard of a lock a `val` holds, a function by its name, the variable a
+lambda captured by its cell, and a second name of what a `val` holds
+(`held_by_val`), which cannot be the last. `val s: Step = D()` runs the
+block of `D`, and not those of the other implementors.
+
+The second walk holds the views at the node the end is written at
+(`end_changes`) and compares each block as `block_changes` does for an
+expression. The blocks of the locals are in the key of the borrow cache as
+those of an assignment are.
+
+`tests/integration/scope_end_drop_view_matrix.py` has 32 kinds of local, 9
+ways to leave a block, 53 other ends and 12 views: each is E0377 in the
+three modes and, when it is built without the rule, reads freed memory or
+stops at the pin of a view held across a function value (#2963). Five
+programs put the view in the hands of a caller, and 51 near misses are
+accepted and run clean.
+
+Rejected though it runs clean: `var s: Step = Quiet()` that is never given
+another value (the type is asked, as for an assignment, #2614); an optional
+that is `null` and was named since; a second name of a handle that is still
+held elsewhere, after a call or an assignment that ended no holder; an
+argument whose call returned before the view was taken in the same
+expression; a `for` over a part of a temporary, or a `match` on one, that is
+copied out (`match make().state`): the temporary ended before the first arm
+or round, and is counted where the statement is left.
 
 ### What an element reached through a view is given (#2998, #2999)
 
