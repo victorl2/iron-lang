@@ -74,12 +74,19 @@ val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
 
 Category: [Input](#input-enums) · raylib: `enum Gesture`
 
-11 bit-flag variants, passed one at a time (Iron enum values do not combine with `|`): `NONE = 0`, `TAP = 1`, `DOUBLETAP = 2`, `HOLD = 4`, `DRAG = 8`, `SWIPE_RIGHT = 16`, `SWIPE_LEFT = 32`, `SWIPE_UP = 64`, `SWIPE_DOWN = 128`, `PINCH_IN = 256`, `PINCH_OUT = 512`.
+11 bit-flag variants, <!-- unreleased -->of which `Gestures.set_enabled` takes a list<!-- /unreleased --><!-- released: passed one at a time (Iron enum values do not combine with `|`) -->: `NONE = 0`, `TAP = 1`, `DOUBLETAP = 2`, `HOLD = 4`, `DRAG = 8`, `SWIPE_RIGHT = 16`, `SWIPE_LEFT = 32`, `SWIPE_UP = 64`, `SWIPE_DOWN = 128`, `PINCH_IN = 256`, `PINCH_OUT = 512`.
 
 ```iron
 Gestures.set_enabled(Gesture.TAP)
 if Gestures.is_detected(Gesture.TAP) { }
 ```
+
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+if Gestures.is_detected(Gesture.TAP) { }
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L585) · [Input reference](/raylib/reference/input.html#gestures)
 
@@ -89,12 +96,19 @@ if Gestures.is_detected(Gesture.TAP) { }
 
 Category: [System](#system-enums) · raylib: `enum ConfigFlags`
 
-16 window/GL flags, passed one at a time (Iron enum values do not combine with `|`): `VSYNC_HINT`, `FULLSCREEN_MODE`, `WINDOW_RESIZABLE`, `WINDOW_UNDECORATED`, `WINDOW_HIDDEN`, `WINDOW_MINIMIZED`, `WINDOW_MAXIMIZED`, `WINDOW_UNFOCUSED`, `WINDOW_TOPMOST`, `WINDOW_ALWAYS_RUN`, `WINDOW_TRANSPARENT`, `WINDOW_HIGHDPI`, `WINDOW_MOUSE_PASSTHROUGH`, `BORDERLESS_WINDOWED_MODE`, `MSAA_4X_HINT`, `INTERLACED_HINT`.
+16 window/GL flags, <!-- unreleased -->of which `Window.set_config_flags`, `set_state` and `clear_state` take a list<!-- /unreleased --><!-- released: passed one at a time (Iron enum values do not combine with `|`) -->: `VSYNC_HINT`, `FULLSCREEN_MODE`, `WINDOW_RESIZABLE`, `WINDOW_UNDECORATED`, `WINDOW_HIDDEN`, `WINDOW_MINIMIZED`, `WINDOW_MAXIMIZED`, `WINDOW_UNFOCUSED`, `WINDOW_TOPMOST`, `WINDOW_ALWAYS_RUN`, `WINDOW_TRANSPARENT`, `WINDOW_HIGHDPI`, `WINDOW_MOUSE_PASSTHROUGH`, `BORDERLESS_WINDOWED_MODE`, `MSAA_4X_HINT`, `INTERLACED_HINT`.
 
 ```iron
 Window.set_config_flags(ConfigFlags.VSYNC_HINT)
 Window.init(800, 600, "vsynced")
 ```
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.VSYNC_HINT, ConfigFlags.WINDOW_RESIZABLE])
+Window.init(800, 600, "vsynced")
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L224) · [Window reference](/raylib/reference/window.html)
 
@@ -194,12 +208,19 @@ Category: [Rendering](#render-enums) · raylib: `enum FontType`
 
 Category: [Rendering](#render-enums) · raylib: `enum NPatchLayout`
 
-3 layouts: `NINE_PATCH = 0`, `THREE_PATCH_VERTICAL`, `THREE_PATCH_HORIZONTAL`. `NPatchInfo.layout` is an `Int32` field: it takes the number, not the variant.
+3 layouts: `NINE_PATCH = 0`, `THREE_PATCH_VERTICAL`, `THREE_PATCH_HORIZONTAL`. <!-- unreleased -->The type of `NPatchInfo.layout`.<!-- /unreleased --><!-- released: `NPatchInfo.layout` is an `Int32` field: it takes the number, not the variant. -->
 
 ```iron
 val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
 val np = NPatchInfo(src, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
+
+<!-- unreleased -->
+```iron
+val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(src, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+```
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L615) · [Textures reference](/raylib/reference/tex.html)
 

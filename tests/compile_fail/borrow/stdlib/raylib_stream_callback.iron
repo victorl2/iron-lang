@@ -13,7 +13,7 @@ object Gain {
 func install(stream: AudioStream) {
     var gain = Gain()
     val g: *Gain = gain
-    AudioStream.set_callback(stream, func(buffer: Int, frames: UInt32) {
+    stream.set_callback(func(buffer: Int, frames: UInt32) {
         println("{g.level}")
     })
 }
