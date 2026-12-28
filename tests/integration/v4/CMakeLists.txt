@@ -85,6 +85,17 @@ if(NOT WIN32)
         TIMEOUT 3600)
 endif()
 
+if(NOT WIN32)
+    # A value given to a call by copy leaves its place unaddressed (#3404).
+    add_test(
+        NAME test_value_argument_address_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/value_argument_address_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_value_argument_address_smoke PROPERTIES LABELS "integration" TIMEOUT 600)
+endif()
+
 # Generated C of byte scanning loops and constant tables (#658): inline
 # len() and String byte accessors, unsigned bounds checks, static const
 # tables.
@@ -96,14 +107,6 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_codegen_byte_loops_smoke PROPERTIES LABELS "integration")
-    # A value given to a call by copy leaves its place unaddressed (#3404).
-    add_test(
-        NAME test_value_argument_address_smoke
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/value_argument_address_smoke.sh
-                ${CMAKE_BINARY_DIR}/ironc
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    )
-    set_tests_properties(test_value_argument_address_smoke PROPERTIES LABELS "integration" TIMEOUT 600)
     # The bytes of a String literal are static data whatever its length
     # (#2714): the generated C, and an unoptimized build of the fixture.
     add_test(
