@@ -782,7 +782,7 @@ CZ_INLINE void cz_plan_steps(CzDeflate *z, const uint8_t *data, size_t len, size
             held = (uint32_t)(ml << 11 | before << 3);
         }
         uint64_t whole = cost[i + ml] + len_price[ml];
-        uint64_t less = cost[i + ml - 1] + len_price[ml - 1];
+        uint64_t less = z->cost[i + ml] + z->len_price[ml];   /* one less */
         uint64_t match = (whole < less ? whole : less) + price;
         uint64_t lit = rest + z->lit_price[here & 255];
         uint64_t best = match < lit ? match : lit;

@@ -640,9 +640,14 @@ def whole_buffers(tool, work, quick):
     for name, plain in data.items():
         write(source, plain)
         for level in ((1, 6, 9) if quick else range(1, 10)):
-            got = tool.out("gzip", "pack", source, packed, level=level)
-            result = read(packed)
             tag = "gzip of %s at level %d" % (name, level)
+            if os.path.exists(packed):
+                os.remove(packed)
+            got = tool.out("gzip", "pack", source, packed, level=level)
+            if not os.path.exists(packed):
+                check(False, tag + ": " + got)
+                continue
+            result = read(packed)
             try:
                 ok = got == "ok %d" % len(result) and gzip_strict(result) == plain
             except Exception as problem:
