@@ -34,4 +34,18 @@ Iron_Symbol *iron_walk_to_root_binding(Iron_Node *expr);
  * combined by operators), as the size of a fixed array reads it. */
 bool iron_constant_int_value(Iron_Node *node, long long *out);
 
+/* A Result of the prelude, or the handle of a task whose result is one: a
+ * value that may carry a failure (W0620). Not one inside an optional, a
+ * tuple or a list. */
+bool iron_type_carries_result(const Iron_Type *t);
+
+/* The help of W0620, for a Result and for a task that returns one. */
+#define IRON_HELP_RESULT_LOST \
+    "an Err is dropped here without a trace: handle it with `match`, " \
+    "`try` or `.expect(message)`, or write `val _ = ...` to discard " \
+    "it on purpose"
+#define IRON_HELP_TASK_RESULT_LOST \
+    "an Err the task returns is lost without a trace: handle it inside the task, " \
+    "or bind the handle and `await` it; write `val _ = ...` to discard it on purpose"
+
 #endif /* IRON_TYPECHECK_H */
