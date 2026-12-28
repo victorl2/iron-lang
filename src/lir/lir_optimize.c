@@ -2989,6 +2989,42 @@ static bool instr_may_stop(IronLIR_Func *fn, IronLIR_Instr *in) {
     }
 }
 
+/* Whether `v` is a slot that the C function has a variable of its own for,
+ * holding the value itself. A slot that stands for a captured name has none:
+ * it is a field of the environment. The one of a parameter that is passed by
+ * reference counts only with `reference_param`. */
+static bool slot_is_own_variable(IronLIR_Func *fn, IronLIR_ValueId v, bool reference_param) {
+    if (v == IRON_LIR_VALUE_INVALID || v >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    IronLIR_Instr *slot = fn->value_table[v];
+    return slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.global_name && !slot->alloca.is_boxed &&
+           (reference_param || !slot->alloca.reference_param) && !iron_lir_slot_capture(fn, slot);
+}
+
+/* The subscript that is the only use of `in`, the read of a field that is an
+ * array of fixed size or a bounded vector of numbers: `t.kind[i]`, which is
+ * read where it lies. NULL for any other instruction. */
+static IronLIR_Instr *field_element_read(IronLIR_Func *fn, IronLIR_OptimizeInfo *info, IronLIR_Block *blk,
+                                         IronLIR_Instr *in, int *pos) {
+    if (in->kind != IRON_LIR_GET_FIELD || !in->type || in->type->kind != IRON_TYPE_ARRAY ||
+        !in->type->array.is_bounded || !in->type->array.elem ||
+        (!iron_type_is_numeric(in->type->array.elem) && in->type->array.elem->kind != IRON_TYPE_BOOL))
+        return NULL;
+    ptrdiff_t uc = hmgeti(info->use_counts, in->id);
+    if (uc < 0 || info->use_counts[uc].value != 1 || (ptrdiff_t)in->id >= arrlen(fn->value_table) ||
+        fn->value_table[in->id] != in)
+        return NULL;
+    bool after = false;
+    for (int i = 0; i < blk->instr_count; i++) {
+        IronLIR_Instr *u = blk->instrs[i];
+        if (u == in) after = true;
+        if (after && u->kind == IRON_LIR_GET_INDEX && u->index.array == in->id) {
+            *pos = i;
+            return u;
+        }
+    }
+    return NULL;
+}
+
 void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                                       IronLIR_OptimizeInfo *info) {
     /* Build exclusion sets for values that must NOT be inlined:
@@ -3272,7 +3308,21 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
              * together. Reading one element can use its local directly when
              * the receiver cannot change before the subscript below. */
             bool indexed_bvec_load = false;
-            if (in->type && in->type->kind == IRON_TYPE_ARRAY) {
+            int read_pos = -1;      /* of the subscript that reads the value where it lies */
+            if (field_element_read(fn, info, blk, in, &read_pos)) {
+                indexed_bvec_load = true;
+            } else if (in->kind == IRON_LIR_LOAD && in->type && in->type->kind == IRON_TYPE_OBJECT &&
+                       (ptrdiff_t)in->id < arrlen(fn->value_table) && fn->value_table[in->id] == in) {
+                /* So is the object the field is in: nothing else of it is
+                 * asked for. */
+                ptrdiff_t use = hmgeti(use_site_pos, in->id);
+                IronLIR_Instr *user = use >= 0 ? blk->instrs[use_site_pos[use].value] : NULL;
+                if (user && user->kind == IRON_LIR_GET_FIELD && user->field.object == in->id &&
+                    slot_is_own_variable(fn, in->load.ptr, true) &&
+                    field_element_read(fn, info, blk, user, &read_pos))
+                    indexed_bvec_load = true;
+            }
+            if (!indexed_bvec_load && in->type && in->type->kind == IRON_TYPE_ARRAY) {
                 if (!in->type->array.is_bounded || in->kind != IRON_LIR_LOAD)
                     continue;
                 /* SSA may point this ID at an alias of the actual load.
@@ -3285,12 +3335,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                 IronLIR_Instr *user = blk->instrs[use_site_pos[use].value];
                 if (user->kind != IRON_LIR_GET_INDEX || user->index.array != in->id)
                     continue;
-                IronLIR_ValueId local = in->load.ptr;
-                if (local >= (IronLIR_ValueId)arrlen(fn->value_table)) continue;
-                IronLIR_Instr *slot = fn->value_table[local];
-                if (!slot || slot->kind != IRON_LIR_ALLOCA ||
-                    slot->alloca.global_name || slot->alloca.reference_param || slot->alloca.is_boxed)
-                    continue;
+                if (!slot_is_own_variable(fn, in->load.ptr, false)) continue;
                 indexed_bvec_load = true;
             }
 
@@ -3304,7 +3349,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
             {
                 ptrdiff_t up_idx = hmgeti(use_site_pos, in->id);
                 if (up_idx >= 0) {
-                    int use_pos = use_site_pos[up_idx].value;
+                    int use_pos = read_pos >= 0 ? read_pos : use_site_pos[up_idx].value;
                     bool hazard = false;
                     for (int ki = ii + 1; ki < use_pos && !hazard; ki++) {
                         IronLIR_Instr *k = blk->instrs[ki];
@@ -3339,7 +3384,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                         eligible = false;
                     }
                 }
-                if (in->kind == IRON_LIR_GET_FIELD) {
+                if (in->kind == IRON_LIR_GET_FIELD && !indexed_bvec_load) {
                     IronLIR_ValueId obj = in->field.object;
                     if (obj == IRON_LIR_VALUE_INVALID ||
                         (ptrdiff_t)obj >= arrlen(fn->value_table) ||
