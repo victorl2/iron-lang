@@ -18,13 +18,22 @@
  *     methods of every list, `drop` and `copy` blocks, the stubs of
  *     libraries, declarations that share a name with one of the standard
  *     library;
+ *     (An interface value may be of a type that is added elsewhere, and
+ *     replacing it runs the `drop` blocks of what that type holds; a function
+ *     value may have captured a value of any type.)
  *   - for a function that leads to a task, the whole program: the thread
  *     rule asks what every other function does;
  *   - the standard library's text, the command line, the files it names, the
  *     package's iron.toml, the IRON_ variables, the directory, and this
  *     compiler.
+ * tests/integration/check_reuse_parts.py takes each of these away in turn and
+ * wants an edit to come out wrong; it names the few parts that no edit can
+ * need, which stay as caution.
+ *
  * Names are followed by their spelling, before anything is resolved, so the
- * key can only cover too much. Whatever it cannot tell (a declaration the
+ * key can only cover too much. One thing is not followed: a method name does
+ * not lead to the library's types that have such a method, since the type of
+ * what it is called on is reached by its own name (make_keys). Whatever it cannot tell (a declaration the
  * compiler made, a program that did not parse) is not kept and not reused.
  *
  * Summaries, effects, captures, the capability check, reachability and
@@ -33,7 +42,8 @@
  * Off with --no-cache, --no-borrow-cache, IRON_NO_CACHE=1 or
  * IRON_CHECK_REUSE=off. IRON_CHECK_REUSE=verify looks at every function and
  * fails if one whose key is in the set has something to say.
- * IRON_CHECK_REUSE_TRACE=1 prints the counts. */
+ * IRON_CHECK_REUSE_TRACE=1 prints the counts, =names also the program's
+ * functions that are looked at. */
 #ifndef IRON_CHECK_REUSE_H
 #define IRON_CHECK_REUSE_H
 

@@ -821,6 +821,17 @@ if(NOT WIN32)
   target_link_libraries(ironc_elide_measure iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
 endif()
 
+# A compiler for one test only (#3515): it can make the keys of check_reuse.c
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), to see that the
+# test notices. Never installed or shipped.
+if(NOT WIN32)
+  add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
+                 src/analyzer/check_reuse.c)
+  target_include_directories(ironc_reuse_mutant PRIVATE src)
+  target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
+  target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
+endif()
+
 # ── ironls language server executable (Phase 2 M1 LSP Core) ──────────────────
 # Second binary next to ironc/iron. Links iron_compiler as a PUBLIC static
 # lib so the LSP analyzer output never diverges from the compiler's. Platform
@@ -3943,6 +3954,16 @@ if(Python3_FOUND)
     set_tests_properties(test_check_reuse_edits PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # Each part of the key of such a function, taken away, is noticed.
+    if(NOT WIN32)
+        add_test(NAME test_check_reuse_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_reuse_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+    endif()
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):
 # the probe imports exactly the listed names and runs under Wine.

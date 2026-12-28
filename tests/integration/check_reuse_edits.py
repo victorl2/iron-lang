@@ -7,9 +7,12 @@ one does, after any edit (#3515, src/analyzer/check_reuse.h).
 
 Programs of the corpus (tests/, examples/, apps/ of SRC_DIR), drawn at
 random, are edited at random, one edit on top of another: a line of a body, a
-constant, a name, a signature, a field, a `drop` block, an `impl`, a global,
-an import, a directive, a whole declaration taken out, doubled, moved or
-brought from another program, the file's name, the command line. After every
+constant, a name, a signature, a default, a field, a handle, a `drop` block, an
+`impl`, a patch, a method of an interface, a variant of an enum, a modifier, a
+global, `comptime`, an import, a directive, a whole declaration taken out,
+doubled, moved or brought from another program, the file's name, the command
+line; and the pairs of check_reuse_probes.py, where an edit makes a function
+report something that does not name what was edited. After every
 edit the program is checked by a full check and by one with the table of all
 the states before. Exit status, standard output and standard error have to be
 the same, byte for byte. Every fourth edit it is also checked with
@@ -41,13 +44,17 @@ import shutil
 import subprocess
 import tempfile
 
+from check_reuse_probes import PROBES, numbered
 from stdlib_elide_parity import corpus
 
 TIMEOUT = 600
+LEAVE_OUT = []
 TRACE = re.compile(rb"^check-reuse: (\d+) functions, (\d+) left out\n", re.M)
 OURS = re.compile(rb"^check-reuse: (?!WRONG).*\n", re.M)
 FLAGS = [[], ["--borrow-check=on"], ["--borrow-check=off"], ["--borrow-check=strict"],
-         ["--target=web"], ["--format=json"], ["--warnings-as-errors"]]
+         ["--target=web"], ["--format=json"], ["--warnings-as-errors"], ["--no-borrow-check"],
+         ["--no-strict-v3"], ["--borrow-check=on", "--elide-checks"],
+         ["--borrow-check=on", "--caps-limit=vendor/lib/=none"]]
 TYPES = ["Int", "String", "Bool", "Float", "Int32", "UInt64", "[Int]", "Int?", "func(Int) -> Int"]
 HEAD = re.compile(r"^(?:pub )?(?:nocopy )?(?:threadsafe )?(?:func|object|patch|interface|enum|val|var|test)\b")
 
@@ -55,6 +62,8 @@ HEAD = re.compile(r"^(?:pub )?(?:nocopy )?(?:threadsafe )?(?:func|object|patch|i
 def run(cmd, cwd, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("IRON_CHECK_REUSE")}
     env.update(extra, IRON_BORROW_CACHE_MIN_FUNCS="0")
+    if LEAVE_OUT:
+        env["IRON_CHECK_REUSE_LEAVE_OUT"] = LEAVE_OUT[0]
     try:
         p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=TIMEOUT)
@@ -217,7 +226,102 @@ def e_task(rng, lines, others):
         lines[i] = rng.choice(['    spawn("t") { %s }', "    parallel for t in 0..4 { %s }"]) % body
 
 
-EDITS = [e_constant, e_constant, e_drop_line, e_drop_line, e_double_line, e_swap_lines, e_name,
+def e_probe(rng, lines, others):
+    """A function that gets something to report by an edit it does not name
+    (check_reuse_probes.py): first the program without it, later the edit."""
+    text = "\n".join(lines)
+    there = [(p, int(n)) for p in PROBES for n in
+             (re.findall(r"^// probe %s (\d+)$" % re.escape(p.name), text, re.M) if p.base else [])]
+    if there and rng.random() < 0.75:
+        p, n = rng.choice(there)
+        old, new = numbered(p.old, n), numbered(p.new, n)
+        if old:
+            text = text.replace(old, new) if old in text else text.replace(new, old)
+        elif new in text:
+            text = text.replace(new, "")
+        else:
+            text += "\n" + new
+    else:
+        p, n = rng.choice([p for p in PROBES if p.base]), rng.randrange(1000, 9999)
+        text += "\n// probe %s %d\n%s" % (p.name, n, numbered(p.base, n))
+    lines[:] = text.split("\n")
+
+
+def e_attribute(rng, lines, others):
+    """A word in front of a declaration, or taken from it."""
+    i = pick(rng, lines, r"^\s*(\w+ )*(func|object|interface|var|val) \w+")
+    if i is None:
+        return
+    m = re.match(r"^(\s*)((?:pub |threadsafe |nocopy |readonly |pure |static )*)(.*)$", lines[i])
+    words = m[2].split()
+    word = rng.choice(["pub", "threadsafe", "nocopy", "readonly", "pure"])
+    words = [w for w in words if w != word] if word in words else \
+        sorted(words + [word], key=["pub", "static", "threadsafe", "nocopy", "readonly", "pure"].index)
+    lines[i] = m[1] + "".join(w + " " for w in words) + m[3]
+
+
+def e_handle(rng, lines, others):
+    """A field, parameter or result behind a handle, or no longer."""
+    i = pick(rng, lines, r"(: |-> )(shared |weak |\*)?[A-Z]\w*")
+    if i is not None:
+        lines[i] = re.sub(r"(: |-> )(shared |weak |\*)?([A-Z]\w*)",
+                          lambda m: m[1] + rng.choice(["", "shared ", "*", "?"]) + m[3],
+                          lines[i], count=1)
+
+
+def e_default(rng, lines, others):
+    """The default of a parameter or field: given, changed or taken away."""
+    i = pick(rng, lines, r"\b\w+: (Int|String|Bool)\b( = [^,){]+)?")
+    if i is not None:
+        value = {"Int": "7", "String": '"d"', "Bool": "true"}
+        lines[i] = re.sub(r"(\b\w+: (Int|String|Bool)\b)( = [^,){]+)?",
+                          lambda m: m[1] + ("" if m[3] and rng.random() < 0.5 else
+                                            " = " + value[m[2]]), lines[i], count=1)
+
+
+def e_enum(rng, lines, others):
+    i = pick(rng, lines, r"^(pub )?enum \w+.*\{\s*$")
+    if i is not None and i + 1 < len(lines):
+        if rng.random() < 0.5:
+            lines.insert(i + 1, rng.choice(["    Added,", "    Added(Int),", "    Added = 9,"]))
+        else:
+            lines[i + 1] = re.sub(r"(\w+)( = \d+|\([^)]*\))?", lambda m: m[1] + rng.choice(
+                ["", " = 3", "(Int)", "([Int])"]), lines[i + 1], count=1)
+
+
+def e_comptime(rng, lines, others):
+    i = pick(rng, lines, r"^\s*(pub )?(val|var) \w+(: \w+)? = ")
+    if i is not None:
+        lines[i] = lines[i].replace(" = comptime ", " = ") if " = comptime " in lines[i] else \
+            lines[i].replace(" = ", " = comptime ", 1)
+
+
+def e_interface(rng, lines, others):
+    """A method of an interface, with and without a default body."""
+    i = pick(rng, lines, r"^(pub )?(threadsafe )?interface \w+ \{")
+    if i is not None:
+        method = rng.choice(["func asked() -> Int", "func given() -> Int { return 4 }",
+                             "readonly func given() -> Int { return 5 }"])
+        head, _, rest = lines[i].partition("{")
+        lines[i:i + 1] = [head + "{ " + method] + ([rest] if rest.strip() else [])
+
+
+def e_patch(rng, lines, others):
+    """Something is added to a type from outside its declaration."""
+    text = "\n".join(lines)
+    types = re.findall(r"^(?:\w+ )*object (\w+) ", text, re.M) + ["Int", "String"]
+    faces = re.findall(r"^(?:\w+ )*interface (\w+) ", text, re.M)
+    lines += rng.choice([
+        "patch object %s { readonly func patched() -> Int { return 1 } }",
+        "patch object %s { drop { println(\"gone\") } }",
+        "patch object %s { pub func to_string() -> String { return \"p\" } }",
+        "patch object %%s impl %s { }" % rng.choice(faces or ["Hashable"]),
+    ]).replace("%s", rng.choice(types)).split("\n")
+
+
+EDITS = [e_probe] * 5 + [
+         e_attribute, e_attribute, e_handle, e_default, e_enum, e_comptime, e_interface, e_patch,
+         e_constant, e_constant, e_drop_line, e_drop_line, e_double_line, e_swap_lines, e_name,
          e_name, e_type, e_type, e_parameter, e_modifier, e_member, e_member, e_impl, e_global,
          e_global, e_import, e_directive, e_remove, e_double, e_move, e_bring, e_bring, e_task]
 
@@ -491,7 +595,10 @@ def main():
     ap.add_argument("--seed", type=int, default=3515)
     ap.add_argument("--iron", default="")
     ap.add_argument("--project", default="")
+    ap.add_argument("--leave-out", help="with ironc_reuse_mutant: the part of the key to do "
+                    "without; the test should fail (check_reuse_parts.py)")
     a = ap.parse_args()
+    LEAVE_OUT.extend([a.leave_out] if a.leave_out else [])
     ironc = os.path.abspath(a.ironc)
     iron = os.path.abspath(a.iron or os.path.join(os.path.dirname(ironc), "iron"))
     texts, files = [], corpus(a.src)
