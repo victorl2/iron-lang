@@ -4,7 +4,7 @@
 # written by hand: a module no fixture reports, and why.
 module arena.iron verified=0 vouched=0 foreign=7
 module atomic.iron verified=12 vouched=0 foreign=8
-module binary.iron verified=5 vouched=0 foreign=1
+module binary.iron verified=35 vouched=0 foreign=1
 module box.iron verified=0 vouched=0 foreign=6
 module channel.iron verified=0 vouched=0 foreign=4
 module concurrency.iron verified=0 vouched=2 foreign=2
@@ -48,6 +48,7 @@ module regex_unicode.iron verified=6 vouched=0 foreign=0
 module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
 module string.iron verified=5 vouched=0 foreign=30
+module testing.iron verified=5 vouched=0 foreign=11
 module time.iron verified=71 vouched=0 foreign=11
 module time_zones.iron verified=7 vouched=0 foreign=0
 module tls.iron verified=1 vouched=0 foreign=7

@@ -1,0 +1,46 @@
+-- floats.iron -- parses one number per line and prints a digest of the
+-- bits: Blood's benches/float-url/float, the same output.
+--
+-- usage: floats <file> <iterations>
+import io
+import os
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func main(args: [String]) {
+    if args.len() != 2 {
+        println("usage: floats <file> <iterations>")
+        OS.exit(2)
+    }
+    val iters = args[1].to_int().expect("the iterations are a number")
+    val lines = IO.read_lines(args[0]).expect("the file can be read")
+    var count = 0
+    var mixed: UInt64 = 0
+    var sum: UInt64 = 0
+    for round in range(iters) {
+        for line in lines {
+            if line == "" { continue }
+            match line.to_float() {
+                Result.Ok(x) -> {
+                    count += 1
+                    mixed = mixed ^ x.to_bits()
+                    sum += x.to_bits()
+                }
+                Result.Err(_) -> {
+                    println("not a number: {line}")
+                    OS.exit(1)
+                }
+            }
+        }
+    }
+    println("count={count} xor={hex(mixed)} sum={hex(sum)}")
+}
