@@ -13736,7 +13736,8 @@ and `_` as follow it. A group that took no part gives no text.
 **Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a copy
 of it is a copy of the handle, and any number of tasks may search with one
 at the same time. Asking for groups costs more than asking for the match,
-and `is_match` is the cheapest question. The bound is that of one search: a
+and `is_match` is the cheapest question. A search that is running holds a few
+megabytes at most, which the `Regex` keeps for the next one. The bound is that of one search: a
 pattern such as `a.*z|a`, whose every match looks at the rest of the text
 first, makes `find_all` look at it once for each match.
 

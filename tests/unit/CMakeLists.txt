@@ -2196,7 +2196,15 @@ if(NOT IRON_ENABLE_FUZZING)
     target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
     add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
-    set_tests_properties(regex_fuzz PROPERTIES
+    # The same with so little memory for the states of the automaton that it
+    # runs out of them all the time.
+    add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
+        ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
+    target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
+    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000)
+    target_link_libraries(test_regex_fuzz_small iron_runtime)
+    add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
+    set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
         LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 
