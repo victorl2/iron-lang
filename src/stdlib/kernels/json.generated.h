@@ -283,7 +283,7 @@ return_exit_0_b2:;
 }
 
 int64_t Iron_json_kernel_ryu_scale(int64_t _v1, int64_t *_v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #define _v5 (*_v2)
 #define _v6 (*_v3)
@@ -414,7 +414,7 @@ while_exit_2_b4:;
 }
 
 uint64_t Iron_json_kernel_ryu_digits(uint64_t _v1, int64_t _v2, uint64_t _v3, uint64_t _v4, int64_t _v5, int64_t *_v6) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
     int64_t _v244;
 entry_b1:;
 #undef IRON_SITE
@@ -1120,7 +1120,7 @@ drop_cleanup_21_b23:;
 #if defined(IRON_SIMD_BASELINE) || !(0 || defined(__x86_64__) || defined(__x86_64__) || defined(__aarch64__))
 #define IRON_SIMD_CLONE
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 175
@@ -1357,7 +1357,7 @@ or_merge_15_b17:;
 #define Iron_json_kernel_marks iron__simd_Iron_json_kernel_marks_base
 #define IRON_SIMD_CLONE static
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 175
@@ -1597,7 +1597,7 @@ or_merge_15_b17:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 175
@@ -1841,7 +1841,7 @@ or_merge_15_b17:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 175
@@ -2085,7 +2085,7 @@ or_merge_15_b17:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 48u
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 175
@@ -3803,7 +3803,7 @@ drop_cleanup_3_b5:;
 #if defined(IRON_SIMD_BASELINE) || !(0 || defined(__x86_64__) || defined(__x86_64__) || defined(__aarch64__))
 #define IRON_SIMD_CLONE
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 417
@@ -4676,7 +4676,7 @@ drop_cleanup_119_b121:;
 #define Iron_json_plain_span iron__simd_Iron_json_plain_span_base
 #define IRON_SIMD_CLONE static
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 417
@@ -5552,7 +5552,7 @@ drop_cleanup_119_b121:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 417
@@ -6432,7 +6432,7 @@ drop_cleanup_119_b121:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 417
@@ -7312,7 +7312,7 @@ drop_cleanup_119_b121:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 48u
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 417
@@ -8323,7 +8323,7 @@ if_merge_15_b17:;
 }
 
 __attribute__((always_inline)) int64_t Iron_json_record_digits(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #define _v6 (*_v3)
 #undef IRON_SITE
@@ -8394,7 +8394,7 @@ if_merge_9_b11:;
 #undef _v6
 
 __attribute__((always_inline)) int64_t Iron_json_record_decimal(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, int64_t *_v4, bool *_v5, bool *_v6) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 540
@@ -9293,7 +9293,7 @@ drop_cleanup_3_b5:;
 }
 
 __attribute__((always_inline)) int64_t Iron_json_quote_chunk(Iron_View_uint8_t _v1, int64_t *_v2, Iron_View_uint8_t _v3, bool _v4) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
     int64_t _v250;
     uint8_t _v134;
     int64_t _v140;
@@ -10541,7 +10541,7 @@ if_else_85_b87:;
 }
 
 Iron_JsonTapeAction Iron_json_tape_action(Iron_View_uint8_t _v1, int64_t *_v2, Iron_JsonTapeAction _v3, uint8_t _v4) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 835
@@ -11381,7 +11381,7 @@ drop_cleanup_23_b25:;
 }
 
 __attribute__((always_inline)) int64_t Iron_json_escape_scalar(Iron_View_uint8_t _v1, int64_t _v2, int64_t _v3, int64_t *_v4) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 899
@@ -12955,7 +12955,7 @@ if_merge_65_b67:;
 }
 
 __attribute__((always_inline)) int64_t Iron_json_record_separator(Iron_View_uint8_t _v1, int64_t _v2, uint8_t _v3, bool *_v4) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #define _v8 (*_v4)
 #undef IRON_SITE
