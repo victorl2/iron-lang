@@ -11911,6 +11911,12 @@ effects and of anything that can panic. What is allowed is:
 - `if`, `while`, `match`, local `val` and `var`, `return`;
 - reading a field of an object, tuple or enum value held directly, and
   constructing an object or tuple;
+<!-- unreleased -->
+- making an object with an `init` whose body passes: there, assigning a
+  field of the new object is allowed when the field is a number, `Bool`, a
+  plain enum, or an optional, tuple or object made only of those (an `init`
+  that also prints, writes a global or can panic does not pass);
+<!-- /unreleased -->
 - reading a global;
 - calling a function or method of the program that itself passes, generic
   or not. A recursive function does not pass.
@@ -11943,8 +11949,10 @@ list of the layout its type asks for.
 **Bindings.** The stages need not be in one expression. `val a = xs.map(f)`
 followed by `a.filter(g).sum()` is one chain when `a` has no other reader
 and nothing but argument setup stands between the two calls: constants,
-arithmetic, building the callbacks, constructing an object. Any call or
-other statement in between could change what the earlier stage reads (the
+arithmetic, building the callbacks, constructing an object<!-- unreleased -->, calling a
+function that passes the rule for callbacks (`reduce(Ticks(0), g)`, where
+the `init` of `Ticks` only stores its argument)<!-- /unreleased -->. Any other call or
+statement in between could change what the earlier stage reads (the
 source list, a global), so it ends the chain there, as does a branch or a
 loop between the two calls. The arguments of a later stage count as "in
 between": in `xs.map(f).reduce(next_id(), g)` the call of `next_id` runs
