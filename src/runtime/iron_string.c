@@ -1,3 +1,4 @@
+#define IRON_STRING_COUNT_FUNCTIONS   /* the two functions are defined here */
 #include "iron_runtime.h"
 #include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
