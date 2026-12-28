@@ -93,6 +93,11 @@
     #define M3D_REALLOC RL_REALLOC
     #define M3D_FREE RL_FREE
 
+    // Iron: the pictures of a model are decoded by rtextures.c, not by the older copy of its decoder in m3d.h,
+    // which checks less; m3d.h asks for the header, and uses the inflate function behind it
+    #include "external/stb_image.h"
+    #define M3D_NOTEXTURE
+
     #define M3D_IMPLEMENTATION
     #include "external/m3d.h"           // Model3D file format loading
 #endif
@@ -7129,6 +7134,20 @@ static Model LoadVOX(const char *fileName)
 unsigned char *m3d_loaderhook(char *fn, unsigned int *len) { return LoadFileData((const char *)fn, (int *)len); }
 void m3d_freehook(void *data) { UnloadFileData((unsigned char *)data); }
 
+// Iron: the picture of a texture of a model. m3d_load() leaves the bytes of the file in it, and their count
+// in the width and the height. The bytes are freed here, one that is not a picture is not tried again
+static Image LoadImageM3D(m3dtx_t *texture)
+{
+    Image image = { 0 };
+    int dataSize = (int)(((unsigned int)texture->h << 16) | texture->w);
+
+    if ((texture->d != NULL) && (dataSize > 0)) image = LoadImageFromMemory(".png", texture->d, dataSize);
+    M3D_FREE(texture->d);
+    texture->d = NULL;
+
+    return image;
+}
+
 // Load M3D mesh data
 static Model LoadM3D(const char *fileName)
 {
@@ -7147,6 +7166,9 @@ static Model LoadM3D(const char *fileName)
         unsigned int m3dSize = 0;
         if (dataSize >= 8) memcpy(&m3dSize, fileData + 4, sizeof(m3dSize));
         if ((m3dSize >= 16) && (m3dSize <= (unsigned int)dataSize)) m3d = m3d_load(fileData, m3d_loaderhook, m3d_freehook, NULL);
+
+        // Iron: nor is a model one whose corners are more bytes than a mesh can count
+        if (m3d && (m3d->numface > 0x7fffffff/36)) m3d->errcode = M3D_ERR_BADFILE;
 
         if (!m3d || M3D_ERR_ISFATAL(m3d->errcode))
         {
@@ -7297,7 +7319,7 @@ static Model LoadM3D(const char *fileName)
                     memcpy(&model.meshes[k].colors[l*12 + 8], &m3d->vertex[m3d->face[i].vertex[2]].color, 4);
             }
 
-            if (m3d->face[i].texcoord[0] != M3D_UNDEF)
+            if ((m3d->face[i].texcoord[0] != M3D_UNDEF) && (m3d->face[i].texcoord[1] != M3D_UNDEF) && (m3d->face[i].texcoord[2] != M3D_UNDEF))
             {
                 model.meshes[k].texcoords[l*6 + 0] = m3d->tmap[m3d->face[i].texcoord[0]].u;
                 model.meshes[k].texcoords[l*6 + 1] = 1.0f - m3d->tmap[m3d->face[i].texcoord[0]].v;
@@ -7325,10 +7347,10 @@ static Model LoadM3D(const char *fileName)
             {
                 for (n = 0; n < 3; n++)
                 {
-                    int skinid = m3d->vertex[m3d->face[i].vertex[n]].skinid;
+                    unsigned int skinid = m3d->vertex[m3d->face[i].vertex[n]].skinid;
 
                     // Check if there is a skin for this mesh
-                    if ((skinid != M3D_UNDEF) && (skinid < (int)m3d->numskin))
+                    if ((skinid != M3D_UNDEF) && (skinid < m3d->numskin))
                     {
                         for (j = 0; j < 4; j++)
                         {
@@ -7348,6 +7370,8 @@ static Model LoadM3D(const char *fileName)
         }
 
         // Load materials
+        Image *images = (Image *)RL_CALLOC(m3d->numtexture + 1, sizeof(Image));    // Iron: each is decoded once, by the first that uses it
+
         for (i = 0; i < (int)m3d->nummaterial; i++)
         {
             model.materials[i + 1] = LoadMaterialDefault();
@@ -7393,30 +7417,40 @@ static Model LoadM3D(const char *fileName)
                     {
                         if (prop->type >= 128)
                         {
-                            Image image = { 0 };
-                            image.data = m3d->texture[prop->value.textureid].d;
-                            image.width = m3d->texture[prop->value.textureid].w;
-                            image.height = m3d->texture[prop->value.textureid].h;
-                            image.mipmaps = 1;
-                            image.format = (m3d->texture[prop->value.textureid].f == 4)? PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 :
-                                           ((m3d->texture[prop->value.textureid].f == 3)? PIXELFORMAT_UNCOMPRESSED_R8G8B8 :
-                                           ((m3d->texture[prop->value.textureid].f == 2)? PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA : PIXELFORMAT_UNCOMPRESSED_GRAYSCALE));
+                            int map = -1;
 
                             switch (prop->type)
                             {
-                                case m3dp_map_Kd: model.materials[i + 1].maps[MATERIAL_MAP_DIFFUSE].texture = LoadTextureFromImage(image); break;
-                                case m3dp_map_Ks: model.materials[i + 1].maps[MATERIAL_MAP_SPECULAR].texture = LoadTextureFromImage(image); break;
-                                case m3dp_map_Ke: model.materials[i + 1].maps[MATERIAL_MAP_EMISSION].texture = LoadTextureFromImage(image); break;
-                                case m3dp_map_Km: model.materials[i + 1].maps[MATERIAL_MAP_NORMAL].texture = LoadTextureFromImage(image); break;
-                                case m3dp_map_Ka: model.materials[i + 1].maps[MATERIAL_MAP_OCCLUSION].texture = LoadTextureFromImage(image); break;
-                                case m3dp_map_Pm: model.materials[i + 1].maps[MATERIAL_MAP_ROUGHNESS].texture = LoadTextureFromImage(image); break;
+                                case m3dp_map_Kd: map = MATERIAL_MAP_DIFFUSE; break;
+                                case m3dp_map_Ks: map = MATERIAL_MAP_SPECULAR; break;
+                                case m3dp_map_Ke: map = MATERIAL_MAP_EMISSION; break;
+                                case m3dp_map_Km: map = MATERIAL_MAP_NORMAL; break;
+                                case m3dp_map_Ka: map = MATERIAL_MAP_OCCLUSION; break;
+                                case m3dp_map_Pm: map = MATERIAL_MAP_ROUGHNESS; break;
                                 default: break;
+                            }
+
+                            if (map >= 0)
+                            {
+                                Image *image = &images[prop->value.textureid];
+                                if (m3d->texture[prop->value.textureid].d != NULL) *image = LoadImageM3D(&m3d->texture[prop->value.textureid]);
+
+                                if (image->data != NULL)
+                                {
+                                    // Iron: a second texture of the kind
+                                    Texture2D *texture = &model.materials[i + 1].maps[map].texture;
+                                    if (texture->id != rlGetTextureIdDefault()) UnloadTexture(*texture);
+                                    *texture = LoadTextureFromImage(*image);
+                                }
                             }
                         }
                     } break;
                 }
             }
         }
+
+        for (i = 0; i < (int)m3d->numtexture; i++) UnloadImage(images[i]);
+        RL_FREE(images);
 
         // Load bones
         if (m3d->numbone)
@@ -7428,7 +7462,7 @@ static Model LoadM3D(const char *fileName)
             for (i = 0; i < (int)m3d->numbone; i++)
             {
                 model.skeleton.bones[i].parent = m3d->bone[i].parent;
-                strncpy(model.skeleton.bones[i].name, m3d->bone[i].name, sizeof(model.skeleton.bones[i].name) - 1);
+                if (m3d->bone[i].name != NULL) strncpy(model.skeleton.bones[i].name, m3d->bone[i].name, sizeof(model.skeleton.bones[i].name) - 1);
                 model.skeleton.bindPose[i].translation.x = m3d->vertex[m3d->bone[i].pos].x*m3d->scale;
                 model.skeleton.bindPose[i].translation.y = m3d->vertex[m3d->bone[i].pos].y*m3d->scale;
                 model.skeleton.bindPose[i].translation.z = m3d->vertex[m3d->bone[i].pos].z*m3d->scale;
@@ -7474,6 +7508,7 @@ static Model LoadM3D(const char *fileName)
 
 #if !SUPPORT_GPU_SKINNING
                 // Initialize vertex buffers for CPU skinning
+                if (model.meshes[i].vertexCount == 0) continue;    // Iron: of a material nothing uses
                 memcpy(model.meshes[i].animVertices, model.meshes[i].vertices, model.meshes[i].vertexCount*3*sizeof(float));
                 memcpy(model.meshes[i].animNormals, model.meshes[i].normals, model.meshes[i].vertexCount*3*sizeof(float));
 #endif
@@ -7530,6 +7565,18 @@ static ModelAnimation *LoadModelAnimationsM3D(const char *fileName, int *animCou
             return NULL;
         }
 
+        // Iron: a small file can ask for a pose of every bone every 17 ms of any time
+        unsigned long long transformCount = 0;
+        for (unsigned int a = 0; a < m3d->numaction; a++) transformCount += (unsigned long long)(m3d->action[a].durationmsec/M3D_ANIMDELAY)*(m3d->numbone + 1);
+
+        if (transformCount > MAX_ANIMATION_TRANSFORMS)
+        {
+            TRACELOG(LOG_WARNING, "MODEL: [%s] M3D animations are too long", fileName);
+            m3d_free(m3d);
+            UnloadFileData(fileData);
+            return NULL;
+        }
+
         animations = (ModelAnimation *)RL_CALLOC(m3d->numaction, sizeof(ModelAnimation));
         *animCount = m3d->numaction;
 
@@ -7540,14 +7587,14 @@ static ModelAnimation *LoadModelAnimationsM3D(const char *fileName, int *animCou
 
             animations[a].keyframeCount = m3d->action[a].durationmsec/M3D_ANIMDELAY;
             animations[a].keyframePoses = (Transform **)RL_CALLOC(animations[a].keyframeCount, sizeof(Transform *));
-            strncpy(animations[a].name, m3d->action[a].name, sizeof(animations[a].name) - 1);
+            if (m3d->action[a].name != NULL) strncpy(animations[a].name, m3d->action[a].name, sizeof(animations[a].name) - 1);
 
-            TRACELOG(LOG_INFO, "MODEL: [%s] Loaded animation: %s | Frames: %d | Duration: %fs", fileName, animations[a].name, animations[a].keyframeCount, m3d->action[a].durationmsec);
+            TRACELOG(LOG_INFO, "MODEL: [%s] Loaded animation: %s | Frames: %d | Duration: %fs", fileName, animations[a].name, animations[a].keyframeCount, m3d->action[a].durationmsec/1000.0f);
 
             for (i = 0; i < (int)m3d->numbone; i++)
             {
                 bones[i].parent = m3d->bone[i].parent;
-                strncpy(bones[i].name, m3d->bone[i].name, sizeof(bones[i].name) - 1);
+                if (m3d->bone[i].name != NULL) strncpy(bones[i].name, m3d->bone[i].name, sizeof(bones[i].name) - 1);
             }
 
             // A special, never transformed "no bone" bone, used for boneless vertices

@@ -164,7 +164,7 @@ static bool load_asset(const char *ext, const uint8_t *data, size_t size, const 
         for (int32_t kind = 0; kind < 3; kind++)
             some |= use_glyphs(Iron_font_load_data((struct Iron_Font){0}, list, length, kind == 2 ? 12 : 20, any, kind));
         some |= use_font(Iron_font_from_memory((struct Iron_Font){0}, type, list, length, 20, any));
-    } else if (is_one_of(ext, ".fnt .obj .mtl .gltf .glb .iqm .vox")) {
+    } else if (is_one_of(ext, ".fnt .obj .mtl .gltf .glb .iqm .vox .m3d")) {
         char path[4096];
         snprintf(path, sizeof(path), "%s%s", scratch, ext);
         FILE *file = fopen(path, "wb");

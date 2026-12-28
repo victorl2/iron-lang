@@ -2193,7 +2193,7 @@ M3D_INDEX _m3d_gettx(m3d_t *model, m3dread_t readfilecb, m3dfree_t freecb, char 
     /* see if it's inlined in the model */
     if(model->inlined) {
         for(i = 0; i < model->numinlined; i++)
-            if(!strcmp(fn, model->inlined[i].name)) {
+            if(model->inlined[i].name && !strcmp(fn, model->inlined[i].name)) {
                 buff = model->inlined[i].data;
                 len = model->inlined[i].length;
                 freecb = NULL;
@@ -2228,7 +2228,7 @@ M3D_INDEX _m3d_gettx(m3d_t *model, m3dread_t readfilecb, m3dfree_t freecb, char 
     memset(&model->texture[i], 0, sizeof(m3dtx_t));
     model->texture[i].name = fn;
     if(buff) {
-        if(buff[0] == 0x89 && buff[1] == 'P' && buff[2] == 'N' && buff[3] == 'G') {
+        if(len >= 4 && buff[0] == 0x89 && buff[1] == 'P' && buff[2] == 'N' && buff[3] == 'G') {
 #ifndef M3D_NOTEXTURE
             /* return pixel buffer of the decoded texture */
             memset(&s, 0, sizeof(s));
@@ -2302,13 +2302,32 @@ void _m3d_getpr(m3d_t *model, _unused m3dread_t readfilecb, _unused  m3dfree_t f
 #endif
 }
 /* helpers to read indices from data stream */
-#define M3D_GETSTR(x) do{offs=0;data=_m3d_getidx(data,model->si_s,&offs);x=offs?((char*)model->raw+16+offs):NULL;}while(0)
+/* Iron: a text is inside the header chunk, which ends in a zero */
+#define M3D_GETSTR(x) do{offs=0;data=_m3d_getidx(data,model->si_s,&offs); \
+    if(offs && offs>=model->raw->length-sizeof(m3dhdr_t)){offs=0;bad=1;} \
+    x=offs?((char*)model->raw+16+offs):NULL;}while(0)
+/* Iron: zeros after the data of a model. What is read of one record without a check is less than this */
+#define M3D_PADDING 512
+/* Iron: the faces a model of voxels can have, 640 MB of them: a byte of a file can be 128 voxels */
+#define M3D_MAXVOXELFACE (1<<24)
+/* Iron: numbers are at any address in a file */
+_inline static uint16_t _m3d_u16(const unsigned char *data) { uint16_t v; memcpy(&v, data, sizeof(v)); return v; }
+_inline static uint32_t _m3d_u32(const unsigned char *data) { uint32_t v; memcpy(&v, data, sizeof(v)); return v; }
+_inline static float _m3d_f32(const unsigned char *data) { float v; memcpy(&v, data, sizeof(v)); return v; }
+_inline static double _m3d_f64(const unsigned char *data) { double v; memcpy(&v, data, sizeof(v)); return v; }
+/* Iron: a color of the color map, if it has that many */
+_inline static uint32_t _m3d_cmapcolor(m3d_t *model, uint32_t idx, char *bad)
+{
+    if(!model->cmap) return 0;
+    if(idx >= model->numcmap) { *bad = 1; return 0; }
+    return _m3d_u32((unsigned char*)model->cmap + idx * sizeof(uint32_t));
+}
 _inline static unsigned char *_m3d_getidx(unsigned char *data, char type, M3D_INDEX *idx)
 {
     switch(type) {
         case 1: *idx = data[0] > 253 ? (int8_t)data[0] : data[0]; data++; break;
-        case 2: *idx = *((uint16_t*)data) > 65533 ? *((int16_t*)data) : *((uint16_t*)data); data += 2; break;
-        case 4: *idx = *((int32_t*)data); data += 4; break;
+        case 2: *idx = _m3d_u16(data) > 65533 ? (int16_t)_m3d_u16(data) : _m3d_u16(data); data += 2; break;
+        case 4: *idx = (M3D_INDEX)_m3d_u32(data); data += 4; break;
     }
     return data;
 }
@@ -2410,6 +2429,8 @@ m3d_t *m3d_load(unsigned char *data, m3dread_t readfilecb, m3dfree_t freecb, m3d
 {
     unsigned char *end, *chunk, *buff, weights[8];
     unsigned int i, j, k, l, n, am, len = 0, reclen, offs;
+    uint64_t count;     /* Iron: how many of a thing there would be */
+    char bad = 0;       /* Iron: an index or a text that the file does not have */
 #ifndef M3D_NOVOXELS
     int32_t min_x, min_y, min_z, max_x, max_y, max_z, sx, sy, sz, x, y, z;
     M3D_INDEX edge[8], enorm;
@@ -3224,6 +3245,8 @@ asciiend:
     data += 8;
     if(M3D_CHUNKMAGIC(data, 'P','R','V','W')) {
         /* optional preview chunk */
+        /* Iron: the header chunk is still to come */
+        if(((m3dchunk_t*)data)->length < sizeof(m3dchunk_t) || ((m3dchunk_t*)data)->length > len - sizeof(m3dchunk_t)) goto damaged;
         model->preview.length = ((m3dchunk_t*)data)->length;
         model->preview.data = data + sizeof(m3dchunk_t);
         data += model->preview.length;
@@ -3231,14 +3254,13 @@ asciiend:
     }
     if(!M3D_CHUNKMAGIC(data, 'H','E','A','D')) {
         buff = (unsigned char *)stbi_zlib_decode_malloc_guesssize_headerflag((const char*)data, len, 4096, (int*)&len, 1);
-        if(!buff || !len || !M3D_CHUNKMAGIC(buff, 'H','E','A','D')) {
+        if(!buff || len < sizeof(m3dhdr_t) + 4 || !M3D_CHUNKMAGIC(buff, 'H','E','A','D')) {
             if(buff) M3D_FREE(buff);
             M3D_FREE(model);
             return NULL;
         }
-        buff = (unsigned char*)M3D_REALLOC(buff, len);
-        model->flags |= M3D_FLG_FREERAW; /* mark that we have to free the raw buffer */
-        data = buff;
+        data = (unsigned char*)M3D_REALLOC(buff, (size_t)len + M3D_PADDING);
+        if(!data) { M3D_FREE(buff); goto memerr; }
 #ifdef M3D_PROFILING
         gettimeofday(&tv1, NULL);
         tvd.tv_sec = tv1.tv_sec - tv0.tv_sec;
@@ -3248,20 +3270,32 @@ asciiend:
         memcpy(&tv0, &tv1, sizeof(struct timeval));
 #endif
     }
+    /* Iron: a file that is not compressed is copied, for the zeros after it */
+    else {
+        if(len < sizeof(m3dhdr_t) + 4) goto damaged;
+        buff = (unsigned char*)M3D_MALLOC((size_t)len + M3D_PADDING);
+        if(!buff) goto memerr;
+        memcpy(buff, data, len);
+        data = buff;
+    }
+    memset(data + len, 0, M3D_PADDING);
+    model->flags |= M3D_FLG_FREERAW; /* mark that we have to free the raw buffer */
     model->raw = (m3dhdr_t*)data;
     end = data + len;
+    if(model->raw->length < sizeof(m3dhdr_t) || model->raw->length > len - 4) goto damaged;
 
     /* parse header */
-    data += sizeof(m3dhdr_t);
-    M3D_LOG((char*)data);
-    model->name = (char*)data;
-    for(; data < end && *data; data++) {}; data++;
-    model->license = (char*)data;
-    for(; data < end && *data; data++) {}; data++;
-    model->author = (char*)data;
-    for(; data < end && *data; data++) {}; data++;
-    model->desc = (char*)data;
     chunk = (unsigned char*)model->raw + model->raw->length;
+    data += sizeof(m3dhdr_t);
+    if(data < chunk && chunk[-1]) goto damaged; /* Iron: the last text does not end */
+    M3D_LOG((char*)data);
+    model->name = data < chunk ? (char*)data : (char*)"";
+    for(; data < chunk && *data; data++) {}; data++;
+    model->license = data < chunk ? (char*)data : (char*)"";
+    for(; data < chunk && *data; data++) {}; data++;
+    model->author = data < chunk ? (char*)data : (char*)"";
+    for(; data < chunk && *data; data++) {}; data++;
+    model->desc = data < chunk ? (char*)data : (char*)"";
     model->scale = (M3D_FLOAT)model->raw->scale;
     if(model->scale <= (M3D_FLOAT)0.0) model->scale = (M3D_FLOAT)1.0;
     model->vc_s = 1 << ((model->raw->types >> 0) & 3);  /* vertex coordinate size */
@@ -3294,17 +3328,17 @@ asciiend:
         model->bi_s > 2 || model->sk_s > 2 || model->fc_s > 2 || model->hi_s > 2 || model->fi_s > 2)) ||
        (sizeof(M3D_VOXEL) < (size_t)model->vp_s && model->vp_s != 8)) {
         M3D_LOG("32 bit indices not supported, unable to load model");
-        M3D_FREE(model);
+        m3d_free(model);    /* Iron: with the raw buffer */
         return NULL;
     }
     if(model->vi_s > 4 || model->si_s > 4 || model->vp_s == 4) {
         M3D_LOG("Invalid index size, unable to load model");
-        M3D_FREE(model);
+        m3d_free(model);    /* Iron: with the raw buffer */
         return NULL;
     }
     if(!M3D_CHUNKMAGIC(end - 4, 'O','M','D','3')) {
         M3D_LOG("Missing end chunk");
-        M3D_FREE(model);
+        m3d_free(model);    /* Iron: with the raw buffer */
         return NULL;
     }
     if(model->nb_s > M3D_NUMBONE) {
@@ -3317,15 +3351,16 @@ asciiend:
     while(buff < end && !M3D_CHUNKMAGIC(buff, 'O','M','D','3')) {
         data = buff;
         len = ((m3dchunk_t*)data)->length;
-        buff += len;
-        if(len < sizeof(m3dchunk_t) || buff >= end) {
+        if(len < sizeof(m3dchunk_t) || len >= (size_t)(end - buff)) {
             M3D_LOG("Invalid chunk size");
-            break;
+            goto damaged;
         }
-        len -= sizeof(m3dchunk_t) + model->si_s;
+        buff += len;
 
         /* inlined assets */
-        if(M3D_CHUNKMAGIC(data, 'A','S','E','T') && len > 0) {
+        if(M3D_CHUNKMAGIC(data, 'A','S','E','T')) {
+            if(len < sizeof(m3dchunk_t) + model->si_s) goto damaged;
+            len -= sizeof(m3dchunk_t) + model->si_s;
             M3D_LOG("Inlined asset");
             i = model->numinlined++;
             model->inlined = (m3di_t*)M3D_REALLOC(model->inlined, model->numinlined * sizeof(m3di_t));
@@ -3333,10 +3368,14 @@ asciiend:
 memerr:         M3D_LOG("Out of memory");
                 model->errcode = M3D_ERR_ALLOC;
                 return model;
+damaged:        M3D_LOG("Damaged file"); /* Iron: what was read of it is not to be used */
+                model->errcode = M3D_ERR_BADFILE;
+                return model;
             }
             data += sizeof(m3dchunk_t);
             t = &model->inlined[i];
             M3D_GETSTR(t->name);
+            if(bad) goto damaged;
             M3D_LOG(t->name);
             t->data = (uint8_t*)data;
             t->length = len;
@@ -3345,13 +3384,14 @@ memerr:         M3D_LOG("Out of memory");
 
     /* parse chunks */
     while(chunk < end && !M3D_CHUNKMAGIC(chunk, 'O','M','D','3')) {
+        if(bad) goto damaged;
         data = chunk;
         len = ((m3dchunk_t*)chunk)->length;
-        chunk += len;
-        if(len < sizeof(m3dchunk_t) || chunk >= end) {
+        if(len < sizeof(m3dchunk_t) || len >= (size_t)(end - chunk)) {
             M3D_LOG("Invalid chunk size");
-            break;
+            goto damaged;
         }
+        chunk += len;
         len -= sizeof(m3dchunk_t);
 
         /* color map */
@@ -3369,25 +3409,25 @@ memerr:         M3D_LOG("Out of memory");
             if(!model->ti_s) { M3D_LOG("Texture map chunk, shouldn't be any"); model->errcode = M3D_ERR_TMAP; continue; }
             reclen = model->vc_s + model->vc_s;
             model->numtmap = len / reclen;
-            model->tmap = (m3dti_t*)M3D_MALLOC(model->numtmap * sizeof(m3dti_t));
+            model->tmap = (m3dti_t*)M3D_MALLOC((size_t)(model->numtmap + 1) * sizeof(m3dti_t));
             if(!model->tmap) goto memerr;
-            for(i = 0, data += sizeof(m3dchunk_t); data < chunk; i++) {
+            for(i = 0, data += sizeof(m3dchunk_t); i < model->numtmap; i++) {
                 switch(model->vc_s) {
                     case 1:
                         model->tmap[i].u = (M3D_FLOAT)((uint8_t)data[0]) / (M3D_FLOAT)255.0;
                         model->tmap[i].v = (M3D_FLOAT)((uint8_t)data[1]) / (M3D_FLOAT)255.0;
                     break;
                     case 2:
-                        model->tmap[i].u = (M3D_FLOAT)(*((uint16_t*)(data+0))) / (M3D_FLOAT)65535.0;
-                        model->tmap[i].v = (M3D_FLOAT)(*((uint16_t*)(data+2))) / (M3D_FLOAT)65535.0;
+                        model->tmap[i].u = (M3D_FLOAT)(_m3d_u16(data+0)) / (M3D_FLOAT)65535.0;
+                        model->tmap[i].v = (M3D_FLOAT)(_m3d_u16(data+2)) / (M3D_FLOAT)65535.0;
                     break;
                     case 4:
-                        model->tmap[i].u = (M3D_FLOAT)(*((float*)(data+0)));
-                        model->tmap[i].v = (M3D_FLOAT)(*((float*)(data+4)));
+                        model->tmap[i].u = (M3D_FLOAT)(_m3d_f32(data+0));
+                        model->tmap[i].v = (M3D_FLOAT)(_m3d_f32(data+4));
                     break;
                     case 8:
-                        model->tmap[i].u = (M3D_FLOAT)(*((double*)(data+0)));
-                        model->tmap[i].v = (M3D_FLOAT)(*((double*)(data+8)));
+                        model->tmap[i].u = (M3D_FLOAT)(_m3d_f64(data+0));
+                        model->tmap[i].v = (M3D_FLOAT)(_m3d_f64(data+8));
                     break;
                 }
                 data += reclen;
@@ -3400,7 +3440,7 @@ memerr:         M3D_LOG("Out of memory");
             if(model->ci_s && model->ci_s < 4 && !model->cmap) model->errcode = M3D_ERR_CMAP;
             reclen = model->ci_s + model->sk_s + 4 * model->vc_s;
             model->numvertex = len / reclen;
-            model->vertex = (m3dv_t*)M3D_MALLOC(model->numvertex * sizeof(m3dv_t));
+            model->vertex = (m3dv_t*)M3D_MALLOC((size_t)(model->numvertex + 1) * sizeof(m3dv_t));
             if(!model->vertex) goto memerr;
             memset(model->vertex, 0, model->numvertex * sizeof(m3dv_t));
             for(i = 0, data += sizeof(m3dchunk_t); data < chunk && i < model->numvertex; i++) {
@@ -3413,31 +3453,31 @@ memerr:         M3D_LOG("Out of memory");
                         data += 4;
                     break;
                     case 2:
-                        model->vertex[i].x = (M3D_FLOAT)(*((int16_t*)(data+0))) / (M3D_FLOAT)32767.0;
-                        model->vertex[i].y = (M3D_FLOAT)(*((int16_t*)(data+2))) / (M3D_FLOAT)32767.0;
-                        model->vertex[i].z = (M3D_FLOAT)(*((int16_t*)(data+4))) / (M3D_FLOAT)32767.0;
-                        model->vertex[i].w = (M3D_FLOAT)(*((int16_t*)(data+6))) / (M3D_FLOAT)32767.0;
+                        model->vertex[i].x = (M3D_FLOAT)((int16_t)_m3d_u16(data+0)) / (M3D_FLOAT)32767.0;
+                        model->vertex[i].y = (M3D_FLOAT)((int16_t)_m3d_u16(data+2)) / (M3D_FLOAT)32767.0;
+                        model->vertex[i].z = (M3D_FLOAT)((int16_t)_m3d_u16(data+4)) / (M3D_FLOAT)32767.0;
+                        model->vertex[i].w = (M3D_FLOAT)((int16_t)_m3d_u16(data+6)) / (M3D_FLOAT)32767.0;
                         data += 8;
                     break;
                     case 4:
-                        model->vertex[i].x = (M3D_FLOAT)(*((float*)(data+0)));
-                        model->vertex[i].y = (M3D_FLOAT)(*((float*)(data+4)));
-                        model->vertex[i].z = (M3D_FLOAT)(*((float*)(data+8)));
-                        model->vertex[i].w = (M3D_FLOAT)(*((float*)(data+12)));
+                        model->vertex[i].x = (M3D_FLOAT)(_m3d_f32(data+0));
+                        model->vertex[i].y = (M3D_FLOAT)(_m3d_f32(data+4));
+                        model->vertex[i].z = (M3D_FLOAT)(_m3d_f32(data+8));
+                        model->vertex[i].w = (M3D_FLOAT)(_m3d_f32(data+12));
                         data += 16;
                     break;
                     case 8:
-                        model->vertex[i].x = (M3D_FLOAT)(*((double*)(data+0)));
-                        model->vertex[i].y = (M3D_FLOAT)(*((double*)(data+8)));
-                        model->vertex[i].z = (M3D_FLOAT)(*((double*)(data+16)));
-                        model->vertex[i].w = (M3D_FLOAT)(*((double*)(data+24)));
+                        model->vertex[i].x = (M3D_FLOAT)(_m3d_f64(data+0));
+                        model->vertex[i].y = (M3D_FLOAT)(_m3d_f64(data+8));
+                        model->vertex[i].z = (M3D_FLOAT)(_m3d_f64(data+16));
+                        model->vertex[i].w = (M3D_FLOAT)(_m3d_f64(data+24));
                         data += 32;
                     break;
                 }
                 switch(model->ci_s) {
-                    case 1: model->vertex[i].color = model->cmap ? model->cmap[data[0]] : 0; data++; break;
-                    case 2: model->vertex[i].color = model->cmap ? model->cmap[*((uint16_t*)data)] : 0; data += 2; break;
-                    case 4: model->vertex[i].color = *((uint32_t*)data); data += 4; break;
+                    case 1: model->vertex[i].color = _m3d_cmapcolor(model, data[0], &bad); data++; break;
+                    case 2: model->vertex[i].color = _m3d_cmapcolor(model, _m3d_u16(data), &bad); data += 2; break;
+                    case 4: model->vertex[i].color = _m3d_u32(data); data += 4; break;
                     /* case 8: break; */
                 }
                 model->vertex[i].skinid = M3D_UNDEF;
@@ -3447,15 +3487,21 @@ memerr:         M3D_LOG("Out of memory");
         /* skeleton: bone hierarchy and skin */
         if(M3D_CHUNKMAGIC(data, 'B','O','N','E')) {
             M3D_LOG("Skeleton");
-            if(model->bone) { M3D_LOG("More bone chunks, should be unique"); model->errcode = M3D_ERR_BONE; continue; }
+            if(model->bone || model->skin) { M3D_LOG("More bone chunks, should be unique"); model->errcode = M3D_ERR_BONE; continue; }
             if(!model->bi_s) { M3D_LOG("Bone chunk, shouldn't be any"); model->errcode=M3D_ERR_BONE; continue; }
             if(!model->vertex) { M3D_LOG("No vertex chunk before bones"); model->errcode = M3D_ERR_VRTS; break; }
             data += sizeof(m3dchunk_t);
             model->numbone = 0;
             data = _m3d_getidx(data, model->bi_s, &model->numbone);
+            /* Iron: every bone has a parent, a name, a position and an orientation */
+            if(data > chunk || model->numbone > (size_t)(chunk - data) / (model->bi_s + model->si_s + 2 * model->vi_s)) {
+                model->numbone = 0;
+                goto damaged;
+            }
             if(model->numbone) {
                 model->bone = (m3db_t*)M3D_MALLOC(model->numbone * sizeof(m3db_t));
                 if(!model->bone) goto memerr;
+                memset(model->bone, 0, model->numbone * sizeof(m3db_t));
             }
             model->numskin = 0;
             data = _m3d_getidx(data, model->sk_s, &model->numskin);
@@ -3468,9 +3514,11 @@ memerr:         M3D_LOG("Out of memory");
                 model->bone[i].numweight = 0;
                 model->bone[i].weight = NULL;
             }
-            if(i != model->numbone) { M3D_LOG("Truncated bone chunk"); model->numbone = i; model->numskin = 0; model->errcode = M3D_ERR_BONE; }
+            if(i != model->numbone || data > chunk) { M3D_LOG("Truncated bone chunk"); goto damaged; }
             /* read skin definitions */
             if(model->numskin) {
+                /* Iron: and every skin has a weight or a bone */
+                if(model->numskin > (size_t)(chunk - data)) goto damaged;
                 model->skin = (m3ds_t*)M3D_MALLOC(model->numskin * sizeof(m3ds_t));
                 if(!model->skin) goto memerr;
                 for(i = 0; data < chunk && i < model->numskin; i++) {
@@ -3501,13 +3549,14 @@ memerr:         M3D_LOG("Out of memory");
                             model->skin[i].weight[j] /= w;
                     }
                 }
-                if(i != model->numskin) { M3D_LOG("Truncated skin in bone chunk"); model->numskin = i; model->errcode = M3D_ERR_BONE; }
+                if(i != model->numskin) { M3D_LOG("Truncated skin in bone chunk"); goto damaged; }
             }
         } else
         /* material */
         if(M3D_CHUNKMAGIC(data, 'M','T','R','L')) {
             data += sizeof(m3dchunk_t);
             M3D_GETSTR(name);
+            if(!name) goto damaged; /* Iron: it is found by its name */
             M3D_LOG("Material");
             M3D_LOG(name);
             if(model->ci_s < 4 && !model->numcmap) model->errcode = M3D_ERR_CMAP;
@@ -3530,7 +3579,7 @@ memerr:         M3D_LOG("Out of memory");
                         tx = model->texture;
                         model->texture = (m3dtx_t*)M3D_MALLOC(model->numtexture * sizeof(m3dtx_t));
                         if(!model->texture) goto memerr;
-                        memcpy(model->texture, tx, model->numtexture * sizeof(m3dm_t));
+                        memcpy(model->texture, tx, model->numtexture * sizeof(m3dtx_t));
                     }
                     model->flags &= ~M3D_FLG_MTLLIB;
                 } else {
@@ -3540,7 +3589,8 @@ memerr:         M3D_LOG("Out of memory");
                 m = &model->material[i];
                 m->numprop = 0;
                 m->name = name;
-                m->prop = (m3dp_t*)M3D_MALLOC((len / 2) * sizeof(m3dp_t));
+                /* Iron: a property can be a single byte */
+                m->prop = (m3dp_t*)M3D_MALLOC((size_t)len * sizeof(m3dp_t));
                 if(!m->prop) goto memerr;
                 while(data < chunk) {
                     i = m->numprop++;
@@ -3555,16 +3605,16 @@ memerr:         M3D_LOG("Out of memory");
                     switch(k) {
                         case m3dpf_color:
                             switch(model->ci_s) {
-                                case 1: m->prop[i].value.color = model->cmap ? model->cmap[data[0]] : 0; data++; break;
-                                case 2: m->prop[i].value.color = model->cmap ? model->cmap[*((uint16_t*)data)] : 0; data += 2; break;
-                                case 4: m->prop[i].value.color = *((uint32_t*)data); data += 4; break;
+                                case 1: m->prop[i].value.color = _m3d_cmapcolor(model, data[0], &bad); data++; break;
+                                case 2: m->prop[i].value.color = _m3d_cmapcolor(model, _m3d_u16(data), &bad); data += 2; break;
+                                case 4: m->prop[i].value.color = _m3d_u32(data); data += 4; break;
                             }
                         break;
 
                         case m3dpf_uint8: m->prop[i].value.num = *data++; break;
-                        case m3dpf_uint16:m->prop[i].value.num = *((uint16_t*)data); data += 2; break;
-                        case m3dpf_uint32:m->prop[i].value.num = *((uint32_t*)data); data += 4; break;
-                        case m3dpf_float: m->prop[i].value.fnum = *((float*)data); data += 4; break;
+                        case m3dpf_uint16:m->prop[i].value.num = _m3d_u16(data); data += 2; break;
+                        case m3dpf_uint32:m->prop[i].value.num = _m3d_u32(data); data += 4; break;
+                        case m3dpf_float: m->prop[i].value.fnum = _m3d_f32(data); data += 4; break;
 
                         case m3dpf_map:
                             M3D_GETSTR(name);
@@ -3586,13 +3636,16 @@ memerr:         M3D_LOG("Out of memory");
                         break;
                     }
                 }
-                m->prop = (m3dp_t*)M3D_REALLOC(m->prop, m->numprop * sizeof(m3dp_t));
-                if(!m->prop) goto memerr;
+                if(m->numprop) {    /* Iron: a realloc to 0 bytes frees */
+                    m->prop = (m3dp_t*)M3D_REALLOC(m->prop, m->numprop * sizeof(m3dp_t));
+                    if(!m->prop) goto memerr;
+                }
             }
         } else
         /* face */
         if(M3D_CHUNKMAGIC(data, 'P','R','O','C')) {
             /* procedural surface */
+            data += sizeof(m3dchunk_t);
             M3D_GETSTR(name);
             M3D_LOG("Procedural surface");
             M3D_LOG(name);
@@ -3648,7 +3701,7 @@ memerr:         M3D_LOG("Out of memory");
                     }
                     continue;
                 }
-                if(n != 3) { M3D_LOG("Only triangle mesh supported for now"); model->errcode = M3D_ERR_UNKMESH; return model; }
+                if(n != 3) { M3D_LOG("Only triangle mesh supported for now"); goto damaged; }
                 i = model->numface++;
                 if(model->numface > am) {
                     am = model->numface + 4095;
@@ -3680,9 +3733,12 @@ memerr:         M3D_LOG("Out of memory");
                         data += model->vi_s;
 #endif
                 }
-                if(j != n) { M3D_LOG("Invalid mesh"); model->numface = 0; model->errcode = M3D_ERR_UNKMESH; return model; }
+                if(j != n) { M3D_LOG("Invalid mesh"); goto damaged; }
             }
-            model->face = (m3df_t*)M3D_REALLOC(model->face, model->numface * sizeof(m3df_t));
+            if(model->numface) {    /* Iron: a realloc to 0 bytes frees */
+                model->face = (m3df_t*)M3D_REALLOC(model->face, model->numface * sizeof(m3df_t));
+                if(!model->face) goto memerr;
+            }
         } else
         if(M3D_CHUNKMAGIC(data, 'V','O','X','T')) {
             /* voxel types */
@@ -3691,15 +3747,15 @@ memerr:         M3D_LOG("Out of memory");
             if(model->ci_s && model->ci_s < 4 && !model->cmap) model->errcode = M3D_ERR_CMAP;
             reclen = model->ci_s + model->si_s + 3 + model->sk_s;
             k = len / reclen;
-            model->voxtype = (m3dvt_t*)M3D_MALLOC(k * sizeof(m3dvt_t));
+            model->voxtype = (m3dvt_t*)M3D_MALLOC((size_t)(k + 1) * sizeof(m3dvt_t));
             if(!model->voxtype) goto memerr;
-            memset(model->voxtype, 0, k * sizeof(m3dvt_t));
-            model->numvoxtype = 0;
+            memset(model->voxtype, 0, (size_t)(k + 1) * sizeof(m3dvt_t));
+            model->numvoxtype = k;  /* Iron: so that the items are freed, whatever is wrong below */
             for(i = 0, data += sizeof(m3dchunk_t); data < chunk && i < k; i++) {
                 switch(model->ci_s) {
-                    case 1: model->voxtype[i].color = model->cmap ? model->cmap[data[0]] : 0; data++; break;
-                    case 2: model->voxtype[i].color = model->cmap ? model->cmap[*((uint16_t*)data)] : 0; data += 2; break;
-                    case 4: model->voxtype[i].color = *((uint32_t*)data); data += 4; break;
+                    case 1: model->voxtype[i].color = _m3d_cmapcolor(model, data[0], &bad); data++; break;
+                    case 2: model->voxtype[i].color = _m3d_cmapcolor(model, _m3d_u16(data), &bad); data += 2; break;
+                    case 4: model->voxtype[i].color = _m3d_u32(data); data += 4; break;
                     /* case 8: break; */
                 }
                 M3D_GETSTR(name);
@@ -3721,6 +3777,11 @@ memerr:         M3D_LOG("Out of memory");
                 model->voxtype[i].skinid = M3D_UNDEF;
                 data = _m3d_getidx(data, model->sk_s, &model->voxtype[i].skinid);
                 if(model->voxtype[i].numitem) {
+                    /* Iron: each has a count and a name */
+                    if(data > chunk || model->voxtype[i].numitem > (size_t)(chunk - data) / (2 + model->si_s)) {
+                        model->voxtype[i].numitem = 0;
+                        goto damaged;
+                    }
                     model->voxtype[i].item = (m3dvi_t*)M3D_MALLOC(model->voxtype[i].numitem * sizeof(m3dvi_t));
                     if(!model->voxtype[i].item) goto memerr;
                     memset(model->voxtype[i].item, 0, model->voxtype[i].numitem * sizeof(m3dvi_t));
@@ -3732,7 +3793,7 @@ memerr:         M3D_LOG("Out of memory");
                 }
             }
             model->numvoxtype = i;
-            if(k != model->numvoxtype) {
+            if(k != model->numvoxtype && model->numvoxtype) {
                 model->voxtype = (m3dvt_t*)M3D_REALLOC(model->voxtype, model->numvoxtype * sizeof(m3dvt_t));
                 if(!model->voxtype) goto memerr;
             }
@@ -3761,28 +3822,36 @@ memerr:         M3D_LOG("Out of memory");
                     data += 6;
                 break;
                 case 2:
-                    model->voxel[i].x = (int32_t)(*((int16_t*)(data+0)));
-                    model->voxel[i].y = (int32_t)(*((int16_t*)(data+2)));
-                    model->voxel[i].z = (int32_t)(*((int16_t*)(data+4)));
-                    model->voxel[i].w = (uint32_t)(*((uint16_t*)(data+6)));
-                    model->voxel[i].h = (uint32_t)(*((uint16_t*)(data+8)));
-                    model->voxel[i].d = (uint32_t)(*((uint16_t*)(data+10)));
+                    model->voxel[i].x = (int32_t)((int16_t)_m3d_u16(data+0));
+                    model->voxel[i].y = (int32_t)((int16_t)_m3d_u16(data+2));
+                    model->voxel[i].z = (int32_t)((int16_t)_m3d_u16(data+4));
+                    model->voxel[i].w = (uint32_t)(_m3d_u16(data+6));
+                    model->voxel[i].h = (uint32_t)(_m3d_u16(data+8));
+                    model->voxel[i].d = (uint32_t)(_m3d_u16(data+10));
                     data += 12;
                 break;
                 case 4:
-                    model->voxel[i].x = *((int32_t*)(data+0));
-                    model->voxel[i].y = *((int32_t*)(data+4));
-                    model->voxel[i].z = *((int32_t*)(data+8));
-                    model->voxel[i].w = *((uint32_t*)(data+12));
-                    model->voxel[i].h = *((uint32_t*)(data+16));
-                    model->voxel[i].d = *((uint32_t*)(data+20));
+                    model->voxel[i].x = (int32_t)_m3d_u32(data+0);
+                    model->voxel[i].y = (int32_t)_m3d_u32(data+4);
+                    model->voxel[i].z = (int32_t)_m3d_u32(data+8);
+                    model->voxel[i].w = _m3d_u32(data+12);
+                    model->voxel[i].h = _m3d_u32(data+16);
+                    model->voxel[i].d = _m3d_u32(data+20);
                     data += 24;
                 break;
             }
             model->voxel[i].uncertain = *data++;
             model->voxel[i].groupid = *data++;
-            k = model->voxel[i].w * model->voxel[i].h * model->voxel[i].d;
-            model->voxel[i].data = (M3D_VOXEL*)M3D_MALLOC(k * sizeof(M3D_VOXEL));
+            /* Iron: two bytes or more are up to 128 voxels, and a place is a number that can be added to */
+            count = (uint64_t)model->voxel[i].w * model->voxel[i].h;
+            if(data > chunk || count > 0x7fffffff || model->voxel[i].d > 0x3fffffff ||
+                (count *= model->voxel[i].d) > (uint64_t)(chunk - data) / 2 * 128 || count > 0x7fffffff ||
+                model->voxel[i].w > 0x3fffffff || model->voxel[i].h > 0x3fffffff ||
+                model->voxel[i].x < -0x3fffffff || model->voxel[i].x > 0x3fffffff ||
+                model->voxel[i].y < -0x3fffffff || model->voxel[i].y > 0x3fffffff ||
+                model->voxel[i].z < -0x3fffffff || model->voxel[i].z > 0x3fffffff) goto damaged;
+            k = (unsigned int)count;
+            model->voxel[i].data = (M3D_VOXEL*)M3D_MALLOC((size_t)(k + 1) * sizeof(M3D_VOXEL));
             if(!model->voxel[i].data) goto memerr;
             memset(model->voxel[i].data, 0xff, k * sizeof(M3D_VOXEL));
             for(j = 0; data < chunk && j < k;) {
@@ -3796,6 +3865,7 @@ memerr:         M3D_LOG("Out of memory");
                         model->voxel[i].data[j++] = (M3D_VOXEL)mi;
                     }
             }
+            if(j < k) goto damaged;
         } else
         if(M3D_CHUNKMAGIC(data, 'S','H','P','E')) {
             /* mathematical shape */
@@ -3822,6 +3892,7 @@ memerr:         M3D_LOG("Out of memory");
                 i = h->numcmd++;
                 h->cmd = (m3dc_t*)M3D_REALLOC(h->cmd, h->numcmd * sizeof(m3dc_t));
                 if(!h->cmd) goto memerr;
+                h->cmd[i].arg = NULL;
                 h->cmd[i].type = *data++;
                 if(h->cmd[i].type & 0x80) {
                     h->cmd[i].type &= 0x7F;
@@ -3837,15 +3908,16 @@ memerr:         M3D_LOG("Out of memory");
                 h->cmd[i].arg = (uint32_t*)M3D_MALLOC(cd->p * sizeof(uint32_t));
                 if(!h->cmd[i].arg) goto memerr;
                 memset(h->cmd[i].arg, 0, cd->p * sizeof(uint32_t));
-                for(k = n = 0, l = cd->p; k < l; k++)
+                for(k = n = 0, l = cd->p; k < l; k++) {
+                    if(data > chunk) goto damaged;
                     switch(cd->a[((k - n) % (cd->p - n)) + n]) {
                         case m3dcp_mi_t:
                             h->cmd[i].arg[k] = M3D_NOTDEFINED;
                             M3D_GETSTR(name);
                             if(name) {
-                                for(n = 0; n < model->nummaterial; n++)
-                                    if(!strcmp(name, model->material[n].name)) {
-                                        h->cmd[i].arg[k] = n;
+                                for(j = 0; j < model->nummaterial; j++)
+                                    if(!strcmp(name, model->material[j].name)) {
+                                        h->cmd[i].arg[k] = j;
                                         break;
                                     }
                                 if(h->cmd[i].arg[k] == M3D_NOTDEFINED) model->errcode = M3D_ERR_MTRL;
@@ -3855,9 +3927,9 @@ memerr:         M3D_LOG("Out of memory");
                             f = 0.0f;
                             switch(model->vc_s) {
                                 case 1: f = (float)((int8_t)data[0]) / 127; break;
-                                case 2: f = (float)(*((int16_t*)(data+0))) / 32767; break;
-                                case 4: f = (float)(*((float*)(data+0))); break;
-                                case 8: f = (float)(*((double*)(data+0))); break;
+                                case 2: f = (float)((int16_t)_m3d_u16(data+0)) / 32767; break;
+                                case 4: f = (float)(_m3d_f32(data+0)); break;
+                                case 8: f = (float)(_m3d_f64(data+0)); break;
                             }
                             memcpy(&h->cmd[i].arg[k], &f, 4);
                             data += model->vc_s;
@@ -3871,12 +3943,15 @@ memerr:         M3D_LOG("Out of memory");
                         case m3dcp_i2_t: data = _m3d_getidx(data, 2, &h->cmd[i].arg[k]); break;
                         case m3dcp_i4_t: data = _m3d_getidx(data, 4, &h->cmd[i].arg[k]); break;
                         case m3dcp_va_t: data = _m3d_getidx(data, 4, &h->cmd[i].arg[k]);
+                            /* Iron: each of them is a byte or more */
+                            if(data > chunk || h->cmd[i].arg[k] > (size_t)(chunk - data) || h->cmd[i].arg[k] > 0x0fffffff) goto damaged;
                             n = k + 1; l += (h->cmd[i].arg[k] - 1) * (cd->p - k - 1);
                             h->cmd[i].arg = (uint32_t*)M3D_REALLOC(h->cmd[i].arg, l * sizeof(uint32_t));
                             if(!h->cmd[i].arg) goto memerr;
                             memset(&h->cmd[i].arg[k + 1], 0, (l - k - 1) * sizeof(uint32_t));
                         break;
                     }
+                }
             }
         } else
         /* annotation label list */
@@ -3890,14 +3965,14 @@ memerr:         M3D_LOG("Out of memory");
             if(model->ci_s && model->ci_s < 4 && !model->cmap) model->errcode = M3D_ERR_CMAP;
             k = 0;
             switch(model->ci_s) {
-                case 1: k = model->cmap ? model->cmap[data[0]] : 0; data++; break;
-                case 2: k = model->cmap ? model->cmap[*((uint16_t*)data)] : 0; data += 2; break;
-                case 4: k = *((uint32_t*)data); data += 4; break;
+                case 1: k = _m3d_cmapcolor(model, data[0], &bad); data++; break;
+                case 2: k = _m3d_cmapcolor(model, _m3d_u16(data), &bad); data += 2; break;
+                case 4: k = _m3d_u32(data); data += 4; break;
                 /* case 8: break; */
             }
             reclen = model->vi_s + model->si_s;
             i = model->numlabel; model->numlabel += len / reclen;
-            model->label = (m3dl_t*)M3D_REALLOC(model->label, model->numlabel * sizeof(m3dl_t));
+            model->label = (m3dl_t*)M3D_REALLOC(model->label, (size_t)(model->numlabel + 1) * sizeof(m3dl_t));
             if(!model->label) goto memerr;
             memset(&model->label[i], 0, (model->numlabel - i) * sizeof(m3dl_t));
             for(; data < chunk && i < model->numlabel; i++) {
@@ -3907,6 +3982,7 @@ memerr:         M3D_LOG("Out of memory");
                 data = _m3d_getidx(data, model->vi_s, &model->label[i].vertexid);
                 M3D_GETSTR(model->label[i].text);
             }
+            model->numlabel = i;
         } else
         /* action */
         if(M3D_CHUNKMAGIC(data, 'A','C','T','N')) {
@@ -3915,22 +3991,30 @@ memerr:         M3D_LOG("Out of memory");
             model->action = (m3da_t*)M3D_REALLOC(model->action, model->numaction * sizeof(m3da_t));
             if(!model->action) goto memerr;
             a = &model->action[i];
+            memset(a, 0, sizeof(m3da_t));
             data += sizeof(m3dchunk_t);
             M3D_GETSTR(a->name);
             M3D_LOG(a->name);
-            a->numframe = *((uint16_t*)data); data += 2;
+            a->numframe = _m3d_u16(data); data += 2;
             if(a->numframe < 1) {
                 model->numaction--;
             } else {
-                a->durationmsec = *((uint32_t*)data); data += 4;
+                a->durationmsec = _m3d_u32(data); data += 4;
+                /* Iron: every frame has a time and a count */
+                if(data > chunk || a->numframe > (size_t)(chunk - data) / (4 + model->fc_s)) goto damaged;
                 a->frame = (m3dfr_t*)M3D_MALLOC(a->numframe * sizeof(m3dfr_t));
                 if(!a->frame) goto memerr;
+                memset(a->frame, 0, a->numframe * sizeof(m3dfr_t));
                 for(i = 0; data < chunk && i < a->numframe; i++) {
-                    a->frame[i].msec = *((uint32_t*)data); data += 4;
+                    a->frame[i].msec = _m3d_u32(data); data += 4;
                     a->frame[i].numtransform = 0; a->frame[i].transform = NULL;
                     data = _m3d_getidx(data, model->fc_s, &a->frame[i].numtransform);
                     if(a->frame[i].numtransform > 0) {
+                        /* Iron: every one of them has a bone, a position and an orientation */
+                        if(data > chunk || a->frame[i].numtransform > (size_t)(chunk - data) / (model->bi_s + 2 * model->vi_s)) goto damaged;
                         a->frame[i].transform = (m3dtr_t*)M3D_MALLOC(a->frame[i].numtransform * sizeof(m3dtr_t));
+                        if(!a->frame[i].transform) goto memerr;
+                        memset(a->frame[i].transform, 0, a->frame[i].numtransform * sizeof(m3dtr_t));
                         for(j = 0; j < a->frame[i].numtransform; j++) {
                             data = _m3d_getidx(data, model->bi_s, &a->frame[i].transform[j].boneid);
                             data = _m3d_getidx(data, model->vi_s, &a->frame[i].transform[j].pos);
@@ -3938,14 +4022,36 @@ memerr:         M3D_LOG("Out of memory");
                         }
                     }
                 }
+                if(i != a->numframe) goto damaged;
             }
         } else {
+            data = chunk;   /* Iron: it is not read */
             i = model->numextra++;
             model->extra = (m3dchunk_t**)M3D_REALLOC(model->extra, model->numextra * sizeof(m3dchunk_t*));
             if(!model->extra) goto memerr;
-            model->extra[i] = (m3dchunk_t*)data;
+            model->extra[i] = (m3dchunk_t*)(chunk - len - sizeof(m3dchunk_t));
         }
+        if(data > chunk) goto damaged;  /* Iron: what was read last is not in the chunk */
     }
+    if(bad) goto damaged;
+    /* Iron: everything has to name vertices, texture coordinates and bones there are */
+    for(i = 0; i < model->numface; i++)
+        for(j = 0; j < 3; j++)
+            if(model->face[i].vertex[j] >= model->numvertex ||
+                (model->face[i].texcoord[j] != M3D_UNDEF && model->face[i].texcoord[j] >= model->numtmap) ||
+                (model->face[i].normal[j] != M3D_UNDEF && model->face[i].normal[j] >= model->numvertex)) goto damaged;
+    for(i = 0; i < model->numbone; i++)
+        if((model->bone[i].parent != M3D_UNDEF && model->bone[i].parent >= i) ||
+            model->bone[i].pos >= model->numvertex || model->bone[i].ori >= model->numvertex) goto damaged;
+    for(i = 0; i < model->numskin; i++)
+        for(j = 0; j < M3D_NUMBONE; j++)
+            if(model->skin[i].boneid[j] != M3D_UNDEF && model->skin[i].boneid[j] >= model->numbone) goto damaged;
+    for(i = 0; model->numbone && i < model->numaction; i++)
+        for(j = 0; j < model->action[i].numframe; j++)
+            for(k = 0; k < model->action[i].frame[j].numtransform; k++)
+                if(model->action[i].frame[j].transform[k].boneid >= model->numbone ||
+                    model->action[i].frame[j].transform[k].pos >= model->numvertex ||
+                    model->action[i].frame[j].transform[k].ori >= model->numvertex) goto damaged;
     /* calculate normals, normalize skin weights, create bone/vertex cross-references and calculate transform matrices */
 #ifdef M3D_ASCII
 postprocess:
@@ -3995,8 +4101,10 @@ postprocess:
             w = (M3D_FLOAT)1.0 / (M3D_FLOAT)i;
             if(i >= 254) model->vc_s = 2;
             if(i >= 65534) model->vc_s = 4;
+            unsigned int maxvertex = model->numvertex, maxface = model->numface;    /* Iron: how many there is room for */
             for(i = 0; i < model->numvoxel; i++) {
                 sx = model->voxel[i].w; sz = model->voxel[i].d; sy = model->voxel[i].h;
+                if(!sx || !sy || !sz) continue; /* Iron: the other two can be anything */
                 for(y = 0, j = 0; y < sy; y++)
                     for(z = 0; z < sz; z++)
                         for(x = 0; x < sx; x++, j++)
@@ -4019,8 +4127,11 @@ postprocess:
                                     memset(edge, 255, sizeof(edge));
                                     for(l = 0, len = 1, reclen = model->numvertex; l < 8; l++, len <<= 1)
                                         if(k & len) edge[l] = model->numvertex++;
-                                    model->vertex = (m3dv_t*)M3D_REALLOC(model->vertex, model->numvertex * sizeof(m3dv_t));
-                                    if(!model->vertex) goto memerr;
+                                    if(model->numvertex > maxvertex) {
+                                        maxvertex = model->numvertex + model->numvertex / 2 + 4096;
+                                        model->vertex = (m3dv_t*)M3D_REALLOC(model->vertex, maxvertex * sizeof(m3dv_t));
+                                        if(!model->vertex) goto memerr;
+                                    }
                                     memset(&model->vertex[reclen], 0, (model->numvertex-reclen) * sizeof(m3dv_t));
                                     for(l = reclen; l < model->numvertex; l++) {
                                         model->vertex[l].skinid = model->voxtype[model->voxel[i].data[j]].skinid;
@@ -4077,8 +4188,12 @@ postprocess:
                                     }
                                     n <<= 1;
                                     l = model->numface; model->numface += n;
-                                    model->face = (m3df_t*)M3D_REALLOC(model->face, model->numface * sizeof(m3df_t));
-                                    if(!model->face) goto memerr;
+                                    if(model->numface > maxface) {
+                                        if(model->numface > M3D_MAXVOXELFACE) goto damaged;
+                                        maxface = model->numface + model->numface / 2 + 4096;
+                                        model->face = (m3df_t*)M3D_REALLOC(model->face, maxface * sizeof(m3df_t));
+                                        if(!model->face) goto memerr;
+                                    }
                                     memset(&model->face[l], 255, n * sizeof(m3df_t));
                                     for(reclen = l; reclen < model->numface; reclen++)
                                         model->face[reclen].materialid = model->voxtype[model->voxel[i].data[j]].materialid;
@@ -4134,8 +4249,9 @@ postprocess:
             /* if they are missing, calculate triangle normals into a temporary buffer */
             norm = (m3dv_t*)M3D_MALLOC(model->numface * sizeof(m3dv_t));
             if(!norm) goto memerr;
+            memset(norm, 0, model->numface * sizeof(m3dv_t));   /* Iron: a face with normals adds nothing below */
             for(i = 0, n = model->numvertex; i < model->numface; i++)
-                if(model->face[i].normal[0] == M3D_UNDEF) {
+                if(model->face[i].normal[0] == M3D_UNDEF || model->face[i].normal[1] == M3D_UNDEF || model->face[i].normal[2] == M3D_UNDEF) {
                     v0 = &model->vertex[model->face[i].vertex[0]];
                     v1 = &model->vertex[model->face[i].vertex[1]];
                     v2 = &model->vertex[model->face[i].vertex[2]];
@@ -4293,7 +4409,7 @@ m3db_t *m3d_pose(m3d_t *model, M3D_INDEX actionid, uint32_t msec)
         model->errcode = M3D_ERR_UNKFRAME;
         return ret;
     }
-    msec %= model->action[actionid].durationmsec;
+    if(model->action[actionid].durationmsec) msec %= model->action[actionid].durationmsec;
     model->errcode = M3D_SUCCESS;
     fr = &model->action[actionid].frame[0];
     for(j = l = 0; j < model->action[actionid].numframe && model->action[actionid].frame[j].msec <= msec; j++) {

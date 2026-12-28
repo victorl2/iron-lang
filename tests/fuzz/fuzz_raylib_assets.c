@@ -11,7 +11,7 @@
 
 static const char *const formats[] = {
     ".ttf", ".otf", ".fnt", ".png", ".bmp", ".gif", ".qoi", ".dds", ".wav", ".qoa", ".mp3", ".ogg", ".mod", ".xm",
-    ".obj", ".mtl", ".gltf", ".glb", ".iqm", ".vox",
+    ".obj", ".mtl", ".gltf", ".glb", ".iqm", ".vox", ".m3d",
 };
 
 /* A picture of 65535 by 65535 pixels is a file of a few bytes in these three
