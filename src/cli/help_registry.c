@@ -74,7 +74,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     /* ── iron build ─────────────────────────────────────────────────────── */
     { "build", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
     { "build", "--simd=MODE", NULL, "dispatch", "SIMD implementation (dispatch, baseline, off)" },
-    { "build", "--release",            NULL, "off",    "Optimized release build (native -O2, web -Oz -flto)" },
+    { "build", "--release",            NULL, "off",    "Optimized release build (native -O3, web -Oz -flto)" },
     { "build", "--debug",              NULL, "off",    "Debug info on Iron lines: breakpoints and stepping in gdb, lldb, VS Code" },
     { "build", "--debug-build",        NULL, "off",    "Keep .iron-build/ directory after compile for inspection" },
     { "build", "--emit-c",             NULL, "off",    "Write .iron-build/<name>.c and stop before the C compiler" },
@@ -114,7 +114,7 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     /* ── iron run (mirrors most of build's surface) ── */
     { "run", "--target-cpu=CPU", NULL, NULL, "Select the CPU baseline for generated code" },
     { "run", "--simd=MODE", NULL, "dispatch", "SIMD implementation (dispatch, baseline, off)" },
-    { "run", "--release",            NULL, "off",    "Optimized release build (native -O2, web -Oz -flto)" },
+    { "run", "--release",            NULL, "off",    "Optimized release build (native -O3, web -Oz -flto)" },
     { "run", "--debug",              NULL, "off",    "Debug info on Iron lines: breakpoints and stepping in gdb, lldb, VS Code" },
     { "run", "--debug-build",        NULL, "off",    "Keep .iron-build/ directory after compile for inspection" },
     { "run", "--no-optimize",        NULL, "off",    "Skip optimization passes (for A/B comparison)" },

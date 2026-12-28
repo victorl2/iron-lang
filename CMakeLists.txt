@@ -2107,6 +2107,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
         TIMEOUT 600
     )
+    # The level the C compiler is given: --release no lower than a default
+    # build.
+    add_test(
+        NAME test_optimization_level
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/optimization_level.sh $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_optimization_level PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "optimization_level OK"
+        TIMEOUT 600
+    )
     # Skipping a test whose inputs are unchanged since it last passed
     # (#1560, docs/dev/test-result-cache.md): the build key and the fixture
     # runner's use of it. Each of the generated C, the runtime, the
