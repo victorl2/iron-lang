@@ -8,10 +8,10 @@
 #include <string.h>
 
 /* The names the emitter calls without a call instruction in the LIR: the
- * drop and copy glue calls a type's drop / copy method, the hash tables
+ * drop and copy glue calls a type's drop / copy block, the hash tables
  * call hash and equals, string conversion to_string. */
 static const char *const k_hook_methods[] = {
-    "drop", "copy", "hash", "equals", "to_string",
+    "drop", &IRON_COPY_BLOCK_SUFFIX[1], "hash", "equals", "to_string",
 };
 
 typedef struct { char *key; int *value; } ReachNameMap;   /* key -> func indices */
@@ -370,7 +370,6 @@ static void types_visit_func(TypeReach *tr, const IronLIR_Func *fn) {
     types_visit(tr, fn->return_type);
     for (int i = 0; i < fn->param_count; i++) types_visit(tr, fn->params[i].type);
     types_visit_captures(tr, fn->capture_metadata, fn->capture_count);
-    types_visit_captures(tr, fn->web_frame_captures, fn->web_frame_capture_count);
     for (int b = 0; b < fn->block_count; b++) {
         const IronLIR_Block *blk = fn->blocks[b];
         for (int k = 0; k < blk->instr_count; k++) {

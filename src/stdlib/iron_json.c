@@ -21,6 +21,7 @@
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
 #include "runtime/iron_rc_page.h"
+#include "runtime/iron_decimal.h"
 #include "iron_json_ryu.h"
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasm__)
@@ -298,7 +299,7 @@ static inline JsonBuilder *json_builder(Iron_Optional_Iron_JsonBuildContext_ han
 /* One cursor per object size keeps adjacent similarly sized requests close
  * together. Long-lived but sparsely retained children must not pin a page
  * for every few requests. Sample how many cells actually remain in use. */
-enum { JSON_SHORT_CLASSES = 12 };
+enum { JSON_TEXT_CLASS = 12, JSON_SHORT_CLASSES }; /* the last: strings a JsonReader gives */
 #ifdef IRON_JSON_THREAD_PAGES
 typedef struct {
     IronRcPage *page;
@@ -358,6 +359,7 @@ static IronRcPage **json_short_page(unsigned index) {
     JsonShortPages *pages = json_thread_pages();
     if (!pages) return NULL;
     JsonShortClass *group = &pages->sizes[index];
+    if (index == JSON_TEXT_CLASS) iron_rc_page_rewind(&group->page);
     if (group->skip) {
         --group->skip;
         return NULL;
@@ -1361,7 +1363,7 @@ bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ hand
 
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
     if (!significand || exponent < -342 || exponent > 308) return 0;
-    const uint64_t *scale = json_pow5_128[exponent + 342];
+    const uint64_t *scale = iron_pow5_128[exponent + 342];
     return Iron_json_kernel_decimal_bits(significand, exponent, negative, scale[0], scale[1]);
 }
 
@@ -1564,8 +1566,8 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         field->head = head;
         field->fraction = fraction;
         field->exponent_word = json_normal_exponent_word(-(int)fraction, field->negative);
-        field->scale_high = json_pow5_128[342 - fraction][0];
-        field->scale_low = json_pow5_128[342 - fraction][1];
+        field->scale_high = iron_pow5_128[342 - fraction][0];
+        field->scale_low = iron_pow5_128[342 - fraction][1];
         field->prefix = json_row_lanes + 16 + (fraction < 16 ? fraction : 16);
         field->live = json_row_lanes + (digits < 16 ? digits : 16);
         row->low[i] = input[i];
@@ -1873,7 +1875,7 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
         unsigned entry = json_writer_scale[exponent];
         if (entry) {
             unsigned index = entry >> 2;
-            const uint64_t *power = json_pow5_128[index];
+            const uint64_t *power = iron_pow5_128[index];
             /* Short reciprocal powers in the parser table are rounded up.
              * The writer interval uses a lower bound on the exact power. */
             uint64_t low = power[1] - (index >= 342 - 27 && index < 342);
@@ -3186,6 +3188,7 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 #include "kernels/json.generated.h"
 
 #include "iron_json_object_sequence.h"
+#include "iron_json_reader.h"
 
 static int js_number(JsonScan *j, Iron_Json *value) {
     Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};

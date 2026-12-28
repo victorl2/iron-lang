@@ -1,8 +1,10 @@
 /* Quick fixes for the borrow checker's errors (B1 to B4, B7): the fixes of
  * analyzer/borrow_fix.h, each checked on the edited document before it is
- * offered, as `iron check --format=json` lists them. */
+ * offered, as `--format=json` prints them. */
 
 #include "quickfix_fixture_runner.h"
+
+#include "lsp/facade/compile.h"
 
 void setUp(void)    {}
 void tearDown(void) {}
@@ -11,9 +13,22 @@ static size_t run(const char *src, int code, uint32_t line, uint32_t col, IronLs
                   Iron_Arena *arena, IronLsp_Document **doc_out) {
     IronLsp_Document *doc = ilsp_document_create("file:///borrow_fix.iron", src, strlen(src), 1);
     TEST_ASSERT_NOT_NULL(doc);
-    Iron_Diagnostic d = qf34_mk_diag(code, line, col, line, col + 3, "file:///borrow_fix.iron", "");
-    size_t n = 0;
-    ilsp_quickfix_borrow_verified(&d, doc, NULL, arena, out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    /* The diagnostic of the analysis, as codeaction.c gives it. */
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_BorrowResult *borrow = NULL;
+    IronLsp_CompileRequest req = { .version = doc->version, .borrow_out = &borrow };
+    IronLsp_QuickfixAnalysis an = { ilsp_facade_compile_for_nav(doc, &req, arena, &diags), &diags,
+                                    NULL };
+    an.borrow = borrow;
+    const Iron_Diagnostic *d = NULL;
+    for (int i = 0; i < diags.count && !d; i++)
+        if (diags.items[i].code == code && diags.items[i].span.line == line &&
+            diags.items[i].span.col == col)
+            d = &diags.items[i];
+    TEST_ASSERT_NOT_NULL_MESSAGE(d, "the program has no such error");
+    size_t n = ilsp_quickfix_actions(d, doc, &an, ILSP_ENC_UTF8, arena, out,
+                                     ILSP_QUICKFIX_MAX_VARIANTS);
+    iron_diaglist_free(&diags);
     *doc_out = doc;
     return n;
 }
@@ -87,11 +102,11 @@ static void test_loop_over_a_copy(void) {
     size_t n = run(src, IRON_ERR_BORROW_STRUCTURAL, 9, 37, out, &arena, &doc);
     TEST_ASSERT_EQUAL_size_t(1, n);
     TEST_ASSERT_EQUAL_STRING("Loop over `items.copy()` [keeps-behaviour]", out[0].title);
-    TEST_ASSERT_EQUAL_size_t(1, out[0].edit_text_edits_n);
-    TEST_ASSERT_EQUAL_UINT(6, out[0].edit_text_edits[0].start_line);
-    TEST_ASSERT_EQUAL_UINT(18, out[0].edit_text_edits[0].start_char);
-    TEST_ASSERT_EQUAL_UINT(18, out[0].edit_text_edits[0].end_char);
-    TEST_ASSERT_EQUAL_STRING(".copy()", out[0].edit_text_edits[0].new_text);
+    TEST_ASSERT_EQUAL_size_t(0, out[0].edit_text_edits_n);   /* one edit: the edit_* fields */
+    TEST_ASSERT_EQUAL_UINT(6, out[0].edit_start_line);
+    TEST_ASSERT_EQUAL_UINT(18, out[0].edit_start_char);
+    TEST_ASSERT_EQUAL_UINT(18, out[0].edit_end_char);
+    TEST_ASSERT_EQUAL_STRING(".copy()", out[0].edit_new_text);
     iron_arena_free(&arena);
     ilsp_document_destroy(doc);
 }
@@ -134,13 +149,14 @@ static void test_no_unverified_action(void) {
         "//iron:borrow\n"
         "func make() -> *P {\n"
         "    val x = P(1)\n"
-        "    return x\n"
+        "    val y: *P = x\n"
+        "    return y\n"
         "}\n"
         "func main() { println(\"{make().hp}\") }\n";
     Iron_Arena arena = iron_arena_create(64 * 1024);
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     IronLsp_Document *doc = NULL;
-    size_t n = run(src, IRON_ERR_BORROW_OUTLIVES, 5, 12, out, &arena, &doc);
+    size_t n = run(src, IRON_ERR_BORROW_OUTLIVES, 6, 12, out, &arena, &doc);
     TEST_ASSERT_EQUAL_size_t(0, n);
     iron_arena_free(&arena);
     ilsp_document_destroy(doc);

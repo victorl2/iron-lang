@@ -1,0 +1,25 @@
+-- A method that does not change its receiver, called on the variable of a
+-- loop, reads the loop's copy of the object as well (#3106).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+    readonly func ready(f: func() -> Void) -> Bool {
+        f()
+        return self.open
+    }
+}
+var conns: [Conn] = [Conn(1), Conn(2)]
+func main() {
+    for c in conns {
+        val open = c.ready(func() {
+            println("before")
+            conns[0].close()
+        })
+        println("open {open}")
+    }
+}

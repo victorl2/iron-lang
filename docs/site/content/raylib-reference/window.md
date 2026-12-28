@@ -76,7 +76,7 @@ if not Window.is_fullscreen() { Window.toggle_fullscreen() }
 
 Category: [State](#state) · raylib: `IsWindowHidden / Minimized / Maximized / Focused / Resized`
 
-Per-state predicates. `is_resized()` is true for exactly one frame after a resize.
+Per-state predicates. `is_resized()` is true for exactly one frame after a resize.<!-- unreleased --> `is_focused()` is false when no window is open.<!-- /unreleased -->
 
 ```iron
 if Window.is_resized() {

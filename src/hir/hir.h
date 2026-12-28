@@ -183,6 +183,7 @@ typedef struct {
      * has a flag only where its destruction can run a drop block (the
      * zero value of every other type drops as nothing). */
     bool           starts_unset;
+    bool           no_initializer; /* `var x: T`: zeroes until it is assigned */
     /* The variable a lifted body (lambda, spawned task, turn of a parallel
      * `for`) declares for entry `capture - 1` of its environment; 0 for
      * every other variable. A name does not tell: a local, or a parameter
@@ -436,6 +437,10 @@ struct IronHIR_Expr {
         struct {
             IronHIR_VarId var_id;
             const char   *name;
+            /* The reader wants the handle of a binding made with `heap` or
+             * in an arena, not the value behind it (a place to change, a
+             * value to free): set by hir_to_lir.c (#2393). */
+            bool          as_handle;
         } ident;
 
         /* IRON_HIR_EXPR_BINOP */
@@ -940,6 +945,10 @@ IronHIR_Expr *iron_hir_expr_await(IronHIR_Module *mod, IronHIR_Expr *handle,
                                    Iron_Type *type, Iron_Span span);
 IronHIR_Expr *iron_hir_expr_cast(IronHIR_Module *mod, IronHIR_Expr *value,
                                   Iron_Type *target_type, Iron_Span span);
+/* Whether no value of the type is null: not an optional, a handle or an
+ * unchecked pointer. A function value is never null (#2662), and neither is a
+ * checked pointer that is not `?*T`. A null test of such a value is a constant. */
+bool iron_hir_type_is_never_null(const Iron_Type *t);
 IronHIR_Expr *iron_hir_expr_is_null(IronHIR_Module *mod, IronHIR_Expr *value,
                                      Iron_Span span);
 IronHIR_Expr *iron_hir_expr_is_not_null(IronHIR_Module *mod, IronHIR_Expr *value,
