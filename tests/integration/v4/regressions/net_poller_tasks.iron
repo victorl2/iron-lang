@@ -1,6 +1,8 @@
 -- A NetPoller used from several tasks (#3609): what a task changes while
 -- another one waits takes effect in that wait; a socket that was removed or
--- closed is not given again; wake ends one wait and close ends all.
+-- closed is not given again; wake ends one wait and close ends all. The
+-- sleeps give the other task time to be in its wait; what is printed is the
+-- same when it is not there yet.
 import atomic
 import net
 import time
