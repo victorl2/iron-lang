@@ -1,0 +1,52 @@
+-- #3447: the method runs the function its caller gives it. The caller that
+-- gives one nothing is known about is told, not the method.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) {
+        self.n = k
+        self.xs = [k, k, k]
+    }
+    func go() -> Int {
+        change()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+    func add(k: Int) -> Int {
+        self.xs.push(k)
+        self.n += k
+        return self.n + self.xs.sum()
+    }
+    func with(f: func() -> Void) -> Int {
+        f()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    init() { self.a = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Desk {
+    var shape: Shape
+    init() { self.shape = Sq() }
+    func run(f: func() -> Void) -> Int {
+        if self.shape is Sq { return self.shape.e.with(f) }
+        return -1
+    }
+}
+var gd: Desk = Desk()
+var gf: func() -> Void = func() {}
+func swap_it() { gd.shape = Other() }
+func change() {}
+func main() {
+    gf = swap_it
+    println("{gd.run(gf)}")
+}

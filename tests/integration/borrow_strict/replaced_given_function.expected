@@ -1,0 +1,1 @@
+error[E0381]: this call uses `gd.shape.e`, a part of the interface value `gd.shape`, and may run code that replaces `gd.shape`
