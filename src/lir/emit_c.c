@@ -16461,8 +16461,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
         if (instr->spawn.pool_val != IRON_LIR_VALUE_INVALID) {
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool_%u = (Iron_Pool *)(%s.handle);\n",
-                                instr->id, emit_vname(instr->spawn.pool_val));
+            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool_%u = (Iron_Pool *)(", instr->id);
+            emit_val(sb, instr->spawn.pool_val);   /* a parameter is lent by address (#3096) */
+            iron_strbuf_appendf(sb, ".handle);\n");
             snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
             pool = pool_name;
         }
@@ -16971,8 +16972,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         const char *pool = "Iron_global_pool";
         if (instr->parallel_for.pool_val != IRON_LIR_VALUE_INVALID) {
             emit_indent(sb, inner);
-            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool = (Iron_Pool *)%s.handle;\n",
-                                emit_vname(instr->parallel_for.pool_val));
+            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool = (Iron_Pool *)");
+            emit_val(sb, instr->parallel_for.pool_val);
+            iron_strbuf_appendf(sb, ".handle;\n");
             pool = "iron__pool";
         }
         /* Thread count and chunk size */
