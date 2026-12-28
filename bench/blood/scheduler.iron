@@ -490,34 +490,11 @@ func s6(threads: Int, arg: String) -> Metrics {
     return m
 }
 
--- r1: a reader for every connection.
+-- r1: one poller for every connection.
 func token(v: Int) -> String {
     var out = StringBuilder.with_capacity(8)
     for shift in range(8) { out.push_byte(UInt8((v >> (shift * 8)) & 255)) }
     return out.finish()
-}
-
-func read_token(s: TcpSocket) -> UInt64 {
-    var got = ""
-    while got.byte_len() < 8 {
-        match TcpSocket.read(s, 8 - got.byte_len(), 5000) {
-            Result.Ok(piece) -> {
-                if piece == null {
-                    println("r1: closed")
-                    OS.exit(4)
-                } else {
-                    if got == "" { got = piece } else { got = got + piece }
-                }
-            }
-            Result.Err(e) -> {
-                println("r1: {e}")
-                OS.exit(4)
-            }
-        }
-    }
-    val low = Binary.read_u32_le(got, 0).expect("eight bytes")
-    val high = Binary.read_u32_le(got, 4).expect("eight bytes")
-    return UInt64(low) | (UInt64(high) << 32)
 }
 
 func listen() -> (TcpListener, Int) {
@@ -540,17 +517,16 @@ func r1(arg: String) -> Metrics {
     if n == 0 or rounds == 0 { usage() }
     val (listener, port) = listen()
     var ends: [TcpSocket] = []
-    val tokens = Channel[UInt64](n)
-    var readers: [Task[Void]] = []
+    -- The served ends, and the part of a token each has got so far: TCP may
+    -- split one, and nothing waits for the rest of it.
+    var served: [TcpSocket] = []
+    var parts = fill(n, "")
+    val poller = Net.poller().expect("a poller")
     for i in range(n) {
-        val out = Net.tcp_dial("127.0.0.1", port, 5000).expect("a loopback connection")
+        ends.push(Net.tcp_dial("127.0.0.1", port, 5000).expect("a loopback connection"))
         val into = TcpListener.accept(listener, 5000).expect("a loopback connection")
-        ends.push(out)
-        val t = spawn("reader") {
-            for r in range(rounds) { tokens.send(read_token(into)) }
-            TcpSocket.close(into)
-        }
-        readers.push(t.take())
+        poller.add(into, i, NetInterest.Read).expect("an open socket")
+        served.push(into)
     }
     TcpListener.close(listener)
     var m = Metrics(n * rounds)
@@ -560,15 +536,31 @@ func r1(arg: String) -> Metrics {
         for i in range(n) {
             TcpSocket.write(ends[i], token(r * n + i + 1), 5000).expect("a write of eight bytes")
         }
-        for i in range(n) {
-            val v: UInt64 = tokens.recv()
-            tally.add(v)
+        var left = n
+        while left > 0 {
+            for ready in poller.wait(5000).expect("a token on its way") {
+                val i = ready.token
+                val piece = TcpSocket.read(served[i], 8 - parts[i].byte_len(), 0).expect("bytes are there")
+                if piece == null {
+                    println("r1: closed")
+                    OS.exit(4)
+                } else {
+                    if parts[i] == "" { parts[i] = piece } else { parts[i] = parts[i] + piece }
+                }
+                if parts[i].byte_len() == 8 {
+                    val low = Binary.read_u32_le(parts[i], 0).expect("eight bytes")
+                    val high = Binary.read_u32_le(parts[i], 4).expect("eight bytes")
+                    tally.add(UInt64(low) | (UInt64(high) << 32))
+                    parts[i] = ""
+                    left -= 1
+                }
+            }
         }
     }
     m.checksum = tally.checksum()
     m.took(start)
     for i in range(n) {
-        await readers[i]
+        TcpSocket.close(served[i])
         TcpSocket.close(ends[i])
     }
     return m
