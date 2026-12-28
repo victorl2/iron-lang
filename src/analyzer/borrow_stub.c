@@ -36,6 +36,14 @@ static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
         *count = ((const Iron_ObjectDecl *)d)->directive_count;
         return ((const Iron_ObjectDecl *)d)->directives;
     }
+    if (d && d->kind == IRON_NODE_VAL_DECL) {
+        *count = ((const Iron_ValDecl *)d)->directive_count;
+        return ((const Iron_ValDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_VAR_DECL) {
+        *count = ((const Iron_VarDecl *)d)->directive_count;
+        return ((const Iron_VarDecl *)d)->directives;
+    }
     *count = 0;
     return NULL;
 }
@@ -143,6 +151,12 @@ bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool
     *stamp = found;
     *full = found_full;
     return true;
+}
+
+bool iron_borrow_stub_states(const Iron_Node *decl) {
+    return decl && iron_borrow_is_library_stub(decl->span.filename) &&
+           !iron_borrow_stub_unreadable(decl->span.filename) &&
+           iron_stub_borrow_version(decl->span.filename) >= 1;
 }
 
 static void stamp_error(Iron_Arena *arena, Iron_DiagList *diags, const Iron_Node *d,
@@ -486,6 +500,16 @@ static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FI
         (((const Iron_MethodDecl *)decl)->is_drop || ((const Iron_MethodDecl *)decl)->is_copy)) {
         /* The stamp and capabilities of a block stand above its object. */
         changes_write(w, decl, indent, out);
+        return;
+    }
+    if (decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_VAR_DECL) {
+        /* A global: what is known of the functions it holds, if any. */
+        for (int i = 0; i < w->result->held_count; i++) {
+            const Iron_BorrowHeld *h = &w->result->held[i];
+            if (h->decl == decl)
+                fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(h->stamp),
+                        h->full && h->stamp != IRON_BORROW_STAMP_UNVERIFIED ? " full" : "");
+        }
         return;
     }
     caps_write(decl, indent, out);
