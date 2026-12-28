@@ -1,0 +1,65 @@
+-- A Pool given to a function runs the tasks and the parallel loops the
+-- function starts on it, whatever way the pool reached it (#3096).
+object Team {
+    val threads: Pool
+
+    init(n: Int) { self.threads = Pool("team", n) }
+
+    func four() -> Int {
+        val h = spawn("w", self.threads) { return 4 }
+        return await h
+    }
+}
+
+func lent(p: Pool) -> Int {
+    val h = spawn("w", p) { return 4 }
+    return await h
+}
+
+func lent_var(var p: Pool) -> Int {
+    val h = spawn("w", p) { return 5 }
+    return await h
+}
+
+func detached(p: Pool, done: Channel[Int]) {
+    spawn("w", p) { done.send(6) }
+}
+
+func squares(p: Pool, n: Int) -> Int {
+    var xs = fill(n, 0)
+    for i in range(n) parallel(p) { xs[i] = i * i }
+    return xs.sum()
+}
+
+func through(p: Pool) -> Int {
+    return lent(p) + squares(p, 10)
+}
+
+func in_closure(p: Pool) -> Int {
+    val hs = [1, 2, 3].map(func(x: Int) -> Int { return x + lent(p) })
+    return hs.sum()
+}
+
+func generic[T](p: Pool, x: T) -> T {
+    val h = spawn("w", p) { return lent_value() }
+    val n = await h
+    if n != 9 { println("wrong") }
+    return x
+}
+
+func lent_value() -> Int { return 9 }
+
+func by_field(t: Team) -> Int {
+    val h = spawn("w", t.threads) { return 7 }
+    return await h + squares(t.threads, 3)
+}
+
+func main() {
+    var p = Pool("p", 2)
+    println("{lent(p)} {lent_var(p)} {squares(p, 100)} {through(p)} {in_closure(p)} {generic(p, "g")}")
+    val done = Channel[Int](1)
+    detached(p, done)
+    println("{done.recv()}")
+    var t = Team(3)
+    println("{t.four()} {by_field(t)}")
+}

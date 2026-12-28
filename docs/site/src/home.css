@@ -1,0 +1,596 @@
+@font-face {
+  font-family: Geist;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Mono";
+  src: url('@fontsource/space-mono/files/space-mono-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Mono";
+  src: url('@fontsource/space-mono/files/space-mono-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+.landing {
+  --ink: var(--color-background-body);
+  --heat: var(--color-accent);
+  --quiet: var(--color-text-secondary);
+  --line: var(--color-border);
+  --mono: "Space Mono", ui-monospace, monospace;
+  --color-syntax-keyword: #ff8b57;
+  --color-syntax-type:#ffbb89;
+  --color-syntax-string:#efd295;
+  --color-syntax-function:#c5ceef;
+  --color-syntax-constant:#ffc49a;
+  --size: clamp(1rem, 1.36vw, 1.23rem);
+  --side: clamp(1.15rem, 4vw, 3.5rem);
+  color: var(--color-text-primary);
+  font: 400 var(--size)/1.72 var(--mono);
+  letter-spacing: -.018em;
+  background: var(--ink);
+  isolation: isolate;
+  overflow-x:clip;
+  -webkit-font-smoothing: antialiased;
+}
+.landing::before, .landing::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.landing::before {
+  background: radial-gradient(ellipse at 73% 25%,#e6520d0d,transparent 54%),
+    radial-gradient(ellipse at 19% 21%,#ec5f1709,transparent 48%);
+  z-index: -1;
+}
+.landing::after {
+  background-image: url('./grain.svg');
+  opacity: .071;
+  z-index: 2;
+}
+.landing .wrap {
+  width: min(54em, 100% - 2 * var(--side));
+  margin-inline: auto;
+}
+.landing ::selection {color:var(--ink); background:#ffb377}
+.landing :focus-visible {outline: 2px solid var(--heat); outline-offset: 4px}
+.landing main:focus {outline:none}
+.landing [hidden] {display:none}
+.vista {padding-top:clamp(2.5rem, 7.9vh, 5rem)}
+.vista .skip {position:absolute; left:-100vw; z-index:4; background:var(--ink); padding:.5em}
+.vista .skip:focus {left:var(--side); top:.25em}
+.vista a,.end-links a,.reading {text-decoration:none; color:var(--heat)}
+.vista a:hover,.end-links a:hover,.reading:hover {color:#ffa975}
+.mast,.resources,.install-head,.install-title,.methods,.links,.end-links {
+  display:flex;
+  align-items:center;
+  gap:1.4em;
+}
+.mast,.install-head {justify-content:space-between}
+.wordmark {
+  display:block;
+  padding:0;
+  font:inherit;
+  border:none;
+  background:none;
+  opacity:1;
+}
+.wordmark:enabled {cursor:pointer}
+.wordmark img {display:block; width:12.46em; height:auto}
+.landing .pulse {position:fixed; pointer-events:none; z-index:3}
+.resources {font-size:.95em;gap:1.7em}
+.resources a,.links a,.end-links a,.install-title a {
+  display:inline-flex;
+  align-items:center;
+  gap:.33em;
+  min-height:2.55em;
+}
+.resources a {color:#e1dcd9}
+.resources svg,.links svg,.install-title svg {width:.88em;height:.88em;stroke-width:2.3}
+.resources svg {color:var(--heat)}
+.resources .github svg {width:1.14em;height:1.14em}
+.github {gap:.47em}
+
+/* Iron filings, lit along the two poles. Feather the field into the paper grain. */
+.lead {position:relative; margin-top:4.1em}
+.field {
+  position:absolute;
+  width:32em;
+  aspect-ratio:560/536;
+  left:87%;
+  top:43%;
+  transform:translate(-50%,-50%);
+  pointer-events:none;
+  z-index:-1;
+  mask-image:radial-gradient(circle 22.7em at 49% 52%, #000 22%, #0009 65%, transparent),
+    linear-gradient(transparent, #00000017 18%, #000c 32%, #000 48%, #000f 68%, #0004 88%, transparent),
+    linear-gradient(to right,transparent, #000 20%, #000 92%, transparent);
+  mask-composite:intersect;
+}
+.field canvas {position:absolute; inset:0; width:100%; height:100%}
+.vista h1 {
+  margin:0 0 .52em;
+  font:700 2.37em/1.24 var(--mono);
+  letter-spacing:-.044em;
+}
+.vista h1 span {color:var(--heat)}
+.vista .pitch {
+  font:inherit;
+  line-height:1.75;
+  letter-spacing:inherit;
+  color:#c7c0ba;
+  margin:0;
+  text-wrap:balance;
+}
+.pitch a {white-space:nowrap;color:#ff814e;text-decoration:underline;text-decoration-color:#ff854743;text-underline-offset:.23em}
+.pitch a:hover {text-decoration-color:currentColor}
+
+#install {margin-top:2.65em;scroll-margin-top:2em}
+.install-head {margin-bottom:.6em}
+.install-title {gap:1.12em}
+.install-title h2 {font:700 1.12em/1.4 var(--mono);letter-spacing:-.04em;margin:0}
+.install-title a {font-size:.81em;color:var(--quiet)}
+.methods {font-size:.9em; gap:.85em}
+.methods [role=tablist] {gap:.8em}
+.methods [role=tab] {
+  padding:0;
+  font:inherit;
+  color:var(--quiet);
+  min-height:2.75em;
+  letter-spacing:inherit;
+  border-radius:0;
+}
+.methods [role=tab] span {font:inherit;letter-spacing:inherit}
+.methods [role=tab][aria-selected=true],.methods [role=tab]:hover {color:var(--color-text-primary)}
+.methods [role=tab] > span:last-child {display:none}
+.methods [role=tab]::before {
+  content:"";
+  display:block;
+  width:.56em;
+  height:.56em;
+  border-radius:50%;
+  margin-right:.5em;
+}
+.methods [role=tab][aria-selected=true]::before {background:var(--heat)}
+.methods select {
+  font:.91em var(--mono);
+  color:var(--quiet);
+  background:var(--ink);
+  border:0;
+  padding:.42em 0;
+  cursor:pointer;
+}
+.methods select:hover {color:var(--heat)}
+.command {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:.9em;
+  font-size:.96em;
+  line-height:1.6;
+  padding:.77em .8em .77em .96em;
+  border-left:2px solid var(--heat);
+  background:#ffffff0c;
+}
+.command > svg {color:var(--heat);stroke-width:3;width:1em;height:1em}
+.command code {color:inherit;font:inherit;letter-spacing:inherit;overflow-wrap:anywhere;white-space:pre-wrap}
+.command code span {color:var(--heat)}
+.command small {grid-column:1/-1;color:var(--quiet)}
+.copy {
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:.4em;
+  min-height:2.75em;
+  min-width:5.9em;
+  border:0;
+  background:transparent;
+  color:var(--quiet);
+  font:.93em var(--mono);
+  cursor:pointer;
+  padding:.3em .58em;
+}
+.copy svg {height:1em;width:1em}
+.copy:hover,.copy:focus-visible,.copy[aria-label="Copied"] {color:var(--heat)}
+.copy:active {transform:translateY(1px)}
+.links,.end-links {flex-wrap:wrap;gap:.5em 1.52em}
+.links {font-size:.93em;margin-top:1em}
+.links a:last-child {margin-left:auto;color:var(--quiet)}
+.links a:last-child:hover {color:var(--color-text-primary)}
+@media (prefers-reduced-motion: no-preference) {
+  .vista a,.copy,.vista a svg,.reading {transition:color .16s, text-decoration-color .16s, transform .2s}
+  .vista a:hover svg {transform:translate(.12em,-.12em)}
+  .links a[href^="#"]:hover svg {transform:translateY(.16em)}
+  .resources .github:hover svg {transform:rotate(14deg) scale(1.1)}
+  .wordmark:enabled:hover {filter:brightness(1.06)}
+}
+@media (max-width:59rem) {
+  .field {width:55vw;left:89%}
+  .vista h1 {font-size:4.1vw}
+  .vista .pitch {max-width:57vw}
+  .pitch br {display:none}
+  .command {font-size:.91em;gap:.7em;padding-inline:.75em .5em}
+  .command code {text-wrap:pretty}
+}
+@media (max-width:46rem) {
+  .landing {--size:clamp(.9375rem,2.7vw,1rem)}
+  .wordmark img {width:10.5em}
+  .resources {gap:1.2em}
+  .lead {margin-top:3.5em}
+  .field {top:42%;width:62vw;left:92%}
+  .vista h1 {font-size:4.54vw}
+  .vista .pitch {max-width:62vw}
+  .install-head {align-items:flex-start;flex-direction:column;gap:.35em;margin-bottom:.55em}
+  .methods {width:100%;justify-content:space-between}
+  .methods [role=tablist] {gap:1em}
+  .command > svg {display:none}
+  .command {grid-template-columns:minmax(0,1fr) auto;padding-left:1em}
+}
+@media (max-width:36rem) {
+  .vista {padding-top:2.2em}
+  .mast {gap:.4em}
+  .wordmark img {width:min(32vw,9em)}
+  .resources {gap:.96em; font-size:.92em}
+  .resources a:not(.github) svg {display:none}
+  .lead {margin-top:22.3vw}
+  .field {top:-7.6vw;width:64vw;left:82%;transform:translate(-50%,-50%) rotate(22deg);opacity:.87}
+  .vista h1 {font-size:6.68vw; margin-bottom:.75em;text-shadow:0 1px 5px var(--ink)}
+  .vista .pitch {max-width:none}
+  #install {margin-top:2em}
+  .methods [role=tablist] {gap:.6em}
+  .methods select {max-width:48%;padding-inline:0;font-size:.93em}
+  .copy {min-width:4em;padding:.25em;align-self:center}
+  .copy svg {display:none}
+  .command {padding:1em .8em;gap:.5em}
+  .links {font-size:.9em;justify-content:space-between;gap:.3em}
+  .links a:last-child {margin-left:0}
+}
+@media (max-width:24.25rem) {
+  .resources {gap:.81em;font-size:.85em}
+  .methods {gap:.45em}
+  .methods [role=tablist] {gap:.6em}
+  .methods select {font-size:.85em}
+  .links {font-size:.86em}
+  .links a svg {display:none}
+}
+@media (max-width:22rem) {
+  .wordmark img {width:28vw}
+  .resources {gap:.6em}
+  .methods,.links {font-size:.81em}
+  .command {grid-template-columns:minmax(0,1fr);gap:0;padding-bottom:.3em}
+  .copy {justify-self:end}
+}
+@media (max-height:41rem) {
+  .vista {padding-top:1.7em}
+  .lead {margin-top:min(22.3vw,4.5em)}
+  #install {margin-top:1.6em}
+  .links {margin-top:.7em}
+}
+
+/* Benchmarks use a common zero baseline within each workload. */
+#benchmarks {position:relative}
+#benchmarks:focus,#examples:focus {outline:none}
+.workloads {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  border-bottom:1px solid var(--line);
+  font-size:.89em;
+}
+.workloads button {
+  position:relative;
+  font:inherit;
+  letter-spacing:inherit;
+  padding:.5em 0 .85em;
+  border:0;
+  color:var(--quiet);
+  background:none;
+  cursor:pointer;
+}
+.workloads button:hover {color:inherit}
+.workloads button[aria-pressed=true] {color:var(--heat)}
+.workloads button[aria-pressed=true]::after {
+  content:"";
+  position:absolute;
+  bottom:-1px;
+  left:0;
+  right:0;
+  height:2px;
+  background:currentColor;
+}
+.scenario {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:1.5em;
+  margin:1.32em 0 1.05em;
+  font-size:.9em;
+}
+.scenario p {font:inherit;margin:0;text-wrap:pretty}
+.scenario output {color:var(--heat)}
+.scenario p select {font-size:inherit;text-align:left;max-width:100%;padding-block:.14em;field-sizing:content}
+.scenario select option {background:var(--ink)}
+.scenario span {color:var(--quiet);white-space:nowrap}
+.scenario select {
+  font:.94em var(--mono);
+  background:transparent;
+  color:var(--quiet);
+  cursor:pointer;
+  padding:.48em 0;
+  border:0;
+  border-bottom:1px dotted #635145;
+  max-width:46%;
+  text-align:right;
+}
+.scenario select:hover {color:var(--heat)}
+.timings {font-size:.88em;line-height:1.4}
+.timings .visually-hidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.axes span {font-size:.9em;color:var(--quiet)}
+.axes span:last-child {grid-column:4;text-align:right}
+.result,.axes {
+  display:grid;
+  grid-template-columns:17.5em minmax(0,1fr) 6.5em 6.5em;
+  gap:1.3em;
+  align-items:center;
+  min-height:3.05em;
+  font-variant-numeric:tabular-nums;
+}
+.axes {min-height:1.75em;margin-top:1.8em}
+.result[data-impl=iron] {color:var(--heat)}
+.impl span,.duration {color:var(--quiet)}
+.impl span {font-size:.84em;margin-left:.38em}
+.result strong {font-weight:inherit;text-align:right;white-space:nowrap}
+.scale {height:.62em;background:#ffffff09}
+.scale div {height:100%;transform-origin:left;background:#a19b93}
+.result[data-reference=true] .scale div {background:#ddd2c6}
+.result[data-impl=iron] .scale div {background:var(--heat)}
+.duration {text-align:right;font-size:.93em;white-space:nowrap}
+.conditions,.method {color:var(--quiet);font-size:.82em}
+.conditions {margin-top:1.55em}
+.method {margin-top:-1.72em}
+.method summary {width:fit-content;cursor:pointer;margin-left:auto}
+.method summary:hover {color:var(--heat)}
+.method p {margin:.9em 0 0;font:inherit;text-wrap:pretty}
+.method a {color:var(--heat);text-decoration:underline;text-underline-offset:.2em}
+.method a:hover {color:#ffa975}
+@media (prefers-reduced-motion:no-preference) {
+  .scale div {transition:transform .38s cubic-bezier(.23,.7,.34,1), background-color .22s}
+}
+@media (max-width:51rem) {
+  .result,.axes {gap:1em;grid-template-columns:16.8em minmax(0,1fr) 6em 6em}
+  .scenario {gap:.9em}
+}
+@media (max-width:44rem) {
+  .workloads {flex-wrap:wrap;justify-content:center;gap:0 .65em}
+  .workloads button {flex:0 0 calc((100% - 1.3em) / 3);padding:.61em 0}
+  .impl span {margin-left:0;display:block}
+  .result,.axes {grid-template-columns:11em minmax(0,1fr) 5.8em 5.4em;min-height:4em}
+  .scenario {align-items:baseline;gap:.25em;flex-direction:column}
+  .scenario select {text-align:left;max-width:100%}
+  .axes {min-height:1.6em}
+  .conditions {margin-bottom:.5em}
+  .method {margin-top:0}
+  .method summary {margin-left:0;min-height:2.65em}
+}
+@media (max-width:34rem) {
+  .axes {display:none}
+  .result {grid-template-columns:minmax(0,1fr) auto auto;gap:.5em .95em;padding:.68em 0;align-items:end}
+  .scale {grid-row:2;grid-column:1/-1;height:.45em}
+  .impl span {display:inline-block;margin-left:.24em}
+  .duration {font-size:.87em}
+  .workloads {font-size:.87em}
+  .conditions {margin-top:1em}
+}
+@media (max-width:23.5rem) {
+  .workloads {font-size:.79em}
+  .result {gap:.45em .75em}
+  .impl span {display:block;margin:0}
+}
+@media (scripting:none) {
+  .workloads button[aria-pressed=false],.landing .command>svg {display:none}
+  .workloads button[aria-pressed=true] {pointer-events:none}
+  .scenario select {display:none}
+}
+
+/* One reading column. Code, controls and output share a left edge. */
+.chapter {padding-top:clamp(4.75rem, 8vw, 7.25rem);scroll-margin-top:-1em}
+.chapter > h2 {
+  font:700 1.72em/1.25 var(--mono);
+  letter-spacing:-.055em;
+  margin:0 0 .7em;
+}
+.chapter h3 {font:700 1em/1.4 var(--mono); margin:0}
+.chapter :is(code,pre) {letter-spacing:normal}
+.chapter .intro {
+  margin:0;
+  font:inherit;
+  font-size:.94em;
+  color:var(--quiet);
+  text-wrap:pretty;
+}
+.intro code {font:inherit; color:var(--color-text-primary)}
+.reading {white-space:nowrap; text-decoration:underline; text-underline-offset:.21em; text-decoration-thickness:1px}
+.listing,.stages {background:var(--color-syntax-background)}
+.listing {min-width:0}
+.listing details {border-top:1px solid var(--line);font: .85em/1.6 'Geist Mono',monospace}
+.listing summary {padding:.8em 1.24em; color:var(--quiet); cursor:pointer}
+.listing summary:hover {color:var(--heat)}
+.listing details pre {margin:0; overflow-x:auto; padding:0 1.24em 1.25em}
+.end-links {margin-block:4.6em 2em;justify-content:space-between;font-size:.92em}
+.signoff {padding-bottom:4em}
+.signoff p {margin:.3em 0; color:var(--quiet); font-size:.82em}
+.signoff p a {color:inherit;text-decoration:underline;text-underline-offset:.2em}
+.signoff p a:hover {color:var(--heat)}
+.demo,.compiler {display:grid;grid-template-columns:minmax(0,1fr);gap:1.45em}
+:is(.demo,.subsets,.trace) button:not([aria-label="Copy code"]) {
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:2.65em;
+  gap:.35em;
+  font:400 .84em var(--mono);
+  color:inherit;
+  background:#ffffff0c;
+  border:0;
+  border-radius:.12em;
+  padding-inline:.92em;
+}
+:is(.demo,.subsets,.trace) button:disabled {opacity:.48;cursor:default}
+:is(.demo,.subsets,.trace) button:enabled:is(:hover,:focus-visible) {color:var(--heat);background:#ffffff14}
+:is(.demo,.trace,.subsets) button:enabled:is([aria-pressed=true],.hot) {background:var(--heat);color:var(--ink)}
+:is(.demo,.trace,.subsets) button:enabled:is([aria-pressed=true],.hot):hover {background:#ff9b62}
+.workbench {display:flex; align-items:center; flex-wrap:wrap; gap:1.12em;justify-content:space-between}
+.stride span {font-size:.85em; margin-right:.65em}
+.stride button {width:2.65em}
+.trace-controls .hot {min-width:7.15em}
+.press {margin:0; overflow:hidden; color:var(--quiet)}
+.press svg {display:block; width:100%;font:400 14px var(--mono)}
+.billet {color:#635d56}
+.billet text {color:var(--quiet)}
+.billet .brand,.billet .impact {opacity:0}
+.billet[data-stamped=true],.billet[data-stamped=true] text {color:var(--heat)}
+.billet[data-stamped=true] .brand {opacity:1}
+.billet[data-stamped=true] .bar {transform:scaleY(.8)}
+@media (prefers-reduced-motion: no-preference) {
+  .carriage {transition: transform .22s ease-in-out}
+  .strike {animation: stamp .4s .21s ease-in-out}
+  /* The ram crosses one gap and compresses the steel before the mark appears. */
+  .billet[data-impact=true] {--contact:.408s}
+  .billet[data-impact=true] .bar {animation: flatten .48s step-end}
+  .billet[data-impact=true] .brand {animation: imprint var(--contact) step-end}
+  .billet[data-impact=true] .impact {animation: scatter .23s var(--contact) ease-out}
+}
+@keyframes stamp {
+  0%,100% {transform:translateY(0)}
+  43% {transform:translateY(23px)}
+  53%,63% {transform:translateY(31px)}
+}
+@keyframes flatten {
+  0% {transform:scaleY(1);color:#635d56}
+  85% {transform:scaleY(.8); color:#ffe0a1}
+}
+@keyframes imprint {from {opacity:0} to {opacity:1}}
+@keyframes scatter {from {opacity:1} to {opacity:0;transform:scale(1.52) translateY(-4px)}}
+.press-result {display:grid;grid-template-columns:minmax(0,1fr) minmax(15em, 37%);align-items:stretch}
+.press-log {
+  display:grid;
+  grid-template-rows: auto 1fr;
+  align-content:start;
+  grid-template-columns:minmax(0,1fr);
+  padding:1.12em;
+  gap:1em;
+  font: .85em/1.6 'Geist Mono',monospace;
+  color:var(--quiet);
+  border-left:1px solid var(--line);
+}
+.trace-output {color:var(--heat);margin:0;font:inherit}
+.trace-output:empty::before {content:'Waiting for output…'; color:var(--quiet)}
+@media (max-width:44rem) {
+  .press-result {grid-template-columns:minmax(0,1fr)}
+  .press-log {border:0; border-top:1px solid var(--line); gap:.55em}
+  .trace-output {height:6.4em;columns:2; column-fill:auto}
+  .trace-output:empty {columns:1}
+  .press svg {font-size:clamp(17px,4.9vw,24px)}
+  .end-links {display:grid;grid-template-columns:repeat(2,auto)}
+}
+.compiler {gap:2em}
+.stages {min-width:0;overflow:hidden}
+.subsets {display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:1.5em}
+.subsets .weights button {flex:1;padding-inline:0}
+.build-sums button {min-width:8em}
+.subsets output {font:.8em/1.45 var(--mono); color:var(--heat)}
+.subsets ol {display:grid;grid-template-columns:repeat(8,1fr);padding:0;margin:0;gap:.2em; align-content:start}
+.subsets li {list-style:none;min-width:0}
+.subsets ol li button[aria-label] {width:100%;height:2.3em;padding:0; color:var(--quiet); font-size:.83em}
+.subsets ol li button:enabled:is(:hover,[data-match=true]) {color:var(--heat);box-shadow:inset 0 0 0 1px currentColor}
+.subsets ol li button:enabled[aria-current=true] {color:var(--ink);background:var(--heat);box-shadow:none}
+.subsets ol li button[data-new=true] {background:#502611;color:#ffb77e}
+@media (prefers-reduced-motion: no-preference) {
+  .subsets li button[data-new=true] {animation:fill-sum .34s ease-out}
+  @keyframes fill-sum {from {transform:translateY(-.3rem); color:#fff;background:#ac4821}}
+}
+@media (max-width:47rem) {
+  .subsets {grid-template-columns:minmax(0,1fr)}
+  .subsets ol {max-width:32rem;width:100%;justify-self:center}
+}
+@media (max-width:30rem) {
+  .build-sums {flex-direction:column-reverse;align-items:start}
+  .build-sums output {min-height:1.4rem}
+}
+
+
+.trace {display:grid;gap:.85em;min-width:0;font-size:.94em}
+.trace h3 {font-size:.95em}
+.trace output, .trace p {font: 400 .87em/1.6 var(--mono); margin: 0}
+.trace output {color: #ffb77e; min-height: 1.6em; overflow-wrap: anywhere}
+.trace p {display: grid; gap: 1rem; grid-template-columns: 8ch 1fr 10ch; text-align: right; align-items: center}
+.trace button:not([aria-pressed]) {min-width:7.25em}
+.trace input {flex: 1; min-width: 0; height: 2rem; accent-color: var(--heat); cursor: pointer}
+.trace meter {height: .75rem; width: 100%; min-width: 0; border: none; background: #37322f; appearance: none}
+.trace meter::-webkit-meter-bar {background: #37322f; border: none; border-radius: 0; height: .75rem}
+.trace meter::-webkit-meter-optimum-value {background: var(--heat)}
+.trace meter::-moz-meter-bar {background: var(--heat)}
+@media (prefers-reduced-motion: no-preference) {
+  .trace meter::-webkit-meter-optimum-value {transition: width .24s ease}
+  .trace meter::-moz-meter-bar {transition: width .24s ease}
+  .trace button[aria-pressed] {transition: border-color .2s, color .2s}
+  .trace output span {display: inline-block; animation: reveal .23s ease-out}
+  @keyframes reveal {from {transform: translateX(-.5rem); opacity: .25}}
+}
+.trace .workers {color:var(--color-text-secondary); font-size:.8rem}
+.workers span:nth-child(2) {text-align:left}
+.lifetimes {display:grid; gap:.75rem; grid-template-columns:repeat(3,minmax(0,1fr))}
+.lifetimes div {
+  display:grid;
+  gap:.55rem;
+  min-width:0;
+  padding: .9rem;
+  background: var(--color-background-card);
+  border:1px solid transparent;
+  color: var(--color-text-secondary);
+  font: 450 .82rem var(--mono);
+}
+.lifetimes div[data-live=true] {color:var(--heat); border-color:currentColor; background:#2a1c14}
+.lifetimes span {text-transform:uppercase; font-size:.78rem; letter-spacing:.06em}
+.lifetimes code {color:var(--color-text-primary); font-size:1.1rem}
+.lifetimes meter {height:.45rem}
+.lifetimes meter::-webkit-meter-bar {height:.45rem}
+@media (max-width: 30rem) {
+  .lifetimes {gap:.45rem}
+  .lifetimes div {padding:.55rem; font-size:.75rem}
+  .lifetimes code {font-size:.96rem}
+  .trace p {gap:.5rem; grid-template-columns:7ch 1fr 7ch}
+}
+
+/* Static readers get the full examples and all three setup instructions. */
+@media (scripting: none) {
+  .landing #compiler [role=tablist] {display:none}
+  .landing #compiler [role=tabpanel] {display:flex !important}
+  .landing .workbench, .landing .press, .landing .press-log, .landing .demo > .intro,
+  .landing .weights,
+  .landing .trace, .landing .build-sums, .landing .subsets p:last-child {display: none}
+  .landing .press-result {display: block}
+  .landing #more [role=tabpanel] + [role=tabpanel] {margin-top:2em}
+  .landing .subsets .intro span {display:none}
+  .subsets li button {pointer-events: none}
+  .landing #install [role=tabpanel], .landing #install .command, .landing #more [role=tabpanel] {display: block !important}
+  .methods, .landing .copy, #more [role=tablist] {display:none}
+  .command noscript {display:block; color:var(--color-text-secondary); margin-bottom:.5rem}
+  .command {margin-bottom:.6rem}
+  .subsets li button {cursor:default}
+  .landing button[aria-label="Copy code"], .landing #compiler [role=group] {display:none}
+}
