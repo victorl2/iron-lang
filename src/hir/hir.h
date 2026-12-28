@@ -437,6 +437,10 @@ struct IronHIR_Expr {
         struct {
             IronHIR_VarId var_id;
             const char   *name;
+            /* The reader wants the handle of a binding made with `heap` or
+             * in an arena, not the value behind it (a place to change, a
+             * value to free): set by hir_to_lir.c (#2393). */
+            bool          as_handle;
         } ident;
 
         /* IRON_HIR_EXPR_BINOP */

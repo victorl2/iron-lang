@@ -39,6 +39,7 @@ typedef struct {
     int        *bases;     /* saved `base` of each enclosing function */
     int         base;      /* first entry that belongs to the function being walked */
     struct { Iron_Node *key; bool value; } *top_level;  /* the program's declarations, once asked for */
+    bool into_field;   /* the value being checked is stored in an object's field */
 } ListOwnCtx;
 
 /* A Map or Set owns its table exactly like a list owns its buffer (#193):
@@ -429,8 +430,12 @@ static void require_fresh_nocopy_part(ListOwnCtx *c, Iron_Node *value, bool tc_c
      * getter lends a value that holds a nocopy part. Other method results
      * can transfer a fresh value, including list.take(). */
     if (value->kind == IRON_NODE_METHOD_CALL) {
-        if (!iron_is_lending_getter(value)) return;
-        t = ((Iron_MethodCallExpr *)value)->resolved_type;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)value;
+        t = mc->resolved_type;
+        /* (the arena a map holds stays with the map, #1872) */
+        bool map_arena = c->into_field && iron_type_arena(t) && mc->method &&
+                         strncmp(mc->method, "get", 3) == 0 && is_hash_container(node_type(mc->object));
+        if (!map_arena && !iron_is_lending_getter(value)) return;
         nc = iron_type_kept_nocopy_part(t);
     } else {
         nc = iron_type_nocopy_part(t);
@@ -442,6 +447,10 @@ static void require_fresh_nocopy_part(ListOwnCtx *c, Iron_Node *value, bool tc_c
          * `kept`: the caller's place copies a list owner as well. */
         if (!nc && (kept || !owns_list(t))) nc = iron_type_kept_nocopy_part(t);
     }
+    /* The object that holds an arena destroys it (#1872): the arena of a
+     * binding or a parameter is not stored in a field, and the arena of a
+     * field is not given to another owner. */
+    if (!nc && (c->into_field || value->kind == IRON_NODE_FIELD_ACCESS)) nc = iron_type_arena(t);
     if (iron_report_lent_use(c->arena, c->diags, value, operation, "copy")) return;
     if (!nc) return;
     if (value->kind == IRON_NODE_IDENT) {
@@ -547,6 +556,13 @@ static void require_fresh(ListOwnCtx *c, Iron_Node *value, const char *operation
     require_fresh_nocopy(c, value, false, operation,
                          "construct a fresh value for this owner, or store a shared reference to share the original");
     require_fresh_list_only(c, value);
+}
+
+/* The same for a value that becomes the field of an object. */
+static void require_fresh_field(ListOwnCtx *c, Iron_Node *value) {
+    c->into_field = true;
+    require_fresh(c, value, "storing it in a field");
+    c->into_field = false;
 }
 
 /* A binding initializer: the type checker reports `val b = a` of a nocopy
@@ -859,7 +875,7 @@ static bool type_has_user_init(ListOwnCtx *c, const char *type_name) {
 static void check_field_args(ListOwnCtx *c, const char *type_name,
                              Iron_Node **args, int argc) {
     if (type_has_user_init(c, type_name)) return;
-    for (int i = 0; i < argc; i++) require_fresh(c, args[i], "storing it in a field");
+    for (int i = 0; i < argc; i++) require_fresh_field(c, args[i]);
 }
 
 /* "list", "map" or "set" for the owning collection `t`, for messages. */
@@ -1152,9 +1168,12 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         }
         case IRON_NODE_ASSIGN: {
             Iron_AssignStmt *as = (Iron_AssignStmt *)n;
-            if (as->op == IRON_TOK_ASSIGN) require_fresh(c, as->value,
-                as->target && as->target->kind == IRON_NODE_FIELD_ACCESS ? "storing it in a field" :
-                as->target && as->target->kind == IRON_NODE_INDEX ? "storing it in an element" : "assignment");
+            if (as->op != IRON_TOK_ASSIGN) break;
+            if (as->target && as->target->kind == IRON_NODE_FIELD_ACCESS)
+                require_fresh_field(c, as->value);
+            else
+                require_fresh(c, as->value, as->target && as->target->kind == IRON_NODE_INDEX
+                                                ? "storing it in an element" : "assignment");
             break;
         }
         case IRON_NODE_RETURN:
@@ -1278,7 +1297,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             /* Generated `T.__fields(...)` stores its arguments in the new
              * value, as positional construction does. */
             if (mc->is_memberwise && mc->object && mc->object->kind == IRON_NODE_IDENT) {
-                for (int i = 0; i < mc->arg_count; i++) require_fresh(c, mc->args[i], "storing it in a field");
+                for (int i = 0; i < mc->arg_count; i++) require_fresh_field(c, mc->args[i]);
                 break;
             }
             Iron_Type *rt = mc->object ? node_type(mc->object) : NULL;
@@ -1296,6 +1315,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 const Iron_Type *vt = setter ? ((Iron_ExprNode *)acc_value)->resolved_type
                                              : mc->resolved_type;
                 const Iron_Type *nc = iron_type_held_nocopy_part(vt);
+                if (!nc) nc = iron_type_arena(vt);
                 if (nc) {
                     const char *recv = iron_ownership_expr(acc_recv, c->arena);
                     const char *field = acc->name;
@@ -1383,7 +1403,7 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
                                const _Atomic bool *cancel_flag) {
     if (!program || !diags) return;
     ListOwnCtx c = { program, arena, diags, iron_method_index_new(program->decls, program->decl_count), NULL,
-                     NULL, NULL, NULL, NULL, 0, NULL };
+                     NULL, NULL, NULL, NULL, 0, NULL, false };
     Iron_Visitor v = { &c, visit_tracking_deferred, deferred_return_leave };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;

@@ -1271,6 +1271,22 @@ IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
     return IRON_LIR_VALUE_INVALID;
 }
 
+IronLIR_ValueId iron_lir_argument_pinned_below(IronLIR_Func *fn, IronLIR_Instr *call, int i,
+                                               IronLIR_ValueId *element) {
+    IronLIR_ValueId v = call->call.args[i];
+    IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
+                       ? fn->value_table[v] : NULL;
+    if (call->call.args_handle_place && call->call.args_handle_place[i] && d && d->kind == IRON_LIR_CAST) {
+        bool known = false;
+        Iron_Type *src = replaced_value_type(fn, d->cast.value, &known);
+        if (known && src && src->kind == IRON_TYPE_NULLABLE) {
+            if (element) *element = IRON_LIR_VALUE_INVALID;
+            return d->cast.value;
+        }
+    }
+    return iron_lir_pinned_place_below(fn, v, element);
+}
+
 bool iron_lir_store_may_null_optional(IronLIR_Func *fn, IronLIR_Instr *in) {
     IronLIR_ValueId value, place;
     if (in->kind == IRON_LIR_STORE) { value = in->store.value; place = in->store.ptr; }
