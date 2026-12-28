@@ -537,7 +537,6 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
  * _get, _set, _remove and _insert check it and name themselves with line
  * 0, like the runtime list bodies, so the panic shows the line the emitter
  * recorded for the call. */
-static bool ir_has_subtype(IronLIR_Module *module, const char *type_name);
 
 typedef struct {
     const char *name;      /* C member name */
@@ -1627,7 +1626,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
 }
 
 /* Check if any type_decl's object extends the given name */
-static bool ir_has_subtype(IronLIR_Module *module, const char *name) {
+bool ir_has_subtype(IronLIR_Module *module, const char *name) {
     for (int i = 0; i < module->type_decl_count; i++) {
         IronLIR_TypeDecl *td = module->type_decls[i];
         if (td->kind != IRON_LIR_TYPE_OBJECT) continue;
