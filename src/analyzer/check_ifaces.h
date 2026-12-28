@@ -20,9 +20,10 @@
  * so on, are added to the slice, and it is analyzed again until nothing more
  * differs.
  *
- * Only one answer is ever taken from a slice: that there is nothing to
- * report. A slice with a diagnostic of any kind, and everything below that a
- * slice cannot answer for, ends in the check of the whole program:
+ * Two answers are taken from a slice: that there is nothing to report, and
+ * errors of the type checker in the changed files (reports_hold), after which
+ * nothing is kept. A slice with any other diagnostic, and everything below
+ * that a slice cannot answer for, ends in the check of the whole program:
  *   - the program had something to report, or its text or a flag or the
  *     compiler is not the one of the kept interfaces;
  *   - anything that starts a task or evaluates at compile time: the thread
@@ -69,7 +70,7 @@ bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len)
 const char *iron_check_ifaces_slice(size_t *len);
 
 typedef enum {
-    IRON_IFACES_CLEAN,      /* the program has nothing to report */
+    IRON_IFACES_CLEAN,      /* the program has nothing more to report than the slice */
     IRON_IFACES_AGAIN,      /* a slice with more files */
     IRON_IFACES_WHOLE       /* check the whole program */
 } IronIfacesNext;
