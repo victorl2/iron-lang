@@ -4404,6 +4404,13 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_docs.py)
     set_tests_properties(diagnostic_docs PROPERTIES LABELS "spec" TIMEOUT 30)
 
+    # The guide cards (docs/guide/, #3248): the size limit, the shape, the
+    # index, and no example kept in two documents. Their examples are compiled
+    # by the Doc Test workflow.
+    add_test(NAME guide_cards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
+    set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
+
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
     # the release tag (skipped without the tag), the tests of those checks, and
