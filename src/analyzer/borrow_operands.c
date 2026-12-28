@@ -3130,7 +3130,7 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
              * stub declares its types as well, #1770): a type of another
              * library or of the standard library is one the consumer may
              * not have. */
-            if (iron_origin_is_other_library(file) || iron_stdlib_origin_classify(file) == 1)
+            if (iron_origin_is_other_library(file) || iron_origin_is_standard(file))
                 return false;
             const Iron_Program *program = iron_borrow_structural_program();
             for (int i = 0; program && i < program->decl_count; i++)

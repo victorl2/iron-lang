@@ -162,5 +162,7 @@ bool iron_origin_may_declare_summary(const char *filename) {
 int iron_stdlib_origin_classify(const char *filename) {
     if (g_unknown || g_count == 0) return -1;
     if (!filename) return 0;
+    /* A file of the program, of which a slice has the interface. */
+    if (g_slice && iron_origin_is_library_stub(filename)) return 0;
     return iron_stdlib_origin_is_stub_file(filename) ? 1 : 0;
 }

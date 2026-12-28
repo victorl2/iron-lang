@@ -29,7 +29,8 @@ import re
 import shutil
 import tempfile
 
-from check_reuse_edits import EDITS, blocks, run
+from check_reuse_edits import EDITS, blocks
+from check_reuse_edits import run as run_it
 from check_reuse_probes import PROBES, numbered
 from stdlib_elide_parity import corpus
 
@@ -37,6 +38,13 @@ OURS = re.compile(rb"^check-ifaces: (?!WRONG|DIFFERS).*\n", re.M)
 WHY = re.compile(rb"^check-ifaces: (?:whole program|nothing kept): (.*)\n", re.M)
 PLAIN = re.compile(r"^(?=(?:nocopy |threadsafe )*(?:func|object|interface|enum|val|var)\b)")
 KEPT = "ifaces-v1.bin"
+LEAVE_OUT = []
+
+
+def run(cmd, cwd, **extra):
+    if LEAVE_OUT:
+        extra["IRON_CHECK_IFACES_LEAVE_OUT"] = LEAVE_OUT[0]
+    return run_it(cmd, cwd, **extra)
 
 
 def pack(files):
@@ -209,7 +217,10 @@ def main():
     ap.add_argument("--seed", type=int, default=3515)
     ap.add_argument("--cuts", type=int, default=6, help="ways to cut each probe into files")
     ap.add_argument("--one", action="store_true", help="only the program of --seed, whole report")
+    ap.add_argument("--leave-out", help="with ironc_reuse_mutant: what the slices do without; the "
+                    "test should fail (check_ifaces_parts.py)")
     a = ap.parse_args()
+    LEAVE_OUT.extend([a.leave_out] if a.leave_out else [])
     ironc, texts = os.path.abspath(a.ironc), []
     for rel in corpus(a.src):
         with open(os.path.join(a.src, rel), encoding="utf-8", errors="replace") as f:

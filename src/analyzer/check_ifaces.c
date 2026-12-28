@@ -31,7 +31,6 @@ enum {
     UNNAMED = 1,   /* applies to code that does not name it */
     WHOLE   = 2,   /* its body is checked for each use */
     GLOBAL  = 4,
-    IMPORT  = 8,
     INIT    = 16,  /* of a file: the initializer of a global runs or reads it */
     CLOSURE = 32   /* of a file: a closure in it owns a value with a block */
 };
@@ -98,6 +97,20 @@ static _Thread_local struct {
     char        *slice;               /* stb_ds */
     int          rounds, wrong;
 } S;
+
+/* What a slice stands on by name, for `ironc_reuse_mutant`, a compiler only
+ * the tests use: with IRON_CHECK_IFACES_LEAVE_OUT=<part> it does without one,
+ * and tests/integration/check_ifaces_parts.py has to see a slice go wrong. In
+ * every other compiler each part is always there. */
+#ifdef IRON_CHECK_REUSE_MUTANT
+static bool stands_on(const char *part) {
+    const char *out = getenv("IRON_CHECK_IFACES_LEAVE_OUT");
+    return !out || strcmp(out, part) != 0;
+}
+#define ON(part) stands_on(part)
+#else
+#define ON(part) true
+#endif
 
 static void *grown(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
@@ -195,8 +208,8 @@ static bool store_load(void) {
     fclose(f);
     const Header *h = (const Header *)(const void *)all;
     size_t at = sizeof(Header);
-    bool ok = size > 0 && memcmp(h->magic, k_magic, 8) == 0 && h->config.a == S.config.a &&
-              h->config.b == S.config.b;
+    bool ok = size > 0 && memcmp(h->magic, k_magic, 8) == 0 && (!ON("command") ||
+              (h->config.a == S.config.a && h->config.b == S.config.b));
     if (ok) {
         S.old.h = h;
         S.old.files = (const File *)(const void *)(all + at);
@@ -491,8 +504,8 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
             }
         }
         if (made < 0 || why) continue;
-        if (t->has_task) why = "it starts a task";
-        if (t->has_comptime) why = "it evaluates something at compile time";
+        if (t->has_task && ON("tasks")) why = "it starts a task";
+        if (t->has_comptime && ON("comptime")) why = "it evaluates something at compile time";
         const Iron_Node *d = t->decl_count > 0 ? t->decls[0] : NULL;
         if (why || (d && d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->is_test))
             continue;
@@ -500,16 +513,18 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         memset(&e, 0, sizeof(e));
         e.file = (uint32_t)made;
         bool generic = is_generic(t, generics);
-        if (generic) e.flags |= WHOLE;
-        if (t->is_import) e.flags |= IMPORT | UNNAMED;
-        if (t->has_block || t->is_extension) e.flags |= UNNAMED;
+        if (generic && ON("bodies")) e.flags |= WHOLE;
+        if (t->is_import && ON("imports")) e.flags |= UNNAMED;
+        if (t->has_block && ON("blocks")) e.flags |= UNNAMED;
+        if (t->is_extension && ON("list methods")) e.flags |= UNNAMED;
         if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) e.flags |= GLOBAL;
-        if (d && d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->is_patch)
+        if (d && d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->is_patch &&
+            ON("patches"))
             e.flags |= UNNAMED;
         for (int k = 0; k < t->declare_count; k++)
-            if (hmgeti(library, t->declares[k]) >= 0) e.flags |= UNNAMED;
+            if (hmgeti(library, t->declares[k]) >= 0 && ON("library names")) e.flags |= UNNAMED;
         for (int k = 0; k < t->adds_to_count; k++)
-            if (hmgeti(library, t->adds_to[k]) >= 0) e.flags |= UNNAMED;
+            if (hmgeti(library, t->adds_to[k]) >= 0 && ON("library types")) e.flags |= UNNAMED;
         rewind(out);
         if (!write_iface(out, &hints, t, generic, number++)) {
             why = "a declaration has no interface";
@@ -523,9 +538,10 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         e.word_count = (uint32_t)arrlen(words);
         e.word = add_words(&S.made, words, e.word_count);
         arrfree(words);
-        e.name_count = (uint32_t)(t->declare_count + t->adds_to_count);
+        int adds = ON("added") ? t->adds_to_count : 0;
+        e.name_count = (uint32_t)(t->declare_count + adds);
         e.name = add_words(&S.made, t->declares, (size_t)t->declare_count);
-        (void)add_words(&S.made, t->adds_to, (size_t)t->adds_to_count);
+        (void)add_words(&S.made, t->adds_to, (size_t)adds);
         arrput(S.made.entries, e);
         S.made.files[made].entry_count++;
     }
@@ -534,7 +550,7 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
     if (hints.ctx) hints.finish(hints.ctx, NULL, NULL);
     hmfree(generics);
 
-    if (!why && shared_global(library)) why = "two globals have one name";
+    if (!why && ON("one name") && shared_global(library)) why = "two globals have one name";
     hmfree(library);
 
     /* A file with no declaration has no entry, and is one all the same. */
@@ -566,11 +582,12 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         file = walked[i]->span.filename;
         if (!file || iron_origin_is_standard(file)) continue;
         if (iron_origin_is_library_stub(file)) {
+            if (!ON("initializers")) continue;
             why = "a global is initialized through a file that is not in the slice";
             break;
         }
         const Now *now = file_of(file, &last);
-        if (now && now->made >= 0) S.made.files[now->made].flags |= INIT;
+        if (now && now->made >= 0) S.made.files[now->made].flags |= ON("initialized") ? INIT : 0;
         else why = "a global is initialized through a file that is not known";
     }
     arrfree(walked);
@@ -578,7 +595,7 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
     const char *const *held = iron_effects_closure_files(&closures);
     for (int i = 0; !why && i < closures; i++) {
         const Now *now = file_of(held[i], &last);
-        if (now && now->made >= 0) S.made.files[now->made].flags |= CLOSURE;
+        if (now && now->made >= 0) S.made.files[now->made].flags |= ON("closures") ? CLOSURE : 0;
     }
     return why;
 }
@@ -613,7 +630,7 @@ static void spread(const Entry *entries, uint32_t n, const uint64_t *words, bool
 /* Which files use a dirty name: they join the slice. */
 static bool join_dirty(void) {
     if (hmlen(S.dirty) == 0) return false;
-    for (bool fresh = true; fresh;) {
+    for (bool fresh = ON("spread"); fresh;) {
         fresh = false;
         spread(S.old.entries, S.old.h->entries, S.old.words, &fresh);
         spread(S.made.entries, (uint32_t)arrlen(S.made.entries), S.made.words, &fresh);
@@ -623,12 +640,42 @@ static bool join_dirty(void) {
         Now *now = &S.now[i];
         if (now->in) continue;
         const File *f = &S.old.files[now->old];
-        if (any_dirty(S.old.words + f->word, f->word_count)) now->in = joined = true;
+        if (ON("users") && any_dirty(S.old.words + f->word, f->word_count)) now->in = joined = true;
     }
     return joined;
 }
 
+#ifdef IRON_CHECK_REUSE_MUTANT
+/* The hint lines of a text, or the others, one by one. */
+static const char *next_line(const char **s, const char *stop, bool hints, size_t *n) {
+    while (*s < stop) {
+        const char *at = *s, *nl = memchr(at, '\n', (size_t)(stop - at));
+        *s = nl ? nl + 1 : stop;
+        *n = (size_t)(*s - at);
+        bool hint = strncmp(at, "//iron:", 7) == 0 ||
+                    strncmp(at, "func " IRON_STUB_CHANGES_PREFIX, 5 + strlen(IRON_STUB_CHANGES_PREFIX)) == 0;
+        if (hint == hints) return at;
+    }
+    return NULL;
+}
+
+static bool same_lines(const Entry *a, const Entry *b, bool hints) {
+    const char *s = S.old.bytes + a->text, *t = S.made.bytes + b->text;
+    const char *s_stop = s + a->text_len, *t_stop = t + b->text_len;
+    for (;;) {
+        size_t n = 0, m = 0;
+        const char *x = next_line(&s, s_stop, hints, &n), *y = next_line(&t, t_stop, hints, &m);
+        if (!x || !y) return !x && !y;
+        if (n != m || memcmp(x, y, n) != 0) return false;
+    }
+}
+#endif
+
 static bool same_entry(const Entry *a, const Entry *b) {
+#ifdef IRON_CHECK_REUSE_MUTANT
+    if (!ON("hint lines")) return a->flags == b->flags && same_lines(a, b, false);
+    if (!ON("declaration")) return a->flags == b->flags && same_lines(a, b, true);
+#endif
     return a->flags == b->flags && a->text_len == b->text_len &&
            memcmp(S.old.bytes + a->text, S.made.bytes + b->text, a->text_len) == 0;
 }
@@ -652,20 +699,20 @@ static const char *compare_file(const File *was, const File *is) {
         while (y < m && (kept[y] || !same_entry(&a[x], &b[y]))) y++;
         if (y == m) {
             if (a[x].flags & UNNAMED) why = "what changed applies without being named";
-            soil(S.old.words + a[x].name, a[x].name_count);
+            if (ON("gone")) soil(S.old.words + a[x].name, a[x].name_count);
             continue;
         }
         kept[y] = true;
         /* Globals are initialized in the order of their text. */
         if ((a[x].flags & (GLOBAL | UNNAMED)) != 0) {
-            if (y < order) why = "globals changed places";
+            if (y < order && ON("order")) why = "globals changed places";
             order = y;
         }
     }
     for (uint32_t y = i; y < m; y++) {
         if (kept[y]) continue;
         if (b[y].flags & UNNAMED) why = "what changed applies without being named";
-        soil(S.made.words + b[y].name, b[y].name_count);
+        if (ON("new")) soil(S.made.words + b[y].name, b[y].name_count);
     }
     free(kept);
     return why;
@@ -882,7 +929,7 @@ static const char *find_changes(void) {
         if (h >= 0 && same_path(now, &S.old.files[at[h].value])) {
             now->old = at[h].value;
             there[now->old] = true;
-            if (now->old <= last) why = "the files are in another order";
+            if (now->old <= last && ON("order of files")) why = "the files are in another order";
             last = now->old;
         }
         const File *f = now->old >= 0 ? &S.old.files[now->old] : NULL;
@@ -958,8 +1005,8 @@ IronIfacesNext iron_check_ifaces_next(Iron_Program *program, const Iron_BorrowRe
                                       const Iron_DiagList *diags) {
     const char *why = NULL;
     S.rounds++;
-    if (diags->count > 0) why = "the slice has something to report";
-    else if (iron_check_reuse_any_task()) why = "a changed function leads to a task";
+    if (diags->count > 0 && ON("reported")) why = "the slice has something to report";
+    else if (iron_check_reuse_any_task() && ON("tasks")) why = "a changed function leads to a task";
     else why = make_ifaces(program, borrow, false);
     for (ptrdiff_t i = 0; !why && i < arrlen(S.now); i++) {
         const Now *now = &S.now[i];
@@ -1026,9 +1073,9 @@ void iron_check_ifaces_whole(Iron_Program *program, const Iron_BorrowResult *bor
     memset(&S.made, 0, sizeof(S.made));
     S.sliced = false;
     const char *why = NULL;
-    if (diags->count > 0) why = "it has something to report";
+    if (diags->count > 0 && ON("nothing reported")) why = "it has something to report";
     else if (!program) why = "there is no program";
-    else if (iron_check_reuse_any_task()) why = "a function leads to a task";
+    else if (iron_check_reuse_any_task() && ON("tasks")) why = "a function leads to a task";
     else why = make_ifaces(program, borrow, true);
     if (S.verify && S.clean) verify(diags, &sliced, why);
     maker_free(&sliced);

@@ -823,11 +823,12 @@ if(NOT WIN32)
 endif()
 
 # A compiler for one test only (#3515): it can make the keys of check_reuse.c
-# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), to see that the
-# test notices. Never installed or shipped.
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), and the slices of
+# check_ifaces.c without something they stand on (IRON_CHECK_IFACES_LEAVE_OUT),
+# to see that the tests notice. Never installed or shipped.
 if(NOT WIN32)
   add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
-                 src/analyzer/check_reuse.c)
+                 src/analyzer/check_reuse.c src/analyzer/check_ifaces.c)
   target_include_directories(ironc_reuse_mutant PRIVATE src)
   target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
   target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
