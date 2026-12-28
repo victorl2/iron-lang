@@ -265,7 +265,7 @@ Only one stable symbol ships from this range so far:
 #define IRON_ERR_READONLY_MEMORY            820
 ```
 
-This is the matcher the LSP-10 quickfix (`quickfix_readonly_memory.c`)
+This is the matcher the LSP-10 quickfix (`src/analyzer/diag_fix.c`)
 keys against. Other ranges carry placeholder comments — future plans
 allocate codes inside them on demand without re-litigating the
 sub-range map.
@@ -284,17 +284,17 @@ quickfix consumer-only invariant is structurally enforced — see §6.
 
 ## 6. Memory-model quickfixes (LSP-06..10)
 
-Five new handler TUs land under
-`src/lsp/facade/edit/codeaction/`, registered in
-`registry.c` in ASC-sorted order. The 11-entry table from Phase 12
-grows to 16 entries:
+The fixes are the compiler's: `iron_diag_fixes` (`src/analyzer/diag_fix.c`)
+makes them, and `--format=json` prints the same ones (manual 10.7).
+`src/lsp/facade/edit/codeaction/quickfix.c` turns them into code actions.
+Those of the memory model:
 
-| Code | Symbol                            | Handler                                  | LSP-XX |
-| ---- | --------------------------------- | ---------------------------------------- | ------ |
-| 176  | `IRON_ERR_MISSING_VAL_VAR`        | `ilsp_quickfix_missing_val_var`          | LSP-06 |
-| 606  | `IRON_WARN_FORGOTTEN_FREE`        | `ilsp_quickfix_forgotten_free`           | LSP-07 |
-| 613  | `IRON_WARN_UNUSED_VAR`            | `ilsp_quickfix_unused_var_alloc`         | LSP-08 |
-| 820  | `IRON_ERR_READONLY_MEMORY`        | `ilsp_quickfix_readonly_memory`          | LSP-10 |
+| Code | Symbol                            | LSP-XX |
+| ---- | --------------------------------- | ------ |
+| 176  | `IRON_ERR_MISSING_VAL_VAR`        | LSP-06 |
+| 606  | `IRON_WARN_FORGOTTEN_FREE`        | LSP-07 |
+| 613  | `IRON_WARN_UNUSED_VAR`            | LSP-08 |
+| 820  | `IRON_ERR_READONLY_MEMORY`        | LSP-10 |
 
 Four are single-action (one quickfix per error code, no ambiguity);
 LSP-10 is the only two-variant quickfix in scope ("Remove 'readonly'"
@@ -343,7 +343,7 @@ discipline.
 | `ctest -L phase34-invariant`                          | **10/10 PASSED**                      |
 | `ctest -R "test_parity_(ironc_lsp\|v3_print_fixed_point)\|test_lexer_doc_comment_parity"` | **5/5 GREEN** (HARD-24) |
 | `ctest -R test_core22_single_analyze`                 | **GREEN**                             |
-| `ctest -R test_codeaction_registry`                   | **GREEN** (16 ASC-sorted entries)     |
+| `ctest -R test_codeaction_registry`                   | **GREEN**                             |
 | `ctest -R test_hover_memory_model`                    | **7/7 GREEN** (Plan 34-02)            |
 | `ctest -R test_complete_v4_keywords`                  | **10/10 GREEN** (Plan 34-03)          |
 | `ctest -R test_complete_defer_free_snippet`           | **7/7 GREEN** (Plan 34-03)            |
@@ -498,11 +498,7 @@ affect the on-disk surface that those phases consume.
 - `src/lsp/facade/edit/complete/snippet.{h,c}` — `ILSP_SNIPPET_DEFER_FREE` + `render_defer_free`
 - `src/lsp/facade/edit/complete/defer_free.{h,c}` — backward-scan module (new)
 - `src/lsp/facade/edit/complete/complete.c` — `emit_defer_free_snippets` orchestrator hook
-- `src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c` — LSP-06 (new)
-- `src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c` — LSP-07 (new)
-- `src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c` — LSP-08 (new)
-- `src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c` — LSP-10 (new)
-- `src/lsp/facade/edit/codeaction/registry.{h,c}` — 5 new ASC-sorted entries
+- `src/analyzer/diag_fix.{h,c}`: the fixes; `src/lsp/facade/edit/codeaction/quickfix.{h,c}`: as code actions
 - `src/diagnostics/diagnostics.h` — `IRON_ERR_RANGES` block + 800-range + `IRON_ERR_READONLY_MEMORY=820`
 
 ### Tests (added in Phase 34)
