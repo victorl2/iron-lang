@@ -548,9 +548,10 @@ static void cz_put_blocks(CzDeflate *z, const uint8_t *data, size_t at, bool las
         if (before_best < end) joined[before_best] = cz_piece_price(z, before_best, next[best]);
     }
     unsigned m = 0;
-    /* A first block that is all there is goes out too: the tokens need the
-     * room. */
-    while (m < end && (last || next[m] < end || m == 0)) {
+    /* A first block that is all there is goes out too, and as many more as
+     * it takes: the tokens need the room of two parts. */
+    while (m < end && (last || next[m] < end || m == 0 ||
+                       z->tokens - z->mark_token[m] > CZ_TOKENS - 2 * CZ_PART)) {
         uint32_t count[CZ_SYMBOLS];
         unsigned to = next[m];
         for (unsigned i = 0; i < CZ_SYMBOLS; i++) count[i] = z->mark_seen[to][i] - z->mark_seen[m][i];
