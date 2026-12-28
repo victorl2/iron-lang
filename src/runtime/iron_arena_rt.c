@@ -364,6 +364,20 @@ void iron_arena_rt_destroy(Iron_Arena_RT *a) {
  * a fixed array; deeper nesting (recursion through `in` blocks) spills to
  * the heap, freed once the nesting unwinds. Push and pop always pair, a
  * NULL arena included. */
+#ifdef IRON_TASKS_VIRTUAL
+#define ARENA_STACK_FIXED 64
+typedef struct {
+    Iron_Arena_RT **more;
+    int more_cap, depth;
+    Iron_Arena_RT *fixed[ARENA_STACK_FIXED];
+} ArenaTl;
+_Static_assert(sizeof(ArenaTl) <= sizeof(IronTlArena), "fits");
+#define ARENA_TL ((ArenaTl *)(void *)&iron_tl()->arena)
+#define arena_saved_fixed    (ARENA_TL->fixed)
+#define arena_saved_more     (ARENA_TL->more)
+#define arena_saved_more_cap (ARENA_TL->more_cap)
+#define arena_saved_depth    (ARENA_TL->depth)
+#else
 _Thread_local Iron_Arena_RT *iron_arena_rt_tls_top = NULL;
 
 #define ARENA_STACK_FIXED 64
@@ -371,6 +385,7 @@ static _Thread_local Iron_Arena_RT *arena_saved_fixed[ARENA_STACK_FIXED];
 static _Thread_local Iron_Arena_RT **arena_saved_more = NULL;
 static _Thread_local int arena_saved_more_cap = 0;
 static _Thread_local int arena_saved_depth = 0;
+#endif
 
 void iron_arena_rt_push(Iron_Arena_RT *a) {
     int d = arena_saved_depth;

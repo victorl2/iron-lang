@@ -64,7 +64,12 @@ typedef struct {
     char message[256];  /* text 1: OpenSSL's text for IRON_CRYPTO_LIBRARY */
 } CrLast;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot cr_last_slot;
+#define cr_last (*(CrLast *)iron_task_slot(&cr_last_slot, sizeof(CrLast)))
+#else
 static _Thread_local CrLast cr_last;
+#endif
 
 /* Every fallible entry point starts here. The OpenSSL error queue is
  * emptied so that what cr_fail_library reads afterwards belongs to this

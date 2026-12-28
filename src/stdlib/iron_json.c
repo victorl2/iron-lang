@@ -253,7 +253,12 @@ typedef struct {
     unsigned text_hits;
 } JsonBuilder;
 
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot json_builder_thread_slot;
+#define json_builder_thread (*(char *)iron_task_slot(&json_builder_thread_slot, sizeof(char)))
+#else
 static _Thread_local char json_builder_thread;
+#endif
 
 static void json_forget_object_samples(struct JsonObjectSamples *samples);
 

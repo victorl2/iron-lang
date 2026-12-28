@@ -24,7 +24,12 @@ static struct {
 } g = { .test = -1 };
 
 /* The address of a thread-local names the thread that draws. */
+#ifdef IRON_TASKS_VIRTUAL
+static IronTaskSlot s_thread_slot;
+#define s_thread (*(char *)iron_task_slot(&s_thread_slot, sizeof(char)))
+#else
 static _Thread_local char s_thread;
+#endif
 static const char *s_owner;
 
 static uint64_t next_random(void) {   /* splitmix64 */

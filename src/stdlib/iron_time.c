@@ -99,6 +99,9 @@ void Iron_time_sleep_ns(int64_t ns) {
             ns = due - Iron_time_now_ns();
         }
     }
+#ifdef IRON_TASKS_VIRTUAL
+    if (iron_task_sleep_ns(ns)) return;
+#endif
     if (iron_sched_sleep_ns(ns)) return;
     if (ns <= 0) return;
 #ifdef _WIN32
