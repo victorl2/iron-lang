@@ -1,0 +1,10 @@
+-- @expected-error: E0286
+-- The arena of a field stays with its object (#1872).
+object Pool1 {
+    val a: Arena
+}
+func main() {
+    val p = Pool1(Arena(1024))
+    val a = p.a
+    println("{a.capacity()}")
+}
