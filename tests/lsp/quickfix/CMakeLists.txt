@@ -2,7 +2,7 @@
 #
 # Each test driver:
 #   - synthesizes an Iron_Diagnostic at the fixture's known coords,
-#   - dispatches the handler directly through ilsp_facade_compile_for_nav,
+#   - asks ilsp_quickfix_actions for its actions,
 #   - diffs the resulting IronLsp_CodeAction against the paired
 #     .expected_edit file.
 #
@@ -12,9 +12,7 @@
 # today by typecheck.c).
 #
 # Source files compiled into every binary:
-#   - the handler TU under test
-#   - the registry TU + every other quickfix TU (registry is a single
-#     compilation unit; we don't link partial subsets)
+#   - quickfix.c, the compiler's fixes as code actions
 #   - lsp/facade/compile.c (CORE-22 single iron_analyze_buffer site)
 #   - lsp/facade/{span,diagnostics}.c + lsp/facade/nav/{nav_common,node_at}.c
 #   - lsp/store/{document,line_index,utf,sha256}.c
@@ -25,24 +23,7 @@
 if(IRON_BUILD_LSP)
 
 set(_PHASE34_QF_CODEACTION_SRC
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
-    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction_indent.c
+    ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix.c
     ${CMAKE_SOURCE_DIR}/src/lsp/facade/compile.c
     ${CMAKE_SOURCE_DIR}/src/lsp/facade/diagnostics.c
     ${CMAKE_SOURCE_DIR}/src/lsp/facade/span.c

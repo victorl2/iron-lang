@@ -1,0 +1,29 @@
+// expect: E0377 every build
+// A trading session that ends flushes its closing orders into the book. The
+// view of the book is taken inside the block of the session and read after
+// it, when the list has grown (#3130).
+var orders: [String] = [
+    "carry the overnight position of the first desk",
+    "carry the overnight position of the second desk",
+    "carry the overnight position of the third desk",
+]
+var archive: [String] = ["yesterday: nothing was left open at the close"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    readonly func buy(quantity: Int) { orders.push("buy {quantity} at the open for {self.name}") }
+    drop {
+        for desk in range(8) { orders.push("close the position of desk {desk} in {self.name}") }
+    }
+}
+
+func main() {
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning session")
+        morning.buy(100)
+        shown = orders.view()
+    }
+    for order in shown { println(order) }
+}

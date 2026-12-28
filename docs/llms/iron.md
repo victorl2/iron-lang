@@ -34,6 +34,32 @@ type = "bin"            # or "lib"
 iron = ">= 4.1.0"       # optional minimum compiler version
 ```
 
+<!-- unreleased -->
+### Diagnostics as JSON
+
+`--format=json` on `iron check`, `iron build` and `iron test` (and on
+`ironc`) prints one JSON object per line on standard output and no text
+there; status lines, test output and messages without a code are on standard
+error. Prefer it to reading the text form.
+
+- A line with `"type": "diagnostic"` has `code` (`"E0377"`), `severity`,
+  `message`, `file`, `span`, `label`, `notes` (each with `kind`, `message`,
+  `span`), `fix` and `explain` (the command that explains the code).
+- A `span` has `file`, `line`, `col`, `end_line`, `end_col`: 1-based, columns
+  in bytes, the end exclusive; `char_col` and `end_char_col` count characters.
+- `fix` is `null` or the best edit the compiler knows: apply all of its
+  `edits`, each replacing its span with `new_text`. `preferred` says it needs
+  no choice. `other_fixes` are alternatives, not more edits.
+- The last line has `"type": "summary"`: `success`, `errors`, `warnings` and
+  `tests` (`passed`, `failed`, `filtered_out`, or `null`). Without it the
+  compiler was stopped and the output is incomplete.
+- Every line has `schema_version`, now `1`; ignore fields you do not know.
+
+A run-time stop (a panic, a failed test) is not in this output: it is on
+standard error. The fields are in section 10.7 of the
+[reference manual](../language_definition.md).
+<!-- /unreleased -->
+
 ### No package manager
 
 Iron has no package manager, registry, or lockfile, and `iron.toml` has no
@@ -616,7 +642,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | Import | Object | Contents |
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
-| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ... |
+| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
