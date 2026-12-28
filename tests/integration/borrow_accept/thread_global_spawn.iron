@@ -1,0 +1,26 @@
+-- A task started by the initializer of a global (#3017): it reads globals
+-- that nothing writes, set before it starts, and shares a lock with `main`.
+val words = spawn("reader") {
+    return "{title} {sizes.len()}"
+}
+val title = "a title that is long enough for the heap".upper()
+val sizes = [1, 2, 3]
+
+val total = Mutex(0)
+val adder = spawn("adder") {
+    for i in range(1000) {
+        val g = total.lock()
+        g.set(g.get() + 1)
+    }
+}
+
+func main() {
+    for i in range(1000) {
+        val g = total.lock()
+        g.set(g.get() + 1)
+    }
+    await adder
+    println(await words)
+    val g = total.lock()
+    println("{g.get()}")
+}
