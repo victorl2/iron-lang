@@ -219,6 +219,7 @@ typedef struct Carrier {
     _Atomic uint64_t picks;
     clockid_t        clock;                     /* the processor time it has used */
     _Atomic bool     clock_known;
+    bool             to_fd;                     /* its last task waits for a descriptor now */
     uint64_t         seen_picks, seen_time;     /* by the monitor */
     int              index;
     bool             searching;
@@ -982,12 +983,14 @@ static void *carrier_main(void *arg) {
         IronVt *v = carrier_pick(c);
         if (!v) {
             /* A wake-up is often followed by the next: look for a moment
-             * before the system is asked to sleep, a few carriers at most. */
+             * before the system is asked to sleep, a few carriers at most.
+             * What a descriptor reports comes from outside, and is waited
+             * for asleep. */
             if (!c->searching && 2 * (atomic_load(&s_nsearching) + 1) <= s_carriers_base) {
                 c->searching = true;
                 atomic_fetch_add(&s_nsearching, 1);
             }
-            int rounds = c->searching && !iron_sched_on ? 40 : 0;
+            int rounds = c->searching && !iron_sched_on && !c->to_fd ? 40 : 0;
             for (int i = 0; i < rounds && !v; i++) {
                 for (int k = 0; k < 16; k++) __builtin_ia32_pause();
                 if (!work_visible()) {
@@ -1009,6 +1012,7 @@ static void *carrier_main(void *arg) {
         }
         /* Nobody sleeps to the next deadline, and this one is busy now. */
         if (atomic_load(&s_due) < atomic_load(&s_armed) && atomic_load(&s_nidle) > 0) carrier_wanted();
+        c->to_fd = false;
         carrier_run(c, v);
     }
     atomic_store(&s_carriers[c->index], NULL);

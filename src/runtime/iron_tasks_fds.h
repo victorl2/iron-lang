@@ -212,6 +212,7 @@ int iron_task_fd_wait(int fd, short events, int64_t timeout_ms, bool (*over)(con
         /* Who ends the wait says so first and then wakes: a word said before
          * this look is seen here, one said after it changes `seq`. */
         how = IRON_FD_OVER;
+        carrier_here()->to_fd = true;
         if (!over || !over(what)) how = lot_sleep_if(&e->seq[k], seen, until) ? IRON_FD_LOOK : IRON_FD_LATE;
     }
     atomic_fetch_sub(&s_fd_waits, 1);
