@@ -1,0 +1,138 @@
+-- #2109: a `shared` or `weak` handle given to a `var` parameter whose type
+-- is the handle: the callee is given the place that keeps the handle, not
+-- the object, whatever the place is.
+object In {
+    var n: Int
+    var s: String
+    init(n: Int) { self.n = n  self.s = "value {n} long enough for the heap" }
+    drop { println("  drop {self.n}") }
+}
+object Mid { var i: shared In  init(n: Int) { self.i = shared In(n) } }
+
+func put(var x: shared In, n: Int) { x = shared In(n) }
+func touch(var x: shared In) { x.n += 1000 }
+func pass(var x: shared In, n: Int) { put(x, n) }
+func swap(var x: shared In, var y: shared In) {
+    val t = x
+    x = y
+    y = t
+}
+func set[T](var x: T, v: T) { x = v }
+func optional(var x: shared In?, n: Int) { if x != null { put(x, n) } }
+
+object Crate {
+    var h: shared In
+    var o: shared In?
+    var hs: [shared In]
+    var m: Mid
+    var om: Mid?
+    var hm: shared Mid
+    init(n: Int) {
+        self.h = shared In(n)
+        self.o = shared In(n + 1)
+        self.hs = [shared In(n + 2)]
+        self.m = Mid(n + 3)
+        self.om = Mid(n + 4)
+        self.hm = shared Mid(n + 5)
+    }
+    func inner() {
+        put(self.h, 30)
+        if self.o != null { put(self.o, 31) }
+        put(self.hs[0], 32)
+        put(self.m.i, 33)
+        if self.om != null { put(self.om.i, 34) }
+        put(self.hm.i, 35)
+    }
+    func show() {
+        println("{self.h.n} {self.hs[0].n} {self.m.i.n} {self.hm.i.n}")
+        if self.o != null { println("{self.o.n}") }
+        if self.om != null { println("{self.om.i.n}") }
+    }
+}
+
+interface Maker { func make(var h: shared In) }
+object Tens impl Maker { var n: Int  init() { self.n = 10 }  func make(var h: shared In) { h = shared In(h.n + self.n) } }
+object Hundreds impl Maker { var n: Int  init() { self.n = 100 }  func make(var h: shared In) { h = shared In(h.n + self.n) } }
+
+var ghs: [shared In] = []
+var gh: shared In = shared In(1)
+
+func elements() {
+    var xs: [shared In] = []
+    xs.push(shared In(1))
+    xs.push(shared In(2))
+    put(xs[0], 3)
+    touch(xs[1])
+    println("{xs[0].n} {xs[1].n}")
+    swap(xs[0], xs[1])
+    println("{xs[0].n} {xs[1].n}")
+    pass(xs[0], 4)
+    set(xs[1], shared In(5))
+    for i in range(xs.len()) { println("{xs[i].n} {xs[i].s}") }
+    var fixed: [shared In; 2] = [shared In(6), shared In(7)]
+    put(fixed[1], 8)
+    var bounded: [shared In; <= 4] = [shared In(9), shared In(10)]
+    put(bounded[1], 11)
+    var nested: [[shared In]] = [[shared In(12)]]
+    put(nested[0][0], 13)
+    var os: [shared In?] = [shared In(14), null]
+    optional(os[0], 15)
+    optional(os[1], 16)
+    println("{fixed[1].n} {bounded[1].n} {nested[0][0].n} {os[1] == null}")
+}
+
+func fields() {
+    var c = Crate(20)
+    put(c.h, 26)
+    println("{c.h.n}")
+    c.inner()
+    c.show()
+    val sc = shared Crate(40)
+    put(sc.h, 46)
+    put(sc.hs[0], 47)
+    sc.show()
+}
+
+func variables() {
+    var a = shared In(50)
+    val same = a
+    put(a, 51)
+    println("{a.n} {same.n}")
+    var o: shared In? = shared In(52)
+    if o != null { put(o, 53)  println("{o.n}") }
+    optional(o, 54)
+    if o != null { println("{o.n}") }
+    ghs.push(shared In(55))
+    put(ghs[0], 56)
+    put(gh, 57)
+    println("{ghs[0].n} {gh.n}")
+    var kept = shared In(58)
+    val f = func() { put(kept, 59) }
+    f()
+    println("{kept.n}")
+    var makers: [Maker] = [Tens(), Hundreds()]
+    makers[0].make(ghs[0])
+    makers[1].make(gh)
+    println("{ghs[0].n} {gh.n}")
+}
+
+object Watch { var w: weak In  init(h: shared In) { self.w = h.weak() } }
+func aim(var w: weak In, h: shared In) { w = h.weak() }
+func weak_handles() {
+    val a = shared In(60)
+    val b = shared In(61)
+    var x = Watch(a)
+    aim(x.w, b)
+    var ws: [weak In] = [a.weak()]
+    aim(ws[0], b)
+    val u = x.w.shared()
+    val v = ws[0].shared()
+    if u != null and v != null { println("{u.n} {v.n}") }
+}
+
+func main() {
+    elements()
+    fields()
+    variables()
+    weak_handles()
+}

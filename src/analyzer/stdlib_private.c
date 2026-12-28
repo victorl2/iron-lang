@@ -112,6 +112,8 @@ static const char *const k_private_decls[] = {
     "__decimal_shrink",
     "__decimal_places",
     "__binary_error",
+    "__binary_push_le",
+    "__binary_push_be",
     "__TIME_NS_PER_SECOND",
     "__TIME_NS_PER_DAY",
     "__TIME_INT_MAX",

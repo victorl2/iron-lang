@@ -268,7 +268,7 @@ while [ "$i" -lt "$TOTAL" ]; do
     done
     if grep -Eq "${MAIN_RE}" "${body_path}"; then
         cat "${body_path}" >> "${src_path}"
-    elif grep -Eq '^(pub )?(func|object|enum|interface|extern) ' "${body_path}"; then
+    elif grep -Eq '^((pub )?(func|object|enum|interface|extern) |test ")' "${body_path}"; then
         { cat "${body_path}"; echo; echo "func main() {}"; } >> "${src_path}"
     else
         # Bare statements: the block's own import lines go above main.
