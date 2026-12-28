@@ -39,10 +39,8 @@ typedef struct {
     char *borrow_contracts;
     /* [package].caps: the capability bound of the package's own code
      * (manual 5.11), forwarded to ironc as `--caps=`. NULL when absent (no
-     * bound). A value that is not a capability list sets `error` and
-     * caps_invalid. */
+     * bound). A value that is not a capability list sets `error`. */
     char *caps;
-    bool  caps_invalid;
     /* [borrow].vouch_reasons: "required" (`true`) or "issue"; NULL when
      * absent or `false`. */
     char *borrow_vouch_reasons;
@@ -87,8 +85,10 @@ typedef struct {
      * location rather than the shell's cwd (WEB-ASSET-04). */
     char *toml_dir;
 
-    /* The first syntax error in a [package] value ("line 3: ..."), or NULL.
-     * The iron CLI refuses to build such a manifest; the other readers
+    /* The first error of the manifest ("line 3: ..."), or NULL: a malformed
+     * value, a table or a key iron does not know ([web] warns about one and
+     * [fmt] ignores it, unless it is a key of [package]). The iron CLI
+     * refuses to build such a manifest, a vendored one too; the other readers
      * (fmt, the language server) ignore it. Freed by iron_toml_free. */
     char *error;
 } IronProject;

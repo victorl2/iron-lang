@@ -1,5 +1,6 @@
-/* test_toml_borrow_check.c — [package].borrow_check (#955) and
- * [package].elide_checks (#1133). */
+/* test_toml_borrow_check.c — [package].borrow_check (#955),
+ * [package].elide_checks (#1133), and names iron.toml does not have
+ * (#3265). */
 
 #include "unity.h"
 #include "cli/toml.h"
@@ -70,12 +71,61 @@ void test_other_values_are_errors_with_the_line(void) {
     expect_error("borrow_check = \"Strict\"");
 }
 
-void test_key_outside_package_is_ignored(void) {
+void test_key_outside_package_is_an_error(void) {
     IronProject *p = parse_manifest(
         "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[web]\nborrow_check = \"bogus\"\n");
     TEST_ASSERT_NOT_NULL(p);
     TEST_ASSERT_NULL(p->borrow_check);
+    TEST_ASSERT_EQUAL_STRING("line 5: key 'borrow_check' belongs under [package], not [web]",
+                             p->error);
+    iron_toml_free(p);
+}
+
+/* A table or a key nobody reads (#3265): the first one, with its line. */
+void test_unknown_names_are_errors(void) {
+    static const char *const cases[][2] = {
+        { "[package]\nname = \"x\"\ncpas = \"none\"\n",
+          "line 3: unknown [package] key 'cpas'; did you mean 'caps'?" },
+        { "[project]\nborow_check = \"on\"\n",
+          "line 2: unknown [package] key 'borow_check'; did you mean 'borrow_check'?" },
+        { "[package]\nwarnings_as_error = \"on\"\n",
+          "line 2: unknown [package] key 'warnings_as_error'; did you mean 'warnings_as_errors'?" },
+        { "[package]\nlicense = \"MIT\"\nother = 1\n",
+          "line 2: unknown [package] key 'license'" },
+        { "[package]\nname = \"x\"\n\n[capz]\nx = \"y\"\n", "line 4: unknown table 'capz'" },
+        { "[pakcage]\ncaps = \"none\"\n", "line 1: unknown table 'pakcage'; did you mean 'package'?" },
+        { "[package\ncaps = \"none\"\n", "line 1: a table name without its ']': '[package'" },
+        { "caps = \"none\"\n[package]\n",
+          "line 1: key 'caps' stands before any table: it belongs under [package]" },
+        { "x = 1\n[package]\n", "line 1: key 'x' stands before any table" },
+        { "[package]\ncaps \"none\"\n", "line 2: expected 'key = value', found 'caps \"none\"'" },
+        { "[build]\ntarget_cp = \"x\"\n",
+          "line 2: unknown [build] key 'target_cp'; did you mean 'target_cpu'?" },
+        { "[package]\n[fmt]\ncaps = \"none\"\n",
+          "line 3: key 'caps' belongs under [package], not [fmt]" },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        IronProject *p = parse_manifest(cases[i][0]);
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_STRING(cases[i][1], p->error);
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+}
+
+/* Every table and key iron reads, in one manifest. */
+void test_known_names_are_accepted(void) {
+    IronProject *p = parse_manifest(
+        "# a comment\n[package]\nname = \"x\"\nversion = \"0.1.0\"\nentry = \"src/main.iron\"\n"
+        "type = \"bin\"\ndescription = \"a = b [c]\"\niron = \">= 1.0.0\"\ncaps = \"io\"\n"
+        "borrow_check = \"on\"\nelide_checks = \"off\"\nwarnings_as_errors = \"on\"\n"
+        "[build]\ntarget_cpu = \"native\"\nsimd = \"off\"\n[borrow]\ncontracts = \"files\"\n"
+        "[ml]\nbackend = \"cpu\"\n[fmt]\nline_width = 90\nnewer = 1\n"
+        "[web]\ntitle = \"t\"\nassets = [\"a.png\"]\n");
+    TEST_ASSERT_NOT_NULL(p);
     TEST_ASSERT_NULL(p->error);
+    TEST_ASSERT_EQUAL_STRING("io", p->caps);
+    TEST_ASSERT_EQUAL_INT(90, p->fmt.line_width);
     iron_toml_free(p);
 }
 
@@ -188,7 +238,9 @@ int main(void) {
     RUN_TEST(test_the_four_values);
     RUN_TEST(test_the_borrow_table);
     RUN_TEST(test_other_values_are_errors_with_the_line);
-    RUN_TEST(test_key_outside_package_is_ignored);
+    RUN_TEST(test_key_outside_package_is_an_error);
+    RUN_TEST(test_unknown_names_are_errors);
+    RUN_TEST(test_known_names_are_accepted);
     RUN_TEST(test_elide_checks_values);
     RUN_TEST(test_warnings_as_errors_values);
     return UNITY_END();
