@@ -512,7 +512,8 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
 /* layout: soa lists of a concrete object type (#679).
  *
  * Every list of an element type that is used with layout: soa somewhere in
- * the module shares one C type, Iron_List_<T>, so a list of either layout
+ * the module, or that a library and its program share (the other build may
+ * use it so, iron_lir_object_crosses_library), has one C type, Iron_List_<T>, so a list of either layout
  * can be passed, returned and stored wherever a [T] is expected. The
  * layout travels with the value in the header's `soa` flag:
  *
@@ -783,6 +784,31 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, value); else *p = value; }\n");
+    /* The assignment of a whole element whose old value a pointer or a
+     * running method may still use: what an assignment of any other place
+     * asks where it is written (emit_instr, #2105, #2848), asked of each
+     * member in columns (#3117). `what` has 1 for an interface value in the
+     * element, 2 for an optional or a bounded vector that may be emptied. */
+    SOA("static inline void @_replacing(const void *p, size_t n, int what) {\n"
+        "  if (what & 1) { IRON_RECV_PIN_CHECK_IN(p, n); iron_payload_replaced(p, n); }\n}\n"
+        "static inline void @_replaced(const void *p, size_t n, int what) {\n"
+        "  if (what & 2) IRON_PLACE_WRITTEN(p, n);\n}\n"
+        "static inline void @_replace(@ *self, int64_t i, $ value, int what) {\n"
+        "  @_viewed(self, i, 1);\n"
+        "  if (!self->soa) {\n"
+        "    @_replacing(&self->items[i], sizeof($), what);\n"
+        "    self->items[i] = value;\n"
+        "    @_replaced(&self->items[i], sizeof($), what);\n"
+        "    return;\n  }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  Iron_List_%s_replacing(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
+    SOA("  @_write(self, i, value);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  Iron_List_%s_replaced(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
+    SOA("}\n"
+        "static inline void @_replace_ref($ *p, $ value, int what) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) { @_replace((@ *)r.list, r.index, value, what); return; } "
+        "@_replacing(p, sizeof($), what); *p = value; @_replaced(p, sizeof($), what); }\n");
     /* What a write through such a place writes into, for the question a
      * store asks about memory an operation reads (#2876): the row where
      * its first member lies, the place itself otherwise. */
@@ -839,10 +865,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
-            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n"
-            /* (the same without the release: the row leaves the columns
-             * for `to`, #2805) */
-            "static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
+            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n");
+    /* (the same without the release: the row leaves the columns for `to`,
+     * #2805. An object that owns nothing can be replaced so too.) */
+    SOA("static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to, slot); return; } "
             "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
@@ -883,7 +909,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("@ @_create(void) {\n"
         "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
-        "@ @_create_soa(void) {\n  @ out = @_create();\n  out.soa = true;\n  return out;\n}\n"
+        "IRON_ARCHIVE_LOCAL @ @_create_soa(void) {\n  @ out = @_create();\n  out.soa = true;\n  return out;\n}\n"
         "static void @_reserve_impl(@ *self, int64_t cap) {\n"
         "  if (cap <= self->capacity) return;\n"
         "  if ((uint64_t)cap > SIZE_MAX / (sizeof($) ? sizeof($) : 1))\n"
@@ -1253,6 +1279,17 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *et2) {
                                  iron_lir_copy_runs_code(ctx->module, et2));
 }
 
+/* An object that a library and its program share may be a row of a list the
+ * other build keeps in columns (#3117), so code that reaches one goes
+ * through the functions of its list, whether this build has such a list or
+ * not. */
+static void ensure_row_functions(EmitCtx *ctx, const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
+        emit_object_in_columns(ctx, t->object.decl->name))
+        emit_ensure_object_list(ctx, t);
+}
+
 /* emit_ensure_enum_list / emit_ensure_object_list for every growable list
  * of an enum or object inside t. */
 static void ensure_lists_in_type(EmitCtx *ctx, const Iron_Type *t, int depth) {
@@ -1496,6 +1533,11 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
             const char *mangled = emit_mangle_name(bare_type, ctx->arena);
 
             if (shgeti(ctx->emitted_mono_list_types, mangled) >= 0) continue;
+            ptrdiff_t cols = shgeti(ctx->soa_object_types, mangled);
+            if (cols >= 0) {
+                emit_ensure_object_list(ctx, ctx->soa_object_types[cols].value);
+                continue;
+            }
             shput(ctx->emitted_mono_list_types, mangled, true);
 
             if (!list_struct_predeclared(ctx, mangled))
@@ -1622,6 +1664,26 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++)
                 ensure_lists_in_type(ctx, blk->instrs[ii]->type, 0);
+        }
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int pi = 0; pi < fn->param_count; pi++)
+            ensure_row_functions(ctx, fn->params[pi].type);
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                ensure_row_functions(ctx, in->type);
+                if (in->kind == IRON_LIR_ALLOCA) ensure_row_functions(ctx, in->alloca.alloc_type);
+            }
+        }
+    }
+    /* (and the glue of an interface reaches each of its implementors) */
+    for (int ri = 0; ctx->iface_reg && ri < shlen(ctx->iface_reg->map); ri++) {
+        Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
+        for (int j = 0; j < entry->impl_count; j++) {
+            const char *cols = entry->impls[j].is_alive
+                               ? emit_object_in_columns(ctx, entry->impls[j].type_name) : NULL;
+            if (cols) emit_ensure_object_list(ctx, shget(ctx->soa_object_types, cols));
         }
     }
     /* An interface method's signature is no function of the module, and its

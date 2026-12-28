@@ -101,6 +101,10 @@ typedef struct {
     IronLIR_ValueId round_bytes_of;
     /* The store to a field whose question (IRON_LENT_CHANGE_CHECK) was
      * asked before the release of the value it replaces. */
+    /* What the assignment being written replaces that a pointer or a running
+     * method may still use: 1 an interface value, 2 a value that may leave
+     * an optional or a slot of a bounded vector empty (emit_instr). */
+    int store_replaces;
     const IronLIR_Instr *store_asked;
     /* The guard `_lent_take` gives the cell a copy is made from (#2891):
      * the C of the `how` argument written where emit_lent_stmt takes an
@@ -341,7 +345,7 @@ typedef struct {
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
-    struct { char *key; bool value; } *soa_object_types;
+    struct { char *key; const Iron_Type *value; } *soa_object_types;
     /* Keep each whole-row projection registered through the call using it. */
     struct EmitSoaBorrow {
         IronLIR_ValueId vid;    /* the GET_INDEX */

@@ -2914,6 +2914,17 @@ if(NOT WIN32)
             LABELS "integration" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_cell_matrix (OK|SKIPPED)")
     endif()
+    # A list kept in columns, or an element of one, given to a library or
+    # made by one (#3117, #3164).
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_columns
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/library_columns.py $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_library_columns PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "library_columns OK")
+    endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm
     # of a type match, a value lent to a call) while the other side changes
