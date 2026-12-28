@@ -10639,6 +10639,10 @@ func main() {
   it releases the lock. Two read guards of one `RWLock` are allowed; a write
   guard taken under a read guard of the same lock is an equal rank and stops
   the program.
+- The locks counted are those of the thread. A task that waits for another
+  task of its pool may run that one itself, on its own thread, and the locks
+  it holds then count for both: the first cannot let go of them before the
+  second is done. When another thread runs the second task they do not.
 - The check is in every build but a `--release` one. A release build
   evaluates the rank, as any argument, and checks nothing.
 - It reports an order that a run took. A program that runs without a report
