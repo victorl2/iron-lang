@@ -1649,7 +1649,8 @@ void iron_sb_pinned_panic(void) {
 /* What a view reads was moved or freed, or the list it was taken of lost
  * elements, by a call that ran a function value or through a parameter that
  * is the same place as another (#3001), and the view is read after it
- * (#2963). */
+ * (#2963). Or a task made the change, beside the function that holds the view
+ * and may read it later (#3004). */
 void iron_view_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -1662,9 +1663,9 @@ void iron_view_pinned_panic(void) {
         fputs("iron: value changed while a view of it is in use\n", stderr);
         fputs("  a view (`xs.view()`, `s.bytes()`) is read after what it reads was changed, by\n"
               "  a function value that a call ran or through another parameter that is the\n"
-              "  same value: a list grew past its capacity, lost elements or was freed, or a\n"
-              "  String or a StringBuilder was replaced (read what is needed before the\n"
-              "  change, take the view again after it, or take it of a `copy()`)\n", stderr);
+              "  same value, or by a task: a list grew past its capacity, lost elements or was\n"
+              "  freed, or a String or a StringBuilder was replaced (read what is needed before\n"
+              "  the change, take the view again after it, or take it of a `copy()`)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
@@ -1834,8 +1835,7 @@ void iron_lent_list_changed_panic(void) {
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
               "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
-        if (iron_lent_written_by_task)
-            fputs("  (written by a task that was started under the call and waited for here)\n", stderr);
+        if (iron_lent_written_by) fprintf(stderr, "  (%s)\n", iron_lent_written_by);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

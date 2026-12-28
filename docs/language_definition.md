@@ -1055,6 +1055,26 @@ the list a `for` loop of the function is running over, or the source of a
 view parameter that the caller named, is `E0377` as the same change
 written in the function is.
 
+The end of a task that is awaited any other way (its handle is in a list,
+a field or an optional, came out of a function, or was assigned to another
+variable), or that is never awaited and answers over a channel, is not
+known where the view is read. Where borrow checking is on, such a view is
+a read that races with the task (`E0379`, `E0380`). A default build checks
+it while the program runs: what a view reads is pinned from where the view
+is taken to where it is last read, and a task that moves or frees it (the
+list is replaced or grows past its capacity, the String is assigned), or
+takes an element the view reads out of its place, stops the program with
+`value changed while a view of it is in use`. This holds for a view in any
+function of a program that starts a task, for a view in the task itself,
+and for the block of a parallel loop. A task that has ended before the
+view is taken, that waits (for a message or a lock) until the view has
+been read, or that changes something else, runs. So does one that gives an
+element another value where it sits: the view reads the new one. The pin
+is not a lock: a view taken at the very moment the task makes the change
+is a data race, as any other read at that moment is, and taking the view
+under the lock or after the message that orders the two is what avoids
+it.
+
 A view lives no longer than what it is a view of. A `var` view may be
 assigned a view of a list or a String declared in a block inside its own,
 and may be read there. Reading it after that block has ended (after the
@@ -3830,6 +3850,12 @@ calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
 
 Allocation is not a capability: nearly every function allocates.
+<!-- unreleased -->
+The initializer of a global (section 5.7) runs before `main`, whether or
+not anything reads the global. It has the capabilities of what it calls, as
+a function does, and they belong to the initializer: a function that reads
+the global does not have them.
+<!-- /unreleased -->
 
 **Claiming a bound.** `//iron:caps` on the line above a function or method
 lists the capabilities it may use, separated by spaces or commas; `none`
@@ -3869,7 +3895,9 @@ are errors (`E0385`).
 
 **The package default.** `caps = "..."` in `iron.toml` (section 10.2) is
 the bound of every function of the package's `src/` that has no hint of its
-own and is not in an object that has one. `test` blocks and vendored code
+own and is not in an object that has one<!-- unreleased -->, and of the
+initializer of every global there: a global takes no `//iron:caps`, so what
+an initializer may do is what the package may<!-- /unreleased -->. `test` blocks and vendored code
 are not bound by it: a vendored package with its own `iron.toml` takes the
 `caps` of that manifest, other vendored code is not bound.
 
@@ -3880,7 +3908,8 @@ with `//iron:caps` above it or above its object (there, the bound of the
 object is the declaration of its runtime functions; its Iron methods are
 inferred). A library is used through its stub, which states the
 capabilities of each public function (section 6.9.11); a stub that states
-none has every capability.
+none has every capability.<!-- unreleased --> It does not state what the
+initializers of the library's globals do.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
@@ -3893,12 +3922,17 @@ io time  main  src/main.iron:20
 functions: 3, 1 with no capability, 1 bounded
 capabilities: io 2, time 1
 ```
+<!-- unreleased -->
+A global whose initializer has a capability has a line too, marked
+`(initializer)`; the others are not listed.
+<!-- /unreleased -->
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
 with `name`, `file`, `line`, `caps` and `bound` (lists of names; `bound` is
 `null` without one) and `via`, which for each capability names the first
 call that brings it in (`{"io": {"call": "IO.read_file", "line": 13}}`),
-and `totals`. The capabilities are a property of the call graph, separate
+and `totals`.<!-- unreleased --> Each also has `kind`, `function` or
+`initializer`.<!-- /unreleased --> The capabilities are a property of the call graph, separate
 from the borrow check: `--report-borrow` does not show them.
 
 The checks run in every build; the cost is one pass over the call graph
@@ -4641,7 +4675,11 @@ an error (`E0212`), and `free` of any other binding that holds an arena
 value aborts with `free of a value allocated in an arena`.<!-- /unreleased -->
 `a.used()` and `a.capacity()` report the arena's byte counts. An arena
 value releases its memory when its binding ends; a `heap Arena(bytes)` is
-freed with `free`, like any heap value.
+freed with `free`, like any heap value.<!-- unreleased --> An object may hold an
+arena in a field, and destroys it when it ends. Such an object has one
+owner, as one that holds a lock has (6.7): it is not copied, and an arena
+that has a name, or lies in another field, is not stored in it (`E0286`):
+write `Frames(Arena(65536))`.<!-- /unreleased -->
 
 ```iron
 object Particle {
@@ -6655,7 +6693,10 @@ closure or a function a callee is given and runs, by an `init`, or by a
   elements, the second gives them back), what it is stored in is replaced,
   or a list it is inside of loses the element;
 - the bytes of a String (`s.bytes()`): the String, or what it is stored in,
-  is assigned;
+  is assigned<!-- unreleased -->, or it lies in an element of a list or an array whose elements
+  change places (`reverse()`, `sort()`, `insert` into a bounded vector): a
+  String of 23 bytes or less is stored where it sits, and the view would go
+  on with the text of another one<!-- /unreleased -->;
 - the bytes or the spare room of a `StringBuilder` (`sb.bytes()`,
   `sb.spare(n)`): the builder is added to, given room, emptied or finished
   (every method but `len()`, `bytes()` and `commit(n)`), it or what it is
@@ -6672,7 +6713,8 @@ closure or a function a callee is given and runs, by an `init`, or by a
   added to, removed from or replaced (a String of 23 bytes or less is
   stored where it sits, and the view points into the buffer of the list);
 - a view of a bounded vector whose elements own memory: the vector loses
-  elements or is replaced.
+  elements or is replaced<!-- unreleased -->, or it lies in an element that changes places as
+  above<!-- /unreleased -->.
 <!-- unreleased -->
 - a view of anything that lies in the value an interface value holds (a
   list, an array of fixed size, a bounded vector or a String of the
@@ -6691,7 +6733,10 @@ closure or a function a callee is given and runs, by an `init`, or by a
 
 An element that is given another value where it sits is accepted: the view
 reads the element that is there. So are an array of fixed size that is
-replaced, and a list that grows around the list the view is of. A function
+replaced, and a list that grows around the list the view is of.<!-- unreleased --> So are
+elements that change places under a view of the whole list, and under a view
+of what one of them keeps in a buffer of its own (a list in it, the bytes of
+a `StringBuilder` in it), which goes along with it.<!-- /unreleased --> A function
 that reads a view it was given, or a view of a list it has through a `var`
 parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the
@@ -7806,14 +7851,17 @@ keeps an operand that is in use by value, in every mode:
   an element, a `StringBuilder` in an element. So is what a value of a
   `Map` owns where the map lends the value (one that is or holds a `Box`,
   an interface value or a `nocopy` object): with a `Map[Int, Box[Pt]]` in
-  the value, `w.m.get(0).unwrap().a = 70` stops. A task that is started
-  while the operation runs counts as well. One that its block always
-  awaits stops where it writes; any other stops the code that waits for
-  it, at the `await` or where the pool it runs on ends, when the
-  operation is still running there. A task that is awaited after the
-  operation is done stops nothing, whenever it wrote. Not seen: a write
-  by a task that was running before the operation started, or that the
-  operation waits for by a channel and not by an `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
+  the value, `w.m.get(0).unwrap().a = 70` stops. A write by another
+  task counts as well when the operation waits for it: the task was
+  started, or was sent a message, while the operation runs, it writes, and
+  the operation goes on only after that. A task started there that its
+  block always awaits stops where it writes; any other stops the code that
+  waits for it, at the `await`, where the pool it runs on ends, or at the
+  `recv` (or the `send` into a full channel) that a message of the task
+  lets go on, when the operation is still running there. The order may
+  pass through other tasks. A task that is waited for after the operation
+  is done stops nothing, whenever it wrote. Not seen: a write that only a
+  lock or an atomic number puts before what the operation reads. What a `Mutex` or an `RWLock` in the value guards is shared by
   everybody who holds the lock, the operation included: setting it while
   the operation runs is not stopped, and the operation reads what the
   lock guards as it is then. Nor is a write through a pointer that was
@@ -13751,16 +13799,25 @@ and writes them: a file of fixed-size records, a message of an exchange
 feed, a journal. It does no file I/O: the bytes come from wherever the
 program has them.
 
-| Function | |
-|---|---|
-| `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]` | the 4 bytes at `offset` as a signed integer (two's complement) |
-| `Binary.read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]` | the same as an unsigned integer |
-| `Binary.read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` | the 8 bytes at `offset` as a float |
-| `Binary.write_f64_le(var out: StringBuilder, value: Float)` | appends the 8 bytes of `value` |
+Every type has a read and a write in each byte order. For the 32-bit signed
+integer they are:
 
-A name says the type (`i` signed, `u` unsigned, `f` float), its width in
-bits and the order of the bytes: `le` is little-endian, the least
-significant byte first.
+- `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`,
+  the number that starts at `offset`;
+- `Binary.write_i32_le(var out: StringBuilder, value: Int32)`, which appends
+  the bytes of `value`.
+
+| In the name | Type | Bytes |
+|---|---|---|
+| `i16`, `u16` | `Int16`, `UInt16` | 2 |
+| `i32`, `u32` | `Int32`, `UInt32` | 4 |
+| `i64`, `u64` | `Int`, `UInt64` | 8 |
+| `f32`, `f64` | `Float32`, `Float` | 4, 8 |
+
+`i` is a signed integer (two's complement), `u` an unsigned one and `f` a
+float. The name ends in the order of the bytes: `le` is little-endian, the
+least significant byte first, and `be` is big-endian, the order of most
+network protocols: `read_u16_be`, `write_f64_le`.
 
 **Offsets.** An offset is an ordinary `Int`, counted from 0 in the bytes
 the call is given, and need not be a multiple of the width. `bytes` is a
@@ -13775,6 +13832,10 @@ wants the padding there is `load_u64_le_or`):
   `required` bytes and only `remaining` are left at `offset`, 0 at the end
   of the bytes and past it;
 - `BinaryError.NegativeOffset(offset, required)`: the offset is below 0.
+
+The check is of the bytes of one number. A record that is cut inside the
+padding at its end still has all its numbers: a program that must refuse
+it compares the length with the size of a record.
 
 **Bits are kept.** A float is read and written bit for bit: the sign of a
 zero and the payload of a NaN survive, and writing what was read gives
@@ -13896,7 +13957,16 @@ contracts in `iron.borrow` (section 6.9.17); `vouch_reasons = true`,
 `min_fully_verified`, whole numbers (section 6.9.18). An unknown key or
 value stops the build.
 
-Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
+<!-- unreleased -->A table iron does not know, a key `[package]`, `[build]`, `[borrow]` or
+`[ml]` does not have, a key before the first table, a key of `[package]`
+under another table, and a line that is not a table, a key with a value or
+a comment stop the build with the line, in the package's manifest and in
+that of a vendored package: a misspelled `caps` or `borrow_check` would
+otherwise be no limit at all. When the package asks for another compiler
+version with `iron`, the message says that too. An unknown key of `[web]`
+is a warning, and one of `[fmt]` is ignored.
+
+<!-- /unreleased -->Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
 `\r`); a malformed string stops the build with its line. The `name` is the
 name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control
@@ -14392,7 +14462,7 @@ codes cited in this manual:
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
-| E0384 | a function can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
+| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
 | E0386 | a lock guard kept anywhere but a local, a parameter or a temporary: in a field, an element, a tuple, an optional, a payload, a channel, a lock or a global, or returned (7.3) |
 | E0387 | a lock taken while a guard of it is still held by the same code: a named guard in scope, or another unnamed guard of the same full expression (7.3) |
