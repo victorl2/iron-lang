@@ -26,8 +26,6 @@ ARGUED = {
                     "library",
     "library names": "a declaration with a name of the library is an error (E0201), and the library "
                      "is in every slice",
-    "imports": "an import of a library module changes the library's text, which the kept interfaces "
-               "are bound to, and an import of the package's own module matters to its own file",
 }
 
 NAMES = '''\
@@ -73,6 +71,14 @@ CASES = [
     ("a file goes",
      {"a": "pub func twice(x: Int) -> Int { return x * 2 }\n",
       "b": "pub func uses() -> Int { return twice(3) }\n", "c": "pub func rest() {}\n"},
+     "a", None),
+    ("a library module is not imported any more, and still there",
+     {"a": "import http\n\npub func other() {}\n", "b": "import websocket\n\npub func rest() {}\n",
+      "c": "pub func uses(r: HttpRequest) {}\n"},
+     "a", "pub func other() {}\n"),
+    ("a file that is imported and not used goes",
+     {"a": "pub func other() {}\n", "b": "import a\n\npub func uses() -> Int { return 3 }\n",
+      "c": "pub func rest() {}\n"},
      "a", None),
     ("a type inside a type that is used stops being copied",
      {"a": "pub object In {\n    pub val n: Int\n}\n", "b": "pub object Out {\n    pub val i: In\n}\n",

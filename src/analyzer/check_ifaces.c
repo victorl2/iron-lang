@@ -5,6 +5,7 @@
 #include "analyzer/check_reuse.h"
 #include "analyzer/effects.h"
 #include "analyzer/global_order.h"
+#include "analyzer/resolve.h"
 #include "hir/stdlib_origin.h"
 #include "parser/decl_text.h"
 #include "parser/printer.h"
@@ -485,7 +486,12 @@ static const char *make_ifaces(Iron_Program *program, const Iron_BorrowResult *b
         memset(&e, 0, sizeof(e));
         e.file = (uint32_t)made;
         bool generic = is_generic(t, generics);
-        if (t->is_import && ON("imports")) e.flags |= UNNAMED;
+        /* One of the library's is for the whole package; one of the package's
+         * own only asks whether the file is there. */
+        if (t->is_import && !(d && d->kind == IRON_NODE_IMPORT_DECL &&
+                              !iron_is_stdlib_module(((const Iron_ImportDecl *)d)->path)) &&
+            ON("imports"))
+            e.flags |= UNNAMED;
         if (t->has_block && ON("blocks")) e.flags |= UNNAMED;
         if (t->is_extension && ON("list methods")) e.flags |= UNNAMED;
         for (int k = 0; k < t->declare_count; k++)
@@ -724,8 +730,17 @@ static void choose(bool *chosen) {
         for (int l_ = heads[h_].value; l_ >= 0; l_ = next[l_])                   \
             if (!chosen[entry[l_]]) { chosen[entry[l_]] = true; arrput(todo, entry[l_]); } \
     } while (0)
-    for (uint32_t i = 0; i < o->h->entries; i++)
-        if (o->entries[i].flags & UNNAMED) { chosen[i] = true; arrput(todo, (int)i); }
+    NameAt *texts = NULL;   /* `import json` once, however many files say it */
+    for (uint32_t i = 0; i < o->h->entries; i++) {
+        const Entry *e = &o->entries[i];
+        if (!(e->flags & UNNAMED)) continue;
+        uint64_t text = iron_name_hash(o->bytes + e->text, e->text_len);
+        if (hmgeti(texts, text) >= 0 && file_now[e->file] >= 0) continue;
+        if (file_now[e->file] >= 0 && !S.now[file_now[e->file]].in) hmput(texts, text, 1);
+        chosen[i] = true;
+        arrput(todo, (int)i);
+    }
+    hmfree(texts);
     for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
         if (!S.now[i].in) continue;
         uint64_t *words = iron_text_words(S.now[i].text, (size_t)(S.now[i].end - S.now[i].text));
@@ -867,7 +882,8 @@ static bool same_path(const Now *now, const File *f) {
 
 /* Pairs the files with the kept ones and finds what changed. (The order of
  * files and declarations changes no report: globals are initialized in the
- * order they need, and two declarations of one name are an error.) NULL, or why a slice cannot tell. */
+ * order they need, and two declarations of one name are an error.) NULL, or
+ * why a slice cannot tell. */
 static const char *find_changes(void) {
     NameAt *at = NULL;
     for (uint32_t i = 0; i < S.old.h->files; i++) {
@@ -892,7 +908,8 @@ static const char *find_changes(void) {
     for (uint32_t i = 0; i < S.old.h->files; i++) {
         if (there[i]) continue;
         changed++;
-        if (S.old.files[i].flags & INIT) why = "a file that initialized a global is gone";
+        /* Whoever imports it is not looked for. */
+        if (ON("file gone")) why = "a file is gone";
         const char *w = compare_file(&S.old.files[i], NULL);
         if (w) why = w;
     }
@@ -928,6 +945,14 @@ bool iron_check_ifaces_begin(const char *source, size_t len, size_t library_len)
     const char *why = find_changes();
     if (why) return whole(why);
     if (!make_slice()) return false;
+    /* A changed file may import one that is not in the slice (resolve.c). */
+    for (ptrdiff_t i = 0; i < arrlen(S.now); i++) {
+        char path[PATH_MAX];
+        if (S.now[i].path_len >= sizeof(path)) continue;
+        memcpy(path, S.now[i].path, S.now[i].path_len);
+        path[S.now[i].path_len] = '\0';
+        iron_source_marker_add(path);
+    }
     S.sliced = true;
     return true;
 }
