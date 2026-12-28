@@ -1093,10 +1093,12 @@ static void keep(void) {
  * which an interface has as they are written. The rules after it stand on the
  * hint lines, which may say more than the bodies do, so a slice that breaks
  * one of those proves nothing. Neither does an error in or about an interface
- * (its place and text are not the file's), nor a guess at another name. */
+ * (its place and text are not the file's), nor one that says which other name
+ * of the program was meant: a slice does not have them all, so an undefined
+ * name (E0200) is never taken from it. */
 static bool reports_hold(const Iron_DiagList *diags) {
     static const int k_codes[] = {
-        IRON_ERR_UNDEFINED_VAR, IRON_ERR_TYPE_MISMATCH, IRON_ERR_VAL_REASSIGN,
+        IRON_ERR_TYPE_MISMATCH, IRON_ERR_VAL_REASSIGN,
         IRON_ERR_NULLABLE_ACCESS, IRON_ERR_MISSING_IFACE_METHOD, IRON_ERR_GENERIC_CONSTRAINT,
         IRON_ERR_IMPORT_NOT_FOUND, IRON_ERR_RETURN_TYPE, IRON_ERR_ARG_COUNT, IRON_ERR_ARG_TYPE,
         IRON_ERR_NOT_CALLABLE, IRON_ERR_NO_SUCH_FIELD, IRON_ERR_NO_SUCH_METHOD,
