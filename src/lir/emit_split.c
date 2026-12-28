@@ -916,14 +916,23 @@ static void emit_split_edit_helpers(EmitCtx *ctx, Iron_StrBuf *sb, const char *i
         if (!impl2->is_alive) continue;
         const char *impl_c = emit_c_user_identifier(impl2->type_name, ctx->arena);
         const char *ln = lower_impl_name(ctx, impl2->type_name);
+        /* The new value takes the bytes of the old one, among them the text
+         * of a String a view may be pinned to (#3081). */
+        char row[256], at[264];
+        snprintf(row, sizeof(row), "_sl->%s_items[_oi]", ln);
+        snprintf(at, sizeof(at), "&%s", row);
+        Iron_Type own = { .kind = IRON_TYPE_OBJECT };
+        own.object.decl = impl2->decl;
+        bool viewed = impl2->decl && emit_may_run_under_view_pin(ctx) &&
+                      emit_view_rows_check(NULL, 0, ctx, at, "1", &own, row, 0, 0);
+        iron_strbuf_appendf(sb, "        case %d:%s", impl2->tag, viewed ? "\n" : "");
+        if (viewed) emit_view_rows_check(sb, 3, ctx, at, "1", &own, row, 0, 0);
         if (iface_variant_is_boxed(ctx, iface_mangled, impl2->type_name))
-            iron_strbuf_appendf(sb,
-                "        case %d: _sl->%s_items[_oi] = *_val.data.%s; iron_mem_free(_val.data.%s); break;\n",
-                impl2->tag, ln, impl_c, impl_c);
+            iron_strbuf_appendf(sb, "%s %s = *_val.data.%s; iron_mem_free(_val.data.%s); break;\n",
+                                viewed ? "           " : "", row, impl_c, impl_c);
         else
-            iron_strbuf_appendf(sb,
-                "        case %d: _sl->%s_items[_oi] = _val.data.%s; break;\n",
-                impl2->tag, ln, impl_c);
+            iron_strbuf_appendf(sb, "%s %s = _val.data.%s; break;\n",
+                                viewed ? "           " : "", row, impl_c);
     }
     iron_strbuf_appendf(sb,
         "        default: break;\n"

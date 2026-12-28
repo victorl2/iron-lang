@@ -4247,6 +4247,21 @@ if(UNIX)
     set_tests_properties(test_view_reorder_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    # An element given to a call through a view, while the call reverses the
+    # list: refused, or the call has the element it was given.
+    add_test(NAME test_view_reorder_lent_element
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/lent_element.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_reorder_lent_element PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4)
+    if(NOT WIN32)
+        add_test(NAME test_view_reorder_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/library.py
+                ${CMAKE_BINARY_DIR} -j 4)
+        set_tests_properties(test_view_reorder_library PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+            PASS_REGULAR_EXPRESSION "view_reorder_library (OK|SKIPPED)")
+    endif()
 
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
