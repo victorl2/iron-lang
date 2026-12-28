@@ -1,4 +1,4 @@
-/* Phase 34 Plan 34-04 (LSP-07) — quickfix_forgotten_free driver. */
+/* Phase 34 Plan 34-04 (LSP-07) — the fix of W0606. */
 
 #include "quickfix_fixture_runner.h"
 
@@ -29,17 +29,15 @@ static void test_lsp_07_forgotten_free(void) {
     TEST_ASSERT_NOT_NULL(doc);
 
     Iron_Arena arena = iron_arena_create(64 * 1024);
-    /* `buf` binding identifier on 1-indexed line 6, col 9 ("    val buf"
-     * — `buf` starts at byte 8 = col 9 1-indexed). */
+    /* Where the compiler reports it: `heap Buffer(1024)`, line 6. */
     Iron_Diagnostic d = qf34_mk_diag(IRON_WARN_FORGOTTEN_FREE,
-                                       6, 9, 6, 12,
+                                       6, 15, 6, 31,
                                        "lsp_07.iron",
                                        "heap binding never freed");
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_forgotten_free(&d, doc, NULL, &arena, out,
-                                   ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(1, n, "LSP-07 must emit 1 action");
     TEST_ASSERT_NOT_NULL(out[0].title);

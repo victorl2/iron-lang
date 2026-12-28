@@ -1346,7 +1346,7 @@ func vector_stage_two(t: Tally) {
 func tape_word_pages(t: Tally) {
     val member = "\{\"i\":-7,\"f\":1.25,\"s\":\"x\\ny\"}"
     val text = "[" + (member + ",").repeat(1400) + member + "]"
-    val expected = JsonReader.parse(text).expect("the member array scans")
+    val expected = JsonDoc.parse(text).expect("the member array scans")
     val actual = Json.scan_document(text, Json.default_limits())
     var same = actual.error == 0 and actual.ops.len() == expected.storage.tape.ops.len() and
                actual.strs.len() == expected.storage.tape.strs.len() and actual.floats.len() == expected.storage.tape.floats.len()
@@ -1361,7 +1361,7 @@ func tape_word_pages(t: Tally) {
             if actual.floats[i].to_bits() != expected.storage.tape.floats[i].to_bits() { same = false }
         }
     }
-    ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native reader")
+    ok(t, "vector contiguous tape pages", same, "opcode words and side tables match the native scanner")
 }
 
 func array_equality(t: Tally) {
@@ -1410,7 +1410,7 @@ func limits(t: Tally) {
         Result.Ok(scanned) -> {
             var rd = scanned
             rd.skip()
-            ok(t, "depth 4096 reader", rd.pos == rd.storage.tape.ops.len(), "JsonReader skips it")
+            ok(t, "depth 4096 reader", rd.pos == ok_deep.byte_len(), "JsonReader skips it")
         }
         Result.Err(e) -> ok(t, "depth 4096 reader", false, Json.describe(e))
     }
