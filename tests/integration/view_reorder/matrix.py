@@ -159,7 +159,13 @@ SOURCES = {
     "raw_text": ("var g: [Bytes] = [raw(1), raw(2)]", "g[0].text.bytes()", TEXT, "s1", {
         "reverse": ("g.reverse()", True), "assign": ("g[0] = raw(2)", True)}),
     "few": ("var g: [Few] = [Few([1, 2]), Few([1, 2])]", "g[0].xs.view()", NUMBERS, "1", {
-        "reverse": ("g.reverse()", False)}),
+        # (The row that comes may be shorter, #3167; this one is not.)
+        "reverse": ("g.reverse()", "rule")}),
+    # (A bounded vector that gets shorter, #3167: here for library.py, the
+    # rest of it is ../bounded_shorter/matrix.py.)
+    "counted": ("var g: [Int; <=4] = [1, 2, 3]", "g.view()", NUMBERS, "1", {
+        "pop": ("val last = g.pop()", True), "assign": ("g = [1]", True),
+        "push": ("g.push(1)", False), "same": ("g = [1, 2, 3]", "rule")}),
     "other": (LIST + "\nvar h: [String] = [s(1), s(2)]", "g[0].bytes()", TEXT, "s1", {
         "reverse": ("h.reverse()", False), "sort": ("h.sort()", False)}),
 }

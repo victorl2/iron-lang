@@ -1,0 +1,69 @@
+enum State {
+    Idle,
+    HasMoney(Int),
+    OutOfOrder(String),
+}
+
+enum Event {
+    Coin(Int),
+    Select(String, Int),
+    Cancel,
+    Fail(String),
+}
+
+func from_idle(event: Event) -> (State, String) {
+    match event {
+        Event.Coin(cents) -> return (State.HasMoney(cents), "credit {cents}")
+        Event.Select(_, _) -> return (State.Idle, "ignored")
+        Event.Cancel -> return (State.Idle, "ignored")
+        Event.Fail(reason) -> return (State.OutOfOrder(reason), "out of order: {reason}")
+    }
+}
+
+func with_money(credit: Int, event: Event) -> (State, String) {
+    match event {
+        Event.Coin(cents) -> return (State.HasMoney(credit + cents), "credit {credit + cents}")
+        Event.Select(item, price) -> {
+            if credit >= price { return (State.Idle, "{item}, change {credit - price}") }
+            return (State.HasMoney(credit), "missing {price - credit}")
+        }
+        Event.Cancel -> return (State.Idle, "returned {credit}")
+        Event.Fail(reason) -> return (State.OutOfOrder(reason), "out of order: {reason}")
+    }
+}
+
+func out_of_order(reason: String, event: Event) -> (State, String) {
+    match event {
+        Event.Fail(why) -> return (State.OutOfOrder(why), "out of order: {why}")
+        else -> return (State.OutOfOrder(reason), "ignored")
+    }
+}
+
+// One transition: the next state and the line to print.
+func step(state: State, event: Event) -> (State, String) {
+    return match state {
+        State.Idle -> from_idle(event)
+        State.HasMoney(credit) -> with_money(credit, event)
+        State.OutOfOrder(reason) -> out_of_order(reason, event)
+    }
+}
+
+func main() {
+    var events: [Event] = []
+    events.push(Event.Select("water", 100))
+    events.push(Event.Coin(50))
+    events.push(Event.Select("water", 100))
+    events.push(Event.Coin(100))
+    events.push(Event.Select("water", 100))
+    events.push(Event.Coin(20))
+    events.push(Event.Cancel)
+    events.push(Event.Fail("jam"))
+    events.push(Event.Coin(10))
+
+    var state = State.Idle
+    for event in events {
+        val (next, line) = step(state, event)
+        println(line)
+        state = next
+    }
+}

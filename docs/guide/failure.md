@@ -47,7 +47,7 @@ iron.dev none
 
 - It is declared for every program: `Result.Ok(value)` and `Result.Err(error)`. Do not declare your own `Result`.
 - Make `E` one enum per module, with a variant for each failure a caller would tell apart, and in it what is known: the line, the path, the text.
-- A function that only succeeds or fails returns `Result[Void, E]` and ends with `return Result.Ok()`.
+- A function that only succeeds or fails returns `Result[Void, E]` and ends with `return Result.Ok()`; its arm in a `match` is `Result.Ok(_) -> ...`.
 
 ## `try` passes the error up
 

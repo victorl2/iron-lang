@@ -123,7 +123,7 @@ func main() {
 ## Objects
 
 - `object` has fields (`val` or `var`, always with a type, never with a default) and methods. A method uses `self.field`; the bare name of a field is not in scope.
-- With only `val` fields the constructor takes them in order: `Point(1, 2)`. With a `var` field you write an `init`, which assigns every field.
+- With only `val` fields the constructor takes them in order: `Point(1, 2)`. With a `var` field you write an `init`, which assigns every field; an object with only `val` fields may have one too.
 - `init name(...)` is a second constructor, `Type.name(...)`. `static func` belongs to the type.
 - `func` may change `self` and needs a `var` receiver. `readonly func` may not change it and does no I/O. `pure func` also reads no global `var`.
 - An object prints in a string when it has `readonly func to_string() -> String`. Objects have no `==`.
@@ -224,4 +224,4 @@ func main() {
 
 ## More
 
-Next: [values and copies](values-and-copies.md), [failure](failure.md), [collections](collections.md). In the [manual](../language_definition.md): sections 1 to 5, and the grammar in section 13.
+Next: [values and copies](values-and-copies.md), [failure](failure.md), [collections](collections.md), [traps](traps.md). In the [manual](../language_definition.md): sections 1 to 5, and the grammar in section 13.

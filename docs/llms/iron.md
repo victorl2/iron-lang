@@ -657,6 +657,17 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The end of a task handle waits for its task: a `val t = spawn(...)` that is
+not awaited is waited for where `t` goes out of scope, on an early `return` or
+`try` too, and wherever else a handle ends (a field, a list, an optional set to
+`null`). A `spawn` written as a statement, or `val _ = spawn(...)`, is waited
+for by nothing, and the end of `main` stops it. A handle waits for ever when
+its task cannot finish there: do not hold `val g = m.lock()` declared before
+the handle of a task that locks `m` (declare the handle first), and do not
+return before the `send` the task waits for.
+<!-- /unreleased -->
+
 ## Standard library
 
 Import a module by its lowercase name, then call its functions on the
@@ -665,7 +676,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, `file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |

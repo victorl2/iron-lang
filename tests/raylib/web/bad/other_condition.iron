@@ -1,0 +1,11 @@
+-- error: E0701
+-- error: while not Window.should_close() { ... }
+import raylib
+
+func main() {
+    Window.init(64, 48, "condition")
+    var done = false
+    while not done and not Window.should_close() {
+        done = Window.is_hidden()
+    }
+}

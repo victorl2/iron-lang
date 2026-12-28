@@ -15,11 +15,12 @@ when its calls reach a function that
   - calls through one of glad's OpenGL function pointers,
   - reads or writes rlgl's state (RLGL),
   - reads the platform's window handle or calls GLFW, or
-  - reads the default font,
+  - reads the default font, or
+  - loads something into the GPU: one of rlgl's functions that check
+    isGpuReady and, without a window, only log a warning and give an invalid
+    handle, which the program would find out about much later (#1938).
 
-without passing through one of rlgl's own readiness checks (isGpuReady),
-which make a load before the window fail with a warning and an invalid
-handle. The check fails when
+The check fails when
 
   - a shim that needs the window has no guard and is not listed, with its
     reason, in tests/raylib/window_guard_exceptions.txt;
@@ -99,7 +100,9 @@ def analyse(ll_files):
             why.add("window handle")
         if re.search(r"@defaultFont\b", body):
             why.add("default font")
-        if why and name not in checked and name not in HARMLESS and name not in LIFECYCLE:
+        if name in checked:
+            why = {"a load into the GPU"}
+        if why and name not in HARMLESS and name not in LIFECYCLE:
             own[name] = why
     needs = {name: set(why) for name, why in own.items()}
     changed = True
