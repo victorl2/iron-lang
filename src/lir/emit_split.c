@@ -1892,5 +1892,14 @@ void emit_split_collection_for_iface(EmitCtx *ctx, const char *iface_mangled,
             "    _iron_sl_free_all(_walk._tracked, _walk._tracked_count, _walk.storage_align);\n"
             "    if (_sl->_tracked) iron_glue_changed_panic();\n}\n\n");
     }
+    /* free() of the language: the variable is left an empty list, which its
+     * scope frees again (#2345). The glue above ends a list for good and
+     * does not clear one whose elements have no drop glue. */
+    iron_strbuf_appendf(sb,
+        "static inline void Iron_SplitList_%s_free_empty(Iron_SplitList_%s *_sl) {\n"
+        "    uint16_t _align = _sl->storage_align;\n"
+        "    Iron_SplitList_%s_free(_sl);\n"
+        "    iron_mem_set(_sl, 0, sizeof(*_sl)); _sl->storage_align = _align;\n}\n\n",
+        iface_mangled, iface_mangled, iface_mangled);
     arrfree(iface_collection_vids);
 }

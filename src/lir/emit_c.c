@@ -16,6 +16,7 @@
 #include "lir/emit_helpers.h"
 #include "lir/shared_change.h"
 #include "lir/func_summary.h"
+#include "lir/self_calls.h"
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
 #include "lir/emit_fusion.h"
@@ -13408,17 +13409,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         else if (strcmp(suffix, "_insert") == 0) coll_method = "insert";
                         else if (strcmp(suffix, "_remove") == 0) coll_method = "remove";
                         else if (strcmp(suffix, "_clear") == 0) coll_method = "clear";
+                        else if (strcmp(suffix, "_free") == 0) coll_method = "free";
                         else if (strcmp(suffix, "_reverse") == 0) coll_method = "reverse";
                     }
                 }
                 if (coll_method) {
                     /* Get interface info */
                     const char *sp_iface = ctx->split_collection_ids[sp_idx].value;
-                    /* push, len and clear work on the per-implementor
+                    /* push, len, clear and free work on the per-implementor
                      * arrays alone; every other method here walks or edits
                      * the order index. */
                     if (strcmp(coll_method, "push") != 0 && strcmp(coll_method, "len") != 0 &&
-                        strcmp(coll_method, "clear") != 0)
+                        strcmp(coll_method, "clear") != 0 && strcmp(coll_method, "free") != 0)
                         emit_split_note_order_use(ctx, sp_iface);
                     Iron_IfaceEntry *sp_entry = NULL;
                     if (ctx->iface_reg) {
@@ -13797,6 +13799,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         } else if (strcmp(coll_method, "insert") == 0 ||
                                    strcmp(coll_method, "remove") == 0 ||
                                    strcmp(coll_method, "clear") == 0 ||
+                                   strcmp(coll_method, "free") == 0 ||
                                    strcmp(coll_method, "reverse") == 0) {
                             /* Generated split list helpers (emit_split.c): the
                              * list by address, an inserted concrete object wrapped
@@ -13813,9 +13816,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 emit_val(sb, instr->id);
                                 iron_strbuf_appendf(sb, " = ");
                             }
+                            /* `free` ends the elements and the storage and
+                             * leaves the list empty and usable, as it does
+                             * a list of numbers: the end of the scope frees
+                             * it again (#2345). */
+                            bool frees = strcmp(coll_method, "free") == 0;
                             /* `clear` runs the drop glue of the elements
                              * and then gives the list its storage back
-                             * (#2009): the list that holds this one as (a
+                             * (#2009), and `free` runs the same glue: the list that holds this one as (a
                              * part of) an element is pinned and the shared
                              * object that holds it is kept for the call,
                              * as for the call of any method that may free
@@ -13823,7 +13831,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                              * leaves before). */
                             IronLIR_ValueId sc_list = IRON_LIR_VALUE_INVALID;
                             IronLIR_ValueId sc_holder = IRON_LIR_VALUE_INVALID;
-                            if (strcmp(coll_method, "clear") == 0 && instr->call.self_by_addr) {
+                            if ((frees || strcmp(coll_method, "clear") == 0) && instr->call.self_by_addr) {
                                 if (instr->call.pin_recv) sc_list = emit_elem_list(ctx, fn, self_arg, 0);
                                 if (sc_list != IRON_LIR_VALUE_INVALID &&
                                     get_stack_array_origin(ctx, sc_list) != IRON_LIR_VALUE_INVALID)
@@ -13856,7 +13864,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 iron_strbuf_appendf(sb, "); iron_rc_retain(_rchold%u);\n", (unsigned)instr->id);
                                 emit_indent(sb, ind);
                             }
-                            iron_strbuf_appendf(sb, "Iron_SplitList_%s_%s(", sp_iface, coll_method);
+                            iron_strbuf_appendf(sb, "Iron_SplitList_%s_%s(", sp_iface,
+                                                frees ? "free_empty" : coll_method);
                             emit_receiver_addr(sb, fn, ctx, self_arg, ctx->current_block_id);
                             for (int ai = 1; ai < instr->call.arg_count; ai++) {
                                 IronLIR_ValueId av = instr->call.args[ai];
@@ -18285,23 +18294,21 @@ static bool emit_param_is_value(IronLIR_Func *fn, int i) {
            !(fn->is_mut_receiver_method && i == 0);
 }
 
-static bool emit_func_calls_itself(IronLIR_Func *fn) {
-    if (fn->is_extern || !fn->name) return false;
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL) continue;
-            const char *callee = emit_direct_callee_name(fn, in);
-            if (callee && strcmp(callee, fn->name) == 0) return true;
-        }
+/* What is proven about the ways back into `fn` (self_calls.h). */
+static IronSelfCalls emit_self_calls(IronLIR_Func *fn, EmitCtx *ctx) {
+    if (fn->is_extern || fn->block_count == 0) return IRON_SELF_CALLS_NONE;
+    if (!ctx->self_calls_made) {
+        ctx->self_calls = iron_lir_self_calls(ctx->module);
+        ctx->self_calls_made = true;
     }
-    return false;
+    ptrdiff_t at = hmgeti(ctx->self_calls, fn);
+    return at < 0 ? IRON_SELF_CALLS_UNPROVEN : ctx->self_calls[at].value;
 }
 
 /* Whether LLVM may turn the calls that `fn` makes to itself into a loop (see
- * IRON_NO_TRE in iron_runtime.h). It must not when an argument is a struct
- * that clang passes in memory (`byval`). Of the targets Iron has, x86-64
+ * IRON_NO_TRE in iron_runtime.h). It must not when more than arithmetic may
+ * follow such a call (self_calls.h), nor when an argument is a struct that
+ * clang passes in memory (`byval`). Of the targets Iron has, x86-64
  * System V and wasm32 do that:
  *
  * - x86-64 passes a struct of up to 16 bytes in registers, one for each
@@ -18313,7 +18320,9 @@ static bool emit_func_calls_itself(IronLIR_Func *fn) {
  *
  * AArch64 and 64-bit Windows give the address of a copy, not `byval`. */
 static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
-    if (!emit_func_calls_itself(fn)) return EMIT_TRE_ALLOWED;
+    IronSelfCalls calls = emit_self_calls(fn, ctx);
+    if (calls == IRON_SELF_CALLS_NONE) return EMIT_TRE_ALLOWED;
+    if (calls == IRON_SELF_CALLS_UNPROVEN) return EMIT_TRE_FORBIDDEN;
 
     /* (A result returned in memory takes an integer register.) */
     int ints = 1, floats = 0;
@@ -18343,7 +18352,8 @@ static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
 /* The layouts emit_func_tre relied on, checked by the C compiler: a struct
  * that grows without it must stop the build, not bring the fault back. */
 static void emit_tre_layout_checks(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx) {
-    if (!emit_func_calls_itself(fn) || emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
+    if (emit_self_calls(fn, ctx) != IRON_SELF_CALLS_LAST ||
+        emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
     for (int i = 0; i < fn->param_count; i++) {
         const Iron_Type *pt = fn->params[i].type;
         EmitSmallLayout l;
@@ -21827,10 +21837,12 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
                 iron_strbuf_free(&param_buf);
 
+                /* (An implementor may call the method again: the dispatcher
+                 * then calls itself once the implementor is inlined.) */
                 iron_strbuf_appendf(&ctx->prototypes,
-                    "static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
+                    "IRON_NO_TRE static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
                 iron_strbuf_appendf(&ctx->lifted_funcs,
-                    "static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
+                    "IRON_NO_TRE static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
                 if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
                     if (sig_is_mut) iron_strbuf_appendf(&ctx->lifted_funcs,
                         "    %s resolved; if (self->tag == IRON_IFACE_ROW) { resolved = %s_project_row(self->data._iron_source); self = &resolved; }\n",

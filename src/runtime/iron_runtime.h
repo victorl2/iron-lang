@@ -36,13 +36,14 @@
 #define IRON_NORETURN
 #endif
 
-/* LLVM's tail recursion elimination can overwrite a struct passed by value
- * (byval) to a recursive call while the caller still reads its own copy
- * after the call (clang 18 and 23 at -O1 and above; a call whose result is
- * unused is enough). A function that calls itself with such arguments is
- * marked to opt out. A struct passed in registers is not byval, and its
- * function keeps the loop; IRON_NO_TRE_WASM is for one that only WebAssembly
- * passes in memory (emit_func_tre in emit_c.c). */
+/* LLVM's tail recursion elimination makes wrong loops (clang 18 and 23, at
+ * -O1 and above): it can write the next call's struct over an argument
+ * passed in memory (byval) that the function still reads, or over the
+ * caller's own variable, and it can run a function that only reads memory
+ * before the call that writes it. A function that a call may lead back into
+ * is marked to opt out, unless none of these can happen (self_calls.h).
+ * IRON_NO_TRE_WASM is for one with a struct that only WebAssembly passes in
+ * memory (emit_func_tre in emit_c.c). */
 #if defined(__clang__)
 #define IRON_NO_TRE __attribute__((disable_tail_calls))
 #else
