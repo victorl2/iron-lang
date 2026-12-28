@@ -16,11 +16,11 @@ func main() {
             Result.Ok(req) -> { text = "{req.method} {req.path} {req.version} {req.keep_alive}" }
             Result.Err(e) -> { text = "rejected: {e}" }
         }
-        val s = HttpConnection.send_response(first, Http.text_response(200, text), 5000)
+        val _ = HttpConnection.send_response(first, Http.text_response(200, text), 5000)
         HttpConnection.close(first)
         val second = HttpServer.accept(srv, 10000).expect("second accept")
         val req2 = HttpConnection.read_request(second, 8192, 8192, 5000)
-        val written = TcpSocket.write(TcpSocket(second.fd, 0), "HTTP/1.0 200 OK\u{d}\n\u{d}\nno headers", 5000)
+        val _ = TcpSocket.write(TcpSocket(second.fd, 0), "HTTP/1.0 200 OK\u{d}\n\u{d}\nno headers", 5000)
         HttpConnection.close(second)
         match req2 {
             Result.Ok(_) -> return "request read"
@@ -28,7 +28,7 @@ func main() {
         }
     }
     val sock = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
-    val written = TcpSocket.write(sock, "GET /x HTTP/1.0\u{d}\n\u{d}\n", 5000)
+    val _ = TcpSocket.write(sock, "GET /x HTTP/1.0\u{d}\n\u{d}\n", 5000)
     var got = ""
     var reading = true
     while reading {
