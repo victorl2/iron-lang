@@ -174,6 +174,13 @@ void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Nod
 void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                       Iron_OperandWrite **found);
 void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out);
+/* Is the argument `arg` of the call `op` lent for the view the call hands
+ * out: a String, an array of fixed size or a bounded vector given to a
+ * function that returns a view (iron_params_lend_source)? The view is then
+ * of the caller's place. */
+bool iron_borrow_operand_lends_source(const Iron_BorrowSummaries *summaries, const Iron_Node *op,
+                                      const Iron_Node *arg);
+
 /* While `on`, the lists that are computed also carry IRON_OPW_CALLS and
  * IRON_OPW_BLOCKS: set by the writer of a stub around its own table
  * (borrow_stub.c), off during a check. */

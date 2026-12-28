@@ -1,0 +1,49 @@
+-- json_filter.iron -- the ids of the failed requests in a JSON array, as
+-- `jq -r '.[] | select(.status >= 500) | .id' <file>` prints them.
+--
+-- usage: json_filter <file>
+import io
+import json
+import os
+
+func failed_ids(text: String) -> Result[String, JsonError] {
+    var out = StringBuilder()
+    var r = try JsonReader.parse(text)
+    if not r.begin_array() { return Result.Ok("") }
+    while r.next_item() {
+        if not r.begin_object() { continue }
+        var id = 0
+        var status = 0
+        var key = r.next_key()
+        while key != null {
+            if key == "id" {
+                id = r.int_or(0)
+            } elif key == "status" {
+                status = r.int_or(0)
+            } else {
+                r.skip()
+            }
+            key = r.next_key()
+        }
+        if status >= 500 {
+            out.push_int(id)
+            out.push_byte(10)
+        }
+    }
+    return Result.Ok(out.finish())
+}
+
+func main(args: [String]) {
+    if args.len() != 1 {
+        println("usage: json_filter <file>")
+        OS.exit(2)
+    }
+    val text = IO.read_file(args[0]).expect("the file can be read")
+    match failed_ids(text) {
+        Result.Ok(ids) -> IO.write_stdout(ids).expect("the output can be written")
+        Result.Err(e) -> {
+            println(Json.describe(e))
+            OS.exit(1)
+        }
+    }
+}
