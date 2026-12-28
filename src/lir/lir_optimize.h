@@ -196,6 +196,10 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module);
 /* Pins each view that is read after a call which may run a function value,
  * for as long as the call runs (#2963). Run once, before SSA construction. */
 void iron_lir_pin_views_over_calls(IronLIR_Module *module);
+/* Pins each view whose source code that runs beside the function may
+ * change (a task), from where it is taken to where it is last read (#3004).
+ * Run once, before SSA construction. */
+void iron_lir_pin_views_of_tasks(IronLIR_Module *module);
 
 /* Leaves one end of each keep of a `for` variable on every way through
  * the round (hir_to_lir.c, keep_for_round): the first of the ends offered
@@ -225,6 +229,11 @@ ArrayParamMode iron_lir_get_array_param_mode(IronLIR_OptimizeInfo *info,
                                              const char *func_name,
                                              int param_index,
                                              Iron_Arena *arena);
+
+/* Whether the locks of the program check their ranks (#3344): every build
+ * but a --release one. Off by default. */
+void iron_lir_set_lock_ranks(bool on);
+bool iron_lir_lock_ranks(void);
 
 /* Function inlining is on by default; `ironc build --debug` turns it off. */
 void iron_lir_set_function_inlining(bool on);

@@ -603,7 +603,10 @@ doubles (halfway points, subnormals, the int64 and double limits, huge
 exponents), every escape and UTF-8 byte sequence class, structure, nesting
 and size limits, against an independent model of the behaviour described
 here. `tests/json/fuzz` compares it with Python's `json` and yyjson (and
-simdjson when available) on random and mutated documents. Where the RFC
+simdjson when available) on random and mutated documents.<!-- unreleased -->
+`tests/json/targets` gives the same documents to the module built with
+`--simd=off`, with SIMD and for WebAssembly, and requires the same values,
+errors, positions and written text of each.<!-- /unreleased --> Where the RFC
 leaves a choice (JSONTestSuite's `i_` cases), the module:
 
 | Input | Result |
