@@ -26,6 +26,7 @@
 #ifndef IRON_BUILDING_ARCHIVE
 #define IRON_BUILDING_ARCHIVE
 #endif
+#include "runtime/iron_sched.h"
 #include "iron_mysql.h"
 #include "iron_net.h"
 #include "iron_tls.h"
@@ -953,6 +954,7 @@ static int sock_wait(int64_t fd, int for_write, Iron_Deadline dl) {
     for (;;) {
         int remaining = Iron_deadline_remaining_ms(dl);
         if (remaining <= 0) return IRON_ERR_NET_TIMEOUT;
+        iron_sched_refuse("a socket");
 #ifdef _WIN32
         WSAPOLLFD p;
         p.fd = (SOCKET)fd;
