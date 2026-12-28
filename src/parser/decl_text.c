@@ -37,6 +37,29 @@ void iron_digest_word(Iron_Digest *d, uint64_t w) { add_word(d, w); }
 void iron_digest_bytes(Iron_Digest *d, const void *p, size_t n) {
     const unsigned char *s = (const unsigned char *)p;
     add_word(d, n);
+    /* A long text goes through lanes that do not wait for each other: files
+     * of megabytes are digested whole. Every two words go into two of them,
+     * with other constants and the other way round, which keeps 128 bits of
+     * whatever part of the text differs. */
+    if (n >= 256) {
+        static const uint64_t k[8] = {
+            0x8ebc6af09c88c6e3ull, 0x1d8e4e27c47d124full, 0x4b33a62ed433d4a3ull, 0x4d5a2da51de1aa47ull,
+            0xa0761d6478bd642full, 0xe7037ed1a0b428dbull, 0x589965cc75374cc3ull, 0x2d358dccaa6c78a5ull,
+        };
+        uint64_t lane[8];
+        for (int i = 0; i < 8; i++) lane[i] = fold(d->a ^ k[i], d->b + k[7 - i]);
+        for (; n >= 64; s += 64, n -= 64) {
+            uint64_t w[8];
+            memcpy(w, s, 64);
+            for (int i = 0; i < 4; i++) {
+                uint64_t x = w[2 * i], y = w[2 * i + 1];
+                /* A word is added again, so that a factor of zero loses nothing. */
+                lane[i] = fold(lane[i] ^ x, y ^ k[i]) + x;
+                lane[i + 4] = fold(lane[i + 4] ^ y, x ^ k[i + 4]) + y;
+            }
+        }
+        for (int i = 0; i < 8; i++) add_word(d, lane[i]);
+    }
     for (; n >= 8; s += 8, n -= 8) {
         uint64_t w;
         memcpy(&w, s, 8);
