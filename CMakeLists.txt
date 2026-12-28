@@ -4763,6 +4763,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_math_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "math_failure_convention OK")
+        # Math.select_kth against a full sort, for every index of sorted,
+        # reversed, tied and random inputs, and its panic (#3268).
+        add_test(NAME test_select_kth
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/select_kth.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_select_kth PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "select_kth OK")
         # Float as text: negative zero keeps its sign, the text of every
         # Float reads back as the same value, to_fixed prints a fixed number
         # of decimals and panics with the Iron line for a negative one (#1820).

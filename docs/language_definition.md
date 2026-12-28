@@ -12206,6 +12206,45 @@ true 2 1024 -1
 true 3 5
 ```
 
+<!-- unreleased -->
+`Math.select_kth(xs: ViewMut[Int], k: Int) -> Int` finds the element that a
+full sort would put at index `k`, 0 for the smallest, without sorting. It
+works in place on a writable view: `scores.view_mut()` for a whole list,
+`scores.view_mut().slice(a, b)` for a part of one, with `k` counted from
+the start of the part. Afterwards `xs[k]` is the element it returns, no
+element before it is larger and no element after it is smaller. Any
+element of the view may move, and the order on each side of `k` is not
+specified; elements outside the view stay where they are. The same input
+always gives the same result and the same arrangement. To keep the
+original order, select from a copy.
+
+The result is an element of the data and never a value between two of
+them, as an interpolated percentile is. `k` outside `0 ..< xs.len()` is an
+index out of bounds panic, as for `xs[k]`, and so is every `k` of an empty
+view; nothing has moved then. The work grows with the length of the view on
+ordinary input, and with `n log n` at worst.
+
+```iron
+import math
+
+func main() {
+    var scores = [3, 10, 1, 7, 5, 9, 2, 8, 6, 4]
+    -- The score at index floor(0.9 n) of the sorted scores.
+    val k = Int(Math.floor(0.9 * Float(scores.len())))
+    val threshold = Math.select_kth(scores.view_mut(), k)
+    println("index {k}: {threshold}")
+    -- The second smallest of the first four; the last two do not move.
+    var part = [9, 1, 5, 3, 0, 7]
+    println("{Math.select_kth(part.view_mut().slice(0, 4), 1)} {part[4]} {part[5]}")
+}
+```
+
+```output
+index 9: 10
+3 0 7
+```
+<!-- /unreleased -->
+
 ### 9.5 `io` (import)
 
 Files, directories, paths and the standard streams, as functions on `IO`.
