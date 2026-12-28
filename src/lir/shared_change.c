@@ -278,7 +278,8 @@ static bool has_suffix(const char *s, const char *suffix) {
  *   - the count of a list, a map or a set: one read of a header;
  *   - a lookup in a map or a set with a plain key that gives a number or a
  *     Bool;
- *   - the intrinsics that read the bytes of a string or of a view. */
+ *   - the intrinsics that read the bytes of a string or of a view;
+ *   - `min`, `max`, `clamp` and `abs` of numbers (#3409). */
 static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, IronLIR_Instr *in,
                                  const char *name, IronLIR_Func *cf, bool own_locals) {
     if (!name || in->call.func_decl) return false;
@@ -317,6 +318,16 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
                 strcmp(name, "iron_view_ends_with") == 0 || strcmp(name, "iron_sb_len") == 0 ||
                 strncmp(name, "iron_view_load_", 15) == 0 || strncmp(name, "iron_hint_", 10) == 0))
         return true;
+    /* The built-in functions on numbers, which keep their own names until
+     * the C is written: they are given numbers, give one back and run
+     * nothing of the program. */
+    if (!cf && (strcmp(name, "min") == 0 || strcmp(name, "max") == 0 ||
+                strcmp(name, "clamp") == 0 || strcmp(name, "abs") == 0)) {
+        if (!type_is_scalar(in->type)) return false;
+        for (int i = 0; i < in->call.arg_count; i++)
+            if (!type_is_scalar(value_type(fn, in->call.args[i]))) return false;
+        return true;
+    }
     /* The range check of a `for` loop over a slice of a list (#2357):
      * three numbers compared. */
     if (!cf && strcmp(name, "iron_view_check_range") == 0) return true;
@@ -376,7 +387,8 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
  * null as well (#2336), or a write that may reach the bytes of an
  * implementor of an interface (#2490), or the release of memory a view may
  * be of (#2963: as the first, but a write through a view of values that own
- * nothing, taking a view and looking a number up in one are none). */
+ * nothing, taking a view and looking a number up in one are none, and a
+ * write that may leave a bounded vector shorter is one, #3167). */
 enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2, CHANGE_SHARED_BYTES = 3,
        /* (the same question asked of a callee for the table: a store
         * through one of its own `var` parameters is the caller's to
@@ -520,6 +532,9 @@ static bool store_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Valu
     /* A value that is or holds an optional may leave a place null that
      * held a value, whether or not it owns memory (#2336). */
     if (what == CHANGE_OPTIONALS && iron_type_stores_optional(vt)) return true;
+    /* A bounded vector may be shorter than the one that was there, which
+     * ends a view of it whatever its elements are (#3167). */
+    if (what == CHANGE_VIEWED && iron_type_stores_bounded(vt)) return true;
     return type_may_own(vt);
 }
 
@@ -553,8 +568,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
         return store_changes(module, fn, in->store.ptr, in->store.value, own_locals, false, what);
     case IRON_LIR_SET_FIELD:
         /* An `init` writes the fields of the object it is making, which
-         * nothing else has yet, and drops no earlier value of a field
-         * (hir_to_lir.c, cur_is_init). */
+         * nothing else has yet. Where the field held a value already, the
+         * end of it is an instruction of its own (hir_to_lir.c,
+         * scan_init_stores). */
         if (own_locals && fn->is_init && fn->param_count >= 1 && in->field.object == 1)
             return false;
         return store_changes(module, fn, in->field.object, in->field.value, own_locals, true, what);
@@ -563,7 +579,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * array of the new value's implementor, which may grow (#1562). */
         Iron_Type *at = value_type(fn, in->index.array);
         if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
-        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem))
+        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem) &&
+            !iron_type_stores_bounded(at->view.elem))
             return false;
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
@@ -577,6 +594,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return true;
         return what == CHANGE_WRITES || what == CHANGE_SHARED_BYTES ||
                what == CHANGE_SHARED_BYTES_CALLEE ||
+               (what == CHANGE_VIEWED && iron_type_stores_bounded(value_type(fn, in->ptr_store.value))) ||
                type_may_own(value_type(fn, in->ptr_store.value));
 
     case IRON_LIR_RC_RELEASE: {
