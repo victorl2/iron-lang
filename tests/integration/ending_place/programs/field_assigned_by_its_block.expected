@@ -1,0 +1,4 @@
+drop name number 1 long enough for the heap
+drop name number 3 long enough for the heap
+now name number 2 long enough for the heap
+drop name number 2 long enough for the heap
