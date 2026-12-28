@@ -67,7 +67,11 @@ typedef struct {
     size_t count, cap;
     Iron_List_Iron_Json first[8];
 } JsonDropStack;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(JsonDropStack *) json_dropping;
+#else
 static _Thread_local JsonDropStack *json_dropping;
+#endif
 
 static void json_drop_push(JsonDropStack *s, Iron_List_Iron_Json list) {
     if (s->count == s->cap) {
@@ -521,7 +525,11 @@ Iron_Json Iron_jsonnative_empty_array(Iron_Optional_Iron_JsonBuildContext_ state
 
 /* The common case releases both fields in place. Bound direct callbacks:
  * user mutation can create deeper graphs than the input parser accepted. */
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(unsigned) json_object_drop_depth;
+#else
 static _Thread_local unsigned json_object_drop_depth;
+#endif
 
 static size_t json_object_values_offset(size_t n) {
     return (n * sizeof(Iron_String) + sizeof(void *) + 7) & ~(size_t)7;

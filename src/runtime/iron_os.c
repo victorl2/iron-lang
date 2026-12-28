@@ -1487,7 +1487,11 @@ void iron_thread_set_name(const char *name) {
  * destructor runs when the thread exits. */
 static pthread_key_t s_adopt_key;
 static bool s_adopt_ok;
+#ifdef IRON_TASKS_VIRTUAL
+static IRON_OS_LOCAL(bool) t_adopted;
+#else
 static _Thread_local bool t_adopted;
+#endif
 static void adopt_exit(void *v) {
     (void)v;
     iron_stack_thread_exit();

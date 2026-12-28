@@ -126,6 +126,16 @@ static const char *sched_name(const SchedThread *t, char *buf, size_t cap) {
     return buf;
 }
 
+#ifdef IRON_TASKS_VIRTUAL
+/* What a virtual thread waits for (iron_tasks_impl.h). */
+static const char SCHED_LOCK_OF[] = "a lock held by";
+static bool vt_waits_for(const char *what, const char *name);
+static void vt_print_waits(void);
+static void sched_print_why(const char *what, const char *name) {
+    fprintf(stderr, what == SCHED_LOCK_OF ? "%s %s\n" : name ? "%s \"%s\"\n" : "%s\n", what, name);
+}
+#endif
+
 __attribute__((cold)) static void sched_deadlock(void) {
     char a[32], b[32];
     fflush(stdout);
@@ -146,11 +156,18 @@ __attribute__((cold)) static void sched_deadlock(void) {
         } else if (t->on == SCHED_ON_THREAD) {
             fprintf(stderr, "%s to end\n", sched_name((const SchedThread *)t->addr, b, sizeof(b)));
         } else if (t->why) {
+#ifdef IRON_TASKS_VIRTUAL
+            sched_print_why(t->why, t->why_name);
+            continue;
+#endif
             fprintf(stderr, t->why_name ? "%s \"%s\"\n" : "%s\n", t->why, t->why_name);
         } else {
             fprintf(stderr, "a signal from another thread\n");
         }
     }
+#ifdef IRON_TASKS_VIRTUAL
+    vt_print_waits();
+#endif
     fflush(stderr);
     abort();
 }
@@ -378,6 +395,9 @@ static void sched_wake(SchedOn on, const void *addr, bool all) {
 }
 
 void iron_sched_why_slow(const char *what, const char *name) {
+#ifdef IRON_TASKS_VIRTUAL
+    if (vt_waits_for(what, name)) return;
+#endif
     if (!t_sched) return;
     t_sched->why = what;
     t_sched->why_name = name;

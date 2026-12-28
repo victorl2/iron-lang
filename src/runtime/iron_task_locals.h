@@ -118,10 +118,18 @@ static inline void iron_foreign_leave(void) { iron_tl()->foreign--; }
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
 #define IRON_UNSEEN __attribute__((disable_sanitizer_instrumentation, noinline))
+/* A thread-local that every task on an OS thread may use: they follow each
+ * other there, which the thread sanitizer does not know. It takes atomic
+ * accesses as they are. */
+#define IRON_OS_LOCAL(type) _Thread_local _Atomic(type)
+#include <errno.h>
+#undef errno
+#define errno (*(_Atomic(int) *)__errno_location())
 #endif
 #endif
 #ifndef IRON_UNSEEN
 #define IRON_UNSEEN
+#define IRON_OS_LOCAL(type) _Thread_local type
 #endif
 
 /* A task on a virtual thread (iron_tasks_impl.h). `name` may be NULL. */

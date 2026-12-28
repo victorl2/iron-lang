@@ -183,6 +183,9 @@ typedef struct IronVt {
     uint64_t         id;
     uint64_t         ready_at;      /* vt_ticks, when it was woken */
     iron_thread_name_t name;
+    /* Under a schedule only: what it waits for, and the other tasks. */
+    const char      *why, *why_name;
+    struct IronVt   *all_next, **all_prev;
 #ifdef VT_TSAN
     void            *fiber;
 #endif
@@ -360,6 +363,11 @@ __attribute__((naked, noinline)) static void vt_entry(void) {
             "ud2\n\t");
 }
 
+static __attribute__((noinline)) void *vt_carrier_mark(void) {
+    __asm__ volatile("");
+    return &t_carrier;
+}
+
 /* Back to the carrier. Returns when the task goes on, maybe on another one. */
 static __attribute__((noinline)) void vt_leave(IronVt *v, int why) {
     Carrier *c = v->carrier;
@@ -371,6 +379,7 @@ static __attribute__((noinline)) void vt_leave(IronVt *v, int why) {
     __tsan_switch_to_fiber(c->fiber, VT_FIBER_NO_SYNC);
 #endif
     vt_switch(&v->sp, c->sp);
+    VT_TAKES(vt_carrier_mark());
 #ifdef VT_ASAN
     __sanitizer_finish_switch_fiber(v->fake, &v->carrier->bottom, &v->carrier->size);
 #endif
@@ -381,6 +390,7 @@ static void vt_main(IronVt *v) {
     __sanitizer_finish_switch_fiber(NULL, &v->carrier->bottom, &v->carrier->size);
 #endif
     VT_TAKES(v);
+    VT_TAKES(vt_carrier_mark());
     v->fn(v->arg);
     iron_stack_thread_exit();
     IronTaskLocals *l = v->locals;
@@ -544,6 +554,8 @@ static _Atomic uint64_t s_due = VT_NEVER;   /* the earliest deadline */
 static _Atomic uint64_t s_armed = VT_NEVER; /* the earliest an idle carrier sleeps to */
 
 static bool lot_remove(Waiter *w);
+static void vt_enrol(IronVt *v);
+static void vt_strike(IronVt *v);
 static void vt_ready(IronVt *v);
 static void vt_wake(IronVt *v);
 
@@ -800,6 +812,7 @@ static void carrier_run(Carrier *c, IronVt *v) {
         __tsan_destroy_fiber(v->fiber);
 #endif
         stack_give(c, v);
+        vt_strike(v);
         free(v);
         if (atomic_fetch_sub(&s_live, 1) == 1 && atomic_load(&s_stop_waits)) os_wake(&s_stop_park);
         return;
@@ -862,6 +875,7 @@ static void carrier_signals(Carrier *c);
 static void *carrier_main(void *arg) {
     Carrier *c = arg;
     t_carrier = c;
+    VT_GIVES(&t_carrier);           /* the thread-locals of this thread are there */
     VT_QUIET_BEGIN();
     iron_thread_set_name("iron carrier");
     carrier_signals(c);
@@ -1166,6 +1180,7 @@ void iron_task_start(void *(*fn)(void *), void *arg, const char *name) {
     vt_first_start();
     IronVt *v = calloc(1, sizeof(*v));
     if (!v) iron_oom_abort("a task");
+    if (iron_sched_on) vt_enrol(v);
     v->fn = fn;
     v->arg = arg;
     v->id = (UINT64_C(1) << 62) + atomic_fetch_add_explicit(&s_ids, 1, memory_order_relaxed);
@@ -1319,8 +1334,54 @@ static void lot_wake(const void *addr, bool all) {
     }
 }
 
+/* Under a schedule, for the report of a program in which everybody waits. */
+static iron_spin_t s_all_lock = IRON_SPIN_INIT;
+static IronVt     *s_all;
+
+static void vt_enrol(IronVt *v) {
+    vt_lock(&s_all_lock);
+    v->all_next = s_all;
+    v->all_prev = &s_all;
+    if (s_all) s_all->all_prev = &v->all_next;
+    s_all = v;
+    vt_unlock(&s_all_lock);
+}
+
+static void vt_strike(IronVt *v) {
+    if (!v->all_prev) return;
+    vt_lock(&s_all_lock);
+    *v->all_prev = v->all_next;
+    if (v->all_next) v->all_next->all_prev = v->all_prev;
+    vt_unlock(&s_all_lock);
+}
+
+static bool vt_waits_for(const char *what, const char *name) {
+    IronVt *v = vt_here();
+    if (!v) return false;
+    v->why = what;
+    v->why_name = name;
+    return true;
+}
+
+static void vt_print_waits(void) {
+    for (const IronVt *v = s_all; v; v = v->all_next) {
+        if (atomic_load(&v->token) != VT_PARKED) continue;
+        fprintf(stderr, "  %s waits for ", v->name.text[0] ? v->name.text : "a task");
+        if (v->why) sched_print_why(v->why, v->why_name);
+        else fprintf(stderr, "a signal from another thread\n");
+    }
+}
+
+static bool waiter_sleep_for(Waiter *w, uint64_t deadline);
+
 /* The caller, in a queue already, sleeps. False: the deadline ended it. */
 static bool waiter_sleep(Waiter *w, uint64_t deadline) {
+    bool woken = waiter_sleep_for(w, deadline);
+    if (__builtin_expect(iron_sched_on, 0) && w->vt) w->vt->why = NULL;
+    return woken;
+}
+
+static bool waiter_sleep_for(Waiter *w, uint64_t deadline) {
     if (w->vt) {
         if (deadline == VT_NEVER) {
             vt_park(w->vt);
@@ -1413,13 +1474,29 @@ static void os_slots_free(void) {
 /* ── Locks ───────────────────────────────────────────────────────────────── */
 
 /* 0: free, 1: taken, 2: taken and somebody may wait. */
-typedef struct { _Atomic uint32_t state; } VtMutex;
+typedef struct {
+    _Atomic uint32_t state;
+    /* Under a schedule: who has it. */
+    char             holder[40];
+} VtMutex;
+_Static_assert(sizeof(VtMutex) <= sizeof(iron_mutex_t), "fits");
 typedef struct { _Atomic uint32_t waiters; } VtCond;
 #define VT_MUTEX(m) ((VtMutex *)(void *)(m)->opaque)
 #define VT_COND(c)  ((VtCond *)(void *)(c)->opaque)
 
 void iron_mutex_init(iron_mutex_t *m) { atomic_store(&VT_MUTEX(m)->state, 0); }
 void iron_mutex_destroy(iron_mutex_t *m) { (void)m; }
+
+/* The name of the caller, as the report gives it. */
+static void mutex_name(char *out, size_t cap) {
+    const IronVt *v = vt_here();
+    if (v) snprintf(out, cap, "%s", v->name.text[0] ? v->name.text : "a task");
+    else if (t_sched) {
+        char number[32];
+        snprintf(out, cap, "%s", sched_name(t_sched, number, sizeof(number)));
+    }
+    else out[0] = 0;
+}
 
 static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
     if (!iron_sched_on) {
@@ -1442,7 +1519,14 @@ static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
         bool wait = atomic_load(&m->state) == 2;
         if (wait) lot_put(q, &w);
         vt_unlock(&q->lock);
-        if (wait) waiter_sleep(&w, VT_NEVER);
+        if (wait) {
+            if (iron_sched_on) {
+                char me[40];
+                mutex_name(me, sizeof(me));
+                iron_sched_why(SCHED_LOCK_OF, strcmp(me, m->holder) == 0 ? "itself" : m->holder);
+            }
+            waiter_sleep(&w, VT_NEVER);
+        }
     }
 }
 
@@ -1452,6 +1536,7 @@ void iron_mutex_lock(iron_mutex_t *lock) {
     uint32_t free_ = 0;
     if (!atomic_compare_exchange_strong_explicit(&m->state, &free_, 1, memory_order_acquire,
                                                  memory_order_relaxed)) mutex_lock_slow(m);
+    if (__builtin_expect(iron_sched_on, 0)) mutex_name(m->holder, sizeof(m->holder));
     VT_TAKES(m);
 }
 
