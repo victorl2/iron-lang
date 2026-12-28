@@ -142,6 +142,24 @@ jobs:
           test ! -f dist/web/index.wasm.map || { echo "FAIL: dist/web/index.wasm.map present in release build — should be absent"; exit 1; }
           echo "OK: Phase 11 WEB-OUT-04 — release build has no index.wasm.map"
 
+      # The json module gives the same values, errors and positions built with
+      # scalar code, with SIMD and for WebAssembly (#3343): the fixed corpus
+      # at the edges of 64-byte blocks and a short window of random documents.
+      # Linux has the x86 vector code and macOS the NEON one. fuzz.yml has the
+      # long run.
+      - name: JSON on every target
+        if: runner.os != 'Windows'
+        run: python3 tests/json/targets/targets.py build/ironc json-targets 1 3000 --web require
+
+      - name: Upload the documents the targets disagree about
+        if: failure() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: json-targets-${{ runner.os }}-${{ github.run_id }}
+          path: json-targets/fail/
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: End-to-end smoke — raylib (Phase 8, WEB-BUILD-05)
         run: |
           set -e
