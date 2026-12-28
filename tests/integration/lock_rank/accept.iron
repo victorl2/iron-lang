@@ -1,0 +1,113 @@
+-- Locks taken in the order of their ranks, highest first (#3344).
+val accounts = Mutex(0, 3)
+val journal = RWLock("", 2)
+val counts = Mutex[[Int]]([], 1)
+val plain = Mutex(0)
+
+object Desk {
+    val lock: Mutex[Int]
+    init(rank: Int) { self.lock = Mutex(0, rank) }
+}
+
+func record(line: String) {
+    val j = journal.write()
+    j.set(j.get() + line)
+    val c = counts.lock()
+    var xs = c.get()
+    xs.push(line.len())
+    c.set(xs.copy())
+}
+
+-- The guard of a block is let go where the block ends: the higher rank after
+-- it is no inversion.
+func one_after_the_other() {
+    if true {
+        val c = counts.lock()
+        println("counts {c.get().len()}")
+    }
+    val a = accounts.lock()
+    println("accounts {a.get()}")
+}
+
+-- Two read guards of one lock are allowed, and an unnamed guard ends with its
+-- statement.
+func readers() -> Int {
+    println("{journal.read().get().len()}")
+    val a = journal.read()
+    val b = journal.read()
+    return a.get().len() + b.get().len()
+}
+
+-- A lock without a rank is not checked, wherever it is taken.
+func mixed() {
+    val p = plain.lock()
+    val a = accounts.lock()
+    val c = counts.lock()
+    p.set(a.get() + c.get().len())
+}
+
+func many(depth: Int, locks: [shared Mutex[Int]]) -> Int {
+    if depth == locks.len() { return 0 }
+    val g = locks[depth].lock()
+    g.set(depth)
+    return g.get() + many(depth + 1, locks)
+}
+
+func main() {
+    if true {
+        val a = accounts.lock()
+        a.set(a.get() + 1)
+        record("first")
+    }
+    one_after_the_other()
+    println("{readers()}")
+    mixed()
+    println("{plain.lock().get()}")
+
+    -- Each thread has a list of its own: what another thread holds does not
+    -- count.
+    val held = Channel[Int](1)
+    val go = Channel[Int](1)
+    val other = spawn("other") {
+        val c = counts.lock()
+        held.send(c.get().len())
+        go.recv()
+    }
+    println("other holds {held.recv()}")
+    if true {
+        val a = accounts.lock()
+        println("main holds {a.get()}")
+    }
+    go.send(1)
+    await other
+
+    val desk = Desk(-5)
+    if true {
+        val c = counts.lock()
+        val d = desk.lock.lock()
+        d.set(c.get().len())
+        println("{d.get()}")
+    }
+
+    -- More than the list of a thread holds without memory of its own.
+    var locks: [shared Mutex[Int]] = []
+    for i in range(20) { locks.push(shared Mutex(0, 100 - i)) }
+    println("{many(0, locks)} {many(0, locks)}")
+
+    val workers = spawn("workers") {
+        for i in range(50) {
+            val a = accounts.lock()
+            val j = journal.write()
+            a.set(a.get() + 1)
+            j.set("n{i}")
+        }
+    }
+    for i in range(50) {
+        val a = accounts.lock()
+        val c = counts.lock()
+        a.set(a.get() + 1)
+        c.set([i])
+    }
+    await workers
+    println("{accounts.lock().get()}")
+}
