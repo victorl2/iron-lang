@@ -2638,6 +2638,12 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # The operations of vectors run nothing, those given an array of
+        # numbers included: no view is pinned across them (#3637).
+        add_test(NAME test_view_simd_arrays
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_simd_arrays.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_simd_arrays PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "view_simd_arrays OK")
         # The built-in functions on numbers run nothing: no view is pinned
         # across them (#3409).
         add_test(NAME test_view_numeric_builtins
