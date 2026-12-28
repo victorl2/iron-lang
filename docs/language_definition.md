@@ -2763,9 +2763,12 @@ the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
 of the argument to change (section 2.5).
 The argument must be a local, captured or module-level `var` binding,
-or a mutable field or element of one (E0267).<!-- unreleased --> A `var` parameter of type
-`T?` takes a place declared `T?`: one declared `T` cannot hold the `null` the
-function may assign, and giving it is `E0217`.<!-- /unreleased --> Its storage stays alive
+or a mutable field or element of one (E0267).<!-- unreleased --> The function
+may assign a value of the parameter's type to that place, so the place is
+declared with the same type (`E0217`): one declared `T` cannot hold the `null`
+of a `T?`, and one declared `threadsafe func()` cannot hold what is assigned
+to a `func()`. An object may be given as an interface it implements; the
+program stops if the function then assigns another implementor.<!-- /unreleased --> Its storage stays alive
 for the call. The compiler pins an enclosing list or allocation, so
 changing that list, or freeing or resetting that allocation, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
