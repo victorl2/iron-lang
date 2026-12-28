@@ -597,6 +597,8 @@ static bool manifest_usable(const IronProject *proj, bool colors) {
     if (proj->error) {
         snprintf(msg, sizeof(msg), "invalid iron.toml: %s", proj->error);
         iron_print_error(colors, msg);
+        /* The key may be one of the newer compiler the package asks for. */
+        if (proj->name) check_iron_version(proj, colors, true);
         return false;
     }
     const char *n = proj->name;
@@ -757,11 +759,10 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
         if (is_dir(src_dir)) {
             IronProject *vp = iron_toml_parse(probe);
             bool ok = true;
-            if (vp && vp->caps_invalid) {
-                char msg[4400];
-                snprintf(msg, sizeof(msg), "invalid %s: caps must be \"none\", \"all\" or "
-                         "capabilities from io, net, spawn, time, random, ffi and panic (E0385)",
-                         probe + proj_prefix);
+            if (vp && vp->error) {
+                /* Whatever is wrong with it, a limit it states may be lost. */
+                char msg[4700];
+                snprintf(msg, sizeof(msg), "invalid %s: %s", probe + proj_prefix, vp->error);
                 iron_print_error(colors, msg);
                 ok = false;
             } else if (vp && vp->caps) {
@@ -769,7 +770,7 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
                 snprintf(rule, sizeof(rule), "--caps-path=%s/=%s", dir + proj_prefix, vp->caps);
                 path_list_add(args, rule);
             }
-            if (vp && vp->borrow_check) {
+            if (ok && vp && vp->borrow_check) {
                 if (strcmp(vp->borrow_check, "off") != 0 && strcmp(vp->borrow_check, "on") != 0 &&
                     strcmp(vp->borrow_check, "strict") != 0) {
                     char msg[4400];

@@ -13948,7 +13948,16 @@ contracts in `iron.borrow` (section 6.9.17); `vouch_reasons = true`,
 `min_fully_verified`, whole numbers (section 6.9.18). An unknown key or
 value stops the build.
 
-Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
+<!-- unreleased -->A table iron does not know, a key `[package]`, `[build]`, `[borrow]` or
+`[ml]` does not have, a key before the first table, a key of `[package]`
+under another table, and a line that is not a table, a key with a value or
+a comment stop the build with the line, in the package's manifest and in
+that of a vendored package: a misspelled `caps` or `borrow_check` would
+otherwise be no limit at all. When the package asks for another compiler
+version with `iron`, the message says that too. An unknown key of `[web]`
+is a warning, and one of `[fmt]` is ignored.
+
+<!-- /unreleased -->Values are TOML basic strings (the escapes `\"`, `\\`, `\t`, `\n` and
 `\r`); a malformed string stops the build with its line. The `name` is the
 name of the output file (`target/<name>`, `target/lib<name>.a`), so it may
 not be empty, `.` or `..`, or contain `/ \ : " < > | ? *` or control

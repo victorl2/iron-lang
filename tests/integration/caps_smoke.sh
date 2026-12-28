@@ -114,11 +114,27 @@ printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "none"\
 printf 'pub func own_one() -> Int {\n    println("own")\n    return 1\n}\n' > vendor/own/src/lib.iron
 expect_fail "\`own_one\` may use \`io\`, which the package's \`caps = \"none\"\`" "${IRON}" check
 printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncaps = "disk"\n' > vendor/own/iron.toml
-expect_fail 'invalid vendor/own/iron.toml: caps must be' "${IRON}" check
+expect_fail 'invalid vendor/own/iron.toml: line 5: caps must be' "${IRON}" check
 printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
 expect_ok "${IRON}" check --report-caps
 out="$("${IRON}" check --report-caps 2>&1)"
 grep -qE '^io +own_one +vendor/own/src/lib.iron:1$' <<< "${out}" || { echo "${out}"; fail "report: vendored function"; }
+# A misspelled limit limits nothing: a name iron does not read stops the
+# build, in the package's manifest and in a vendored one (#3265).
+for c in build check run test; do
+    manifest 'cpas = "none"'
+    expect_fail "invalid iron.toml: line 4: unknown \[package\] key 'cpas'; did you mean 'caps'" "${IRON}" "${c}"
+    manifest ''
+    printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\ncpas = "none"\n' > vendor/own/iron.toml
+    expect_fail "invalid vendor/own/iron.toml: line 5: unknown \[package\] key 'cpas'" "${IRON}" "${c}"
+    printf '[package]\nname = "own"\nversion = "0.1.0"\ntype = "lib"\n' > vendor/own/iron.toml
+done
+manifest $'[capz]\nx = "y"'
+expect_fail "invalid iron.toml: line 4: unknown table 'capz'" "${IRON}" check
+# The key may be one a newer compiler knows: the constraint says so.
+manifest $'newkey = "x"\niron = ">= 9999.0.0"'
+expect_fail "unknown \[package\] key 'newkey'" "${IRON}" check
+expect_fail "pkg requires iron >= 9999.0.0" "${IRON}" build
 manifest 'caps = "disk"'
 expect_fail 'caps must be "none", "all" or capabilities from' "${IRON}" check
 manifest 'caps = "none io"'
