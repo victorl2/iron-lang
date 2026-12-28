@@ -1,0 +1,19 @@
+-- B7: the turns of a parallel `for` change a global through an interface whose
+-- types hold no lock: an error of every build (#2445).
+interface Act {
+    func hit()
+}
+
+object Counter impl Act {
+    var n: Int
+    init() { self.n = 0 }
+    func hit() { self.n += 1 }
+}
+
+var c: Act = Counter()
+
+func bump(i: Int) { c.hit() }
+
+func main() {
+    for i in range(1000) parallel { bump(i) }
+}

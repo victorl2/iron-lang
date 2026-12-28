@@ -1,0 +1,18 @@
+-- B7: an object two maps down from what a function is given, beside its own handle (#2453).
+object Cell { var n: Int  init() { self.n = 0 } }
+func stuff(o: shared Map[Int, shared Map[String, shared Cell]]) {
+    val m = o.get(1)
+    if m != null { val x = m.get("a")  if x != null { x.n += 1 } }
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell()
+    val mid = shared Map[String, shared Cell]()
+    mid.put("a", cell)
+    val outer = shared Map[Int, shared Map[String, shared Cell]]()
+    outer.put(1, mid)
+    val t = spawn("t") { stuff(outer) }
+    cell.n += 1
+    await t
+    println("{cell.n}")
+}

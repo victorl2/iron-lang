@@ -1,0 +1,25 @@
+-- B7: a method called through an interface changes the global when one of the
+-- types that implement it does (#2445).
+interface Act {
+    func hit()
+    readonly func count() -> Int
+}
+
+object Counter impl Act {
+    var n: Int
+    init() { self.n = 0 }
+    func hit() { self.n += 1 }
+    readonly func count() -> Int { return self.n }
+}
+
+var c: Act = Counter()
+
+func bump() { c.hit() }
+
+//iron:borrow
+func main() {
+    val t = spawn("t") { bump() }
+    bump()
+    await t
+    println("{c.count()}")
+}

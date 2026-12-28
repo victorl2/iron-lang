@@ -1,0 +1,130 @@
+-- B7: calls that change nothing another thread uses (#2453): a method of an
+-- interface that no type changes anything in, reads of a global map and list,
+-- a captured list that both sides sum, a map each turn makes, two maps of
+-- different types, a map only one task holds under a second name, and such a
+-- map beside a function that writes a global one of the same type, a map of
+-- maps a function changes the inner of, beside a map of another type, two
+-- lists of nodes and two trees of which each side grows its own, and a set
+-- that both sides loop over.
+import atomic
+
+interface Act {
+    func look() -> Int
+    readonly func count() -> Int
+}
+
+object Fixed impl Act {
+    val n: Int
+    init(n: Int) { self.n = n }
+    func look() -> Int { return self.n }
+    readonly func count() -> Int { return self.n }
+}
+
+var act: Act = Fixed(3)
+var numbers: [Int] = [1, 2, 3]
+var names: Map[Int, Int] = Map[Int, Int]()
+
+val board = shared Map[Int, Int]()
+
+func post(i: Int) { board.put(i, i) }
+
+func looks(i: Int) -> Int { return act.look() + act.count() + numbers.sum() + names.len() }
+
+func own(i: Int) -> Int {
+    val m = shared Map[Int, Int]()
+    val same = m
+    same.put(i, i)
+    return same.len()
+}
+
+object Node {
+    var n: Int
+    var next: shared Node?
+    init(n: Int, next: shared Node?) { self.n = n  self.next = next }
+}
+
+func bump(o: shared Node) {
+    o.n += 1
+    val next = o.next
+    if next != null { next.n += 1 }
+}
+
+func grow(l: shared Node, k: Int) { l.next = shared Node(k, l.next) }
+
+object Tree {
+    var n: Int
+    var kids: [shared Tree]
+    init(n: Int) {
+        self.n = n
+        self.kids = []
+    }
+    func add(n: Int) { self.kids.push(shared Tree(n)) }
+}
+
+func enter(o: shared Map[Int, shared Map[String, Int]]) {
+    val inner = o.get(1)
+    if inner != null { inner.put("a", 1) }
+}
+
+//iron:borrow
+func main() {
+    val total = AtomicInt.new(0)
+    for i in range(200) parallel {
+        val m = shared Map[Int, Int]()
+        val same = m
+        same.put(i, 1)
+        val seen = same.len() + looks(i) + own(i)
+        val before = total.add(seen)
+    }
+    val counts = shared Map[Int, Int]()
+    val words = shared Map[String, Int]()
+    val t = spawn("t") {
+        val mine = counts
+        for i in range(200) { mine.put(i, i) }
+        return mine.len()
+    }
+    val here = words
+    for i in range(200) { here.put("{i}", i) }
+    val r = await t
+    var few = [4, 5]
+    few.push(6)
+    val u = spawn("u") { return few.sum() + few.map(func(x: Int) -> Int { return x + 1 }).len() }
+    val sum = few.sum()
+    println("{sum + await u}")
+    println("{total.get()} {r} {here.len()}")
+    val notes = shared Map[Int, Int]()
+    val pad = notes
+    val v = spawn("v") {
+        for i in range(200) { pad.put(i, i) }
+        return pad.len()
+    }
+    for i in range(100) { post(i) }
+    println("{await v} {board.len()}")
+    val rooms = shared Map[Int, shared Map[String, Int]]()
+    rooms.put(1, shared Map[String, Int]())
+    val left = shared Node(1, null)
+    val right = shared Node(5, null)
+    val oak = shared Tree(1)
+    val elm = shared Tree(2)
+    val ids = shared Set[Int]()
+    val first = ids.add(4)
+    val sets = [ids]
+    val w = spawn("w") {
+        enter(rooms)
+        bump(left)
+        for i in range(50) { grow(left, i) }
+        for i in range(50) { oak.add(i) }
+        val mine = sets[0]
+        var sum = 0
+        for x in mine { sum += x }
+        return oak.kids.len() + sum
+    }
+    pad.put(1, 1)
+    bump(right)
+    for i in range(50) { grow(right, i) }
+    for i in range(50) { elm.add(i) }
+    var here_sum = 0
+    for x in ids { here_sum += x }
+    println("{await w} {elm.kids.len() + here_sum}")
+    println("{left.n} {right.n} {rooms.len()}")
+}
