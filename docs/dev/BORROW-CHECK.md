@@ -3458,28 +3458,6 @@ function or asked for a `weak`, any handle of its type may be it.
 Not found: a function that writes the object of a global through a local
 (`val n = g`, `n.v = 3`) is not known to write the global (#3664).
 
-**Cost.** Nothing for a program with no task: one walk for a `spawn`. The
-calls are visited only when some function has a pair. The cache is not
-concerned: the pass runs after it and stores nothing in it.
-
-**Libraries.** The stub of a library carries no pairs. `library_pairs`
-makes them from what it says, `task(q), writes(b)`: each parameter given
-to a task against each other parameter and global the function writes, so
-a library that awaits before it writes is refused such a call too.
-
-**Model.** `tests/fuzz/lent_names_fuzz.py`, on its own: programs of
-pointers, references, lists of pointers, loop variables, handles, a global
-and functions of one to three parameters, run by a model that knows the
-storage and orders events with vector clocks. Seeds 1 to 6000, before and
-after: 235 races accepted, 355 refused by this rule, 135 by others; none
-accepted, 608 and 110. `tests/integration/lent_names_matrix.py` holds
-each form and each near miss in the three modes, and under ThreadSanitizer
-with `--tsan`.
-
-One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
-(#2339), which stops at a stale pointer on every run. The rule does not ask
-whether a channel puts the write before the read, as for a captured `var`.
-
 **Views (#2440).** A task cannot capture a view, so the views are those of
 the code beside it, taken before the `spawn`. `follow_view` finds what a
 local view is of: every view it is given, those a call leaves in it
@@ -3504,6 +3482,28 @@ function and one of a library stub have no body to ask and write.
 cut, assigned and handed back, and used in fifteen ways beside a task; its
 model knows the elements each view shows. Seeds 1 to 6000, before and
 after: 549 races accepted, 348 refused; none accepted, 897 refused.
+
+**Cost.** Nothing for a program with no task: one walk for a `spawn`. The
+calls are visited only when some function has a pair. The cache is not
+concerned: the pass runs after it and stores nothing in it.
+
+**Libraries.** The stub of a library carries no pairs. `library_pairs`
+makes them from what it says, `task(q), writes(b)`: each parameter given
+to a task against each other parameter and global the function writes, so
+a library that awaits before it writes is refused such a call too.
+
+**Model.** `tests/fuzz/lent_names_fuzz.py`, on its own: programs of
+pointers, references, lists of pointers, loop variables, handles, a global
+and functions of one to three parameters, run by a model that knows the
+storage and orders events with vector clocks. Seeds 1 to 6000, before and
+after: 235 races accepted, 355 refused by this rule, 135 by others; none
+accepted, 608 and 110. `tests/integration/lent_names_matrix.py` holds
+each form and each near miss in the three modes, and under ThreadSanitizer
+with `--tsan`.
+
+One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
+(#2339), which stops at a stale pointer on every run. The rule does not ask
+whether a channel puts the write before the read, as for a captured `var`.
 
 ### One value under two names of a function with a parallel `for` (#2305)
 

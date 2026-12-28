@@ -353,9 +353,6 @@ NEAR = {
 # The sanitizer does not see these in three runs: the write is one, or a
 # lock of its own orders the two threads most of the time.
 QUIET = {'one_path', 'nested_task_reads', 'other_lock', 'pointer_whole'}
-# The C of these does not compile yet, for a cause of its own: an element of
-# a captured array of fixed size (#1768).
-UNBUILT = {'view_of_array'}
 
 
 def program(decls, body, marked):
@@ -363,6 +360,11 @@ def program(decls, body, marked):
     if marked:
         text = re.sub(r'^func ', '//iron:borrow\nfunc ', text, flags=re.M)
     return text
+
+
+# The C of these does not compile yet, for a cause of its own: an element of
+# a captured array of fixed size (#1768).
+UNBUILT = {'view_of_array'}
 
 
 def ironc(args, cwd, env=None):
@@ -439,8 +441,29 @@ pub object Board {
 //iron:changes blocks
 pub func work(q: [Int], var b: Board) {
 }
+'''
 
-//iron:caps io spawn
+
+def library(tool, work):
+    bad = []
+    for name, call, racy in (('stub_one_value', 'work(a.xs, a)', True), ('stub_two_values', 'work(a.xs, b)', False)):
+        path = os.path.join(work, name + '.iron')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {STUB.count(chr(10))}\n{STUB}'
+                    f'-- @file: "app.iron" @line: 1\nfunc main() {{\n    var a = Board()\n    var b = Board()\n'
+                    f'    {call}\n    println("{{a.xs.len() + b.xs.len()}}")\n}}\n')
+        for mode in ('on', 'strict'):
+            code, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path],
+                              work)
+            errors = [x for x in out.split('\n') if x.startswith('error')]
+            if racy != bool(errors) or any('E0379' not in e or 'one value' not in e for e in errors):
+                bad.append(f'{name} ({mode}): {errors or out[-300:]}')
+    return bad
+
+
+# What a function of a library does with a view it may write through is not
+# shown: its body is not there (#2440).
+VIEW_STUB = STUB[:STUB.index('//iron:caps io spawn')] + '''//iron:caps io spawn
 //iron:stamp verified full
 //iron:summary task(q)
 //iron:clashes exact;
@@ -457,26 +480,24 @@ pub func through(w: ViewMut[Int]) {
 '''
 
 
-def library(tool, work):
+def library_views(tool, work):
     bad = []
-    # (what a body in a library does with a view it can write through is not shown)
-    there = ('val v = a.xs.view_mut()\n    val t = spawn("t") {{ println("{{{}.xs[0]}}") }}\n    through(v)\n    await t')
-    for name, call, racy in (('stub_one_value', 'work(a.xs, a)', 'one value'), ('stub_two_values', 'work(a.xs, b)', ''),
-                             ('stub_view', 'beside(a.xs, a.xs.view_mut())', 'one value'),
-                             ('stub_view_of_other', 'beside(a.xs, b.xs.view_mut())', ''),
-                             ('stub_view_given', there.format('a'), '`v` is written'),
-                             ('stub_view_given_other', there.format('b'), '')):
-        path = os.path.join(work, name + '.iron')
+    there = ('    val v = a.xs.view_mut()\n    val t = spawn("t") {{ println("{{{}.xs[0]}}") }}\n    through(v)\n'
+             '    await t\n')
+    for name, code, words in (('view_one_value', '    beside(a.xs, a.xs.view_mut())\n', 'one value'),
+                              ('view_two_values', '    beside(a.xs, b.xs.view_mut())\n', None),
+                              ('view_given', there.format('a'), '`v` is written'),
+                              ('view_given_other', there.format('b'), None)):
+        path = os.path.join(work, 'stub_' + name + '.iron')
         with open(path, 'w', encoding='utf-8') as f:
-            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {STUB.count(chr(10))}\n{STUB}'
+            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {VIEW_STUB.count(chr(10))}\n{VIEW_STUB}'
                     f'-- @file: "app.iron" @line: 1\nfunc main() {{\n    var a = Board()\n    var b = Board()\n'
-                    f'    {call}\n    println("{{a.xs.len() + b.xs.len()}}")\n}}\n')
+                    f'{code}    println("{{a.xs.len() + b.xs.len()}}")\n}}\n')
         for mode in ('on', 'strict'):
-            code, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path],
-                              work)
+            _, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path], work)
             errors = [x for x in out.split('\n') if x.startswith('error')]
-            if bool(racy) != bool(errors) or any('E0379' not in e or racy not in e for e in errors):
-                bad.append(f'{name} ({mode}): {errors or out[-300:]}')
+            if bool(words) != bool(errors) or any('E0379' not in e or words not in e for e in errors):
+                bad.append(f'stub_{name} ({mode}): {errors or out[-300:]}')
     return bad
 
 
@@ -487,6 +508,7 @@ def main(argv):
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(jobs) as pool:
         found = list(pool.map(lambda c: one(tool, work, c[0], c[1], '--tsan' in argv), cases))
         found.append(library(tool, work))
+        found.append(library_views(tool, work))
     bad = [b for r in found for b in r]
     print('\n'.join(bad))
     if bad:
