@@ -5,6 +5,7 @@
 #include "iron_testing.h"
 
 #include "runtime/iron_spin.h"
+#include "util/os.h"   /* clock_gettime on Windows */
 
 #include <math.h>
 #include <stdio.h>
@@ -374,11 +375,7 @@ static _Thread_local int t_nopen;
 
 static uint64_t clock_ns(void) {
     struct timespec ts;
-#ifdef _WIN32
-    timespec_get(&ts, TIME_UTC);
-#else
     clock_gettime(CLOCK_MONOTONIC, &ts);
-#endif
     return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
 }
 
