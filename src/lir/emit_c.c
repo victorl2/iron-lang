@@ -2433,6 +2433,10 @@ static void emit_lent_list_check(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn
 }
 
 /* A lent SoA row is materialized from its columns at the point of a value read. */
+static bool emit_field_is_boxed_payload(IronLIR_Func *fn, IronLIR_Instr *instr);
+static void emit_value_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot);
+
 static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
                             IronLIR_ValueId pointer) {
     const char *row = column_object(ctx, type);
@@ -2535,13 +2539,13 @@ static const char *emit_lent_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Va
     return NULL;
 }
 
-/* The address of an argument or a capture that is lent: emit_place_addr,
+/* The address of an argument or a capture that is lent: emit_value_addr,
  * but of such a parameter the address it was given. */
 static void emit_given_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                             IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
     const char *lent = emit_lent_optional(fn, ctx, vid);
     if (lent) iron_strbuf_appendf(sb, "%s", lent);
-    else emit_place_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
+    else emit_value_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
 }
 
 static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
@@ -2585,7 +2589,7 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         if (emit_is_optional_unwrap(fn, uw) &&
             emit_vid_is_storage_path(fn, uw->cast.value)) {
             iron_strbuf_appendf(sb, "&((*");
-            emit_receiver_addr(sb, fn, ctx, uw->cast.value, use_block_id);
+            emit_value_addr(sb, fn, ctx, uw->cast.value, use_block_id, false);
             iron_strbuf_appendf(sb, ").value)");
             return;
         }
@@ -2780,14 +2784,14 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             bool raw = ctx->place_addr_checked <= 0 ||
                        (in->index.bounds_elide && !in->index.bounds_unchecked);
             iron_strbuf_appendf(sb, "&((*");
-            emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
+            emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
             iron_strbuf_appendf(sb, ").data[%s", raw ? "" :
                                 in->index.bounds_unchecked ? "IRON_UNCHECKED_IDX("
                                                            : "iron_bounds_idx(");
             emit_expr_to_buf(sb, in->index.index, fn, ctx, use_block_id, 0);
             if (!raw) {
                 iron_strbuf_appendf(sb, ", (int64_t)(*");
-                emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
+                emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
                 iron_strbuf_appendf(sb, ").len, IRON_SITE)");
             }
             iron_strbuf_appendf(sb, "])");
@@ -2827,7 +2831,7 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             iron_strbuf_appendf(sb, "->%s", field_c);
         } else {
             iron_strbuf_appendf(sb, "(*");
-            emit_receiver_addr(sb, fn, ctx, obj, use_block_id);
+            emit_value_addr(sb, fn, ctx, obj, use_block_id, false);
             iron_strbuf_appendf(sb, ").%s", field_c);
         }
         iron_strbuf_appendf(sb, ")");
@@ -2844,6 +2848,20 @@ static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         return;
     }
     emit_place_addr(sb, fn, ctx, vid, use_block_id, false);
+}
+
+/* The address of the value of place `vid`. It is that of the place, but for
+ * a boxed payload of a recursive enum: its place is the slot in the enum,
+ * which a hold of the payload is named by and an assignment to the enum
+ * covers, and the slot holds the address of the value (#2374). */
+static void emit_value_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
+    IronLIR_Instr *in = emit_def_instr(fn, vid);
+    bool boxed = in && in->kind == IRON_LIR_GET_FIELD && emit_field_is_boxed_payload(fn, in);
+    if (boxed) iron_strbuf_appendf(sb, "(*");
+    if (pointer_slot) emit_place_addr(sb, fn, ctx, vid, use_block_id, true);
+    else emit_receiver_addr(sb, fn, ctx, vid, use_block_id);
+    if (boxed) iron_strbuf_appendf(sb, ")");
 }
 
 /* The type of the bytes a guard of a lent value is taken on
