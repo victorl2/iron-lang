@@ -1,0 +1,70 @@
+  drop 1
+3 1002
+1002 3
+  drop 1002
+  drop 3
+4 value 4 long enough for the heap
+5 value 5 long enough for the heap
+  drop 7
+  drop 10
+  drop 12
+  drop 14
+8 11 13 true
+  drop 15
+  drop 13
+  drop 9
+  drop 11
+  drop 6
+  drop 8
+  drop 4
+  drop 5
+  drop 20
+26
+  drop 26
+  drop 21
+  drop 22
+  drop 23
+  drop 24
+  drop 25
+30 32 33 35
+31
+34
+  drop 40
+  drop 42
+46 47 43 45
+41
+44
+  drop 45
+  drop 44
+  drop 43
+  drop 47
+  drop 41
+  drop 46
+  drop 35
+  drop 34
+  drop 33
+  drop 32
+  drop 31
+  drop 30
+51 50
+  drop 52
+53
+  drop 53
+54
+  drop 55
+  drop 1
+56 57
+  drop 58
+59
+  drop 56
+  drop 57
+66 157
+  drop 59
+  drop 54
+  drop 50
+  drop 51
+61 61
+  drop 61
+  drop 60
+  drop 157
+  drop 66

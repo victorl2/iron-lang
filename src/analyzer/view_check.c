@@ -467,6 +467,10 @@ typedef struct {
      * `marking` is that call while the places are collected. */
     struct { const Iron_Node *key; const Iron_Node *value; } *lent_places;
     const Iron_Node *marking;
+    /* For the other reader: the arguments lent for a view their call hands
+     * out (Iron_ViewLive.lends): 1 for a place of its own, 2 for one that is
+     * reached through a view. */
+    struct { const Iron_Node *key; int value; } *lent_args;
     /* The views a change through a view was reported for, with the line
      * of the change (read_view). */
     ThroughTold *through_told;
@@ -1561,6 +1565,19 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         for (ptrdiff_t i = 0; i < arrlen(views); i++)
             if (views[i]->kind != IRON_NODE_IDENT) hmput(f->kept, views[i], true);
         arrfree(views);
+        for (int i = 0; f->ctx->live->lends && i < count; i++) {
+            Change steps = { 0 };
+            if (!args[i] || is_view(expr_type(args[i]))) continue;
+            bool through = place_through_view(args[i], &steps) != NULL;
+            if (!f->ctx->live->lends(f->ctx->live->ctx, n, args[i], through)) continue;
+            if (through) {
+                if (!collect_projection(f, args[i])) continue;
+            } else if (hmgeti(f->slots, (const Iron_Node *)args[i]) < 0) {
+                Fact origin = { .origin = args[i] };
+                hmput(f->slots, args[i], origin);
+            }
+            hmput(f->lent_args, (const Iron_Node *)args[i], through ? 2 : 1);
+        }
     }
     /* The target of an assignment that is reached through a view with no
      * name (`xs.view_mut()[0].f = e`): the view is read when the value is
@@ -1825,7 +1842,8 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (!c || c->reported) continue;
         if (f->ctx->live) {
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL, p->past);
+                               c->site == f->holder, p->lent_to != NULL, p->past,
+                               f->holder != NULL && !p->lent_to);
             continue;
         }
         if (c->site->kind == IRON_NODE_FREE && hmlen(f->ctx->heap_refused) &&
@@ -2210,6 +2228,9 @@ static void change_source(Iron_Flow *flow, Fact **state, Iron_Node *n) {
  * argument can change its source in between. */
 static void consume(Iron_Flow *flow, Fact **state, Iron_Node *event, Iron_Node *operand) {
     FnCtx *f = iron_flow_ctx(flow);
+    /* (One lent for the view the call hands out is read when the call
+     * returns: lent_args_read.) */
+    if (hmlen(f->lent_args) && hmgeti(f->lent_args, (const Iron_Node *)operand) >= 0) return;
     Fact **value = slot(f, state, operand);
     if (value) {
         /* Each value is in the set as it was made, at the front, however
@@ -2219,6 +2240,24 @@ static void consume(Iron_Flow *flow, Fact **state, Iron_Node *event, Iron_Node *
                 f->ctx->live->given(f->ctx->live->ctx, event, operand, p->origin, p->part,
                                     p->past);
         if (hmgeti(f->name_nodes, (const Iron_Node *)operand) < 0) read_view(flow, value, event);
+        *value = NULL;
+    }
+}
+
+/* The arguments of the call `n` that are lent for the view it hands out are
+ * read when it returns, after what it changes (Iron_ViewLive.lends). */
+static void lent_args_read(Iron_Flow *flow, Fact **state, Iron_Node *n) {
+    FnCtx *f = iron_flow_ctx(flow);
+    if (!hmlen(f->lent_args)) return;
+    Iron_Node **args, *receiver;
+    int count = call_operands(n, &args, &receiver);
+    for (int i = 0; i < count; i++) {
+        if (hmgeti(f->lent_args, (const Iron_Node *)args[i]) < 0) continue;
+        Fact **value = slot(f, state, args[i]);
+        if (!value) continue;
+        f->holder = n;
+        read_view(flow, value, n);
+        f->holder = NULL;
         *value = NULL;
     }
 }
@@ -2257,6 +2296,18 @@ static void report_out(FnCtx *f, const Iron_Node *decl, Iron_Span span) {
            "positions or a copy instead");
 }
 
+/* For the other reader: is a value of the view `from` (a declaration or an
+ * expression) that an event has reached passed over where another view is
+ * taken through it? Each value is in the set as it was made too
+ * (insert_fact), and that one gives the new view. `from` is read there, and
+ * the event is told of for it (read_view). The new view was taken after the
+ * event, which is no change under it (#2889). A name binding is a name for
+ * its places and is not read as a view is: what has reached it goes on to
+ * what is taken through it. */
+static bool taken_after(FnCtx *f, const Fact *p, const Iron_Node *from) {
+    return p->change && f->ctx->live && hmgeti(f->name_nodes, from) < 0;
+}
+
 /* A call that is given a view variable for a `var` parameter: the callee
  * may assign it (`dst = src`, `dst = l.view()`, `dst = l[0].bytes()`), and
  * only a view of what it was given as a view, a String or a list
@@ -2276,6 +2327,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
     for (ptrdiff_t k = 0; k < arrlen(outs); k++) {
         Fact *given = NULL;
         Fact **value = slot(f, state, outs[k].src);
+        /* An argument that is lent until the call returns is no view, and
+         * what the variable is left with is one of its own (view_expr). */
+        if (value && hmlen(f->lent_args) && hmget(f->lent_args, (const Iron_Node *)outs[k].src) == 1)
+            value = NULL;
         if (outs[k].take) {
             /* A list read where it is: a view of the places the binding
              * names, as they were named (view_expr). Else a value of the
@@ -2294,7 +2349,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
                 arrput(given, of);
             }
         } else if (is_view(expr_type(outs[k].src)) || value) {
+            const Iron_Node *from = outs[k].src->kind == IRON_NODE_IDENT
+                                        ? iron_flow_ident_binding(outs[k].src).decl : outs[k].src;
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
+                if (taken_after(f, p, from)) continue;
                 Fact through = *p;
                 fact_part(&through, outs[k].part);
                 arrput(given, through);
@@ -2307,6 +2365,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
             }
             if (iron_flow_place_of(outs[k].src, &of.source)) arrput(given, of);
         }
+        /* That view goes on after the call: its origin is not held for the
+         * call alone. */
+        for (ptrdiff_t g = 0; f->ctx->live && f->ctx->live->left && g < arrlen(given); g++)
+            f->ctx->live->left(f->ctx->live->ctx, given[g].origin);
         arrput(all, given);
     }
     return all;
@@ -2581,6 +2643,8 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
         Iron_Node *src = parent ? parent : view_source(f->ctx, n);
         const Iron_Node *from = n->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(n).decl : src;
         Fact **value = slot(f, state, from);
+        /* (The argument itself is no view: the result is one of its own.) */
+        if (value && hmlen(f->lent_args) && hmget(f->lent_args, from) == 1) value = NULL;
         if (value) {
             if (hmgeti(f->name_nodes, from) < 0) read_view(flow, value, n);
             if (parent) {
@@ -2592,6 +2656,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                         if (!p->change)
                             f->ctx->live->element(f->ctx->live->ctx, n, p->origin, p->part);
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact projected = *p;
                     projected.origin = n;
                     fact_step(&projected, n->kind == IRON_NODE_INDEX
@@ -2602,6 +2667,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             } else if (user_call(n) && !hmget(f->name_takes, n)) {
                 bool part = !src || iron_borrow_part_yields(expr_type(src), expr_type(n));
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact through = *p;
                     fact_part(&through, part);
                     insert_fact(flow, &result, &through);
@@ -2682,6 +2748,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
     /* After its operands were read: what a call does to the source of a
      * view it was given is the callee's to answer for. */
     if (f->ctx->live) ask_source(flow, state, n);
+    lent_args_read(flow, state, n);
     if (f->ctx->live && f->ctx->live->holds &&
         (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
          n->kind == IRON_NODE_CONSTRUCT)) {
@@ -3299,6 +3366,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->slots);
     hmfree(f->kept);
     hmfree(f->lent_places);
+    hmfree(f->lent_args);
     arrfree(f->closures);
     arrfree(f->arena_blocks);
     arrfree(f->through_told);

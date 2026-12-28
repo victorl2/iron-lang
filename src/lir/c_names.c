@@ -106,6 +106,18 @@ const char *iron_c_list_name(const Iron_Type *e, const IronLIR_Module *mod,
         append_escaped(&sb, iron_c_type_name(in, mod, arena), " *");
         return dup_buf(arena, &sb, "c_names.c:rc list");
     }
+    /* A lock or a channel is a handle whose C type does not name the value
+     * (`Iron_Mutex *` for every Mutex[T]), and the list destroys its
+     * elements through the glue of that value: `[Mutex[Int]]` and
+     * `[Mutex[String]]` are two types (#1873). */
+    if (e && e->kind == IRON_TYPE_OBJECT && e->object.elem && e->object.decl &&
+        e->object.decl->name && (strcmp(e->object.decl->name, "Mutex") == 0 ||
+                                 strcmp(e->object.decl->name, "RWLock") == 0 ||
+                                 strcmp(e->object.decl->name, "Channel") == 0)) {
+        iron_strbuf_appendf(&sb, "Iron_List_handle_%s_%s", e->object.decl->name,
+                            iron_c_type_escaped(e->object.elem, mod, arena));
+        return dup_buf(arena, &sb, "c_names.c:handle list");
+    }
     /* A list of an interface keeps its elements per implementor: a split
      * list (Iron_SplitList_<Iface>). */
     bool split = e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl;

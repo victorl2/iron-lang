@@ -13,13 +13,13 @@ the consumer must get the same verdict from both.
 
 The generator leaves out what the stub is known to state as "anything"
 (docs/dev/BORROW-CHECK.md, operands in use): an instance of a generic
-type on a changed path, and a method of the consumer that the library
-calls and that changes its receiver.
+type on a changed path, and a method that the library calls through an
+interface and that changes its receiver.
 
 With `--far` the library also has what runs in the consumer or out of
-its sight: a generic type that implements the library's interface and has
+its sight: a generic type with the methods of the library's interface and
 a `drop` block (its methods are made in the consumer), an interface with
-a default method (copied into the consumer's implementor), a private type
+a default method (copied into the consumer's instance of its implementor), a private type
 with a `drop` block handed out behind the interface, and functions that
 call the interface. The consumer's functions call these too. These come
 from a random stream of their own, so the programs without `--far` are
@@ -149,6 +149,16 @@ pub object Gen[T] impl Poker {
     }
     drop { %GENDROP% }
 }
+pub object Plain[T] impl Marker {
+    pub val n: T
+}
+-- Runs a function of the consumer. (A type of the consumer cannot
+-- implement an interface of the library, #1625.)
+pub object Loud impl Poker {
+    val f: func() -> Int
+    pub init(f: func() -> Int) { self.f = f }
+    func poke() -> Int { return self.f() }
+}
 object Secret impl Poker {
     val c: shared Cell
     func poke() -> Int { return 1 }
@@ -156,7 +166,8 @@ object Secret impl Poker {
 }
 pub func make_secret(c: shared Cell) -> Poker { return Secret(c) }
 pub func poke_it(var p: Poker) -> Int { return p.poke() }
-pub func mark_it(var m: Marker, c: shared Cell) -> Int { return m.mark(c) }
+pub func poke_any[P: Poker](var p: P) -> Int { return p.poke() }
+pub func mark_any[M: Marker](var m: M, c: shared Cell) -> Int { return m.mark(c) }
 var kept: Poker? = null
 pub func keep(p: Poker) { kept = p.copy() }
 pub func let_go() -> Int {
@@ -166,19 +177,9 @@ pub func let_go() -> Int {
 '''
 
 FAR_APP = '''
-object Plain impl Marker {
-    val n: Int
-}
-object Loud impl Poker {
-    val n: Int
-    func poke() -> Int {
-        %LOUD%
-        return self.n
-    }
-}
-object Carrier impl Poker {
-    val g: Gen[Int]
-    func poke() -> Int { return 1 }
+func loud() -> Int {
+    %LOUD%
+    return 1
 }
 func end_poker(var p: Poker?) -> Int {
     p = null
@@ -467,14 +468,14 @@ func t{i}() {{
         r = self.r2
         c = r.choice(['c', 'c', 'd'])
         forms = [
-            lambda: (f'var gp: Poker = Gen[Int]({c}, 1)', 'poke_it(gp)'),
-            lambda: (f'var gp: Poker = Gen[Int]({c}, 1)', 'gp.poke()'),
+            lambda: (f'var gp = Gen[Int]({c}, 1)', 'poke_any(gp)'),
+            lambda: (f'val gd = Gen[Int]({c}, 1)', f'Gen[Int]({c}, 1).t'),
             lambda: (f'var gq = Gen[Int]({c}, 1)', 'gq.poke()'),
-            lambda: ('var pm: Marker = Plain(1)', f'mark_it(pm, {c})'),
-            lambda: ('var pm: Marker = Plain(1)', f'pm.mark({c})'),
+            lambda: ('var pm = Plain[Int](1)', f'mark_any(pm, {c})'),
+            lambda: ('var pm = Plain[Int](1)', f'pm.mark({c})'),
             lambda: (f'var sp: Poker? = make_secret({c})', 'end_poker(sp)'),
-            lambda: ('var lp: Poker = Loud(1)', 'poke_it(lp)'),
-            lambda: (f'val cp: Poker = Carrier(Gen[Int]({c}, 1))\n    keep(cp)', 'let_go()'),
+            lambda: ('var lp: Poker = Loud(loud)', 'poke_it(lp)'),
+            lambda: (f'val cp = make_secret({c})\n    keep(cp)', 'let_go()'),
         ]
         # In half of the consumers no function names `poke` or `mark`: only
         # the library calls them.
