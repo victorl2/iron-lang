@@ -10,6 +10,11 @@ typedef struct IronRcPageBatch IronRcPageBatch;
 void iron_rc_page_try_batch(IronRcPage **cursor, IronRcPageBatch **slot);
 void iron_rc_page_batch_release(IronRcPageBatch *batch);
 
+/* Starts a page over when nothing on it is in use. For cursors that hand out
+ * strings only: a checked pointer may still ask a dead cell for its
+ * generation. */
+void iron_rc_page_rewind(IronRcPage **cursor);
+
 /* A parser with exclusive use of a page cursor may construct ordinary RC
  * cells directly in this window. Finish the window before allocating on the
  * same cursor again. Only the initialized rows acquire page references. */

@@ -63,6 +63,23 @@ copy its source into `vendor/<name>/`: `iron build`, `iron run`, and
 `src/`; `tests/`, `examples/`, and `target/` are skipped). Vendored code shares
 the program's namespace, so call its `pub` functions directly.
 
+<!-- unreleased -->
+Limit what a vendored library may do in the program's own `iron.toml`; the
+library cannot lift the limit with its manifest or with a hint:
+
+```toml
+[vendor.csv]            # the library in vendor/csv
+caps = "none"           # or "all", or some of: io net spawn time random ffi panic
+```
+
+A function of the library that uses anything else, directly or through what
+it calls, is an `E0384` that names the library, the capability and the way
+to it. An interface implementation, a closure or a type the program gives the
+library counts for the program. `caps` under `[package]` bounds the program's
+own functions in the same way, and `iron check --report-caps` lists what each
+function uses. A table or key `iron.toml` does not know stops the build.
+<!-- /unreleased -->
+
 ## Syntax essentials
 
 - Comments start with `//`; the older `--` is still accepted. There are no
@@ -527,6 +544,11 @@ error: 70000 is not a port
 no such file: /nonexistent/iron_llms.txt
 ```
 
+A `Result` that nothing reads warns (`W0620`): a call that returns one as a
+statement<!-- unreleased -->, a `val r = f()` whose `r` is never used, and a task that returns
+one and is never awaited (`spawn("x") { return f() }`): use `match` inside
+a detached task<!-- /unreleased -->. `val _ = f()` drops it on purpose.
+
 `net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
@@ -644,7 +666,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `http` | | HTTP/HTTPS clients and servers; `Http.poller` for keep-alive servers |
 | `websocket` | | WS/WSS clients and server upgrades |
 | `url` | | URL parsing and encoding |
-| <!-- unreleased -->`testing` | `Gen` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)` (see Tests)<!-- /unreleased --> |
+| <!-- unreleased -->`testing` | `Gen`, `Testing` | generated input for `test` blocks: `int(min, max)`, `bool()`, `float(min, max)`, `string(min_len, max_len)`, `bytes(min_len, max_len)`, `pick(items)`, `list(min_len, max_len, item)` (see Tests); `Testing.check_hashable(samples)` fails a test when a short list of sample keys breaks a law of `Hashable` (`equals` reflexive, symmetric, transitive; equal keys have equal hashes)<!-- /unreleased --> |
 | `decimal` | `Decimal` | exact decimal numbers for money: `Decimal.parse(text)` (a `Result` with a `ParseError`), `from_int`, `from_scaled(units, scale)`; `add`, `sub`, `mul` exact, `mul_to(b, scale, mode)`, `div(b, scale, mode)`, `round`, `rescale` with a `RoundingMode` (`HalfEven`, `HalfUp`, `TowardZero`, `Floor`, `Ceiling`); a result that does not fit is `Err(DecimalError.Overflow)`; a zero divisor is `Err(DecimalError.DivisionByZero)`, never a panic; `compare`, `equals` (`1.0` equals `1.00`), usable as a `Map` key; no operators: `a.add(b)` |
 | <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip 1 to 9, lz4 1 to 12. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
