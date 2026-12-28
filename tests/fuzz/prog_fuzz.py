@@ -104,7 +104,9 @@ refcounts and one-time initialization, glibc's thread stack cache).
 
 A program's expected outcome (pf_lang.Expected) is its output lines plus,
 optionally: `errors`, diagnostic codes one of which the build must report
-(the program does not build); `panic`, a text the error output must contain
+(the program does not build), and no code outside them and `also` (it would
+be rejected for a reason nobody meant, and its verdict would say nothing);
+`panic`, a text the error output must contain
 after the lines; `leaks_ok`, leaks allowed (arena objects whose fields own
 memory leak by definition, manual 6.6). A generator sets them on the
 Expected its model returns, or as attributes (`expect_panic`, `leaks_ok`).
@@ -160,7 +162,8 @@ def expected_of(g, cached=False):
     lines = getattr(g, 'lines_cache', None) if cached else None
     m = lines if lines is not None else g.model()
     e = Expected(m, errors=getattr(m, 'errors', None),
-                 panic=getattr(m, 'panic', None) or getattr(g, 'expect_panic', None))
+                 panic=getattr(m, 'panic', None) or getattr(g, 'expect_panic', None),
+                 also=getattr(m, 'also', None))
     e.leaks_ok = bool(getattr(m, 'leaks_ok', False) or getattr(g, 'leaks_ok', False)
                       or e.panic)
     # output the model does not predict (pf_soa: copy and drop hooks); the
@@ -425,13 +428,17 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
                         + ':\n' + ctext[:2000], ('wrong', 'modes'))
     if errors:
         codes = set(re.findall(r'error\[(E\d{4})\]', out))
-        if b.returncode != 0 and codes & errors:
+        stray = codes - errors - getattr(expected, 'also', set())
+        if b.returncode != 0 and codes & errors and not stray:
             return 'ok', '', ('ok',)
         if b.returncode == 0:
             return ('wrong', 'built, but ' + ' or '.join(sorted(errors)) + ' was expected',
                     ('wrong', 'built'))
-        first = next((l for l in out.splitlines() if 'error' in l), '')
-        return ('compile', ' or '.join(sorted(errors)) + ' expected, got:\n' + out[:4000],
+        first = next((l for l in out.splitlines()
+                      if any(f'error[{c}]' in l for c in stray)), None) \
+            or next((l for l in out.splitlines() if 'error' in l), '')
+        only = ' and nothing else' if codes & errors else ''
+        return ('compile', ' or '.join(sorted(errors)) + f' expected{only}, got:\n' + out[:4000],
                 ('compile', norm(first)))
     if b.returncode != 0:
         first = next((l for l in out.splitlines() if 'error' in l), '')

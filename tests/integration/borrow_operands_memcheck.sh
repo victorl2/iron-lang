@@ -163,6 +163,12 @@
 #       size, by a stage over one, as the variable of a loop over a bounded
 #       vector whose elements moved before the call, and as a narrowed
 #       variable of a loop over a list of optional elements.
+#       changed_array_loop_variable_stored_again,
+#       changed_bounded_vector_loop_variable_stored_again,
+#       changed_optional_array_loop_variable_stored_again,
+#       changed_array_loop_variable_renamed_and_stored_again (#3104): the
+#       element, or what its array lies in, was taken out by value and
+#       stored again before the call.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -561,6 +567,9 @@ for f in "${TESTS}"/integration/operand_kept/released_*.iron; do
     # So is one in an interface value an object holds, since the object
     # is given as its bytes and its implementors are recorded (#2431).
     released_lent_interface_in_object) message='an object that is in use was changed' ;;
+    # The assignment of the enum changes the object first, and releases the
+    # value it replaced last (#2805).
+    released_lent_enum_payload) message='an object that is in use was changed' ;;
     *_take*) message='take() of a value that is in use' ;;
     esac
     for flag in "" "--release"; do

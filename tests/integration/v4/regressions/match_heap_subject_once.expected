@@ -1,0 +1,13 @@
+two bindings: 10 name number 10 long enough for the heap
+calls 1
+one binding: name number 20 long enough for the heap
+calls 2
+no binding
+calls 3
+a payload that cannot be copied: token number 40 long enough for the heap 40
+calls 4
+an interface value: token number 51 long enough for the heap
+calls 5
+a value: 74
+calls 6
+end

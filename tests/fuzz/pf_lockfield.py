@@ -16,9 +16,9 @@ A negative program (about one in four) holds one capture of a holder that
 is not a borrow and must not build, with E0286.
 """
 from pf_seg import iron_lit
-from pf_nocopy import HELPERS as NOCOPY_HELPERS, LONG, NocopyGen
+from pf_nocopy import COMMON_HELPERS, LONG, NocopyGen
 
-HELPERS = NOCOPY_HELPERS + '''
+HELPERS = COMMON_HELPERS + '''
 object Counter {
     val n: Mutex[Int]
     val tag: String

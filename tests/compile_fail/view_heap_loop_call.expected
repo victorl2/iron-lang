@@ -1,0 +1,1 @@
+error[E0370]: cannot free 'd' while a view of it is in use

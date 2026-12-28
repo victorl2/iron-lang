@@ -1434,6 +1434,113 @@ void iron_opt_pinned_panic(void) {
     abort();
 }
 
+/* ── Values that end where the program can still name them (#2805) ────── */
+
+typedef struct {
+    uintptr_t   at;
+    size_t      size;
+    const char *type;     /* C name of the type; NULL for a global that has ended */
+    bool        done;     /* released: nothing in it may be assigned */
+} EndingValue;
+
+_Thread_local bool iron_ending_on = false;
+/* The values being ended, outermost first, and among them the parts that
+ * have ended of the ones still open. One thread uses it. */
+static EndingValue *s_ending = NULL;
+static size_t       s_ending_len = 0, s_ending_cap = 0;
+
+static void ending_push(const void *place, size_t size, const char *type, bool done) {
+    if (s_ending_len == s_ending_cap) {
+        size_t cap = s_ending_cap ? s_ending_cap * 2 : 32;
+        EndingValue *grown = (EndingValue *)realloc(s_ending, cap * sizeof(*grown));
+        if (!grown) iron_oom_abort("iron_panic.c:ending_push");
+        s_ending = grown;
+        s_ending_cap = cap;
+    }
+    s_ending[s_ending_len++] = (EndingValue){ (uintptr_t)place, size, type, done };
+}
+
+void iron_ending_begin(void) { iron_ending_on = true; }
+
+size_t iron_ending_enter(const void *place, size_t size, const char *type) {
+    ending_push(place, size, type, false);
+    return s_ending_len;
+}
+
+/* The value noted at `at` (1 + its index) has ended, and its parts with
+ * it. It stays noted while the value it is a part of is open; what lies
+ * elsewhere (the object behind a handle, a value on the stack) is gone. */
+void iron_ending_leave(size_t at) {
+    if (at == 0 || at > s_ending_len) return;
+    s_ending_len = at;
+    EndingValue *v = &s_ending[at - 1];
+    for (size_t i = at - 1; i-- > 0;) {
+        if (s_ending[i].done) continue;
+        if (v->at >= s_ending[i].at && v->at - s_ending[i].at < s_ending[i].size) {
+            v->done = true;
+            /* (the elements of an array end one after the other: one note) */
+            if (at >= 2 && s_ending[at - 2].done && s_ending[at - 2].at + s_ending[at - 2].size == v->at) {
+                s_ending[at - 2].size += v->size;
+                s_ending_len = at - 1;
+            }
+            return;
+        }
+        break;
+    }
+    s_ending_len = at - 1;
+}
+
+/* A global was released, and what it left was written (emit_value_left). */
+void iron_ended_global(const void *place, size_t size) {
+    ending_push(place, size, NULL, true);
+}
+
+static void ending_panic(const char *what, const char *json, const char *more) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) iron_destructor_panic_rule(what, NULL, 0, "B3");
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"%s\"}\n", json);
+    } else {
+        fprintf(stderr, "iron: %s\n%s", what, more);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+/* A place of type `type` is about to be assigned (or taken out of). */
+void iron_ending_check(const void *place, size_t size, const char *type) {
+    uintptr_t at = (uintptr_t)place;
+    for (size_t i = 0; i < s_ending_len; i++) {
+        const EndingValue *v = &s_ending[i];
+        bool hit = v->done ? at < v->at + v->size && v->at < at + size
+                           : at == v->at && strcmp(v->type, type) == 0;
+        if (hit)
+            ending_panic("value assigned while it was ending", "assigned_while_ending",
+                "  at the end of the program a `drop` block assigned a global, or a part of\n"
+                "  one, whose value is being released or was released before\n");
+    }
+}
+
+/* The glue of an object behind a handle ended with a count it did not
+ * begin with: code it ran kept a handle to the object, or let go of the
+ * one that is being released. */
+void iron_ending_kept_panic(void) {
+    ending_panic("shared object kept or replaced while it was ending", "kept_while_ending",
+        "  the last handle to the object was released, and a `drop` block that ran\n"
+        "  then stored another handle to it, or assigned the handle being released\n");
+}
+
+/* What a place holds whose function value has ended (iron_closure_end). */
+void iron_closure_ended(void *env) {
+    (void)env;
+    ending_panic("function value called while it was ending", "called_while_ending",
+        "  at the end of the program a `drop` block called a function value while\n"
+        "  what it captured was being released, or after that\n");
+}
+
 /* A list, a map or a set was given elements by the glue of its own
  * elements while an operation was ending them (#2009, IRON_LIST_WALK_END). */
 void iron_glue_changed_panic(void) {
@@ -1482,9 +1589,10 @@ void iron_sb_pinned_panic(void) {
 }
 
 /* What a view reads was moved or freed, or the list it was taken of lost
- * elements, by a call that ran a function value (#2963) or by code that runs
- * beside the function that holds the view, a task (#3004), and the view may
- * be read after it. */
+ * elements, by a call that ran a function value or through a parameter that
+ * is the same place as another (#3001), and the view is read after it
+ * (#2963). Or a task made the change, beside the function that holds the view
+ * and may read it later (#3004). */
 void iron_view_pinned_panic(void) {
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -1495,11 +1603,11 @@ void iron_view_pinned_panic(void) {
         fputs("{\"panic\":\"view_source_changed\"}\n", stderr);
     } else {
         fputs("iron: value changed while a view of it is in use\n", stderr);
-        fputs("  a view (`xs.view()`, `s.bytes()`) is still to be read, and what it reads was\n"
-              "  changed by a function value that ran meanwhile, or by a task: a list grew\n"
-              "  past its capacity, lost elements or was freed, or a String or a StringBuilder\n"
-              "  was replaced (read what is needed before the call or before the task may\n"
-              "  change it, take the view again afterwards, or take it of a `copy()`)\n", stderr);
+        fputs("  a view (`xs.view()`, `s.bytes()`) is read after what it reads was changed, by\n"
+              "  a function value that a call ran or through another parameter that is the\n"
+              "  same value, or by a task: a list grew past its capacity, lost elements or was\n"
+              "  freed, or a String or a StringBuilder was replaced (read what is needed before\n"
+              "  the change, take the view again after it, or take it of a `copy()`)\n", stderr);
     }
     iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
                            iron_list_call_line, "B3");
@@ -1669,6 +1777,8 @@ void iron_lent_list_changed_panic(void) {
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
               "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
+        if (iron_lent_written_by_task)
+            fputs("  (written by a task that was started under the call and waited for here)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

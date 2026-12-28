@@ -1,0 +1,65 @@
+-- The element of the round left its array by value (#3104): what is not the
+-- object the call was given is changed and stops nothing, whether the object
+-- was stored again, was changed before the call, or is gone.
+-- (The checked modes reject the change under the loop.)
+nocopy object Conn {
+    val id: Int
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+        self.id = i
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; 2]
+    var some: [Host; <= 4]
+    init(i: Int) {
+        self.hosts = [Host(i), Host(i + 1)]
+        self.some = [Host(i + 2), Host(i + 3), Host(i + 4)]
+    }
+}
+var farms: [Farm] = []
+func use(h: Host, f: func() -> Void) -> Bool {
+    f()
+    return h.c.open
+}
+func rotate() { farms.push(farms.remove(0)) }
+func start() { farms = [Farm(10), Farm(20)] }
+func stored() {
+    start()
+    for h in farms[0].hosts {
+        rotate()
+        println("other element {use(h, func() { farms[1].hosts[1].c.close() })} {farms[1].hosts[1].c.open}")
+        println("other array {use(h, func() { farms[0].hosts[0].c.close() })} {farms[0].hosts[0].c.open}")
+        println("new object {use(h, func() { farms[0].hosts[0].c = Conn(90) })} {farms[0].hosts[0].c.open}")
+        farms[1].hosts[0].c.close()
+        println("changed before {use(h, func() { farms[0].hosts[0].c.close() })} {farms[1].hosts[0].c.open}")
+        break
+    }
+}
+func drop_first() { val out = farms[0].some.remove(0) }
+func gone() {
+    start()
+    for h in farms[0].some {
+        if h.n == 12 {
+            drop_first()
+            println("gone {use(h, func() { farms[0].some[0].c.close() })} {farms[0].some[0].c.open}")
+        }
+    }
+}
+func main() {
+    stored()
+    gone()
+    println("end")
+}

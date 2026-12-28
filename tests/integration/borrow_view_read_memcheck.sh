@@ -16,6 +16,10 @@
 #       view_read_by_handle_repointed_* are rejected in the same way and run
 #       clean: the compiled code keeps the `shared` handle a view operand
 #       was read through until the operation is done (#2982).
+#   compile_fail/borrow/self_capture_*.iron   the same clash in a closure that
+#       captures `self` and may outlive the method: E0271 on every build
+#       (#2594) beside the E0377, in the three modes. No build makes the
+#       program, so nothing is run.
 #   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
 #       rule on every build (#2840): no hint, E0377 and nothing else in the
 #       three modes, and an invalid read when --no-borrow-check builds it.
@@ -39,6 +43,9 @@
 #       list of a value the function was given by value (#2966).
 #   compile_fail/view_payload_*.iron   the same for a view of the payload of
 #       a `match` that is kept past the arm (#3089).
+#   compile_fail/view_given_twice_*.iron   the same for a call that gives
+#       one place, as it is written, for the name the function has the view
+#       under and for the one it makes the change under (#3001).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -253,6 +260,24 @@ done
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
 
+# The closure that makes or meets the change captures `self` and may outlive
+# the method: E0271, which --no-borrow-check does not waive (#2594), and the
+# E0377 of the clash beside it.
+self_captured=0
+for f in "${TESTS}"/compile_fail/borrow/self_capture_*.iron; do
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        codes="$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u | paste -sd' ' -)"
+        [ "${codes}" = "error[E0271] error[E0377]" ] ||
+            { echo "${out}"; fail "expected E0271 and E0377 (${mode:-default}): ${f}"; }
+    done
+    out="$("${IRONC}" check --no-borrow-check "${f}" 2>&1)" && fail "accepted with the checker off: ${f}"
+    grep -q 'error\[E0271\]' <<< "${out}" || { echo "${out}"; fail "no E0271 with the checker off: ${f}"; }
+    self_captured=$((self_captured + 1))
+done
+[ "${self_captured}" -eq 2 ] || fail "${self_captured} fixtures of a captured self, expected 2"
+
 # The same rule on every build (#2840): a view of a global, of a part of
 # one or of a local that a closure shares, read after code that is called
 # changed its source. No hint: E0377 alone in the three modes, and an
@@ -261,6 +286,7 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
+         "${TESTS}"/compile_fail/view_given_twice_*.iron \
          "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron \
          "${TESTS}"/compile_fail/view_payload_*.iron; do
     name="$(basename "${f}" .iron)"

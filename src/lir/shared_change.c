@@ -973,6 +973,15 @@ bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
 }
 
+bool iron_lir_object_drop_runs_code(IronLIR_Module *module, const Iron_ObjectDecl *od) {
+    if (!module || !module->user_glue_known || !object_is_plain_decl(od)) return true;
+    ptrdiff_t gi = shgeti(module->user_glue, od->name);
+    if (gi >= 0 && (module->user_glue[gi].value & GLUE_DROP)) return true;
+    for (int i = 0; i < od->field_count; i++)
+        if (type_glue_runs_code(module, field_type(od->fields[i]), false)) return true;
+    return false;
+}
+
 /* A `Mutex`, an `RWLock`, a `Channel` or a `FileHandle`. */
 static bool lent_part_is_resource(const Iron_Type *t) {
     const Iron_ObjectDecl *od = t && t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
@@ -1081,7 +1090,8 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
 }
 
 /* Does a value of type `t` hold, in its own bytes, a list or a `Box`
- * (or an interface value, whose implementors may)? */
+ * (or an interface value, whose implementors may), or a map or a set that
+ * lends such a value out of its table (#3029)? */
 static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
     if (!t) return false;
     switch ((int)t->kind) {
@@ -1099,6 +1109,8 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return true;
         if (!ed->has_payloads) return false;
+        /* (a payload may be a map of the enum itself) */
+        if (!iron_type_enter(&w->seen, t)) return false;
         if (!t->enu.variant_payload_types) return true;
         for (int j = 0; j < ed->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
@@ -1119,7 +1131,10 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
         if (!od || !od->name) return true;
         if (t->object.elem && strcmp(od->name, "Box") == 0) return true;
         if (t->object.elem && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
-            return false;
+            return (iron_type_map_value_lends(t->object.elem) &&
+                    lent_holds_elements(w, t->object.elem)) ||
+                   (t->object.elem2 && iron_type_map_value_lends(t->object.elem2) &&
+                    lent_holds_elements(w, t->object.elem2));
         if (lent_part_is_resource(t)) return false;
         if (!iron_type_enter(&w->seen, t)) return false;
         bool holds = false;

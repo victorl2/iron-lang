@@ -100,7 +100,7 @@ the invalid internal state being reported.
 | E0268 | `IRON_ERR_PTR_NO_ARITH` | Checked pointer arithmetic is forbidden. | Add one to `*Int`. | emitted |
 | E0269 | `IRON_ERR_PTR_CAST_SIZE_MISMATCH` | Pointer cast changes pointee size. | Former checked pointer size check. | retired |
 | E0270 | `IRON_ERR_PTR_ADDRESS_OF_TEMPORARY` | Address is taken from a temporary. | `sink(make())` for a checked pointer parameter | emitted |
-| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame. | Return `local` from a function returning a checked pointer. | emitted |
+| E0271 | `IRON_ERR_PTR_ESCAPE_STACK_REF` | Pointer to a stack local escapes its frame, or a closure or a task that may outlive the call captures `self` or a `var` parameter. | Return `local` from a function returning a checked pointer; `return func() -> Int { return self.n }` in a method. | emitted |
 | E0272 | `IRON_ERR_PTR_NULL_DEREF` | Null is assigned to a non-null pointer or dereferenced. | `val p: *Int = null` | emitted |
 | E0273 | `IRON_ERR_HEAP_BAD_POSITION` | `heap` appears outside an allocation expression. | `val p: heap P = heap P()` | emitted |
 | E0274 | `IRON_ERR_FREE_NOT_BINDING` | `free` target is not a binding name. | `free holder.item` | emitted |
@@ -168,6 +168,7 @@ the invalid internal state being reported.
 | E0336 | `IRON_ERR_RETURN_IN_DEFER` | `return` appears directly in deferred work. | `defer { return }` | emitted |
 | E0337 | `IRON_ERR_USE_AFTER_TAKE` | A local binding is used after `take()` moved its value out, on every path to the use or on some. | `val t = s.take()` then `s.area()`. | emitted |
 | E0338 | `IRON_ERR_TAKE_SOURCE` | `take()` names a value that cannot be moved from where it is, or an optional place that cannot be assigned there. | `p.take()` on an interface parameter. | emitted |
+| E0339 | `IRON_ERR_LIBRARY_INTERFACE` | A type of the program implements an interface that the stub of a library declares: the library's archive was built without the type. | `object Mine impl Counter` with `Counter` from a library used through its `.iron-stub`. | emitted |
 | E0340 | `IRON_ERR_TRY_NOT_RESULT` | `try` is applied to a value that is not a `Result`. | `try count()` for a `count` that returns `Int`. | emitted |
 | E0341 | `IRON_ERR_TRY_OPTIONAL` | `try` is applied to an optional: absence is not an error and is tested, not propagated. | `try xs.first()` for a `T?`. | emitted |
 | E0342 | `IRON_ERR_TRY_NO_RESULT_RETURN` | `try` where the `Err` has nowhere to go: the enclosing function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` body, a `parallel for` body or the initializer of a global. | `func f() -> Int { return try g() }` | emitted |

@@ -1,0 +1,93 @@
+-- #3012: what goes on running beside reject_heap.iron: a view of a list
+-- inside a value made with `heap` that a call reads, a loop over one, a
+-- `free` after the loop or on the way out of it, and a view of a copy.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func short(i: Int) -> String { return "a{i}c" }
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+object Table { val rows: [Row] }
+object Cell { val three: [Int; 3] }
+enum Load { Items([String]), Empty }
+object Box2 { val load: Load }
+
+func row(i: Int) -> Row { return Row(name(i), [name(i + 1), name(i + 2)]) }
+func first(v: View[String]) -> View[String] { return v.slice(0, 1) }
+func whole(l: [String]) -> View[String] { return l.view() }
+func any[T](l: [T]) -> View[T] { return l.view() }
+func bytes_of(s: String) -> Bytes { return s.bytes() }
+func put(l: [String], var out: View[String]) { out = l.view() }
+func put_view(v: View[String], var out: View[String]) { out = v }
+func put_bytes(s: String, var out: Bytes) { out = s.bytes() }
+func show(v: View[String]) { println(v[0]) }
+
+func temporaries() {
+    val d = heap row(1)
+    defer free d
+    show(d.items)
+    show(first(d.items))
+    println("{d.items.view()[1]} {bytes_of(d.tag).len()}")
+}
+
+func loops() {
+    var d = heap row(3)
+    for s in first(d.items) { println(s) }
+    for s in d.items.view() { println(s) }
+    free d
+    d = heap row(5)
+    for s in whole(d.items) {
+        println(s)
+        free d
+        break
+    }
+}
+
+func parts() {
+    val d = heap Table([row(7), row(8)])
+    for r in d.rows {
+        val k = first(r.items)
+        println(k[0])
+    }
+    for r in d.rows.view() {
+        val k = r.items.view()
+        println(k[1])
+    }
+    free d
+    val e = heap Box2(Load.Items([name(20)]))
+    match e.load {
+        Load.Items(l) -> {
+            val k = whole(l)
+            println(k[0])
+        }
+        Load.Empty -> {}
+    }
+    free e
+}
+
+func cells() {
+    val d = heap Cell([1, 2, 3])
+    var sum = 0
+    for n in d.three.view() { sum += n }
+    free d
+    println("{sum}")
+}
+
+func copies() {
+    val d = heap row(11)
+    val items = d.items.copy()
+    val tag = d.tag
+    val k = first(items)
+    val b = tag.bytes()
+    free d
+    println("{k[0]} {b.len()}")
+}
+
+func main() {
+    temporaries()
+    loops()
+    parts()
+    cells()
+    copies()
+}

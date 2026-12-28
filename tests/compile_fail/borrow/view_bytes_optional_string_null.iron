@@ -1,0 +1,16 @@
+-- #3021: a view of the bytes of an optional String, and a function that sets
+-- the String to null, two calls away.
+object Note {
+    var text: String?
+    init(i: Int) { self.text = "note number {i} long enough for the heap" }
+    func run() {
+        if self.text != null { show(self.text.bytes()) }
+    }
+}
+var note: Note = Note(5)
+func clear() { note.text = null }
+func show(v: View[UInt8]) {
+    clear()
+    println("{v[0]}")
+}
+func main() { note.run() }

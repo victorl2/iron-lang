@@ -24,9 +24,9 @@ handle name is bound again in a nested block that awaits the second task
 """
 from pf_seg import Seg, iron_lit, ind
 from pf_lang import Expected
-from pf_nocopy import HELPERS as NOCOPY_HELPERS, LONG, NocopyGen, inline_call
+from pf_nocopy import COMMON_HELPERS, LONG, NocopyGen, inline_call
 
-HELPERS = NOCOPY_HELPERS + '''
+HELPERS = COMMON_HELPERS + '''
 object Counter {
     val n: Mutex[Int]
     val tag: String
@@ -183,8 +183,11 @@ class KeeperGen(NocopyGen):
 
     def model(self):
         if self.negative:
-            kind = self.bad[0]
-            return Expected([], errors={'E0328' if kind in LIST_KINDS or kind == 'param' else 'E0286'})
+            kind, form = self.bad
+            # (a keeper the task returns is copied by the return, not by the
+            # capture: E0286 whatever it holds)
+            in_list = form != 'return_captured' and (kind in LIST_KINDS or kind == 'param')
+            return Expected([], errors={'E0328' if in_list else 'E0286'})
         return super().model()
 
     def use(self, v):

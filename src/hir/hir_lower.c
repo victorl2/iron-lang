@@ -259,6 +259,49 @@ static void capture_keeps_optional(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap
     if (st && st->kind == IRON_TYPE_NULLABLE) cap->type = st;
 }
 
+/* A read of the binding `var_id` of a type match arm: the subject, seen as
+ * the type the arm names. */
+static IronHIR_Expr *type_view_read(IronHIR_LowerCtx *ctx, IronHIR_VarId var_id, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    __typeof__(ctx->type_views[0].value) tv = hmget(ctx->type_views, var_id);
+    IronHIR_Expr *subj = iron_hir_expr_ident(mod, tv.subj, tv.subj_name, tv.subj_type, span);
+    if (tv.view) {
+        IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
+        if (!use) iron_oom_abort("hir_lower.c: type view use");
+        use->expr = subj;
+        use->next = tv.view->let.view_uses;
+        tv.view->let.view_uses = use;
+    }
+    return iron_hir_expr_cast(mod, subj, tv.target, span);
+}
+
+/* The bindings of the enclosing scope that a lambda, a task or a parallel
+ * loop captures. The binding of a type match arm has no storage: it is
+ * captured as a read of the subject (`*reads`), and the subject is the
+ * variable the capture names (#1930: the capture named the binding, which
+ * no code had given a value). */
+static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *captures,
+                                       int count, Iron_Span span, IronHIR_CaptureReads *reads) {
+    IronHIR_VarId *ids = NULL;
+    *reads = NULL;
+    for (int c = 0; captures && c < count; c++) {
+        IronHIR_VarId vid = lookup_var(ctx, captures[c].name);
+        capture_keeps_optional(ctx, &captures[c], vid);
+        if (vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0) {
+            if (!*reads) {
+                *reads = (IronHIR_Expr **)iron_arena_alloc(
+                    ctx->module->arena, (size_t)count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
+                if (!*reads) iron_oom_abort("hir_lower.c:resolve_captures");
+                memset(*reads, 0, (size_t)count * sizeof(IronHIR_Expr *));
+            }
+            (*reads)[c] = type_view_read(ctx, vid, span);
+            vid = hmget(ctx->type_views, vid).subj;
+        }
+        arrput(ids, vid);
+    }
+    return ids;
+}
+
 /* ── Defer management ────────────────────────────────────────────────────── */
 
 static void push_defer_scope_hir(IronHIR_LowerCtx *ctx) {
@@ -948,6 +991,162 @@ static bool is_compound_assign(Iron_OpKind op) {
            op == IRON_TOK_CARET_ASSIGN;
 }
 
+/* The expression `e` reads a part of, for a path that starts elsewhere: a
+ * field, an element (also one `get` of a list lends), a cast, what a
+ * pointer refers to. NULL when the path starts at `e`. */
+static IronHIR_Expr **subject_path_step(IronHIR_Expr *e) {
+    IronHIR_Expr **next = NULL;
+    if (!e) return NULL;
+    if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) next = &e->field_access.object;
+    else if (e->kind == IRON_HIR_EXPR_INDEX) next = &e->index.array;
+    else if (e->kind == IRON_HIR_EXPR_CAST) next = &e->cast.value;
+    else if (e->kind == IRON_HIR_EXPR_DEREF) next = &e->deref.target;
+    else if (iron_hir_expr_is_borrowed_elem(e)) next = &e->method_call.object;
+    return next && *next ? next : NULL;
+}
+
+static bool type_is_view_or_pointer(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_PTR || t->kind == IRON_TYPE_VIEW);
+}
+
+/* `heap P(..)`, also in an arena: it has the type of its value and is a
+ * handle to it. */
+static bool expr_makes_heap_object(const IronHIR_Expr *e) {
+    return e && (e->kind == IRON_HIR_EXPR_HEAP || e->kind == IRON_HIR_EXPR_ARENA_ALLOC);
+}
+
+/* Whether reading `e` again runs nothing: a constant, a binding, or a path
+ * from a binding whose indexes are such. */
+static bool subject_path_reads_only(IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        if (e->kind == IRON_HIR_EXPR_IDENT || e->kind == IRON_HIR_EXPR_INT_LIT ||
+            e->kind == IRON_HIR_EXPR_FLOAT_LIT || e->kind == IRON_HIR_EXPR_BOOL_LIT ||
+            e->kind == IRON_HIR_EXPR_STRING_LIT || e->kind == IRON_HIR_EXPR_NULL_LIT ||
+            e->kind == IRON_HIR_EXPR_FUNC_REF)
+            return true;
+        const IronHIR_Expr *ix = e->kind == IRON_HIR_EXPR_INDEX ? e->index.index
+                               : e->kind == IRON_HIR_EXPR_METHOD_CALL && e->method_call.arg_count == 1
+                                     ? e->method_call.args[0] : NULL;
+        if (ix && ix->kind != IRON_HIR_EXPR_INT_LIT && ix->kind != IRON_HIR_EXPR_IDENT) return false;
+        IronHIR_Expr **next = subject_path_step(e);
+        if (!next) return false;
+        e = *next;
+    }
+    return false;
+}
+
+/* `val name = *at` in the block of the match; `*at` then names it. */
+static void subject_bind(IronHIR_LowerCtx *ctx, IronHIR_Expr **at, const char *name,
+                         IronHIR_Block **blk, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    Iron_Type *t = (*at)->type;
+    if (!*blk) *blk = iron_hir_block_create(mod);
+    IronHIR_VarId v = iron_hir_alloc_var(mod, name, t, false);
+    iron_hir_block_add_stmt(*blk, iron_hir_stmt_let(mod, v, t, *at, false, span));
+    *at = iron_hir_expr_ident(mod, v, name, t, span);
+}
+
+/* A lock guard of the standard library: its lock is held for as long as it
+ * lives, and what it points into belongs to the lock. By the exact names: a
+ * program's own `DeskGuard` may own what a pointer refers to. */
+static bool type_is_lock_guard(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->name) return false;
+    const char *n = t->object.decl->name;
+    return strcmp(n, "MutexGuard") == 0 || strcmp(n, "RWReadGuard") == 0 ||
+           strcmp(n, "RWWriteGuard") == 0;
+}
+
+/* Binds in `*blk` the temporaries that what the path `*at` starts at is a
+ * view of, or a pointer into. Through a call that returns a view or a
+ * pointer the walk goes on in its receiver, and in its arguments: the view
+ * it was given (a list or a String that is a temporary is refused there,
+ * E0370), or an object that owns what a pointer can refer to (a `Box`).
+ * What is written before a bound operand is evaluated before it. */
+static void subject_bind_sources(IronHIR_LowerCtx *ctx, IronHIR_Expr **at, IronHIR_Block **blk,
+                                 Iron_Span span, int depth) {
+    if (depth > 64) return;
+    for (IronHIR_Expr **next; (next = subject_path_step(*at)) != NULL;) at = next;
+    IronHIR_Expr *e = *at;
+    if (expr_makes_heap_object(e)) {
+        subject_bind(ctx, at, "__match_owner", blk, span);
+        return;
+    }
+    if (!type_is_view_or_pointer(e->type)) {
+        if (iron_hir_expr_is_owned_temporary(e)) subject_bind(ctx, at, "__match_owner", blk, span);
+        return;
+    }
+    IronHIR_Expr **ops[33];
+    int n = 0;
+    if (e->kind == IRON_HIR_EXPR_METHOD_CALL) {
+        ops[n++] = &e->method_call.object;
+        for (int i = 0; i < e->method_call.arg_count && n < 33; i++) ops[n++] = &e->method_call.args[i];
+    } else if (e->kind == IRON_HIR_EXPR_CALL) {
+        for (int i = 0; i < e->call.arg_count && n < 33; i++) ops[n++] = &e->call.args[i];
+    }
+    int done = 0;       /* the operands before this one are evaluated */
+    for (int i = 0; i < n; i++) {
+        IronHIR_Expr *op = *ops[i];
+        if (!op || !op->type) continue;
+        bool receiver = i == 0 && e->kind == IRON_HIR_EXPR_METHOD_CALL;
+        bool source = receiver || type_is_view_or_pointer(op->type) ||
+                      (e->type->kind == IRON_TYPE_PTR && !type_is_lock_guard(op->type) &&
+                       iron_type_kept_nocopy_part(op->type));
+        if (!source || subject_path_reads_only(op)) continue;
+        IronHIR_Block *own = NULL;
+        subject_bind_sources(ctx, ops[i], &own, span, depth + 1);
+        if (!own) continue;
+        if (!*blk) *blk = iron_hir_block_create(ctx->module);
+        for (; done < i; done++) {
+            IronHIR_Expr *before = *ops[done];
+            if (before && before->type && !subject_path_reads_only(before) &&
+                !iron_hir_expr_is_place(before))
+                subject_bind(ctx, ops[done], "__match_operand", blk, span);
+        }
+        for (int k = 0; k < own->stmt_count; k++) iron_hir_block_add_stmt(*blk, own->stmts[k]);
+        done = i + 1;
+    }
+}
+
+/* The subject of a `match` that is read through a pointer or a view no
+ * binding holds, or that is a part of a `heap` object made in the subject
+ * (`match make().es.view()[0] { ... }`, `match b.unwrap().shape { ... }`,
+ * `match (heap P(1)).shape { ... }`). The path says that somebody else
+ * keeps the value, and nobody did: the temporary a view was of ended
+ * before an arm ran, the pointer was read again for the hold of the place,
+ * which had none, and the object was made once for the test and once for
+ * each binding of an arm (#3142, #3143, #2977). The match binds, in a
+ * block of its own, what it starts at: the temporary, the `heap` object
+ * and the pointer, each evaluated once, as `val` bindings before the
+ * match would. A view needs no binding: the subject is read through it
+ * once, and what it is of is kept. A `heap` object is not freed, as a
+ * binding of one is not (manual, 6.2).
+ *
+ * Whatever the type of the value: an arm views a payload that can be
+ * copied as well. Returns false, with nothing done, for any other
+ * subject. */
+static bool match_binds_start(IronHIR_LowerCtx *ctx, IronHIR_Expr **subject,
+                              IronHIR_Block **blk, Iron_Span span) {
+    IronHIR_Expr **pointer = NULL;
+    bool through = false, view = false;
+    IronHIR_Expr **at = subject;
+    for (IronHIR_Expr **next; *at && (next = subject_path_step(*at)) != NULL; at = next) {
+        const Iron_Type *t = (*next)->type;
+        if (expr_makes_heap_object(*next)) through = true;
+        if (!type_is_view_or_pointer(t)) continue;
+        through = true;
+        if (t->kind == IRON_TYPE_VIEW) view = true;
+        else if (!view && !pointer) pointer = next;
+    }
+    if (!through) return false;
+    IronHIR_Block *own = NULL;
+    subject_bind_sources(ctx, at, &own, span, 0);
+    if (pointer && !subject_path_reads_only(*pointer))
+        subject_bind(ctx, pointer, "__match_pointer", &own, span);
+    if (!own) return false;
+    *blk = own;
+    return true;
+}
+
 /* The name of a binding a `for` loop over a map makes for itself. */
 static const char *for_temp_name(IronHIR_Module *mod, const char *prefix, int n) {
     char nb[48];
@@ -1119,6 +1318,7 @@ static bool match_keeps_temporary(IronHIR_LowerCtx *ctx, IronHIR_Expr **subject,
     IronHIR_Expr **at = subject;
     IronHIR_Expr ***indexes = NULL;
     bool part = false;
+    if (match_binds_start(ctx, subject, blk, span)) return true;
     if (!*at || !(iron_type_kept_nocopy_part((*at)->type) || iron_type_lent_part((*at)->type)))
         return false;
     for (;;) {
@@ -1481,6 +1681,7 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     IronHIR_Stmt *spawn_s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
     if (ss->pool_expr) spawn_s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
     spawn_s->spawn.handle_var = raw_id;
+    spawn_s->spawn.surely_awaited = ss->surely_awaited;
 
     /* Module globals are NOT captures — the spawned body reads the
      * file-scope static directly (compact the AST list in place). */
@@ -1489,13 +1690,8 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
 
     /* Resolve capture VarIds from current (outer) scope while it is live */
     if (ss->capture_count > 0 && ss->captures) {
-        IronHIR_VarId *cap_var_ids = NULL;
-        for (int c = 0; c < ss->capture_count; c++) {
-            IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-            capture_keeps_optional(ctx, &ss->captures[c], vid);
-            arrput(cap_var_ids, vid);
-        }
-        spawn_s->spawn.capture_var_ids = cap_var_ids;
+        spawn_s->spawn.capture_var_ids = resolve_captures(
+            ctx, ss->captures, ss->capture_count, span, &spawn_s->spawn.capture_reads);
         spawn_s->spawn.captures        = ss->captures;
         spawn_s->spawn.capture_count   = ss->capture_count;
     }
@@ -1875,13 +2071,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
             /* Resolve pfor capture VarIds from current (outer) scope while it is live */
             if (fs->pfor_capture_count > 0 && fs->pfor_captures) {
-                IronHIR_VarId *cap_var_ids = NULL;
-                for (int c = 0; c < fs->pfor_capture_count; c++) {
-                    IronHIR_VarId vid = lookup_var(ctx, fs->pfor_captures[c].name);
-                    capture_keeps_optional(ctx, &fs->pfor_captures[c], vid);
-                    arrput(cap_var_ids, vid);
-                }
-                pfor_expr->parallel_for.capture_var_ids = cap_var_ids;
+                pfor_expr->parallel_for.capture_var_ids = resolve_captures(
+                    ctx, fs->pfor_captures, fs->pfor_capture_count, span, &pfor_expr->parallel_for.capture_reads);
                 pfor_expr->parallel_for.captures        = fs->pfor_captures;
                 pfor_expr->parallel_for.capture_count   = fs->pfor_capture_count;
             }
@@ -2551,6 +2742,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         IronHIR_Stmt *s = iron_hir_stmt_spawn(mod, hname, spawn_body, name_copy, span);
         if (ss->pool_expr) s->spawn.pool = lower_expr_hir(ctx, ss->pool_expr);
+        s->spawn.surely_awaited = ss->surely_awaited;
 
         /* Module globals are NOT captures — the spawned body reads the
          * file-scope static directly (compact the AST list in place). */
@@ -2562,13 +2754,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * ss->captures[]. We resolve each capture name to its outer-scope VarId
          * while the outer scope is still live (Pass 2). */
         if (ss->capture_count > 0 && ss->captures) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < ss->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-                capture_keeps_optional(ctx, &ss->captures[c], vid);
-                arrput(cap_var_ids, vid);
-            }
-            s->spawn.capture_var_ids = cap_var_ids;
+            s->spawn.capture_var_ids = resolve_captures(
+                ctx, ss->captures, ss->capture_count, span, &s->spawn.capture_reads);
             s->spawn.captures        = ss->captures;
             s->spawn.capture_count   = ss->capture_count;
         }
@@ -2879,19 +3066,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_VarId var_id = lookup_var(ctx, id->name);
         if (var_id != IRON_HIR_VAR_INVALID && ctx->type_views &&
             hmgeti(ctx->type_views, var_id) >= 0) {
-            ptrdiff_t tvi = hmgeti(ctx->type_views, var_id);
-            IronHIR_Expr *subj = iron_hir_expr_ident(mod, ctx->type_views[tvi].value.subj,
-                                                     ctx->type_views[tvi].value.subj_name,
-                                                     ctx->type_views[tvi].value.subj_type, span);
-            if (ctx->type_views[tvi].value.view) {
-                IronHIR_Stmt *view = ctx->type_views[tvi].value.view;
-                IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
-                if (!use) iron_oom_abort("hir_lower.c: type view use");
-                use->expr = subj;
-                use->next = view->let.view_uses;
-                view->let.view_uses = use;
-            }
-            return iron_hir_expr_cast(mod, subj, ctx->type_views[tvi].value.target, span);
+            return type_view_read(ctx, var_id, span);
         }
         if (var_id != IRON_HIR_VAR_INVALID) {
             /* A T? binding narrowed to T by a null check reads its payload:
@@ -3556,13 +3731,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         /* Resolve capture VarIds from the current (enclosing) scope */
         if (le->capture_count > 0) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < le->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, le->captures[c].name);
-                arrput(cap_var_ids, vid);
-                capture_keeps_optional(ctx, &le->captures[c], vid);
-            }
-            result->closure.capture_var_ids = cap_var_ids;
+            result->closure.capture_var_ids = resolve_captures(
+                ctx, le->captures, le->capture_count, span, &result->closure.capture_reads);
         }
 
         /* Queue for lifting */
@@ -4254,6 +4424,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             f->is_runtime_stub = is_stub;
             f->is_library_decl = is_library_decl;
             f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
+            f->is_user_method = !is_stub && iron_stdlib_origin_classify(md->span.filename) == 0;
             f->source_decl = decl;
             if (md->is_fusible && !is_stub &&
                 iron_stdlib_origin_classify(md->span.filename) == 0) {
@@ -5026,6 +5197,88 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
     mod->global_count = gi;
 }
 
+/* ── Pass 4: what a dispatcher calls for a readonly implementor (#2986) ──── */
+
+/* A method an interface declares as changing its receiver may be readonly in
+ * an implementor. The dispatcher is given the address of the value and the
+ * method takes the object: the caller keeps nothing, since the call works on
+ * the place, and the dispatcher handed over a plain copy that shared the
+ * lists of the place, which the method's own callees could free. The
+ * dispatcher calls a function that takes the receiver by address and calls
+ * the method on it, `return self.m(..)`: the receiver and the arguments are
+ * kept as they are for that call written in a method. Where nothing has to
+ * be kept, the optimizer removes the function again
+ * (iron_lir_drop_plain_dispatch_calls). */
+static void synthesize_dispatch_calls_hir(IronHIR_LowerCtx *ctx) {
+    IronHIR_Module *mod = ctx->module;
+    struct { char *key; Iron_InterfaceDecl *value; } *ifaces = NULL;
+    struct { char *key; Iron_ObjectDecl *value; } *objects = NULL;
+    for (int i = 0; i < ctx->program->decl_count; i++) {
+        Iron_Node *d = ctx->program->decls[i];
+        if (d->kind == IRON_NODE_INTERFACE_DECL)
+            shput(ifaces, (char *)((Iron_InterfaceDecl *)d)->name, (Iron_InterfaceDecl *)d);
+        else if (d->kind == IRON_NODE_OBJECT_DECL && ((Iron_ObjectDecl *)d)->implements_count > 0)
+            shput(objects, (char *)((Iron_ObjectDecl *)d)->name, (Iron_ObjectDecl *)d);
+    }
+    int count = shlen(objects) > 0 ? mod->func_count : 0;
+    for (int fi = 0; fi < count; fi++) {
+        IronHIR_Func *f = mod->funcs[fi];
+        if (!f->is_readonly || f->is_runtime_stub || f->param_count == 0 || !f->source_decl ||
+            f->source_decl->kind != IRON_NODE_METHOD_DECL)
+            continue;
+        const Iron_MethodDecl *md = (const Iron_MethodDecl *)f->source_decl;
+        if (md->is_static || md->is_init || !md->type_name || !md->method_name) continue;
+        ptrdiff_t oi = shgeti(objects, md->type_name);
+        if (oi < 0) continue;
+        const Iron_ObjectDecl *od = objects[oi].value;
+        bool changes = false;
+        for (int j = 0; j < od->implements_count && !changes; j++) {
+            ptrdiff_t ii = od->implements_names[j] ? shgeti(ifaces, od->implements_names[j]) : -1;
+            const Iron_InterfaceDecl *it = ii >= 0 ? ifaces[ii].value : NULL;
+            for (int m = 0; it && m < it->method_count && !changes; m++) {
+                const Iron_FuncDecl *sig = (const Iron_FuncDecl *)it->method_sigs[m];
+                changes = sig && sig->kind == IRON_NODE_FUNC_DECL && sig->name &&
+                          strcmp(sig->name, md->method_name) == 0 && !sig->is_readonly &&
+                          !sig->is_pure && iron_iface_sig_dispatchable(sig);
+            }
+        }
+        if (!changes) continue;
+
+        size_t len = strlen("Dispatch__") + strlen(f->name) + 1;
+        char *name = (char *)iron_arena_alloc(mod->arena, len, 1);
+        IronHIR_Param *params = (IronHIR_Param *)iron_arena_alloc(
+            mod->arena, (size_t)f->param_count * sizeof(IronHIR_Param), _Alignof(IronHIR_Param));
+        IronHIR_Expr **args = (IronHIR_Expr **)iron_arena_alloc(
+            mod->arena, (size_t)f->param_count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
+        if (!name || !params || !args) iron_oom_abort("hir_lower.c:synthesize_dispatch_calls_hir");
+        /* (No function or method of a program has a name in upper case here:
+         * plan_user_func_names, method_hir_name.) */
+        snprintf(name, len, "Dispatch__%s", f->name);
+        for (int p = 0; p < f->param_count; p++) {
+            params[p] = f->params[p];
+            params[p].var_id = iron_hir_alloc_var(mod, params[p].name, params[p].type, false);
+            args[p] = iron_hir_expr_ident(mod, params[p].var_id, params[p].name, params[p].type, md->span);
+        }
+        IronHIR_Func *g = iron_hir_func_create(mod, name, params, f->param_count, f->return_type);
+        g->dispatch_of = f->name;
+        g->is_mut_receiver_method = true;
+        g->is_lent_receiver_method = f->is_lent_receiver_method;
+        g->is_readonly = true;
+        g->from_stdlib = f->from_stdlib;
+        g->param_is_var = f->param_is_var;
+        g->end_span = f->end_span;
+        g->body = iron_hir_block_create(mod);
+        IronHIR_Expr *call = iron_hir_expr_method_call(mod, args[0], md->method_name, args + 1,
+                                                       f->param_count - 1, f->return_type, md->span);
+        bool returns = f->return_type && f->return_type->kind != IRON_TYPE_VOID;
+        iron_hir_block_add_stmt(g->body, returns ? iron_hir_stmt_return(mod, call, md->span)
+                                                 : iron_hir_stmt_expr(mod, call, md->span));
+        iron_hir_module_add_func(mod, g);
+    }
+    shfree(ifaces);
+    shfree(objects);
+}
+
 /* ─────────────────────────────────────────────────────────────────────────── */
 /* ── Public API ──────────────────────────────────────────────────────────── */
 /* ─────────────────────────────────────────────────────────────────────────── */
@@ -5095,6 +5348,9 @@ IronHIR_Module *iron_hir_lower(Iron_Program *program, Iron_Scope *global_scope,
 
     /* Pass 3: lift pending lambdas/spawn/pfor */
     lower_lift_pending_hir(&ctx);
+
+    /* Pass 4: the calls dispatchers make to readonly implementors */
+    synthesize_dispatch_calls_hir(&ctx);
 
     /* Clean up context-owned resources */
     arrfree(ctx.pending_lifts);

@@ -33,6 +33,7 @@
 #endif
 
 #include "iron_compress.h"
+#include "runtime/iron_spin.h"
 
 #include <limits.h>
 #include <stdatomic.h>
@@ -49,16 +50,13 @@ static void cz_lock_init(CzLock *l) { InitializeSRWLock(l); }
 static void cz_lock_destroy(CzLock *l) { (void)l; }
 static void cz_lock(CzLock *l) { AcquireSRWLockExclusive(l); }
 static void cz_unlock(CzLock *l) { ReleaseSRWLockExclusive(l); }
-static void cz_yield(void) { Sleep(0); }
 #else
 #include <pthread.h>
-#include <sched.h>
 typedef pthread_mutex_t CzLock;
 static void cz_lock_init(CzLock *l) { pthread_mutex_init(l, NULL); }
 static void cz_lock_destroy(CzLock *l) { pthread_mutex_destroy(l); }
 static void cz_lock(CzLock *l) { pthread_mutex_lock(l); }
 static void cz_unlock(CzLock *l) { pthread_mutex_unlock(l); }
-static void cz_yield(void) { sched_yield(); }
 #endif
 
 /* ── What the last call on this thread reported ─────────────────────────── */
@@ -817,16 +815,16 @@ typedef struct {
 #define CZ_INDEX_BITS 20
 #define CZ_INDEX_MASK (((int64_t)1 << CZ_INDEX_BITS) - 1)
 
-static atomic_flag g_slots_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t g_slots_lock = IRON_SPIN_INIT;
 static SlotEntry  *g_slots;
 static size_t      g_slots_cap;
 static int64_t     g_slots_serial;
 
 static void slots_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&g_slots_lock, memory_order_acquire)) cz_yield();
+    iron_spin_lock(&g_slots_lock);
 }
 static void slots_unlock(void) {
-    atomic_flag_clear_explicit(&g_slots_lock, memory_order_release);
+    iron_spin_unlock(&g_slots_lock);
 }
 
 static void slot_destroy(Slot *s) {

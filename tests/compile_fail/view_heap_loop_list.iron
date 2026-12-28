@@ -1,0 +1,10 @@
+-- E0370 (#3012): a loop over a view of a `heap` list may run,
+-- and may not free the `heap` value before another round.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func main() {
+    val d = heap [name(1), name(2)]
+    for s in d.view() {
+        free d
+        println(s)
+    }
+}

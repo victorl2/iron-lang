@@ -92,6 +92,12 @@ typedef struct {
                                                           * types a copy of an interface value
                                                           * holds the bytes of (#2384) */
     bool          lent_parts_walked;
+    /* The guarded place of a `$lent_guard` that names a round, while it is
+     * written: its bytes are those the round read (`_rv`, emit_c.c). */
+    IronLIR_ValueId round_bytes_of;
+    /* The store to a field whose question (IRON_LENT_CHANGE_CHECK) was
+     * asked before the release of the value it replaces. */
+    const IronLIR_Instr *store_asked;
     /* The guard `_lent_take` gives the cell a copy is made from (#2891):
      * the C of the `how` argument written where emit_lent_stmt takes an
      * interface value, IRON_LENT_CELL_OPERATION when NULL. */
@@ -513,6 +519,13 @@ bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
  * type emit_type_lent_single is false for. */
 void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                            const char *key);
+/* `<T>_lent_objects`, the walk over the objects declared `nocopy` in the
+ * bytes of a value of type `t`, for the note of where the elements of a loop
+ * over an array are (iron_lent_track_span, #3104). Written on first use. */
+const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* Is `t` (or what a pointer points at) an object a program or a library
+ * declared `nocopy`: not a `Box`, a lock, a channel, a table or a file. */
+bool emit_type_declared_nocopy(const Iron_Type *t);
 bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* Whether a value of the type is, or holds by value, a list, a map, a set
  * or a `Box` (#2384). The bytes an operation is given a copy of do not
@@ -594,6 +607,7 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -719,7 +733,7 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 /* ── Emit utilities ──────────────────────────────────────────────────────── */
 
 void emit_indent(Iron_StrBuf *sb, int level);
-void emit_set_lent_parameters(const IronLIR_Func *fn);
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
 /* The C name of a value: `_v12`, or while a function body is emitted for
