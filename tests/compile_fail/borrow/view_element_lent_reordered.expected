@@ -1,0 +1,1 @@
+error[E0377]: cannot give `turn` here: `show` calls it so that it reorders `ps[..]` while a view of `ps` is in use
