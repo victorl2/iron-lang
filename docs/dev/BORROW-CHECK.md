@@ -2461,10 +2461,9 @@ destructuring (#1725, item 4, and one more):
   lists the receiver when the method's summary says it writes `self`
   (`written_receiver`), for the rule, the writers index and its hash.
 
-Not closed (#1731, the owner's decision): a write through a handle read
-out of a global (`touch(g)`, `val c = g; c.v = 1`) is a write of nothing
-the rule follows. The stored case `1731_global_handle_argument` keeps it
-as a known gap.
+A write through a handle read out of a global (`touch(g)`, `val c = g;
+c.v = 1`, #1731) is a write of the global since #3664: "The object of a
+global under another name" below.
 
 ### Code the compiler runs for a value (#1725, #1755, #1756)
 
@@ -3352,8 +3351,8 @@ that holds no handle, whose name only reaches into it (`g.f`, `g.m()`) in
 the whole program. Once `g` is copied, stored, returned, given to a
 function or asked for a `weak`, any handle of its type may be it.
 
-Not found: a function that writes the object of a global through a local
-(`val n = g`, `n.v = 3`) is not known to write the global (#3664).
+A function that writes the object of a global through a local (`val n =
+g`, `n.v = 3`) is known to write the global since #3664 (next section).
 
 **Cost.** Nothing for a program with no task: one walk for a `spawn`. The
 calls are visited only when some function has a pair. The cache is not
@@ -3376,6 +3375,74 @@ with `--tsan`.
 One fixture of the tree changed its verdict: `ptr_iface_payload_task_reads`
 (#2339), which stops at a stale pointer on every run. The rule does not ask
 whether a channel puts the write before the read, as for a captured `var`.
+
+### The object of a global under another name (#3664, #1731)
+
+`g.v = 3` is a write of `g` in the summary of the function that makes it.
+`val n = g` and `n.v = 3`, `poke(g)`, `get().v = 3` and every other route
+to the same object were writes of nothing, so a task that read `g.v`
+beside a call of the function was accepted in both checked modes: 300 of
+6000 programs of the generator below.
+
+**What is followed** (`borrow_handles.c`, in the fixed point of the
+summaries, after the loans of a function). For each write whose place does
+not start at a global, the handle in front of the place is taken back to
+where it came from: a parameter or a global. Two questions are asked of an
+expression. *Itself*: which handle is its value? `shared Node(1, head)` is
+a new object, so `n.v = 1` writes nothing of `head`. *Within*: which handles
+can be reached from it? `n.next` may be `head`. A local may hold what it is
+given anywhere in the function, except a value given to it after the read
+(unless a loop, a closure or a `defer` leads back) and one that is
+replaced on every way to the read (`holds_at`). What is stored behind a
+handle is stored under every local that shares it (`spread`). The first
+field below a local is kept apart from the others, also through an `init`
+or a setter.
+
+**What a summary gains.** Of a parameter, `writes-shared` and
+`writes-within` (the function writes the object of the handle it is, or of
+one in it) and `hands`, where the handle goes: the result, a part of the
+result, another parameter, one field of `self`. Of a global, the same for
+the ones the function reads (`handed_globals`). A write that ends at a
+global is added to `changed_globals`, which the thread rule alone reads,
+with `renamed` set while every write known of it is of this kind. The
+items cross a library in its stub (borrow format 13).
+
+**What reads it.** `borrow_lent.c` (E0379) and the callees of a task
+(E0380) as for a write by name. A task whose own code makes the write
+writes the global (E0380), and so does the code beside a task that uses
+the global (E0379, `renamed_writes`). Two rules leave it out on purpose:
+
+- "a task reads a global that some function writes" (E0380,
+  `build_written`) does not ask when the function runs. Counting renamed
+  writes there would refuse programs that write before the task and after
+  its `await`, and nothing needs it: a function that runs beside the task
+  is found by E0379, which knows when it runs;
+- what every build says of the turns of a parallel `for` (#2325): a
+  function may write an object of its own turn (`val n = nodes[i]`), which
+  only the checked modes refuse.
+
+**Refused without a race.** A global is written whole, and E0379 tells
+objects apart by type, so a function that writes `h` beside a task that
+reads `g` is refused when both share a `Node` and either is copied, as by
+name. A callee that always replaces its `var` argument is taken as one
+that may.
+
+**Not followed.** A function value held by a global or received as a
+parameter and given the handle (`hook(g)`, `f(g)`): the function is not in
+view. The same write by name is missed there too.
+
+**Model.** The first writing of `lent_names_fuzz.py` had one function
+that writes a global, `put_global`, and it names the global: no program
+asked the question. `--renamed` writes the bodies this section is about, in
+a function, beside the task, in the task and in a function it calls, and
+runs them on the objects. Seeds 1 to 6000, before and after: 300 races
+accepted, then none; 883 programs without a race are newly refused, for
+the reasons above. `lent_names_matrix.py` has each route and its
+neighbours.
+
+**Cost.** Nothing for a program with no global that holds a handle and no
+aggregate `var` global (`iron_borrow_handles_matter`), but for a library,
+whose user may have one.
 
 ### One value under two names of a function with a parallel `for` (#2305)
 
@@ -4062,7 +4129,7 @@ Not closed, each as before this change:
 - a callee without a body (a C function) has no clashes. One of a library
   stub has those its stub states (#1770);
 - a second handle of unknown identity: two handles read out of fields
-  (#1731 is the same fact for the thread rule). A `val` copy of a global
+  (the thread rule follows them since #3664). A `val` copy of a global
   handle is followed since #1769: see "A local copy of a global handle";
 - a function value held by a local and called in the loop (#1763), and a
   list reached through an element of a list (#1764).
@@ -4151,8 +4218,8 @@ listed in `elide_parity_known.txt`:
   program;
 - a handle read out of a field of a global (`val k = holder.h`,
   `for_handle_from_global_field`): a path through a handle in a field is
-  no place, so neither name is followed. This is the question of #1731
-  (a second holder of a handle read out of a global) and is the owner's.
+  no place, so neither name is followed. The thread rule follows such a
+  handle since #3664 (`borrow_handles.c`); this rule does not read that.
 
 ### A list inside an element (#1764)
 
@@ -18589,7 +18656,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | B3, operands in use | **accepted and wrong:** a callee that lends by value a place behind `self`, a `var` parameter, a pointer or a handle to a call that runs a function value the callee did not receive as a parameter (one kept in a field of the object, an element, a `var`, the result of a call) and then uses what it was lent, when the function value reaches that place (`total()` doing `after(self.items, self.hook)` with the hook a closure that replaces `items` of the same object). No fact about the callee helps there: either every call that lends such a place while an unseen function value runs is rejected, which rejects methods of the standard library (`MlDataLoader.next`, `MlDataset.get_batch`), or the gap stays; it waits for the owner's answer on #1522. The same holds for a closure kept in a field behind a handle or `self` that replaces the field while it runs (#1542), and for a function parameter that the callee runs after it went through a `var`, a list, a field, a function's result or the parameter of a lambda kept in a `val` (`parameter_*`). All are pinned in `tests/integration/borrow_operand_gaps/` (accepted; the keep-alive of the generated code makes them memory-safe in every mode). When the function value is the callee's own parameter the caller is told (`lends`, #1534) and the call that knows the function is rejected. A lent global and a lent local that a closure or a pointer shares are rejected. **Rejected and correct:** as a later operand, a call of a function value is taken to change everything it could reach (globals, locals a closure or a pointer shares, places behind `self`, a `var` parameter, a pointer or a handle), so a call that runs a harmless one while such a place is in use is rejected; a place reached through a pointer kept in a binding is compared by type, not by what the pointer was taken from, which rejects more than needed. Through a library stub (#1635): a function whose list the stub writes as `all` (a type the stub cannot name, more than 64 places), every function of a stub older than format 7, and a function that calls a method of a library interface which a type of the program implements with a change of its receiver or of a `var` parameter, count as changing everything, where the same program with the library's source is compared place by place. A program built with the checker off is not checked at all: the same calls read freed memory there (#1522) |
 | The always-on view check (E0370) | a global list or String changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments, lambdas at the call and the block of a task at its `spawn` (#2843) only. A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today. B3 holds the view until it is last read and reports the call as E0377 (#2228, "A view is held until it is last read"); for a view of a global, of a part of one or of a local that a closure shares that is an error of every build (#2840, "A view a callee reaches without being given it"), for any other view an error with the checker, and a default build accepts it with nothing to stop the program at run time. A change made through an interface method, a function value read out of storage or a function given beside the view is followed since #2376 ("A view against an interface, a stored function value and a function given beside it"). A function value whose function holds the view while it runs a function it is given is followed since #2570 ("A function given to a function value"). Not followed with the checker either: a callee without a body, a `shared` handle a callee reads out of a field of what it was given (`tests/integration/borrow_view_read_gaps/`) |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
-| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
+| B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through the handle of a global by a function value held by a global or received as a parameter (`hook(g)`, `f(g)`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
 | reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take
