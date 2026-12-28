@@ -163,7 +163,10 @@ async function checkBenchmarks(dist, document, errors) {
     await settle();
     if (button.getAttribute('aria-pressed') !== 'true') errors.push('inactive suite ' + button.textContent);
     for (const run of runs) {
-      if (!(await change('Workload', run.id)) && !(await change('Machine', run.id))) continue;
+      // On the machine shown now, then on the run's own.
+      for (const same of runs) if (same.workload === run.workload) await change('Workload', same.id);
+      await change('Machine', run.id);
+      if (section.querySelector('select[aria-label="Workload"]').value !== run.id) continue;
       for (const row of run.rows.filter(item => !item.iron)) {
         await change('Reference implementation', row.id);
         errors.push(...sectionErrors(section, run, row.id));
