@@ -408,12 +408,13 @@ func main() {
 IRON
 
     # The blocks are not functions of the consumer's borrow report: the
-    # stamps above the object speak for them.
+    # stamps above the object speak for them. (The view of the entry point
+    # names those it reaches, #3338.)
     pack issue
     "${IRONC}" check --borrow-check=on --report-borrow=json --packed-source package.iron > report.log 2>&1 ||
         { cat report.log; fail "${mode}: borrow report"; }
     grep -q '"name": "Q.init"' report.log || { cat report.log; fail "${mode}: Q.init is not in the borrow report"; }
-    grep -F '"file": "blocks.iron-stub"' report.log | grep -Eq '"name": "[A-Za-z]+\.(drop|copy)"' && { cat report.log; fail "${mode}: a library block is in the borrow report"; }
+    grep -E '^    \{"group".*"file": "blocks.iron-stub"' report.log | grep -Eq '"name": "[A-Za-z]+\.(drop|copy)"' && { cat report.log; fail "${mode}: a library block is in the borrow report"; }
     grep -q '"foreign": 0' report.log || { cat report.log; fail "${mode}: a foreign function in the library group"; }
 
     echo "${mode}: OK"
