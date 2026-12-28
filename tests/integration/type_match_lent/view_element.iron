@@ -1,0 +1,150 @@
+// The subject of a type match is read through a view of an array of fixed
+// size or of a list, and cannot be copied: one implementor of the interface
+// holds a nocopy object (#3172). By a view with a name and without one, a
+// slice, a view parameter, at an index that is a call, a part of the
+// element, a list in it read with `get`, in a loop, a deferred block, a
+// recursion and a parallel loop.
+// Each arm reads the value it matched, and every Token is dropped once.
+var made: Int = 0
+
+nocopy object Token {
+    var n: Int
+    var id: Int
+    init(n: Int) {
+        made = made + 1
+        self.n = n
+        self.id = made
+    }
+    readonly func read() -> Int { return self.n }
+    drop { println("drop {self.id} ({self.n})") }
+}
+interface Shape {
+    readonly func area() -> Int
+}
+object Small impl Shape {
+    var tok: Token
+    init(i: Int) { self.tok = Token(i) }
+    readonly func area() -> Int { return self.tok.read() }
+}
+object Big impl Shape {
+    var xs: [Int]
+    var name: String
+    init(i: Int) {
+        self.xs = [i, i + 1, i + 2]
+        self.name = "big{i}"
+    }
+    readonly func area() -> Int { return self.xs[0] + self.xs.len() }
+}
+object Wide impl Shape {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var tok: Token
+    init(i: Int) {
+        self.a = i
+        self.b = i
+        self.c = i
+        self.d = i
+        self.e = i
+        self.f = i
+        self.tok = Token(i)
+    }
+    readonly func area() -> Int { return self.a + self.tok.read() }
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+func make(k: Int, i: Int) -> Shape {
+    if k == 0 { return Small(i) }
+    if k == 1 { return Big(i) }
+    if k == 2 { return Wide(i) }
+    return Dot(i)
+}
+
+object El {
+    var shape: Shape
+    var row: [Shape]
+    var fx: [Shape; 2]
+    init(k: Int, i: Int) {
+        self.shape = make(k, i)
+        self.row = [make(3, i), make(k, i + 1)]
+        self.fx = [make(k, i + 2), make(3, i)]
+    }
+}
+func at(i: Int) -> Int {
+    println("at {i}")
+    return i
+}
+func by_param(v: View[Shape], n: Int) -> Int {
+    match v[at(0)] {
+        Small(q) -> {
+            if n == 0 { return q.tok.read() }
+            return by_param(v, n - 1) + q.area()
+        }
+        else -> { return 0 }
+    }
+}
+func deferred(v: View[Shape]) {
+    defer {
+        match v[0] {
+            Small(q) -> println("deferred {q.tok.n}")
+            else -> println("no")
+        }
+    }
+    println("body")
+}
+func main() {
+    val fx: [Shape; 2] = [make(0, 1), make(2, 2)]
+    val v = fx.view()
+    match v[0] {
+        Small(q) -> println("small {q.tok.n}")
+        else -> println("no")
+    }
+    match fx.view()[at(1)] {
+        Wide(q) -> println("wide {q.area()}")
+        else -> println("no")
+    }
+    match fx.view().slice(1, 2)[0] {
+        Small(q) -> println("no {q.area()}")
+        Wide(q) -> println("wide {q.a}")
+        else -> println("no")
+    }
+    println("param {by_param(fx.view(), 2)}")
+    deferred(fx.view())
+    val els: [El] = [El(0, 10), El(2, 20)]
+    val e = els.view()
+    for i in range(2) {
+        val n = match e[i].shape {
+            Small(q) -> q.area()
+            Wide(q) -> q.area()
+            else -> 0
+        }
+        println("field {n}")
+    }
+    match e[at(0)].row.get(at(1)) {
+        Small(q) -> println("row {q.tok.n}")
+        else -> println("no")
+    }
+    for x in els.view() {
+        match x.fx.view()[0] {
+            Small(q) -> {
+                println("part {q.tok.n}")
+                continue
+            }
+            Wide(q) -> println("part {q.tok.n}")
+            else -> println("no")
+        }
+    }
+    for i in range(4) parallel {
+        match els[i % 2].fx.view()[0] {
+            Dot(q) -> println("no {q.n}")
+            else -> {}
+        }
+    }
+    println("end {made}")
+}
