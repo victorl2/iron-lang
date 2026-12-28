@@ -831,7 +831,9 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
   list of either layout, and passing, returning or storing a list never
   converts it.<!-- unreleased --> The exception is a call to C (an `extern func`, a function of
   the standard library implemented in C), which knows only whole elements:
-  the list is given to it as such for the call (5.8).<!-- /unreleased -->
+  the list is given to it as such for the call. Where C reaches a list in
+  another way, behind a pointer or through a function it is given, no list
+  of that element type has columns (5.8).<!-- /unreleased -->
 - Copy and drop hooks run exactly as for the default layout, once per
   element copied or destroyed.
 
@@ -3591,9 +3593,20 @@ value, itself or inside an object, a list, a tuple, an optional, an array or
 an enum payload, is therefore gathered into a block of whole elements for
 the call, and what C wrote to the elements is put back when it returns. That
 costs a pass over the list on each call, and the address of an element is
-good only until the call ends. A list C returns has whole elements. A list
-that C reaches through a pointer, a handle or an interface value is not
-converted: give such code a list with the default layout.
+good only until the call ends. A list C returns has whole elements.
+
+A list that C reaches in another way is not converted at the call, since the
+rest of the program may be using it: one behind a pointer or a handle, in a
+map, a `Box`, a view, an interface value or a recursive enum payload, and one
+that a function value given to C takes or returns. When the type of a
+parameter or result of an `extern func` reaches a list of `T` so, or a
+`Ptr.cast` hides or names the type of a pointer that does, every list of `T`
+in the program has whole elements, and `layout: soa` on it changes nothing,
+as for a list of numbers. The results are the same; a loop over one field
+reads more memory. To keep the columns, give C an element type of its own.
+This holds for the libraries of the program too, whichever of them declares
+the `extern func`. C that makes a list of such an element type for the
+program sets every byte of the list's header to zero before it fills it in.
 <!-- /unreleased -->
 
 ```iron
