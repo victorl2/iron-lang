@@ -19,10 +19,6 @@ The code is `src/runtime/iron_sched.h` (the hooks) and
 `src/runtime/iron_sched_impl.h` (the scheduler, included by the POSIX part of
 `iron_os.c`).
 
-`iron test --schedules=N` runs every test under the seeds 1 to N and names the
-first that fails; `--schedule=SEED` runs one seed again (manual 10.2.2). The
-loop over the seeds is in `src/cli/test_runner.c`.
-
 ## How it works
 
 Tasks stay OS threads. One of them runs, and the others are parked. The
@@ -36,8 +32,7 @@ running thread may give way only at a **switch point**:
 - `Tasks.cancelled()`, and the start, the end and the waits of a `TaskGroup`. The
   request that ends a sleep, a `recv_or_stop` or a `send_or_stop` is a signal like
   any other: the generator says when the task it wakes runs;
-- a load or a store of the program, in a build of `iron test --schedules` or
-  one compiled with
+- a load or a store of a program compiled with
   `-O0 -fsanitize-coverage=func,trace-loads,trace-stores
   -fsanitize-coverage-ignorelist=<lib>/runtime/schedule_ignore.txt` in
   `IRON_CFLAGS`. Clang puts a call before each of them, and the scheduler
@@ -47,8 +42,8 @@ running thread may give way only at a **switch point**:
   made with a system lock held, where giving way would block the next thread.
 
 A loop that waits for another task and has none of these in it (it reads a file
-until the other task closes it) never gives way. Run it with
-`iron test --schedules`.
+until the other task closes it) never gives way. Compile such a program with
+the flags of the last line.
 
 At a point the generator started from the seed says whether to switch and to
 whom. It also picks how often switches happen, once per seed: some races need

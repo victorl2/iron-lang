@@ -7,22 +7,27 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The schedules each test runs under (docs/dev/schedules.md): the seeds
- * first .. first + count - 1, in order, up to the first that fails it. With
- * a count of 0 a test runs once, as the system schedules it. */
-typedef struct {
-    uint64_t first;
-    uint64_t count;
-} IronTestSchedules;
-
-int iron_test(const char *dir_path, IronTestSchedules schedules);
+int iron_test(const char *dir_path);
 
 /* Whether the file declares `func main(` at the start of a line. */
 bool iron_file_defines_main(const char *path);
 
+typedef struct {
+    const char *filter;   /* only the tests whose name contains it; NULL: all */
+    const char *fuzz;     /* --fuzz: a count or a time, NULL without it */
+    const char *replay;   /* --replay: a token, NULL without it */
+    const char *replay_command;   /* what the report puts before `--replay` */
+} IronTestOpts;
+
 /* Builds `source` as a test binary (`test "name" { ... }` blocks), runs each
- * test whose name contains `filter` (NULL: all) in its own process, several
- * at a time, and reports per test. Returns 0 when all pass. */
-int iron_test_file(const char *source, const char *filter, IronTestSchedules schedules);
+ * selected test in its own process, several at a time, and reports per
+ * test. A test that draws generated input (`import testing`) runs on a
+ * fixed set of seeds, and with `fuzz` on new ones after them. Returns 0
+ * when all pass. */
+int iron_test_file(const char *source, const IronTestOpts *opts);
+
+/* `5000` is a count, `30s`, `10m` and `2h` are times; one of the two is set
+ * and the other 0. False for anything else. */
+bool iron_test_parse_fuzz(const char *text, uint64_t *count, double *seconds);
 
 #endif /* IRON_CLI_TEST_RUNNER_H */

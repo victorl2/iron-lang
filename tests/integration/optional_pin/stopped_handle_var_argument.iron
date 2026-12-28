@@ -1,0 +1,24 @@
+-- #2109: a handle that is the value of an optional, given to a `var`
+-- parameter whose type is the handle: the callee is given the place that
+-- keeps the handle, which is inside the optional.
+object H {
+    var n: Int
+    var name: String
+    init(k: Int) { self.n = k  self.name = "handle name long enough for the heap" }
+}
+object W {
+    var h: shared H?
+    init() { self.h = shared H(4) }
+    func run() -> Int { if self.h != null { return work(self.h) } return -1 }
+}
+var gw: W = W()
+func work(var h: shared H) -> Int {
+    gw.h = null
+    h = shared H(9)
+    return h.n + h.name.len()
+}
+func main() {
+    println("before")
+    println("{gw.run()}")
+    println("not reached")
+}
