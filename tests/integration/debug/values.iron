@@ -64,5 +64,5 @@ func main() {
     val letters: shared [String] = shared ["a", "b"]
     val k = 10
     val add = func(x: Int) -> Int { return x + k + len(letters) }
-    println("{greeting} {nums.len()} {ages.len()} {tags.len()} {add(1)} {also.y} {child.name} {tree == leaf}")
+    println("{greeting} {nums.len()} {ages.len()} {tags.len()} {add(1)} {also.y} {child.name} {ok.is_ok()} {err.is_err()} {tree == leaf}")
 }

@@ -538,11 +538,11 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
  * _get, _set, _remove and _insert check it and name themselves with line
  * 0, like the runtime list bodies, so the panic shows the line the emitter
  * recorded for the call. */
-static bool ir_has_subtype(IronLIR_Module *module, const char *type_name);
 
 typedef struct {
     const char *name;      /* C member name */
     bool        is_array;  /* a C array member: copied with memcpy */
+    const Iron_Type *type; /* of the field; NULL for a tag */
 } SoaMember;
 
 /* The members of the element's C struct, in declaration order (see
@@ -551,10 +551,10 @@ typedef struct {
 static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bare) {
     SoaMember *ms = NULL;
     if (od->extends_name) {
-        SoaMember m = { "_base", false };
+        SoaMember m = { "_base", false, NULL };
         arrput(ms, m);
     } else if (ir_has_subtype(ctx->module, bare)) {
-        SoaMember m = { "iron_type_tag", false };
+        SoaMember m = { "iron_type_tag", false, NULL };
         arrput(ms, m);
     }
     for (int i = 0; i < od->field_count; i++) {
@@ -563,7 +563,7 @@ static SoaMember *soa_members(EmitCtx *ctx, Iron_ObjectDecl *od, const char *bar
         Iron_Type *ft = f->resolved_type;
         SoaMember m = { emit_c_user_identifier(f->name, ctx->arena),
                         ft && ft->kind == IRON_TYPE_ARRAY &&
-                                 ft->array.size >= 0 && !ft->array.is_bounded };
+                                 ft->array.size >= 0 && !ft->array.is_bounded, ft };
         arrput(ms, m);
     }
     return ms;
@@ -638,6 +638,31 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     }
     SOA("}\n");
 
+    /* An element written over one that is there: the write, after a look for
+     * a view of bytes that lie in the element itself (#3081). */
+    SOA("static inline void @_viewed(const @ *self, int64_t i, int64_t n) {\n"
+        "  (void)self; (void)i; (void)n;\n");
+    EACH {
+        if (!ms[f].type) continue;
+        Iron_StrBuf cols = iron_strbuf_create(128), rows = iron_strbuf_create(128);
+        char base[256], lv[300], row[300];
+        snprintf(base, sizeof(base), "_c%d", f);
+        snprintf(lv, sizeof(lv), "_c%d[0]", f);
+        snprintf(row, sizeof(row), "_r[0].%s", ms[f].name);
+        if (emit_view_rows_check(&cols, 2, ctx, base, "n", ms[f].type, lv, 0, 0)) {
+            emit_view_rows_check(&rows, 2, ctx, "_r", "n", ms[f].type, row, 0, 0);
+            iron_strbuf_appendf(sb,
+                "  if (self->soa) {\n    __typeof__(((%s *)0)->%s) *_c%d = &Iron_List_%s_col%d(self)[i];\n%s"
+                "  } else {\n    %s *_r = &self->items[i];\n%s  }\n",
+                m, ms[f].name, f, m, f, iron_strbuf_get(&cols), m, iron_strbuf_get(&rows));
+        }
+        iron_strbuf_free(&cols);
+        iron_strbuf_free(&rows);
+    }
+    SOA("}\n"
+        "static inline void @_store(@ *self, int64_t i, $ v) {\n"
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n}\n");
+
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,
         "static inline __typeof__(((%s *)0)->%s) *Iron_List_%s_field_%s(Iron_List_%s self, int64_t i) {\n"
@@ -676,6 +701,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "  iron_lent_guard_object(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s));\n",
         m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
+    /* A round of a loop over the list notes where the element at index i
+     * is (iron_lent_track_row, #3106): member by member in columns. */
+    SOA("static inline void @_lent_track(@ self, int64_t i, const void *key, IronLentParts parts) {\n"
+        "  if (!self.soa) { iron_lent_track_span(key, (const void *)&self.items[i], sizeof($), 1, (const void *)self.items, parts); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_track_row(key, (const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), offsetof(%s, %s), sizeof(%s), (const void *)self.items, parts);\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name, m);
     SOA("}\n");
 
     /* Does the element at index i lie inside bytes an operation reads a
@@ -735,7 +769,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("static inline $ @_read_ref($ *p) { IronRowRef r; "
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
-        "if (iron_row_find(p, &r)) @_write((@ *)r.list, r.index, value); else *p = value; }\n");
+        "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, value); else *p = value; }\n");
     /* What a write through such a place writes into, for the question a
      * store asks about memory an operation reads (#2876): the row where
      * its first member lies, the place itself otherwise. */
@@ -813,7 +847,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * list (`_left`, #3042). */
     SOA("static void @_left(@ *self, int64_t i) {\n");
     EACH iron_strbuf_appendf(sb,
-        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n", m, f, m, f);
+        "  IRON_VIEW_RANGE_CHECK(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d);\n"
+        "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[i], NULL, Iron_List_%s_S%d);\n",
+        m, f, m, f, m, f, m, f);
     SOA("}\n");
     SOA("static void @_move(@ *self, int64_t dst, int64_t src, int64_t count) {\n"
         "  if (count <= 0) return;\n"
@@ -821,10 +857,12 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "    iron_mem_move(&self->items[dst], &self->items[src], (size_t)count * sizeof($));\n"
         "    return;\n  }\n");
     EACH iron_strbuf_appendf(sb,
+        "  IRON_VIEW_SHIFT_CHECK(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
+        " (size_t)count * Iron_List_%s_S%d);\n"
         "  IRON_LENT_TRACK_MOVED(&Iron_List_%s_col%d(self)[src], &Iron_List_%s_col%d(self)[dst],"
         " (size_t)count * Iron_List_%s_S%d);\n"
         "  iron_mem_move(&Iron_List_%s_col%d(self)[dst], &Iron_List_%s_col%d(self)[src],"
-        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f);
+        " (size_t)count * Iron_List_%s_S%d);\n", m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f, m, f);
     SOA("}\n");
 
     /* Construction and capacity. Growing a soa list moves every column to
@@ -879,7 +917,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "void @_set(@ *self, int64_t i, $ v) {\n"
         "  if ((uint64_t)i >= (uint64_t)self->count)\n"
         "    iron_panic_index_oob(\"Iron_List_$_set\", 0, i, self->count);\n"
-        "  @_write(self, i, v);\n}\n"
+        "  @_store(self, i, v);\n}\n"
         "$ @_pop(@ *self) {\n"
         "  if (self->count <= 0) iron_panic_index_oob(\"Iron_List_$_pop\", 0, -1, self->count);\n"
         "  if (self->soa) IRON_LIST_COLUMNS_CHECK(self->items);\n"
@@ -920,8 +958,8 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         m, f, m, f);
     SOA("  for (int64_t i = 0, j = self->count - 1; i < j; i++, j--) {\n"
         "    $ t = @_read(*self, i);\n"
-        "    @_write(self, i, @_read(*self, j));\n"
-        "    @_write(self, j, t);\n"
+        "    @_store(self, i, @_read(*self, j));\n"
+        "    @_store(self, j, t);\n"
         "  }\n}\n"
         "int64_t @_len(const @ *self) { return self->count; }\n");
 
@@ -932,6 +970,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
      * elements, in either layout, #543.) */
     SOA("void @_clear(@ *self) {\n"
         "  IRON_LIST_PIN_CHECK(self->items);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  if (self->soa) IRON_VIEW_RANGE_CHECK(Iron_List_%s_col%d(self), (size_t)self->count * Iron_List_%s_S%d);\n",
+        m, f, m, f);
     /* The elements end out of the list's reach (#2009, IRON_LIST_WALK_BEGIN). */
     if (drop)
         SOA("  IRON_LIST_WALK_BEGIN(self);\n"
@@ -1628,7 +1669,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
 }
 
 /* Check if any type_decl's object extends the given name */
-static bool ir_has_subtype(IronLIR_Module *module, const char *name) {
+bool ir_has_subtype(IronLIR_Module *module, const char *name) {
     for (int i = 0; i < module->type_decl_count; i++) {
         IronLIR_TypeDecl *td = module->type_decls[i];
         if (td->kind != IRON_LIR_TYPE_OBJECT) continue;
@@ -2014,17 +2055,22 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         /* `==` on the enum: equal tags, then equal payload fields of the
          * active variant. Emitted when every payload type has an equality
          * (numbers, Bool, String, enums); the checker rejects `==` on the
-         * others. A boxed payload is the same enum behind a pointer. */
+         * others. A boxed payload is the same enum behind a pointer. The
+         * comparison that calls itself takes addresses: by value LLVM's loop
+         * of it wrote each cell over the caller's operands (#3453). */
         {
             if (iron_type_enum_has_equality(td->type)) {
                 Iron_StrBuf eq = iron_strbuf_create(256);
-                iron_strbuf_appendf(&eq, "static inline bool %s_eq(%s a, %s b);\n",
+                iron_strbuf_appendf(&eq, "static inline bool %s_eq_at(const %s *a, const %s *b);\n",
                                     mangled, mangled, mangled);
                 iron_strbuf_appendf(&eq,
-                    "static inline bool %s_eq(%s a, %s b) {\n"
+                    "static inline bool %s_eq(%s a, %s b) { return %s_eq_at(&a, &b); }\n"
+                    "static inline bool %s_eq_at(const %s *a, const %s *b) {\n"
                     "    if (%s != %s) return false;\n"
-                    "    switch (%s) {\n", mangled, mangled, mangled, emit_enum_tag(ctx, td->type, "a"),
-                    emit_enum_tag(ctx, td->type, "b"), emit_enum_tag(ctx, td->type, "a"));
+                    "    switch (%s) {\n",
+                    mangled, mangled, mangled, mangled, mangled, mangled, mangled,
+                    emit_enum_tag(ctx, td->type, "(*a)"), emit_enum_tag(ctx, td->type, "(*b)"),
+                    emit_enum_tag(ctx, td->type, "(*a)"));
                 for (int j = 0; j < ed->variant_count; j++) {
                     Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
                     if (ev->payload_count <= 0) continue;
@@ -2038,17 +2084,17 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                                      td->type->enu.payload_is_boxed[j] &&
                                      td->type->enu.payload_is_boxed[j][k];
                         const char *pc = emit_type_to_c(pt, ctx);
-                        const char *star = boxed ? "*" : "";
+                        const char *star = boxed ? "*" : "", *addr = boxed ? "" : "&";
                         if (pt->kind == IRON_TYPE_STRING) {
                             iron_strbuf_appendf(&eq,
-                                " && iron_string_equals(&a.data.%s._%d, &b.data.%s._%d)",
+                                " && iron_string_equals(&a->data.%s._%d, &b->data.%s._%d)",
                                 variant_c, k, variant_c, k);
                         } else if (pt->kind == IRON_TYPE_ENUM && pt->enu.decl &&
                                    pt->enu.decl->has_payloads) {
-                            iron_strbuf_appendf(&eq, " && %s_eq(%sa.data.%s._%d, %sb.data.%s._%d)",
-                                                pc, star, variant_c, k, star, variant_c, k);
+                            iron_strbuf_appendf(&eq, " && %s_eq_at(%sa->data.%s._%d, %sb->data.%s._%d)",
+                                                pc, addr, variant_c, k, addr, variant_c, k);
                         } else {
-                            iron_strbuf_appendf(&eq, " && %sa.data.%s._%d == %sb.data.%s._%d",
+                            iron_strbuf_appendf(&eq, " && %sa->data.%s._%d == %sb->data.%s._%d",
                                                 star, variant_c, k, star, variant_c, k);
                         }
                     }
