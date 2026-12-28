@@ -193,6 +193,46 @@ patch object JsonNative {
                                  var string_mask: UInt64, var atom: UInt64,
                                  var special: UInt64, var special_quotes: UInt64) -> UInt64 {}
     static func scan(text: String, max_depth: Int, max_bytes: Int) -> JsonTape {}
+    static func reader_start(var r: JsonReader) {}
+    static func reader_begin_object(var r: JsonReader) -> Bool {}
+    static func reader_begin_array(var r: JsonReader) -> Bool {}
+    static func reader_next_item(var r: JsonReader) -> Bool {}
+    static func reader_next_key(var r: JsonReader) -> String? {}
+    static func reader_string(var r: JsonReader) -> String? {}
+    static func reader_int(var r: JsonReader) -> Int? {}
+    static func reader_float(var r: JsonReader) -> Float? {}
+    static func reader_bool(var r: JsonReader) -> Bool? {}
+    static func reader_string_or(var r: JsonReader, fallback: String) -> String {}
+    static func reader_int_or(var r: JsonReader, fallback: Int) -> Int {}
+    static func reader_float_or(var r: JsonReader, fallback: Float) -> Float {}
+    static func reader_bool_or(var r: JsonReader, fallback: Bool) -> Bool {}
+    static func reader_skip(var r: JsonReader) {}
+    //iron:lends
+    static func reader_key_bytes(var r: JsonReader) -> Bytes {}
+    //iron:lends
+    static func reader_string_bytes(var r: JsonReader) -> Bytes {}
+    static func reader_value_end(text: Bytes, pos: Int) -> Int {}
+    static func stream_start(var s: JsonStream) {}
+    static func stream_begin_object(var s: JsonStream) -> Bool {}
+    static func stream_begin_array(var s: JsonStream) -> Bool {}
+    static func stream_next_item(var s: JsonStream) -> Bool {}
+    static func stream_next_key(var s: JsonStream) -> String? {}
+    static func stream_string(var s: JsonStream) -> String? {}
+    static func stream_int(var s: JsonStream) -> Int? {}
+    static func stream_float(var s: JsonStream) -> Float? {}
+    static func stream_bool(var s: JsonStream) -> Bool? {}
+    static func stream_string_or(var s: JsonStream, fallback: String) -> String {}
+    static func stream_int_or(var s: JsonStream, fallback: Int) -> Int {}
+    static func stream_float_or(var s: JsonStream, fallback: Float) -> Float {}
+    static func stream_bool_or(var s: JsonStream, fallback: Bool) -> Bool {}
+    static func stream_skip(var s: JsonStream) {}
+    //iron:lends
+    static func stream_key_bytes(var s: JsonStream) -> Bytes {}
+    //iron:lends
+    static func stream_string_bytes(var s: JsonStream) -> Bytes {}
+    static func stream_value_end(var s: JsonStream) -> Int {}
+    static func stream_finish(var s: JsonStream) -> Bool {}
+    static func stream_end(state: Int) {}
     static func ascii_string(bytes: Bytes) -> String {}
     static func copy_string(bytes: Bytes) -> String {}
     static func read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> String {}
@@ -4156,7 +4196,7 @@ object JsonDoc {
 
 -- ── JsonReader: decoding without a tree ───────────────────────────────────
 
-/// A pull reader over a parsed document: walk it value by value and copy
+/// A pull reader over a checked document: walk it value by value and copy
 /// what you need into your own objects, without building a Json tree.
 /// Typed reads consume the next value; when it has another type they skip
 /// it and return null, so a decoder can ignore what it does not expect.
@@ -4180,204 +4220,312 @@ object JsonDoc {
 ///         }
 ///     }
 object JsonReader {
-    val storage: shared JsonDocStorage
+    // The steps are in iron_json_reader.h, and the layout must match
+    // Iron_JsonReader in iron_json.h: the checked text, the first
+    // byte of the next token, a bit per open container (the innermost lowest,
+    // 1 for an object), how many of those bits are known, what the next
+    // token is, as a tape opcode, when that is an Int its value and the
+    // end of its text, and what the last lent read decoded.
+    val text: String
     var pos: Int
-    var si: Int
-    var fi: Int
+    var containers: UInt64
+    var known: Int
+    var next: Int
+    var number: Int
+    var end: Int
+    var decoded: String
 
-    init at_start(storage: shared JsonDocStorage) {
-        self.storage = storage
+    init at_start(text: String) {
+        self.text = text
         self.pos = 0
-        self.si = 0
-        self.fi = 0
+        self.containers = 0
+        self.known = 0
+        self.next = 8
+        self.number = 0
+        self.end = 0
+        self.decoded = ""
+        JsonNative.reader_start(self)
     }
 
-    /// Scan strict RFC 8259 JSON with the default limits.
+    // The same without a first step: what a JsonStream walks with.
+    init unread(text: String) {
+        self.text = text
+        self.pos = 0
+        self.containers = 0
+        self.known = 0
+        self.next = 8
+        self.number = 0
+        self.end = 0
+        self.decoded = ""
+    }
+
+    /// Check strict RFC 8259 JSON with the default limits.
     static func parse(text: String) -> Result[JsonReader, JsonError] {
         return JsonReader.with_limits(text, Json.default_limits())
     }
 
-    /// Scan strict RFC 8259 JSON within `limits`.
+    /// Check strict RFC 8259 JSON within `limits`.
     static func with_limits(text: String, limits: JsonLimits) -> Result[JsonReader, JsonError] {
-        val storage = shared JsonDocStorage(JsonNative.scan(text, limits.max_depth, limits.max_bytes))
-        if storage.tape.error != 0 {
-            return Result.Err(Json.error_of(storage.tape))
+        if not Json.validate_with(text, limits) {
+            // The scanner says what is wrong, and where.
+            val tape = JsonNative.scan(text, limits.max_depth, limits.max_bytes)
+            if tape.error != 0 { return Result.Err(Json.error_of(tape)) }
         }
-        return Result.Ok(JsonReader.at_start(storage))
-    }
-
-    readonly func op() -> Int {
-        if self.pos < self.storage.tape.ops.len() {
-            return self.storage.tape.ops[self.pos]
-        }
-        return 8
+        return Result.Ok(JsonReader.at_start(text))
     }
 
     /// The type of the next value; Null also at the end of an array or
     /// object (see `next_item` / `next_key`).
     readonly func peek() -> JsonKind {
-        return Json.kind_from_op(self.op())
+        return Json.kind_from_op(self.next)
     }
 
     /// Enter an object; false (and the value is skipped) when the next
     /// value is not an object.
-    func begin_object() -> Bool {
-        if self.op() == 7 {
-            self.pos += 1
-            return true
-        }
-        self.skip()
-        return false
-    }
+    func begin_object() -> Bool { return JsonNative.reader_begin_object(self) }
 
     /// The next key of the current object, or null at its end (which
     /// leaves the object).
-    func next_key() -> String? {
-        val op = self.op()
-        if op == 9 {
-            val k = self.storage.tape.strs[self.si]
-            self.si += 1
-            self.pos += 1
-            return k
-        }
-        if op == 8 {
-            self.pos += 1
-        }
-        return null
-    }
+    func next_key() -> String? { return JsonNative.reader_next_key(self) }
 
     /// Enter an array; false (and the value is skipped) when the next
     /// value is not an array.
-    func begin_array() -> Bool {
-        if self.op() == 6 {
-            self.pos += 1
-            return true
-        }
-        self.skip()
-        return false
-    }
+    func begin_array() -> Bool { return JsonNative.reader_begin_array(self) }
 
     /// Whether the current array has another element; false at its end
     /// (which leaves the array).
-    func next_item() -> Bool {
-        val op = self.op()
-        if op == 8 {
-            self.pos += 1
-            return false
-        }
-        return self.pos < self.storage.tape.ops.len()
-    }
+    func next_item() -> Bool { return JsonNative.reader_next_item(self) }
 
-    func int() -> Int? {
-        if self.op() == 3 {
-            val v = self.storage.tape.ops[self.pos + 1]
-            self.pos += 2
-            return v
-        }
-        self.skip()
-        return null
-    }
+    func int() -> Int? { return JsonNative.reader_int(self) }
 
     /// A Float, or an Int converted to Float.
-    func float() -> Float? {
-        val op = self.op()
-        if op == 4 {
-            val v = self.storage.tape.floats[self.fi]
-            self.fi += 1
-            self.pos += 1
-            return v
-        }
-        if op == 3 {
-            val v = self.storage.tape.ops[self.pos + 1]
-            self.pos += 2
-            return Json.integer_float(v)
-        }
-        self.skip()
-        return null
-    }
+    func float() -> Float? { return JsonNative.reader_float(self) }
 
-    func string() -> String? {
-        if self.op() == 5 {
-            val v = self.storage.tape.strs[self.si]
-            self.si += 1
-            self.pos += 1
-            return v
-        }
-        self.skip()
-        return null
-    }
+    func string() -> String? { return JsonNative.reader_string(self) }
 
-    func bool() -> Bool? {
-        val op = self.op()
-        if op == 1 or op == 2 {
-            self.pos += 1
-            return op == 2
-        }
-        self.skip()
-        return null
-    }
+    func bool() -> Bool? { return JsonNative.reader_bool(self) }
 
-    func int_or(fallback: Int) -> Int {
-        val v = self.int()
-        if v != null {
-            return v
-        }
-        return fallback
-    }
+    func int_or(fallback: Int) -> Int { return JsonNative.reader_int_or(self, fallback) }
 
-    func float_or(fallback: Float) -> Float {
-        val v = self.float()
-        if v != null {
-            return v
-        }
-        return fallback
-    }
+    func float_or(fallback: Float) -> Float { return JsonNative.reader_float_or(self, fallback) }
 
-    func string_or(fallback: String) -> String {
-        val v = self.string()
-        if v != null {
-            return v
-        }
-        return fallback
-    }
+    func string_or(fallback: String) -> String { return JsonNative.reader_string_or(self, fallback) }
 
-    func bool_or(fallback: Bool) -> Bool {
-        val v = self.bool()
-        if v != null {
-            return v
-        }
-        return fallback
-    }
+    func bool_or(fallback: Bool) -> Bool { return JsonNative.reader_bool_or(self, fallback) }
 
     /// The next value as a Json tree, or null at the end of an array, of
     /// an object or of the document.
     func value() -> Json? {
-        if self.op() == 8 or self.pos >= self.storage.tape.ops.len() {
-            return null
-        }
-        val (v, p, s, f) = Json.build_at(self.storage.tape, self.pos, self.si, self.fi)
-        self.pos = p
-        self.si = s
-        self.fi = f
-        return v
+        val op = self.next
+        if op == 8 { return null }
+        if op == 3 { return Json.int(self.int_or(0)) }
+        if op == 4 { return Json.float(self.float_or(0.0)) }
+        if op == 5 { return Json.str(self.string_or("")) }
+        val start = self.pos
+        self.skip()
+        if op == 1 or op == 2 { return Json.bool(op == 2) }
+        if op != 6 and op != 7 { return Json.null() }
+        val end = JsonNative.reader_value_end(self.text.bytes(), start)
+        val limits = JsonLimits(4096, -1)
+        return Json.parse_with(self.text.byte_slice(start, end), limits).expect("a part of a checked document")
     }
 
     /// Skip the next value, with everything nested in it. Does nothing at
     /// the end of an array or object.
-    func skip() {
-        Json.skip_at(self.storage.tape, self.pos, self.si, self.fi)
-    }
+    func skip() { JsonNative.reader_skip(self) }
+
+    /// The next key of the current object without a copy: its text where
+    /// it is, or decoded into the reader when it has an escape. The bytes
+    /// are the reader's: they are gone with its next step, and reading
+    /// them after it is an error (E0370). Stops the program where there is
+    /// no key: `while r.next_item()` asks first.
+    //iron:lends
+    func key_bytes() -> Bytes { return JsonNative.reader_key_bytes(self) }
+
+    /// The next value, a string, lent as `key_bytes()` lends a key. Stops
+    /// the program when it is not a string: ask `peek()` first.
+    //iron:lends
+    func string_bytes() -> Bytes { return JsonNative.reader_string_bytes(self) }
 }
 
 patch object JsonReader {
     /// Consume a null; false (consuming nothing) when the next value is
     /// not null.
     func null() -> Bool {
-        if self.op() == 0 {
-            self.pos += 1
+        if self.next == 0 {
+            self.skip()
             return true
         }
         return false
+    }
+}
+
+-- ── JsonStream: reading before the end was checked ─────────────────────────
+
+/// A reader that checks the text as it goes through it, made by
+/// `JsonReader.stream`. It has the methods of `JsonReader` and one more:
+///
+///     var r = JsonReader.stream(text)
+///     while r.next_item() { ... }
+///     try r.finish()
+///
+/// The values it gives are those `JsonReader.parse` would have given, but
+/// they come before anything is known about the rest of the text: a program
+/// may have acted on the first half of a document that turns out to be
+/// broken. Use `JsonReader.parse` unless that is acceptable. After an error
+/// every read gives the end of its container, so only `finish()` tells a
+/// broken document from a short one. It has to be called on every way out,
+/// and its result has to be used: both are errors otherwise, and a reader
+/// the compiler cannot follow stops the program when it ends unfinished.
+nocopy object JsonStream {
+    // The layout must match Iron_JsonStream in iron_json.h: the walk, whose
+    // `known` is the depth, the containers beyond the innermost 64, the
+    // limits, and the state (0 reading, 1 an error was found, 2 finished).
+    var r: JsonReader
+    var outer: [UInt64]
+    var max_depth: Int
+    var max_bytes: Int
+    var state: Int
+
+    init over(text: String, limits: JsonLimits) {
+        self.r = JsonReader.unread(text)
+        self.outer = []
+        self.max_depth = limits.max_depth
+        if limits.max_depth < 1 { self.max_depth = 1 }
+        if limits.max_depth > 4096 { self.max_depth = 4096 }
+        self.max_bytes = limits.max_bytes
+        self.state = 0
+        if limits.max_bytes >= 0 and text.byte_len() > limits.max_bytes {
+            self.r.pos = text.byte_len()
+            self.state = 1
+        } else {
+            JsonNative.stream_start(self)
+        }
+    }
+
+    drop {
+        JsonNative.stream_end(self.state)
+    }
+
+    /// The type of the next value; Null also at the end of an array or
+    /// object, and after an error.
+    readonly func peek() -> JsonKind {
+        if self.state == 2 { JsonStream.used_after_finish() }
+        return Json.kind_from_op(self.r.next)
+    }
+
+    static func used_after_finish() {
+        assert(false, "JsonStream: used after finish()")
+    }
+
+    /// Enter an object; false (and the value is skipped) when the next
+    /// value is not an object.
+    func begin_object() -> Bool { return JsonNative.stream_begin_object(self) }
+
+    /// The next key of the current object, or null at its end (which
+    /// leaves the object).
+    func next_key() -> String? { return JsonNative.stream_next_key(self) }
+
+    /// Enter an array; false (and the value is skipped) when the next
+    /// value is not an array.
+    func begin_array() -> Bool { return JsonNative.stream_begin_array(self) }
+
+    /// Whether the current array has another element, or the current object
+    /// another member; false at its end (which leaves it).
+    func next_item() -> Bool {
+        if self.r.next != 8 { return true }
+        return JsonNative.stream_next_item(self)
+    }
+
+    func int() -> Int? { return JsonNative.stream_int(self) }
+
+    /// A Float, or an Int converted to Float.
+    func float() -> Float? { return JsonNative.stream_float(self) }
+
+    func string() -> String? { return JsonNative.stream_string(self) }
+
+    func bool() -> Bool? { return JsonNative.stream_bool(self) }
+
+    func int_or(fallback: Int) -> Int { return JsonNative.stream_int_or(self, fallback) }
+
+    func float_or(fallback: Float) -> Float { return JsonNative.stream_float_or(self, fallback) }
+
+    func string_or(fallback: String) -> String { return JsonNative.stream_string_or(self, fallback) }
+
+    func bool_or(fallback: Bool) -> Bool { return JsonNative.stream_bool_or(self, fallback) }
+
+    /// The next value as a Json tree, or null at the end of an array, of
+    /// an object or of the text, and when the value is broken.
+    func value() -> Json? {
+        val op = self.r.next
+        if op == 8 {
+            if self.state == 2 { JsonStream.used_after_finish() }
+            return null
+        }
+        if op == 3 { return Json.int(self.int_or(0)) }
+        if op == 4 { return Json.float(self.float_or(0.0)) }
+        if op == 5 { return Json.str(self.string_or("")) }
+        val start = self.r.pos
+        val end = JsonNative.stream_value_end(self)
+        if end == 0 { return null }
+        if op == 1 or op == 2 { return Json.bool(op == 2) }
+        if op != 6 and op != 7 { return Json.null() }
+        val limits = JsonLimits(4096, -1)
+        return Json.parse_with(self.r.text.byte_slice(start, end), limits).expect("a part of a checked text")
+    }
+
+    /// Skip the next value, with everything nested in it, and check it.
+    /// Does nothing at the end of an array or object.
+    func skip() { JsonNative.stream_skip(self) }
+
+    /// The next key of the current object without a copy: its text where
+    /// it is, or decoded into the reader when it has an escape. The bytes
+    /// are the reader's: they are gone with its next step, and reading
+    /// them after it is an error (E0370). Stops the program where there is
+    /// no key: `while r.next_item()` asks first.
+    //iron:lends
+    func key_bytes() -> Bytes { return JsonNative.stream_key_bytes(self) }
+
+    /// The next value, a string, lent as `key_bytes()` lends a key. Stops
+    /// the program when it is not a string: ask `peek()` first.
+    //iron:lends
+    func string_bytes() -> Bytes { return JsonNative.stream_string_bytes(self) }
+
+    /// Check the rest of the text and end the reader. The error is the one
+    /// `JsonReader.parse` gives for this text.
+    //iron:must_end
+    func finish() -> Result[Void, JsonError] {
+        if JsonNative.stream_finish(self) { return Result.Ok() }
+        val tape = JsonNative.scan(self.r.text, self.max_depth, self.max_bytes)
+        assert(tape.error != 0, "JsonStream: the two checks of a text do not agree")
+        return Result.Err(Json.error_of(tape))
+    }
+}
+
+patch object JsonStream {
+    /// Consume a null; false (consuming nothing) when the next value is
+    /// not null.
+    func null() -> Bool {
+        if self.r.next == 0 {
+            self.skip()
+            return true
+        }
+        if self.state == 2 { JsonStream.used_after_finish() }
+        return false
+    }
+}
+
+patch object JsonReader {
+    /// A reader that checks the text as it goes through it, with the
+    /// default limits: see `JsonStream` for what that means to a program.
+    /// `JsonReader.parse` checks the whole text first.
+    static func stream(text: String) -> JsonStream {
+        return JsonStream.over(text, Json.default_limits())
+    }
+
+    /// The same within `limits`.
+    static func stream_with_limits(text: String, limits: JsonLimits) -> JsonStream {
+        return JsonStream.over(text, limits)
     }
 }
 

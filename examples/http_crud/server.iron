@@ -137,6 +137,8 @@ func io_reason(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> "{path}: larger than {limit} bytes"
         IOError.DiskFull(path, written) -> "{path}: no space left after {written} bytes"
         IOError.Closed(path) -> "{path}: the file was closed"
+        IOError.Changed(path) -> "{path}: the file changed while it was mapped"
+        IOError.Unsupported(path) -> "{path}: the file cannot be mapped"
         IOError.Other(path, code, message) -> "{path}: {message} (system error {code})"
     }
 }

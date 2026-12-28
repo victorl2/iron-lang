@@ -1,0 +1,8 @@
+import io
+
+func head(path: String) -> Bytes {
+    val file = MappedFile.open(path).expect("maps")
+    return file.bytes().slice(0, 4)
+}
+
+func main() { println("{head("x").len()}") }

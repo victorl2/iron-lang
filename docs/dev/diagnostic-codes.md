@@ -133,7 +133,7 @@ the invalid internal state being reported.
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | An access or arithmetic operation on an opaque unchecked pointer. | Read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
-| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
+| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps`, or the program's `[vendor.NAME] caps`, does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
 | E0385 | `IRON_ERR_CAPS_HINT` | Malformed or misplaced `//iron:caps`, or a `caps` in `iron.toml` that is not a capability list. | `//iron:caps disk`; `//iron:caps none` above an `extern func`. | emitted |
 | E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
 | E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
@@ -153,6 +153,9 @@ the invalid internal state being reported.
 | E0312 | `IRON_ERR_INDEX_OUT_OF_BOUNDS` | Constant index is outside a fixed collection. | Read `[1, 2][3]`. | emitted |
 | E0313 | `IRON_ERR_INVALID_SLICE_BOUNDS` | Constant slice bounds are invalid. | Slice `xs[3..1]`. | emitted |
 | E0314 | `IRON_ERR_POSSIBLY_UNINITIALIZED` | `var` may be read before assignment. | `var n: Int` then print `n`. | emitted |
+| E0315 | `IRON_ERR_MUST_END_OPEN` | A value whose type the library wants ended by a call (a `JsonStream` by `finish()`) can end without it: on some way out of its block, by being given another value, where it is made and not bound, or in a `heap` or leaked value. | `var r = JsonReader.stream(text)`, then an early `return` before `r.finish()`. | emitted |
+| E0316 | `IRON_ERR_MUST_END_RESULT` | The result of that call is not used. Takes the place of W0620, since `val _ =` is not a way out here. | `r.finish()` as a statement. | emitted |
+| E0317 | `IRON_ERR_MUST_END_AFTER` | The value is used after that call, or the call is made on a parameter or a capture, which the function does not own. | `try r.finish()`, then `r.int_or(0)`. | emitted |
 | E0320 | `IRON_ERR_CROSS_MODULE_PRIVATE` | Another file uses a non-public declaration, or a program uses a name private to the standard library (`src/analyzer/stdlib_private.c`). | Call a private function from a sibling file; read `handle` of a `Pool`. | emitted |
 | E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
@@ -248,7 +251,7 @@ the invalid internal state being reported.
 | W0617 | `IRON_WARN_UNKNOWN_IRON_HINT` | Compiler hint is unknown or does not apply to that declaration. | Put `//iron:fusable` above a function. | emitted |
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
 | W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
-| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` used as a statement: the `Err` it may carry is dropped. | `IO.delete_file(path)` on a line of its own. | emitted |
+| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` that nothing reads: the `Err` it may carry is dropped. It is used as a statement, returned by a task that nothing awaits, or held by a local name that is never read. | `IO.delete_file(path)` on a line of its own; `spawn("a") { return f() }` for an `f` that returns a `Result`; `val r = f()` and no use of `r`. | emitted |
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |

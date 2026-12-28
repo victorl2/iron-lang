@@ -10,12 +10,14 @@
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
 #include "analyzer/take_check.h"
+#include "analyzer/must_end.h"
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
 #include "analyzer/borrow.h"
 #include "analyzer/effects.h"
 #include "analyzer/unused_var.h"
+#include "analyzer/unread_result.h"
 #include "analyzer/match_value.h"
 #include "analyzer/escape.h"
 #include "analyzer/concurrency.h"
@@ -363,6 +365,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     /* Step 3.52: a binding moved by take() is not used again (#1473). */
     iron_take_check(program, arena, diags, cancel_flag);
 
+    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
+     * finish()) is, on every path, and the result is used (#3332). */
+    iron_must_end_check(program, arena, diags, cancel_flag);
+
     /* Step 3.55: lists get new owners only as fresh values (#174). */
     iron_list_ownership_check(program, arena, diags, cancel_flag);
 
@@ -388,6 +394,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * tree the resolver has seen, including ones with prior errors.
      * Cancellation polled at per-function boundary inside the pass. */
     iron_unused_var_check(program, result.global_scope, arena, diags, cancel_flag);
+
+    /* Step 3.7: a Result, or a task that returns one, under a name that is
+     * never read (W0620, #3274). */
+    iron_unread_result_check(program, arena, diags, cancel_flag);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 

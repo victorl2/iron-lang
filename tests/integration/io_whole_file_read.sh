@@ -52,6 +52,8 @@ func describe(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> { return "TooLarge({path}, {limit})" }
         IOError.DiskFull(path, written) -> { return "DiskFull({path}, {written})" }
         IOError.Closed(path) -> { return "Closed({path})" }
+        IOError.Changed(path) -> { return "Changed({path})" }
+        IOError.Unsupported(path) -> { return "Unsupported({path})" }
         IOError.Other(path, number, message) -> { return "Other({path}, {number}, {message})" }
     }
 }
