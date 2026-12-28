@@ -34,7 +34,7 @@
 
 #include "unity.h"
 
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/store/document.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"

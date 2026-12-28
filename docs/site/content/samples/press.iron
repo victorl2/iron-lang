@@ -1,0 +1,9 @@
+func main() {
+    val stride = 2
+    for i in range(8) {
+        val billet = i + 1
+        if billet % stride == 0 {
+            println("Stamp {billet}")
+        }
+    }
+}

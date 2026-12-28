@@ -1,0 +1,32 @@
+-- An object declared `nocopy` in the variable of a loop, given to a
+-- parameter of its own type, is the loop's copy of it (#3106): a change of
+-- the one in the list stops the program.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host] = [Host(1), Host(2)]
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func main() {
+    for h in hosts {
+        println("open {use(h.c, func() { hosts[0].c.close() })}")
+    }
+}
