@@ -259,6 +259,49 @@ static void capture_keeps_optional(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap
     if (st && st->kind == IRON_TYPE_NULLABLE) cap->type = st;
 }
 
+/* A read of the binding `var_id` of a type match arm: the subject, seen as
+ * the type the arm names. */
+static IronHIR_Expr *type_view_read(IronHIR_LowerCtx *ctx, IronHIR_VarId var_id, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    __typeof__(ctx->type_views[0].value) tv = hmget(ctx->type_views, var_id);
+    IronHIR_Expr *subj = iron_hir_expr_ident(mod, tv.subj, tv.subj_name, tv.subj_type, span);
+    if (tv.view) {
+        IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
+        if (!use) iron_oom_abort("hir_lower.c: type view use");
+        use->expr = subj;
+        use->next = tv.view->let.view_uses;
+        tv.view->let.view_uses = use;
+    }
+    return iron_hir_expr_cast(mod, subj, tv.target, span);
+}
+
+/* The bindings of the enclosing scope that a lambda, a task or a parallel
+ * loop captures. The binding of a type match arm has no storage: it is
+ * captured as a read of the subject (`*reads`), and the subject is the
+ * variable the capture names (#1930: the capture named the binding, which
+ * no code had given a value). */
+static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *captures,
+                                       int count, Iron_Span span, IronHIR_CaptureReads *reads) {
+    IronHIR_VarId *ids = NULL;
+    *reads = NULL;
+    for (int c = 0; captures && c < count; c++) {
+        IronHIR_VarId vid = lookup_var(ctx, captures[c].name);
+        capture_keeps_optional(ctx, &captures[c], vid);
+        if (vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0) {
+            if (!*reads) {
+                *reads = (IronHIR_Expr **)iron_arena_alloc(
+                    ctx->module->arena, (size_t)count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
+                if (!*reads) iron_oom_abort("hir_lower.c:resolve_captures");
+                memset(*reads, 0, (size_t)count * sizeof(IronHIR_Expr *));
+            }
+            (*reads)[c] = type_view_read(ctx, vid, span);
+            vid = hmget(ctx->type_views, vid).subj;
+        }
+        arrput(ids, vid);
+    }
+    return ids;
+}
+
 /* ── Defer management ────────────────────────────────────────────────────── */
 
 static void push_defer_scope_hir(IronHIR_LowerCtx *ctx) {
@@ -389,6 +432,15 @@ static bool narrowed_is_unwrap(Iron_Type *decl, Iron_Type *narrowed) {
     return decl && decl->kind == IRON_TYPE_NULLABLE && narrowed &&
            narrowed->kind != IRON_TYPE_NULLABLE && narrowed->kind != IRON_TYPE_NULL &&
            narrowed->kind != IRON_TYPE_ERROR;
+}
+
+/* The binding itself, where a null check or a type test narrowed it: what is
+ * freed is its allocation (#2800). */
+static IronHIR_Expr *narrowed_binding(IronHIR_Expr *e) {
+    while (e && e->kind == IRON_HIR_EXPR_CAST && e->cast.value &&
+           (e->cast.value->kind == IRON_HIR_EXPR_CAST || e->cast.value->kind == IRON_HIR_EXPR_IDENT))
+        e = e->cast.value;
+    return e;
 }
 
 static bool global_is_destructure(Iron_Node *decl) {
@@ -1647,13 +1699,8 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
 
     /* Resolve capture VarIds from current (outer) scope while it is live */
     if (ss->capture_count > 0 && ss->captures) {
-        IronHIR_VarId *cap_var_ids = NULL;
-        for (int c = 0; c < ss->capture_count; c++) {
-            IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-            capture_keeps_optional(ctx, &ss->captures[c], vid);
-            arrput(cap_var_ids, vid);
-        }
-        spawn_s->spawn.capture_var_ids = cap_var_ids;
+        spawn_s->spawn.capture_var_ids = resolve_captures(
+            ctx, ss->captures, ss->capture_count, span, &spawn_s->spawn.capture_reads);
         spawn_s->spawn.captures        = ss->captures;
         spawn_s->spawn.capture_count   = ss->capture_count;
     }
@@ -2033,13 +2080,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
             /* Resolve pfor capture VarIds from current (outer) scope while it is live */
             if (fs->pfor_capture_count > 0 && fs->pfor_captures) {
-                IronHIR_VarId *cap_var_ids = NULL;
-                for (int c = 0; c < fs->pfor_capture_count; c++) {
-                    IronHIR_VarId vid = lookup_var(ctx, fs->pfor_captures[c].name);
-                    capture_keeps_optional(ctx, &fs->pfor_captures[c], vid);
-                    arrput(cap_var_ids, vid);
-                }
-                pfor_expr->parallel_for.capture_var_ids = cap_var_ids;
+                pfor_expr->parallel_for.capture_var_ids = resolve_captures(
+                    ctx, fs->pfor_captures, fs->pfor_capture_count, span, &pfor_expr->parallel_for.capture_reads);
                 pfor_expr->parallel_for.captures        = fs->pfor_captures;
                 pfor_expr->parallel_for.capture_count   = fs->pfor_capture_count;
             }
@@ -2673,7 +2715,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Free ──────────────────────────────────────────────────────────────── */
     case IRON_NODE_FREE: {
         Iron_FreeStmt *fs = (Iron_FreeStmt *)node;
-        IronHIR_Expr  *val = lower_expr_hir(ctx, fs->expr);
+        IronHIR_Expr  *val = narrowed_binding(lower_expr_hir(ctx, fs->expr));
         IronHIR_Stmt  *s   = iron_hir_stmt_free(mod, val, span);
         iron_hir_block_add_stmt(blk, s);
         return NULL;
@@ -2682,7 +2724,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     /* ── Leak ──────────────────────────────────────────────────────────────── */
     case IRON_NODE_LEAK: {
         Iron_LeakStmt *ls = (Iron_LeakStmt *)node;
-        IronHIR_Expr  *val = lower_expr_hir(ctx, ls->expr);
+        IronHIR_Expr  *val = narrowed_binding(lower_expr_hir(ctx, ls->expr));
         IronHIR_Stmt  *s   = iron_hir_stmt_leak(mod, val, span);
         iron_hir_block_add_stmt(blk, s);
         return NULL;
@@ -2721,13 +2763,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * ss->captures[]. We resolve each capture name to its outer-scope VarId
          * while the outer scope is still live (Pass 2). */
         if (ss->capture_count > 0 && ss->captures) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < ss->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-                capture_keeps_optional(ctx, &ss->captures[c], vid);
-                arrput(cap_var_ids, vid);
-            }
-            s->spawn.capture_var_ids = cap_var_ids;
+            s->spawn.capture_var_ids = resolve_captures(
+                ctx, ss->captures, ss->capture_count, span, &s->spawn.capture_reads);
             s->spawn.captures        = ss->captures;
             s->spawn.capture_count   = ss->capture_count;
         }
@@ -3038,19 +3075,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_VarId var_id = lookup_var(ctx, id->name);
         if (var_id != IRON_HIR_VAR_INVALID && ctx->type_views &&
             hmgeti(ctx->type_views, var_id) >= 0) {
-            ptrdiff_t tvi = hmgeti(ctx->type_views, var_id);
-            IronHIR_Expr *subj = iron_hir_expr_ident(mod, ctx->type_views[tvi].value.subj,
-                                                     ctx->type_views[tvi].value.subj_name,
-                                                     ctx->type_views[tvi].value.subj_type, span);
-            if (ctx->type_views[tvi].value.view) {
-                IronHIR_Stmt *view = ctx->type_views[tvi].value.view;
-                IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
-                if (!use) iron_oom_abort("hir_lower.c: type view use");
-                use->expr = subj;
-                use->next = view->let.view_uses;
-                view->let.view_uses = use;
-            }
-            return iron_hir_expr_cast(mod, subj, ctx->type_views[tvi].value.target, span);
+            return type_view_read(ctx, var_id, span);
         }
         if (var_id != IRON_HIR_VAR_INVALID) {
             /* A T? binding narrowed to T by a null check reads its payload:
@@ -3715,13 +3740,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         /* Resolve capture VarIds from the current (enclosing) scope */
         if (le->capture_count > 0) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < le->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, le->captures[c].name);
-                arrput(cap_var_ids, vid);
-                capture_keeps_optional(ctx, &le->captures[c], vid);
-            }
-            result->closure.capture_var_ids = cap_var_ids;
+            result->closure.capture_var_ids = resolve_captures(
+                ctx, le->captures, le->capture_count, span, &result->closure.capture_reads);
         }
 
         /* Queue for lifting */
@@ -4413,6 +4433,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             f->is_runtime_stub = is_stub;
             f->is_library_decl = is_library_decl;
             f->from_stdlib = iron_stdlib_origin_classify(md->span.filename) == 1;
+            f->is_user_method = !is_stub && iron_stdlib_origin_classify(md->span.filename) == 0;
             f->source_decl = decl;
             if (md->is_fusible && !is_stub &&
                 iron_stdlib_origin_classify(md->span.filename) == 0) {
@@ -5110,6 +5131,14 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
             /* May activate more globals (fixed point) and queue lambda
              * lifts (processed by pass 3, which runs after this). */
             IronHIR_Expr *init_e = as ? NULL : lower_expr_hir(ctx, init_ast);
+            /* A global made with `heap` lives until the program ends, and
+             * nothing frees it (E0212): the global itself is where the value
+             * is kept, and it is dropped at the end like any other. Kept in
+             * a cell, the handle had no place in the global (#2723), or the
+             * cell was lost once the value was copied out of it (#2650). */
+            while (init_e && (init_e->kind == IRON_HIR_EXPR_HEAP || init_e->kind == IRON_HIR_EXPR_ARENA_ALLOC))
+                init_e = init_e->kind == IRON_HIR_EXPR_HEAP ? init_e->heap.inner
+                                                            : init_e->arena_alloc.inner;
             /* Constant data: initialized statically, no assignment (so it
              * also holds its value before __iron_module_init runs). */
             if (!as && decl->kind == IRON_NODE_VAL_DECL && global_init_is_const(init_e, gtype)) {

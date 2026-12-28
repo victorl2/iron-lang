@@ -11,6 +11,7 @@
  */
 
 #include "iron_runtime.h"
+#include "runtime/iron_sched.h"
 
 #include <stdlib.h>
 #include <limits.h>
@@ -51,6 +52,8 @@ uint64_t Iron_monotonic_now_ms(void) {
 }
 #else
 uint64_t Iron_monotonic_now_ms(void) {
+    uint64_t ns;
+    if (iron_sched_clock(false, &ns)) return ns / 1000000u;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
@@ -190,8 +193,10 @@ bool iron_runtime_tasks_running(void) {
     if (atomic_load(&s_tasks_other) == 0 && atomic_load(&s_tasks_pool_jobs) != 0) {
         IRON_MUTEX_LOCK(s_exit_lock);
         atomic_store(&s_exit_waiting, true);
-        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0)
+        while (atomic_load(&s_tasks_pool_jobs) != 0 && atomic_load(&s_tasks_other) == 0) {
+            iron_sched_why("the jobs of a pool that is a global", NULL);
             IRON_COND_WAIT(s_exit_cond, s_exit_lock);
+        }
         atomic_store(&s_exit_waiting, false);
         IRON_MUTEX_UNLOCK(s_exit_lock);
     }
@@ -251,6 +256,7 @@ static void *pool_worker(void *arg) {
 
         /* Wait until there is work or the pool is shutting down */
         while (pool->queue_count == 0 && !pool->shutdown) {
+            iron_sched_why("work", NULL);
             IRON_COND_WAIT(pool->work_ready, pool->lock);
         }
 
@@ -483,6 +489,7 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
         }
         if (k < 0) {
             /* every remaining item is running on a worker */
+            iron_sched_why("the other turns of a parallel for", NULL);
             IRON_COND_WAIT(pool->work_done, pool->lock);
             continue;
         }
@@ -506,6 +513,7 @@ void Iron_pool_barrier(Iron_Pool *pool) {
     if (!pool) return;
     IRON_MUTEX_LOCK(pool->lock);
     while (pool->pending > 0) {
+        iron_sched_why("the jobs of the pool", pool->name);
         IRON_COND_WAIT(pool->work_done, pool->lock);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
@@ -633,6 +641,7 @@ static void *pool_worker_elastic(void *arg) {
         bool expired = false;
         while (pool->queue_count == 0 && !pool->shutdown) {
             pool->idle_threads++;
+            iron_sched_why("work", NULL);
             int rc = iron_cond_timedwait_ms(&pool->work_ready,
                                             &pool->lock,
                                             pool->idle_timeout_ms);
@@ -1004,6 +1013,7 @@ void Iron_handle_wait(Iron_Handle *handle) {
 
     IRON_MUTEX_LOCK(handle->lock);
     while (!handle->done) {
+        iron_sched_why("a task it awaits", NULL);
         IRON_COND_WAIT(handle->cond, handle->lock);
     }
     IRON_MUTEX_UNLOCK(handle->lock);
@@ -1143,6 +1153,7 @@ void Iron_channel_send(Iron_Channel *ch, void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == ch->capacity) {
+        iron_sched_why("room in a full channel (send)", NULL);
         IRON_COND_WAIT(ch->not_full, ch->lock);
     }
     ch->ring[ch->tail] = item;
@@ -1156,6 +1167,7 @@ void *Iron_channel_recv(Iron_Channel *ch) {
     if (!ch) channel_gone("recv");
     IRON_MUTEX_LOCK(ch->lock);
     while (ch->count == 0) {
+        iron_sched_why("an item in an empty channel (recv)", NULL);
         IRON_COND_WAIT(ch->not_empty, ch->lock);
     }
     void *item   = ch->ring[ch->head];
@@ -1239,6 +1251,8 @@ Iron_Mutex *Iron_mutex_create(void *initial_value, size_t size) {
     IRON_MUTEX_INIT(m->lock);
     IRON_ATOMIC_U64_INIT(m->refs, 1);
     m->holder = 0;
+    m->ranked = false;
+    m->rank = 0;
     return m;
 }
 
@@ -1292,6 +1306,103 @@ void Iron_mutex_destroy(Iron_Mutex *m) {
     Iron_mutex_destroy_with(m, NULL);
 }
 
+/* ── Lock order by rank (#3344) ────────────────────────────────────────────
+ * The ranked locks this thread holds, in the order it took them. Only the
+ * thread itself reads and writes its list, so the check adds no
+ * synchronisation between threads: a data race a sanitizer would report is
+ * still reported. The list is on the heap only past the first entries, and
+ * goes back there when the thread holds none. */
+typedef struct {
+    const void *lock;
+    int64_t     rank;
+    const char *kind;
+    const char *file;
+    int         line;
+    bool        shared;   /* a read lock of an RWLock */
+} IronRankHeld;
+
+#define IRON_RANKS_INLINE 8
+static _Thread_local IronRankHeld  s_ranks_first[IRON_RANKS_INLINE];
+static _Thread_local IronRankHeld *s_ranks = NULL;   /* NULL: s_ranks_first */
+static _Thread_local size_t        s_ranks_count = 0;
+static _Thread_local size_t        s_ranks_cap = IRON_RANKS_INLINE;
+
+static void rank_taken(const void *lock, int64_t rank, const char *kind, bool shared,
+                       const char *file, int line) {
+    IronRankHeld *held = s_ranks ? s_ranks : s_ranks_first;
+    const IronRankHeld *lowest = NULL;
+    for (size_t i = 0; i < s_ranks_count; i++) {
+        if (held[i].lock == lock) {
+            /* Two read guards of one RWLock are allowed (manual 7.3). A
+             * lock held for writing has a panic of its own for this, which
+             * the acquire is about to raise. */
+            if (!held[i].shared || shared) continue;
+        }
+        if (!lowest || held[i].rank < lowest->rank) lowest = &held[i];
+    }
+    if (lowest && rank >= lowest->rank)
+        iron_panic_lock_order(kind, rank, file, line, lowest->kind, lowest->rank, lowest->file,
+                              lowest->line);
+    if (s_ranks_count == s_ranks_cap) {
+        size_t cap = s_ranks_cap * 2;
+        IronRankHeld *more = (IronRankHeld *)malloc(cap * sizeof(*more));
+        if (!more) iron_oom_abort("iron_threads.c:rank_taken");
+        memcpy(more, held, s_ranks_count * sizeof(*more));
+        free(s_ranks);
+        s_ranks = held = more;
+        s_ranks_cap = cap;
+    }
+    held[s_ranks_count++] = (IronRankHeld){ lock, rank, kind, file, line, shared };
+}
+
+static void rank_released(const void *lock) {
+    IronRankHeld *held = s_ranks ? s_ranks : s_ranks_first;
+    for (size_t i = s_ranks_count; i > 0; i--) {
+        if (held[i - 1].lock != lock) continue;
+        memmove(&held[i - 1], &held[i], (s_ranks_count - i) * sizeof(*held));
+        s_ranks_count--;
+        break;
+    }
+    if (s_ranks_count == 0 && s_ranks) {
+        free(s_ranks);
+        s_ranks = NULL;
+        s_ranks_cap = IRON_RANKS_INLINE;
+    }
+}
+
+void Iron_mutex_set_rank(Iron_Mutex *m, int64_t rank) {
+    if (!m) return;
+    m->rank = rank;
+    m->ranked = true;
+}
+void Iron_mutex_rank_taken(Iron_Mutex *m, const char *file, int line) {
+    if (m && m->ranked) rank_taken(m, m->rank, "Mutex", false, file, line);
+}
+void Iron_mutex_rank_released(Iron_Mutex *m) {
+    if (m && m->ranked) rank_released(m);
+}
+
+/* An RWLock keeps its rank in its own storage, past what the system's lock
+ * uses, so that the lock has one layout in every build. */
+typedef struct { int64_t rank; int64_t ranked; } IronRwRank;
+#define IRON_RWRANK_AT (sizeof(((iron_rwlock_t *)0)->opaque) - 3 * sizeof(uint64_t))
+static IronRwRank rwrank_of(const iron_rwlock_t *l) {
+    IronRwRank r;
+    memcpy(&r, l->opaque + IRON_RWRANK_AT, sizeof(r));
+    return r;
+}
+void iron_rwlock_set_rank(iron_rwlock_t *l, int64_t rank) {
+    IronRwRank r = { rank, 1 };
+    memcpy(l->opaque + IRON_RWRANK_AT, &r, sizeof(r));
+}
+void iron_rwlock_rank_taken(iron_rwlock_t *l, bool shared, const char *file, int line) {
+    IronRwRank r = rwrank_of(l);
+    if (r.ranked) rank_taken(l, r.rank, shared ? "RWLock read" : "RWLock write", shared, file, line);
+}
+void iron_rwlock_rank_released(iron_rwlock_t *l) {
+    if (rwrank_of(l).ranked) rank_released(l);
+}
+
 /* ── Lock / CondVar raw primitives ───────────────────────────────────────── */
 
 void Iron_lock_init(Iron_Lock *l)    { IRON_MUTEX_INIT(*l); }
@@ -1314,6 +1425,8 @@ void iron_threads_init(void) {
     int cpu_count = (int)sysconf(_SC_NPROCESSORS_ONLN);
 #endif
     int thread_count = (cpu_count > 1) ? (cpu_count - 1) : 1;
+    /* The same schedule on a machine with another number of processors. */
+    if (iron_sched_on) thread_count = 4;
     /* IRON_WORKERS sizes the pool that runs spawn statements and parallel
      * loops (#547): a program whose tasks block (sockets, databases) wants
      * more workers than cores, a container wants fewer than the host has. */
@@ -1395,25 +1508,30 @@ void Iron_atomicnative_free(int64_t h) {
 }
 
 int64_t Iron_atomicnative_load(int64_t h) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_load_n((int64_t *)(intptr_t)h, __ATOMIC_SEQ_CST);
 }
 
 void Iron_atomicnative_store(int64_t h, int64_t v) {
+    iron_sched_point();
     if (h) __atomic_store_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_add(int64_t h, int64_t d) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_add_fetch((int64_t *)(intptr_t)h, d, __ATOMIC_SEQ_CST);
 }
 
 int64_t Iron_atomicnative_swap(int64_t h, int64_t v) {
+    iron_sched_point();
     if (!h) return 0;
     return __atomic_exchange_n((int64_t *)(intptr_t)h, v, __ATOMIC_SEQ_CST);
 }
 
 bool Iron_atomicnative_cas(int64_t h, int64_t expected, int64_t desired) {
+    iron_sched_point();
     if (!h) return false;
     return __atomic_compare_exchange_n((int64_t *)(intptr_t)h, &expected, desired, false,
                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);

@@ -2549,6 +2549,13 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* binary.iron is pure Iron (#3267), with no C module. */
+    if (iron_detect_import(source, source_path, "binary", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/binary.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
@@ -2979,6 +2986,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* --debug keeps every function and binding where the source has it. */
     bool no_optimize = opts.no_optimize || opts.debug_info;
     iron_lir_set_function_inlining(!(opts.debug_info && !opts.release));
+    iron_lir_set_lock_ranks(!opts.release);
     iron_lir_set_archive_abi(opts.emit_archive);
     if (!elide_off)
         iron_lir_set_verified_elision(true, analysis.borrow, opts.report_elided ? stderr : NULL);

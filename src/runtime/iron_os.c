@@ -12,6 +12,7 @@
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
 #include "runtime/iron_spin.h"
+#include "runtime/iron_sched.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -121,11 +122,28 @@ void  *iron_mem_realloc(void *ptr, size_t size) {
     IRON_VIEW_FREE_CHECK(ptr);
     return realloc(ptr, size ? size : 1);
 }
-void   iron_mem_free(void *ptr) {
+/* (Out of line, and ends in the free, so that a free with nothing pinned
+ * is two loads and a jump: it saves no register for the checks.) */
+static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
     free(ptr);
 }
+void   iron_mem_free(void *ptr) {
+    if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                          atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) != 0, 0)) {
+        mem_free_checked(ptr);
+        return;
+    }
+    free(ptr);
+}
+
+const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS] = {
+    { .tag = 0 }, { .tag = 1 }, { .tag = 2 }, { .tag = 3 }, { .tag = 4 }, { .tag = 5 }, { .tag = 6 }, { .tag = 7 },
+    { .tag = 8 }, { .tag = 9 }, { .tag = 10 }, { .tag = 11 }, { .tag = 12 }, { .tag = 13 }, { .tag = 14 }, { .tag = 15 },
+    { .tag = 16 }, { .tag = 17 }, { .tag = 18 }, { .tag = 19 }, { .tag = 20 }, { .tag = 21 }, { .tag = 22 }, { .tag = 23 },
+    { .tag = 24 }, { .tag = 25 }, { .tag = 26 }, { .tag = 27 }, { .tag = 28 }, { .tag = 29 }, { .tag = 30 }, { .tag = 31 },
+};
 
 /* The buffer of a fill(n, v) call site (iron_runtime.h): the number of
  * elements it has room for is kept in a 16-byte header before them, which
@@ -873,8 +891,29 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
         length += (size_t)got;
         if (!regular) break;
     }
-    iron_string_seal_text(&slot[cur], length);
+    iron_string_seal_bytes(&slot[cur], length);
     return slot[cur];
+}
+
+/* read_into: the rules of read, into the program's own bytes. */
+int64_t Iron_filehandle__read_into(int64_t fd64, int64_t stamp, Iron_View_uint8_t out) {
+    int fd;
+    if (!fh_begin(fd64, stamp, FH_NEED_READ, &fd, NULL)) return 0;
+    uint64_t left = 0;
+    bool regular = fh_regular_left(fd, -1, &left);
+    int64_t length = 0;
+    while (length < out.len) {
+        int64_t got = fh_read_some(fd, (char *)out.ptr + length, (size_t)(out.len - length), -1);
+        if (got < 0) {
+            fh_fail(errno, 0);
+            length = 0;
+            break;
+        }
+        length += got;
+        if (got == 0 || !regular) break;
+    }
+    fh_end(fd);
+    return length;
 }
 
 Iron_String Iron_filehandle__read(int64_t fd, int64_t stamp, int64_t max_bytes) {
@@ -1084,7 +1123,10 @@ int64_t Iron_linereader__newline_at(Iron_String text, int64_t from) {
 #define IRON_SPIN_PAUSES 64u
 #define IRON_SPIN_YIELDS 16u
 
+static bool sched_spin(void);
+
 void iron_spin_wait(unsigned *round) {
+    if (sched_spin()) return;   /* the thread that holds the lock runs now */
     unsigned r = *round;
     if (r < IRON_SPIN_PAUSES) {
         *round = r + 1;
@@ -1197,7 +1239,24 @@ void iron_thread_start_failed(const char *kind, const char *name, int code) {
     abort();
 }
 
+bool iron_sched_on;
+
 #ifdef _WIN32
+
+/* A schedule chosen by a seed is not there on Windows yet: a program that is
+ * asked for one says so, and does not run in an order nobody chose. */
+void iron_sched_init_from_env(void) {
+    const char *text = getenv("IRON_SCHEDULE");
+    if (!text || !*text) return;
+    fprintf(stderr, "iron: IRON_SCHEDULE is not supported on Windows\n");
+    exit(2);
+}
+void iron_sched_point_slow(void) {}
+void iron_sched_why_slow(const char *what, const char *name) { (void)what; (void)name; }
+void iron_sched_refuse_slow(const char *what) { (void)what; }
+bool iron_sched_sleep_ns(int64_t ns) { (void)ns; return false; }
+bool iron_sched_clock(bool wall, uint64_t *ns) { (void)wall; (void)ns; return false; }
+static bool sched_spin(void) { return false; }
 
 _Static_assert(sizeof(CRITICAL_SECTION) <= sizeof(((iron_mutex_t *)0)->opaque), "iron_mutex_t storage");
 _Static_assert(sizeof(CONDITION_VARIABLE) <= sizeof(((iron_cond_t *)0)->opaque), "iron_cond_t storage");
@@ -1307,6 +1366,8 @@ void iron_cond_signal(iron_cond_t *c)    { WakeConditionVariable(COND(c)); }
 void iron_cond_broadcast(iron_cond_t *c) { WakeAllConditionVariable(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { (void)c; }
 void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(SRWLOCK), 0, sizeof(l->opaque) - sizeof(SRWLOCK));
     atomic_init(RWLOCK_WRITER(l), 0);
     InitializeSRWLock(RWLOCK(l));
 }
@@ -1351,6 +1412,8 @@ int pthread_setname_np(pthread_t thread, const char *name);
 #include <unistd.h>
 #endif
 
+#include "runtime/iron_sched_impl.h"
+
 /* Asked on every Mutex lock (the holder check), so each thread asks the
  * system once: on Linux it is a system call. A thread's id does not change
  * while it runs, and the runtime does not fork. */
@@ -1371,6 +1434,7 @@ uint64_t iron_thread_os_id(void) {
 
 void iron_thread_set_name(const char *name) {
     if (!name) return;
+    sched_set_name(name);
 #if defined(__APPLE__)
     pthread_setname_np(name);
 #elif defined(__linux__)
@@ -1404,6 +1468,7 @@ extern void _tlv_atexit(void (*fn)(void *), void *arg);
 #endif
 bool iron_thread_adopt(void) {
     if (t_adopted) return true;
+    if (!t_sched) atomic_store(&s_sched_foreign, true);
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&lock);
     if (!s_adopt_ok) s_adopt_ok = pthread_key_create(&s_adopt_key, adopt_exit) == 0;
@@ -1416,7 +1481,7 @@ bool iron_thread_adopt(void) {
     return t_adopted;
 }
 
-typedef struct { void *(*fn)(void *); void *arg; } iron_thread_start;
+typedef struct { void *(*fn)(void *); void *arg; SchedThread *sched; } iron_thread_start;
 
 #ifdef __linux__
 static void iron_thread_disable_stack_huge_pages(void) {
@@ -1434,6 +1499,7 @@ static void *iron_thread_proc(void *p) {
     iron_thread_start *start = (iron_thread_start *)p;
     void *(*fn)(void *) = start->fn;
     void *arg = start->arg;
+    SchedThread *sched = start->sched;
     free(start);
 #ifdef __linux__
     /* A deep request occasionally made Linux back an 8 MB worker stack with
@@ -1443,10 +1509,12 @@ static void *iron_thread_proc(void *p) {
      * proportional to the pages actually touched. */
     iron_thread_disable_stack_huge_pages();
 #endif
+    sched_thread_begin(sched);
     /* Every runtime thread ends here, which gives back its stack scope
      * table number and its cached generation slots. */
     void *r = fn(arg);
     iron_stack_thread_exit();
+    sched_thread_end();
     return r;
 }
 
@@ -1462,10 +1530,12 @@ int iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg) {
     if (rc != 0) { free(start); return rc; }
     pthread_attr_setstacksize(&attr, IRON_THREAD_STACK_SIZE);
     pthread_t th;
+    SchedThread *sched = start->sched = sched_starts();
     rc = pthread_create(&th, &attr, iron_thread_proc, start);
     pthread_attr_destroy(&attr);
-    if (rc != 0) { free(start); return rc; }
+    if (rc != 0) { sched_started(sched, th, false); free(start); return rc; }
     memcpy(&t->handle, &th, sizeof(th));
+    sched_started(sched, th, true);
     return 0;
 }
 static pthread_t iron_thread_native(iron_thread_t t) {
@@ -1473,8 +1543,14 @@ static pthread_t iron_thread_native(iron_thread_t t) {
     memcpy(&th, &t.handle, sizeof(th));
     return th;
 }
-int iron_thread_join(iron_thread_t t)   { return pthread_join(iron_thread_native(t), NULL); }
-int iron_thread_detach(iron_thread_t t) { return pthread_detach(iron_thread_native(t)); }
+int iron_thread_join(iron_thread_t t) {
+    sched_join(iron_thread_native(t));
+    return pthread_join(iron_thread_native(t), NULL);
+}
+int iron_thread_detach(iron_thread_t t) {
+    sched_detach(iron_thread_native(t));
+    return pthread_detach(iron_thread_native(t));
+}
 iron_thread_t iron_thread_self(void) {
     iron_thread_t t;
     t.handle = 0;
@@ -1487,13 +1563,16 @@ bool iron_thread_equal(iron_thread_t a, iron_thread_t b) {
 }
 
 void iron_mutex_init(iron_mutex_t *m)    { pthread_mutex_init(MUTEX(m), NULL); }
-void iron_mutex_lock(iron_mutex_t *m)    { pthread_mutex_lock(MUTEX(m)); }
-void iron_mutex_unlock(iron_mutex_t *m)  { pthread_mutex_unlock(MUTEX(m)); }
+void iron_mutex_lock(iron_mutex_t *m)    { if (!sched_mutex_lock(MUTEX(m))) pthread_mutex_lock(MUTEX(m)); }
+void iron_mutex_unlock(iron_mutex_t *m)  { if (!sched_mutex_unlock(MUTEX(m))) pthread_mutex_unlock(MUTEX(m)); }
 void iron_mutex_destroy(iron_mutex_t *m) { pthread_mutex_destroy(MUTEX(m)); }
 void iron_cond_init(iron_cond_t *c)      { pthread_cond_init(COND(c), NULL); }
-void iron_cond_wait(iron_cond_t *c, iron_mutex_t *m) { pthread_cond_wait(COND(c), MUTEX(m)); }
-void iron_cond_signal(iron_cond_t *c)    { pthread_cond_signal(COND(c)); }
-void iron_cond_broadcast(iron_cond_t *c) { pthread_cond_broadcast(COND(c)); }
+void iron_cond_wait(iron_cond_t *c, iron_mutex_t *m) {
+    bool expired;
+    if (!sched_cond_wait(COND(c), MUTEX(m), -1, &expired)) pthread_cond_wait(COND(c), MUTEX(m));
+}
+void iron_cond_signal(iron_cond_t *c)    { sched_cond_signal(COND(c), false); pthread_cond_signal(COND(c)); }
+void iron_cond_broadcast(iron_cond_t *c) { sched_cond_signal(COND(c), true); pthread_cond_broadcast(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { pthread_cond_destroy(COND(c)); }
 /* glibc and macOS report a lock the thread already holds for writing with
  * EDEADLK, for a read as for a write; it used to be ignored, and the
@@ -1512,16 +1591,41 @@ static void rwlock_fail(int rc, const char *how) {
 static inline void rwlock_check(int rc, const char *how) {
     if (rc != 0) rwlock_fail(rc, how);
 }
-void iron_rwlock_init(iron_rwlock_t *l)     { rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create"); }
-void iron_rwlock_rdlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_rdlock(RWLOCK(l)), "read"); }
-void iron_rwlock_wrlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_wrlock(RWLOCK(l)), "write"); }
-void iron_rwlock_rdunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "read unlock"); }
-void iron_rwlock_wrunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "write unlock"); }
+_Static_assert(sizeof(pthread_rwlock_t) + 3 * sizeof(uint64_t) <= sizeof(((iron_rwlock_t *)0)->opaque),
+               "the storage of an RWLock has room for its rank");
+void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(pthread_rwlock_t), 0, sizeof(l->opaque) - sizeof(pthread_rwlock_t));
+    rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create");
+}
+void iron_rwlock_rdlock(iron_rwlock_t *l) {
+    int rc;
+    if (!sched_rwlock_lock(RWLOCK(l), false, &rc)) rc = pthread_rwlock_rdlock(RWLOCK(l));
+    rwlock_check(rc, "read");
+}
+void iron_rwlock_wrlock(iron_rwlock_t *l) {
+    int rc;
+    if (!sched_rwlock_lock(RWLOCK(l), true, &rc)) rc = pthread_rwlock_wrlock(RWLOCK(l));
+    rwlock_check(rc, "write");
+}
+void iron_rwlock_rdunlock(iron_rwlock_t *l) {
+    int rc;
+    if (!sched_rwlock_unlock(RWLOCK(l), &rc)) rc = pthread_rwlock_unlock(RWLOCK(l));
+    rwlock_check(rc, "read unlock");
+}
+void iron_rwlock_wrunlock(iron_rwlock_t *l) {
+    int rc;
+    if (!sched_rwlock_unlock(RWLOCK(l), &rc)) rc = pthread_rwlock_unlock(RWLOCK(l));
+    rwlock_check(rc, "write unlock");
+}
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
 /* Bounded wait on CLOCK_REALTIME (may jump during an NTP slew; accepted). */
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
+    bool expired;
+    if (sched_cond_wait(COND(cv), MUTEX(lock), timeout_ms, &expired))
+        return expired ? IRON_TIMEDWAIT_EXPIRED : IRON_TIMEDWAIT_OK;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec  += timeout_ms / 1000;
@@ -1973,7 +2077,7 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  *   Windows: a console control handler runs in a thread of its own and
  *     interrupts nothing, so the handler sets an event and the sleep of
  *     the main thread waits on that event with the time as its limit
- *     (iron_os_sleep_ms). */
+ *     (iron_os_sleep_ns). */
 /* Written by a handler in any thread and read by any thread: only through
  * the atomic builtins, which are safe in a signal handler. */
 static int os_shutdown_signo = 0;
@@ -2023,7 +2127,7 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
     }
 }
 
-/* Time.sleep on Windows, ms > 0. A sleep of the main thread ends when the
+/* Time.sleep and Time.sleep_ns on Windows, ns > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
  * As on POSIX, a signal that was recorded while the main thread was awake
  * cuts no later sleep: the event is cleared when the sleep begins.
@@ -2055,7 +2159,7 @@ static bool os_sleep_by_timer(void) {
     }
     return route == 1;
 }
-void iron_os_sleep_ms(int64_t ms) {
+void iron_os_sleep_ns(int64_t ns) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
     if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
     if (ev) {
@@ -2075,7 +2179,7 @@ void iron_os_sleep_ms(int64_t ms) {
      * step is the 0x7fffffff ms of the wait with a limit. */
     const uint64_t unit = 10000u;                      /* 100 ns in a ms */
     const uint64_t longest = (uint64_t)0x7fffffffu * unit;
-    uint64_t whole = (uint64_t)ms > UINT64_MAX / unit ? UINT64_MAX : (uint64_t)ms * unit;
+    uint64_t whole = ((uint64_t)ns + 99u) / 100u;
     LARGE_INTEGER freq, start, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);
