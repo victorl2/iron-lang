@@ -1,0 +1,17 @@
+-- B3 (#3081): the list lies behind a `shared` handle.
+func s(i: Int) -> String { return "s{i}" }
+object Book {
+    var items: [String]
+    init() { self.items = [s(1), s(2)] }
+}
+func turn(b: shared Book) { b.items.reverse() }
+//iron:borrow
+func read(v: View[UInt8], b: shared Book) {
+    turn(b)
+    println("{v[1]}")
+}
+//iron:borrow
+func main() {
+    val b = shared Book()
+    read(b.items[0].bytes(), b)
+}
