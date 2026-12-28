@@ -425,6 +425,10 @@ struct IronLIR_Instr {
              * if a future extern happens to share a prefix but takes its
              * receiver by value. */
             bool            self_by_addr;
+            /* The first argument is a captured `heap` or arena binding whose
+             * value is given up in its cell: the handle is checked before
+             * the call, as the store that follows checks it (#2865). */
+            bool            checks_cell;
             /* A `$copy` or `$drop` of an operand kept only because the
              * function named here may change the place it was read from
              * (#2050): iron_lir_hold_lent_params removes the pair when that
@@ -565,6 +569,17 @@ struct IronLIR_Instr {
              * var-param callees (see run_function_inlining), so the flags
              * survive to emission untouched. */
             bool           *args_by_addr;
+            /* The same for an argument that is given by address where the
+             * parameter is the optional of its type: the address says that
+             * the place is no optional (IRON_LENT_PLAIN_BIT, #3180). NULL
+             * when there is none. */
+            bool           *args_plain;
+            /* Which of them are given to a `var` parameter whose type is a
+             * handle (`shared T`, `weak T`): args[i] is or reads the
+             * handle, and the callee is given the address of the place
+             * that keeps it, not the handle, which is the address of the
+             * object (#2109). NULL when none is. */
+            bool           *args_handle_place;
             /* The callee may take a view of an argument it is given by
              * address (IronLIR_Func.param_lends_source, #2781): the view
              * outlives the call, so each such address is of a place or of
@@ -791,6 +806,10 @@ struct IronLIR_Instr {
             /* The value `free` drops: the cell is checked as `free` checks
              * it (iron_heap_free_check), not as a read (#2978). */
             bool               for_free;
+            /* The name of a binding made with `heap` or in an arena: its
+             * address is that of the cell. Any other read is a copy, with an
+             * address of its own (#2393). */
+            bool               names_cell;
         } ptr_load;
 
         /* IRON_LIR_PTR_STORE — Phase 20 PTR-06 OQ-A write half.
@@ -975,6 +994,7 @@ struct IronLIR_Func {
     uint8_t            hints;
     /* From IronHIR_Func.is_user_func (#524). */
     bool               is_user_func;
+    bool               is_user_method;   /* IronHIR_Func.is_user_method */
     /* The declaration carries `//iron:fusible` (or `@fusible`): the hint's
      * location and the source name, for W0618 (fusion_safety.c). */
     bool               is_fusible_hint;
@@ -1130,6 +1150,9 @@ struct IronLIR_Module {
     /* Test build (`ironc build --test`): the test names and their functions,
      * in declaration order; the emitted main dispatches to them. */
     bool          test_mode;
+    /* Some function pins a view (`$view_pin`): a write over a short text a
+     * view may read is looked at (IRON_VIEW_TEXT_CHECK). */
+    bool          pins_views;
     const char  **test_names;
     const char  **test_funcs;
     int           test_count;
@@ -1277,6 +1300,15 @@ IronLIR_Instr *iron_lir_make_closure(IronLIR_Func *fn, IronLIR_Block *block,
                                     const char *lifted_func_name,
                                     IronLIR_ValueId *captures, int capture_count,
                                     Iron_Type *type, Iron_Span span);
+/* The function name of the dispatcher of `method` of the interface `iface`:
+ * `Load.sum`. No function or method has a dot in its name, so it is never
+ * taken for one (#1693). The dispatcher is emitted with the C and is no
+ * function of the module. */
+const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const char *method);
+/* How much of `func_name` is the interface's name, when it is the name of a
+ * dispatcher (the method follows the dot); 0 for any other name. */
+size_t iron_lir_dispatcher_iface_len(const char *func_name);
+
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,
                                 const char *func_name,
                                 Iron_Type *type, Iron_Span span);
@@ -1393,6 +1425,11 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
  * Call it again with the result for the next one the first lies in. */
 IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
                                             IronLIR_ValueId *element);
+/* The same for the place argument `i` of `call` is given by address. The
+ * place of a handle that a null check narrowed is the value of the
+ * optional, where a receiver is the object behind the handle (#2109). */
+IronLIR_ValueId iron_lir_argument_pinned_below(IronLIR_Func *fn, IronLIR_Instr *call, int i,
+                                               IronLIR_ValueId *element);
 /* Whether `in` writes a value whose bytes may hold the flag of an
  * optional (iron_type_stores_optional) to a place a call could have
  * pinned: not a field of the object an `init` is making, and not a local

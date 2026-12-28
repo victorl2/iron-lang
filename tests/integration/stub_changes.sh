@@ -114,8 +114,24 @@ pub func retwin(t: shared Twin) -> Int {
 }
 
 pub interface Poker { func poke() -> Int }
--- An interface only the consumer implements.
 pub interface Tagger { func tag() -> Int }
+-- Changes its receiver.
+pub object Named impl Tagger {
+    var nm: String
+    pub init(nm: String) { self.nm = nm }
+    func tag() -> Int {
+        self.nm = "another name that is long enough for the heap"
+        return 1
+    }
+}
+
+-- Runs a function of the consumer. (A type of the consumer cannot implement
+-- an interface of the library, #1625.)
+pub object Ring impl Poker {
+    val f: func() -> Int
+    pub init(f: func() -> Int) { self.f = f }
+    func poke() -> Int { return self.f() }
+}
 
 -- An implementation the consumer never sees.
 object CellPoker impl Poker {
@@ -126,8 +142,7 @@ object CellPoker impl Poker {
     }
 }
 
--- Holds a value the consumer may have made: ending it runs a block of
--- the consumer's.
+-- Holds a value the consumer made: ending it runs the value's block.
 pub object Slot {
     var held: Poker?
     pub init() { self.held = null }
@@ -183,7 +198,8 @@ pub object GenNudger[T] impl Nudger {
         return 1
     }
 }
-pub func nudge_it(var p: Nudger) -> Int { return p.nudge() }
+pub func nudge_any[N: Nudger](var p: N) -> Int { return p.nudge() }
+pub func poke_any[P: Poker](var p: P) -> Int { return p.poke() }
 pub object GenWiper[T] {
     pub val c: shared Cell
     pub var t: T
@@ -200,15 +216,18 @@ pub func let_go() -> Int {
     return 1
 }
 
--- An interface with a default method: an implementor of the consumer has
--- a copy of it.
+-- An interface with a default method: each implementor has a copy of it,
+-- and the consumer makes that of an instance of a generic one.
 pub interface Marker {
     func mark(c: shared Cell) -> Int {
         c.b = "another string that is long enough for the heap"
         return 1
     }
 }
-pub func mark_it(var m: Marker, c: shared Cell) -> Int { return m.mark(c) }
+pub object Plain[T] impl Marker {
+    pub val n: T
+}
+pub func mark_any[M: Marker](var m: M, c: shared Cell) -> Int { return m.mark(c) }
 
 -- Private types with a drop block: the consumer holds one behind an
 -- interface, another inside a function value, and ends it.
@@ -359,13 +378,13 @@ expect_line 'pub func grow(var xs: [String]) -> Int {' '//iron:changes param(0){
 expect_line 'pub func peek(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line 'pub func bump(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line '    pub func rename(k: String) -> Int {' '    //iron:changes self{Cell}.s'
-expect_line '    func poke() -> Int' '    //iron:changes handle{Cell}{shared Cell}.s handle{Cell}{shared Cell}.e'
+expect_line '    func poke() -> Int' '    //iron:changes global(fired){} runs handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks handle{Cell}{shared Cell}.s'
 grep -A1 -F '    //iron:changes handle{Cell}{shared Cell}.xs' "${STUB}" | grep -qx '    drop {' ||
     fail "the drop block of Wiper has no list of changes"
 grep -q '^    //iron:changes runs .*blocks' "${STUB}" || fail "Crate.fire does not state \`runs\` and \`blocks\`"
 grep -q '^//iron:changes runs(0) .*blocks$' "${STUB}" || fail "run does not state \`runs(0)\`"
 grep -q '^//iron:changes calls(Poker.poke)' "${STUB}" || fail "poke_it does not state \`calls(Poker.poke)\`"
-expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
+expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) param(0){Tagger} param(0){Tagger}.nm handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
 expect_line 'pub func note(s: String) -> Int {' '//iron:changes handle{Registry}{shared Registry}.last'
 grep -q '^object Registry {$' "${STUB}" || fail "the stub does not declare Registry, which a list of changes names"
 expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all handle{Twin}{Twin}*'
@@ -404,37 +423,9 @@ func name(i: Int) -> String { return "name number {i} long enough for the heap" 
 func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 var mine: [String] = []
 
-object Loud impl Poker {
-    val n: Int
-    func poke() -> Int {
-        mine.clear()
-        return self.n
-    }
-}
-
--- Changes its receiver.
-object Named impl Tagger {
-    var nm: String
-    init(nm: String) { self.nm = nm }
-    func tag() -> Int {
-        self.nm = "another name that is long enough for the heap"
-        return 1
-    }
-}
-
-object Calm impl Poker {
-    val n: Int
-    func poke() -> Int { return self.n }
-    drop { mine.clear() }
-}
-
-object Carrier impl Poker {
-    val g: GenWiper[Int]
-    func poke() -> Int { return 1 }
-}
-
-object Plain impl Marker {
-    val n: Int
+func clear_mine() -> Int {
+    mine.clear()
+    return 1
 }
 
 func end_poker(var p: Poker?) -> Int {
@@ -619,18 +610,19 @@ both interface_hidden E0377 <<'IRON'
     var p = make_poker(c)
     println("{width(c.s, p.poke())}")
 IRON
-# An implementation of the consumer, called by the library.
+# A function of the consumer, run by a method the library calls.
 both interface_mine E0377 <<'IRON'
     mine.push(name(1))
-    var p: Poker = Loud(1)
+    var p: Poker = Ring(clear_mine)
     println("{width(mine[0], poke_it(p))}")
 IRON
-# A block of the consumer, run by the library.
+# The block of a value of a private type, run by a method of the library.
 both block_mine E0377 <<'IRON'
-    mine.push(name(1))
+    val c = make_cell(name(1))
     var s = Slot()
-    s.put(Calm(1))
-    println("{width(mine[0], s.clear())}")
+    val held = make_secret(c)
+    s.put(held)
+    println("{width(c.e, s.clear())}")
 IRON
 # The drop block of a library value (#1611), now with its own list.
 both block_library E0377 <<'IRON'
@@ -638,25 +630,31 @@ both block_library E0377 <<'IRON'
     println("{width(c.xs[0], Wiper(1, c).n)}")
 IRON
 
-# An instance of a generic type of the library, made in the consumer: its
-# method is called by the library through the interface.
+# An instance of a generic type of the library, made in the consumer: a
+# generic function of the library calls its method. (It does not implement
+# the library's interface: the archive was built without it, #1625.)
 both generic_implementor E0377 <<'IRON'
     val c = make_cell(name(1))
-    var p: Poker = GenPoker[Int](c, 1)
-    println("{width(c.a, poke_it(p))}")
+    var p = GenPoker[Int](c, 1)
+    println("{width(c.a, poke_any(p))}")
 IRON
-# Its drop block, run by the library when it ends the consumer's value.
-both generic_block E0377 not-run <<'IRON'
+# The drop block of such an instance.
+both generic_block E0377 <<'IRON'
     val c = make_cell(name(1))
-    val held: Poker = Carrier(GenWiper[Int](c, 1))
-    keep(held)
-    println("{width(c.d, let_go())}")
+    println("{width(c.d, GenWiper[Int](c, 1).t)}")
 IRON
-# The copy of an interface's default method in a type of the consumer.
+# A block run by the library when it ends a value it kept.
+both kept_block E0377 <<'IRON'
+    val c = make_cell(name(1))
+    val held = make_secret(c)
+    keep(held)
+    println("{width(c.e, let_go())}")
+IRON
+# The copy of an interface's default method in an instance the consumer makes.
 both default_method E0377 <<'IRON'
     val c = make_cell(name(1))
-    var m: Marker = Plain(1)
-    println("{width(c.b, mark_it(m, c))}")
+    var m = Plain[Int](1)
+    println("{width(c.b, mark_any(m, c))}")
 IRON
 # The drop block of a type the stub does not declare, behind an interface
 # value and inside a function value that the consumer ends.
@@ -829,12 +827,20 @@ both private_global ok <<'IRON'
     println("{width(c.s, note(name(2)))}")
 IRON
 
-# A method of the consumer called through the library's interface by the
-# consumer itself: its changes are placed through the call, as always.
+# A method called through the library's interface by the consumer itself:
+# its changes are placed through the call, as always.
 both interface_direct ok <<'IRON'
     val c = make_cell(name(1))
     var t: Tagger = Named(name(2))
     println("{width(c.grid[0][0], t.tag())}")
+IRON
+
+# The library calls a method through an interface that changes its receiver:
+# the stub states which value that is.
+both receiver_changed ok <<'IRON'
+    val c = make_cell(name(1))
+    var t: Tagger = Named(name(2))
+    println("{width(c.grid[0][0], tag_it(t))}")
 IRON
 
 # A method of a generic library type that the consumer names nowhere and
@@ -847,8 +853,8 @@ func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 //iron:borrow
 func main() {
     val c = make_cell(name(1))
-    var p: Nudger = GenNudger[Int](c, 1)
-    println("{width(c.grid[0][0], nudge_it(p))}")
+    var p = GenNudger[Int](c, 1)
+    println("{width(c.grid[0][0], nudge_any(p))}")
 }
 IRON
 pack "${STUB}" unnamed
@@ -875,23 +881,6 @@ grep -q '^error\[E0377\]' check.log || { cat check.log; fail "unspelled: not E03
 grep -q '`retwin` may change `c.s`' check.log || { cat check.log; fail "unspelled: wording"; }
 cat lib/src/lib.iron unspelled.iron > vendored.iron
 "${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "unspelled: rejected with the source"; }
-
-# Known over-rejection: the library calls a method of the consumer that
-# changes its receiver. Which value the library calls it on is not stated.
-{ cat pre.iron; cat <<'IRON'
-//iron:borrow
-func main() {
-    val c = make_cell(name(1))
-    var t: Tagger = Named(name(2))
-    println("{width(c.grid[0][0], tag_it(t))}")
-}
-IRON
-} > receiver_changed.iron
-pack "${STUB}" receiver_changed
-"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "receiver_changed: accepted against the stub"
-grep -q '^error\[E0377\]' check.log || { cat check.log; fail "receiver_changed: not E0377"; }
-cat lib/src/lib.iron receiver_changed.iron > vendored.iron
-"${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "receiver_changed: rejected with the source"; }
 
 # The consumer builds and runs: the function that lists the types is
 # declared, not defined and not called.

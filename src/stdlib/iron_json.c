@@ -1361,7 +1361,7 @@ bool Iron_jsonnative_has_repeated_text(Iron_Optional_Iron_JsonBuildContext_ hand
 
 uint64_t Iron_jsonnative_decimal_bits(uint64_t significand, int64_t exponent, bool negative) {
     if (!significand || exponent < -342 || exponent > 308) return 0;
-    const uint64_t *scale = json_pow5_128[exponent + 342];
+    const uint64_t *scale = iron_pow5_128[exponent + 342];
     return Iron_json_kernel_decimal_bits(significand, exponent, negative, scale[0], scale[1]);
 }
 
@@ -1564,8 +1564,8 @@ static bool json_learn_row(const uint8_t *input, JsonDecimalRow *row) {
         field->head = head;
         field->fraction = fraction;
         field->exponent_word = json_normal_exponent_word(-(int)fraction, field->negative);
-        field->scale_high = json_pow5_128[342 - fraction][0];
-        field->scale_low = json_pow5_128[342 - fraction][1];
+        field->scale_high = iron_pow5_128[342 - fraction][0];
+        field->scale_low = iron_pow5_128[342 - fraction][1];
         field->prefix = json_row_lanes + 16 + (fraction < 16 ? fraction : 16);
         field->live = json_row_lanes + (digits < 16 ? digits : 16);
         row->low[i] = input[i];
@@ -1873,7 +1873,7 @@ static uint64_t json_shortest(uint64_t bits, int *decimal) {
         unsigned entry = json_writer_scale[exponent];
         if (entry) {
             unsigned index = entry >> 2;
-            const uint64_t *power = json_pow5_128[index];
+            const uint64_t *power = iron_pow5_128[index];
             /* Short reciprocal powers in the parser table are rounded up.
              * The writer interval uses a lower bound on the exact power. */
             uint64_t low = power[1] - (index >= 342 - 27 && index < 342);

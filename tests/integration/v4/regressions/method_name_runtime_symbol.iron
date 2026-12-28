@@ -1,0 +1,36 @@
+-- A method whose C name would be a function of the runtime or of the
+-- standard library's C (`Log.info` is Iron_log_info, `Vector2.equals`
+-- Iron_vector2_equals) gets another one (#1693), called directly, through
+-- an interface and by a hash table.
+interface Sink { func info(s: String) -> Int }
+object Log impl Sink {
+    var n: Int
+    init() { self.n = 0 }
+    func info(s: String) -> Int {
+        self.n += s.len()
+        return self.n
+    }
+}
+
+object Vector2 impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return self.x }
+    pure func equals(other: Hashable) -> Bool {
+        match other {
+            Vector2(o) -> return o.x == self.x
+            else -> return false
+        }
+    }
+}
+
+func main() {
+    var l = Log()
+    println("{l.info("abc")} {l.info("de")}")
+    var s: Sink = Log()
+    println("{s.info("a")} {s.info("bc")}")
+    var m = Map[Vector2, Int]()
+    m.put(Vector2(1), 5)
+    m.put(Vector2(1), 6)
+    m.put(Vector2(2), 7)
+    println("{m.len()} {m.get(Vector2(1))}")
+}
