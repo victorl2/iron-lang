@@ -87,6 +87,7 @@ PRIMARY_MODULES = {
     "crypto": "Hashing, HMAC, HKDF, PBKDF2, scrypt, password hashing, secure random, AES-GCM and ChaCha20-Poly1305, RSA-OAEP",
     "encoding": "Hex and base64 (standard and URL-safe) encoders and decoders",
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
+    "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
