@@ -106,10 +106,11 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
+| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
-| Total (TLS not added) | 3992 | 396 | 3596 | 138 | |
+| Binary | 3 | 3 | 0 | 0 | follows the rule from its first version (#3267) |
+| Total (TLS not added) | 3995 | 399 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -895,3 +896,13 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
 The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+
+### Binary (`src/stdlib/binary.iron`)
+
+Fallible operations: 3. Follow the rule: 3. Do not: 0.
+
+The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, `static func read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]`, `static func read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` (3) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |

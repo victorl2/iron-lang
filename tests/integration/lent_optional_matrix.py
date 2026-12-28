@@ -13,8 +13,8 @@ never gives the bytes of no value and never reads freed memory.
           early     `v: M?`, read after `if v == null { return }`
           whole     `v: N`, the object whose optional field is tested
           plain     an `M` that is no optional, given where the parameter is
-                    `M?`: wrapped into a copy, which is #3180; only that it
-                    runs is asked here
+                    `M?`; what changes it meanwhile is asked in
+                    plain_in_optional_matrix.py (#3180)
   use     read      a field of the value after the change
           part      a part that owns a list and a String
           lend      the value given on by value; the callee makes the change

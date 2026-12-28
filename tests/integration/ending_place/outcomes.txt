@@ -1,0 +1,136 @@
+# The programs of matrix.py that stop, each with the text of its stop; every other
+# program runs. Written by: matrix.py IRONC WORKDIR --print-outcomes, sorted.
+bounded-element-end-owner   # collection changed while its elements were ending
+bounded-element-end-same   # index out of bounds
+bounded-element-end-use   # index out of bounds
+bounded-field-end-owner   # value assigned while it was ending
+bounded-field-end-same   # value assigned while it was ending
+bounded-global-end-same   # value assigned while it was ending
+bounded-handle-end-owner   # shared object kept or replaced while it was ending
+bounded-handle-end-same   # value assigned while it was ending
+bounded-handles-end-owner   # shared object kept or replaced while it was ending
+bounded-handles-end-same   # value assigned while it was ending
+enum-element-end-owner   # collection changed while its elements were ending
+enum-element-end-same   # index out of bounds
+enum-element-end-use   # index out of bounds
+enum-field-end-owner   # value assigned while it was ending
+enum-field-end-same   # value assigned while it was ending
+enum-global-end-same   # value assigned while it was ending
+enum-handle-end-owner   # shared object kept or replaced while it was ending
+enum-handle-end-same   # value assigned while it was ending
+enum-handles-end-owner   # shared object kept or replaced while it was ending
+enum-handles-end-same   # value assigned while it was ending
+fixed-element-end-owner   # collection changed while its elements were ending
+fixed-element-end-same   # index out of bounds
+fixed-element-end-use   # index out of bounds
+fixed-field-end-owner   # value assigned while it was ending
+fixed-field-end-same   # value assigned while it was ending
+fixed-global-end-same   # value assigned while it was ending
+fixed-handle-end-owner   # shared object kept or replaced while it was ending
+fixed-handle-end-same   # value assigned while it was ending
+fixed-handles-end-owner   # shared object kept or replaced while it was ending
+fixed-handles-end-same   # value assigned while it was ending
+function-element-end-owner   # collection changed while its elements were ending
+function-element-end-same   # index out of bounds
+function-element-end-use   # index out of bounds
+function-field-end-owner   # value assigned while it was ending
+function-field-end-same   # value assigned while it was ending
+function-field-end-use   # function value called while it was ending
+function-global-end-same   # value assigned while it was ending
+function-global-end-use   # function value called while it was ending
+function-handle-end-owner   # shared object kept or replaced while it was ending
+function-handle-end-same   # value assigned while it was ending
+function-handle-end-use   # function value called while it was ending
+function-handles-end-owner   # shared object kept or replaced while it was ending
+function-handles-end-same   # value assigned while it was ending
+function-handles-end-use   # function value called while it was ending
+handle-element-end-owner   # collection changed while its elements were ending
+handle-element-end-same   # index out of bounds
+handle-element-end-use   # index out of bounds
+handle-field-end-owner   # value assigned while it was ending
+handle-field-end-same   # shared object kept or replaced while it was ending
+handle-global-end-same   # shared object kept or replaced while it was ending
+handle-handle-end-owner   # shared object kept or replaced while it was ending
+handle-handle-end-same   # shared object kept or replaced while it was ending
+handle-handles-end-owner   # shared object kept or replaced while it was ending
+handle-handles-end-same   # shared object kept or replaced while it was ending
+holder-element-end-owner   # collection changed while its elements were ending
+holder-element-end-same   # index out of bounds
+holder-element-end-use   # index out of bounds
+holder-field-end-owner   # value assigned while it was ending
+holder-field-end-same   # value assigned while it was ending
+holder-global-end-same   # value assigned while it was ending
+holder-handle-end-owner   # shared object kept or replaced while it was ending
+holder-handle-end-same   # value assigned while it was ending
+holder-handles-end-owner   # shared object kept or replaced while it was ending
+holder-handles-end-same   # value assigned while it was ending
+interface-element-end-owner   # collection changed while its elements were ending
+interface-element-end-same   # index out of bounds
+interface-element-end-use   # index out of bounds
+interface-field-end-owner   # value assigned while it was ending
+interface-field-end-same   # value assigned while it was ending
+interface-global-end-same   # value assigned while it was ending
+interface-handle-end-owner   # shared object kept or replaced while it was ending
+interface-handle-end-same   # value assigned while it was ending
+interface-handles-end-owner   # shared object kept or replaced while it was ending
+interface-handles-end-same   # value assigned while it was ending
+large-element-end-owner   # collection changed while its elements were ending
+large-element-end-same   # index out of bounds
+large-element-end-use   # index out of bounds
+large-field-end-owner   # value assigned while it was ending
+large-field-end-same   # value assigned while it was ending
+large-global-end-same   # value assigned while it was ending
+large-handle-end-owner   # shared object kept or replaced while it was ending
+large-handle-end-same   # value assigned while it was ending
+large-handles-end-owner   # shared object kept or replaced while it was ending
+large-handles-end-same   # value assigned while it was ending
+list-element-end-owner   # collection changed while its elements were ending
+list-element-end-same   # index out of bounds
+list-element-end-use   # index out of bounds
+list-field-end-owner   # value assigned while it was ending
+list-field-end-same   # collection changed while its elements were ending
+list-global-end-same   # collection changed while its elements were ending
+list-handle-end-owner   # shared object kept or replaced while it was ending
+list-handle-end-same   # collection changed while its elements were ending
+list-handles-end-owner   # shared object kept or replaced while it was ending
+list-handles-end-same   # collection changed while its elements were ending
+map-element-end-owner   # collection changed while its elements were ending
+map-element-end-same   # index out of bounds
+map-element-end-use   # index out of bounds
+map-field-end-owner   # value assigned while it was ending
+map-field-end-same   # collection changed while its elements were ending
+map-global-end-same   # collection changed while its elements were ending
+map-handle-end-owner   # shared object kept or replaced while it was ending
+map-handle-end-same   # collection changed while its elements were ending
+map-handles-end-owner   # shared object kept or replaced while it was ending
+map-handles-end-same   # collection changed while its elements were ending
+object-element-end-owner   # collection changed while its elements were ending
+object-element-end-same   # index out of bounds
+object-element-end-use   # index out of bounds
+object-field-end-owner   # value assigned while it was ending
+object-field-end-same   # value assigned while it was ending
+object-global-end-same   # value assigned while it was ending
+object-handle-end-owner   # shared object kept or replaced while it was ending
+object-handle-end-same   # value assigned while it was ending
+object-handles-end-owner   # shared object kept or replaced while it was ending
+object-handles-end-same   # value assigned while it was ending
+optional-element-end-owner   # collection changed while its elements were ending
+optional-element-end-same   # index out of bounds
+optional-element-end-use   # index out of bounds
+optional-field-end-owner   # value assigned while it was ending
+optional-field-end-same   # value assigned while it was ending
+optional-global-end-same   # value assigned while it was ending
+optional-handle-end-owner   # shared object kept or replaced while it was ending
+optional-handle-end-same   # value assigned while it was ending
+optional-handles-end-owner   # shared object kept or replaced while it was ending
+optional-handles-end-same   # value assigned while it was ending
+tuple-element-end-owner   # collection changed while its elements were ending
+tuple-element-end-same   # index out of bounds
+tuple-element-end-use   # index out of bounds
+tuple-field-end-owner   # value assigned while it was ending
+tuple-field-end-same   # value assigned while it was ending
+tuple-global-end-same   # value assigned while it was ending
+tuple-handle-end-owner   # shared object kept or replaced while it was ending
+tuple-handle-end-same   # value assigned while it was ending
+tuple-handles-end-owner   # shared object kept or replaced while it was ending
+tuple-handles-end-same   # value assigned while it was ending

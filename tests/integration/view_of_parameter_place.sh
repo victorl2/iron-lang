@@ -116,7 +116,7 @@ want 'void Iron_into(Iron_String const *_iron_src_1, Iron_View_uint8_t *_v2)'
 want 'Iron_View_int64_t Iron_last_two(Iron_BVec_int64_t_4 const *_iron_src_1) {'
 want 'Iron_View_int64_t Iron_from_second(Iron_BVec_int64_t_4 const *_iron_src_1) {'
 want 'Iron_View_uint8_t Iron_rest_of(Iron_Rest _v1, Iron_String const *_iron_src_2) {'
-want 'static inline Iron_View_uint8_t Iron_window_of(Iron_Window self, Iron_String const *s)'
+want 'static inline Iron_View_uint8_t Iron__iron_dispatch6_Window_of(Iron_Window self, Iron_String const *s)'
 # A function that hands out no view takes its String by value, as before.
 want 'int64_t Iron_count(Iron_String _v1)'
 lack 'iron_string_bytes(&_v1)'

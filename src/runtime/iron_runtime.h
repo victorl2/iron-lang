@@ -386,9 +386,32 @@ void     iron_opt_pinned_panic(void);
  * may leave a place null. A call that sets the place to null and reads
  * the parameter no more goes on, and one given another value reads it. */
 void     iron_lent_value_null_panic(void);
+/* A place that is no optional, given where the parameter is the optional
+ * of its type and borrows its argument (#3180): a `nocopy` object `M` for
+ * a parameter `M?`. The parameter is the address of the caller's place, as
+ * it is for an optional; the place has no flag beside its value, so the
+ * address says it, with its highest bit, which no address of a process
+ * has. The value lies at the start of an optional: behind either address
+ * it is read the same way. `p` is the address as it was given:
+ *   IRON_LENT_PLACE   the place; only its `value` is read through it
+ *   IRON_LENT_FLAG    where to ask whether the place holds a value
+ *   IRON_LENT_SIZE    the bytes the place has
+ *   IRON_LENT_READ    the optional as a value */
+#define IRON_LENT_PLAIN_BIT ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+static const bool iron_lent_plain_flag __attribute__((unused)) = true;
+static inline const void *iron_lent_plain(const void *place) {
+    return (const void *)((uintptr_t)place | IRON_LENT_PLAIN_BIT);
+}
+#define IRON_LENT_IS_PLAIN(p) (((uintptr_t)(p) & IRON_LENT_PLAIN_BIT) != 0)
+#define IRON_LENT_PLACE(p) ((__typeof__(p))((uintptr_t)(p) & ~IRON_LENT_PLAIN_BIT))
+#define IRON_LENT_FLAG(p) (IRON_LENT_IS_PLAIN(p) ? &iron_lent_plain_flag : &(p)->has_value)
+#define IRON_LENT_SIZE(p) (IRON_LENT_IS_PLAIN(p) ? sizeof((p)->value) : sizeof(*(p)))
+#define IRON_LENT_READ(type, p) \
+    (IRON_LENT_IS_PLAIN(p) ? (type){ .value = IRON_LENT_PLACE(p)->value, .has_value = true } : *(p))
 #define IRON_LENT_VALUE_CHECK(place)                                                \
     do {                                                                            \
-        if (__builtin_expect(!(place)->has_value, 0)) iron_lent_value_null_panic(); \
+        const __typeof__(*(place)) *_lv = (place);                                  \
+        if (__builtin_expect(!*IRON_LENT_FLAG(_lv), 0)) iron_lent_value_null_panic(); \
     } while (0)
 #define IRON_OPT_PIN_CHECK()                                                        \
     do {                                                                            \
@@ -433,6 +456,34 @@ void     iron_glue_changed_panic(void);
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
     do { if ((self)->items) iron_glue_changed_panic(); } while (0)
+/* ── Values that end where the program can still name them (#2805) ──────
+ * At the end of the program the globals are released where they lie, and a
+ * `drop` block that runs then may name the global, or a part of it. What
+ * has ended is left as zero bytes (IRON_SLOT_LEFT), a function value as one
+ * that can still be called or stops (iron_closure_end), and an array of
+ * fixed size keeps its length (emit_value_left). The drop glue
+ * notes each value it is ending (IRON_ENDING_ENTER / _LEAVE), so that an
+ * assignment of such a value, which would release it a second time, stops
+ * the program (IRON_ENDING_CHECK). Only the thread that releases the
+ * globals keeps the notes; before that point each of these is one test. */
+extern _Thread_local bool iron_ending_on;
+void     iron_ending_begin(void);
+size_t   iron_ending_enter(const void *place, size_t size, const char *type);
+void     iron_ending_leave(size_t at);
+void     iron_ending_check(const void *place, size_t size, const char *type);
+void     iron_ended_global(const void *place, size_t size);
+void     iron_ending_kept_panic(void);
+void     iron_closure_ended(void *env);
+#define IRON_ENDING_ENTER(place, type)                                              \
+    size_t _ending = __builtin_expect(iron_ending_on, 0)                            \
+        ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
+#define IRON_ENDING_LEAVE()                                                         \
+    do { if (_ending) iron_ending_leave(_ending); } while (0)
+#define IRON_ENDING_CHECK(place, size, type)                                        \
+    do {                                                                            \
+        if (__builtin_expect(iron_ending_on, 0))                                    \
+            iron_ending_check((const void *)(place), (size), (type));               \
+    } while (0)
 /* A slot that a list or a bounded vector gives up (pop, the last slot after
  * a remove, every slot of a clear) is left holding bytes that own nothing
  * (#2772). A view does not follow its container: a `for` loop over a view
@@ -581,6 +632,27 @@ void   iron_match_moved_slow(const void *from, const void *to, size_t size);
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_moved_slow((const void *)(from), (const void *)(to), (size)); \
     } while (0)
+/* The value in the place `from` leaves it for `to`, to be released there
+ * once the place holds its next value: a `drop` block that the release
+ * runs then finds that value under the name of the place (#2805). */
+#define IRON_REPLACED(from, to, slot)                                               \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
+            iron_replaced_slow((const void *)(from), (const void *)(to),            \
+                               sizeof(*(to)), (const void *)(slot));                \
+        *(to) = *(from);                                                            \
+    } while (0)
+/* The guards of a value an operation was lent (iron_lent_guard) answer for
+ * its release where it lay. While the value waits in `slot`, or in the
+ * bytes at `to` that `slot` owns, a check of an address in it is also a
+ * check of the address it left: a guard on more than the value that moved
+ * stays where it is. IRON_REPLACED_END is after the release: the guards
+ * that moved with the value end with it, before the slot holds another. */
+extern _Thread_local size_t iron_lent_left_count;
+void   iron_replaced_slow(const void *from, const void *to, size_t size, const void *slot);
+void   iron_lent_left_end(const void *slot);
+#define IRON_REPLACED_END(slot)                                                     \
+    do { if (iron_lent_left_count) iron_lent_left_end((const void *)(slot)); } while (0)
 /* The `size` bytes at `from` were moved to `to` inside the buffer they are
  * kept in, which stays where it is (`remove` and `insert` on a bounded
  * vector shift the elements behind the index, #2045): the holds on those
@@ -2701,6 +2773,9 @@ size_t       iron_string_byte_len(const Iron_String *s);
 __attribute__((pure))
 #endif
 size_t       iron_string_codepoint_count(const Iron_String *s);
+/* 5^q for q from -342 to 308 (row q + 342), 128 bits, {high, low}: what a
+ * decimal is read with (iron_pow5.h). */
+extern const uint64_t iron_pow5_128[651][2];
 bool         iron_string_equals(const Iron_String *a, const Iron_String *b);
 int          iron_string_compare(const Iron_String *a, const Iron_String *b);
 Iron_String  iron_string_concat(const Iron_String *a, const Iron_String *b);
@@ -3294,6 +3369,9 @@ uint64_t iron_cell_ptr_gen(void *value);
 void  iron_cell_release_closure(void *value);
 void  iron_closure_retain(Iron_Closure c);
 void  iron_closure_release(Iron_Closure c);
+/* Release the function value in a place that the code this runs may still
+ * name: a call through the place stops the program (#2805). */
+void  iron_closure_end(Iron_Closure *place);
 
 /* Call a closure. Casts fn to the actual signature and passes env as first arg.
  * For void closures with no extra args: IRON_CALL_CLOSURE(c)

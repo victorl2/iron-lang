@@ -1,0 +1,10 @@
+-- @expected-error: E0202
+-- The name of a generic function given to a generic callee named a C function
+-- that was never made (#1936).
+func count[T](xs: [T]) -> Int { return xs.len() }
+func id[T](x: T) -> T { return x }
+func via_any[T](f: func([T]) -> Int, ys: [T]) -> Int { return f(ys) }
+func main() {
+    val ys = ["a", "b"]
+    println("{via_any(count, ys)}")
+}
