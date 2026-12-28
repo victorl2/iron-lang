@@ -19811,7 +19811,8 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
  *   2. every value that flows from one stage to the next is trivial (no
  *      copy, drop or reference count to keep in step), and so is the
  *      accumulator of a reduce;
- *   3. nothing but argument setup sits between two linked stages, so
+ *   3. nothing but argument setup, and calls proven like the callbacks of
+ *      rule 1, sits between two linked stages, so
  *      running the earlier stage at the position of the last one reads the
  *      same source list, globals and captures;
  *   4. the intermediate list has no other reader.
@@ -19903,7 +19904,7 @@ static IronLIR_ValueId fusion_slot_single_store(IronLIR_Func *fn, IronLIR_ValueI
  * instruction indexes pa < na. On success the slots that hold the
  * intermediate and the load that reads it (if any) are appended to
  * `holders`. */
-static bool fusion_link_is_sound(IronLIR_UseCountEntry *use_counts, IronLIR_Func *fn,
+static bool fusion_link_is_sound(EmitCtx *ctx, IronLIR_UseCountEntry *use_counts, IronLIR_Func *fn,
                                  IronLIR_Block *block, int pa, int na,
                                  IronLIR_ValueId **holders, const char **why) {
     IronLIR_Instr *pred = block->instrs[pa];
@@ -19979,7 +19980,7 @@ static bool fusion_link_is_sound(IronLIR_UseCountEntry *use_counts, IronLIR_Func
         IronLIR_Instr *in = block->instrs[ii];
         if (iron_lir_fusion_instr_is_value_only(fn, in)) continue;
         if (in->kind == IRON_LIR_ALLOCA || in->kind == IRON_LIR_MAKE_CLOSURE ||
-            in->kind == IRON_LIR_CONSTRUCT)
+            in->kind == IRON_LIR_CONSTRUCT || in->kind == IRON_LIR_CONST_NULL)
             continue;
         if (in->kind == IRON_LIR_LOAD) {
             IronLIR_Instr *slot = fusion_def(fn, in->load.ptr);
@@ -20005,7 +20006,9 @@ static bool fusion_link_is_sound(IronLIR_UseCountEntry *use_counts, IronLIR_Func
                 ((hd && hd->kind == IRON_LIR_MAKE_CLOSURE) || held == pred->call.args[0]))
                 continue;
             ok = false;
-        } else {
+        } else if (!iron_lir_fusion_call_is_safe(fusion_safety(ctx), fn, in)) {
+            /* (`reduce(Ticks(0), g)`: a start value made by an init, or by
+             * any function without effects, may come first.) */
             ok = false;
         }
     }
@@ -20661,7 +20664,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                     why = "the values between them own memory or have a copy or drop hook";
                 } else {
                     if (!fusion_uses.use_counts) iron_lir_compute_use_counts(fn, &fusion_uses);
-                    if (fusion_link_is_sound(fusion_uses.use_counts, fn,
+                    if (fusion_link_is_sound(ctx, fusion_uses.use_counts, fn,
                                              fn->blocks[fusible_calls[i].block_index],
                                              fusible_calls[pred_idx].instr_index,
                                              fusible_calls[i].instr_index, &holders, &why)) {
