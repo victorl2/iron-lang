@@ -1992,7 +1992,7 @@ Iron_UdpPacket Iron_UdpSocket_recvfrom_packet_result(Iron_UdpSocket s, int64_t m
  * Pitfall 2 (stuck getaddrinfo) + Pitfall 6 (freeaddrinfo double-free on
  * timeout race). The caller submits a DNS job on Iron_io_pool, blocks on
  * Iron_poolwait_wait_ms, and on timeout marks the wait abandoned +
- * Iron_pool_mark_one_leaked(Iron_io_pool). The stuck worker eventually
+ * Iron_pool_mark_leaked for the ticket of its job. The stuck worker eventually
  * returns from getaddrinfo, runs Iron_poolwait_worker_finish which
  * detects the abandoned flag and destroys the addrinfo result without
  * touching caller memory.
@@ -2112,9 +2112,9 @@ void iron_net_test_before_dns_deadline(void (*hook)(Iron_PoolWait *)) {
  * that finished between the caller's last wait and this call handed the
  * job to the caller and frees nothing: the job is freed here, and no
  * worker is counted as leaked, because none is stuck (#1852). */
-static void dns_give_up(DnsJob *job) {
+static void dns_give_up(DnsJob *job, uint64_t ticket) {
     if (Iron_poolwait_set_abandoned(job->wait)) {
-        Iron_pool_mark_one_leaked(Iron_io_pool);
+        Iron_pool_mark_leaked(Iron_io_pool, ticket);
         return;
     }
     if (job->result) freeaddrinfo(job->result);
@@ -2241,7 +2241,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
      * Iron_pool_submit stores item.wait=NULL, so pool_worker_elastic's
      * `if (item.wait)` branch is skipped and no second finish happens.
      */
-    Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
+    uint64_t ticket = Iron_pool_submit(Iron_io_pool, dns_worker_fn, job);
 
     Iron_Deadline dl = Iron_deadline_from_timeout_ms(timeout_ms);
     void (*before_deadline)(Iron_PoolWait *) = atomic_load(&g_test_before_dns_deadline);
@@ -2260,7 +2260,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
              * before this is not stuck and frees nothing: dns_give_up
              * frees its job here. The lookup is a timeout all the same,
              * its time was up. */
-            dns_give_up(job);
+            dns_give_up(job, ticket);
             out.v1 = iron_net_err_timeout();
             return out;
         }
@@ -2272,7 +2272,7 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
             continue;
         } else {
             /* Error path — treat as abandon so the worker cleans up. */
-            dns_give_up(job);
+            dns_give_up(job, ticket);
             out.v1 = iron_net_err_code(IRON_ERR_NET_UNKNOWN);
             return out;
         }

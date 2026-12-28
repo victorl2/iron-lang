@@ -74,7 +74,17 @@ typedef struct {
     Iron_PoolWait  *wait;  /* optional — Iron_pool_submit_wait binds this */
     Iron_PoolGroup *group; /* optional — Iron_pool_submit_group binds this */
     void           *lent;  /* a task without a handle: its starter's lent bytes (#3029) */
+    uint64_t        ticket; /* which submit it is: Iron_pool_mark_leaked names it */
 } Iron_WorkItem;
+
+/* What a worker of an elastic pool is running, on that worker's stack and
+ * linked from the pool while the work runs, under the pool's lock. `leaked`
+ * says that the work and its worker are counted out already. */
+typedef struct Iron_PoolRunning {
+    uint64_t                 ticket;
+    bool                     leaked;
+    struct Iron_PoolRunning *next;
+} Iron_PoolRunning;
 
 struct Iron_Pool {
     iron_thread_t   *threads;
@@ -106,6 +116,8 @@ struct Iron_Pool {
     int              idle_timeout_ms;
     int              thread_slots_cap;
     int              leaked_count;
+    Iron_PoolRunning *running;     /* elastic: what the workers are running */
+    uint64_t         last_ticket;  /* of the newest submit */
 
     /* What the thread that opened the pool was lent then (#3029), or NULL:
      * a task of the pool that writes there says so here, for the thread
@@ -322,6 +334,8 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
     pool->idle_timeout_ms  = 0;
     pool->thread_slots_cap = thread_count;
     pool->leaked_count     = 0;
+    pool->running          = NULL;
+    pool->last_ticket      = 0;
     pool->lent             = NULL;
 
     pool->queue = (Iron_WorkItem *)malloc(
@@ -358,9 +372,9 @@ static void pool_start_locked(Iron_Pool *pool) {
     pool->started = true;
 }
 
-void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
+uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     iron_elem_pins_share();
-    if (!pool || !fn) return;
+    if (!pool || !fn) return 0;
     /* (a task with a handle carries its own; one nobody can wait for has
      * nobody to tell) */
     void *lent = pool->lent && fn != run_pool_handle ? iron_lent_ranges_share_task() : NULL;
@@ -376,6 +390,8 @@ void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool->queue[pool->queue_tail].wait = NULL;
     pool->queue[pool->queue_tail].group = NULL;
     pool->queue[pool->queue_tail].lent = lent;
+    uint64_t ticket = ++pool->last_ticket;
+    pool->queue[pool->queue_tail].ticket = ticket;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -393,14 +409,15 @@ void Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     pool_start_locked(pool);
     IRON_COND_SIGNAL(pool->work_ready);
     IRON_MUTEX_UNLOCK(pool->lock);
+    return ticket;
 }
 
-void Iron_pool_submit_wait(Iron_Pool *pool,
-                           void (*fn)(void *),
-                           void *arg,
-                           Iron_PoolWait *wait) {
+uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
+                               void (*fn)(void *),
+                               void *arg,
+                               Iron_PoolWait *wait) {
     iron_elem_pins_share();
-    if (!pool || !fn) return;
+    if (!pool || !fn) return 0;
 
     IRON_MUTEX_LOCK(pool->lock);
 
@@ -413,6 +430,8 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
     pool->queue[pool->queue_tail].wait = wait;
     pool->queue[pool->queue_tail].group = NULL;
     pool->queue[pool->queue_tail].lent = NULL;
+    uint64_t ticket = ++pool->last_ticket;
+    pool->queue[pool->queue_tail].ticket = ticket;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -427,6 +446,7 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
     pool_start_locked(pool);
     IRON_COND_SIGNAL(pool->work_ready);
     IRON_MUTEX_UNLOCK(pool->lock);
+    return ticket;
 }
 
 void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
@@ -445,6 +465,7 @@ void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
     pool->queue[pool->queue_tail].wait  = NULL;
     pool->queue[pool->queue_tail].group = group;
     pool->queue[pool->queue_tail].lent  = NULL;
+    pool->queue[pool->queue_tail].ticket = ++pool->last_ticket;
     pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
     pool->queue_count++;
     pool->pending++;
@@ -692,6 +713,8 @@ static void *pool_worker_elastic(void *arg) {
         Iron_WorkItem item = pool->queue[pool->queue_head];
         pool->queue_head = (pool->queue_head + 1) % pool->queue_capacity;
         pool->queue_count--;
+        Iron_PoolRunning run = { item.ticket, false, pool->running };
+        pool->running = &run;
 
         IRON_MUTEX_UNLOCK(pool->lock);
 
@@ -705,6 +728,21 @@ static void *pool_worker_elastic(void *arg) {
 
         /* Decrement pending and signal barrier and group waiters */
         IRON_MUTEX_LOCK(pool->lock);
+        for (Iron_PoolRunning **r = &pool->running; *r; r = &(*r)->next) {
+            if (*r == &run) {
+                *r = run.next;
+                break;
+            }
+        }
+        if (run.leaked) {
+            /* Counted out by Iron_pool_mark_leaked, the work and the worker
+             * (#1852). The worker is free again and one of the pool's once
+             * more. There is room for it: it kept its slot, and there are
+             * max_threads slots. */
+            pool->thread_count++;
+            IRON_MUTEX_UNLOCK(pool->lock);
+            continue;
+        }
         pool->pending--;
         if (item.group) item.group->pending--;
         if (pool->pending == 0 || item.group) {
@@ -739,6 +777,8 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
     pool->idle_timeout_ms  = idle_timeout_ms;
     pool->thread_slots_cap = max_threads;
     pool->leaked_count     = 0;
+    pool->running          = NULL;
+    pool->last_ticket      = 0;
     pool->lent             = NULL;
 
     pool->queue = (Iron_WorkItem *)malloc(
@@ -758,21 +798,27 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
     return pool;
 }
 
-void Iron_pool_mark_one_leaked(Iron_Pool *pool) {
-    if (!pool) return;
+bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket) {
+    if (!pool) return false;
     IRON_MUTEX_LOCK(pool->lock);
-    pool->leaked_count++;
-    if (pool->pending > 0) pool->pending--;
-    /* Decrement thread_count so the next submit can spawn a replacement.
-     * The leaked worker is still alive OS-wise but will retire through its
-     * own idle path; we accept temporary slot occupancy. */
-    if (pool->thread_count > 0) pool->thread_count--;
-    /* If pending just hit zero, wake up barrier waiters so they don't
-     * block forever on a leaked worker's ghost pending count. */
-    if (pool->pending == 0) {
-        IRON_COND_BROADCAST(pool->work_done);
+    Iron_PoolRunning *r = pool->running;
+    while (r && r->ticket != ticket) r = r->next;
+    /* (not found: the work waits in the queue, or its worker has finished
+     * it and counted it out; no worker is stuck in it) */
+    bool stuck = r && !r->leaked;
+    if (stuck) {
+        r->leaked = true;
+        pool->leaked_count++;
+        /* A barrier does not wait for the stuck work ... */
+        pool->pending--;
+        if (pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
+        /* ... and another worker may take its place, now if work waits. */
+        pool->thread_count--;
+        if (pool->queue_count > 0 && pool->idle_threads == 0 && !pool->shutdown)
+            pool_spawn_elastic_worker_locked(pool);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
+    return stuck;
 }
 
 /* ── Iron_PoolWait impl (Phase 59 P01b) ──────────────────────────────────── */
@@ -807,20 +853,30 @@ bool Iron_poolwait_completed(Iron_PoolWait *w) {
 
 int Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms) {
     if (!w) return 1;
+    if (timeout_ms < 0) timeout_ms = 0;
+    uint64_t start = Iron_monotonic_now_ms();
+    int rc = 0;
     IRON_MUTEX_LOCK(w->lock);
-    int rc = 1;
-    if (!w->completed) {
-        int wrc = iron_cond_timedwait_ms(&w->cond, &w->lock, timeout_ms);
-        if (wrc == IRON_TIMEDWAIT_OK) {
-            rc = w->completed ? 1 : 0;
-        } else if (wrc == IRON_TIMEDWAIT_EXPIRED) {
-            rc = w->completed ? 1 : 0;
-        } else {
+    /* A condition variable may wake its waiter without a signal: the time
+     * is up when the clock says so, not when the wait returns (#1852). */
+    while (!w->completed) {
+        uint64_t gone = Iron_monotonic_now_ms() - start;
+        if (gone >= (uint64_t)timeout_ms) break;
+        if (iron_cond_timedwait_ms(&w->cond, &w->lock, timeout_ms - (int)gone) ==
+            IRON_TIMEDWAIT_ERROR) {
             rc = -1;
+            break;
         }
     }
+    if (w->completed) rc = 1;
     IRON_MUTEX_UNLOCK(w->lock);
     return rc;
+}
+
+void iron_poolwait_test_wake(Iron_PoolWait *w) {
+    IRON_MUTEX_LOCK(w->lock);
+    IRON_COND_BROADCAST(w->cond);
+    IRON_MUTEX_UNLOCK(w->lock);
 }
 
 bool Iron_poolwait_set_abandoned(Iron_PoolWait *w) {

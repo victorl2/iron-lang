@@ -3087,7 +3087,9 @@ extern Iron_Pool *Iron_global_pool;
 /* Pool API */
 Iron_Pool *Iron_pool_create(const char *name, int thread_count);
 void       Iron_pool_destroy(Iron_Pool *pool);
-void       Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
+/* Returns the ticket of the work, which names it to Iron_pool_mark_leaked
+ * (never 0; other callers ignore it). */
+uint64_t   Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
 void       Iron_pool_barrier(Iron_Pool *pool);
 /* The work items of one parallel for: Iron_pool_group_wait returns once
  * every item submitted with the group has run (running queued ones on the
@@ -3115,10 +3117,14 @@ int  Iron_pool_max_threads(const Iron_Pool *p);
 int  Iron_pool_live_thread_count(const Iron_Pool *p);
 int  Iron_pool_leaked_count(const Iron_Pool *p);
 
-/* Bump leaked-worker bookkeeping and logically free the slot so elastic math
- * allows spawning a replacement on the next submit. See RESEARCH.md Pitfall 13
- * for the pending-decrement invariant. */
-void Iron_pool_mark_one_leaked(Iron_Pool *pool);
+/* Nobody waits any more for the work `ticket` names, and the worker of an
+ * elastic pool may be stuck in it. If a worker is running it, the work and
+ * the worker are counted out here, once: a barrier no longer waits for the
+ * work, and another worker may take the worker's place. The worker keeps
+ * its thread, so a pool never has more than max_threads of them, and is
+ * counted in again when it comes back (#1852). Returns false, and changes
+ * nothing, when no worker is in the work: it is still queued, or done. */
+bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket);
 
 /* Global elastic I/O pool — initialized in iron_threads_init(). Used by
  * blocking-DNS, blocking-syscall, and other I/O-bound work paths that would
@@ -3150,8 +3156,11 @@ Iron_PoolWait *Iron_poolwait_create(void);
 void           Iron_poolwait_destroy(Iron_PoolWait *w);
 bool           Iron_poolwait_completed(Iron_PoolWait *w);
 /* Block until the worker signals completion, the timeout expires, or an
- * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. */
+ * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. A
+ * wake-up without either is waited out: 0 means that the time is up. */
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
+/* Test hook: wakes who waits on `w` without completing it. */
+void           iron_poolwait_test_wake(Iron_PoolWait *w);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
@@ -3160,10 +3169,10 @@ void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
 /* Submit work to an elastic pool AND bind an Iron_PoolWait the worker will
  * signal on completion. Intended for elastic pools (I/O paths); calling this
  * on a fixed-size pool is undefined. */
-void Iron_pool_submit_wait(Iron_Pool *pool,
-                           void (*fn)(void *),
-                           void *arg,
-                           Iron_PoolWait *wait);
+uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
+                               void (*fn)(void *),
+                               void *arg,
+                               Iron_PoolWait *wait);
 
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
  * Created by spawn; awaited with Iron_handle_wait().
