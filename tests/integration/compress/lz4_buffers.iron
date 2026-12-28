@@ -361,6 +361,7 @@ func fuzz(count: Int, seed: Int, dir: String) {
     var small = fill(8192 + 2 * GUARD, UInt8(0))
     var accepted = 0
     var skipped = 0
+    var allowed = 0
     for round in range(count) {
         var archive: [UInt8] = []
         var payload = 0
@@ -411,12 +412,12 @@ func fuzz(count: Int, seed: Int, dir: String) {
             skipped = skipped + 1
             continue
         }
-        if ours == -1 and why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
-            skipped = skipped + 1
-            continue
-        }
         match Lz4.decompress(text_of(archive.view())) {
             Result.Ok(theirs) -> {
+                if why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
+                    allowed = allowed + 1
+                    continue
+                }
                 if ours < 0 { stop("round {round} seed {seed}: only liblz4 reads it ({why}): {hex_of(archive.view())}") }
                 if not same(theirs.bytes(), buffer.view().slice(GUARD, GUARD + ours)) {
                     stop("round {round} seed {seed}: other data: {hex_of(archive.view())}")
@@ -425,7 +426,13 @@ func fuzz(count: Int, seed: Int, dir: String) {
             }
             Result.Err(e) -> {
                 if ours >= 0 { stop("round {round} seed {seed}: only Iron reads it ({name_of(e)}): {hex_of(archive.view())}") }
-                if why != name_of(e) { stop("round {round} seed {seed}: '{why}' and liblz4 '{name_of(e)}': {hex_of(archive.view())}") }
+                if why != name_of(e) {
+                    if why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
+                        allowed = allowed + 1
+                        continue
+                    }
+                    stop("round {round} seed {seed}: '{why}' and liblz4 '{name_of(e)}': {hex_of(archive.view())}")
+                }
             }
         }
         if payload > 0 {
@@ -440,7 +447,7 @@ func fuzz(count: Int, seed: Int, dir: String) {
             }
         }
     }
-    println("fuzz OK {count} accepted {accepted} skipped {skipped}")
+    println("fuzz OK {count} accepted {accepted} skipped {skipped} allowed {allowed}")
 }
 
 func from_hex(text: String) -> [UInt8] {
