@@ -2196,6 +2196,34 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 }
             }
         }
+        if (has_any_boxed) {
+            /* `<Enum>_cell(v)`: the cell a payload of the enum itself is kept
+             * in. A variant without payload has one cell for the program, in
+             * the runtime's table (iron_unit_cells): an empty child of a
+             * tree allocates nothing. */
+            Iron_StrBuf units = iron_strbuf_create(64);
+            for (int j = 0; j < ed->variant_count; j++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+                if (ev->payload_count > 0) continue;
+                iron_strbuf_appendf(&units, "    case %s_TAG_%s:\n", mangled,
+                                    emit_c_user_identifier(ev->name, ctx->arena));
+            }
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static inline %s *%s_cell(%s v) {\n", mangled, mangled, mangled);
+            if (units.len > 0)
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "    switch (v.tag) {\n%s"
+                    "        if (IRON_UNIT_CELL_FITS(%s, v.tag)) return (%s *)iron_unit_cell((unsigned)v.tag);\n"
+                    "        break;\n"
+                    "    default: break;\n    }\n",
+                    iron_strbuf_get(&units), mangled, mangled);
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "    %s *cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    if (!cell) iron_oom_abort(\"enum payload\");\n"
+                "    *cell = v;\n    return cell;\n}\n\n",
+                mangled, mangled, mangled);
+            iron_strbuf_free(&units);
+        }
         for (int pass = 0; pass < 2; pass++) {
             bool drop = pass == 0;
             if (drop ? !(has_any_boxed || enum_needs_glue(ctx, td->type, false))
@@ -2206,30 +2234,43 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
              * each callee gets a prototype here. */
             Iron_StrBuf body = iron_strbuf_create(256);
             Iron_StrBuf protos = iron_strbuf_create(64);
+            /* `<Enum>_cell_free(v)`: the drop of a value that is in a cell,
+             * and the free of the cell. When no code of the program runs on
+             * the way, nothing reads the cell once a child has ended, so
+             * the children's pointers are not cleared. */
+            bool cell_quiet = !iron_lir_drop_runs_code(ctx->module, td->type) &&
+                              !emit_type_drop_part(ctx, td->type);
+            Iron_StrBuf cell_body = iron_strbuf_create(256);
             for (int j2 = 0; j2 < ed->variant_count; j2++) {
                 Iron_EnumVariant *ev2 = (Iron_EnumVariant *)ed->variants[j2];
                 const char *variant_c = emit_c_user_identifier(ev2->name, ctx->arena);
                 Iron_StrBuf arm = iron_strbuf_create(64);
+                Iron_StrBuf cell_arm = iron_strbuf_create(64);
+                size_t cell_from = 0;
                 for (int k2 = 0; k2 < ev2->payload_count; k2++) {
                     bool boxed = td->type->enu.payload_is_boxed &&
                                  td->type->enu.payload_is_boxed[j2] &&
                                  td->type->enu.payload_is_boxed[j2][k2];
                     if (boxed) {
                         if (drop) {
+                            iron_strbuf_appendf(&cell_arm, "%s", iron_strbuf_get(&arm) + cell_from);
+                            iron_strbuf_appendf(&cell_arm,
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) %s_cell_free(v->data.%s._%d);\n",
+                                variant_c, k2, mangled, variant_c, k2);
                             iron_strbuf_appendf(&arm,
-                                "        %s_free(v->data.%s._%d);\n"
-                                "        iron_mem_free(v->data.%s._%d);\n"
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) %s_cell_free(v->data.%s._%d);\n"
                                 "        v->data.%s._%d = NULL;\n",
-                                mangled, variant_c, k2, variant_c, k2, variant_c, k2);
+                                variant_c, k2, mangled, variant_c, k2, variant_c, k2);
+                            cell_from = arm.len;
                         } else {
                             /* A copy owns its own boxes: the copy of a
                              * recursive value shared them with the original
                              * and both freed them. */
                             iron_strbuf_appendf(&arm,
-                                "        { %s *nb = (%s *)iron_mem_alloc(sizeof(%s));\n"
-                                "          if (!nb) iron_oom_abort(\"enum copy\");\n"
-                                "          *nb = *v->data.%s._%d; %s_copied(nb); v->data.%s._%d = nb; }\n",
-                                mangled, mangled, mangled, variant_c, k2, mangled,
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) {\n"
+                                "          %s *nb = %s_cell(*v->data.%s._%d);\n"
+                                "          %s_copied(nb); v->data.%s._%d = nb; }\n",
+                                variant_c, k2, mangled, mangled, variant_c, k2, mangled,
                                 variant_c, k2);
                         }
                         continue;
@@ -2281,13 +2322,31 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         }
                     }
                 }
+                iron_strbuf_appendf(&cell_arm, "%s", iron_strbuf_get(&arm) + cell_from);
                 if (arm.len > 0) {
                     iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        break;\n",
                                         mangled, variant_c, iron_strbuf_get(&arm));
+                    iron_strbuf_appendf(&cell_body, "    case %s_TAG_%s:\n%s        break;\n",
+                                        mangled, variant_c, iron_strbuf_get(&cell_arm));
                 }
                 iron_strbuf_free(&arm);
+                iron_strbuf_free(&cell_arm);
             }
             iron_strbuf_appendf(&ctx->struct_bodies, "%s", iron_strbuf_get(&protos));
+            if (drop && has_any_boxed) {
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "static void %s_free(%s *v);\nstatic void %s_cell_free(%s *v) {\n",
+                    mangled, mangled, mangled, mangled);
+                if (cell_quiet)
+                    iron_strbuf_appendf(&ctx->struct_bodies,
+                        "    if (!v) return;\n"
+                        "    if (!iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) {\n"
+                        "    switch (v->tag) {\n%s    default: break;\n    }\n    }\n",
+                        iron_strbuf_get(&cell_body));
+                else
+                    iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
+                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
+            }
             if (drop) {
                 bool noted = iron_lir_drop_runs_code(ctx->module, td->type);
                 iron_strbuf_appendf(&ctx->struct_bodies,
@@ -2314,6 +2373,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     mangled, mangled, iron_strbuf_get(&body));
             }
             iron_strbuf_free(&body);
+            iron_strbuf_free(&cell_body);
             iron_strbuf_free(&protos);
         }
         /* The enum is complete and its glue emitted: the list of itself
