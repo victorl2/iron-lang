@@ -1,19 +1,8 @@
-/* test_web_main_loop_split.c — Unity tests for the LIR web main-loop split pass.
+/* test_web_main_loop_split.c: the pass that splits `main` at its frame loop
+ * for --target=web (src/lir/web_main_loop_split.c).
  *
- * Tests cover WEB-EMIT-01..04:
- *   - Canonical while(!WindowShouldClose()) shape is detected; captures populated
- *   - Multiple top-level canonical loops => IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS (700)
- *   - Nested canonical loop               => IRON_ERR_WEB_NESTED_MAIN_LOOP    (702)
- *   - Non-canonical loop condition        => IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP (701)
- *   - --target=native                     => pass is a zero-cost no-op
- *   - No InitWindow call                  => pass is silent no-op
- *
- * All fixtures are hand-built using the LIR constructor API (no parser).
- * Pattern follows tests/lir/test_lir_optimize.c.
- *
- * NOTE: iron_types_init() is called once per test in setUp() because some
- * tests create their own ir_arena and the module arena passed to the pass
- * must be separate from the ir_arena that owns the module (as in build.c).
+ * The LIR is built by hand. What the two functions do when they run is
+ * tests/raylib/run_web.sh; here is their shape, and each error.
  */
 
 #include "unity.h"
@@ -24,6 +13,7 @@
 #include "parser/ast.h"
 #include "util/arena.h"
 #include "cli/build.h"
+#include "vendor/stb_ds.h"
 
 #include <string.h>
 #include <stdbool.h>
@@ -59,7 +49,7 @@ static Iron_Span ts(void) {
 }
 
 /* Build a minimal Iron_FuncDecl stub with only `name` set.
- * The pass reads only func_decl->name in ws_is_call_to(); the rest can be zeroed. */
+ * The pass reads only its name; the rest can be zeroed. */
 static Iron_FuncDecl *make_decl(Iron_Arena *a, const char *name) {
     Iron_FuncDecl *d = ARENA_ALLOC(a, Iron_FuncDecl);
     memset(d, 0, sizeof(*d));
@@ -94,11 +84,11 @@ static Iron_FuncDecl *make_decl(Iron_Arena *a, const char *name) {
  *   loop_exit:
  *     return void
  *
- * After iron_lir_web_main_loop_split(..., IRON_TARGET_WEB):
- *   fn->web_frame_capture_count == 1
- *   fn->web_frame_captures[0].name == "x"
- *   fn->web_frame_captures[0].is_mutable == true
+ * The binding's call is a FUNC_REF and a call through it, and a program's own
+ * extern can be a call with its declaration: g_through_ref chooses.
  */
+static bool g_through_ref;
+
 static IronLIR_Func *build_canonical_fn(IronLIR_Module *mod) {
     Iron_Type *int_type  = iron_type_make_primitive(IRON_TYPE_INT);
     Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
@@ -130,7 +120,10 @@ static IronLIR_Func *build_canonical_fn(IronLIR_Module *mod) {
     iron_lir_jump(fn, entry, loop_hdr->id, sp);
 
     /* loop_header: cond = !WindowShouldClose(); branch cond, body, exit */
-    IronLIR_Instr *wsc = iron_lir_call(fn, loop_hdr, wsc_decl, IRON_LIR_VALUE_INVALID,
+    IronLIR_Instr *ref = g_through_ref
+        ? iron_lir_func_ref(fn, loop_hdr, "window_should_close", bool_type, sp) : NULL;
+    IronLIR_Instr *wsc = iron_lir_call(fn, loop_hdr, ref ? NULL : wsc_decl,
+                                       ref ? ref->id : IRON_LIR_VALUE_INVALID,
                                        NULL, 0, bool_type, sp);
     IronLIR_Instr *neg = iron_lir_unop(fn, loop_hdr, IRON_LIR_NOT, wsc->id, bool_type, sp);
     iron_lir_branch(fn, loop_hdr, neg->id, loop_body->id, loop_exit->id, sp);
@@ -146,48 +139,96 @@ static IronLIR_Func *build_canonical_fn(IronLIR_Module *mod) {
     /* loop_exit: return void */
     iron_lir_return(fn, loop_exit, IRON_LIR_VALUE_INVALID, true, void_type, sp);
 
-    /* Wire CFG edges (preds/succs) manually — the pass uses them for dominators */
-    arrput(entry->succs,     loop_hdr->id);
-    arrput(loop_hdr->preds,  entry->id);
-    arrput(loop_hdr->succs,  loop_body->id);
-    arrput(loop_hdr->succs,  loop_exit->id);
-    arrput(loop_body->preds, loop_hdr->id);
-    arrput(loop_body->succs, loop_hdr->id);   /* back edge: body -> header */
-    arrput(loop_hdr->preds,  loop_body->id);  /* header gets body as pred too */
-    arrput(loop_exit->preds, loop_hdr->id);
-
     return fn;
 }
 
-/* ── Test 1: Canonical shape — captures populated ────────────────────────── */
+/* ── The split ───────────────────────────────────────────────────────────── */
 
-void test_canonical_shape_populates_captures(void) {
-    /* Module with one function: canonical while(!WindowShouldClose()) that
-     * reads/writes outer-scope local "x". Pass must populate web_frame_captures.
-     */
+static int count_kind(IronLIR_Func *fn, IronLIR_InstrKind kind) {
+    int n = 0;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
+            if (fn->blocks[bi]->instrs[ii]->kind == kind) n++;
+    return n;
+}
+
+static IronLIR_Instr *first_kind(IronLIR_Func *fn, IronLIR_InstrKind kind) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++)
+            if (fn->blocks[bi]->instrs[ii]->kind == kind) return fn->blocks[bi]->instrs[ii];
+    return NULL;
+}
+
+/* How many RETURNs of the function give `value`. */
+static int count_returns(IronLIR_Func *fn, bool value) {
+    int n = 0;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        IronLIR_Instr *last = blk->instr_count > 0 ? blk->instrs[blk->instr_count - 1] : NULL;
+        if (!last || last->kind != IRON_LIR_RETURN) continue;
+        TEST_ASSERT_FALSE(last->ret.is_void);
+        IronLIR_Instr *given = fn->value_table[last->ret.value];
+        TEST_ASSERT_NOT_NULL(given);
+        TEST_ASSERT_EQUAL_INT(IRON_LIR_CONST_BOOL, given->kind);
+        if (given->const_bool.value == value) n++;
+    }
+    return n;
+}
+
+static void check_split(void) {
     Iron_Arena ir_arena = iron_arena_create(1024 * 512);
     iron_types_init(&ir_arena);
     IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_canonical");
-
     IronLIR_Func *fn = build_canonical_fn(mod);
 
     iron_lir_web_main_loop_split(mod, &g_arena, &g_diags, IRON_TARGET_WEB);
 
-    /* No errors */
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+    TEST_ASSERT_EQUAL_INT(2, mod->func_count);
+    IronLIR_Func *frame = mod->web_frame;
+    TEST_ASSERT_NOT_NULL(frame);
+    TEST_ASSERT_EQUAL_PTR(frame, mod->funcs[1]);
+    TEST_ASSERT_EQUAL_STRING(IRON_WEB_FRAME_FUNC, frame->name);
+    TEST_ASSERT_EQUAL_INT(IRON_TYPE_BOOL, fn->return_type->kind);
+    TEST_ASSERT_EQUAL_INT(IRON_TYPE_BOOL, frame->return_type->kind);
 
-    /* Exactly one capture: "x", mutable */
-    TEST_ASSERT_NOT_NULL(fn->web_frame_captures);
-    TEST_ASSERT_EQUAL_INT(1, fn->web_frame_capture_count);
-    TEST_ASSERT_EQUAL_STRING("x", fn->web_frame_captures[0].name);
-    TEST_ASSERT_TRUE(fn->web_frame_captures[0].is_mutable);
+    /* What runs before the loop, once, and then: there is a round. */
+    TEST_ASSERT_EQUAL_INT(1, count_kind(fn, IRON_LIR_CALL));
+    TEST_ASSERT_EQUAL_INT(0, count_kind(fn, IRON_LIR_BRANCH));
+    TEST_ASSERT_EQUAL_INT(1, count_returns(fn, true));
+    TEST_ASSERT_EQUAL_INT(0, count_returns(fn, false));
+    /* One round: no edge leads back to the header. */
+    TEST_ASSERT_EQUAL_INT(1, count_kind(frame, IRON_LIR_CALL));
+    TEST_ASSERT_EQUAL_INT(1, count_kind(frame, IRON_LIR_BRANCH));
+    TEST_ASSERT_EQUAL_INT(1, count_kind(frame, IRON_LIR_ADD));
+    TEST_ASSERT_EQUAL_INT(1, count_returns(frame, true));
+    TEST_ASSERT_EQUAL_INT(1, count_returns(frame, false));
+    for (int bi = 0; bi < frame->block_count; bi++)
+        TEST_ASSERT_TRUE(arrlen(frame->blocks[bi]->preds) <= 1);
 
-    /* Existing capture_metadata is NOT touched (must stay NULL for normal fns) */
-    TEST_ASSERT_NULL(fn->capture_metadata);
-    TEST_ASSERT_EQUAL_INT(0, fn->capture_count);
+    /* `x` is one static in both. */
+    IronLIR_Instr *before = first_kind(fn, IRON_LIR_ALLOCA);
+    IronLIR_Instr *after  = first_kind(frame, IRON_LIR_ALLOCA);
+    TEST_ASSERT_NOT_NULL(before);
+    TEST_ASSERT_NOT_NULL(after);
+    TEST_ASSERT_TRUE(before != after);
+    TEST_ASSERT_TRUE(before->alloca.frame_static && after->alloca.frame_static);
+    TEST_ASSERT_NOT_NULL(before->alloca.global_name);
+    TEST_ASSERT_EQUAL_STRING(before->alloca.global_name, after->alloca.global_name);
+    TEST_ASSERT_EQUAL_PTR(after, frame->value_table[after->id]);
 
     iron_lir_module_destroy(mod);
     iron_arena_free(&ir_arena);
+}
+
+void test_split_at_the_binding_s_call(void) {
+    g_through_ref = true;
+    check_split();
+    g_through_ref = false;
+}
+
+void test_split_at_the_c_function(void) {
+    check_split();
 }
 
 /* ── Test 2: Multiple canonical loops => IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS ── */
@@ -389,8 +430,7 @@ void test_nested_canonical_loop_emits_error(void) {
 /* ── Test 4: Non-canonical loop condition => IRON_ERR_WEB_NON_CANONICAL ──── */
 
 void test_non_canonical_condition_emits_error(void) {
-    /* Function with InitWindow + a while loop whose header condition is a
-     * simple const_bool (not the !WindowShouldClose() shape).
+    /* `while true` that asks whether the window should close in its body.
      * Pass must emit IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP (701). */
     Iron_Arena ir_arena = iron_arena_create(1024 * 512);
     iron_types_init(&ir_arena);
@@ -403,6 +443,7 @@ void test_non_canonical_condition_emits_error(void) {
     Iron_Span sp = ts();
 
     Iron_FuncDecl *init_decl = make_decl(&ir_arena, "InitWindow");
+    Iron_FuncDecl *wsc_decl  = make_decl(&ir_arena, "WindowShouldClose");
 
     IronLIR_Func  *fn       = iron_lir_func_create(mod, "Iron_main", NULL, 0, void_type);
     IronLIR_Block *entry    = iron_lir_block_create(fn, "entry");
@@ -423,7 +464,8 @@ void test_non_canonical_condition_emits_error(void) {
     IronLIR_Instr *cond = iron_lir_const_bool(fn, loop_hdr, true, bool_type, sp);
     iron_lir_branch(fn, loop_hdr, cond->id, loop_bod->id, exit_blk->id, sp);
 
-    /* loop_body: back edge */
+    /* loop_body: asks, back edge */
+    iron_lir_call(fn, loop_bod, wsc_decl, IRON_LIR_VALUE_INVALID, NULL, 0, bool_type, sp);
     iron_lir_jump(fn, loop_bod, loop_hdr->id, sp);
 
     /* exit: return */
@@ -457,7 +499,7 @@ void test_native_target_is_noop(void) {
     iron_types_init(&ir_arena);
     IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_native_noop");
 
-    IronLIR_Func *fn = build_canonical_fn(mod);
+    build_canonical_fn(mod);
 
     iron_lir_web_main_loop_split(mod, &g_arena, &g_diags, IRON_TARGET_NATIVE);
 
@@ -465,27 +507,16 @@ void test_native_target_is_noop(void) {
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
     TEST_ASSERT_EQUAL_INT(0, g_diags.count);
 
-    /* No captures populated — pass is a no-op */
-    TEST_ASSERT_NULL(fn->web_frame_captures);
-    TEST_ASSERT_EQUAL_INT(0, fn->web_frame_capture_count);
+    TEST_ASSERT_NULL(mod->web_frame);
+    TEST_ASSERT_EQUAL_INT(1, mod->func_count);
 
     iron_lir_module_destroy(mod);
     iron_arena_free(&ir_arena);
 }
 
-/* ── Test 6: Function without InitWindow is silent no-op ─────────────────── */
+/* ── Test 6: A loop that never asks is left alone ────────────────────────── */
 
-void test_no_init_window_is_noop(void) {
-    /* A function with a canonical while(!WindowShouldClose()) loop but NO
-     * InitWindow call. Pass must be a silent no-op (no captures, no error).
-     *
-     * NOTE: the pass also checks for "orphan canonical loops in non-InitWindow
-     * functions" and emits IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION. This test
-     * creates a function with a WindowShouldClose call but the loop header does
-     * NOT use the canonical NOT(CALL(WSC)) shape — it uses a const_bool.
-     * This avoids the WRONG_FUNCTION path and strictly tests the
-     * "no InitWindow => skip ws_process_function" path.
-     */
+void test_loop_that_never_asks_is_left_alone(void) {
     Iron_Arena ir_arena = iron_arena_create(1024 * 512);
     iron_types_init(&ir_arena);
     IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_no_init_window");
@@ -527,86 +558,26 @@ void test_no_init_window_is_noop(void) {
 
     iron_lir_web_main_loop_split(mod, &g_arena, &g_diags, IRON_TARGET_WEB);
 
-    /* No errors — no InitWindow in the function */
     TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
-
-    /* No captures */
-    TEST_ASSERT_NULL(fn->web_frame_captures);
-    TEST_ASSERT_EQUAL_INT(0, fn->web_frame_capture_count);
+    TEST_ASSERT_NULL(mod->web_frame);
 
     iron_lir_module_destroy(mod);
     iron_arena_free(&ir_arena);
 }
 
-/* ── Test 7: Capture name and mutability detail ──────────────────────────── */
+/* ── Test 7: The loop outside main ───────────────────────────────────────── */
 
-void test_canonical_read_only_capture_not_mutable(void) {
-    /* Function with InitWindow + canonical loop that only READS (no write)
-     * an outer-scope local "y". is_mutable must be false. */
+void test_loop_in_another_function_emits_error(void) {
     Iron_Arena ir_arena = iron_arena_create(1024 * 512);
     iron_types_init(&ir_arena);
-    IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_readonly_capture");
-
-    Iron_Type *int_type  = iron_type_make_primitive(IRON_TYPE_INT);
-    Iron_Type *bool_type = iron_type_make_primitive(IRON_TYPE_BOOL);
-    Iron_Type *void_type = iron_type_make_primitive(IRON_TYPE_VOID);
-    Iron_Type *null_type = iron_type_make_primitive(IRON_TYPE_NULL);
-    Iron_Span sp = ts();
-
-    Iron_FuncDecl *init_decl = make_decl(&ir_arena, "InitWindow");
-    Iron_FuncDecl *wsc_decl  = make_decl(&ir_arena, "WindowShouldClose");
-
-    IronLIR_Func  *fn        = iron_lir_func_create(mod, "Iron_main", NULL, 0, void_type);
-    IronLIR_Block *entry     = iron_lir_block_create(fn, "entry");
-    IronLIR_Block *loop_hdr  = iron_lir_block_create(fn, "loop_hdr");
-    IronLIR_Block *loop_body = iron_lir_block_create(fn, "loop_body");
-    IronLIR_Block *exit_blk  = iron_lir_block_create(fn, "exit");
-
-    /* entry: alloca y, init to 42, call InitWindow, jump to loop_hdr */
-    IronLIR_Instr *y_slot = iron_lir_alloca(fn, entry, int_type, "y", sp);
-    IronLIR_Instr *c42    = iron_lir_const_int(fn, entry, 42, int_type, sp);
-    iron_lir_store(fn, entry, y_slot->id, c42->id, sp);
-
-    IronLIR_Instr *w = iron_lir_const_int(fn, entry, 800, int_type, sp);
-    IronLIR_Instr *h = iron_lir_const_int(fn, entry, 600, int_type, sp);
-    IronLIR_Instr *t = iron_lir_const_null(fn, entry, null_type, sp);
-    IronLIR_ValueId init_args[3] = { w->id, h->id, t->id };
-    iron_lir_call(fn, entry, init_decl, IRON_LIR_VALUE_INVALID,
-                  init_args, 3, void_type, sp);
-    iron_lir_jump(fn, entry, loop_hdr->id, sp);
-
-    /* loop_hdr: canonical condition */
-    IronLIR_Instr *wsc = iron_lir_call(fn, loop_hdr, wsc_decl, IRON_LIR_VALUE_INVALID,
-                                       NULL, 0, bool_type, sp);
-    IronLIR_Instr *neg = iron_lir_unop(fn, loop_hdr, IRON_LIR_NOT, wsc->id, bool_type, sp);
-    iron_lir_branch(fn, loop_hdr, neg->id, loop_body->id, exit_blk->id, sp);
-
-    /* loop_body: only LOAD y (no STORE => not mutable) */
-    IronLIR_Instr *loaded = iron_lir_load(fn, loop_body, y_slot->id, int_type, sp);
-    (void)loaded; /* just read, nothing written */
-    iron_lir_jump(fn, loop_body, loop_hdr->id, sp);
-
-    /* exit */
-    iron_lir_return(fn, exit_blk, IRON_LIR_VALUE_INVALID, true, void_type, sp);
-
-    /* Wire CFG */
-    arrput(entry->succs,     loop_hdr->id);
-    arrput(loop_hdr->preds,  entry->id);
-    arrput(loop_hdr->succs,  loop_body->id);
-    arrput(loop_hdr->succs,  exit_blk->id);
-    arrput(loop_body->preds, loop_hdr->id);
-    arrput(loop_body->succs, loop_hdr->id);
-    arrput(loop_hdr->preds,  loop_body->id);
-    arrput(exit_blk->preds,  loop_hdr->id);
+    IronLIR_Module *mod = iron_lir_module_create(&ir_arena, "test_other_function");
+    build_canonical_fn(mod)->name = "play";
 
     iron_lir_web_main_loop_split(mod, &g_arena, &g_diags, IRON_TARGET_WEB);
 
-    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
-    TEST_ASSERT_NOT_NULL(fn->web_frame_captures);
-    TEST_ASSERT_EQUAL_INT(1, fn->web_frame_capture_count);
-    TEST_ASSERT_EQUAL_STRING("y", fn->web_frame_captures[0].name);
-    /* Read-only: is_mutable must be false */
-    TEST_ASSERT_FALSE(fn->web_frame_captures[0].is_mutable);
+    TEST_ASSERT_EQUAL_INT(1, g_diags.error_count);
+    TEST_ASSERT_TRUE(has_code(IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION));
+    TEST_ASSERT_NULL(mod->web_frame);
 
     iron_lir_module_destroy(mod);
     iron_arena_free(&ir_arena);
@@ -616,12 +587,13 @@ void test_canonical_read_only_capture_not_mutable(void) {
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_canonical_shape_populates_captures);
+    RUN_TEST(test_split_at_the_binding_s_call);
+    RUN_TEST(test_split_at_the_c_function);
     RUN_TEST(test_multiple_canonical_loops_emits_error);
     RUN_TEST(test_nested_canonical_loop_emits_error);
     RUN_TEST(test_non_canonical_condition_emits_error);
     RUN_TEST(test_native_target_is_noop);
-    RUN_TEST(test_no_init_window_is_noop);
-    RUN_TEST(test_canonical_read_only_capture_not_mutable);
+    RUN_TEST(test_loop_that_never_asks_is_left_alone);
+    RUN_TEST(test_loop_in_another_function_emits_error);
     return UNITY_END();
 }

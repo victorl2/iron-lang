@@ -133,7 +133,7 @@ the invalid internal state being reported.
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | An access or arithmetic operation on an opaque unchecked pointer. | Read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
-| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
+| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps`, or the program's `[vendor.NAME] caps`, does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
 | E0385 | `IRON_ERR_CAPS_HINT` | Malformed or misplaced `//iron:caps`, or a `caps` in `iron.toml` that is not a capability list. | `//iron:caps disk`; `//iron:caps none` above an `extern func`. | emitted |
 | E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
 | E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
@@ -248,14 +248,14 @@ the invalid internal state being reported.
 | W0617 | `IRON_WARN_UNKNOWN_IRON_HINT` | Compiler hint is unknown or does not apply to that declaration. | Put `//iron:fusable` above a function. | emitted |
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
 | W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
-| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` used as a statement: the `Err` it may carry is dropped. | `IO.delete_file(path)` on a line of its own. | emitted |
+| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` that nothing reads: the `Err` it may carry is dropped. It is used as a statement, returned by a task that nothing awaits, or held by a local name that is never read. | `IO.delete_file(path)` on a line of its own; `spawn("a") { return f() }` for an `f` that returns a `Result`; `val r = f()` and no use of `r`. | emitted |
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |
-| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has more than one main-loop registration. | Call the raylib frame-loop form twice. | emitted |
-| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | Web main loop does not use the required canonical form. | Put the frame loop in an unsupported shape. | emitted |
-| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Web main loop appears inside another control-flow construct. | Put it inside an `if`. | emitted |
-| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Web main loop appears outside `main`. | Register it from a helper function. | emitted |
+| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has a second frame loop. | Write `while not Window.should_close()` twice in `main`. | emitted |
+| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | A loop of a web build asks `Window.should_close()` and is not `while not Window.should_close()`. | `while not done and not Window.should_close()`. | emitted |
+| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Frame loop of a web build is inside another loop, or a block that has to stay open between frames. | Put it inside a `while`, or inside `in arena`. | emitted |
+| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Frame loop of a web build is outside `main`. | Write it in a function that `main` calls. | emitted |
 | E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | reserved |
 | E0900 | `IRON_ERR_LIR_MISSING_TERMINATOR` | LIR block has no terminating instruction. | Compiler bug: block ends without return or branch. | emitted |
 | E0901 | `IRON_ERR_LIR_INVALID_BRANCH_TARGET` | LIR branch names an invalid block. | Compiler bug: branch target is out of range. | emitted |
