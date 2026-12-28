@@ -44,9 +44,20 @@
 #include "analyzer/borrow.h"
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
+#include "util/arena.h"
 
 #include <stdbool.h>
 #include <stddef.h>
+
+/* Before the library is put in front of the source: a check follows. */
+void iron_check_ifaces_expect(void);
+
+/* The modules that a source packed by `iron`, from `skip` on, imports, added
+ * to *names (stb_ds, the names in `arena`; each once): from what is kept of
+ * the files that did not change, and the text of the others. False, and
+ * nothing added, when the whole text has to be read for them. */
+bool iron_check_ifaces_imports(const char *source, size_t skip, Iron_Arena *arena,
+                               const char ***names);
 
 /* A check of source[0 .. len), whose library text is source[0 ..
  * library_len) and whose rest was packed by `iron`. After
