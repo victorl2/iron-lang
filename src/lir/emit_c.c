@@ -10136,9 +10136,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             iron_strbuf_appendf(sb, ";\n");
                             wrote_via_capture = true;
                         } else if (cap->is_mutable) {
-                            /* Write through the capture pointer to the original struct */
+                            /* Write through the capture pointer to the original
+                             * struct. The cell of a `shared` handle or of an
+                             * unchecked pointer holds an address: the object
+                             * is one step further (#2589). */
+                            Iron_Type *ct = obj_instr->type ? obj_instr->type : cap->type;
+                            bool cell_holds_address = ct &&
+                                (ct->kind == IRON_TYPE_RC ||
+                                 (ct->kind == IRON_TYPE_PTR && ct->ptr.is_unchecked));
                             emit_indent(sb, ind);
-                            iron_strbuf_appendf(sb, "_e->%s->%s = ",
+                            iron_strbuf_appendf(sb, cell_holds_address ? "(*_e->%s)->%s = " : "_e->%s->%s = ",
                                                 cap_c_name(cap->name, ctx), field_c);
                             emit_set_field_value(sb, fn, ctx, instr);
                             iron_strbuf_appendf(sb, ";\n");
