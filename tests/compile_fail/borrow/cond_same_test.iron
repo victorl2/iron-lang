@@ -1,0 +1,28 @@
+// A loan made under a condition and read under the same one: the read is
+// on the path that made it (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(first: Bool) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if first {
+        v = V(a)
+    }
+    free a
+    if first {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(true)
+}

@@ -25,7 +25,7 @@ static size_t run(uint32_t line, uint32_t col, uint32_t end_line, uint32_t end_c
     Iron_Diagnostic d = qf34_mk_diag(IRON_ERR_LIST_IMPLICIT_COPY, line, col, end_line, end_col,
                                      "file:///copy.iron", message);
     size_t n = 0;
-    ilsp_quickfix_implicit_copy(&d, doc, NULL, arena, out, ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
     *doc_out = doc;
     return n;
 }

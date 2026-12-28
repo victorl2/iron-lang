@@ -3224,6 +3224,23 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
         }
     }
 
+    /* Those reads and the ones below them that have no other use: they are
+     * never written where they stand (below). */
+    struct { IronLIR_ValueId key; bool value; } *asked_reads = NULL;
+    for (ptrdiff_t ai = 0; ai < arrlen(asked_only); ai++) {
+        IronLIR_ValueId v = asked_only[ai];
+        for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID &&
+                            v < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
+            IronLIR_Instr *d = fn->value_table[v];
+            ptrdiff_t uc = hmgeti(info->use_counts, v);
+            if (!d || uc < 0 || info->use_counts[uc].value != 1) break;
+            if (d->kind != IRON_LIR_GET_FIELD && d->kind != IRON_LIR_GET_INDEX) break;
+            hmput(asked_reads, v, true);
+            v = d->kind == IRON_LIR_GET_FIELD ? d->field.object : d->index.array;
+        }
+    }
+    arrfree(asked_only);
+
     /* Values whose evaluation can stop the program, counting the operands
      * folded into them: an inlined value is evaluated where it is used, so
      * it carries its operands' checks there. Filled in program order, so an
@@ -3315,6 +3332,7 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
                         /* (it writes nothing, and where it stops the
                          * program the value is not read) */
                         if (instr_is_place_question(fn, k)) continue;
+                        if (k->id != IRON_LIR_VALUE_INVALID && hmgeti(asked_reads, k->id) >= 0) continue;
                         if (instr_mutates_memory(k->kind)) {
                             hazard = true;
                         } else if (may_stop &&
@@ -3409,19 +3427,9 @@ void iron_lir_compute_inline_eligible(IronLIR_Func *fn,
      * other use: a statement would copy the value out for nothing, and
      * for a part of a captured array of fixed size it does not compile
      * (#1768). */
-    for (ptrdiff_t ai = 0; ai < arrlen(asked_only); ai++) {
-        IronLIR_ValueId v = asked_only[ai];
-        for (int depth = 0; depth < 64 && v != IRON_LIR_VALUE_INVALID &&
-                            v < (IronLIR_ValueId)arrlen(fn->value_table); depth++) {
-            IronLIR_Instr *d = fn->value_table[v];
-            ptrdiff_t uc = hmgeti(info->use_counts, v);
-            if (!d || uc < 0 || info->use_counts[uc].value != 1) break;
-            if (d->kind != IRON_LIR_GET_FIELD && d->kind != IRON_LIR_GET_INDEX) break;
-            hmput(info->inline_eligible, v, true);
-            v = d->kind == IRON_LIR_GET_FIELD ? d->field.object : d->index.array;
-        }
-    }
-    arrfree(asked_only);
+    for (ptrdiff_t ai = 0; ai < hmlen(asked_reads); ai++)
+        hmput(info->inline_eligible, asked_reads[ai].key, true);
+    hmfree(asked_reads);
     hmfree(use_site_block);
     hmfree(use_site_pos);
     hmfree(excluded);
@@ -3489,6 +3497,8 @@ static void rebuild_cfg_edges(IronLIR_Func *fn) {
         }
     }
 }
+
+void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn) { rebuild_cfg_edges(fn); }
 
 /* Build reverse post-order (RPO) of blocks by DFS from entry (fn->blocks[0]).
  * Returns a stb_ds array of BlockIds in RPO order. Caller must arrfree(). */
@@ -8534,6 +8544,12 @@ static void mark_optional_pins(IronLIR_Module *module) {
                          * the runtime writes that list alone. */
                         may = false;
                         replaces = false;
+                    } else if (!cf && cname && in->call.arg_count == 1 &&
+                               strcmp(cname, "iron_string_bytes") == 0) {
+                        /* `place.bytes()`: the address and the length of the
+                         * characters are read, and nothing else runs. */
+                        may = false;
+                        replaces = false;
                     }
                     if (may && (way & (OPT_WAY_OPTIONAL | OPT_WAY_ELEMENT)))
                         in->call.pin_opt_mask |= (uint64_t)1 << ai;
@@ -9175,8 +9191,10 @@ static void prune_iter_pins(IronLIR_Module *module) {
                     /* The guard of an object converted to an interface
                      * at the call (#2572): the callee reads a copy of the
                      * bytes the guard names, so any write of the place
-                     * they were read from keeps it. */
-                    if (pin->call.converted) {
+                     * they were read from keeps it. So does a write of the
+                     * element for a call that is lent the copy a loop has
+                     * of it (#3106). */
+                    if (pin->call.converted || pin->call.of_loop_copy) {
                         by_copy = true;
                         copy_root = lent_place_root(fn, pin->call.args[0]);
                         if (!writes) writes = iron_lir_shared_write_compute(module);
@@ -10195,7 +10213,16 @@ static bool round_made_function_changes_nothing(IronLIR_Module *module, IronLIR_
 static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
     const char *n = call_callee_name(fn, in);
-    return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0);
+    return n && (strcmp(n, "$loop_guard_skip") == 0 || strcmp(n, "$loop_guard_track_next") == 0 ||
+                 strcmp(n, "$loop_guard_track_at") == 0);
+}
+
+/* `$loop_guard_track_at(list, index, key)`, the note a round of a loop over
+ * a growable list takes of its element (#3106): it goes with the keep of
+ * the round, and `list` is no slot of a loop. */
+static bool loop_track_at(IronLIR_Func *fn, IronLIR_Instr *in) {
+    const char *n = in->kind == IRON_LIR_CALL && !in->call.func_decl ? call_callee_name(fn, in) : NULL;
+    return n && strcmp(n, "$loop_guard_track_at") == 0;
 }
 
 /* A call that reads where the element of a round is, the slot in its third
@@ -10228,7 +10255,7 @@ static void loop_tracks_unread(IronLIR_Func *fn, LoopTrackEntry *tracks, RoundDe
                     if (strcmp(call_callee_name(fn, in), "$lent_guard") == 0 ||
                         hmgeti(read, in->call.args[1]) >= 0)
                         of = in->call.args[2];
-                } else if (loop_guard_skip(fn, in) && in->call.arg_count == 3 &&
+                } else if (loop_guard_skip(fn, in) && !loop_track_at(fn, in) && in->call.arg_count == 3 &&
                            hmgeti(read, in->call.args[2]) >= 0) {
                     of = in->call.args[0];
                 }
@@ -10547,7 +10574,9 @@ void iron_lir_prune_round_keeps(IronLIR_Module *module) {
                     if (in->kind == IRON_LIR_CALL && in->call.hold_key_round > 0 &&
                         hmgeti(dead, in->call.hold_key_round) >= 0)
                         in->call.hold_key_round = 0;
-                    if (loop_guard_skip(fn, in)) {
+                    if (loop_track_at(fn, in)) {
+                        if (hmgeti(unmade, in->call.args[2]) >= 0) continue;
+                    } else if (loop_guard_skip(fn, in)) {
                         /* `$loop_guard_skip(span, index[, key])`: without
                          * the guard of the loop there is nothing to take
                          * an element out of; without the guard of the
@@ -10876,6 +10905,14 @@ static IronLIR_Func *var_gen_callee(IronLIR_Module *module, IronLIR_Func *fn, Ir
     return cf;
 }
 
+/* Whether `in` calls a native of the standard library: C that does not know
+ * iron_stk.var_gens and keeps no pointer to what a `var` parameter is
+ * given. */
+static bool var_gen_native(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in) {
+    IronLIR_Func *cf = esc_callee(module, fn, in);
+    return cf && cf->is_extern && cf->is_runtime_stub;
+}
+
 /* Marks the var parameter of fn that place v is in as needing its
  * generation; true when that changed the summary. */
 static bool var_gen_mark(IronLIR_Func *fn, bool *need, IronLIR_ValueId v) {
@@ -10913,7 +10950,7 @@ static EscSummary *var_gen_summaries(IronLIR_Module *module) {
                     if (in->kind != IRON_LIR_CALL) continue;
                     if (in->call.pass_self_gen && in->call.arg_count > 0)
                         changed |= var_gen_mark(fn, need, in->call.args[0]);
-                    if (!in->call.var_scopes) continue;
+                    if (!in->call.var_scopes || var_gen_native(module, fn, in)) continue;
                     IronLIR_Func *cf = var_gen_callee(module, fn, in);
                     bool *cneed = cf ? shget(sums, (char *)cf->name) : NULL;
                     for (int ai = 0; ai < in->call.arg_count; ai++) {
@@ -12210,10 +12247,14 @@ typedef struct {
 /* Of a function: the slots shared with a closure or a task (a counted cell,
  * a variable a lifted function names in its environment, one whose address
  * is put in an environment), and for the slot of a parameter and the
- * variable of a `for` loop what is stored there: they hold its bytes. */
+ * variable of a `for` loop what is stored there: they hold its bytes.
+ * `lent`: the same for a slot that is given the bytes of a place and no
+ * copy of what they own (`$copy`), as the subject of a `match` is: a
+ * payload an arm views is what the place owns (#3109). */
 typedef struct {
     struct { IronLIR_ValueId key; bool value; } *shared;
     struct { IronLIR_ValueId key; IronLIR_ValueId value; } *from;
+    struct { IronLIR_ValueId key; IronLIR_ValueId value; } *lent;
 } TaskSlots;
 
 typedef struct { char *key; int *value; } TaskMethods;
@@ -12261,6 +12302,25 @@ static bool task_capture_by_address(const Iron_CaptureEntry *cap) {
     return cap->is_mutable || cap->is_borrowed;
 }
 
+/* The value a hold yields is the one it was given (iron_lir_hold_yields). */
+static IronLIR_ValueId task_yielded(IronLIR_Func *fn, const IronLIR_Instr *d) {
+    return d->kind == IRON_LIR_CALL && iron_lir_hold_yields(fn, d)
+           ? d->call.args[d->call.arg_count - 1] : IRON_LIR_VALUE_INVALID;
+}
+
+/* Is `v` read out of a place, with nothing copied? */
+static bool task_reads_place(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_Instr *d = task_def(fn, v);
+    if (!d) return v >= 1 && v <= (IronLIR_ValueId)fn->param_count;
+    switch ((int)d->kind) {
+    case IRON_LIR_LOAD: case IRON_LIR_GET_FIELD: case IRON_LIR_GET_INDEX:
+    case IRON_LIR_CAST: case IRON_LIR_PTR_LOAD:
+        return true;
+    default:
+        return task_yielded(fn, d) != IRON_LIR_VALUE_INVALID;
+    }
+}
+
 static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
     for (int bi = 0; bi < fn->block_count; bi++)
         for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
@@ -12283,6 +12343,9 @@ static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
                 if (d && d->kind == IRON_LIR_ALLOCA && in->store.value != in->store.ptr &&
                     (param || d->alloca.for_variable) && hmgeti(s->from, in->store.ptr) < 0)
                     hmput(s->from, in->store.ptr, in->store.value);
+                else if (d && d->kind == IRON_LIR_ALLOCA && !d->alloca.global_name &&
+                         d->alloca.reference_param == 0 && hmgeti(s->lent, in->store.ptr) < 0 && task_reads_place(fn, in->store.value))
+                    hmput(s->lent, in->store.ptr, in->store.value);
                 break;
             }
             case IRON_LIR_SPAWN:
@@ -12301,6 +12364,13 @@ static void task_find_slots(IronLIR_Func *fn, TaskSlots *s) {
             }
             for (int c = 0; ids && c < n; c++)
                 if (!caps || task_capture_by_address(&caps[c])) hmput(s->shared, ids[c], true);
+        }
+    for (int bi = 0; hmlen(s->lent) > 0 && bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            const char *n = in->kind == IRON_LIR_CALL && !in->call.func_decl ? call_callee_name(fn, in) : NULL;
+            if (n && strcmp(n, "$copy") == 0 && in->call.arg_count > 0)
+                (void)hmdel(s->lent, in->call.args[0]);
         }
 }
 
@@ -12349,8 +12419,9 @@ static TaskRoot task_root(TaskViews *tv, int fi, IronLIR_ValueId v) {
                 return r;
             }
             if (hmgeti(slots->shared, v) >= 0) { r.kind = TR_SHARED; return r; }
-            if (hmgeti(slots->from, v) < 0) return r;
-            v = hmget(slots->from, v);
+            if (hmgeti(slots->from, v) >= 0) v = hmget(slots->from, v);
+            else if (hmgeti(slots->lent, v) >= 0) v = hmget(slots->lent, v);
+            else return r;
             break;
         case IRON_LIR_LOAD:      v = d->load.ptr; break;
         case IRON_LIR_GET_FIELD: v = d->field.object; break;
@@ -12361,8 +12432,12 @@ static TaskRoot task_root(TaskViews *tv, int fi, IronLIR_ValueId v) {
         case IRON_LIR_PTR_OFFSET:
             r.kind = TR_HANDLE;
             return r;
-        default:
-            return r;
+        default: {
+            IronLIR_ValueId given = task_yielded(fn, d);
+            if (given == IRON_LIR_VALUE_INVALID) return r;
+            v = given;
+            break;
+        }
         }
     }
     r.kind = TR_HANDLE;
@@ -12393,7 +12468,8 @@ static void task_ends_type(TaskViews *tv, TaskEnds *e, const Iron_Type *t) {
             task_ends_type(tv, e, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL);
         return;
     case IRON_TYPE_ARRAY:
-        if (t->array.size < 0 && !t->array.is_bounded)
+        /* (A bounded vector may get shorter, #3167.) */
+        if (t->array.size < 0 || t->array.is_bounded)
             shput(e->types, (char *)iron_type_to_string(t, tv->arena), true);
         task_ends_type(tv, e, t->array.elem);
         return;
@@ -12479,6 +12555,10 @@ static void task_ends_instr(TaskViews *tv, TaskEnds *e, int fi, IronLIR_Instr *i
     IronLIR_Func *fn = tv->module->funcs[fi];
     switch ((int)in->kind) {
     case IRON_LIR_STORE:
+        /* (The bytes of a place written to a slot of the function's own.) */
+        if (hmgeti(tv->slots[fi].lent, in->store.ptr) >= 0 &&
+            hmgeti(tv->slots[fi].shared, in->store.ptr) < 0)
+            return;
         task_ends_place(tv, e, fi, in->store.ptr, task_place_type(fn, in->store.ptr, in->store.value));
         return;
     case IRON_LIR_SET_FIELD:
@@ -12845,6 +12925,7 @@ static void task_views_close(TaskViews *tv) {
     for (int fi = 0; tv->slots && fi < tv->module->func_count; fi++) {
         hmfree(tv->slots[fi].shared);
         hmfree(tv->slots[fi].from);
+        hmfree(tv->slots[fi].lent);
     }
     for (ptrdiff_t m = 0; m < shlen(tv->methods); m++) arrfree(tv->methods[m].value);
     shfree(tv->methods);
@@ -13505,12 +13586,13 @@ void iron_lir_prune_stack_scopes(IronLIR_Module *module) {
                 if (in->kind == IRON_LIR_CALL && in->call.var_scopes) {
                     IronLIR_Func *cf = var_gen_callee(module, fn, in);
                     bool *cneed = cf ? shget(var_sums, (char *)cf->name) : NULL;
+                    bool native = var_gen_native(module, fn, in);
                     in->call.var_nogen_mask = 0;
                     for (int i = 0; i < in->call.arg_count; i++) {
                         if (in->call.var_scopes[i] < 0) continue;
                         int sid = scope_of_place(fn, in->call.args[i]);
                         in->call.var_scopes[i] = sid;
-                        if (cneed && i < cf->param_count && i < 64 && !cneed[i]) {
+                        if (i < 64 && (native || (cneed && i < cf->param_count && !cneed[i]))) {
                             in->call.var_nogen_mask |= 1ULL << i;
                             continue;
                         }

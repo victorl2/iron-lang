@@ -87,7 +87,7 @@ class RequiredWorkflowTests(unittest.TestCase):
         self.assertIn("main", trigger["branches"])
         job = quick["jobs"]["quick"]
         self.assertEqual("ubuntu-latest", job["runs-on"])
-        self.assertLessEqual(int(job["timeout-minutes"]), 10)
+        self.assertEqual(15, int(job["timeout-minutes"]))
 
     def test_full_ci_starts_every_test_workflow(self):
         workflow = read_workflow("full-ci.yml")
@@ -117,7 +117,8 @@ class RequiredWorkflowTests(unittest.TestCase):
             (["tests/integration/v4-fail/bad.iron"], {"core", "acceptance", "coverage", "windows"}),
             (["tests/integration/v4/regressions/new_fixture.expected"],
              {"core", "acceptance", "coverage", "windows"}),
-            (["scripts/rt/build_windows_bundle.sh"], {"bundle_windows", "core", "windows"}),
+            (["scripts/rt/build_windows_bundle.sh", "scripts/rt/assign_imports.sh"],
+             {"bundle_windows", "core", "windows"}),
             (["scripts/rt/winsdk.py", "scripts/toolchain/install_winsdk.sh",
               "scripts/toolchain/install_windows_builtins.sh"], {"core", "windows"}),
             (["tests/windows/broker/run.py"], {"windows", "core"}),
