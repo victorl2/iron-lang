@@ -33,6 +33,7 @@ for Linux x86-64
 | log count | `bgrep -j1 -c ERROR` over the same log | `log_search.iron count` |
 | json filter | `bjq -r '.[] \| select(.status >= 500) \| .id'` on a 15 MB array | `json_filter.iron`, `JsonReader` |
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
+| json typed | `benches/json`, mode `typed`: reads a document into objects with named fields and sums them, 20 to 80 passes | `json_typed.iron`, `Json.decode` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
 
@@ -61,6 +62,9 @@ way, with the standard library where it has the piece.
   and views of it. The time of both includes reading the file once.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
+- **json typed.** Iron and Blood make the objects of a document, with their
+  lists, maps and strings. The reference, yyjson, parses a tree and takes the
+  same fields from it, and leaves the strings where they are.
 
 Blood's JPEG decoder and the size of its WebAssembly output, two other
 published figures, are left out: Iron's standard library has no JPEG decoder,

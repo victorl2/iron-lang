@@ -66,7 +66,7 @@ them, which was true of it. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
-| `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
+| `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 | `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
 
 The rows of the second table say how fast a program of a user is. They are not evidence of what
