@@ -1,0 +1,131 @@
+-- text_in_place.iron: elements of a list of texts given to functions. Those
+-- of `sums` and `shared_parts` are read where they lie; in the
+-- functions named `copied_*` something may change the list, or the element
+-- is kept, between the read of it and a use.
+
+func digits(text: String) -> Int {
+    val data = text.bytes()
+    var total = 0
+    for i in range(data.len()) {
+        if data[i] >= 48 and data[i] <= 57 { total = total * 10 + Int(data[i]) - 48 }
+    }
+    return total
+}
+
+func twice(text: String, times: Int) -> Int {
+    return digits(text) * times
+}
+
+func longer(a: String, b: String) -> Bool {
+    return a.bytes().len() > b.bytes().len()
+}
+
+func same(text: String) -> String {
+    return text
+}
+
+func count_down(text: String, left: Int) -> Int {
+    if left == 0 { return digits(text) }
+    return count_down(text, left - 1) + 1
+}
+
+func sums(lines: [String]) -> Int {
+    var total = 0
+    for line in lines {
+        if line == "skip" { continue }
+        total = total + digits(line) + twice(line, 2) + count_down(line, 3)
+    }
+    return total
+}
+
+func shared_parts(lines: [String]) -> String {
+    var best = ""
+    for line in lines {
+        if longer(line, best) { best = same(line) }
+    }
+    return best
+}
+
+func copied_bound(lines: [String], at: Int) -> Int {
+    val line = lines[at]
+    if longer(line, "abc") { return digits(line) }
+    return -1
+}
+
+func copied_replaced(var lines: [String]) -> Int {
+    val line = lines[0]
+    lines[0] = "77"
+    return digits(line)
+}
+
+func copied_grown() -> Int {
+    var lines = ["12", "a text that does not fit 34"]
+    var total = 0
+    for i in range(2) {
+        val line = lines[i]
+        for k in range(40) { lines.push("99") }
+        total = total + digits(line)
+        lines[i] = "5"
+        total = total + digits(line)
+    }
+    return total
+}
+
+func copied_kept(lines: [String]) -> [String] {
+    var kept: [String] = []
+    for line in lines {
+        if digits(line) > 10 { kept.push(line) }
+    }
+    return kept
+}
+
+func viewed(var lines: [String]) -> Int {
+    var total = 0
+    for i in range(lines.len()) {
+        val data = lines[i].bytes()
+        total = total * 10 + Int(data[0]) - 48 + digits(lines[i])
+    }
+    return total
+}
+
+func bytes_of(text: String) -> View[UInt8] {
+    return text.bytes()
+}
+
+func returned_views(lines: [String]) -> Int {
+    var total = 0
+    for line in lines {
+        val data = bytes_of(line)
+        if data.len() > 0 { total = total + Int(data[data.len() - 1]) }
+    }
+    return total
+}
+
+func copied_swapped() -> Int {
+    var lines = ["1", "2", "3"]
+    var total = 0
+    var last = lines[0]
+    for i in range(3) {
+        total = total * 100 + digits(last)
+        last = lines[i]
+        lines[i] = "{i + 40}"
+        total = total + digits(last)
+    }
+    return total
+}
+
+func main() {
+    val lines = ["12", "skip", "x7", "a longer text that is kept in the heap 345", ""]
+    println("{sums(lines)}")
+    println(shared_parts(lines))
+    println("{copied_bound(lines, 0)} {copied_bound(lines, 3)}")
+    var some = ["31", "a text that does not fit in place 32"]
+    println("{copied_replaced(some)} {some[0]}")
+    println("{copied_grown()}")
+    println("{copied_kept(lines).len()} {copied_swapped()}")
+    var few = ["1", "2"]
+    println("{viewed(few)}")
+    println("{returned_views(lines)}")
+    val reader = digits
+    println("{reader(lines[2])}")
+}
