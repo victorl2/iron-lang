@@ -470,6 +470,7 @@ extern _Thread_local bool iron_ending_on;
 void     iron_ending_begin(void);
 size_t   iron_ending_enter(const void *place, size_t size, const char *type);
 void     iron_ending_leave(size_t at);
+void     iron_ending_part(const void *place, size_t size);
 void     iron_ending_check(const void *place, size_t size, const char *type);
 void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
@@ -516,6 +517,10 @@ bool     iron_rc_in_ended(const void *place, size_t size);
         ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
 #define IRON_ENDING_LEAVE()                                                         \
     do { if (_ending) iron_ending_leave(_ending); } while (0)
+/* A part of the value noted by IRON_ENDING_ENTER was released, and a later
+ * part runs code: a list, a map or a handle has no note of its own (#3213). */
+#define IRON_ENDING_PART(place)                                                     \
+    do { if (_ending) iron_ending_part((const void *)&(place), sizeof(place)); } while (0)
 #define IRON_ENDING_CHECK(place, size, type)                                        \
     do {                                                                            \
         if (__builtin_expect(iron_ending_on, 0))                                    \

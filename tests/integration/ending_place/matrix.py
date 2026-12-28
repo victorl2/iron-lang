@@ -19,6 +19,14 @@ place under its own name. This writes one program for every combination of
           replaces what the place is reached through, `use` reads the place
           (calls it, when it is a function), `none` is the near miss
 
+The value may also be one part of a global whose other parts are still
+ending (`part_KIND-HOLDER-BLOCK`, #3213): the block of an object that ends
+later assigns the part that has ended (`same`), reads it (`use`), or does
+neither (`none`), for every kind above, a list of lists, an optional list, a
+`Box` and a list whose elements run no code. The holder is an object, an
+object inside an object, or an object whose block runs behind a handle (a
+tuple and an array of fixed size: programs/stops_part_*).
+
 builds it in the default mode and runs it under valgrind. A program never
 makes a memory error. One that ends normally has run the `drop` block of
 every object it made exactly once and printed "after" where the place was
@@ -176,6 +184,58 @@ def programs():
     return out
 
 
+# Kinds that only the parts have.
+PART_KINDS = {
+    'lists': ('[[D]]', '[[D()], [D()]]', 'println("len {P.len()}")', '', '', ''),
+    'maybe_list': ('[D]?', '[D()]', 'println("some {P != null}")', '', '', ''),
+    'box': ('Box[D]', 'Box[D](D())', 'elsewhere += 1', '', '', ''),
+    'names': ('[String]', '[name(100)]', 'println("len {P.len()}")', '', '', ''),
+}
+
+# holder -> (its declaration, the part that has ended when the block runs).
+# The object whose block acts is made first (D 1) and ends after the part.
+PART_HOLDERS = {
+    'object': ("""object W { var a: D
+    var f: %(t)s
+    init() { self.a = D()
+        self.f = %(new)s } }
+var w = W()
+""", 'w.f'),
+    'inner': ("""object V { var f: %(t)s
+    var k: Int
+    init() { self.f = %(new)s
+        self.k = 1 } }
+object W { var a: D
+    var v: V
+    init() { self.a = D()
+        self.v = V() } }
+var w = W()
+""", 'w.v.f'),
+    'behind': ("""object V { var d: D
+    init() { self.d = D() } }
+object W { var a: shared V
+    var f: %(t)s
+    init() { self.a = shared V()
+        self.f = %(new)s } }
+var w = W()
+""", 'w.f'),
+}
+
+
+def part_programs():
+    out = []
+    for kname, (t, new, use, decl, impl, methods) in list(KINDS.items()) + list(PART_KINDS.items()):
+        iface = 'interface Named { readonly func tell() -> String }\n' if t == 'Named' else ''
+        for hname, (hdecl, place) in PART_HOLDERS.items():
+            for aname, act in (('same', '%s = %s' % (place, new)), ('use', use.replace('P', place)),
+                               ('none', 'elsewhere += 1')):
+                src = (iface + PRELUDE % {'impl': impl, 'methods': methods} + decl +
+                       hdecl % {'t': t, 'new': new} + 'func act() { %s }\n' % act +
+                       'func main() {\n    armed = 1\n    println("before")\n    println("after")\n}\n')
+                out.append(('part_%s-%s-%s' % (kname, hname, aname), src))
+    return out
+
+
 def single_programs():
     out = {}
     for f in sorted(os.listdir(PROGRAMS)):
@@ -248,7 +308,7 @@ def main():
             on.add(a)
         else:
             pos.append(a)
-    progs = [p for p in programs() if flags['--only'] in p[0]][::int(flags['--stride'])]
+    progs = [p for p in programs() + part_programs() if flags['--only'] in p[0]][::int(flags['--stride'])]
     k, n = map(int, flags['--shard'].split('/'))
     progs = progs[k::n]
     single = single_programs() if k == 0 else {}
