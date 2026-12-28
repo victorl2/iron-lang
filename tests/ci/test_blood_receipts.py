@@ -100,7 +100,7 @@ class Receipts(unittest.TestCase):
 
 class Gates(unittest.TestCase):
     WORK = {"load_before": 0.4, "other_cpu": 0.2, "parity": {"ok": True},
-            "results": {"iron": {"samples": {"performance_core_share": [1.0] * 10}}}}
+            "results": {"iron": {"samples": {"instructions": [9] * 10, "cycles": [3] * 10, "performance_core_share": [1.0] * 10}}}}
     SESSION = {"order": "ABBA", "runs": 10, "locked": True, "pinned_cpu": 2, "mains_power": True}
 
     def tier(self, system="Linux", work=None, **session):
@@ -109,9 +109,11 @@ class Gates(unittest.TestCase):
     def test_each_gate_holds_alone(self):
         self.assertEqual(self.tier(), "publishable")
         self.assertEqual(self.tier("macOS", pinned_cpu=None), "publishable")
-        slow = {"iron": {"samples": {"performance_core_share": [1.0] * 9 + [0.5]}}}
+        samples = self.WORK["results"]["iron"]["samples"]
+        slow = {"iron": {"samples": {**samples, "performance_core_share": [1.0] * 9 + [0.5]}}}
+        uncounted = {"iron": {"samples": {**samples, "cycles": None}}}
         for tier in (self.tier(runs=9), self.tier(locked=False), self.tier(pinned_cpu=None), self.tier(work={"load_before": 0.51}),
-                     self.tier(work={"other_cpu": 0.51}), self.tier(work={"parity": {"ok": False}}),
+                     self.tier(work={"other_cpu": 0.51}), self.tier(work={"parity": {"ok": False}}), self.tier(work={"results": uncounted}),
                      self.tier("macOS", mains_power=False), self.tier("macOS", work={"results": slow})):
             self.assertEqual(tier, "exploratory")
 
