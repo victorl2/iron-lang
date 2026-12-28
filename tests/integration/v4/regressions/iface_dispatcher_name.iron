@@ -1,0 +1,95 @@
+-- The dispatcher of an interface method has a C name nothing else has
+-- (#1693): it used to be named like a method of the interface, so each of
+-- these did not compile. A function named `<interface>_<method>`, a method
+-- of the runtime's logging, an interface and an implementor whose names
+-- differ only in case, two such interfaces, and an interface whose name
+-- and method run together like another's.
+interface Load { readonly func sum() -> Int }
+object Small impl Load {
+    val a: Int
+    readonly func sum() -> Int { return self.a }
+}
+func load_sum(x: Load) -> Int { return x.sum() + 1 }
+
+interface Log { func info(s: String) -> Void }
+object Plain impl Log {
+    var n: Int
+    init() { self.n = 0 }
+    func info(s: String) -> Void { self.n += s.len() }
+}
+
+interface Wl { func wl(xs: [Int]) -> Void
+    readonly func count() -> Int }
+object WL impl Wl {
+    var n: Int
+    init() { self.n = 0 }
+    func wl(xs: [Int]) -> Void { self.n = self.n + xs.len() }
+    readonly func count() -> Int { return self.n }
+}
+
+interface Cd { readonly func code() -> Int }
+interface CD { readonly func code() -> Int }
+object One impl Cd, CD {
+    readonly func code() -> Int { return 1 }
+}
+object Two impl CD {
+    readonly func code() -> Int { return 2 }
+}
+
+interface Feed_x { func y(n: Int) -> Void }
+interface Feed { func x_y(n: Int) -> Void }
+object Both impl Feed, Feed_x {
+    var a: Int
+    var xs: [Int]
+    init() { self.a = 0
+        self.xs = [] }
+    func y(n: Int) -> Void { self.a += n
+        self.xs.push(n) }
+    func x_y(n: Int) -> Void { self.a += n * 100
+        self.xs.push(n) }
+}
+func feed_y(var f: Feed_x) { f.y(3) }
+
+object Vec impl Hashable {
+    val x: Int
+    pure func hash() -> Int { return self.x }
+    pure func equals(other: Hashable) -> Bool {
+        match other {
+            Vec(o) -> return o.x == self.x
+            else -> return false
+        }
+    }
+}
+func hashable_hash(x: Int) -> Int { return x + 40 }
+
+func main() {
+    val s: Load = Small(1)
+    println("{load_sum(s)} {s.sum()}")
+
+    var l: Log = Plain()
+    l.info("hello")
+    match l { Plain(p) -> println("{p.n}") }
+
+    var w: Wl = WL()
+    w.wl([1, 2])
+    var d = WL()
+    d.wl([1, 2, 3])
+    println("{w.count()} {d.count()}")
+
+    val a: Cd = One()
+    val b: CD = Two()
+    println("{a.code()} {b.code()}")
+
+    var f: Feed_x = Both()
+    feed_y(f)
+    f.y(4)
+    var g: Feed = Both()
+    g.x_y(5)
+    match f { Both(x) -> println("{x.a} {x.xs.len()}") }
+    match g { Both(x) -> println("{x.a} {x.xs.len()}") }
+
+    var m = Map[Hashable, Int]()
+    m.put(Vec(1), 5)
+    m.put(Vec(1), 7)
+    println("{m.len()} {hashable_hash(2)}")
+}
