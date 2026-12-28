@@ -4,6 +4,8 @@
 -- usage: spectral_norm [n]
 import math
 
+val MAX_N: Int = 1000000000
+
 func eval_a(i: Int, j: Int) -> Float {
     val s = i + j
     val denom = ((s * (s + 1)) >> 1) + i + 1
@@ -11,7 +13,7 @@ func eval_a(i: Int, j: Int) -> Float {
 }
 
 func eval_a_times_u(n: Int, u: [Float], var au: [Float]) {
-    if n > u.len() or n > au.len() { return }
+    if n > MAX_N or n > u.len() or n > au.len() { return }
     for i in range(n) {
         var sum = 0.0
         for j in range(n) {
@@ -22,7 +24,7 @@ func eval_a_times_u(n: Int, u: [Float], var au: [Float]) {
 }
 
 func eval_at_times_u(n: Int, u: [Float], var atu: [Float]) {
-    if n > u.len() or n > atu.len() { return }
+    if n > MAX_N or n > u.len() or n > atu.len() { return }
     for i in range(n) {
         var sum = 0.0
         for j in range(n) {

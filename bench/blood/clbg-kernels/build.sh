@@ -39,6 +39,9 @@ for k in nbody spectral-norm mandelbrot fannkuch-redux binary-trees; do
     name=$(echo $k | tr - _)
     # shellcheck disable=SC2086
     "$IRONC" build --release --target-cpu="$CPU" ${IRON_FLAGS:-} "$here/$name.iron" -o "$bin/$k-iron"
+    # The same program with the check Blood's builds have.
+    # shellcheck disable=SC2086
+    "$IRONC" build --release --check-overflow --target-cpu="$CPU" ${IRON_FLAGS:-} "$here/$name.iron" -o "$bin/$k-iron-checked"
     # Blood's flags: with fused multiply-add the bitmap differs.
     contract=
     if [ $k = mandelbrot ]; then contract=-ffp-contract=off; fi
