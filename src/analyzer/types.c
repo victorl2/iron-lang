@@ -1149,6 +1149,12 @@ const struct Iron_ObjectDecl *iron_type_iface_keeping_impl(const Iron_Type *ifac
     return iface_nocopy_impl(iface->interface.decl, &here, NULL, 2);
 }
 
+const Iron_Type *iron_type_arena(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Arena") == 0 ? t : NULL;
+}
+
 /* The nocopy object type `t` is or holds by value (through fields, fixed
  * arrays, optionals, tuples and enum payloads), or NULL. A dynamic list is
  * left to the list rule (E0328); rc, weak rc and pointers share. The
@@ -1205,8 +1211,12 @@ static const Iron_Type *nocopy_part(const Iron_Type *t, const TypePath *up,
             }
             for (int i = 0; i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
-                const Iron_Type *r = f ? nocopy_part(f->resolved_type, &here, include_handles,
-                                                       through_containers) : NULL;
+                /* An object destroys the arena in its field, so it has one
+                 * owner, as one that holds a lock has (#1872). */
+                const Iron_Type *r = f ? iron_type_arena(f->resolved_type) : NULL;
+                if (r) return r;
+                r = f ? nocopy_part(f->resolved_type, &here, include_handles,
+                                    through_containers) : NULL;
                 if (r) return r;
             }
             return NULL;
