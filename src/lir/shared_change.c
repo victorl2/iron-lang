@@ -550,8 +550,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
         return store_changes(module, fn, in->store.ptr, in->store.value, own_locals, false, what);
     case IRON_LIR_SET_FIELD:
         /* An `init` writes the fields of the object it is making, which
-         * nothing else has yet, and drops no earlier value of a field
-         * (hir_to_lir.c, cur_is_init). */
+         * nothing else has yet. Where the field held a value already, the
+         * end of it is an instruction of its own (hir_to_lir.c,
+         * scan_init_stores). */
         if (own_locals && fn->is_init && fn->param_count >= 1 && in->field.object == 1)
             return false;
         return store_changes(module, fn, in->field.object, in->field.value, own_locals, true, what);
