@@ -1,0 +1,122 @@
+-- Lists of locks (#1873): the list builds for every kind of lock and every
+-- value it guards, and each lock is destroyed once: with the list, when it
+-- is removed, or when another is assigned to its place.
+object Loud {
+    val n: Int
+    drop { println("drop {self.n}") }
+}
+object Store {
+    var xs: [Mutex[Int]]
+    init() { self.xs = [Mutex(1), Mutex(2)] }
+}
+func total(xs: [Mutex[Int]]) -> Int {
+    var t = 0
+    for x in xs { t = t + x.lock().get() }
+    return t
+}
+func set_to(xs: [Mutex[Int]], i: Int, v: Int) {
+    var g = xs[i].lock()
+    g.set(v)
+}
+func make() -> [RWLock[String]] {
+    var r: [RWLock[String]] = []
+    r.push(RWLock("a string long enough for the heap, one"))
+    return r
+}
+object Bank {
+    val name: String
+    val rows: [RWLock[[Int]]]
+    val m: Map[String, [Mutex[Loud]]]
+    val nest: [[Mutex[Loud]]]
+    val o: [Mutex[Loud]]?
+}
+func one(n: Int) -> [Mutex[Loud]] {
+    var l: [Mutex[Loud]] = [Mutex(Loud(n))]
+    return l.take()
+}
+func work(b: shared Bank) {
+    var g = b.rows[0].write()
+    g.set([1, 2, 3])
+}
+func put(var xs: [Mutex[Loud]], n: Int) {
+    xs[0] = Mutex(Loud(n))
+}
+func fields_and_locals() {
+    var store = Store()
+    store.xs[0] = Mutex(5)
+    for x in store.xs { println("{x.lock().get()}") }
+    var xs: [Mutex[Int]] = [Mutex(1), Mutex(2)]
+    xs.push(Mutex(40))
+    println("{xs.len()} {total(xs)}")
+    set_to(xs, 1, 7)
+    println("{total(xs)}")
+    var ys: [Mutex[String]] = []
+    ys.push(Mutex("a string long enough for the heap, two"))
+    ys[0] = Mutex("a string long enough for the heap, three")
+    println(ys[0].lock().get())
+    val rs = make()
+    println(rs[0].read().get())
+    var cs: [Channel[Int]] = [Channel[Int](1)]
+    var ds: [Channel[String]] = [Channel[String](1)]
+    ds[0].send("a string long enough for the heap, four")
+    cs[0].send(3)
+    println("{cs[0].recv()}")
+    var ls: [Mutex[Loud]] = []
+    ls.push(Mutex(Loud(1)))
+    ls.push(Mutex(Loud(2)))
+    ls.push(Mutex(Loud(3)))
+    ls[1] = Mutex(Loud(9))
+    println("remove")
+    ls.remove(0)
+    println("clear")
+    ls.clear()
+    println("end")
+}
+func in_holders() {
+    var m = Map[String, [Mutex[Loud]]]()
+    m.put("k", one(1))
+    var nest: [[Mutex[Loud]]] = []
+    nest.push(one(2))
+    val b = shared Bank("bank", [RWLock([1])], m.take(), nest.take(), one(3))
+    work(b)
+    println("{b.rows[0].read().get().len()}")
+    println("end")
+}
+func replaced() {
+    var a: [Mutex[Loud]] = [Mutex(Loud(1)), Mutex(Loud(2))]
+    println("assign")
+    a[0] = Mutex(Loud(3))
+    println("set")
+    a.set(1, Mutex(Loud(4)))
+    println("param")
+    put(a, 5)
+    println("moved in")
+    a[1] = Mutex(Loud(6))
+    var n = [Mutex(Loud(11))]
+    var nn: [[Mutex[Loud]]] = []
+    nn.push(n.take())
+    println("nested")
+    nn[0][0] = Mutex(Loud(12))
+    var cs: [Channel[String]] = [Channel[String](2)]
+    cs[0].send("a string long enough for the heap, four")
+    cs[0] = Channel[String](1)
+    var rs: [RWLock[Loud]] = [RWLock(Loud(20))]
+    println("rw")
+    rs[0] = RWLock(Loud(21))
+    println("pop")
+    val p = a.pop()
+    println("end")
+}
+-- Two lists of channels in one program: each destroys its own kind.
+func two_kinds() {
+    var numbers: [Channel[Int]] = [Channel[Int](1)]
+    var louds: [Channel[Loud]] = [Channel[Loud](1)]
+    louds[0].send(Loud(30))
+    println("queued {numbers.len()} {louds.len()}")
+}
+func main() {
+    fields_and_locals()
+    in_holders()
+    replaced()
+    two_kinds()
+}

@@ -14,6 +14,13 @@
 #   <!-- doctest-expect-error: E0123 -->     the block must FAIL to compile
 #                                            and the compiler output must
 #                                            mention the given code
+#   <!-- doctest-expect-warning: W0123 -->   the block must build and run,
+#                                            and the compiler output must
+#                                            mention the given code
+#   <!-- doctest-expect-stop: <text> -->     the block must build, and the
+#                                            program must stop with a
+#                                            non-zero status and <text> on
+#                                            its standard error
 #   <!-- doctest-test -->                    the block holds `test` blocks:
 #                                            run them with `IRON_BIN test`,
 #                                            which must pass
@@ -40,6 +47,13 @@
 # module keep their own line), so a guide can show snippets without
 # repeating its imports.
 #
+# A second one,
+#   <!-- doctest-flags: --borrow-check=on -->
+# gives every build and test of the file these compiler flags. A third,
+#   <!-- doctest-check-only: <reason> -->
+# type-checks every block (`iron check`) and builds none, for a guide whose
+# programs need something this machine may not have (the ml backend).
+#
 # Final marker on success: `test_doc_examples OK`.
 
 set -euo pipefail
@@ -55,14 +69,19 @@ DOCTEST_TIMEOUT="${DOCTEST_TIMEOUT:-60}"
 
 WORK="$(mktemp -d -t iron-doctest-XXXXXX)"
 DOC_IMPORTS="$(sed -nE 's/^<!--[[:space:]]*doctest-imports:[[:space:]]*(.*)-->[[:space:]]*$/\1/p' "${MD_FILE}" | head -1)"
+DOC_FLAGS="$(sed -nE 's/^<!--[[:space:]]*doctest-flags:[[:space:]]*(.*)-->[[:space:]]*$/\1/p' "${MD_FILE}" | head -1)"
+COMPILE="build"
+if grep -Eq '^<!--[[:space:]]*doctest-check-only:[[:space:]].+-->[[:space:]]*$' "${MD_FILE}"; then
+    COMPILE="check"
+fi
 trap 'rm -rf "${WORK}"' EXIT
 mkdir -p "${WORK}/blocks"
 
 # One awk pass over MD_FILE. For every fence it emits:
 #   block_<N>.body    the raw body of a ```iron block
 #   block_<N>.meta    "<start> <end> <mode> <arg>" where mode is one of
-#                     run | skip | error, and arg is the skip reason or the
-#                     expected error code
+#                     run | skip | error | warning | stop | test, and arg is
+#                     the skip reason, the expected code or the expected text
 #   block_<N>.out     the body of the ```output block that follows block N
 #   _untagged         start lines of fences without a language tag
 #   _error            UNCLOSED_FENCE <line>
@@ -129,13 +148,23 @@ awk -v workdir="${WORK}/blocks" '
                 sub(/^<!--[[:space:]]*doctest-expect-error:[[:space:]]*/, "", code)
                 sub(/[[:space:]]*-->[[:space:]]*$/, "", code)
                 pending_mode = "error"; pending_arg = code
+            } else if (match(trimmed, /^<!--[[:space:]]*doctest-expect-warning:[[:space:]]*W[0-9]+[[:space:]]*-->[[:space:]]*$/)) {
+                code = trimmed
+                sub(/^<!--[[:space:]]*doctest-expect-warning:[[:space:]]*/, "", code)
+                sub(/[[:space:]]*-->[[:space:]]*$/, "", code)
+                pending_mode = "warning"; pending_arg = code
+            } else if (match(trimmed, /^<!--[[:space:]]*doctest-expect-stop:[[:space:]]*.+-->[[:space:]]*$/)) {
+                text = trimmed
+                sub(/^<!--[[:space:]]*doctest-expect-stop:[[:space:]]*/, "", text)
+                sub(/[[:space:]]*-->[[:space:]]*$/, "", text)
+                pending_mode = "stop"; pending_arg = text
             } else if (match(trimmed, /^<!--[[:space:]]*doctest-test[[:space:]]*-->[[:space:]]*$/)) {
                 pending_mode = "test"; pending_arg = ""
             } else {
                 # A misspelt directive (`<!-- doctest-skip -->` without its
                 # reason) would otherwise be ignored and the block run.
                 if (match(trimmed, /^<!--[[:space:]]*doctest-/) &&
-                    !match(trimmed, /^<!--[[:space:]]*doctest-(imports|build-only):/))
+                    !match(trimmed, /^<!--[[:space:]]*doctest-(imports|flags|build-only|check-only):/))
                     print "UNKNOWN_DIRECTIVE " NR ": " trimmed >> (workdir "/_error")
                 flush_directive()
             }
@@ -239,7 +268,7 @@ while [ "$i" -lt "$TOTAL" ]; do
     done
     if grep -Eq "${MAIN_RE}" "${body_path}"; then
         cat "${body_path}" >> "${src_path}"
-    elif grep -Eq '^(pub )?(func|object|enum|interface|extern) ' "${body_path}"; then
+    elif grep -Eq '^((pub )?(func|object|enum|interface|extern) |test ")' "${body_path}"; then
         { cat "${body_path}"; echo; echo "func main() {}"; } >> "${src_path}"
     else
         # Bare statements: the block's own import lines go above main.
@@ -250,7 +279,7 @@ while [ "$i" -lt "$TOTAL" ]; do
     if [ "${mode}" = "test" ]; then
         test_log="${WORK}/blocks/block_${i}.test"
         set +e
-        (cd "${WORK}/blocks" && "${IRON_BIN}" test "${src_path}") > "${test_log}" 2>&1
+        (cd "${WORK}/blocks" && "${IRON_BIN}" test "${src_path}" ${DOC_FLAGS}) > "${test_log}" 2>&1
         rc=$?
         set -e
         if [ "${rc}" -eq 0 ]; then
@@ -269,7 +298,11 @@ while [ "$i" -lt "$TOTAL" ]; do
     bin_path="${WORK}/blocks/block_${i}.bin"
     build_log="${WORK}/blocks/block_${i}.build"
     set +e
-    (cd "${WORK}/blocks" && "${IRON_BIN}" build "${src_path}" -o "${bin_path}") > "${build_log}" 2>&1
+    if [ "${COMPILE}" = "check" ]; then
+        (cd "${WORK}/blocks" && "${IRON_BIN}" check "${src_path}" ${DOC_FLAGS}) > "${build_log}" 2>&1
+    else
+        (cd "${WORK}/blocks" && "${IRON_BIN}" build "${src_path}" -o "${bin_path}" ${DOC_FLAGS}) > "${build_log}" 2>&1
+    fi
     rc=$?
     set -e
 
@@ -296,6 +329,21 @@ while [ "$i" -lt "$TOTAL" ]; do
         continue
     fi
 
+    if [ "${mode}" = "warning" ] && ! grep -Fq "${arg}" "${build_log}"; then
+        echo "FAIL ${where}: expected warning ${arg}"
+        echo "--- source ---"; cat "${src_path}"
+        echo "--- iron build output ---"; cat "${build_log}"
+        echo "--- end of failure ${where} ---"
+        FAIL=$((FAIL + 1))
+        continue
+    fi
+
+    if [ "${COMPILE}" = "check" ]; then
+        echo "PASS ${where} (type-checked)"
+        PASS=$((PASS + 1))
+        continue
+    fi
+
     if [ "${DOCTEST_BUILD_ONLY:-0}" = 1 ]; then
         echo "PASS ${where} (built)"
         PASS=$((PASS + 1))
@@ -308,6 +356,19 @@ while [ "$i" -lt "$TOTAL" ]; do
     (cd "${WORK}/blocks" && run_with_timeout "${DOCTEST_TIMEOUT}" "${bin_path}" > "${stdout_path}" 2> "${stderr_path}" < /dev/null)
     run_rc=$?
     set -e
+    if [ "${mode}" = "stop" ]; then
+        if [ "${run_rc}" -ne 0 ] && [ "${run_rc}" -ne 124 ] && grep -Fq -- "${arg}" "${stderr_path}"; then
+            echo "PASS ${where} (stops with: ${arg})"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL ${where}: expected the program to stop with: ${arg}"
+            echo "--- source ---"; cat "${src_path}"
+            echo "--- exit ${run_rc}, stderr ---"; cat "${stderr_path}"
+            echo "--- end of failure ${where} ---"
+            FAIL=$((FAIL + 1))
+        fi
+        continue
+    fi
     if [ "${run_rc}" -ne 0 ]; then
         if [ "${run_rc}" -eq 124 ]; then
             echo "FAIL ${where}: program timed out after ${DOCTEST_TIMEOUT}s"
