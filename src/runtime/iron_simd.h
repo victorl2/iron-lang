@@ -18,6 +18,26 @@
 #define IRON_SIMD_VECTORCALL
 #endif
 
+/* The processors a clone of a multiversion function is compiled for.
+ * `arch=` replaces the processor of the whole build, which is right while
+ * that is the plain x86-64: a build for a newer one (--target-cpu) would
+ * lose what its helpers were compiled with, and an always_inline helper of
+ * the runtime may only go into a function that has at least its features.
+ * Named features are added to those of the build instead (#1991). */
+#if defined(__x86_64__) && !defined(__SSE3__)
+#define IRON_SIMD_TARGET_X86_V2 target("arch=x86-64-v2")
+#define IRON_SIMD_TARGET_X86_V3 target("arch=x86-64-v3")
+#define IRON_SIMD_TARGET_X86_V3_PCLMUL target("arch=x86-64-v3,pclmul")
+#define IRON_SIMD_TARGET_X86_V4 target("arch=x86-64-v4")
+#elif defined(__x86_64__)
+#define IRON_SIMD_FEATURES_X86_V2 "cx16,popcnt,sahf,sse3,ssse3,sse4.1,sse4.2"
+#define IRON_SIMD_FEATURES_X86_V3 IRON_SIMD_FEATURES_X86_V2 ",avx,avx2,bmi,bmi2,f16c,fma,lzcnt,movbe,xsave"
+#define IRON_SIMD_TARGET_X86_V2 target(IRON_SIMD_FEATURES_X86_V2)
+#define IRON_SIMD_TARGET_X86_V3 target(IRON_SIMD_FEATURES_X86_V3)
+#define IRON_SIMD_TARGET_X86_V3_PCLMUL target(IRON_SIMD_FEATURES_X86_V3 ",pclmul")
+#define IRON_SIMD_TARGET_X86_V4 target(IRON_SIMD_FEATURES_X86_V3 ",avx512f,avx512bw,avx512cd,avx512dq,avx512vl")
+#endif
+
 #if defined(__SSE2__) && !defined(IRON_SIMD_SCALAR)
 #define IRON_SIMD_HOST_0 1u
 #else

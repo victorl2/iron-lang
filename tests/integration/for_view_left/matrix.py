@@ -76,9 +76,7 @@ def program(elem, kind, where, form, rt, change):
     # A list of interface values has no view (E0220).
     if elem == "iface" and kind != "bounded":
         return None
-    # (An object whose interface field is assigned in `init` does not
-    # build in a list kept in columns: #2358.)
-    if kind == "rows" and (not elem.startswith("obj") or elem == "objiface"):
+    if kind == "rows" and not elem.startswith("obj"):
         return None
     ty = KINDS[kind].replace("T", T)
     def m(i): return mk.replace("{i}", str(i))
