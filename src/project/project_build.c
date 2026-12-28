@@ -359,7 +359,10 @@ static FILE *open_generated(const char *final_path, char *tmp, size_t tmp_size) 
 #else
     snprintf(tmp, tmp_size, "%.*s.%ld.iron", (int)stem, final_path, (long)getpid());
 #endif
-    return fopen(tmp, "w");
+    FILE *f = fopen(tmp, "w");
+    /* A large package is thousands of files: not a write for each. */
+    if (f) setvbuf(f, NULL, _IOFBF, 1 << 20);
+    return f;
 }
 
 /* Puts tmp in place of final_path; source_out receives the file to
