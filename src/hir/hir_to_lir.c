@@ -8588,6 +8588,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * never released. */
             for (int i = 0; i < 2; i++) {
                 if (!ops[i] || !ops[i]->type) continue;
+                /* A variant without payload (`t == Tree.Empty`) owns nothing.
+                 * Its release counted as code that may change the other
+                 * operand, which was held for it in the registry. */
+                if (ops[i]->kind == IRON_HIR_EXPR_ENUM_CONSTRUCT &&
+                    ops[i]->enum_construct.arg_count == 0) continue;
                 if (type_is_rc_like(ops[i]->type) ? rc_expr_transfers_ownership(ops[i])
                                                   : !iron_hir_expr_is_place(ops[i]))
                     note_owned_temp(ctx, &temps, ops[i], vals[i], span);

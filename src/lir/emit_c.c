@@ -5756,6 +5756,22 @@ static void emit_shift_expr(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func 
     iron_strbuf_appendf(sb, ", IRON_SITE)");
 }
 
+/* Does `==` or `!=` on two values of an enum with payloads compare more than
+ * the tags? Not when the enum has no equality (the checker allows only a
+ * variant without payload on one side), nor when one side is written as such
+ * a variant: equal tags then leave no payload to compare. */
+static bool enum_eq_reads_payload(IronLIR_Func *fn, IronLIR_Instr *instr, const Iron_Type *type) {
+    if (!iron_type_enum_has_equality(type)) return false;
+    IronLIR_ValueId sides[2] = { instr->binop.left, instr->binop.right };
+    for (int i = 0; i < 2; i++) {
+        IronLIR_Instr *def = emit_def_instr(fn, sides[i]);
+        if (def && def->kind == IRON_LIR_CONSTRUCT && def->construct.type &&
+            def->construct.type->kind == IRON_TYPE_ENUM && def->construct.field_count == 1)
+            return false;
+    }
+    return true;
+}
+
 /* The GET_FIELD reads a boxed slot of a recursive enum payload (field path
  * "data.Variant._N" with slot N boxed): the C field is a pointer to the value.
  * Both the statement and the inlined expression forms dereference it. */
@@ -6074,13 +6090,13 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             lty->enu.decl->has_payloads) {
             /* A tagged union: <Enum>_eq compares tag and payload; against a
              * unit variant of an enum without one, the tags decide. */
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, "((");
+            else iron_strbuf_appendf(sb, bare_cmp ? "(" : "((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
             iron_strbuf_appendf(sb, full ? ", " : ").tag == (");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? ")" : ").tag)");
+            iron_strbuf_appendf(sb, full ? ")" : bare_cmp ? ").tag" : ").tag)");
             break;
         }
         if (lty && lty->kind == IRON_TYPE_STRING) {
@@ -6143,7 +6159,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         }
         if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
             lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
@@ -8560,7 +8576,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -8622,7 +8638,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ")");
         } else if (lty && lty->kind == IRON_TYPE_ENUM && lty->enu.decl &&
                    lty->enu.decl->has_payloads) {
-            bool full = iron_type_enum_has_equality(lty);
+            bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
             else iron_strbuf_appendf(sb, "(((");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
