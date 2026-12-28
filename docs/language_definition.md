@@ -13703,16 +13703,25 @@ and writes them: a file of fixed-size records, a message of an exchange
 feed, a journal. It does no file I/O: the bytes come from wherever the
 program has them.
 
-| Function | |
-|---|---|
-| `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]` | the 4 bytes at `offset` as a signed integer (two's complement) |
-| `Binary.read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]` | the same as an unsigned integer |
-| `Binary.read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` | the 8 bytes at `offset` as a float |
-| `Binary.write_f64_le(var out: StringBuilder, value: Float)` | appends the 8 bytes of `value` |
+Every type has a read and a write in each byte order. For the 32-bit signed
+integer they are:
 
-A name says the type (`i` signed, `u` unsigned, `f` float), its width in
-bits and the order of the bytes: `le` is little-endian, the least
-significant byte first.
+- `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`,
+  the number that starts at `offset`;
+- `Binary.write_i32_le(var out: StringBuilder, value: Int32)`, which appends
+  the bytes of `value`.
+
+| In the name | Type | Bytes |
+|---|---|---|
+| `i16`, `u16` | `Int16`, `UInt16` | 2 |
+| `i32`, `u32` | `Int32`, `UInt32` | 4 |
+| `i64`, `u64` | `Int`, `UInt64` | 8 |
+| `f32`, `f64` | `Float32`, `Float` | 4, 8 |
+
+`i` is a signed integer (two's complement), `u` an unsigned one and `f` a
+float. The name ends in the order of the bytes: `le` is little-endian, the
+least significant byte first, and `be` is big-endian, the order of most
+network protocols: `read_u16_be`, `write_f64_le`.
 
 **Offsets.** An offset is an ordinary `Int`, counted from 0 in the bytes
 the call is given, and need not be a multiple of the width. `bytes` is a
@@ -13727,6 +13736,10 @@ wants the padding there is `load_u64_le_or`):
   `required` bytes and only `remaining` are left at `offset`, 0 at the end
   of the bytes and past it;
 - `BinaryError.NegativeOffset(offset, required)`: the offset is below 0.
+
+The check is of the bytes of one number. A record that is cut inside the
+padding at its end still has all its numbers: a program that must refuse
+it compares the length with the size of a record.
 
 **Bits are kept.** A float is read and written bit for bit: the sign of a
 zero and the payload of a NaN survive, and writing what was read gives
