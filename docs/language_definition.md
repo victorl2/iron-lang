@@ -7379,10 +7379,17 @@ The rule in full:
   any other function value the callee runs, which counts as changing every
   global and every local that a closure or a pointer shares. When the
   function called is itself a value, it is such a function value, and it
-  is an operand of the call like the arguments: `g(1)` with `g` a mutable
-  global of function type is rejected, since the function may replace `g`
-  while it runs. A function called through a local binding is kept for
-  the call. During the call, replacing an
+  is an operand of the call like the arguments.
+  <!-- unreleased -->An operand that is itself a function is read once,
+  before the call runs, and is kept for the call wherever it was read from:
+  a variable, a global, a field or an element. So a function value that is
+  only possibly replaced, because another function value runs, is not in
+  use: with `g` a mutable global of function type, `g(1)`, `xs.filter(g)`
+  and `run(g)` are accepted, also when the function `g` holds gives `g`
+  another one, which the next read of `g` finds. A change the call shows (a
+  function named there, or a lambda written there, that assigns `g`) is
+  rejected as any other. A task that assigns `g` while another reads it is
+  a data race (`E0380`, section 6.9.8).<!-- /unreleased --> During the call, replacing an
   element whose type owns memory is a change of the list too: the callee
   may have read the element before. A method that changes its receiver is
   held to it for a receiver that is an element or lies behind a handle,

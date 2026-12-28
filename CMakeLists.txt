@@ -4750,6 +4750,15 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_operands_lent PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=operandlent")
+    # A function value read out of a place that the function replaces while
+    # it runs (#3365): seeds of their own.
+    add_test(NAME prog_fuzz_borrow_operands_function
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands_function 1 100 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_operands_function_runtime)
+    set_tests_properties(prog_fuzz_borrow_operands_function PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=operandfn")
     # A channel declared in a task, a closure or a parallel loop body that
     # carries a pointer to a local of a block ending before the receive
     # (#1639): seeds of their own as well.
