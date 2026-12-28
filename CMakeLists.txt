@@ -1760,10 +1760,10 @@ if(NOT WIN32)
     set -e; \
     F=\"${CMAKE_SOURCE_DIR}/src/stdlib/iron_time_web.c\"; \
     test -f \"$F\" || { echo 'FAIL: iron_time_web.c missing'; exit 1; }; \
-    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
+    for sym in Iron_time_now Iron_time_now_ms Iron_time_now_ns Iron_time_sleep Iron_time_sleep_ns Iron_time_since Iron_time_Timer Iron_timer_done Iron_timer_update Iron_timer_reset; do \
       grep -q \"$sym\" \"$F\" || { echo \"FAIL: $sym missing from iron_time_web.c\"; exit 1; }; \
     done; \
-    echo 'OK: all 9 iron_time.h symbols present in iron_time_web.c'"
+    echo 'OK: all 10 iron_time.h symbols present in iron_time_web.c'"
     )
     set_tests_properties(test_iron_time_web_symbols PROPERTIES
         LABELS "unit;web-portability"
