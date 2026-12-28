@@ -4,6 +4,7 @@ that is not (#3371). Files only: nothing is measured here."""
 import copy
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -147,6 +148,25 @@ class Method(unittest.TestCase):
         for text in ("", "elapsed_ns=12\n"):
             with self.assertRaises(ValueError):
                 threads.result(text)
+
+    def test_the_counts_of_two_kinds_of_cores_are_added_as_they_are(self):
+        def counters(*reads):
+            pipes = [os.pipe() for _ in reads]
+            for (_, write), values in zip(pipes, reads):
+                os.write(write, struct.pack("QQQ", *values))
+                os.close(write)
+            return [read for read, _ in pipes]
+        # A thread that ran a quarter of its time on the other kind of core.
+        self.assertEqual(threads._read_counters(counters((750, 100, 75), (250, 100, 25))), 1000)
+        # One kind: the counter shared its place with another.
+        self.assertEqual(threads._read_counters(counters((500, 100, 50))), 1000)
+        self.assertEqual(threads._read_counters(counters((0, 100, 0))), 0)
+
+    def test_the_processors_of_a_list(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            f.write("0-2,8,10-11\n")
+            f.flush()
+            self.assertEqual(threads._cpu_list(f.name), [0, 1, 2, 8, 10, 11])
 
     def test_every_workload_has_the_three_sides(self):
         for name, suite in suites.SUITES.items():

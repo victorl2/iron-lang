@@ -28,6 +28,7 @@ HOT_PATHS = {
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
     "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
+    **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
 }
 
@@ -105,6 +106,15 @@ def sched_workload(row, title, argument, caveats=()):
         p: [f"bin/{binary}", row, "8", argument]
         for p, binary in (("go", "sched-go"), ("c", "sched-c"), ("rust", "sched-rust"), ("blood", "sched-blood"), ("iron", "iron_scheduler"))},
         caveats=caveats)
+
+
+def rows_workload(row, title, data, count, caveats=()):
+    # Blood's program and the C one it is compared with take as many threads as
+    # there are processors, so threads.py gives each program `count` of them.
+    work = workload(f"1brc-{row}", title, [data], {
+        "c": ["bin/1brc-c", data], "blood": ["bin/1brc-blood", data], "c-fastest": ["bin/1brc-c-fastest", data, str(count)],
+        "iron": ["bin/iron_one_billion_rows", data, str(count)]}, caveats=caveats)
+    return {**work, "threads": count, "answer": True}
 
 
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
@@ -199,6 +209,21 @@ SUITES = {
             lz4_workload("lz4-block-compress", "Compress the Silesia corpus to blocks", 3, "bc"),
             lz4_workload("lz4-frame-decompress", "Decompress the Silesia corpus, frames", 5, "fd_pre"),
             lz4_workload("lz4-frame-compress", "Compress the Silesia corpus to frames", 2, "fc"),
+        ],
+    },
+    "1brc": {
+        "title": "The one billion row challenge",
+        "threads": True,        # as the scheduler suite
+        "programs": {
+            "c": program("C, Blood's reference", "reference", "C", "1brc-c", "-O3 -flto -pthread {march}"),
+            "blood": blood("Blood", "1brc-blood", "--release --lto=thin"),
+            "c-fastest": program("C, austindonisan/1brc", "control", "C", "1brc-c-fastest", "-std=c17 -Ofast {march}"),
+            "iron": iron("iron_one_billion_rows"),
+        },
+        "workloads": [
+            rows_workload("10m-1", "10 million rows, one thread", "data/1brc-10m.txt", 1),
+            rows_workload("10m-8", "10 million rows, eight threads", "data/1brc-10m.txt", 8),
+            rows_workload("1b-8", "One billion rows, eight threads", "data/1brc-1b.txt", 8),
         ],
     },
     "scheduler": {

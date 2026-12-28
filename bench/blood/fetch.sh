@@ -8,7 +8,8 @@
 #             the log and the records of its command-line suite, which
 #             gen_corpus.py writes
 #   src/      the Blood sources (v0.0.25) and its benchmark repository, at
-#             the commits below
+#             the commits below, and a C program for the one billion row
+#             challenge
 #   deps/     libdeflate 1.27, liblz4 1.10.0, fast_float 9.0.1 and simdjson 5.4.1, the
 #             references of Blood's benchmarks, and the release programs
 #             of ripgrep 16.0.0 and jq 1.8.2
@@ -29,10 +30,10 @@ get() {   # url dest
         mv "$2.part" "$2"
     fi
 }
-checkout() {   # repository commit dest
+checkout() {   # owner/repository commit dest
     if [ ! -d "$3" ]; then
         git init -q "$3.part"
-        git -C "$3.part" fetch -q --depth 1 "https://github.com/anomalyco/$1" "$2"
+        git -C "$3.part" fetch -q --depth 1 "https://github.com/$1" "$2"
         git -C "$3.part" checkout -q FETCH_HEAD
         mv "$3.part" "$3"
     fi
@@ -71,6 +72,9 @@ printf '%s  %s\n' $rg_sum "deps/tools/$rg.tar.gz" $jq_sum "deps/tools/$jq" > "$d
 [ -d "$dir/deps/lz4-1.10.0" ] || tar -xzf "$dir/deps/lz4-1.10.0.tar.gz" -C "$dir/deps"
 [ -x "$dir/deps/tools/rg" ] || tar -xzf "$dir/deps/tools/$rg.tar.gz" -C "$dir/deps/tools" --strip-components 1 "$rg/rg"
 [ -x "$dir/deps/tools/jq" ] || { cp "$dir/deps/tools/$jq" "$dir/deps/tools/jq"; chmod +x "$dir/deps/tools/jq"; }
-checkout blood 427981f4d5a53da52eaa1f70b75170bd23c2de46 "$dir/src/blood"
-checkout blood-benchmarks 0e90979cd3e180ba52350dc0aea21c9154237f90 "$dir/src/blood-benchmarks"
+checkout anomalyco/blood 427981f4d5a53da52eaa1f70b75170bd23c2de46 "$dir/src/blood"
+checkout anomalyco/blood-benchmarks 0e90979cd3e180ba52350dc0aea21c9154237f90 "$dir/src/blood-benchmarks"
+# The fastest C program for the one billion row challenge that holds for every
+# file of its rules (MIT licence).
+checkout austindonisan/1brc 139e41642e25fd0d90011ed84898f7ce2a3af05f "$dir/src/1brc-austindonisan"
 echo "$dir"
