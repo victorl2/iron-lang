@@ -1,0 +1,27 @@
+-- Strict: the function given to `reduce`, under a name of its own, calls
+-- the one that is not verified (#3355).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read(n: Int) -> Int {
+    val buf = heap Buffer(n)
+    free buf
+    return buf.id
+}
+
+pub func good(n: Int) -> Int {
+    return n + 1
+}
+
+pub func bad_sum(total: Int, n: Int) -> Int {
+    return total + bad_read(n)
+}
+
+-- @file: src/main.iron
+func main() {
+    val fold = bad_sum
+    println("{[1, 2].reduce(0, fold)}")
+}
