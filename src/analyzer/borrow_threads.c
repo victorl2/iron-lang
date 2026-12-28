@@ -709,25 +709,6 @@ static uint64_t wh_str(uint64_t h, const char *s) {
 
 static const char *decl_name(const Iron_Node *d);
 
-/* A write of a global under another name (borrow_handles.c). */
-static void hash_handle_write(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
-    WriteHash *s = ctx;
-    (void)global;
-    s->h = wh_str(wh_mix(s->h, 0x68616e64), name);
-    s->h = wh_str(s->h, s->writer);
-    s->h = wh_str(s->h, at->span.filename);
-    s->h = wh_mix(s->h, ((uint64_t)at->span.line << 32) | at->span.col);
-    s->h = wh_mix(s->h, ((uint64_t)at->span.end_line << 32) | at->span.end_col);
-}
-
-static void scan_handle_write(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
-    WriteScan *s = ctx;
-    const Iron_Node *key = global_key(global, name);
-    if (hmgeti(s->c->written, key) >= 0) return;
-    GlobalWrite w = { key, at->span, s->writer };
-    hmput(s->c->written, key, w);
-}
-
 static bool hash_writes_visit(Iron_Visitor *v, Iron_Node *node) {
     WriteHash *s = (WriteHash *)v->ctx;
     Writes writes = writes_of(NULL, s->summaries, node);
@@ -767,7 +748,6 @@ static bool library_var(const Iron_Node *d) {
  * function that starts a task on it. */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     WriteHash s = { 0x676c6f62, NULL, summaries };
-    bool handles = iron_borrow_handles_matter(program);
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
@@ -775,7 +755,6 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
         s.writer = decl_name(d);
         Iron_Visitor v = { &s, hash_writes_visit, NULL };
         iron_ast_walk(d, &v);
-        if (handles) iron_borrow_handle_writes(d, summaries, hash_handle_write, &s);
     }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
@@ -797,23 +776,14 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
 static void build_written(Ctx *c) {
     if (c->written_built) return;
     c->written_built = true;
-    bool handles = iron_borrow_handles_matter(c->program);
     int total = c->program->decl_count + c->program->prelude_decl_count;
-    const Iron_Node **under = NULL;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = c->program->decls[i];
         if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL)) continue;
         WriteScan s = { c, decl_name(d) };
         Iron_Visitor v = { &s, scan_writes_visit, NULL };
         iron_ast_walk(d, &v);
-        /* A write that names the global is the one to show. */
-        if (handles) arrput(under, d);
     }
-    for (ptrdiff_t i = 0; i < arrlen(under); i++) {
-        WriteScan s = { c, decl_name(under[i]) };
-        iron_borrow_handle_writes(under[i], c->summaries, scan_handle_write, &s);
-    }
-    arrfree(under);
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = c->program->decls[i];
         if (!library_var(d)) continue;

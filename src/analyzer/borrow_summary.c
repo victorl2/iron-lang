@@ -375,6 +375,14 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
     return changed;
 }
 
+bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) {
+    if (!field) field = IRON_BORROW_ANY_FIELD;
+    if (p->hands_field && (strcmp(p->hands_field, field) == 0 || strcmp(p->hands_field, IRON_BORROW_ANY_FIELD) == 0))
+        return false;
+    p->hands_field = p->hands_field ? IRON_BORROW_ANY_FIELD : field;
+    return true;
+}
+
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
     if (*flag) return false;
     *flag = true;
@@ -413,6 +421,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
+        if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }
@@ -606,7 +615,9 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
         for (int j = 0; j < s->param_count; j++)
             if ((p->hands >> (j < IRON_BORROW_HANDS_SLOTS ? j : IRON_BORROW_HANDS_SLOTS - 1)) & 1u)
-                text_add(t, "hands-part(%s>%s)", p->name, s->params[j].name);
+                text_add(t, j == 0 && s->has_self && p->hands_field && *p->hands_field != '*'
+                                ? "hands-part(%s>%s.%s)" : "hands-part(%s>%s)",
+                         p->name, s->params[j].name, p->hands_field);
         if (p->lent) text_add(t, "result>%s", p->name);
         for (int j = 0; j < s->param_count && j < IRON_BORROW_SUMMARY_MAX_SLOTS; j++)
             if ((p->replaces >> j) & 1u)
@@ -1422,7 +1433,7 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
-    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands-part(a>b), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
@@ -1832,6 +1843,12 @@ static void read_item(Hint *h, const char *s, size_t len) {
             trim(&from, &from_len);
             trim(&to, &to_len);
             bool result = is_word(to, to_len, "result");
+            /* `hands-part(a>self.f)`: under that field of the receiver. */
+            const char *field = NULL;
+            if (part && sum->has_self && to_len > 5 && memcmp(to, "self.", 5) == 0 && is_name(to + 5, to_len - 5)) {
+                field = summary_string(h->arena, to + 5, to_len - 5);
+                to_len = 4;
+            }
             if (!from_len || !to_len || (result && !h->shape.has_result) || (!part && !result)) {
                 hint_error(h, ITEMS_HELP, "invalid item `%.*s` in `//iron:summary`", shown, s);
                 return;
@@ -1842,6 +1859,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
             if (dst >= IRON_BORROW_HANDS_SLOTS) dst = IRON_BORROW_HANDS_SLOTS - 1;
             sum->params[src].hands |= !part ? IRON_BORROW_HANDS_RESULT
                                     : result ? IRON_BORROW_HANDS_IN_RESULT : (uint64_t)1 << dst;
+            if (part && !result && sum->has_self && dst == 0) iron_borrow_summary_hand_field(&sum->params[src], field);
             return;
         }
         if (is_word(name, name_len, "globals")) {

@@ -17,12 +17,4 @@ bool iron_borrow_handles_matter(const Iron_Program *program);
 bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowSummary *own, Iron_Arena *arena);
 
-/* Every write in the body of `decl` of what a global holds or shares that
- * does not name the global in the place it writes: `at` is the assignment
- * or the call that makes it. `name` is the global as the program names it. */
-typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iron_Node *global,
-                                       const char *name);
-void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
-                               Iron_BorrowHandleWrite write, void *ctx);
-
 #endif /* IRON_BORROW_HANDLES_H */

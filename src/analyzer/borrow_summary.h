@@ -45,6 +45,7 @@ typedef enum {
  * or it is stored under a parameter, which has the bit of its slot. */
 #define IRON_BORROW_HANDS_RESULT    ((uint64_t)1 << 63)
 #define IRON_BORROW_HANDS_IN_RESULT ((uint64_t)1 << 62)
+#define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     62
 
 typedef struct Iron_BorrowParamSummary {
@@ -94,9 +95,13 @@ typedef struct Iron_BorrowParamSummary {
      * handed on (IRON_BORROW_HANDS_*, and a bit for each parameter). The
      * thread rule's alone, as `changes` is (#3664, borrow_handles.c). In
      * the hint syntax `writes-shared(a)`, `writes-within(a)`,
-     * `hands(a>result)`, `hands-part(a>result)` and `hands-part(a>b)`. */
+     * `hands(a>result)`, `hands-part(a>result)`, `hands-part(a>b)` and
+     * `hands-part(a>self.f)`. */
     uint8_t     shared_writes;
     uint64_t    hands;
+    /* Of what goes to `self`: the one field it is stored under, NULL when
+     * nothing was, or IRON_BORROW_ANY_FIELD. */
+    const char *hands_field;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -350,6 +355,8 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
  * written under another name. */
 bool iron_borrow_summary_add_far_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                         Iron_Arena *arena);
+/* What the parameter leaves in `self` goes under `field` (NULL: any). */
+bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                      Iron_Arena *arena);

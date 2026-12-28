@@ -904,6 +904,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
+        if (p->hands_field) h = mix_str(h, p->hands_field);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
