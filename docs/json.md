@@ -730,7 +730,10 @@ here. `tests/json/fuzz` compares it with Python's `json` and yyjson (and
 simdjson when available) on random and mutated documents.<!-- unreleased --> Both also read every document with `JsonReader.stream`, which has to give
 the values that `Json.parse` gives or the same error; the first compares
 the position of the error too, and the second runs both readers, with and
-without lent text.<!-- /unreleased --> Where the RFC
+without lent text.
+`tests/json/targets` gives the same documents to the module built with
+`--simd=off`, with SIMD and for WebAssembly, and requires the same values,
+errors, positions and written text of each.<!-- /unreleased --> Where the RFC
 leaves a choice (JSONTestSuite's `i_` cases), the module:
 
 | Input | Result |
