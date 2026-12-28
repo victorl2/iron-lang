@@ -89,6 +89,64 @@ static size_t ascii_blocks(const char *d, size_t n) {
     return i;
 }
 
+/* How many bytes the sequence of this lead byte has. A byte that leads none
+ * counts as four, as in the loop of walk_codepoints. The number is a digit
+ * of the constant, by the high half of the byte. */
+static inline size_t codepoint_step(char lead) {
+    return (size_t)(UINT64_C(0x4322444411111111) >> (((unsigned char)lead >> 4) * 4)) & 7;
+}
+
+/* The characters of the CODEPOINT_CHUNK bytes at `d`, from byte `*at` on;
+ * `*at` becomes where the first character after them starts, from their end.
+ *
+ * Where a character starts depends on the one before, so a plain walk waits
+ * for every byte it reads, and on binary data guesses most of its branches
+ * wrong. Here twelve walks go side by side, each through a twelfth of the
+ * bytes, as if a character started at its first byte. Two walks that meet
+ * stay together from there, and they soon do: what is left is to walk from
+ * the real start of each part until its walk is met, and to take the
+ * difference. */
+#define CODEPOINT_LANES 12
+#define CODEPOINT_LANE  1024
+#define CODEPOINT_CHUNK (CODEPOINT_LANES * CODEPOINT_LANE)
+static size_t chunk_codepoints(const char *d, size_t *at) {
+    size_t pos[CODEPOINT_LANES], steps[CODEPOINT_LANES] = { 0 };
+    for (size_t k = 0; k < CODEPOINT_LANES; k++) pos[k] = 0;
+    for (;;) {
+        /* As many steps as no walk can leave its part with. */
+        size_t furthest = 0;
+        for (size_t k = 0; k < CODEPOINT_LANES; k++)
+            if (pos[k] > furthest) furthest = pos[k];
+        size_t rounds = furthest < CODEPOINT_LANE ? (CODEPOINT_LANE - furthest) / 4 : 0;
+        if (rounds == 0) break;
+        for (size_t r = 0; r < rounds; r++)
+            for (size_t k = 0; k < CODEPOINT_LANES; k++)
+                pos[k] += codepoint_step(d[k * CODEPOINT_LANE + pos[k]]);
+        for (size_t k = 0; k < CODEPOINT_LANES; k++) steps[k] += rounds;
+    }
+    size_t count = 0, real = *at;
+    for (size_t k = 0; k < CODEPOINT_LANES; k++) {
+        const char *part = d + k * CODEPOINT_LANE;
+        for (; pos[k] < CODEPOINT_LANE; steps[k]++) pos[k] += codepoint_step(part[pos[k]]);
+        size_t walked = 0;
+        while (real != walked && (real < CODEPOINT_LANE || walked < CODEPOINT_LANE)) {
+            if (real < walked) {
+                real += codepoint_step(part[real]);
+                count++;
+            } else {
+                walked += codepoint_step(part[walked]);
+                count--;
+            }
+        }
+        count += steps[k];
+        /* Met: this walk ends where the other did. */
+        if (real == walked) real = pos[k];
+        real -= CODEPOINT_LANE;
+    }
+    *at = real;
+    return count;
+}
+
 /* Counts the characters of `d` from byte `start`. Each step goes over the
  * whole sequence its lead byte announces, also when the text ends before
  * the sequence does; `*over` is how far the last step went past the end. */
@@ -100,6 +158,12 @@ static void walk_codepoints(const char *d, size_t n, size_t start,
         size_t ascii = ascii_blocks(d + i, n - i);
         c += ascii;
         i += ascii;
+        if (n - i >= CODEPOINT_CHUNK) {
+            size_t next = 0;
+            c += chunk_codepoints(d + i, &next);
+            i += CODEPOINT_CHUNK + next;
+            continue;
+        }
         size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
         while (i < stop) {
             unsigned char ch = (unsigned char)d[i];
