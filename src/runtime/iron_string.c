@@ -1,3 +1,4 @@
+#define IRON_STRING_COUNT_FUNCTIONS   /* the two functions are defined here */
 #include "iron_runtime.h"
 #include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
@@ -17,11 +18,22 @@
  * allocations have their own atomic count. Immutable paged strings use the
  * count on their bounded backing page. The last release frees the allocation
  * or page. Interned literals belong to the runtime. */
-typedef struct { _Atomic uint64_t rc; uint64_t capacity; } IronStrHdr;
+typedef struct {
+    _Atomic uint64_t rc;
+    uint32_t         capacity;   /* a string is shorter than 4 GiB */
+    _Atomic uint32_t chars;      /* 0: not counted yet */
+} IronStrHdr;
 
-/* heap.codepoint_count of a string from iron_string_seal_bytes: not
- * counted yet, IRON_STRING_COUNT_UNKNOWN in iron_runtime.h
- * (iron_string_codepoint_count counts on demand). */
+/* A new heap string is not counted (#3397): most programs read, cut and
+ * write text without asking how many characters it has. Its value says
+ * IRON_STRING_COUNT_UNKNOWN, and the first iron_string_codepoint_count puts
+ * the number in the block, where every copy of the value finds it. Threads
+ * that share the string may count it at the same time: they store the same
+ * number, and nothing else is published by it, so relaxed order is enough.
+ *
+ * All values of one block that say "unknown" have the same length, so one
+ * number serves them: only iron_string_concat_append makes a longer value in
+ * the same block, and that one carries its count. */
 
 static char *iron__str_alloc(size_t byte_len, const char *where) {
     /* The length of a string is a 32-bit field (and UINT32_MAX marks a
@@ -33,6 +45,7 @@ static char *iron__str_alloc(size_t byte_len, const char *where) {
     IronStrHdr *h = (IronStrHdr *)malloc(sizeof(IronStrHdr) + byte_len + 1);
     if (!h) iron_oom_abort(where);
     atomic_init(&h->rc, 1);
+    atomic_init(&h->chars, 0);
     h->capacity = 0;
     return (char *)(h + 1);
 }
@@ -89,6 +102,101 @@ static size_t ascii_blocks(const char *d, size_t n) {
     return i;
 }
 
+/* Vectors of bytes that can be interleaved: clang, and GCC from 12. */
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
+#define CODEPOINT_CHUNKS 1
+
+/* How many bytes the sequence of this lead byte has. A byte that leads none
+ * counts as four, as in the loop of walk_codepoints. The number is a digit
+ * of the constant, by the high half of the byte. */
+static inline size_t codepoint_step(char lead) {
+    return (size_t)(UINT64_C(0x4322444411111111) >> (((unsigned char)lead >> 4) * 4)) & 7;
+}
+
+typedef unsigned char TextBlock __attribute__((vector_size(16)));
+
+/* Sixteen rows of sixteen bytes become its columns: four times over, row k
+ * is interleaved with row k + 8. */
+static inline void text_transpose(TextBlock *rows) {
+    for (int round = 0; round < 4; round++) {
+        TextBlock out[16];
+        for (size_t k = 0; k < 8; k++) {
+            TextBlock a = rows[k], b = rows[k + 8];
+            out[2 * k] = __builtin_shufflevector(a, b, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21,
+                                                 6, 22, 7, 23);
+            out[2 * k + 1] = __builtin_shufflevector(a, b, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28,
+                                                     13, 29, 14, 30, 15, 31);
+        }
+        memcpy(rows, out, sizeof(out));
+    }
+}
+
+/* The characters of the CODEPOINT_CHUNK bytes at `d`, from byte `*at` on;
+ * `*at` becomes where the first character after them starts, from their end.
+ *
+ * Where a character starts depends on the one before, so a plain walk waits
+ * for every byte it reads, and on binary data guesses most of its branches
+ * wrong. Here one walk goes through each part of the chunk, as if a
+ * character started at the part's first byte, sixteen parts to a vector,
+ * and a walk is one number: how many bytes of its character are still to
+ * come. Two walks that meet stay together from there, and they soon do:
+ * what is left is to walk from the real start of each part until its walk
+ * is met, and to take the difference. */
+#define CODEPOINT_GROUPS 4
+#define CODEPOINT_PARTS  (16 * CODEPOINT_GROUPS)
+#define CODEPOINT_PART   256
+#define CODEPOINT_CHUNK  (CODEPOINT_PARTS * CODEPOINT_PART)
+static size_t chunk_codepoints(const char *d, size_t *at) {
+    unsigned char left[CODEPOINT_PARTS];   /* past the end of the part */
+    uint32_t steps[CODEPOINT_PARTS] = { 0 };
+    for (size_t g = 0; g < CODEPOINT_GROUPS; g++) {
+        const char *group = d + g * 16 * CODEPOINT_PART;
+        TextBlock to_come = { 0 };
+        for (size_t from = 0; from < CODEPOINT_PART; from += 128) {
+            TextBlock starts = { 0 };      /* at most 128 */
+            for (size_t r = from; r < from + 128; r += 16) {
+                TextBlock text[16];
+                for (size_t k = 0; k < 16; k++) memcpy(&text[k], group + k * CODEPOINT_PART + r, 16);
+                text_transpose(text);
+                for (size_t k = 0; k < 16; k++) {
+                    TextBlock ch = text[k];
+                    TextBlock lead = (TextBlock)(to_come == 0);
+                    TextBlock follow = ((TextBlock)(ch >= 0x80) & 3) -
+                                       ((TextBlock)((ch & 0xE0) == 0xC0) & 2) -
+                                       ((TextBlock)((ch & 0xF0) == 0xE0) & 1);
+                    starts -= lead;
+                    to_come = (lead & follow) | (~lead & (to_come - 1));
+                }
+            }
+            unsigned char n[16];
+            memcpy(n, &starts, 16);
+            for (size_t k = 0; k < 16; k++) steps[16 * g + k] += n[k];
+        }
+        memcpy(left + 16 * g, &to_come, 16);
+    }
+    size_t count = 0, real = *at;
+    for (size_t k = 0; k < CODEPOINT_PARTS; k++) {
+        const char *part = d + k * CODEPOINT_PART;
+        size_t walked = 0;
+        while (real != walked && (real < CODEPOINT_PART || walked < CODEPOINT_PART)) {
+            if (real < walked) {
+                real += codepoint_step(part[real]);
+                count++;
+            } else {
+                walked += codepoint_step(part[walked]);
+                count--;
+            }
+        }
+        count += steps[k];
+        /* Met: this walk ends where the other did. */
+        if (real == walked) real = CODEPOINT_PART + left[k];
+        real -= CODEPOINT_PART;
+    }
+    *at = real;
+    return count;
+}
+#endif /* CODEPOINT_CHUNKS */
+
 /* Counts the characters of `d` from byte `start`. Each step goes over the
  * whole sequence its lead byte announces, also when the text ends before
  * the sequence does; `*over` is how far the last step went past the end. */
@@ -100,6 +208,14 @@ static void walk_codepoints(const char *d, size_t n, size_t start,
         size_t ascii = ascii_blocks(d + i, n - i);
         c += ascii;
         i += ascii;
+#ifdef CODEPOINT_CHUNKS
+        if (n - i >= CODEPOINT_CHUNK) {
+            size_t next = 0;
+            c += chunk_codepoints(d + i, &next);
+            i += CODEPOINT_CHUNK + next;
+            continue;
+        }
+#endif
         size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
         while (i < stop) {
             unsigned char ch = (unsigned char)d[i];
@@ -151,7 +267,7 @@ Iron_String iron_string_from_cstr(const char *cstr, size_t byte_len) {
         buf[byte_len] = '\0';
         s.heap.data            = buf;
         s.heap.byte_length     = (uint32_t)byte_len;
-        s.heap.codepoint_count = (uint32_t)count_codepoints(cstr, byte_len);
+        s.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
         s.heap.flags           = 0x01; /* is_heap */
     }
     return s;
@@ -173,6 +289,7 @@ void iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes) {
     buf[byte_len] = '\0';
     s->heap.data        = buf;
     s->heap.byte_length = (uint32_t)byte_len;
+    s->heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
     s->heap.flags       = 0x01; /* is_heap */
     *bytes = buf;
 }
@@ -192,8 +309,8 @@ void iron_string_alloc_paged(Iron_String *s, size_t len, char **dst, IronRcPage 
 
 /* Finishes a string from iron_string_alloc_bytes once its bytes are
  * written: keeps the first `byte_len` of them (no more than were
- * allocated) and counts its characters. A heap string that shrank to the
- * inline size moves inline, the form every short string has. */
+ * allocated). A heap string that shrank to the inline size moves inline,
+ * the form every short string has. */
 void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
     s->heap.flags &= (uint8_t)~(IRON_STRING_JSON_PLAIN | IRON_STRING_JSON_UTF8);
     if (s->heap.flags & 0x01) {
@@ -206,25 +323,14 @@ void iron_string_seal_bytes(Iron_String *s, size_t byte_len) {
         }
         s->heap.data[byte_len]  = '\0';
         s->heap.byte_length     = (uint32_t)byte_len;
-        /* Binary producers (ciphertexts, decoded payloads) would pay a
-         * byte-by-byte scan for a character count nobody asks of binary
-         * data; it is counted when asked instead. */
         s->heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
+        if (!(s->heap.flags & IRON_STRING_PAGED))
+            atomic_store_explicit(&iron__str_hdr(s)->chars, 0, memory_order_relaxed);
         return;
     }
     if (byte_len > s->sso.len) byte_len = s->sso.len;
     s->sso.len = (uint8_t)byte_len;
     s->sso.data[byte_len] = '\0';
-}
-
-/* iron_string_seal_bytes for text that programs index by character (the
- * contents of a file): the characters are counted once here, so len() and
- * character positions do not rescan the string on every call. */
-void iron_string_seal_text(Iron_String *s, size_t byte_len) {
-    iron_string_seal_bytes(s, byte_len);
-    if (s->heap.flags & 0x01)
-        s->heap.codepoint_count =
-            (uint32_t)count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
 }
 
 Iron_String iron_string_from_literal(const char *lit, size_t byte_len) {
@@ -259,15 +365,24 @@ size_t iron_string_byte_len(const Iron_String *s) {
 
 size_t iron_string_codepoint_count(const Iron_String *s) {
     if (s->heap.flags & 0x01) {
-        if (s->heap.codepoint_count == IRON_STRING_COUNT_UNKNOWN)
+        if (s->heap.codepoint_count != IRON_STRING_COUNT_UNKNOWN)
+            return (size_t)s->heap.codepoint_count;
+        /* A string on a page is at most 2 KiB and has no block of its own. */
+        if (!iron__str_counted(s) || (s->heap.flags & IRON_STRING_PAGED))
             return count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
-        return (size_t)s->heap.codepoint_count;
+        IronStrHdr *h = iron__str_hdr(s);
+        size_t chars = atomic_load_explicit(&h->chars, memory_order_relaxed);
+        if (chars == 0) {
+            chars = count_codepoints(s->heap.data, (size_t)s->heap.byte_length);
+            atomic_store_explicit(&h->chars, (uint32_t)chars, memory_order_relaxed);
+        }
+        return chars;
     }
     /* SSO: count on demand (strings <= 23 bytes, cheap) */
     return count_codepoints(s->sso.data, (size_t)s->sso.len);
 }
 
-bool iron_string_equals(const Iron_String *a, const Iron_String *b) {
+bool (iron_string_equals)(const Iron_String *a, const Iron_String *b) {
     size_t la = iron_string_byte_len(a);
     size_t lb = iron_string_byte_len(b);
     if (la != lb) return false;
@@ -325,7 +440,7 @@ Iron_String iron_string_concat(const Iron_String *a, const Iron_String *b) {
     memset(&s, 0, sizeof(s));
     s.heap.data            = buf;
     s.heap.byte_length     = (uint32_t)total;
-    s.heap.codepoint_count = (uint32_t)count_codepoints(buf, total);
+    s.heap.codepoint_count = IRON_STRING_COUNT_UNKNOWN;
     s.heap.flags           = 0x01; /* is_heap */
     return s;
 }
@@ -394,7 +509,7 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
     if (cap < 64) cap = 64;
     if (cap >= (size_t)UINT32_MAX) cap = total;
     char *buf = iron__str_alloc(cap, "iron_string.c:iron_string_concat_append");
-    (((IronStrHdr *)buf) - 1)->capacity = cap;
+    (((IronStrHdr *)buf) - 1)->capacity = (uint32_t)cap;
     memcpy(buf, ad, la);
     memcpy(buf + la, bd, lb);
     buf[total] = '\0';
@@ -463,6 +578,10 @@ Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b
 Iron_String iron_string_intern(Iron_String s) {
     const char *cstr = iron_string_cstr(&s);
     size_t      blen = iron_string_byte_len(&s);
+    /* An interned string is never freed and may have no block (a literal in
+     * static storage): its count is in the value. */
+    if (blen > IRON_STRING_SSO_MAX)
+        s.heap.codepoint_count = (uint32_t)iron_string_codepoint_count(&s);
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
@@ -533,6 +652,10 @@ void iron_string_release(Iron_String *s) {
             IRON_HB_AFTER(&iron__str_hdr(s)->rc);
             iron__str_free(s);
         }
+    } else if (!(s->heap.flags & 0x01)) {
+        /* The text lies in the String itself: a view of it would go on with
+         * the bytes of the next value (#3004). */
+        IRON_VIEW_TEXT_CHECK(s, sizeof *s);
     }
     memset(s, 0, sizeof(*s));
 }
@@ -694,6 +817,7 @@ void iron_runtime_shutdown(void) {
 
     /* Shut down thread pool before freeing strings */
     iron_threads_shutdown();
+    iron_lent_thread_end();
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
@@ -1176,6 +1300,102 @@ static int64_t iron_parse_int(const char *s, const char *end, int64_t *status) {
     return negative ? value : -value;
 }
 
+#include "runtime/iron_pow5.h"
+
+/* The digits from `p`, appended to `*value` (which wraps: only the caller
+ * knows how many digits it holds). Returns where they end. The text is
+ * [s, end). Digits are read in groups of up to eight without a branch on how
+ * many there are, because the lengths of numbers in a file are hard to
+ * predict. */
+static const char *iron_parse_digits(const char *s, const char *p, const char *end, uint64_t *value) {
+    uint64_t v = *value;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    static const uint32_t pow10[] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+    while (p < end && end - s >= 8) {
+        uint64_t w;
+        if (end - p >= 8) memcpy(&w, p, 8);
+        else {
+            /* The last eight bytes of the text, without those before `p`. */
+            memcpy(&w, end - 8, 8);
+            w >>= 8 * (8 - (end - p));
+        }
+        w ^= UINT64_C(0x3030303030303030);
+        /* A digit is 0 to 9 now; any other byte sets its top bit here. A
+         * carry out of such a byte only reaches bytes after it. */
+        uint64_t other = (w | (w + UINT64_C(0x7676767676767676))) & UINT64_C(0x8080808080808080);
+        int digits = other ? __builtin_ctzll(other) >> 3 : 8;
+        if (digits == 0) break;
+        w <<= 8 * (8 - digits); /* as many zeros in front as are missing */
+        /* Join neighbours: to pairs, to groups of four, to the number. */
+        w = (w * 2561) >> 8;
+        w = ((w & UINT64_C(0x00FF00FF00FF00FF)) * 6553601) >> 16;
+        w = ((w & UINT64_C(0x0000FFFF0000FFFF)) * UINT64_C(42949672960001)) >> 32;
+        v = v * pow10[digits] + w;
+        p += digits;
+        if (digits < 8) break;
+    }
+#endif
+    while (p < end && *p >= '0' && *p <= '9') v = v * 10 + (uint64_t)(*p++ - '0');
+    *value = v;
+    return p;
+}
+
+/* Whether the processor rounds to nearest (foreign code can change it). The
+ * two sums differ in every other mode; `volatile` keeps the compiler from
+ * working them out. */
+static bool iron_rounds_to_nearest(void) {
+    static const volatile float tiny = 1e-38f;
+    float t = tiny;
+    return t + 1.0f == 1.0f - t;
+}
+
+/* The Float nearest to value * 10^exponent. False when this quick way does
+ * not give it: the result is subnormal or out of range, or the processor
+ * does not round to nearest. */
+static bool iron_decimal_to_double(uint64_t value, int64_t exponent, bool negative, double *out) {
+    static const double pow10[] = {
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+    };
+    if (value == 0) { *out = negative ? -0.0 : 0.0; return true; }
+    if (!iron_rounds_to_nearest()) return false;
+    if (value <= (UINT64_C(1) << 53) && exponent >= -22 && exponent <= 22) {
+        /* Both operands are exact, so the one operation rounds once. */
+        double d = (double)value;
+        d = exponent < 0 ? d / pow10[-exponent] : d * pow10[exponent];
+        *out = negative ? -d : d;
+        return true;
+    }
+    if (exponent < -342 || exponent > 308) return false;
+    /* Lemire (2021), Mushtak and Lemire (2023); the same steps as
+     * json_kernel_decimal_bits in kernels/json.iron. */
+    const uint64_t *scale = iron_pow5_128[exponent + 342];
+    int zeros = __builtin_clzll(value);
+    uint64_t w = value << zeros;
+    uint64_t hi = iron_mul_hi_u64(w, scale[0]), lo = w * scale[0];
+    if ((hi & 511) == 511) {
+        uint64_t sum = lo + iron_mul_hi_u64(w, scale[1]);
+        hi += sum < lo;
+        lo = sum;
+    }
+    int upper = (int)(hi >> 63), shift = upper + 9;
+    uint64_t mantissa = hi >> shift;
+    int64_t power = ((217706 * exponent) >> 16) + 63 + upper - zeros + 1023;
+    if (power <= 0) return false;
+    /* Exactly between two Floats: round to the even one. */
+    if (lo <= 1 && exponent >= -4 && exponent <= 23 && (mantissa & 3) == 1 && mantissa << shift == hi)
+        mantissa &= ~UINT64_C(1);
+    mantissa = (mantissa + (mantissa & 1)) >> 1;
+    if (mantissa >= UINT64_C(1) << 53) {
+        mantissa = UINT64_C(1) << 52;
+        power++;
+    }
+    if (power >= 2047) return false;
+    uint64_t bits = (mantissa & ~(UINT64_C(1) << 52)) | (uint64_t)power << 52 | (uint64_t)negative << 63;
+    memcpy(out, &bits, sizeof bits);
+    return true;
+}
+
 /* A decimal number: an optional sign, digits with an optional fraction (or
  * a fraction alone), an optional exponent; or one of the three words the
  * formatter writes for a value that has no digits: "inf", "-inf" and
@@ -1202,29 +1422,46 @@ static double iron_parse_float(const char *s, const char *end, int64_t *status) 
             return minus ? -(double)INFINITY : (double)INFINITY;
         }
     }
+    bool negative = *p == '-';
     if (*p == '+' || *p == '-') p++;
     const char *digits = p;
-    while (p < end && *p >= '0' && *p <= '9') p++;
+    uint64_t value = 0;
+    p = iron_parse_digits(s, p, end, &value);
     bool int_digits = p > digits;
     bool frac_digits = false;
+    int64_t digit_count = p - digits, exponent = 0;
     if (p < end && *p == '.') {
         const char *dot = p;
         p++;
         const char *f = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        p = iron_parse_digits(s, p, end, &value);
         frac_digits = p > f;
+        exponent = f - p;
+        digit_count += p - f;
         if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, dot); return 0.0; }
     }
     if (!int_digits && !frac_digits) { *status = iron_parse_bad_at(s, p); return 0.0; }
     if (p < end && (*p == 'e' || *p == 'E')) {
         p++;
+        bool minus = p < end && *p == '-';
         if (p < end && (*p == '+' || *p == '-')) p++;
         const char *e = p;
-        while (p < end && *p >= '0' && *p <= '9') p++;
+        uint64_t power = 0;
+        p = iron_parse_digits(s, p, end, &power);
         if (p == e) { *status = iron_parse_bad_at(s, p); return 0.0; }
+        if (p - e > 9) digit_count = INT64_MAX; /* may have wrapped: to strtod */
+        else exponent += minus ? -(int64_t)power : (int64_t)power;
     }
     int64_t tail = iron_parse_tail(s, p, end);
     if (tail != IRON_PARSE_OK) { *status = tail; return 0.0; }
+    /* Up to 19 digits, zeros in front not counted, `value` holds them all. */
+    if (digit_count > 19 && digit_count != INT64_MAX)
+        for (const char *z = digits; z < end && (*z == '0' || *z == '.'); z++) digit_count -= *z == '0';
+    double quick;
+    if (digit_count <= 19 && iron_decimal_to_double(value, exponent, negative, &quick)) {
+        *status = IRON_PARSE_OK;
+        return quick;
+    }
     /* The text ends in a zero byte and only whitespace follows the number,
      * so strtod reads exactly [start, p). */
     double v = strtod(start, NULL);
@@ -1473,7 +1710,7 @@ bool iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t cou
     char *dst;
     iron_string_alloc_bytes(out, (size_t)bytes, &dst);
     iron__utf16_to_utf8(units, count, dst, bytes);
-    iron_string_seal_text(out, (size_t)bytes);
+    iron_string_seal_bytes(out, (size_t)bytes);
     return true;
 }
 
@@ -1585,7 +1822,7 @@ void iron_sb_grow_to(Iron_SBRT *sb, int64_t cap) {
     IRON_VIEW_FREE_CHECK(old);
     IronStrHdr *h = (IronStrHdr *)realloc(old, sizeof(IronStrHdr) + (size_t)cap + 1);
     if (!h) iron_oom_abort("StringBuilder");
-    if (!old) { atomic_init(&h->rc, 1); h->capacity = 0; }
+    if (!old) { atomic_init(&h->rc, 1); atomic_init(&h->chars, 0); h->capacity = 0; }
     sb->data = (int64_t)(uintptr_t)(h + 1);
     sb->capacity = cap;
 }
