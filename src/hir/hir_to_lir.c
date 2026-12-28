@@ -14872,6 +14872,11 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
             if (set_arr_t && set_arr_t->kind == IRON_TYPE_ARRAY && !set_arr_t->array.is_bounded &&
                 set_arr_t->array.elem && set_arr_t->array.elem->kind == IRON_TYPE_INTERFACE)
                 el_drop = false;
+            /* A lock or a channel is destroyed by a helper of its own
+             * (emit_owned_drop), here as at the end of a binding (#1873:
+             * the replaced one was lost). */
+            const Iron_Type *el_res = NULL;
+            if (!el_rc && resource_destroy_helper(ctx, el_t, &el_res)) el_drop = true;
             if (el_rc) {
                 if (!rc_expr_transfers_ownership(stmt->assign.value))
                     emit_rc_retain_for_type(ctx, el_t, val, span);
@@ -14959,7 +14964,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     replaced.slot = el_old;
                     replaced.type = el_t;
                 } else {
-                    emit_drop_glue_call(ctx, el_old, span);
+                    emit_owned_drop(ctx, el_old, el_t, span);
                 }
             }
         } else if (ctx->diags) {
