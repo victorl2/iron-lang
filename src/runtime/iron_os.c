@@ -1328,6 +1328,8 @@ void iron_cond_signal(iron_cond_t *c)    { WakeConditionVariable(COND(c)); }
 void iron_cond_broadcast(iron_cond_t *c) { WakeAllConditionVariable(COND(c)); }
 void iron_cond_destroy(iron_cond_t *c)   { (void)c; }
 void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(SRWLOCK), 0, sizeof(l->opaque) - sizeof(SRWLOCK));
     atomic_init(RWLOCK_WRITER(l), 0);
     InitializeSRWLock(RWLOCK(l));
 }
@@ -1533,7 +1535,13 @@ static void rwlock_fail(int rc, const char *how) {
 static inline void rwlock_check(int rc, const char *how) {
     if (rc != 0) rwlock_fail(rc, how);
 }
-void iron_rwlock_init(iron_rwlock_t *l)     { rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create"); }
+_Static_assert(sizeof(pthread_rwlock_t) + 3 * sizeof(uint64_t) <= sizeof(((iron_rwlock_t *)0)->opaque),
+               "the storage of an RWLock has room for its rank");
+void iron_rwlock_init(iron_rwlock_t *l) {
+    /* (No rank, see iron_rwlock_set_rank: the storage may be reused.) */
+    memset(l->opaque + sizeof(pthread_rwlock_t), 0, sizeof(l->opaque) - sizeof(pthread_rwlock_t));
+    rwlock_check(pthread_rwlock_init(RWLOCK(l), NULL), "create");
+}
 void iron_rwlock_rdlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_rdlock(RWLOCK(l)), "read"); }
 void iron_rwlock_wrlock(iron_rwlock_t *l)   { rwlock_check(pthread_rwlock_wrlock(RWLOCK(l)), "write"); }
 void iron_rwlock_rdunlock(iron_rwlock_t *l) { rwlock_check(pthread_rwlock_unlock(RWLOCK(l)), "read unlock"); }

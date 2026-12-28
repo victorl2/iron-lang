@@ -2130,6 +2130,14 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+/* A ranked lock taken while the thread holds one whose rank is not higher
+ * (#3344). Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_lock_order(const char *kind, int64_t rank, const char *site_file, int site_line,
+                           const char *held_kind, int64_t held_rank, const char *held_file,
+                           int held_line);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -3261,6 +3269,8 @@ typedef struct {
      * Accessed with __atomic builtins rather than declared _Atomic: as an
      * _Atomic member, lldb on Windows read it as 0 (debug_dap_regress). */
     uint64_t holder;
+    int64_t rank;    /* of Mutex(value, rank), when `ranked` (#3344) */
+    bool    ranked;
 } Iron_Mutex;
 
 /* Mutex API */
@@ -3280,6 +3290,20 @@ void        Iron_mutex_destroy(Iron_Mutex *m);
  * on the wrapped value before freeing its storage (NULL = free only). */
 void        Iron_mutex_destroy_with(Iron_Mutex *m,
                                     void (*elem_drop)(void *));
+
+/* ── Lock order by rank (#3344, a prototype) ─────────────────────────────────
+ * Mutex(value, rank) and RWLock(value, rank) opt in. A thread that holds
+ * ranked locks may take only one of a lower rank than each; anything else
+ * stops the program before it waits (iron_panic_lock_order). Generated code
+ * calls these in every build but a --release one, which sets no rank and
+ * links none of them. `taken` is called before the lock is acquired and
+ * `released` after it was let go, on the thread that does it. */
+void Iron_mutex_set_rank(Iron_Mutex *m, int64_t rank);
+void Iron_mutex_rank_taken(Iron_Mutex *m, const char *file, int line);
+void Iron_mutex_rank_released(Iron_Mutex *m);
+void iron_rwlock_set_rank(iron_rwlock_t *l, int64_t rank);
+void iron_rwlock_rank_taken(iron_rwlock_t *l, bool shared, const char *file, int line);
+void iron_rwlock_rank_released(iron_rwlock_t *l);
 
 /* ── Lock / CondVar raw primitives ───────────────────────────────────────────
  * Thin wrappers around pthread_mutex_t and pthread_cond_t for use in
