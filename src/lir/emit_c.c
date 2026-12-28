@@ -1671,9 +1671,10 @@ static IronLIR_ValueId emit_place_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
 /* Whether every argument of `call` that is the value `v` is copied into the
  * callee: the parameter of a function of the program has the C type of the
  * value and not a pointer to it, and the value is a number, a Bool, or an
- * object or a tuple made only of those. The callee then has bytes of its
- * own, with no pointer or view in them, and cannot reach the place `v` was
- * read from (#3404). */
+ * object or a tuple that runs no code when it is copied or dropped. The
+ * callee has bytes of its own and is not told where `v` was read from. A
+ * pointer or a view among those bytes is no way back to that place either:
+ * one into it was made by an instruction that marks the slot itself (#3404). */
 static bool emit_call_copies_value(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *call,
                                    IronLIR_ValueId v) {
     const Iron_Type *vt = emit_get_value_type(fn, v);

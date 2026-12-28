@@ -125,6 +125,27 @@ func main() {
     }
 }
 IRON
+# The same with the pointer inside an object that is given by copy.
+cat > held.iron <<'IRON'
+object Ticks {
+    val n: Int
+}
+object Held {
+    val p: *Int
+    val k: Int
+}
+//iron:noinline
+func look(h: Held) { println("{h.p} {h.k}") }
+func main() {
+    var last: Ticks? = Ticks(3)
+    if last != null {
+        val h = Held(last.n, 1)
+        look(h)
+        last = null
+        look(h)
+    }
+}
+IRON
 fail=0
 "${IRONC}" build --release --debug-build ring.iron -o ring > build.log 2>&1 || { cat build.log; exit 1; }
 body() { awk -v f="Iron_$1" 'index($0, " " f "(") && /\{$/ {p=1} p {print} p && /^}/ {exit}' .iron-build/ring.c; }
@@ -139,13 +160,19 @@ for f in lent_var lent_receiver lent_pointer owned; do
 done
 printf '26 10 -10 12\n2 2 1 6\n' > expected
 ./ring | diff expected - || fail=1
-for flags in --release "" ; do
-    # shellcheck disable=SC2086
-    if "${IRONC}" build ${flags} --borrow-check=off stale.iron -o stale > build.log 2>&1; then
-        if ./stale > out 2> err; then echo "FAIL: a pointer to no value was read:"; cat out; fail=1; fi
-        grep -q "stale pointer" err || { echo "FAIL: stopped for another reason:"; cat err; fail=1; }
-    else
-        cat build.log; fail=1
-    fi
+for prog in stale held; do
+    if [ "${prog}" = stale ]; then first="3 4"; else first="3 1"; fi
+    for flags in --release ""; do
+        # shellcheck disable=SC2086
+        if "${IRONC}" build ${flags} --borrow-check=off "${prog}.iron" -o "${prog}" > build.log 2>&1; then
+            if (ulimit -c 0; exec "./${prog}") > out 2> err; then
+                echo "FAIL: ${prog}: a pointer to no value was read:"; cat out; fail=1
+            fi
+            [ "$(cat out)" = "${first}" ] || { echo "FAIL: ${prog} printed:"; cat out; fail=1; }
+            grep -q "stale pointer" err || { echo "FAIL: ${prog}: stopped for another reason:"; cat err; fail=1; }
+        else
+            cat build.log; fail=1
+        fi
+    done
 done
 [ "${fail}" -eq 0 ] && echo "value_argument_address_smoke: PASS"
