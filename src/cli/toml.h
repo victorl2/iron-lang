@@ -84,6 +84,17 @@ typedef struct {
      * location rather than the shell's cwd (WEB-ASSET-04). */
     char *toml_dir;
 
+    /* [vendor.NAME]: what the program lets the library in vendor/NAME use
+     * (#3275). One table for each library, `line` where it starts; `caps` is
+     * a valid capability list unless `error` is set. The tables of a
+     * vendored package's own manifest have no effect in the program. */
+    struct IronVendorLimit {
+        char *name;
+        char *caps;
+        int   line;
+    } *vendor;
+    int vendor_count;
+
     /* The first error of the manifest ("line 3: ..."), or NULL: a malformed
      * value, a table or a key iron does not know ([web] warns about one and
      * [fmt] ignores it, unless it is a key of [package]). The iron CLI

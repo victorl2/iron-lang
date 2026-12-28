@@ -96,6 +96,22 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_codegen_byte_loops_smoke PROPERTIES LABELS "integration")
+    # A function that calls itself last with a small object is a loop (#3403).
+    add_test(
+        NAME test_small_object_tail_call_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/small_object_tail_call_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_small_object_tail_call_smoke PROPERTIES LABELS "integration" TIMEOUT 600)
+    # Every way back into a function that has not read everything yet (#3453).
+    add_test(
+        NAME test_self_call_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/self_call_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_self_call_matrix PROPERTIES LABELS "integration;codegen" TIMEOUT 1800)
     # The bytes of a String literal are static data whatever its length
     # (#2714): the generated C, and an unoptimized build of the fixture.
     add_test(

@@ -1,0 +1,105 @@
+-- The methods of a Box called through a pointer or a `shared` handle to it
+-- (#2387), and a method of what a `shared` handle in a Box refers to (#2882).
+object Track {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func get() -> Int { return self.n }
+    func bump(f: func() -> Void) -> Int {
+        self.n += 1
+        f()
+        return self.n
+    }
+    drop { println("drop {self.n}") }
+}
+
+interface Shape {
+    readonly func area(k: Int) -> Int
+    func grow() -> Int
+}
+object Square impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area(k: Int) -> Int { return self.n * k }
+    func grow() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+func make_shape() -> Shape { return Square(3) }
+
+object Holder {
+    var bb: Box[Box[Int]]
+    init(n: Int) { self.bb = Box(Box(n)) }
+}
+
+//iron:noborrow
+func empty[T](b: *unchecked Box[T]) -> Bool { return b.is_null() }
+
+//iron:noborrow
+func read(p: *Box[Int]) { println("checked {p.unwrap()} {p.is_null()}") }
+
+func run(f: func() -> Void) { f() }
+
+//iron:noborrow
+func boxes() {
+    val bb: Box[Box[Int]] = Box(Box(7))
+    val inner = bb.unwrap()
+    println("{inner.unwrap()} {empty(inner)}")
+    run(func() { println("lambda {inner.unwrap()}") })
+    val q: ?*unchecked Box[Int] = bb.unwrap()
+    if q != null { println("nullable {q.unwrap()}") }
+    inner.free()
+    inner.free()
+    println("{inner.is_null()} {bb.unwrap().is_null()} {bb.is_null()}")
+
+    val h = Holder(4)
+    println("{h.bb.unwrap().unwrap()} {h.bb.unwrap().is_null()}")
+    h.bb.unwrap().free()
+    println("{h.bb.unwrap().is_null()}")
+
+    var b: Box[Int] = Box(5)
+    read(b)
+    val p = Ptr.of(b)
+    p.free()
+    println("{b.is_null()}")
+}
+
+//iron:noborrow
+func owned() {
+    val b: Box[Box[Track]] = Box(Box(Track(1)))
+    b.unwrap().unwrap().n = 5
+    println("{b.unwrap().unwrap().n}")
+    b.unwrap().free()
+    println("{b.unwrap().is_null()}")
+    val t: Box[Box[Box[Track]]] = Box(Box(Box(Track(3))))
+    println("{t.unwrap().unwrap().unwrap().get()}")
+}
+
+//iron:noborrow
+func shared_box() {
+    val h = shared Box(8)
+    println("{h.is_null()} {h.unwrap()}")
+    h.free()
+    println("{h.is_null()}")
+}
+
+//iron:noborrow
+func handles() {
+    val b = Box[shared Track](shared Track(3))
+    println("{b.unwrap().get()}")
+    -- The handle is kept while the method runs, though the box ends.
+    val n = b.unwrap().bump(func() { b.free() })
+    println("{n} {b.is_null()}")
+    val s = Box[shared Shape](shared make_shape())
+    println("{s.unwrap().area(2)} {s.unwrap().grow()} {s.unwrap().area(1)}")
+    val c = Box[shared Channel[Int]](shared Channel[Int](2))
+    c.unwrap().send(5)
+    println("{c.unwrap().recv()}")
+}
+
+func main() {
+    boxes()
+    owned()
+    shared_box()
+    handles()
+}
