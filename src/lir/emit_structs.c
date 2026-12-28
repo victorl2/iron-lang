@@ -100,25 +100,6 @@ static int find_ir_type_decl_idx(IronLIR_Module *module, const char *name) {
 static void ir_topo_visit(IrTopoState *state, int idx);
 static void ir_topo_visit_iface(IrTopoState *state, const char *name);
 
-/* Whether the union of interface `name` cannot come first: it or one of its
- * implementors is being visited, so the union, which holds the implementors
- * inline, must follow the type being visited (an implementor of I holding
- * [I] or Map[K, I], #1281). */
-static bool ir_topo_iface_on_path(IrTopoState *state, const char *name) {
-    if (!state->iface_reg || !state->iface_colors || !name) return false;
-    ptrdiff_t k = shgeti(state->iface_reg->map, name);
-    if (k < 0 || state->iface_colors[k] == IR_TOPO_BLACK) return false;
-    if (state->iface_colors[k] == IR_TOPO_GRAY) return true;
-    Iron_IfaceEntry *entry = &state->iface_reg->map[k].value;
-    for (int j = 0; j < entry->impl_count; j++) {
-        Iron_IfaceImpl *impl = &entry->impls[j];
-        if (!impl->is_alive || !impl->type_name) continue;
-        int dep = find_ir_type_decl_idx(state->module, impl->type_name);
-        if (dep >= 0 && state->colors[dep] == IR_TOPO_GRAY) return true;
-    }
-    return false;
-}
-
 /* The split list of interface `name`, declared ahead of its union for a
  * type on the union's path (#1281). It holds its elements out of line: an
  * implementor stored whole is only pointed to, one stored in reduced or
@@ -145,125 +126,55 @@ static void ir_topo_visit_split(IrTopoState *state, const char *name) {
     arrput(state->sorted, item);
 }
 
-/* The type decl a value of resolved type t is stored inline as: an object,
- * or an ADT enum (a generic enum instance is registered under its mangled
- * name, which the annotation-based walk below cannot see: `Pair[Opt[Bool],
- * Int]` was emitted before Iron_Opt_Bool, an incomplete type). */
-static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t);
-
-/* A key or value type of a Map or Set: the table's functions (copy, drop,
- * the drop thunk of its cells) name every type inside it, also through a
- * growable list (`Map[String, [Gb[Int]]]` called Iron_List_Iron_Gb__Int_free
- * before the list was declared with its element's struct). */
-static void ir_topo_visit_in_table(IrTopoState *state, int idx, const Iron_Type *t, int depth) {
+/* What a type needs of a type it only points to (a list, a table, a lock):
+ * its name, which is declared ahead of every struct, and functions, which
+ * are written once the struct is (unwritten_struct in emit_helpers.c). So
+ * nothing comes first, except the split list of an interface: `[I]` is a
+ * struct of its own, which the list of lists, the optional or the table that
+ * names it takes by size. Not the interface's union: the type being visited
+ * may be held by an implementor (#1281, #1668). */
+static void ir_topo_visit_behind(IrTopoState *state, const Iron_Type *t, int depth) {
     if (!t || depth > 12) return;
     if (t->kind == IRON_TYPE_NULLABLE) {
-        ir_topo_visit_in_table(state, idx, t->nullable.inner, depth + 1);
-    } else if (t->kind == IRON_TYPE_ARRAY && t->array.elem &&
-               t->array.elem->kind == IRON_TYPE_INTERFACE && t->array.elem->interface.decl &&
-               ir_topo_iface_on_path(state, t->array.elem->interface.decl->name)) {
-        ir_topo_visit_split(state, t->array.elem->interface.decl->name);
-    } else if (t->kind == IRON_TYPE_ARRAY) {
-        ir_topo_visit_in_table(state, idx, t->array.elem, depth + 1);
+        ir_topo_visit_behind(state, t->nullable.inner, depth + 1);
     } else if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            ir_topo_visit_in_table(state, idx, t->tuple.elem_types[i], depth + 1);
-    } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
-               t->object.elem && (strcmp(t->object.decl->name, "Map") == 0 ||
-                                  strcmp(t->object.decl->name, "Set") == 0)) {
-        ir_topo_visit_in_table(state, idx, t->object.elem, depth + 1);
-        ir_topo_visit_in_table(state, idx, t->object.elem2, depth + 1);
-    } else if (t->kind == IRON_TYPE_INTERFACE) {
-        /* The table's struct only points to its cells, and its functions
-         * wait for the union (emit_ensure_hash): the union can come later,
-         * as it must when the table's holder is held by an implementor of
-         * the interface (#1309). */
-    } else {
-        ir_topo_visit_type(state, idx, t);
+            ir_topo_visit_behind(state, t->tuple.elem_types[i], depth + 1);
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        if (t->array.size < 0 && t->array.elem && t->array.elem->kind == IRON_TYPE_INTERFACE &&
+            t->array.elem->interface.decl)
+            ir_topo_visit_split(state, t->array.elem->interface.decl->name);
+        else
+            ir_topo_visit_behind(state, t->array.elem, depth + 1);
+    } else if (t->kind == IRON_TYPE_OBJECT && t->object.elem) {
+        ir_topo_visit_behind(state, t->object.elem, depth + 1);
+        ir_topo_visit_behind(state, t->object.elem2, depth + 1);
     }
 }
 
+/* The types a value of resolved type t holds inline come first: the struct
+ * of an object or of an ADT enum (a generic enum instance is registered
+ * under its mangled name, which the annotation does not spell), the union of
+ * an interface, each through an optional, a tuple or an array of fixed
+ * size. */
 static void ir_topo_visit_type(IrTopoState *state, int idx, const Iron_Type *t) {
-    bool in_list = false;
-    for (int guard = 0; t && guard < 8; guard++) {
-        if (t->kind == IRON_TYPE_NULLABLE) { t = t->nullable.inner; continue; }
-        if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) { t = t->array.elem; continue; }
-        /* A growable list holds a pointer, but a list of `T?` gets its
-         * Iron_Optional_T typedef (T inline) with the struct that holds it
-         * (`[Mb[Bool]?]` was emitted before Iron_Mb_Bool). */
-        if (t->kind == IRON_TYPE_ARRAY && t->array.elem &&
-            t->array.elem->kind == IRON_TYPE_NULLABLE) {
-            t = t->array.elem;
-            in_list = true;
-            continue;
-        }
-        /* (also a list of vectors: the vector's typedef, its elements
-         * inline, is declared with the list wherever the list is named) */
-        if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && t->array.elem &&
-            t->array.elem->kind == IRON_TYPE_ARRAY && t->array.elem->array.size >= 0) {
-            t = t->array.elem;
-            in_list = true;
-            continue;
-        }
-        /* (a list of lists is declared with the holder like its element
-         * list: `[[Gb[Int]?]]` came before Iron_Gb__Int) */
-        if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded &&
-            t->array.elem && t->array.elem->kind == IRON_TYPE_ARRAY &&
-            t->array.elem->array.size < 0 && !t->array.elem->array.is_bounded) {
-            t = t->array.elem;
-            in_list = true;
-            continue;
-        }
-        break;
+    for (int guard = 0; t && guard < 12; guard++) {
+        if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0) t = t->array.elem;
+        else break;
     }
     if (!t) return;
-    /* An interface value is its tagged union, inline. A list of `I?` only
-     * points to its optionals: they are declared by their tag with the list
-     * and defined after the union (an implementor of I holding [I?], also
-     * through an object, #1309). */
     if (t->kind == IRON_TYPE_INTERFACE) {
-        if (t->interface.decl && !in_list)
-            ir_topo_visit_iface(state, t->interface.decl->name);
+        if (t->interface.decl) ir_topo_visit_iface(state, t->interface.decl->name);
         return;
     }
-    /* A tuple holds its components inline. */
     if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
             ir_topo_visit_type(state, idx, t->tuple.elem_types[i]);
         return;
     }
-    /* A Map or Set instance is emitted with the struct that holds it, and
-     * its table stores the key and value inline (sizeof): they come first.
-     * An object field `Map[String, Opt[[Int]]]` was emitted before the
-     * enum's struct, an incomplete type. */
-    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
-        t->object.elem && (strcmp(t->object.decl->name, "Map") == 0 ||
-                           strcmp(t->object.decl->name, "Set") == 0)) {
-        ir_topo_visit_in_table(state, idx, t->object.elem, 0);
-        if (t->object.elem2) ir_topo_visit_in_table(state, idx, t->object.elem2, 0);
-        return;
-    }
-    /* A list of Maps or Sets: the table instance is still emitted with the
-     * struct holding the list (`[Map[String, E]]` came before E). */
-    if (t->kind == IRON_TYPE_ARRAY && t->array.elem) {
-        const Iron_Type *e = t->array.elem;
-        for (int guard = 0; e && guard < 8; guard++) {
-            if (e->kind == IRON_TYPE_ARRAY) e = e->array.elem;
-            else if (e->kind == IRON_TYPE_NULLABLE) e = e->nullable.inner;
-            else break;
-        }
-        if (e && e->kind == IRON_TYPE_OBJECT && e->object.decl && e->object.decl->name &&
-            e->object.elem && (strcmp(e->object.decl->name, "Map") == 0 ||
-                               strcmp(e->object.decl->name, "Set") == 0))
-            ir_topo_visit_type(state, idx, e);
-        /* A list of an interface is a split list, declared with the
-         * interface's union (#1221: `Mb[[I1]]` came before it). */
-        if (e && e->kind == IRON_TYPE_INTERFACE && e->interface.decl) {
-            if (ir_topo_iface_on_path(state, e->interface.decl->name))
-                ir_topo_visit_split(state, e->interface.decl->name);
-            else
-                ir_topo_visit_iface(state, e->interface.decl->name);
-        }
+    if (t->kind == IRON_TYPE_ARRAY || (t->kind == IRON_TYPE_OBJECT && t->object.elem)) {
+        ir_topo_visit_behind(state, t, 0);
         return;
     }
     const char *name = NULL;
@@ -340,7 +251,10 @@ static void ir_topo_visit(IrTopoState *state, int idx) {
             if (ta->is_rc || ta->is_weak_rc || ta->is_pointer) continue;
             /* (also for a nameless annotation: a tuple, `[E?]`) */
             ir_topo_visit_type(state, idx, f->resolved_type);
-            if (!ta->name) continue;
+            /* (A list names its element only through a pointer: an enum whose
+             * payload is the object that lists it came before the object,
+             * #2312.) */
+            if (!ta->name || ta->is_array) continue;
             int dep = find_ir_type_decl_idx(state->module, ta->name);
             if (dep >= 0 && dep != idx) ir_topo_visit(state, dep);
         }
@@ -1866,6 +1780,7 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                 if ((ta->generic_arg_count > 0 || ta->is_weak_rc || ta->is_rc || iface_list ||
                      ta->is_array ||
                      ta->is_pointer || ta->is_tuple || !ta->name ||
+                     strcmp(ta->name, "Arena") == 0 ||
                      (ta->is_array && ta->is_nullable) ||
                      (ta->is_array && (ta->bounded || ta->array_size || ta->array_elem_ann))) &&
                     f->resolved_type && f->resolved_type->kind != IRON_TYPE_ERROR) {
@@ -1873,7 +1788,7 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                      * an Iron_FatPtr, `?*T` its optional), a bounded vector or
                      * fixed-size array: the name alone is not the C type
                      * (Box[Counter] was emitted as Iron_Box, [T; <=N] and
-                     * [T; N] as a list). */
+                     * [T; N] as a list, an Arena as Iron_Arena, #1872). */
                     c_type = emit_type_to_c(f->resolved_type, ctx);
                 } else if (ta->is_func) {
                     /* func() -> Void field: emit as Iron_Closure fat pointer */
@@ -1925,6 +1840,7 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
     iron_strbuf_appendf(&ctx->struct_bodies, "};\n");
     iron_strbuf_appendf(&ctx->struct_bodies,
                          "#define IRON_TAG_%s %d\n", mangled, type_tag);
+    emit_struct_written(ctx, mangled);
 }
 
 /* ── Phase 48-03: Estimate size of a concrete type (in bytes) for variant split ── */
@@ -2129,6 +2045,7 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         iron_strbuf_appendf(&ctx->struct_bodies,
                              "    %s_data_t data;\n", mangled);
         iron_strbuf_appendf(&ctx->struct_bodies, "};\n\n");
+        emit_flush_pending_bodies(ctx, false, mangled);
 
         /* `==` on the enum: equal tags, then equal payload fields of the
          * active variant. Emitted when every payload type has an equality
@@ -2196,6 +2113,34 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                 }
             }
         }
+        if (has_any_boxed) {
+            /* `<Enum>_cell(v)`: the cell a payload of the enum itself is kept
+             * in. A variant without payload has one cell for the program, in
+             * the runtime's table (iron_unit_cells): an empty child of a
+             * tree allocates nothing. */
+            Iron_StrBuf units = iron_strbuf_create(64);
+            for (int j = 0; j < ed->variant_count; j++) {
+                Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+                if (ev->payload_count > 0) continue;
+                iron_strbuf_appendf(&units, "    case %s_TAG_%s:\n", mangled,
+                                    emit_c_user_identifier(ev->name, ctx->arena));
+            }
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static inline %s *%s_cell(%s v) {\n", mangled, mangled, mangled);
+            if (units.len > 0)
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "    switch (v.tag) {\n%s"
+                    "        if (IRON_UNIT_CELL_FITS(%s, v.tag)) return (%s *)iron_unit_cell((unsigned)v.tag);\n"
+                    "        break;\n"
+                    "    default: break;\n    }\n",
+                    iron_strbuf_get(&units), mangled, mangled);
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "    %s *cell = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                "    if (!cell) iron_oom_abort(\"enum payload\");\n"
+                "    *cell = v;\n    return cell;\n}\n\n",
+                mangled, mangled, mangled);
+            iron_strbuf_free(&units);
+        }
         for (int pass = 0; pass < 2; pass++) {
             bool drop = pass == 0;
             if (drop ? !(has_any_boxed || enum_needs_glue(ctx, td->type, false))
@@ -2206,30 +2151,43 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
              * each callee gets a prototype here. */
             Iron_StrBuf body = iron_strbuf_create(256);
             Iron_StrBuf protos = iron_strbuf_create(64);
+            /* `<Enum>_cell_free(v)`: the drop of a value that is in a cell,
+             * and the free of the cell. When no code of the program runs on
+             * the way, nothing reads the cell once a child has ended, so
+             * the children's pointers are not cleared. */
+            bool cell_quiet = !iron_lir_drop_runs_code(ctx->module, td->type) &&
+                              !emit_type_drop_part(ctx, td->type);
+            Iron_StrBuf cell_body = iron_strbuf_create(256);
             for (int j2 = 0; j2 < ed->variant_count; j2++) {
                 Iron_EnumVariant *ev2 = (Iron_EnumVariant *)ed->variants[j2];
                 const char *variant_c = emit_c_user_identifier(ev2->name, ctx->arena);
                 Iron_StrBuf arm = iron_strbuf_create(64);
+                Iron_StrBuf cell_arm = iron_strbuf_create(64);
+                size_t cell_from = 0;
                 for (int k2 = 0; k2 < ev2->payload_count; k2++) {
                     bool boxed = td->type->enu.payload_is_boxed &&
                                  td->type->enu.payload_is_boxed[j2] &&
                                  td->type->enu.payload_is_boxed[j2][k2];
                     if (boxed) {
                         if (drop) {
+                            iron_strbuf_appendf(&cell_arm, "%s", iron_strbuf_get(&arm) + cell_from);
+                            iron_strbuf_appendf(&cell_arm,
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) %s_cell_free(v->data.%s._%d);\n",
+                                variant_c, k2, mangled, variant_c, k2);
                             iron_strbuf_appendf(&arm,
-                                "        %s_free(v->data.%s._%d);\n"
-                                "        iron_mem_free(v->data.%s._%d);\n"
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) %s_cell_free(v->data.%s._%d);\n"
                                 "        v->data.%s._%d = NULL;\n",
-                                mangled, variant_c, k2, variant_c, k2, variant_c, k2);
+                                variant_c, k2, mangled, variant_c, k2, variant_c, k2);
+                            cell_from = arm.len;
                         } else {
                             /* A copy owns its own boxes: the copy of a
                              * recursive value shared them with the original
                              * and both freed them. */
                             iron_strbuf_appendf(&arm,
-                                "        { %s *nb = (%s *)iron_mem_alloc(sizeof(%s));\n"
-                                "          if (!nb) iron_oom_abort(\"enum copy\");\n"
-                                "          *nb = *v->data.%s._%d; %s_copied(nb); v->data.%s._%d = nb; }\n",
-                                mangled, mangled, mangled, variant_c, k2, mangled,
+                                "        if (!iron_is_unit_cell(v->data.%s._%d)) {\n"
+                                "          %s *nb = %s_cell(*v->data.%s._%d);\n"
+                                "          %s_copied(nb); v->data.%s._%d = nb; }\n",
+                                variant_c, k2, mangled, mangled, variant_c, k2, mangled,
                                 variant_c, k2);
                         }
                         continue;
@@ -2281,13 +2239,31 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         }
                     }
                 }
+                iron_strbuf_appendf(&cell_arm, "%s", iron_strbuf_get(&arm) + cell_from);
                 if (arm.len > 0) {
                     iron_strbuf_appendf(&body, "    case %s_TAG_%s:\n%s        break;\n",
                                         mangled, variant_c, iron_strbuf_get(&arm));
+                    iron_strbuf_appendf(&cell_body, "    case %s_TAG_%s:\n%s        break;\n",
+                                        mangled, variant_c, iron_strbuf_get(&cell_arm));
                 }
                 iron_strbuf_free(&arm);
+                iron_strbuf_free(&cell_arm);
             }
             iron_strbuf_appendf(&ctx->struct_bodies, "%s", iron_strbuf_get(&protos));
+            if (drop && has_any_boxed) {
+                iron_strbuf_appendf(&ctx->struct_bodies,
+                    "static void %s_free(%s *v);\nstatic void %s_cell_free(%s *v) {\n",
+                    mangled, mangled, mangled, mangled);
+                if (cell_quiet)
+                    iron_strbuf_appendf(&ctx->struct_bodies,
+                        "    if (!v) return;\n"
+                        "    if (!iron_match_park(v, sizeof(*v), _Alignof(__typeof__(*v)))) {\n"
+                        "    switch (v->tag) {\n%s    default: break;\n    }\n    }\n",
+                        iron_strbuf_get(&cell_body));
+                else
+                    iron_strbuf_appendf(&ctx->struct_bodies, "    %s_free(v);\n", mangled);
+                iron_strbuf_appendf(&ctx->struct_bodies, "    iron_mem_free(v);\n}\n");
+            }
             if (drop) {
                 bool noted = iron_lir_drop_runs_code(ctx->module, td->type);
                 iron_strbuf_appendf(&ctx->struct_bodies,
@@ -2314,8 +2290,10 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                     mangled, mangled, iron_strbuf_get(&body));
             }
             iron_strbuf_free(&body);
+            iron_strbuf_free(&cell_body);
             iron_strbuf_free(&protos);
         }
+        emit_struct_written(ctx, mangled);
         /* The enum is complete and its glue emitted: the list of itself
          * can be implemented now (also when no list literal asks for it). */
         if (self_list) emit_ensure_enum_list(ctx, td->type);
@@ -2547,6 +2525,12 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
             " return p->tag & IRON_IFACE_REF ? (%s *)p->data._iron_source : %sp->data.%s; }\n",
             type, boxed ? "" : "&", member);
     }
+    /* The value behind a place that may be a descriptor (a row of its
+     * list, the object of a concrete type a `var` parameter was bound to,
+     * an element a method is running on, #2473), for a reader that owns
+     * nothing of it, as the load of a variable does: whoever keeps the
+     * value copies it. An implementor kept by pointer is pointed at where
+     * it lies: a block made for it here was freed by nobody (#2051). */
     iron_strbuf_appendf(sb, "static inline %s %s_read_ref(%s *p) { ",
                         iface_mangled, iface_mangled, iface_mangled);
     if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
@@ -2556,47 +2540,20 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         Iron_IfaceImpl *im = &entry->impls[j];
         if (!im->is_alive) continue;
         const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        char key[512];
+        snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
         const char *cols = emit_object_in_columns(ctx, im->type_name);
-        if (cols)
-            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(Iron_List_%s_read_ref(%s_ref_%s(p)));\n",
-                                iface_mangled, member, iface_mangled, member, cols, iface_mangled, member);
+        char at[700];
+        if (cols) snprintf(at, sizeof(at), "Iron_List_%s_fresh_ref(%s_ref_%s(p))", cols, iface_mangled, member);
+        else snprintf(at, sizeof(at), "%s_ref_%s(p)", iface_mangled, member);
+        if (shgeti(ctx->indirect_variants, key) >= 0)
+            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s };\n",
+                                iface_mangled, member, iface_mangled, iface_mangled, member, member, at);
         else
-            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s_ref_%s(p));\n",
-                                iface_mangled, member, iface_mangled, member, iface_mangled, member);
+            iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s);\n",
+                                iface_mangled, member, iface_mangled, member, at);
     }
     iron_strbuf_appendf(sb, "default: return *p; } }\n");
-    /* The value behind a borrowed interface value, which may be a
-     * descriptor of the place it lies in (a row of its list, an element a
-     * method is running on, #2473), for a reader that owns nothing of it
-     * (a closure that captured the variable of a for loop). Unlike
-     * `_read_ref` it makes no block for an implementor kept by pointer:
-     * the value points at the implementor where it lies. */
-    if (lent_rows || (ctx->iface_elem_assigned &&
-                      shgeti(ctx->iface_elem_assigned, iface_mangled) >= 0)) {
-        iron_strbuf_appendf(sb, "static inline %s %s_borrowed_value(%s *p) { ",
-                            iface_mangled, iface_mangled, iface_mangled);
-        if (lent_rows) iron_strbuf_appendf(sb, "%s resolved; if (p->tag == IRON_IFACE_ROW) { "
-            "resolved = %s_project_row(p->data._iron_source); p = &resolved; } ", iface_mangled, iface_mangled);
-        iron_strbuf_appendf(sb, "switch ((unsigned)p->tag) {\n");
-        for (int j = 0; j < entry->impl_count; j++) {
-            Iron_IfaceImpl *im = &entry->impls[j];
-            if (!im->is_alive) continue;
-            const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
-            char key[512];
-            snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
-            const char *cols = emit_object_in_columns(ctx, im->type_name);
-            char at[700];
-            if (cols) snprintf(at, sizeof(at), "Iron_List_%s_fresh_ref(%s_ref_%s(p))", cols, iface_mangled, member);
-            else snprintf(at, sizeof(at), "%s_ref_%s(p)", iface_mangled, member);
-            if (shgeti(ctx->indirect_variants, key) >= 0)
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return (%s){ .tag = %s_TAG_%s, .data.%s = %s };\n",
-                                    iface_mangled, member, iface_mangled, iface_mangled, member, member, at);
-            else
-                iron_strbuf_appendf(sb, "case IRON_IFACE_REF | %s_TAG_%s: return %s_from_%s(*%s);\n",
-                                    iface_mangled, member, iface_mangled, member, at);
-        }
-        iron_strbuf_appendf(sb, "default: return *p; } }\n");
-    }
     iron_strbuf_appendf(sb, "static inline void %s_store_ref(%s *p, %s value) { IRON_RECV_PIN_CHECK(p); ",
                         iface_mangled, iface_mangled, iface_mangled);
     if (lent_rows) iron_strbuf_appendf(sb, "if (p->tag == IRON_IFACE_ROW) { "
@@ -2624,11 +2581,18 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
                                     iface_mangled, member, iface_mangled, member);
         }
         if (cols)
-            iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); return;\n",
+            iron_strbuf_appendf(sb, "Iron_List_%s_store_ref(%s_ref_%s(p), *%s_ref_%s(&value)); ",
                                 cols, iface_mangled, member, iface_mangled, member);
         else
-            iron_strbuf_appendf(sb, "*%s_ref_%s(p) = *%s_ref_%s(&value); return;\n",
+            iron_strbuf_appendf(sb, "*%s_ref_%s(p) = *%s_ref_%s(&value); ",
                                 iface_mangled, member, iface_mangled, member);
+        /* The object moved out of the cell of the new value, which the
+         * place has no use for (#2478). */
+        char key[512];
+        snprintf(key, sizeof(key), "%s:%s", iface_mangled, im->type_name);
+        if (shgeti(ctx->indirect_variants, key) >= 0)
+            iron_strbuf_appendf(sb, "iron_mem_free(value.data.%s); ", member);
+        iron_strbuf_appendf(sb, "return;\n");
     }
     /* The value itself is replaced: the pointers made into its payload
      * end (#2105). A value that refers to a concrete object keeps its
@@ -2939,7 +2903,7 @@ void emit_type_decls(EmitCtx *ctx) {
                 ve->array.elem->kind == IRON_TYPE_INTERFACE) continue;
             /* (a list whose elements are declared with it and hold a user
              * type inline: `[D?]?`, `[[D?]]?`, `[(D, Int)]?`, `[[D; 2]]?`,
-             * `[Map[String, D]]?`. The list's own declaration names the
+             * `[Map[String, D]]?`, `[[I]]?`. The list's own declaration names the
              * element's typedef, which needs D's struct: the optional
              * follows the struct that holds the field, as for `[D?]`.) */
             const Iron_Type *le = ft->nullable.inner;
@@ -2948,7 +2912,7 @@ void emit_type_decls(EmitCtx *ctx) {
                 le = le->array.elem;
             if (le != ft->nullable.inner && le &&
                 (le->kind == IRON_TYPE_NULLABLE || le->kind == IRON_TYPE_TUPLE ||
-                 le->kind == IRON_TYPE_ARRAY ||
+                 le->kind == IRON_TYPE_ARRAY || le->kind == IRON_TYPE_INTERFACE ||
                  (le->kind == IRON_TYPE_OBJECT && le->object.elem))) continue;
             emit_ensure_optional(ctx, ft->nullable.inner);
         }
@@ -3135,14 +3099,14 @@ void emit_type_decls(EmitCtx *ctx) {
         for (int i = 0; i < (int)arrlen(topo.sorted); i++) {
             IrTopoItem *it = &topo.sorted[i];
             if (it->td) structs++;
+            if (it->iface && !split_helpers) {
+                emit_split_arena_helpers(ctx);
+                split_helpers = true;
+            }
             if (it->split_only) {
                 emit_split_collection_for_iface(
                     ctx, emit_mangle_name(it->iface->iface_name, ctx->arena), it->iface, true);
             } else if (it->iface) {
-                if (!split_helpers) {
-                    emit_split_arena_helpers(ctx);
-                    split_helpers = true;
-                }
                 emit_iface_union(ctx, it->iface);
             } else if (ir_type_decl_is_adt(it->td)) {
                 emit_enum_decl(ctx, it->td);
@@ -3155,7 +3119,8 @@ void emit_type_decls(EmitCtx *ctx) {
     }
 
 
-    /* Every union is out: no table function waits any longer. */
+    /* Every struct and union is out: nothing waits any longer. */
+    ctx->types_complete = true;
     emit_flush_pending_bodies(ctx, true, NULL);
     emit_flush_pending_tables(ctx, true);
 

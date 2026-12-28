@@ -2,7 +2,9 @@
  *
  * What a function may do beyond computing: the capability set the effects
  * pass (effects.c) infers for every function and method over the call
- * graph, in the same fixed point as the purity tiers. A function, an
+ * graph, in the same fixed point as the purity tiers. The initializer of
+ * a global, which runs before `main`, is one more function there: it has
+ * the package's bound (#3264). A function, an
  * object (its methods) or a package claims a bound with `//iron:caps` or
  * the `caps` key of iron.toml; a function whose inferred capabilities
  * exceed its bound is an error that names the call adding the capability
@@ -76,16 +78,18 @@ typedef struct {
     uint8_t          caps;
     uint8_t          bound;
     bool             has_bound;
+    bool             is_initializer;  /* `name` is a global: its initializer */
     Iron_CapVia      via[IRON_CAP_COUNT];
 } Iron_CapsFunc;
 
 typedef struct Iron_CapsResult {
-    Iron_CapsFunc *funcs;  /* the functions of the package and of vendored code */
+    /* The functions of the package and of vendored code, and the
+     * initializers of their globals that have a capability. */
+    Iron_CapsFunc *funcs;
     int            count;
 } Iron_CapsResult;
 
-/* `--report-caps`: one line per function of the package and of vendored
- * code with its capabilities, then the totals; `json` for the JSON form. */
+/* `--report-caps`: one line per entry of the result with its capabilities, then the totals; `json` for the JSON form. */
 void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json);
 
 #endif /* IRON_CAPS_H */

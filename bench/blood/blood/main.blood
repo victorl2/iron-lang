@@ -1,0 +1,161 @@
+/// The programs of bench/blood written in Blood with the same algorithm as the Iron ones, where
+/// Blood's own benchmark is a general tool (bgrep, bjq) or another container format (zlib):
+///   slow FILE            the search of log_search.iron's `slow`
+///   count TEXT FILE      the search of log_search.iron's `count`
+///   filter FILE          json_filter.iron
+///   gunzip ITERS DIR FILE...   gzip_files.iron's `d`
+namespace controls
+
+const CHUNK: u64 = 262_144u64
+
+fn next_line(d: [u8], at: u64) -> u64 {
+    let i: u64 = std.bytes.find_byte(d, at, d.len(), '\n')
+    if i < d.len() { i + 1u64 } else { i }
+}
+
+fn digit(d: [u8], at: u64) -> bool { at < d.len() && d[at] >= '0' && d[at] <= '9' }
+
+fn slow_line(line: [u8]) -> bool {
+    let n: u64 = line.len()
+    let svc: u64 = std.bytes.find(line, 0u64, n, b"svc-")
+    while svc < n {
+        let p: u64 = svc + 4u64
+        if digit(line, p) && digit(line, p + 1u64) && (line[p] == '0' || (line[p] == '1' && line[p + 1u64] <= '5')) {
+            let ms: u64 = std.bytes.find(line, p + 2u64, n, b"ms=")
+            while ms < n {
+                if digit(line, ms + 3u64) && line[ms + 3u64] >= '8' && digit(line, ms + 4u64) && digit(line, ms + 5u64) { return true }
+                ms = std.bytes.find(line, ms + 1u64, n, b"ms=")
+            }
+            return false
+        }
+        svc = std.bytes.find(line, svc + 1u64, n, b"svc-")
+    }
+    false
+}
+
+/// The matching lines of `d` go to `out`.
+fn slow_lines(d: [u8], mut out: std.bytes.Bytes) {
+    let start: u64 = 0u64
+    while start < d.len() {
+        let end: u64 = next_line(d, start)
+        if slow_line(d[start..end]) { out.push_bytes(d[start..end]) }
+        start = end
+    }
+}
+
+fn count_lines(d: [u8], needle: [u8]) -> u64 {
+    let n: u64 = 0u64
+    let at: u64 = std.bytes.find(d, 0u64, d.len(), needle)
+    while at < d.len() {
+        n += 1u64
+        at = std.bytes.find(d, next_line(d, at), d.len(), needle)
+    }
+    n
+}
+
+/// Searches the file in chunks of whole lines, as log_search.iron does, with one buffer. An empty
+/// `text` asks for the slow lines. The lines of the corpus are far shorter than a chunk.
+fn search(path: str, text: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let needle: [u8] = std.bytes.of_str(text)
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer { try { std.sys.Fs.close(move fd)? } catch { _ => {} } }
+    let chunk: std.bytes.Bytes = std.bytes.Bytes.with_capacity(CHUNK)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(CHUNK)
+    let offset: u64 = 0u64
+    let n: u64 = 0u64
+    while true {
+        chunk.clear()
+        let got: u64 = std.sys.Fs.read_at(fd, offset, CHUNK, mut chunk)?
+        if got == 0u64 { break }
+        let buf: [u8] = chunk.view_of()
+        let end: u64 = got
+        while end > 0u64 && buf[end - 1u64] != '\n' { end -= 1u64 }
+        if end == 0u64 { end = got }
+        if text.len() == 0u64 {
+            slow_lines(buf[0u64..end], mut out)
+            std.sys.Stdio.write_out(out.view_of())?
+            out.clear()
+        } else { n += count_lines(buf[0u64..end], needle) }
+        offset += end
+    }
+    if text.len() > 0u64 { std.sys.Stdio.write_out("${n}\n")? }
+}
+
+fn filter(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let data: Vec<u8> = std.sys.Fs.read(path)?
+    let p: std.json.Pull = std.json.Pull.new(data.view_of())
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(_) {
+        let id: u64 = 0u64
+        let status: u64 = 0u64
+        p.enter_object()?
+        while p.next_field_key_bytes(mut scratch)? is .Some(key) {
+            if std.bytes.eq(key, b"id") { id = p.read_u64()? }
+            else if std.bytes.eq(key, b"status") { status = p.read_u64()? }
+            else { p.skip_value()? }
+        }
+        if status >= 500u64 {
+            out.push_u64(id)
+            out.push_byte('\n')
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+@overflow(wrap)
+fn fnv1a(h0: u64, xs: [u8]) -> u64 {
+    let h: u64 = h0
+    let i: u64 = 0u64
+    while i < xs.len() {
+        h = (h ^ xs[i].to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+fn gunzip(args: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.compress.gzip.Error } {
+    let iters: u64 = std.num.parse_u64(args[1]) ?? 1u64
+    let files: u64 = args.len() - 3u64
+    let total: u64 = 0u64
+    let sizes: Vec<u64> = []
+    let packed: Vec<Vec<u8>> = []
+    for i in 0u64..files {
+        let raw: Vec<u8> = std.sys.Fs.read(args[i + 3u64])?
+        total += raw.len()
+        sizes.push(raw.len())
+        packed.push(std.sys.Fs.read("${args[2]}/in${i}.gz")?)
+    }
+    let digest: u64 = 14695981039346656037u64
+    let out: Vec<u8> = []
+    let written: u64 = 0u64
+    for round in 0u64..iters {
+        written = 0u64
+        for i in 0u64..files {
+            out.clear()
+            let w: u64 = std.compress.gzip.decompress_into(packed[i].view_of(), sizes[i], mut out)?
+            assert w == sizes[i]
+            written += w
+            if round == 0u64 { digest = fnv1a(digest, out.view_of()) }
+        }
+    }
+    let hex: str = std.text.fmt_hex_u64(digest, 16)
+    std.sys.Stdio.write_out("ok in=${total} out=${written} fnv=${hex}\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args: Vec<str> = std.os.args()
+        try {
+            if args.len() == 2u64 && args[0] == "slow" { search(args[1], "")? }
+            else if args.len() == 3u64 && args[0] == "count" { search(args[2], args[1])? }
+            else if args.len() == 2u64 && args[0] == "filter" { filter(args[1])? }
+            else if args.len() > 3u64 && args[0] == "gunzip" { gunzip(args.view_of())? }
+            else { return 2u8 }
+            0u8
+        } catch {
+            _ => 1u8,
+        }
+    }
+}
