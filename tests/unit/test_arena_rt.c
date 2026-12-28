@@ -268,6 +268,28 @@ void test_arena_keep_other_storage(void) {
     iron_arena_unkeep(NULL);
 }
 
+/* A block goes on in its arena when the binding it was entered with is
+ * given another one (#3168). */
+void test_arena_block_keeps_arena(void) {
+    Iron_Arena_RT *a = iron_arena_rt_new(256, false, "a");
+    Iron_Arena_RT *b = iron_arena_rt_new(64, false, "b");
+    iron_arena_rt_push(a);
+    iron_arena_rt_destroy(a);
+    TEST_ASSERT_EQUAL_PTR(a, iron_arena_rt_current());
+    Iron_FatPtr p = iron_arena_rt_alloc(iron_arena_rt_current(), 16);
+    iron_arena_rt_push(b);
+    iron_arena_rt_push(NULL);
+    TEST_ASSERT_NULL(iron_arena_rt_current());
+    iron_arena_rt_pop();
+    iron_arena_rt_pop();
+    iron_check_arena_pointer_gen(p, __FILE__, __LINE__);
+    TEST_ASSERT_EQUAL_UINT64(1, IRON_ATOMIC_U64_LOAD_ACQUIRE(a->refs));
+    TEST_ASSERT_EQUAL_UINT64(1, IRON_ATOMIC_U64_LOAD_ACQUIRE(b->refs));
+    iron_arena_rt_pop();
+    TEST_ASSERT_NULL(iron_arena_rt_current());
+    iron_arena_rt_destroy(b);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_aligned_storage);
@@ -281,5 +303,6 @@ int main(void) {
     RUN_TEST(test_arena_keep_nested);
     RUN_TEST(test_arena_keep_outlives_arena);
     RUN_TEST(test_arena_keep_other_storage);
+    RUN_TEST(test_arena_block_keeps_arena);
     return UNITY_END();
 }

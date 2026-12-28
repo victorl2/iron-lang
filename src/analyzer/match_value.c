@@ -694,8 +694,7 @@ static bool lower_expr(Ctx *c, Iron_Node **slot) {
         }
         case IRON_NODE_HEAP: {
             Iron_HeapExpr *h = (Iron_HeapExpr *)e;
-            /* the order the lowering evaluates them in: the value, then the arena */
-            Kid k[2] = { { &h->inner, false }, { &h->arena_expr, false } };
+            Kid k[2] = { { &h->arena_expr, false }, { &h->inner, false } };
             return lower_kids(c, e, k, 2);
         }
         case IRON_NODE_RC: {

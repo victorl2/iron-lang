@@ -1,0 +1,100 @@
+-- #3168: an arena lives as long as a handle to it: assigning the variable it
+-- was made in, storing it twice or handing it back frees nothing in use.
+-- #3169: `heap(in: E) T(args)` evaluates E before the arguments.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+
+var shelf = Arena(1024)
+
+func same(a: Arena) -> Arena { return a }
+func swap(var a: Arena) -> Int {
+    a = Arena(4096)
+    return 5
+}
+func swap_shelf() -> Int {
+    shelf = Arena(2048)
+    return 6
+}
+func use(a: Arena, n: Int) -> Int {
+    val node = heap(in: a) Node(n)
+    return node.size
+}
+func grow(var xs: [Int]) -> Int {
+    for i in range(500) { xs.push(i) }
+    return 1
+}
+func see(a: Arena, v: View[Int]) -> Arena {
+    println("arena {v[0]}")
+    return a
+}
+func pick(a: Arena, n: Int) -> Arena {
+    println("arena {n}")
+    return a
+}
+func eat(xs: [Int]) -> Int {
+    println("value {xs.len()}")
+    return xs.len()
+}
+func first_big(limit: Int) -> Int {
+    for i in range(100) {
+        val node = heap(in: Arena(64)) Node(i * i)
+        if node.size == 4 { continue }
+        if node.size > limit { return node.size }
+    }
+    return 0
+}
+
+func main() {
+    -- assigned while another handle is in use
+    var a = Arena(1024)
+    val b = same(a)
+    a = Arena(4096)
+    val node = heap(in: b) Node(3)
+    println("{node.size} {b.capacity()} {a.capacity()}")
+
+    -- read as an operand, replaced by the next one
+    var c = Arena(1024)
+    println("{use(c, swap(c))} {c.capacity()} {use(shelf, swap_shelf())} {shelf.capacity()}")
+
+    -- two names of one arena
+    val d = Arena(1024)
+    val e = d
+    val f = e.copy()
+    println("{use(f, 1)} {d.used() == e.used()} {e.used() == f.used()}")
+
+    -- the arena is evaluated first, and what it holds stays good
+    val xs = [101, 102, 103]
+    var ys = [101, 102, 103]
+    val v = ys.view()
+    val n1 = heap(in: see(d, v)) Node(grow(ys))
+    var zs = xs.copy()
+    val n2 = heap(in: pick(d, zs.sum())) Node(eat(zs.take()))
+    println("{n1.size} {n2.size}")
+    var g = Arena(1024)
+    val n3 = heap(in: g) Node(swap(g))
+    val n4 = heap(in: shelf) Node(swap_shelf())
+    println("{n3.size} {g.used()} {n4.size} {shelf.used()}")
+
+    -- the block goes on in the arena it was entered with
+    var h = Arena(1024)
+    in h {
+        h = Arena(512)
+        val n5 = heap Node(7)
+        println("{n5.size} {h.used()}")
+    }
+    in same(h) {
+        val n6 = heap Node(8)
+        println("{n6.size} {h.used() > 0}")
+    }
+
+    -- an arena with no name, and one behind `shared`
+    println("{first_big(20)} {first_big(100000)}")
+    val s = shared Arena(256)
+    val n7 = heap(in: s) Node(9)
+    in s {
+        val n8 = heap Node(10)
+        println("{n7.size} {n8.size} {s.used() > 0}")
+    }
+}

@@ -5998,6 +5998,18 @@ if(Python3_EXECUTABLE)
                 PASS_REGULAR_EXPRESSION "lock_holders (OK|SKIPPED)")
         endforeach()
     endif()
+    # An arena lives as long as a handle to it (#3168): every place an
+    # arena lies in by what gives the place another one, each with every way
+    # of reading the arena before the change and using it after, under
+    # valgrind.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_arena_handles_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/arena_handles/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/arena_handles_matrix)
+        set_tests_properties(test_arena_handles_matrix PROPERTIES
+            LABELS "codegen;borrow;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_handles OK")
+    endif()
     # A type match on a part of a value that is kept is lent the value
     # (#2433): every way of reaching such a subject (a part of a parameter
     # of a named function or of a lambda, of the binding of an arm of an

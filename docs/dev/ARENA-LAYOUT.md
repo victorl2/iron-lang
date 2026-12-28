@@ -214,7 +214,9 @@ in outer_arena {
 is **scope nesting**, NOT allocation composition: each `in arena {}` block
 pushes/pops the thread-local active-arena stack (§5
 `iron_arena_rt_push`/`pop`/`current`), and bare `heap` inside resolves to the
-innermost active arena. The two arenas are independent malloc-backed regions;
+innermost active arena. A push takes a count of the arena and its pop gives it
+back, so the block goes on in it when the binding it was entered with is given
+another arena (#3168). The two arenas are independent malloc-backed regions;
 neither is sub-allocated from the other. OQ-13's "out of scope" forbids the
 *composition* (inner arena's memory drawn from outer arena), never the lexical
 nesting.
