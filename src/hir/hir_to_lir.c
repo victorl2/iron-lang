@@ -16885,6 +16885,7 @@ static void flatten_func(HIR_to_LIR_Ctx *ctx, IronHIR_Func *hir_func) {
     }
     lir_func->param_is_var = lir_param_is_var;
     lir_func->is_init = !is_lifted && hir_func->is_init;
+    lir_func->is_drop = !is_lifted && hir_func->is_drop;
     if (!is_lifted && hir_func->is_runtime_stub &&
         hir_func->body && hir_func->body->stmt_count == 0) {
         lir_func->is_extern = true;

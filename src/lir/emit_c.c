@@ -19336,21 +19336,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     ctx->in_init_method = fn->is_init;
     collect_init_cleanup_fields(ctx, fn);
 
-    /* Phase 24 DROP-04 (Plan 24-03): detect user drop body by name suffix "_drop".
-     * hir_lower.c mangles drop methods as "<lowercase_type_name>_drop".
-     * Prologue: iron_in_destructor=true + iron_current_dropping_type.
-     * Epilogue: iron_in_destructor=false (emitted at IRON_LIR_RETURN).
-     * This covers ALL paths that invoke the drop body (scope exit, free,
-     * future rc last-ref) without modifying each call site. */
-    ctx->in_drop_method = false;
-    ctx->drop_method_type_name = NULL;
-    if (fn->name) {
-        size_t nlen = strlen(fn->name);
-        if (nlen > 5 && strcmp(fn->name + nlen - 5, "_drop") == 0) {
-            ctx->in_drop_method = true;
-            ctx->drop_method_type_name = fn->name; /* entire name; "_drop" suffix known */
-        }
-    }
+    /* A drop block, `<type>_drop` in C. Prologue: iron_in_destructor and
+     * iron_current_dropping_type; epilogue at IRON_LIR_RETURN. This covers
+     * every way to the block (scope exit, free, the last handle) without a
+     * change at each call. */
+    ctx->in_drop_method = fn->is_drop;
+    ctx->drop_method_type_name = fn->is_drop ? fn->name : NULL;
 
     /* Reset per-function ADT boxed-alloca tracking map (Phase 38) */
     hmfree(ctx->adt_boxed_allocas);
@@ -20249,7 +20240,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     }
 
     /* ── Phase 24 DROP-04 (Plan 24-03): drop-method panic-trap prologue ──────
-     * If this function is a user-written drop body (name ends "_drop"), set
+     * If this function is a user-written drop body, set
      * iron_in_destructor=true and iron_current_dropping_type to the type name
      * so that any iron_panic_* call inside the destructor body re-routes to
      * iron_panic_destructor_aborted rather than aborting with a generic message.

@@ -184,8 +184,8 @@ typedef struct {
     const char **init_cleanup_fields;
 
     /* Phase 24 DROP-04 (Plan 24-03): drop-method panic trap.
-     * in_drop_method: true when currently emitting a user drop body (LIR
-     *   function whose name ends with "_drop"). The function prologue sets
+     * in_drop_method: true when currently emitting a user drop body
+     *   (IronLIR_Func.is_drop). The function prologue sets
      *   iron_in_destructor=true and the RETURN handler clears it, so that
      *   any iron_panic_* call inside the drop body re-routes to
      *   iron_panic_destructor_aborted. The LIR drop name is the original

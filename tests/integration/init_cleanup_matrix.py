@@ -14,11 +14,14 @@ another object, not an object that is complete, not one of another thread.
 
 Every cell is one program that ends in an index out of bounds inside an
 init (or, for `after`, outside one). It must end with that message (for
-`droppanics`, with the one of a drop block that panics), by abort, within the time limit, and print exactly the lines of its `drop`
-blocks. Before the fix the entry of a field was one static of the init: a
+`droppanics`, with the one of a drop block that panics), by abort, within the
+time limit, and print exactly the lines of its `drop` blocks. Before the fix the entry of a field was one static of the init: a
 field stored twice was dropped twice, one stored in a loop without end, the
 init of a part made the caller forget its own fields, and an init on one
 thread dropped the object of another.
+
+The cells of NAMES hold that a function is not taken for an init or a drop
+block because of how its name ends.
 
 Usage: init_cleanup_matrix.py IRONC [--jobs N] [--only SUBSTRING]
 """
@@ -59,7 +62,7 @@ MAIN = "func main() {\n    val h = H(1)\n    println(\"made {h.n}\")\n}\n"
 PLAIN = "object H {\n    var f: $T\n    var n: Int\n    init(b: Int) {\n        self.n = b\n%s    }\n}\n"
 
 # way: (program, what it prints before it stops)
-# $T is the type of the field and $1 to $9 make a value with that number.
+# $T is the type of the field; $1 to $9, and $i, make a value with that number.
 WAYS = {
     "once": (PLAIN % "        self.f = $1\n        boom(b)\n" + MAIN, ["drop 1"]),
     "before": ("object H {\n    var f: $T\n    var n: Int\n    init(b: Int) {\n        self.n = b\n"
@@ -107,7 +110,7 @@ WAYS = {
     # and ends an object of the same type; then it panics.
     "task": ("object H {\n    var f: $T\n    var n: Int\n"
              "    init(b: Int, i: Int, here: shared Channel[Int], go: shared Channel[Int]) {\n"
-             "        self.n = b\n        if i == 1 { self.f = $1 } else { self.f = $2 }\n"
+             "        self.n = b\n        self.f = $i\n"
              "        if b > 0 {\n            here.send(1)\n            go.recv()\n        }\n        boom(b)\n    }\n}\n"
              "func use(here: shared Channel[Int], go: shared Channel[Int]) {\n"
              "    val h = H(0, 2, here, go)\n    println(\"main {h.n}\")\n}\n"
@@ -126,21 +129,64 @@ STORED_AGAIN = {
                      "            i += 1\n        }\n        println(\"stored\")\n        boom(b)\n") + MAIN,
 }
 
+# An init and a drop block are known by what they are, not by the name of
+# their C function: a method named re_init or re_drop is held to what holds
+# for any other name. A nocopy object is changed while a call that was lent it
+# reads a copy of it as it was: the program stops.
+LENT = """interface Tok {
+    readonly func id() -> Int
+    func NAME()
+}
+nocopy object Seat impl Tok {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+    func NAME() { self.n = 99 }
+}
+object Pad impl Tok {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+    func NAME() { self.n = 98 }
+}
+var g: [Tok] = [Seat(1), Pad(2)]
+func look(t: Tok) -> Int {
+    g[0].NAME()
+    return t.id()
+}
+func main() { println("{look(g[0])}") }
+"""
+CHANGED = "iron: an object that is in use was changed"
+# name: (program, message it stops with)
+NAMES = {
+    "name_plain": (LENT.replace("NAME", "change"), CHANGED),
+    "name_re_init": (LENT.replace("NAME", "re_init"), CHANGED),
+    "name_re_drop": (LENT.replace("NAME", "re_drop"), CHANGED),
+    # A panic in it is not the panic of a destructor.
+    "name_early_drop": (PRELUDE + "func early_drop(n: Int) { boom(n) }\nfunc main() { early_drop(1) }\n",
+                        "iron: index out of bounds"),
+}
+
 
 def source(kind, text):
     decls, type_name, make = KINDS[kind]
     text = text.replace("$T", type_name)
-    text = re.sub(r"\$(\d)", lambda m: make.replace("@", m.group(1)), text)
+    text = re.sub(r"\$(\d|i\b)", lambda m: make.replace("@", m.group(1)), text)
     return PRELUDE + decls + text
 
 
-def run_cell(ironc, work, kind, way):
+def run_cell(ironc, work, name, kind, way):
     again = way in STORED_AGAIN
-    text = STORED_AGAIN[way] if again else WAYS[way][0]
-    name = f"{kind}_{way}"
+    if name in NAMES:
+        text, message = NAMES[name]
+        expected = []
+    else:
+        text = source(kind, STORED_AGAIN[way] if again else WAYS[way][0])
+        message = "iron: destructor panicked" if way == "droppanics" else "iron: index out of bounds"
+        expected = None if again else WAYS[way][1]
     path = os.path.join(work, name + ".iron")
     with open(path, "w") as f:
-        f.write(source(kind, text))
+        f.write(text)
     exe = os.path.join(work, name)
     built = subprocess.run([ironc, "build", path, "-o", exe], capture_output=True, text=True, cwd=work)
     if built.returncode != 0:
@@ -151,7 +197,6 @@ def run_cell(ironc, work, kind, way):
         return name, "does not end"
     finally:
         os.unlink(exe)
-    message = "iron: destructor panicked" if way == "droppanics" else "iron: index out of bounds"
     if ran.returncode >= 0 or message not in ran.stderr:
         return name, f"exit {ran.returncode}, no '{message}':\n{ran.stderr[-600:]}"
     lines = ran.stdout.split("\n")[:-1]
@@ -160,8 +205,8 @@ def run_cell(ironc, work, kind, way):
             lines = lines[lines.index("stored") + 1:] if "stored" in lines else ["no store"]
         if lines.count("drop 2") != 1 or (way == "loop" and len(lines) != 1):
             return name, f"the last value is not dropped once: {lines}"
-    elif lines != WAYS[way][1]:
-        return name, f"printed {lines}, expected {WAYS[way][1]}"
+    elif lines != expected:
+        return name, f"printed {lines}, expected {expected}"
     return name, None
 
 
@@ -173,7 +218,9 @@ def main():
     args = ap.parse_args()
     ironc = os.path.abspath(args.ironc)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # every cell ends in abort()
-    cells = [(k, w) for k in KINDS for w in [*WAYS, *STORED_AGAIN] if args.only in f"{k}_{w}"]
+    cells = [(f"{k}_{w}", k, w) for k in KINDS for w in [*WAYS, *STORED_AGAIN]]
+    cells += [(n, None, None) for n in NAMES]
+    cells = [c for c in cells if args.only in c[0]]
     failed = 0
     with tempfile.TemporaryDirectory() as work, \
             concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
