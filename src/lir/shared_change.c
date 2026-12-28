@@ -330,6 +330,9 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
         if (in->call.self_by_addr || in->call.args_by_addr) return false;
         for (int i = 0; i < in->call.arg_count; i++) {
             const Iron_Type *at = value_type(fn, in->call.args[i]);
+            /* (The indices of a shuffle, the lanes of a vector made from an
+             * array: numbers kept in place, which own nothing, #3637.) */
+            if (at && at->kind == IRON_TYPE_ARRAY && at->array.size >= 0 && type_is_scalar(at->array.elem)) continue;
             if (!type_is_plain_value(at) && !(at && at->kind == IRON_TYPE_SIMD)) return false;
         }
         return true;
