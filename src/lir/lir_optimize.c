@@ -2260,12 +2260,51 @@ static IronLIR_EscapeEntry *compute_escape_set(IronLIR_Func *fn) {
 
 /* ── Dead alloca elimination pass (PHI-01/PHI-02) ───────────────────────── */
 
+typedef struct { IronLIR_ValueId key; bool value; } SlotSet;
+/* A LOAD of `from` that is only stored, in the slot `to`. */
+typedef struct { IronLIR_ValueId from, to; } SlotMove;
+
+/* The LOADs whose value is only stored in other slots, and those moves. A
+ * variable that a loop carries from round to round goes through the slots of
+ * its phis (`a = c; b = a; c = b`): each of them has a load, and none is read
+ * when the program does not look at the variable after the round. */
+static SlotSet *find_moved_loads(IronLIR_Func *fn, SlotMove **moves) {
+    SlotSet *loads = NULL;   /* true: only moved, and at least once */
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            IronLIR_Instr *to = in->kind == IRON_LIR_STORE && in->store.ptr < (IronLIR_ValueId)arrlen(fn->value_table)
+                              ? fn->value_table[in->store.ptr] : NULL;
+            IronLIR_Instr *from = to && to->kind == IRON_LIR_ALLOCA && in->store.value < (IronLIR_ValueId)arrlen(fn->value_table)
+                                ? fn->value_table[in->store.value] : NULL;
+            if (!from || from->kind != IRON_LIR_LOAD) continue;
+            SlotMove move = {from->load.ptr, to->id};
+            arrput(*moves, move);
+            hmput(loads, from->id, true);
+        }
+    if (!loads) return NULL;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            bool store = in->kind == IRON_LIR_STORE && in->store.ptr < (IronLIR_ValueId)arrlen(fn->value_table) &&
+                         fn->value_table[in->store.ptr] && fn->value_table[in->store.ptr]->kind == IRON_LIR_ALLOCA;
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
+                ptrdiff_t at = store ? -1 : hmgeti(loads, op);
+                if (at >= 0) loads[at].value = false;
+            }
+        }
+    return loads;
+}
+
 /* Dead alloca elimination: remove allocas with no live loads, and all their
  * stores.  Runs post-fixpoint so copy-propagation has already eliminated
  * single-store alloca loads.
  *
  * An alloca is considered "live" if:
- *   - Any LOAD references it as load.ptr, OR
+ *   - Any LOAD references it as load.ptr, unless its value is only stored in
+ *     allocas that are not live themselves, OR
  *   - Any GET_INDEX or SET_INDEX references it as index.array, OR
  *   - Any GET_FIELD or SET_FIELD references it as field.object, OR
  *   - It appears in the escape set (address passed to CALL, stored as value,
@@ -2281,15 +2320,19 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
 
         /* Step 1: Build "loaded" set — alloca IDs that are live */
         struct { IronLIR_ValueId key; bool value; } *loaded = NULL;
+        SlotMove *moves = NULL;
+        SlotSet *moved = find_moved_loads(fn, &moves);
 
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *in = blk->instrs[ii];
                 switch ((int)(in->kind)) {
-                case IRON_LIR_LOAD:
-                    hmput(loaded, in->load.ptr, true);
+                case IRON_LIR_LOAD: {
+                    ptrdiff_t at = hmgeti(moved, in->id);
+                    if (at < 0 || !moved[at].value) hmput(loaded, in->load.ptr, true);
                     break;
+                }
                 case IRON_LIR_ADDR_OF:
                     /* Taking a slot's address is itself an observable use.
                      * The pointer may be consumed by PTR_LOAD/PTR_STORE or
@@ -2358,6 +2401,23 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
             }
         }
 
+        /* Step 1d: a slot is live when its value is moved to a live one. A
+         * slot that is never removed is live. */
+        for (bool more = arrlen(moves) > 0; more;) {
+            more = false;
+            for (ptrdiff_t i = 0; i < arrlen(moves); i++) {
+                IronLIR_Instr *to = fn->value_table[moves[i].to];
+                if (hmgeti(loaded, moves[i].from) >= 0) continue;
+                if (hmgeti(loaded, moves[i].to) < 0 &&
+                    !(to->alloca.global_name || to->alloca.reference_param || to->alloca.align))
+                    continue;
+                hmput(loaded, moves[i].from, true);
+                more = true;
+            }
+        }
+        arrfree(moves);
+        hmfree(moved);
+
         /* Step 2: Identify dead allocas (not in loaded set) */
         struct { IronLIR_ValueId key; bool value; } *dead_alloca = NULL;
         for (int bi = 0; bi < fn->block_count; bi++) {
@@ -2376,7 +2436,9 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
             }
         }
 
-        /* Step 3: Remove dead allocas and their stores */
+        /* Step 3: Remove dead allocas, their stores and the loads that only
+         * moved their values to one another */
+        SlotSet *dead_loads = NULL;
         if (hmlen(dead_alloca) > 0) {
             for (int bi = 0; bi < fn->block_count; bi++) {
                 IronLIR_Block *blk = fn->blocks[bi];
@@ -2390,6 +2452,10 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
                     } else if (in->kind == IRON_LIR_STORE &&
                                hmgeti(dead_alloca, in->store.ptr) >= 0) {
                         remove = true;
+                    } else if (in->kind == IRON_LIR_LOAD &&
+                               hmgeti(dead_alloca, in->load.ptr) >= 0) {
+                        remove = true;
+                        hmput(dead_loads, in->id, true);
                     }
                     if (!remove) {
                         blk->instrs[new_count++] = in;
@@ -2411,7 +2477,8 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
                 for (int ii = 0; ii < blk->instr_count; ii++) {
                     IronLIR_Instr *in = blk->instrs[ii];
                     if (in->kind == IRON_LIR_GENCHECK &&
-                        hmgeti(dead_alloca, in->gencheck.root_alloc) >= 0)
+                        (hmgeti(dead_alloca, in->gencheck.root_alloc) >= 0 ||
+                         hmgeti(dead_loads, in->gencheck.root_alloc) >= 0))
                         in->gencheck.root_alloc = in->gencheck.ptr;
                 }
             }
@@ -2419,6 +2486,7 @@ static bool run_dead_alloca_elimination(IronLIR_Module *module) {
 
         hmfree(loaded);
         hmfree(dead_alloca);
+        hmfree(dead_loads);
     }
     return changed;
 }
