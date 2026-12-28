@@ -1,0 +1,12 @@
+-- A program that never asks whether the window should close has no frame loop.
+import raylib
+
+func main() {
+    Window.init(64, 48, "none")
+    var i = 0
+    while i < 2 {
+        println("round {i}")
+        i += 1
+    }
+    println("done")
+}
