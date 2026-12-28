@@ -1798,6 +1798,7 @@ void test_setter_replaces_a_local_loan_with_a_global(void) {
 static void path_program(char *out, size_t size, const char *params, const char *before,
                          const char *cond, const char *between, const char *test) {
     snprintf(out, size,
+             "enum Way { Up, Down }\n"
              "func turn() -> Bool { return true }\n"
              "func flip(var x: Bool) { x = not x }\n"
              "func f(%s) {\n %s\n val b = P(2)\n var v = Holder(b)\n"
@@ -1822,6 +1823,35 @@ void test_read_under_the_complement_of_the_condition_of_a_borrow(void) {
         { "c: Bool, d: Bool", "", "c or d", "", "not c", false },
         { "c: Bool, d: Bool", "", "c", "", "not (c and d)", false },
         { "c: Bool, d: Bool", "", "c", "", "not (c or d)", true },
+        /* the same question in another form (#3387) */
+        { "n: Int, m: Int", "", "n == m", "", "n != m", true },
+        { "n: Int, m: Int", "", "n == m", "", "m != n", true },
+        { "n: Int, m: Int", "", "n < m", "", "n >= m", true },
+        { "n: Int, m: Int", "", "n < m", "", "m <= n", true },
+        { "n: Int, m: Int", "", "n > m", "", "n <= m", true },
+        { "n: Int, m: Int", "", "n < m", "", "n <= m", false },
+        { "n: Int, m: Int", "", "n < m", "", "n > m", false },
+        { "n: Int, m: Int", "", "n < m", "", "m > n", false },
+        { "n: Int, m: Int", "", "n - 1 < m", "", "n - 1 >= m", true },
+        { "n: Int, m: Int", "", "n - 1 < m", "", "1 - n >= m", false },
+        { "x: Float, y: Float", "", "x == y", "", "x != y", true },
+        { "x: Float, y: Float", "", "x < y", "", "x >= y", false },
+        { "x: Float, y: Float", "", "x < y", "", "not (y > x)", true },
+        { "x: Float, y: Float", "", "x <= y", "", "not (y >= x)", true },
+        { "x: Float, y: Float", "", "not (x <= y)", "", "x > y", false },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c or not d", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not d and not c", false },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c and not d", true },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c and not d", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c or not d", false },
+        { "e: Way", "", "e == Way.Up", "", "e != Way.Up", true },
+        { "e: Way", "", "e == Way.Up", "", "e != Way.Down", false },
+        { "q: Int?", "", "q == null", "", "q != null", true },
+        { "q: Int?", "", "q == null", "", "null == q", false },
+        { "", "var q: Int? = 1", "q == null", "q = null", "q != null", false },
+        { "var q: Int?", "", "q == null", "", "q != null", false },
+        { "s: [Int?]", "", "s[0] == null", "", "s[0] != null", false },
+        { "s: String?", "val q = s", "q == null", "", "q != null", true },
         /* what can change between the tests */
         { "", "var c = turn()", "c", "c = not c", "not c", false },
         { "", "var c = turn()", "c", "flip(c)", "not c", false },

@@ -884,6 +884,21 @@ def expr_text(e):
     return f'<{e.kind}>'
 
 
+def atom(c):
+    """(text, negated) of a condition: two ways to write one question give
+    one text (the generated programs compare integers). `a != b` is not
+    `a == b`, in either order, `a > b` is `b < a`, `a >= b` is not `a < b`."""
+    if c.kind != 'bin' or c.op not in ('==', '!=', '<', '>', '<=', '>='):
+        return expr_text(c), False
+    left, right = expr_text(c.left), expr_text(c.right)
+    if c.op in ('==', '!='):
+        left, right = sorted((left, right))
+        return f'({left}=={right})', c.op == '!='
+    if c.op in ('>', '<='):
+        left, right = right, left
+    return f'({left}<{right})', c.op in ('>=', '<=')
+
+
 # ---------------------------------------------------------------- analysis
 
 class Analysis:
@@ -973,7 +988,7 @@ class Analysis:
             if n.kind == 'if' and not closure:
                 for c in split(n.cond):
                     if names_in(c) and plain(c):
-                        atoms.setdefault(expr_text(c), names_in(c))
+                        atoms.setdefault(atom(c)[0], names_in(c))
             closure = closure or n.kind in ('lambda', 'spawn')
             for k, v in n.__dict__.items():
                 if k not in ('kind', 'line'):
@@ -999,7 +1014,9 @@ class Analysis:
             sides = (self.decide(c.left), self.decide(c.right))
             stop = c.op == 'or'
             return stop if stop in sides else None if None in sides else not stop
-        return self.truth.get(expr_text(c))
+        text, negated = atom(c)
+        v = self.truth.get(text)
+        return None if v is None else v != negated
 
     # -- reporting
     def violate(self, line, code, msg, known=None):
