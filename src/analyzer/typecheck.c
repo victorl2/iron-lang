@@ -19396,7 +19396,6 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                  * carry is lost without a trace. Only Result; `val _ = e`
                  * is the way to drop one on purpose. */
                 Iron_Type *st = check_expr(ctx, node);
-                if (box_lacks_element(st, 0)) emit_box_without_element(ctx, node->span);
                 /* One warning for a statement: the body of a generic
                  * function is checked once for each instance, and each
                  * names another Result. The first one is kept. */
@@ -19425,6 +19424,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                  "it on purpose");
                 }
             }
+            if (box_lacks_element(((Iron_ExprNode *)node)->resolved_type, 0))
+                emit_box_without_element(ctx, node->span);
             break;
     }
 }
