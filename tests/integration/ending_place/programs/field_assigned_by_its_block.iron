@@ -1,0 +1,18 @@
+-- The block of the old value assigns the same field again: each value is
+-- dropped once (#2805).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 1
+object D {
+    var nm: String
+    init(i: Int) { self.nm = name(i) }
+    drop { println("drop {self.nm}")
+        if armed == 1 { armed = 0
+            g.d = D(2) } }
+}
+object Owner { var d: D
+    init(i: Int) { self.d = D(i) } }
+var g = Owner(1)
+func main() {
+    g.d = D(3)
+    println("now {g.d.nm}")
+}

@@ -1,0 +1,120 @@
+-- The binding of a type match arm is a view of the subject and has no
+-- storage of its own: a lambda, a task or a parallel loop that captured it
+-- named a value nothing had made, and the C did not compile (#1930). The
+-- capture is read from the subject, and the environment owns its copy.
+interface Shape { readonly func area() -> Int }
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Named impl Shape {
+    var name: String
+    init(s: String) { self.name = s + "!" }
+    readonly func area() -> Int { return self.name.len() }
+}
+object Listed impl Shape {
+    var xs: [String]
+    init(s: String) { self.xs = [s + "?"] }
+    readonly func area() -> Int { return self.xs.len() }
+}
+object Tag { val n: Int }
+object Held impl Shape {
+    val h: shared Tag
+    init(n: Int) { self.h = shared Tag(n) }
+    readonly func area() -> Int { return self.h.n }
+}
+nocopy object Single impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+}
+
+func run(f: func() -> Void) { f() }
+
+func lent(s: Shape) {
+    match s {
+        Circle(c) -> run(func() { println("circle {c.r}") })
+        Named(c) -> run(func() { println("named {c.name}") })
+        Listed(c) -> run(func() { println("listed {c.xs[0]}") })
+        Held(c) -> run(func() { println("held {c.h.n}") })
+        Single(c) -> run(func() { println("single {c.n}") })
+    }
+}
+
+func by_var(var s: Shape) {
+    match s {
+        Circle(c) -> run(func() { println("var circle {c.r}") })
+        Single(c) -> run(func() { println("var single {c.n}") })
+        else -> println("other")
+    }
+}
+
+-- The function value outlives the subject.
+func kept(s: Shape) -> func() -> String {
+    match s {
+        Named(c) -> return func() -> String { return c.name }
+        Held(c) -> return func() -> String {
+            val inner = func() -> Int { return c.h.n * 2 }
+            return "{inner()}"
+        }
+        else -> return func() -> String { return "none" }
+    }
+}
+
+func make(n: Int) -> Shape { return Circle(n) }
+
+func main() {
+    val sh: Shape = Circle(3)
+    match sh {
+        Circle(c) -> {
+            val f = func() -> Int { return c.r }
+            println("{f()}")
+            val t = spawn("double") { return c.r * 2 }
+            val r = await t
+            println("{r}")
+            for i in range(3) parallel {
+                if c.r + i > 5 { println("no") }
+            }
+        }
+        else -> println("no")
+    }
+
+    var sv: Shape = Named("late")
+    var g = func() -> String { return "" }
+    match sv {
+        Named(c) -> g = func() -> String { return c.name }
+        else -> println("no")
+    }
+    println(g())
+
+    lent(Circle(4))
+    lent(Named("n"))
+    lent(Listed("l"))
+    lent(Held(5))
+    lent(Single(6))
+    var a: Shape = Circle(7)
+    by_var(a)
+    var b: Shape = Single(8)
+    by_var(b)
+
+    val k = kept(Named("kept"))
+    val h = kept(Held(21))
+    println("{k()} {h()}")
+
+    match make(9) {
+        Circle(c) -> run(func() { println("made {c.r}") })
+        else -> println("no")
+    }
+    val xs: [Shape] = [Circle(1), Named("two")]
+    for x in xs {
+        match x {
+            Circle(c) -> run(func() { println("each {c.r}") })
+            Named(c) -> run(func() { println("each {c.name}") })
+            else -> println("no")
+        }
+    }
+    match xs[1] {
+        Named(c) -> run(func() { println("element {c.name}") })
+        else -> println("no")
+    }
+}

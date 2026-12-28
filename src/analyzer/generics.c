@@ -495,6 +495,45 @@ static Iron_Node *template_of(Iron_Program *program, GenInst *gi, Iron_Node *d) 
     return NULL;
 }
 
+/* Is `name` an interface that the stub of a library declares? */
+static bool names_library_interface(const Iron_Program *program, const char *name) {
+    for (int i = 0; name && i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (d && d->kind == IRON_NODE_INTERFACE_DECL && ((const Iron_InterfaceDecl *)d)->name &&
+            strcmp(((const Iron_InterfaceDecl *)d)->name, name) == 0)
+            return iron_origin_is_library_stub(d->span.filename);
+    }
+    return false;
+}
+
+/* An instance the program makes of a generic object of a library is a type
+ * the library's archive was built without, as a type the program declares
+ * is (E0339, #1625): it does not implement the library's interfaces. It
+ * keeps the methods. */
+static void drop_library_interfaces(const Iron_Program *program, Iron_ObjectDecl *od) {
+    int own = od->own_implements_count, w = 0;
+    for (int i = 0; i < od->implements_count; i++) {
+        if (names_library_interface(program, od->implements_names[i])) {
+            if (i < own) od->own_implements_count--;
+            continue;
+        }
+        od->implements_names[w] = od->implements_names[i];
+        if (od->implements_spans && i < own) od->implements_spans[w] = od->implements_spans[i];
+        w++;
+    }
+    od->implements_count = w;
+}
+
+bool iron_generics_library_implementor(const Iron_ObjectDecl *od, const char *iface) {
+    if (!od || !iface || !iron_origin_is_library_stub(od->span.filename)) return false;
+    const Iron_Node *t = iron_generics_instance_of(od->name, NULL, NULL);
+    if (!t || t->kind != IRON_NODE_OBJECT_DECL) return false;
+    const Iron_ObjectDecl *tod = (const Iron_ObjectDecl *)t;
+    for (int i = 0; i < tod->implements_count; i++)
+        if (tod->implements_names[i] && strcmp(tod->implements_names[i], iface) == 0) return true;
+    return false;
+}
+
 static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena,
                            Iron_DiagList *diags) {
     /* Print the template (for an object, together with its methods and
@@ -584,6 +623,9 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
         Iron_Node *t = template_of(program, gi, d);
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
+        if (d->kind == IRON_NODE_OBJECT_DECL && !((Iron_ObjectDecl *)d)->is_patch &&
+            iron_origin_is_library_stub(d->span.filename))
+            drop_library_interfaces(program, (Iron_ObjectDecl *)d);
         /* An instance of a template whose body was set aside has an empty
          * body too: it is elided as well (stdlib_reach.h). */
         if (iron_decl_body_elided(t ? t : gi->decl)) iron_decl_set_body_elided(d);
@@ -643,4 +685,76 @@ void iron_generics_drop_templates(Iron_Program *program, Iron_Scope *scope, Iron
     }
     program->decl_count = w;
     if (program->decls) arrsetlen(program->decls, w);
+}
+
+/* ── The name of a generic function used as a value (#1936) ───────────────
+ *
+ * A function value is one function, and nothing instantiates a generic one
+ * from the place its name is used in: where the type is written out
+ * (`val f: func([String]) -> Int = count`) the type checker refuses it.
+ * Where the place takes its type from the value (`val f = count`, `[count]`)
+ * or from other arguments (`via_any(count, ys)`, `xs.map(id)`) the name was
+ * accepted and the C named a function that was never made. */
+typedef struct {
+    Iron_Arena    *arena;
+    Iron_DiagList *diags;
+    const Iron_Node *callee;   /* the name the last call visited calls */
+} GenericValueWalk;
+
+static bool error_reported_at(const Iron_DiagList *diags, Iron_Span at) {
+    for (int i = 0; i < diags->count; i++) {
+        const Iron_Diagnostic *d = &diags->items[i];
+        if (d->level == IRON_DIAG_ERROR && d->span.line == at.line && d->span.col == at.col &&
+            d->span.filename && at.filename && strcmp(d->span.filename, at.filename) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool generic_value_visit(Iron_Visitor *v, Iron_Node *n) {
+    GenericValueWalk *w = (GenericValueWalk *)v->ctx;
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
+        while (callee && callee->kind == IRON_NODE_INDEX)   /* f[Int](x) */
+            callee = ((const Iron_IndexExpr *)callee)->object;
+        w->callee = callee;
+        return true;
+    }
+    if (n->kind != IRON_NODE_IDENT || n == w->callee) return true;
+    const Iron_Ident *id = (const Iron_Ident *)n;
+    const Iron_Symbol *sym = id->resolved_sym;
+    if (!id->name || !sym || sym->sym_kind != IRON_SYM_FUNCTION || !sym->decl_node ||
+        sym->decl_node->kind != IRON_NODE_FUNC_DECL)
+        return true;
+    const Iron_FuncDecl *fd = (const Iron_FuncDecl *)sym->decl_node;
+    if (fd->generic_param_count <= 0 || error_reported_at(w->diags, n->span)) return true;
+    Iron_StrBuf msg = iron_strbuf_create(128), help = iron_strbuf_create(160);
+    Iron_StrBuf typed = iron_strbuf_create(32), names = iron_strbuf_create(32);
+    for (int i = 0; i < fd->param_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)fd->params[i];
+        const char *pn = p && p->name ? p->name : "x";
+        iron_strbuf_appendf(&typed, "%s%s: ...", i ? ", " : "", pn);
+        iron_strbuf_appendf(&names, "%s%s", i ? ", " : "", pn);
+    }
+    iron_strbuf_appendf(&msg, "'%s' is a generic function and has no value: a function value has one type, "
+                              "and nothing chooses the type arguments here", id->name);
+    iron_strbuf_appendf(&help, "call it in a lambda whose parameters have written types: "
+                               "`func(%s) -> ... { return %s(%s) }`",
+                        iron_strbuf_get(&typed), id->name,
+                        iron_strbuf_get(&names));
+    iron_diag_emit(w->diags, w->arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH, n->span,
+                   iron_arena_strdup(w->arena, iron_strbuf_get(&msg), msg.len),
+                   iron_arena_strdup(w->arena, iron_strbuf_get(&help), help.len));
+    iron_strbuf_free(&msg);
+    iron_strbuf_free(&help);
+    iron_strbuf_free(&typed);
+    iron_strbuf_free(&names);
+    return true;
+}
+
+void iron_generics_check_values(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags) {
+    if (!program || !diags) return;
+    GenericValueWalk w = { arena, diags, NULL };
+    Iron_Visitor v = { .ctx = &w, .visit_node = generic_value_visit, .post_visit = NULL };
+    for (int i = 0; i < program->decl_count; i++) iron_ast_walk(program->decls[i], &v);
 }

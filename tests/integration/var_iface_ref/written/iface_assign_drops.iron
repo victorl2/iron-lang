@@ -1,0 +1,64 @@
+interface Mut { readonly func v() -> Int }
+object Bag impl Mut {
+    var xs: [Int]
+    init(n: Int) { self.xs = [n, n] }
+    readonly func v() -> Int { return self.xs[0] }
+    drop { println("drop {self.xs[0]}") }
+}
+object Large impl Mut {
+    var xs: [Int]
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    init(n: Int) { self.xs = [n, n]  self.a = 1  self.b = 1  self.c = 1  self.d = 1  self.e = 1  self.f = 1  self.g = 1  self.h = 1 }
+    readonly func v() -> Int { return self.xs[0] }
+    drop { println("drop large {self.xs[0]}") }
+}
+object Hold {
+    var b: Bag
+    var l: Large
+    init() { self.b = Bag(10)  self.l = Large(20) }
+}
+func re(var s: Mut) { s = Bag(9) }
+func rl(var s: Mut) { s = Large(8) }
+func run(f: func() -> Void) { f() }
+func later(var s: Mut) {
+    run(func() { s = Large(14) })
+}
+var g = Bag(30)
+func main() {
+    var b = Bag(1)
+    re(b)
+    println("local {b.v()}")
+    var l = Large(2)
+    rl(l)
+    println("large {l.v()}")
+    var h = Hold()
+    re(h.b)
+    rl(h.l)
+    println("field {h.b.v()} {h.l.v()}")
+    var bs: [Bag, layout: soa] = [Bag(3), Bag(4)]
+    re(bs[1])
+    println("element {bs[1].v()}")
+    var ls: [Large, layout: soa] = [Large(5)]
+    rl(ls[0])
+    println("large element {ls[0].v()}")
+    var vs: [Mut] = [Bag(11), Large(12)]
+    re(vs[0])
+    re(vs[1])
+    rl(vs[0])
+    println("interface element {vs[0].v()} {vs[1].v()}")
+    var u: Mut = Bag(13)
+    rl(u)
+    re(u)
+    println("interface {u.v()}")
+    later(l)
+    println("lambda {l.v()}")
+    re(g)
+    println("global {g.v()}")
+}

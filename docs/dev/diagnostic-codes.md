@@ -168,6 +168,7 @@ the invalid internal state being reported.
 | E0336 | `IRON_ERR_RETURN_IN_DEFER` | `return` appears directly in deferred work. | `defer { return }` | emitted |
 | E0337 | `IRON_ERR_USE_AFTER_TAKE` | A local binding is used after `take()` moved its value out, on every path to the use or on some. | `val t = s.take()` then `s.area()`. | emitted |
 | E0338 | `IRON_ERR_TAKE_SOURCE` | `take()` names a value that cannot be moved from where it is, or an optional place that cannot be assigned there. | `p.take()` on an interface parameter. | emitted |
+| E0339 | `IRON_ERR_LIBRARY_INTERFACE` | A type of the program implements an interface that the stub of a library declares: the library's archive was built without the type. | `object Mine impl Counter` with `Counter` from a library used through its `.iron-stub`. | emitted |
 | E0340 | `IRON_ERR_TRY_NOT_RESULT` | `try` is applied to a value that is not a `Result`. | `try count()` for a `count` that returns `Int`. | emitted |
 | E0341 | `IRON_ERR_TRY_OPTIONAL` | `try` is applied to an optional: absence is not an error and is tested, not propagated. | `try xs.first()` for a `T?`. | emitted |
 | E0342 | `IRON_ERR_TRY_NO_RESULT_RETURN` | `try` where the `Err` has nowhere to go: the enclosing function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` body, a `parallel for` body or the initializer of a global. | `func f() -> Int { return try g() }` | emitted |

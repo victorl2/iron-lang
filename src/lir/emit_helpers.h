@@ -156,6 +156,13 @@ typedef struct {
      * the table functions waiting for a union (the table's struct, which
      * only points to its keys and values, is declared with its holder). */
     struct { char *key; bool value; } *emitted_unions;
+    /* The object and enum structs written so far, by C name, and whether
+     * every type is out (nothing waits from there on, #1668). A holder of
+     * its own type (`Map[K, Node]`, `[Node?]` or `RWLock[Node]` in Node)
+     * names the type ahead of its struct; what takes it by size waits for
+     * the struct as it waits for a union. */
+    struct { char *key; bool value; } *emitted_structs;
+    bool          types_complete;
     struct { char *key; bool value; } *emitted_split_structs;
     struct EmitPendingTable {
         const Iron_Type *t; const char *name; const char **ifaces;
@@ -209,6 +216,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: results already moved into the cell of the recursive
+     * value they are a payload of (emit_box_early) */
+    struct { IronLIR_ValueId key; bool value; } *boxed_early;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -607,6 +617,7 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -680,8 +691,11 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force);
 /* Emits the pending bodies whose unions are all out, counting `ready` (an
  * interface whose union struct was just written) as out; all with force. */
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready);
-/* Whether t holds inline an interface whose union is not emitted yet; and
- * `text` appended to the struct bodies once those unions are out. */
+/* The struct of object or enum `c_name` is written, with the glue that a
+ * table of it calls: writes what waited for it. */
+void emit_struct_written(EmitCtx *ctx, const char *c_name);
+/* Whether t holds inline a union or a struct that is not written yet; and
+ * `text` appended to the struct bodies once they are all out. */
 bool emit_type_waits_for_union(EmitCtx *ctx, const Iron_Type *t);
 void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *t);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for
@@ -732,7 +746,7 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 /* ── Emit utilities ──────────────────────────────────────────────────────── */
 
 void emit_indent(Iron_StrBuf *sb, int level);
-void emit_set_lent_parameters(const IronLIR_Func *fn);
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
 /* The C name of a value: `_v12`, or while a function body is emitted for

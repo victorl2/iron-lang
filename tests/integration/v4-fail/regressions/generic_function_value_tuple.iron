@@ -1,0 +1,8 @@
+-- @expected-error: E0202
+-- Nor does a tuple (#1936).
+func count[T](xs: [T]) -> Int { return xs.len() }
+func id[T](x: T) -> T { return x }
+func main() {
+    val p = (id, 1)
+    println("made")
+}
