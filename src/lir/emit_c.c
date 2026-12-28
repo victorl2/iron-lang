@@ -16,6 +16,7 @@
 #include "lir/emit_helpers.h"
 #include "lir/shared_change.h"
 #include "lir/func_summary.h"
+#include "lir/self_calls.h"
 #include "lir/emit_structs.h"
 #include "lir/emit_split.h"
 #include "lir/emit_fusion.h"
@@ -17702,23 +17703,21 @@ static bool emit_param_is_value(IronLIR_Func *fn, int i) {
            !(fn->is_mut_receiver_method && i == 0);
 }
 
-static bool emit_func_calls_itself(IronLIR_Func *fn) {
-    if (fn->is_extern || !fn->name) return false;
-    for (int bi = 0; bi < fn->block_count; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count; ii++) {
-            IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL) continue;
-            const char *callee = emit_direct_callee_name(fn, in);
-            if (callee && strcmp(callee, fn->name) == 0) return true;
-        }
+/* What is proven about the ways back into `fn` (self_calls.h). */
+static IronSelfCalls emit_self_calls(IronLIR_Func *fn, EmitCtx *ctx) {
+    if (fn->is_extern || fn->block_count == 0) return IRON_SELF_CALLS_NONE;
+    if (!ctx->self_calls_made) {
+        ctx->self_calls = iron_lir_self_calls(ctx->module);
+        ctx->self_calls_made = true;
     }
-    return false;
+    ptrdiff_t at = hmgeti(ctx->self_calls, fn);
+    return at < 0 ? IRON_SELF_CALLS_UNPROVEN : ctx->self_calls[at].value;
 }
 
 /* Whether LLVM may turn the calls that `fn` makes to itself into a loop (see
- * IRON_NO_TRE in iron_runtime.h). It must not when an argument is a struct
- * that clang passes in memory (`byval`). Of the targets Iron has, x86-64
+ * IRON_NO_TRE in iron_runtime.h). It must not when more than arithmetic may
+ * follow such a call (self_calls.h), nor when an argument is a struct that
+ * clang passes in memory (`byval`). Of the targets Iron has, x86-64
  * System V and wasm32 do that:
  *
  * - x86-64 passes a struct of up to 16 bytes in registers, one for each
@@ -17730,7 +17729,9 @@ static bool emit_func_calls_itself(IronLIR_Func *fn) {
  *
  * AArch64 and 64-bit Windows give the address of a copy, not `byval`. */
 static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
-    if (!emit_func_calls_itself(fn)) return EMIT_TRE_ALLOWED;
+    IronSelfCalls calls = emit_self_calls(fn, ctx);
+    if (calls == IRON_SELF_CALLS_NONE) return EMIT_TRE_ALLOWED;
+    if (calls == IRON_SELF_CALLS_UNPROVEN) return EMIT_TRE_FORBIDDEN;
 
     /* (A result returned in memory takes an integer register.) */
     int ints = 1, floats = 0;
@@ -17760,7 +17761,8 @@ static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
 /* The layouts emit_func_tre relied on, checked by the C compiler: a struct
  * that grows without it must stop the build, not bring the fault back. */
 static void emit_tre_layout_checks(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx) {
-    if (!emit_func_calls_itself(fn) || emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
+    if (emit_self_calls(fn, ctx) != IRON_SELF_CALLS_LAST ||
+        emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
     for (int i = 0; i < fn->param_count; i++) {
         const Iron_Type *pt = fn->params[i].type;
         EmitSmallLayout l;
@@ -21263,10 +21265,12 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
                 iron_strbuf_free(&param_buf);
 
+                /* (An implementor may call the method again: the dispatcher
+                 * then calls itself once the implementor is inlined.) */
                 iron_strbuf_appendf(&ctx->prototypes,
-                    "static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
+                    "IRON_NO_TRE static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
                 iron_strbuf_appendf(&ctx->lifted_funcs,
-                    "static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
+                    "IRON_NO_TRE static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
                 if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
                     if (sig_is_mut) iron_strbuf_appendf(&ctx->lifted_funcs,
                         "    %s resolved; if (self->tag == IRON_IFACE_ROW) { resolved = %s_project_row(self->data._iron_source); self = &resolved; }\n",

@@ -2085,16 +2085,20 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
         /* `==` on the enum: equal tags, then equal payload fields of the
          * active variant. Emitted when every payload type has an equality
          * (numbers, Bool, String, enums); the checker rejects `==` on the
-         * others. A boxed payload is the same enum behind a pointer. */
+         * others. A boxed payload is the same enum behind a pointer. The
+         * comparison that calls itself takes addresses: by value LLVM's loop
+         * of it wrote each cell over the caller's operands (#3453). */
         {
             if (iron_type_enum_has_equality(td->type)) {
                 Iron_StrBuf eq = iron_strbuf_create(256);
-                iron_strbuf_appendf(&eq, "static inline bool %s_eq(%s a, %s b);\n",
+                iron_strbuf_appendf(&eq, "static inline bool %s_eq_at(const %s *a, const %s *b);\n",
                                     mangled, mangled, mangled);
                 iron_strbuf_appendf(&eq,
-                    "static inline bool %s_eq(%s a, %s b) {\n"
-                    "    if (a.tag != b.tag) return false;\n"
-                    "    switch (a.tag) {\n", mangled, mangled, mangled);
+                    "static inline bool %s_eq(%s a, %s b) { return %s_eq_at(&a, &b); }\n"
+                    "static inline bool %s_eq_at(const %s *a, const %s *b) {\n"
+                    "    if (a->tag != b->tag) return false;\n"
+                    "    switch (a->tag) {\n",
+                    mangled, mangled, mangled, mangled, mangled, mangled, mangled);
                 for (int j = 0; j < ed->variant_count; j++) {
                     Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
                     if (ev->payload_count <= 0) continue;
@@ -2108,17 +2112,17 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                                      td->type->enu.payload_is_boxed[j] &&
                                      td->type->enu.payload_is_boxed[j][k];
                         const char *pc = emit_type_to_c(pt, ctx);
-                        const char *star = boxed ? "*" : "";
+                        const char *star = boxed ? "*" : "", *addr = boxed ? "" : "&";
                         if (pt->kind == IRON_TYPE_STRING) {
                             iron_strbuf_appendf(&eq,
-                                " && iron_string_equals(&a.data.%s._%d, &b.data.%s._%d)",
+                                " && iron_string_equals(&a->data.%s._%d, &b->data.%s._%d)",
                                 variant_c, k, variant_c, k);
                         } else if (pt->kind == IRON_TYPE_ENUM && pt->enu.decl &&
                                    pt->enu.decl->has_payloads) {
-                            iron_strbuf_appendf(&eq, " && %s_eq(%sa.data.%s._%d, %sb.data.%s._%d)",
-                                                pc, star, variant_c, k, star, variant_c, k);
+                            iron_strbuf_appendf(&eq, " && %s_eq_at(%sa->data.%s._%d, %sb->data.%s._%d)",
+                                                pc, addr, variant_c, k, addr, variant_c, k);
                         } else {
-                            iron_strbuf_appendf(&eq, " && %sa.data.%s._%d == %sb.data.%s._%d",
+                            iron_strbuf_appendf(&eq, " && %sa->data.%s._%d == %sb->data.%s._%d",
                                                 star, variant_c, k, star, variant_c, k);
                         }
                     }

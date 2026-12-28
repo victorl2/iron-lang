@@ -133,7 +133,7 @@ done
 # The struct that is passed in memory still opts out.
 "${IRONC}" build --debug-build tail.iron -o tail > /dev/null
 grep -q 'IRON_NO_TRE int64_t Iron_wide(' .iron-build/tail.c || { echo "FAIL: wide() lost IRON_NO_TRE"; exit 1; }
-if grep -E 'IRON_NO_TRE ' .iron-build/tail.c | grep -v 'Iron_wide('; then
+if grep -E 'IRON_NO_TRE ' .iron-build/tail.c | grep -v 'Iron_wide(\|_iron_dispatch'; then
     echo "FAIL: a function whose arguments travel in registers has IRON_NO_TRE"; exit 1
 fi
 echo "small_object_tail_call_smoke: PASS"

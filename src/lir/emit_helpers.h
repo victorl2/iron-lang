@@ -20,6 +20,7 @@
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
+#include "lir/self_calls.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
@@ -386,6 +387,9 @@ typedef struct {
      * a pointer it is given, #2848), made on first use. */
     void            *call_summaries;
     bool             call_summaries_made;
+    /* Which functions may become a loop (#3453), made on first use. */
+    IronSelfCallsEntry *self_calls;
+    bool             self_calls_made;
 } EmitCtx;
 
 /* ── Name mangling ───────────────────────────────────────────────────────── */

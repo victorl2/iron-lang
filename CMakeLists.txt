@@ -376,6 +376,7 @@ add_library(iron_compiler STATIC
     src/lir/lir_reach.c
     src/lir/elide_checks.c
     src/lir/func_summary.c
+    src/lir/self_calls.c
     src/lir/keep_move.c
     src/lir/shared_change.c
     src/lir/web_main_loop_split.c
