@@ -14,6 +14,10 @@
 #include <string.h>
 #include "runtime/iron_runtime.h"
 
+/* What a caller of iron_decimal_fixed must be able to read from where the
+ * number starts. */
+#define IRON_DECIMAL_WINDOW 32
+
 static const uint64_t iron_decimal_pow10[9] = {
     1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000
 };
@@ -74,6 +78,46 @@ static inline uint64_t iron_decimal_bits(uint64_t value, int64_t exponent) {
     /* The top bit of the mantissa, 2^52, or 2^53 after a carry, adds the one
      * or two that `power - 1` is short of. */
     return ((uint64_t)(power - 1) << 52) + mantissa;
+}
+
+/* A number with a point: digits, '.', digits. `p` is where its first digit
+ * is, after any sign. Gives the bits without a sign and where the number
+ * ends. False when the text is not one of these, or has an exponent, or
+ * more than 19 digits, zeros in front counted. */
+static inline bool iron_decimal_fixed(const uint8_t *p, uint64_t *bits, const uint8_t **end) {
+    uint64_t w = iron_decimal_load(p);
+    uint64_t stops = iron_decimal_stops(w);
+    if (__builtin_expect(!stops, 0)) return false;
+    unsigned whole = (unsigned)__builtin_ctzll(stops) >> 3;
+    if (__builtin_expect(whole == 0 || p[whole] != '.', 0)) return false;
+    uint64_t value = iron_decimal_join_first(w, whole);
+    p += whole + 1;
+    w = iron_decimal_load(p);
+    stops = iron_decimal_stops(w);
+    unsigned count;
+    if (stops) {
+        count = (unsigned)__builtin_ctzll(stops) >> 3;
+        if (__builtin_expect(count == 0, 0)) return false;
+        value = value * iron_decimal_pow10[count] + iron_decimal_join_first(w, count);
+    } else {
+        value = value * iron_decimal_pow10[8] + iron_decimal_join(w);
+        w = iron_decimal_load(p + 8);
+        stops = iron_decimal_stops(w);
+        if (__builtin_expect(!stops, 0)) return false;
+        unsigned more = (unsigned)__builtin_ctzll(stops) >> 3;
+        value = value * iron_decimal_pow10[more] + iron_decimal_join_first(w, more);
+        count = 8 + more;
+    }
+    p += count;
+    if (__builtin_expect(whole + count > 19 || (*p | 32) == 'e', 0)) return false;
+    if (__builtin_expect(value == 0, 0)) {
+        *bits = 0;
+    } else {
+        *bits = iron_decimal_bits(value, -(int64_t)count);
+        if (__builtin_expect(!*bits, 0)) return false;
+    }
+    *end = p;
+    return true;
 }
 
 /* The Float of a text that is digits, a point and digits from its first byte,
