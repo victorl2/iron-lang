@@ -80,9 +80,9 @@ func main() -> Int32 {
 
     while not Window.should_close() {
 -- ── INPUT: Keyboard.is_pressed gated SPACE → Sound.play ──────────────
-        -- Sound playback is fire-and-forget, so the result is bound and ignored.
+        -- Sound playback is fire-and-forget, so the result is dropped on purpose.
         if Keyboard.is_pressed(KeyboardKey.SPACE) {
-            val _r = Sound.play(blip)
+            val _ = Sound.play(blip)
         }
 
 -- ── COLL: Rectangle.collides checks two overlapping rects each frame ─

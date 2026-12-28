@@ -1,11 +1,12 @@
 -- Calls made before any window exists, one per run. A call that needs the
--- window stops the program with a message naming it (exit 134 is abort);
--- queries, loads and unloads are left to raylib, which answers with zeros
--- and invalid handles. Before the guards these were segmentation faults
+-- window stops the program with a message naming it (exit 134 is abort),
+-- and so does loading what lives in the GPU (#1938); queries are left to
+-- raylib, which answers with zeros, and a font can be loaded to draw text
+-- into an image. Before the guards these were segmentation faults
 -- (Draw.begin, Mesh.cube, Model.load, Shader.get_location, Window.close),
 -- assertion failures inside GLFW (Window.set_title, Mouse.set_position)
 -- and a loop that never ended (Window.wait_time).
--- cases: draw_begin draw_rectangle draw_text text_measure mesh_cube model_load material_default shader_location texture_draw set_title set_state mouse_set hide_cursor set_clipboard screenshot wait_time image_from_screen close no_display queries input loads unloads cpu_only
+-- cases: draw_begin draw_rectangle draw_text text_measure mesh_cube model_load material_default material_load texture_load texture_missing image_to_texture texture_cubemap render_texture shader_load shader_from_memory set_title set_state mouse_set hide_cursor set_clipboard screenshot wait_time image_from_screen close no_display queries input fonts cpu_only
 
 import raylib
 import os
@@ -20,8 +21,14 @@ func main() -> Int32 {
     if c == "mesh_cube" { val m = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))  m.unload() }
     if c == "model_load" { val m = Model.load("tests/assets/models/cube.obj")  m.unload() }
     if c == "material_default" { val m = Material.default()  m.unload() }
-    if c == "shader_location" { val s = Shader.load_from_memory("", "")  println("{s.get_location("x")}")  s.unload() }
-    if c == "texture_draw" { val t = Texture.load("tests/assets/none.png")  t.draw(Int32(0), Int32(0), WHITE)  t.unload() }
+    if c == "material_load" { println("{Material.load("tests/assets/models/cube.obj").len()}") }
+    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png")  t.unload() }
+    if c == "texture_missing" { val t = Texture.load("tests/assets/none.png")  t.unload() }
+    if c == "image_to_texture" { val t = Image.color(Int32(8), Int32(8), RED).to_texture()  t.unload() }
+    if c == "texture_cubemap" { val t = Texture.load_cubemap(Image.color(Int32(4), Int32(24), RED), CubemapLayout.LINE_VERTICAL)  t.unload() }
+    if c == "render_texture" { val rt = RenderTexture.load(Int32(8), Int32(8))  rt.unload() }
+    if c == "shader_load" { val s = Shader.load("", "tests/assets/shaders/grayscale.fs")  s.unload() }
+    if c == "shader_from_memory" { val s = Shader.load_from_memory("", "")  s.unload() }
     if c == "set_title" { Window.set_title("x") }
     if c == "set_state" { Window.set_state(ConfigFlags.WINDOW_RESIZABLE) }
     if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
@@ -63,36 +70,24 @@ func main() -> Int32 {
         println("mouse {p.x},{p.y} button {Mouse.is_button_down(MouseButton.LEFT)} wheel {Mouse.get_wheel_move()}")
         println("gamepad {Gamepad.is_available(Int32(0))} '{Gamepad.get_name(Int32(0))}' touch {Touch.get_point_count()} hold {Gestures.get_hold_duration()}")
     }
-    if c == "loads" {
-        val img = Image.color(Int32(8), Int32(8), RED)
-        val t = Image.to_texture(img)
-        println("texture from image {t.is_valid()}")
-        t.unload()
-        val t2 = Texture.load("tests/assets/none.png")
-        println("texture from file {t2.is_valid()}")
-        t2.unload()
-        val rt = RenderTexture.load(Int32(8), Int32(8))
-        println("render texture {rt.is_valid()}")
-        rt.unload()
-        val s = Shader.load("", "tests/assets/shaders/grayscale.fs")
-        println("shader {s.is_valid()}")
-        s.unload()
-        val s2 = Shader.load_from_memory("", "")
-        println("shader from memory {s2.is_valid()}")
-        s2.unload()
+    if c == "fonts" {
         val f = Font.default()
         println("default font glyphs {f.glyphCount}")
-        img.unload()
-    }
-    if c == "unloads" {
-        -- Handles that were never loaded: unloading them does nothing.
-        val t = Texture.load("tests/assets/none.png")
-        t.unload()
-        val rt = RenderTexture.load(Int32(8), Int32(8))
-        rt.unload()
-        val s = Shader.load_from_memory("", "")
-        s.unload()
-        println("unloaded")
+        -- No font file is part of the repository: one is made from an image,
+        -- a magenta grid with two glyphs in it.
+        val atlas = Image.color(Int32(13), Int32(10), MAGENTA)
+            .draw_rectangle(Int32(1), Int32(1), Int32(5), Int32(8), WHITE)
+            .draw_rectangle(Int32(7), Int32(1), Int32(5), Int32(8), WHITE)
+        val font = Font.from_image(atlas, MAGENTA, Int32(65))
+        println("font {font.is_valid()} glyphs {font.glyphCount} texture {font.texture.is_valid()}")
+        val size = font.measure_ex("AB", Float32(8.0), Float32(1.0))
+        println("measured {size.x}x{size.y}")
+        val text = Image.text_ex(font, "AB", Float32(8.0), Float32(1.0), RED)
+        val px = text.get_color(Int32(2), Int32(2))
+        println("text {text.width}x{text.height} pixel {px.r} {px.g} {px.b}")
+        text.unload()
+        font.unload()
+        atlas.unload()
     }
     if c == "cpu_only" {
         -- What needs no window keeps working without one.

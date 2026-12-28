@@ -241,6 +241,14 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
     return cell;
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+#define IRON_RC_PAGE_FRESH 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define IRON_RC_PAGE_FRESH 1
+#endif
+#endif
+
 /* Each published container has its ordinary strong and weak counts. A
  * small backing page is reclaimed after its last independent cell dies,
  * including cells whose original inline list has moved elsewhere. */
@@ -348,6 +356,25 @@ void iron_rc_page_seal(IronRcPage **cursor) {
      * credit covers all possible cells while construction is in progress,
      * even when a partially built object is released on an error path. */
     rc_page_release(page, UINT32_MAX - page->issued);
+}
+
+/* A page whose every string was released is filled again from its start, so
+ * a program that reads one string after another stays in the same memory.
+ * Only the allocating thread, whose cursor this is, may ask. A view that
+ * still reads the page stops the program here as it does when a page is
+ * freed; AddressSanitizer is given a freed page to watch instead. */
+void iron_rc_page_rewind(IronRcPage **cursor) {
+    IronRcPage *page = *cursor;
+    if (!page || !page->issued ||
+        IRON_ATOMIC_U64_LOAD_ACQUIRE(page->live) != UINT32_MAX - page->issued) return;
+#ifdef IRON_RC_PAGE_FRESH
+    iron_rc_page_seal(cursor);
+#else
+    IRON_VIEW_FREE_CHECK(page);
+    IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
+    page->used = 0;
+    page->issued = 0;
+#endif
 }
 
 void iron_page_retain(void *owner) {
