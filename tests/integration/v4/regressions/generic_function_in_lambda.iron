@@ -1,0 +1,20 @@
+-- A generic function is used as a value through a lambda that calls it, which
+-- is what the error for its bare name says to write (#1936). A generic
+-- callee that is given its type arguments, and a plain function used as a
+-- value beside it, are not touched by that error.
+func count[T](xs: [T]) -> Int { return xs.len() }
+func id[T](x: T) -> T { return x }
+func twice(x: Int) -> Int { return x * 2 }
+func via_any[T](f: func([T]) -> Int, ys: [T]) -> Int { return f(ys) }
+func apply[T](f: func(T) -> T, x: T) -> T { return f(x) }
+func outer[T](x: T) -> T { return apply(func(y: T) -> T { return id(y) }, x) }
+
+func main() {
+    val ys = ["a", "b"]
+    println("{via_any(func(xs: [String]) -> Int { return count(xs) }, ys)}")
+    println("{via_any[String](func(xs: [String]) -> Int { return count(xs) }, ys)}")
+    println("{apply(twice, 4)} {apply[Int](twice, id(5))} {outer(6)} {outer("s")}")
+    println("{[1, 2].map(twice).sum()} {[1, 2].map(func(x: Int) -> Int { return id(x) }).sum()}")
+    val f = twice
+    println("{f(id[Int](7))}")
+}
