@@ -54,11 +54,12 @@ and compare of memory do not count, on any side. The validator refuses an Iron
 row under `idiomatic-safe` whose hot path is anything else, and one that names a
 C file and does not say `runtime-c`.
 
-Two kinds of rows are `iron-safe` today:
+Three kinds of rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
+| `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
 
 The receipts of a version before these two were in Iron say `runtime-c` for

@@ -200,3 +200,19 @@ How many times as fast as the reference Blood is, published and here:
   `ironc build --target-cpu=x86-64-v3` does not compile at this commit (#1991).
 - The multi-threaded rows, the folder searches, the DOM modes, the other
   float inputs, and levels 1 and 9 of deflate.
+
+## Log regex with the `regex` module
+
+`log_search.iron slow` searches with the `regex` module, whose engine is safe
+Iron (#3396), since these tables were made. Instructions in user space of the
+whole process, counted by callgrind on Linux x86-64, built for x86-64-v3; the
+output is the same:
+
+| Program | M instr |
+|---|---:|
+| Iron, `regex` module | 129.0 |
+| Blood bgrep | 167.6 |
+| Iron, the search written by hand | 196.5 |
+| ripgrep 16.0.0 | 283.6 |
+
+The next receipts have the times.
