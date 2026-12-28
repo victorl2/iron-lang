@@ -1,0 +1,16 @@
+-- The same with a parameter as the index.
+func f(v: [Int], var k: Int, n: Int) -> Int {
+    var total = 0
+    while v[k] < n {
+        total += v[k]
+        k += 1
+    }
+    return total
+}
+
+func main() {
+    var a: [Int] = []
+    for k in range(3) { a.push(k + 1) }
+    var first = 0
+    println("{f(a, first, 9)}")
+}
