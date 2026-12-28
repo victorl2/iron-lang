@@ -20,12 +20,13 @@ a closure written in the program holds what it captured.
 Usage: borrow_fix_labels.py IRONC TESTS_DIR
 Prints `borrow_fix_labels OK`.
 """
-import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+
+import diag_json
 
 
 LIB = """pub object Closer {
@@ -101,11 +102,11 @@ def library(ironc, failures):
                                cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                timeout=300)
             try:
-                report = json.loads(p.stdout.decode())
+                report = diag_json.parse(p.stdout.decode())
             except ValueError:
                 failures.append("library, %s: no JSON: %s" % (held, p.stderr.decode()[:300]))
                 continue
-            fixes = [f for d in report["diagnostics"] for f in d.get("fixes", [])
+            fixes = [f for d in report["diagnostics"] for f in diag_json.fixes(d)
                      if f.get("kind") == "scope"]
             if not fixes:
                 failures.append("library, %s: no fix that removes the block" % held)
@@ -133,12 +134,12 @@ def main():
         p = subprocess.run([ironc, "check", "--format=json", name], cwd=traps,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         try:
-            report = json.loads(p.stdout.decode())
+            report = diag_json.parse(p.stdout.decode())
         except ValueError:
             failures.append("%s: no JSON: %s" % (name, p.stderr.decode()[:300]))
             continue
-        fixes = [f for d in report["diagnostics"] for f in d.get("fixes", [])
-                 if f.get("behaviour") != "vouch"]
+        fixes = [f for d in report["diagnostics"] for f in diag_json.fixes(d)
+                 if f["behaviour"] and f["behaviour"] != "vouch"]
         if not fixes:
             failures.append("%s: no fix offered" % name)
         for f in fixes:

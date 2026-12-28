@@ -690,9 +690,9 @@ patch object Json {
                                 return JsonBlockGrammar.RepeatedSpans
                             }
                         } elif slot < 16 {
-                            first = first.with(slot & 15, UInt32(at + 1))
+                            first = first.with(slot & 15, UInt32((at + 1) & 0xffffffff))
                         } else {
-                            second = second.with(slot & 15, UInt32(at + 1))
+                            second = second.with(slot & 15, UInt32((at + 1) & 0xffffffff))
                         }
                     }
                     opens = opens.clear_lowest_bit()
@@ -1302,10 +1302,11 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
                     if not inline_stack and stack.depth >= max_depth { return 0 }
                     if indexed_containers and stack.depth < 16 {
                         val at = base + brackets.trailing_zeros()
-                        opened_at = opened_at.with(stack.depth & 15, UInt32(at))
+                        opened_at = opened_at.with(stack.depth & 15, UInt32(at & 0xffffffff))
                         if n - at >= 64 {
                             val (parent, entry) = known.find(links, data, at)
-                            leaf_slots = leaf_slots.with(stack.depth & 15, Int16(parent))
+                            // (-1, or a slot of the table of 4096 links.)
+                            leaf_slots = leaf_slots.with(stack.depth & 15, Int16(((parent + 1) & 32767) - 1))
                             val length = Json.validated_match(data, at, stack.depth, entry)
                             if length != 0 {
                                 // Feed the opener through this block's grammar and
@@ -1566,17 +1567,17 @@ patch object Json {
             out.push_bytes(data.slice(run, p))
             if cp < 128 { out.push_byte(UInt8(cp)) }
             elif cp < 2048 {
-                out.push_byte(UInt8(192 | (cp >> 6)))
-                out.push_byte(UInt8(128 | (cp & 63)))
+                out.push_byte(UInt8((192 | (cp >> 6)) & 255))
+                out.push_byte(UInt8((128 | (cp & 63)) & 255))
             } else {
                 if cp >= 65536 {
-                    out.push_byte(UInt8(240 | (cp >> 18)))
-                    out.push_byte(UInt8(128 | ((cp >> 12) & 63)))
+                    out.push_byte(UInt8((240 | (cp >> 18)) & 255))
+                    out.push_byte(UInt8((128 | ((cp >> 12) & 63)) & 255))
                 } else {
-                    out.push_byte(UInt8(224 | (cp >> 12)))
+                    out.push_byte(UInt8((224 | (cp >> 12)) & 255))
                 }
-                out.push_byte(UInt8(128 | ((cp >> 6) & 63)))
-                out.push_byte(UInt8(128 | (cp & 63)))
+                out.push_byte(UInt8((128 | ((cp >> 6) & 63)) & 255))
+                out.push_byte(UInt8((128 | (cp & 63)) & 255))
             }
             p = next
             run = p
@@ -1756,7 +1757,7 @@ patch object Json {
                     val digits = Simd[UInt8, 16].load(data, end - 16) - 48
                     val frac = (lane > point).select(digits, Simd[UInt8, 16].zero())
                     if (frac <= 9).all() {
-                        val ds = (lane == point).select(Simd[UInt8, 16].splat(UInt8(digit)), frac)
+                        val ds = (lane == point).select(Simd[UInt8, 16].splat(UInt8(digit & 255)), frac)
                         val words = ds.bitcast[Simd[UInt16, 8]]()
                         val pairs = (words & 255) * 10 + (words >> 8)
                         val grouped = pairs.bitcast[Simd[UInt32, 4]]()
