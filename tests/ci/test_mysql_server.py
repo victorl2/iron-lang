@@ -126,6 +126,31 @@ with tempfile.TemporaryDirectory() as d:
     r = run("start", root / ("x" * 100), env=clean_env(IRON_MYSQLD=str(stub(root, "8.0.1")), IRON_EATMYDATA_LIB=str(lib)))
     expect("too long a directory is refused", r.returncode == 2 and "too long" in r.stderr,
            f"{r.returncode} {r.stderr}")
+    # mysqld removes its pid file and then goes on ending: stop waits for the
+    # process, not for the file, before it removes the directory.
+    ending = root / "ending"
+    ending.mkdir()
+    server = subprocess.Popen([sys.executable, "-c", """
+import os, signal, sys, time
+def end(*_):
+    os.remove(sys.argv[1])
+    time.sleep(1.5)
+    os._exit(0 if os.path.isdir(os.path.dirname(sys.argv[1])) else 3)
+signal.signal(signal.SIGTERM, end)
+with open(sys.argv[1] + ".new", "w") as f:
+    f.write(str(os.getpid()))
+os.rename(sys.argv[1] + ".new", sys.argv[1])
+while True:
+    time.sleep(0.05)
+""", str(ending / "mysqld.pid")])
+    deadline = time.monotonic() + 30
+    while not (ending / "mysqld.pid").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    r = run("stop", ending)
+    expect("stop of a server that removes its pid file first", r.returncode == 0, r.stderr)
+    expect("the directory is there until the server has ended", server.wait(timeout=30) == 0,
+           "it was removed under the running server")
+    expect("stop removes the directory of that server", not ending.exists())
     r = run("stop", root / "never-started")
     expect("stop without a server", r.returncode == 0, r.stderr)
 
