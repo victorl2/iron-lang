@@ -433,7 +433,7 @@ GPU-side short sound effect. `Sound.load(path)` for one-shots; `Sound.alias(sour
 
 ```iron
 val bounce = Sound.load("tests/assets/bounce.wav")
-Sound.play(bounce)
+val _ = Sound.play(bounce)
 ```
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L943) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
@@ -446,7 +446,7 @@ Long streaming audio (BGM). `Music.load(path)` to open, `Music.update(m)` every 
 
 ```iron
 val bgm = Music.load("tests/assets/loop.ogg")
-Music.play(bgm)
+val _ = Music.play(bgm)
 ```
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L950) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
