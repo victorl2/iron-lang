@@ -17,6 +17,7 @@ tests/fuzz/pf_mathlib.py 8
 tests/fuzz/pf_net.py 3
 tests/fuzz/pf_ws.py 4
 tests/hir/test_hir_to_lir.c 1
+tests/integration/accepted_c.py 2
 tests/integration/borrow_corpora.py 4
 tests/integration/borrow_why.py 2
 tests/integration/borrow_why_time.py 2
