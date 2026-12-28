@@ -19957,7 +19957,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     for (int i = 0; fn->param_is_var && i < fn->param_count; i++) {
         if (!fn->param_is_var[i]) continue;
         emit_indent(sb, 1);
-        iron_strbuf_appendf(sb, "IRON_TAKE_VAR_GENS();\n");
+        iron_strbuf_appendf(sb, "const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;\n");
         break;
     }
     /* Receiver provenance (#542): the generation the caller handed over,
@@ -21225,8 +21225,7 @@ static void emit_pin_questions(EmitCtx *ctx) {
     static const char *const gens[] = {"iron_stk.var_gens = _vgen", NULL};
     if (!emit_code_has(ctx, gens))
         iron_strbuf_appendf(&ctx->includes, "#undef IRON_TAKE_VAR_GENS\n"
-                                            "#define IRON_TAKE_VAR_GENS() const uint64_t *const _iron_var_gens = NULL; "
-                                            "(void)_iron_var_gens /* no call here hands any */\n");
+                                            "#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL) /* no call here hands any */\n");
 }
 
 /* The package whose archive is being written; NULL for a program. */

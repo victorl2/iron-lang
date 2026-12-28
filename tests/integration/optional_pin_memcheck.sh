@@ -129,7 +129,7 @@ for text in "${guards}" "${writes}"; do
     fi
 done
 # And for the generations a call hands to `var` parameters.
-grep -q '^#define IRON_TAKE_VAR_GENS() const uint64_t \*const _iron_var_gens = NULL;' "${work}/.iron-build/nothing_pinned.c" ||
+grep -qF '#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL)' "${work}/.iron-build/nothing_pinned.c" ||
     fail "nothing_pinned.iron hands no generations and takes them"
 # The compiler decides that by the names of the functions that record (the
 # lists of emit_pin_questions). Each function the runtime declares is one of

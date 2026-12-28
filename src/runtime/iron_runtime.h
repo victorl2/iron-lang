@@ -1828,10 +1828,12 @@ extern _Thread_local IronStackTLS iron_stk;
 /* At the start of a function with `var` parameters: takes what its caller
  * handed over, so that no later call reads it. A program in which no call
  * hands any defines this away (emit_pin_questions in emit_c.c). */
-#define IRON_TAKE_VAR_GENS()                                    \
-    const uint64_t *_iron_var_gens = iron_stk.var_gens;         \
-    iron_stk.var_gens = NULL;                                   \
-    (void)_iron_var_gens
+IRON_CHECK_FN const uint64_t *iron_take_var_gens(void) {
+    const uint64_t *gens = iron_stk.var_gens;
+    iron_stk.var_gens = NULL;
+    return gens;
+}
+#define IRON_TAKE_VAR_GENS() iron_take_var_gens()
 #define iron_stack_gen (iron_stk.gen)
 /* The receiver's generation, handed from a call to the pointer-receiver
  * method it calls (#542); 0 when none was handed over. */
