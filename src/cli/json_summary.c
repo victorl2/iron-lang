@@ -56,7 +56,8 @@ bool iron_json_totals_read(const char *path, IronJsonTotals *t) {
 }
 
 bool iron_json_totals_append(const char *path, const IronJsonTotals *t) {
-    FILE *f = fopen(path, "a");
+    /* Handed to the command that started this one, not a result. */
+    FILE *f = (fopen)(path, "a");
     if (!f) return false;
     fprintf(f, "%d %d %d %d %d %d %d %d %d\n", t->errors, t->warnings, t->fixes_tried,
             t->fixes_verified, t->fixes_keep_behaviour, t->tests, t->tests_passed,

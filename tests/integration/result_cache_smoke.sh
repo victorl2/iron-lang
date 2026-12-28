@@ -59,6 +59,10 @@ key() {
     while [ "$1" != "--" ]; do envs+=("$1"); shift; done
     shift
     rm -f out/prog "${SANDBOX}/key.txt"
+    # A file changed within 20 ms of a compilation may not be what clang
+    # read, and gives no key (iron_cc_unchanged_since): the copy of the
+    # library and the edits are older than that.
+    sleep 0.1
     if ! env ${envs[@]+"${envs[@]}"} IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" \
             IRON_BUILD_KEY_DIR="${KEYS}" "${IRONC}" build "$@" -o out/prog \
             >"${SANDBOX}/out.log" 2>"${SANDBOX}/err.log"; then
