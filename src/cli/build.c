@@ -689,6 +689,9 @@ static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
 };
 static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
 static bool s_imports_compress = false;
+/* stdlib/iron_regex.c (#3291), only for programs that import regex. */
+static char *s_sl_regex = NULL;
+static bool s_imports_regex = false;
 /* stdlib/iron_ml.c and the backend package it links (ml_backend.h),
  * for programs that import ml (opts.use_ml). */
 static char *s_sl_ml = NULL;
@@ -888,6 +891,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
+    free(s_sl_regex);
+    s_sl_regex      = make_path(base_dir, "stdlib/iron_regex.c");
+    if (!s_sl_regex) return 1;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
         free(s_sl_compress[ci]);
         s_sl_compress[ci] = make_path(base_dir, k_sl_compress_rel[ci]);
@@ -985,6 +991,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_tls) {
@@ -1185,6 +1192,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_regex) argv_buf[ai++] = s_sl_regex;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
@@ -1349,6 +1357,7 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
+    free(s_sl_regex); s_sl_regex = NULL;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
         free(s_sl_compress[ci]);
         s_sl_compress[ci] = NULL;
@@ -2564,6 +2573,22 @@ int iron_build(const char *source_path, const char *output_path,
         }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
+                                line_markers);
+    }
+
+    /* `import regex` prepends regex.iron and links its engine (#3291). */
+    s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
+    if (s_imports_regex) {
+        /* Plain C, but never run there: not offered for the web yet. */
+        if (opts.target == IRON_TARGET_WEB) {
+            fprintf(stderr, "error: the regex module is not available for the web target\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/regex.iron",
                                 line_markers);
     }
 

@@ -86,6 +86,7 @@ PRIMARY_MODULES = {
     "mysql": "MySQL and MariaDB client: TLS, prepared statements, typed results, connection pool",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
+    "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
