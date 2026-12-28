@@ -287,6 +287,7 @@ endif()
 add_library(iron_compiler STATIC
     src/util/arena.c
     src/util/strbuf.c
+    src/util/name_index.c
     src/diagnostics/diagnostics.c
     src/lexer/lexer.c
     src/parser/ast.c
@@ -4019,6 +4020,14 @@ if(UNIX)
         set_tests_properties(test_check_field_scaling PROPERTIES
             LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "check_field_scaling OK")
+        # The same for `ironc build` up to the C, by the functions of the
+        # program: they are found by name, not by a walk over all (#3489).
+        add_test(NAME test_build_scaling
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/build_scaling.py
+                    $<TARGET_FILE:ironc>)
+        set_tests_properties(test_build_scaling PROPERTIES
+            LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "build_scaling OK")
     endif()
 
     # The loops a method runs while it calls a function it is given are

@@ -252,6 +252,7 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
     }
     arrsetlen(module->funcs, kept);
     module->func_count = kept;
+    iron_lir_module_funcs_removed(module);
 
     for (ptrdiff_t i = 0; i < shlen(rc.by_name); i++) arrfree(rc.by_name[i].value);
     shfree(rc.by_name);
