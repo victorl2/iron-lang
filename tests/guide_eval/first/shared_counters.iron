@@ -1,0 +1,31 @@
+func record(table: Mutex[Map[String, Int]], category: String) {
+    val g = table.lock()
+    var counts = g.get()
+    counts.put(category, counts.get_or(category, 0) + 1)
+    g.set(counts)
+}
+
+func main() {
+    val table = Mutex(Map[String, Int]())
+    var tasks: [Task[Void]] = []
+    for t in range(8) {
+        val task = spawn("recorder") {
+            for e in range(1000) {
+                record(table, "c{(t + e) % 5}")
+            }
+        }
+        tasks.push(task.take())
+    }
+    while tasks.len() > 0 { await tasks.pop() }
+
+    val counts = table.lock().get()
+    var names = counts.keys()
+    names.sort()
+    var total = 0
+    for name in names {
+        val n = counts.get(name)
+        println("{name} {n}")
+        total += n
+    }
+    println("total {total}")
+}
