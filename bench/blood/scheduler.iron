@@ -544,15 +544,18 @@ func r1(arg: String) -> Metrics {
                 if piece == null {
                     println("r1: closed")
                     OS.exit(4)
-                } else {
-                    if parts[i] == "" { parts[i] = piece } else { parts[i] = parts[i] + piece }
-                }
-                if parts[i].byte_len() == 8 {
-                    val low = Binary.read_u32_le(parts[i], 0).expect("eight bytes")
-                    val high = Binary.read_u32_le(parts[i], 4).expect("eight bytes")
-                    tally.add(UInt64(low) | (UInt64(high) << 32))
-                    parts[i] = ""
+                } elif piece.byte_len() == 8 {
+                    tally.add(Binary.read_u64_le(piece, 0).expect("eight bytes"))
                     left -= 1
+                } else {
+                    val whole = parts[i] + piece
+                    if whole.byte_len() == 8 {
+                        tally.add(Binary.read_u64_le(whole, 0).expect("eight bytes"))
+                        parts[i] = ""
+                        left -= 1
+                    } else {
+                        parts[i] = whole
+                    }
                 }
             }
         }
