@@ -3118,6 +3118,7 @@ Iron_List_int64_t Iron_netpollernative_wait(int64_t h, int64_t timeout) {
     IronNetReady ready;
     ready.n = 0;
     int64_t code = 0;
+    if (timeout != 0) iron_sched_refuse("a socket");
     Iron_Deadline deadline = Iron_deadline_from_timeout_ms(timeout);
     int rem = timeout > 0 ? Iron_deadline_remaining_ms(deadline) : 0;
 #if defined(IRON_NET_POLLER_EPOLL)
