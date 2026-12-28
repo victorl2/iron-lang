@@ -729,6 +729,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_RETURN_IN_DEFER          336   /* `return` inside a defer body */
 #define IRON_ERR_USE_AFTER_TAKE           337   /* a local binding used after `take()` moved its value out, in every build (#1473) */
 #define IRON_ERR_TAKE_SOURCE              338   /* `take()` of a place whose value cannot be moved out: a lent parameter, a field with no empty state, a view, a binding a closure mentions (#1473) */
+#define IRON_ERR_LIBRARY_INTERFACE        339   /* a type of the program implements an interface a library's stub declares: the archive was built without the type (#1625) */
 #define IRON_ERR_TRY_NOT_RESULT           340   /* `try x` where x is not a Result (#2037) */
 #define IRON_ERR_TRY_OPTIONAL             341   /* `try x` where x is an optional: absence is not an error */
 #define IRON_ERR_TRY_NO_RESULT_RETURN     342   /* `try` where the Err has nowhere to go: the enclosing function (the innermost lambda) does not return a Result, or it is main, an init, drop or copy body, a spawn body, a parallel for body or a global's initializer */

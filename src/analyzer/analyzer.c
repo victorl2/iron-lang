@@ -342,6 +342,8 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
                                               Iron_AnalyzeResult result) {
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
+    iron_generics_check_values(program, arena, diags);
+
     /* Mark functions that take the address of local storage after type checking. */
     mark_takes_local_addr_pass(program);
 

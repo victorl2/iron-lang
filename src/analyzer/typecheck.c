@@ -2009,6 +2009,10 @@ static bool method_implements_interface(TypeCtx *ctx, const char *type_name,
     if (!tsym || !tsym->decl_node || tsym->decl_node->kind != IRON_NODE_OBJECT_DECL)
         return false;
     Iron_ObjectDecl *od = (Iron_ObjectDecl *)tsym->decl_node;
+    /* (As the generic object was written: an instance made of a library's
+     * keeps the methods and not the interface, #1625.) */
+    Iron_Node *generic = iron_generics_instance_of(od->name, NULL, NULL);
+    if (generic && generic->kind == IRON_NODE_OBJECT_DECL) od = (Iron_ObjectDecl *)generic;
     for (int j = 0; j < od->implements_count; j++) {
         Iron_Symbol *isym = od->implements_names[j]
             ? iron_scope_lookup(ctx->global_scope, od->implements_names[j]) : NULL;
@@ -2263,7 +2267,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
     if (expected->kind == IRON_TYPE_INTERFACE && expected->interface.decl &&
         got->kind == IRON_TYPE_OBJECT && got->object.decl && got->object.decl->name) {
         const char *in = expected->interface.decl->name ? expected->interface.decl->name : es;
-        snprintf(buf, sizeof(buf),
+        if (iron_generics_library_implementor(got->object.decl, in))
+            snprintf(buf, sizeof(buf),
+                 "'%s' is made by this program: the library that declares '%s' was built "
+                 "without it, and could not call its methods",
+                 iron_type_to_string(got, ctx->arena), in);
+        else snprintf(buf, sizeof(buf),
                  "object '%s' does not declare `impl %s`: write `object %s impl %s { ... }` "
                  "and define its methods",
                  got->object.decl->name, in, got->object.decl->name, in);
@@ -3606,6 +3615,7 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
             if (strcmp(od->implements_names[i], constraint_name) == 0)
                 return true;
         }
+        if (iron_generics_library_implementor(od, constraint_name)) return true;
     }
 
     if (concrete_type->kind == IRON_TYPE_OBJECT && concrete_type->object.decl &&
@@ -20536,6 +20546,27 @@ static bool is_builtin_type_name(const char *name) {
     return false;
 }
 
+/* `impl I` on a type of the program, or in a patch the program writes,
+ * where a library's stub declares `I` (#1625). An interface value is stored
+ * as one of the implementors its build knows, numbered by that build: the
+ * library's archive was compiled without this type, so it would run another
+ * type's method on it, and the numbers of its own types would change here. */
+static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
+                                     const char *name, Iron_Span span) {
+    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
+        !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "'%s' cannot implement '%s', an interface of a library: the library was "
+             "built without this type, and could not call its methods",
+             od->name ? od->name : "?", name);
+    emit_error(ctx, IRON_ERR_LIBRARY_INTERFACE, span, msg,
+               "implement it in the library, or give the library a function "
+               "(`func(...) -> ...`) that calls the method");
+}
+
 /* An interface a declaration names outside type annotations: in an
  * object's or patch's `impl` list or as the bound of a generic parameter.
  * A name that is no type, enum or interface is E0202, as in a type
@@ -20635,6 +20666,7 @@ static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
             if (!od->implements_names || !od->implements_names[j]) continue;
             Iron_Span span = od->implements_spans ? od->implements_spans[j] : od->span;
             check_interface_name(ctx, od->implements_names[j], span);
+            report_library_interface(ctx, od, od->implements_names[j], span);
         }
     }
 }

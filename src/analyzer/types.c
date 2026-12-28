@@ -1654,6 +1654,12 @@ const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     return nocopy_part(t, NULL, true, 0);
 }
 
+bool iron_type_lends_plain(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_NULLABLE) return false;
+    const Iron_Type *v = t->nullable.inner;
+    return v && v->kind == IRON_TYPE_OBJECT && v->object.decl && v->object.decl->is_nocopy;
+}
+
 bool iron_type_keeps_bytes_inline(const Iron_Type *t) {
     return t && (t->kind == IRON_TYPE_STRING || (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0));
 }
