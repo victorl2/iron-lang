@@ -336,7 +336,7 @@ A panic inside a task stops the whole program where it happens; `await` never yi
 
 ### Net (`src/stdlib/net.iron`, bodies in `src/stdlib/iron_net.c`, init in `src/runtime/iron_net_init.c`): converted
 
-Fallible operations: 17. Follow the rule: 14. Do not: 3.
+Fallible operations: 21. Follow the rule: 18. Do not: 3.
 
 The 3 are borderline (the three `close` functions). The module is converted (#1879): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/net_failure_causes.iron`.
 
@@ -356,6 +356,10 @@ The error type is the enum `NetError`: `InvalidArgument(name)`, `BadAddress(text
 | `static func parse(s: String) -> Result[IPv4Addr, NetError]`, `static func parse(s: String) -> Result[IPv6Addr, NetError]` (2) | `Err(NetError.BadAddress(text))` with the text given, for every cause: empty text, text too long, a zero byte, text `inet_pton` rejects, a `%` followed by no zone, a zone over 63 bytes. `inet_pton` gives no position. | fine: Result | unchanged |
 | `static func format(a: IPv4Addr) -> String`, `static func format(a: IPv6Addr) -> String` (2) | The program stops (`iron: panic: IPv4Addr.format: an octet is outside 0..255`, `iron: panic: IPv6Addr.format: bytes is not 16 bytes long`) on a value that is not an address. | fine: panic on a broken invariant | unchanged |
 | `static func lookup_host(name: String, timeout: Int) -> Result[[Address], NetError]` | `Err(NetError)`. Name with a zero byte: `InvalidArgument("name")`. Any `getaddrinfo` failure: `Resolve(name, code, message)`. No answer within the budget: `TimedOut(name, timeout, 0)` (the resolver thread is abandoned). Allocation failure: `OutOfMemory`. Wait failure: `Other`. A result with no IPv4 or IPv6 entry is `Ok` with an empty list. | fine: Result | unchanged |
+| `static func poller() -> Result[NetPoller, NetError]` | `Err(NetError)`: `Other("", errno, message)` when the system gives no descriptor, `OutOfMemory`. | fine: Result | new (#3609) |
+| `add[S: NetPollable](socket: S, token: Int, interest: NetInterest) -> Result[Void, NetError]`, `change[S: NetPollable](socket: S, interest: NetInterest) -> Result[Void, NetError]` (2) | `Err(NetError)`. A socket that is closed or a poller that is closed: `Closed`. A socket some poller already watches (`add`), one this poller does not watch (`change`), a value that owns no socket (`stamp` 0): `InvalidArgument("socket")`. What the system refuses: `OutOfMemory` or `Other` with the endpoint of the socket. | fine: Result | new (#3609) |
+| `wait(timeout: Int) -> Result[[NetReady], NetError]` | `Ok` with the sockets that are ready; `Ok` with an empty list only after `wake`. `Err(NetError)`: nothing ready within the budget `TimedOut("", timeout, 0)`; a poller that is closed, before or during the wait, `Closed`; `OutOfMemory`; what else the system refuses `Other`. | fine: Result | new (#3609) |
+| `remove[S: NetPollable](socket: S)`, `wake()`, `close()` (3) | Nothing to fail: `remove` of a socket that is not watched and a second `close` do nothing. | fine | new (#3609) |
 
 ### TLS (`src/stdlib/iron_tls.c`, `src/stdlib/iron_tls.h`; reached through `src/stdlib/http.iron` and `src/stdlib/websocket.iron`)
 
