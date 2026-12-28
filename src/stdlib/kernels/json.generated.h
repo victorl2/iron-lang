@@ -1593,7 +1593,7 @@ or_merge_15_b17:;
 #undef IRON_SIMD_CLONE
 #if defined(__x86_64__)
 #define Iron_json_kernel_marks iron__simd_Iron_json_kernel_marks_1
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v2")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V2))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
@@ -1837,7 +1837,7 @@ or_merge_15_b17:;
 #endif
 #if defined(__x86_64__)
 #define Iron_json_kernel_marks iron__simd_Iron_json_kernel_marks_2
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V3))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE uint64_t Iron_json_kernel_marks(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3, uint64_t *_v4, uint64_t *_v5, uint64_t *_v6, uint64_t *_v7) {
@@ -2953,7 +2953,7 @@ drop_cleanup_33_b35:;
 #undef IRON_SIMD_CLONE
 #if defined(__x86_64__)
 #define Iron_json_flat_capacity iron__simd_Iron_json_flat_capacity_1
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v2")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V2))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE int64_t Iron_json_flat_capacity(Iron_View_uint8_t _v1, int64_t _v2) {
@@ -3161,7 +3161,7 @@ drop_cleanup_33_b35:;
 #endif
 #if defined(__x86_64__)
 #define Iron_json_flat_capacity iron__simd_Iron_json_flat_capacity_2
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V3))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE int64_t Iron_json_flat_capacity(Iron_View_uint8_t _v1, int64_t _v2) {
@@ -5548,7 +5548,7 @@ drop_cleanup_119_b121:;
 #undef IRON_SIMD_CLONE
 #if defined(__x86_64__)
 #define Iron_json_plain_span iron__simd_Iron_json_plain_span_1
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v2")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V2))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
@@ -6428,7 +6428,7 @@ drop_cleanup_119_b121:;
 #endif
 #if defined(__x86_64__)
 #define Iron_json_plain_span iron__simd_Iron_json_plain_span_2
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V3))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE int64_t Iron_json_plain_span(Iron_View_uint8_t _v1, int64_t _v2, bool *_v3) {
@@ -8380,7 +8380,7 @@ if_then_8_b10:;
 #define IRON_SITE "json.iron", 478
     uint64_t _v32 = _v6;
     Iron_BVec_uint64_t_17 _v34 = *_v33;
-    uint64_t _v38 = _v32 * _v34.data[iron_bounds_idx((_v29 & ((int64_t)15LL)), (int64_t)_v34.len, IRON_SITE)];
+    uint64_t _v38 = _v32 * _v34.data[iron_bounds_idx((_v29 & ((int64_t)15LL)), (int64_t)17, IRON_SITE)];
     uint64_t _v40 = Iron_json_group_magnitude(_v27, _v29);
     _v6 = (_v38 + _v40);
 #undef IRON_SITE
@@ -8648,7 +8648,7 @@ if_merge_28_b30:;
     uint64_t _v92 = _v36;
     Iron_BVec_uint64_t_17 _v94 = *_v93;
     uint64_t _v100 = _v75;
-    _v36 = ((_v92 * _v94.data[iron_bounds_idx((_v58 & /* _v96 */ ((int64_t)31LL)), (int64_t)_v94.len, IRON_SITE)]) + _v100);
+    _v36 = ((_v92 * _v94.data[iron_bounds_idx((_v58 & /* _v96 */ ((int64_t)31LL)), (int64_t)17, IRON_SITE)]) + _v100);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 506
     int64_t _v104 = _v25 + _v58;
@@ -13565,7 +13565,7 @@ return_exit_11_b13:;
 #undef IRON_SIMD_CLONE
 #if defined(__x86_64__)
 #define Iron_json_stream_string_stops iron__simd_Iron_json_stream_string_stops_1
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v2")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V2))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE void Iron_json_stream_string_stops(Iron_View_uint8_t _v1, Iron_View_uint64_t _v2) {
@@ -13691,7 +13691,7 @@ return_exit_11_b13:;
 #endif
 #if defined(__x86_64__)
 #define Iron_json_stream_string_stops iron__simd_Iron_json_stream_string_stops_2
-#define IRON_SIMD_CLONE static __attribute__((target("arch=x86-64-v3")))
+#define IRON_SIMD_CLONE static __attribute__((IRON_SIMD_TARGET_X86_V3))
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE void Iron_json_stream_string_stops(Iron_View_uint8_t _v1, Iron_View_uint64_t _v2) {
