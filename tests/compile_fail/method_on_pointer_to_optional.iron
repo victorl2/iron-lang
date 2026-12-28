@@ -1,0 +1,16 @@
+-- #2496: a method called through a pointer to an optional. The call was
+-- typed Void, passed `check`, and the C named an undeclared function.
+object P {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object W {
+    var p: P?
+    init() { self.p = P(1) }
+}
+var gw: W = W()
+func main() {
+    val q = Ptr.of(gw.p)
+    q.write(null)
+    println("{gw.p == null}")
+}

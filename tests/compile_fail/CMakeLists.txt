@@ -44,6 +44,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_list_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A place declared `T` given to a `var` parameter of type `T?`
+    # (#2491): E0217 on each marked line of var_param_optional_place.iron
+    # and nothing else, in every mode.
+    add_test(
+        NAME test_var_param_optional_place
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc var_param_optional_place
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_var_param_optional_place PROPERTIES
+        LABELS "integration;compile-fail")
     # `rows.get(i)` on a list of lists is the element `rows[i]` (#1982):
     # the marked error on each marked line of list_get_shapes.iron and
     # nothing else, in every mode.
@@ -112,6 +123,17 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_view_enum_positions PROPERTIES
+        LABELS "integration;compile-fail")
+    # A view under `heap`, and a list or a Box of views that only a call makes
+    # (#2641): the marked error on each marked line of
+    # view_made_shapes.iron and nothing else, in every mode.
+    add_test(
+        NAME test_view_made_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc view_made_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_view_made_positions PROPERTIES
         LABELS "integration;compile-fail")
     # A lambda is held to the view rules of a signature and of a function
     # body (#2640): the marked error on each marked line of the
@@ -193,6 +215,25 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_pure_write_positions PROPERTIES
+        LABELS "integration;compile-fail")
+    # A `threadsafe func` place given to a `var` parameter of a plain function
+    # type (#3401), the same way.
+    add_test(
+        NAME test_var_param_function_place
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc var_param_function_place
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_var_param_function_place PROPERTIES
+        LABELS "integration;compile-fail")
+    # Every other pair of types that differ (#3401), the same way.
+    add_test(
+        NAME test_var_param_other_places
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc var_param_other_places
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_var_param_other_places PROPERTIES
         LABELS "integration;compile-fail")
     # E0208: an outer binding given to a `var` parameter in a parallel
     # `for`, and a mutating call on one in any expression position, in

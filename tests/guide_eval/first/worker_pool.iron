@@ -1,0 +1,44 @@
+enum Job {
+    Number(Int),
+    Stop,
+}
+
+func digit_sum(n: Int) -> Int {
+    var rest = n
+    if rest < 0 { rest = 0 - rest }
+    var sum = 0
+    while rest > 0 {
+        sum += rest % 10
+        rest = rest / 10
+    }
+    return sum
+}
+
+func work(jobs: Channel[Job], results: Channel[Int]) {
+    while true {
+        match jobs.recv() {
+            Job.Number(n) -> results.send(digit_sum(n))
+            Job.Stop -> return
+        }
+    }
+}
+
+func main() {
+    val count = 1000
+    val worker_count = 4
+    val jobs = Channel[Job](64)
+    // Room for every result, so no worker ever waits on a full channel.
+    val results = Channel[Int](1000)
+    var workers: [Task[Void]] = []
+    for i in range(worker_count) {
+        val w = spawn("worker") { work(jobs, results) }
+        workers.push(w.take())
+    }
+    for n in range(count) { jobs.send(Job.Number(n + 1)) }
+    for i in range(worker_count) { jobs.send(Job.Stop) }
+    var total = 0
+    for i in range(count) { total += results.recv() }
+    println("{total}")
+    while workers.len() > 0 { await workers.pop() }
+    println("done")
+}

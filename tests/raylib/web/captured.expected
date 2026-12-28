@@ -1,0 +1,6 @@
+frame 1 hits 2 log .. counter 12
+frame 2 hits 4 log .... counter 16
+frame 3 hits 6 log ...... counter 22
+frame 4 hits 8 log ........ counter 30
+frame 5 hits 10 log .......... counter 40
+after 10 .......... 40

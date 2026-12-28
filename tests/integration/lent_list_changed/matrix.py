@@ -2092,7 +2092,7 @@ func go(v: Wide) -> Int {
     println("end")
 }
 """),
-    # Nobody awaits the task, and the end of its pool waits for the `drop`
+    # The task has no handle, and the end of its pool waits for the `drop`
     # of its result, which writes.
     "pool_drops_result": ("stop", """nocopy object Res {
     var n: Int
@@ -2103,7 +2103,7 @@ val gate = Channel[Int](1)
 func job() {
     val p = Pool("p", 1)
     if w.r > 0 {
-        val t = spawn("a", p) {
+        spawn("a", p) {
             sink(gate.recv())
             return Res(1)
         }
