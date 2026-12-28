@@ -24,13 +24,14 @@
 -- negative count given to a FileHandle is: it is a mistake of the program
 -- and not of the data.
 --
--- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
--- (src/vendor), which are compiled into a program that imports compress.
---
 -- Lz4 also works on the bytes of the program's own buffers: single blocks
 -- (compress_block, decompress_block) and frames (compress_frame,
 -- decompress_frame). Those four are written in Iron, at the end of this
 -- file, and write the bytes that liblz4 writes.
+--
+-- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
+-- (src/vendor), which are compiled into a program that imports compress;
+-- Gzip.decompress has a faster decoder for whole buffers in front of zlib.
 
 -- Why data could not be compressed, decompressed, read or written.
 enum CompressError {

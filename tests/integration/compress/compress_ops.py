@@ -30,7 +30,14 @@ case; it does one operation per run and prints its outcome.
      with a message.
   7. Two tasks read lines through one reader: every line once.
   8. An archive inside a file, through writer(file) and reader(file).
-  9. A build for the web target names the module and stops.
+  9. Gzip on whole buffers, which has a decoder of its own in front of
+     zlib (#3279): data at the edges of the format (runs, short
+     periods, matches at the largest distance and one past it, noise,
+     changes between kinds) at every level, read back by zlib and by
+     Gzip, and streams from zlib with every strategy, window and block
+     kind, with several members, header fields, a wrong length, cut and
+     changed.
+ 10. A build for the web target names the module and stops.
 
 With --sanitize the program is built with AddressSanitizer and
 UndefinedBehaviorSanitizer (IRON_CFLAGS), and with --valgrind the smaller
@@ -587,6 +594,127 @@ def gzip_strict(data):
     return out
 
 
+def edge_data():
+    """Data at the edges of deflate."""
+    rng = random.Random(3279)
+    noise = rng.randbytes(200000)
+    words = [rng.randbytes(rng.randrange(2, 12)) for _ in range(500)]
+    text = b"".join(rng.choice(words) for _ in range(40000))
+    block = noise[:300]
+    far = {}
+    for distance in (32767, 32768, 32769):
+        gap = noise[1000:1000 + distance - len(block)]
+        far["distance %d" % distance] = block + gap + block + gap[:5000] + block
+    return dict({
+        "zeros": bytes(1000003),
+        "two symbols": bytes(rng.choice(b"ab") for _ in range(70000)),
+        "one rare byte": b"a" * 40000 + b"b" + b"a" * 40000,
+        "noise": noise,
+        "every byte once": bytes(range(256)),
+        "periods": b"".join((noise[p * 50:p * 50 + p] * 600)[:600 + p] for p in range(1, 80)),
+        "long period": noise[:32768] * 4,
+        "matches of 258": b"".join(block[:258] + bytes([i]) for i in range(256)),
+        "text": text,
+        "kinds in turn": b"".join(text[i:i + 30000] + noise[i:i + 30000] + bytes(20000)
+                                  for i in range(0, 150000, 30000)),
+        "steep code": b"".join(bytes([i]) * (1 << i) for i in range(18)),
+    }, **far, **{"%d bytes" % n: text[:n] for n in (1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 63, 64, 65, 257,
+                                                 258, 259, 4095, 4096, 4097, 4104, 8192, 32767, 32768,
+                                                 32769, 65535, 65536, 65537)})
+
+
+def deflated(data, level=6, wbits=15, memory=8, strategy=zlib.Z_DEFAULT_STRATEGY, flush=None):
+    """A gzip member from zlib; with `flush`, flushed that way every 5000 bytes."""
+    c = zlib.compressobj(level, zlib.DEFLATED, 16 + wbits, memory, strategy)
+    if flush is None:
+        return c.compress(data) + c.flush()
+    out = b""
+    for at in range(0, len(data), 5000):
+        out += c.compress(data[at:at + 5000]) + c.flush(flush)
+    return out + c.flush()
+
+
+def whole_buffers(tool, work, quick):
+    data = edge_data()
+    source, packed = os.path.join(work, "edge"), os.path.join(work, "edge.gz")
+    for name, plain in data.items():
+        write(source, plain)
+        for level in ((1, 6, 9) if quick else range(1, 10)):
+            got = tool.out("gzip", "pack", source, packed, level=level)
+            result = read(packed)
+            tag = "gzip of %s at level %d" % (name, level)
+            try:
+                ok = got == "ok %d" % len(result) and gzip_strict(result) == plain
+            except Exception as problem:
+                ok, got = False, "%s, zlib: %s" % (got, problem)
+            check(ok, tag + ": " + got)
+            check(len(result) <= len(plain) + len(plain) // 1000 + 40,
+                  "%s: %d bytes from %d" % (tag, len(result), len(plain)))
+            check(result[:10] == deflated(b"", level)[:9] + b"\xff",
+                  "%s: header %s" % (tag, result[:10].hex()))
+            check(tool.out("gzip", "unpack", packed, source + ".back") == "ok %d" % len(plain)
+                  and read(source + ".back") == plain, tag + ": read back")
+    inputs, wants = [], []
+
+    def expect(archive, want):
+        inputs.append(archive)
+        wants.append(want)
+
+    # The tool hashes each result in Iron code: a part of the large ones.
+    parts = {name: plain[:120000] for name, plain in data.items()}
+    for plain in parts.values():
+        want = expect_ok(plain)
+        for level in (0, 1, 6, 9):
+            expect(deflated(plain, level), want)
+        for strategy in (zlib.Z_FILTERED, zlib.Z_HUFFMAN_ONLY, zlib.Z_RLE, zlib.Z_FIXED):
+            expect(deflated(plain, strategy=strategy), want)
+        expect(deflated(plain, wbits=9, memory=1), want)
+        expect(deflated(plain, flush=zlib.Z_SYNC_FLUSH), want)
+        expect(deflated(plain, flush=zlib.Z_FULL_FLUSH), want)
+    text = parts["text"]
+    member, second = deflated(text), deflated(parts["periods"])
+    body, tail = member[10:-8], member[-8:]
+    head = member[:3]
+    both = expect_ok(text + parts["periods"])
+    expect(member + second, both)
+    expect(member + deflated(b"") + second + bytes(1000), both)
+    expect(member + bytes(3), expect_ok(text))
+    expect(member + b"\0\0x", None)
+    expect(member + second[:-1], None)
+    named = head + b"\x1e" + bytes(6) + b"\x04\0abcd" + b"name\0" + b"comment\0"
+    expect(named + struct.pack("<H", zlib.crc32(named) & 0xffff) + body + tail, expect_ok(text))
+    expect(named + struct.pack("<H", ~zlib.crc32(named) & 0xffff) + body + tail, None)
+    expect(head + b"\x20" + member[4:], None)
+    for size in (0, len(text) - 1, len(text) + 1, 0xffffffff):
+        expect(member[:-4] + struct.pack("<I", size), None)
+    small = deflated(text[:3000])
+    for cut in range(len(small)):
+        expect(small[:cut], None)
+    # A distance past the start of the data, and codes no block may use.
+    for bits in ("110" "0000001" "00000" "0000000", "110" "0000001" "11110" "0000000",
+                 "110" "11000110" "00000" "0000000", "111", "100" + "0" * 40):
+        raw = int(bits[::-1], 2).to_bytes(len(bits) // 8 + 1, "little")
+        expect(member[:10] + raw + bytes(8), None)
+        # The same behind output, where the fast loop is running.
+        c = zlib.compressobj(6, zlib.DEFLATED, -15)
+        start = c.compress(text) + c.flush(zlib.Z_FULL_FLUSH)
+        expect(member[:10] + start + raw + bytes(600), None)
+    for chunk in (4096, 100000):
+        for n, (a, b) in enumerate(sweep(tool, "gzip", work, inputs, chunk=chunk) or []):
+            want = wants[n]
+            if want is None:
+                ok = a.startswith("err ") and (b == a or b.startswith(a + " after "))
+                try:
+                    gzip_strict(inputs[n])
+                    ok = False
+                except Exception:
+                    pass
+            else:
+                ok = a == want and b == want
+            check(ok, "gzip stream %d of %d bytes: whole %s, stream %s, expected %s"
+                  % (n, len(inputs[n]), a, b, want))
+
+
 def closed_and_panics(tool, work, paths):
     for fmt in FORMATS:
         packed = os.path.join(work, "c." + EXT[fmt])
@@ -753,6 +881,7 @@ def main():
             ("failures", lambda: failures_are_values(tool, tools, work, sets, paths)),
             ("checksum kernels", lambda: checksum_kernels(tool, work)),
             ("random changes", lambda: random_changes(tool, work, sets, paths, 300 if quick else 3000)),
+            ("whole buffers", lambda: whole_buffers(tool, work, quick)),
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
             ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
