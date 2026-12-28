@@ -7,6 +7,7 @@
 
 #include "unity.h"
 #include "runtime/iron_runtime.h"
+#include "runtime/iron_spin.h"
 
 #include <stdatomic.h>
 #include "support/posix_test.h"
@@ -314,6 +315,145 @@ void test_global_pool_exists(void) {
     TEST_ASSERT_GREATER_THAN(0, Iron_pool_thread_count(Iron_global_pool));
 }
 
+/* ── Tasks on a pool (#3546) ─────────────────────────────────────────────── */
+
+static Iron_Pool *g_pool;
+static _Atomic int64_t g_sum;
+
+static void add_one(void *arg) { atomic_fetch_add(&g_sum, (int64_t)(intptr_t)arg); }
+
+static Iron_Handle *start_on_pool(void (*fn)(void *), void *arg) {
+    return iron_handle_start(g_pool, fn, NULL, arg, false);
+}
+
+static void end_task(Iron_Handle *h) {
+    Iron_handle_wait(h);
+    Iron_handle_destroy(h);
+}
+
+/* The only worker awaits what it starts: it has to run each child itself,
+ * the newest first, the oldest first and one at a time. */
+static void parent_of_many(void *arg) {
+    (void)arg;
+    enum { N = 1000 };
+    static Iron_Handle *h[N];
+    for (int i = 0; i < N; i++) h[i] = start_on_pool(add_one, (void *)1);
+    for (int i = N; i-- > 0;) end_task(h[i]);
+    for (int i = 0; i < N; i++) h[i] = start_on_pool(add_one, (void *)1);
+    for (int i = 0; i < N; i++) end_task(h[i]);
+    for (int i = 0; i < 100000; i++) end_task(start_on_pool(add_one, (void *)1));
+}
+
+void test_pool_worker_awaits_its_children(void) {
+    g_pool = Iron_pool_create("test-parent", 1);
+    atomic_store(&g_sum, 0);
+    end_task(start_on_pool(parent_of_many, NULL));
+    TEST_ASSERT_EQUAL_INT64(102000, atomic_load(&g_sum));
+    /* what the worker ran out of turn left nothing behind to wait for */
+    Iron_pool_barrier(g_pool);
+    Iron_pool_destroy(g_pool);
+}
+
+/* A tree of tasks on more workers than one: a child is claimed by the
+ * worker that takes it from the queue or by its parent, never by both. */
+static void tree_node(void *arg) {
+    intptr_t depth = (intptr_t)arg;
+    atomic_fetch_add(&g_sum, 1);
+    if (depth == 0) return;
+    Iron_Handle *left = start_on_pool(tree_node, (void *)(depth - 1));
+    Iron_Handle *right = start_on_pool(tree_node, (void *)(depth - 1));
+    end_task(left);
+    end_task(right);
+}
+
+void test_pool_tree_runs_every_task_once(void) {
+    for (int workers = 1; workers <= 4; workers++) {
+        g_pool = Iron_pool_create("test-tree", workers);
+        atomic_store(&g_sum, 0);
+        end_task(start_on_pool(tree_node, (void *)13));
+        Iron_pool_destroy(g_pool);
+        TEST_ASSERT_EQUAL_INT64((1 << 14) - 1, atomic_load(&g_sum));
+    }
+}
+
+/* Jobs with and without a handle start in the order they were submitted. */
+static int g_order[300];
+static int g_order_count;
+static void note_order(void *arg) { g_order[g_order_count++] = (int)(intptr_t)arg; }
+
+void test_pool_starts_jobs_in_order(void) {
+    g_pool = Iron_pool_create("test-order", 1);
+    g_order_count = 0;
+    Iron_Handle *h[300] = {0};
+    for (int i = 0; i < 300; i++) {
+        if (i % 3 == 0) Iron_pool_submit(g_pool, note_order, (void *)(intptr_t)i);
+        else h[i] = start_on_pool(note_order, (void *)(intptr_t)i);
+    }
+    for (int i = 0; i < 300; i++) if (h[i]) end_task(h[i]);
+    Iron_pool_destroy(g_pool);
+    TEST_ASSERT_EQUAL_INT(300, g_order_count);
+    for (int i = 0; i < 300; i++) TEST_ASSERT_EQUAL_INT(i, g_order[i]);
+}
+
+/* As many jobs as the pool has workers wait for each other: all of them
+ * must be running at once, however the submits and the workers that go to
+ * sleep or come back meet. One wake-up too few hangs the test. */
+enum { MEETING = 4 };
+static _Atomic int g_met;
+static void meet(void *arg) {
+    int all = (int)(intptr_t)arg;
+    atomic_fetch_add(&g_met, 1);
+    unsigned round = 0;
+    while (atomic_load(&g_met) < all) iron_spin_wait(&round);
+}
+
+void test_pool_wakes_a_worker_for_every_job(void) {
+    g_pool = Iron_pool_create("test-meet", MEETING);
+    atomic_store(&g_met, 0);
+    for (int round = 1; round <= 3000; round++) {
+        Iron_Handle *h[MEETING];
+        for (int i = 0; i < MEETING; i++) h[i] = start_on_pool(meet, (void *)(intptr_t)(round * MEETING));
+        for (int i = 0; i < MEETING; i++) end_task(h[i]);
+    }
+    Iron_pool_destroy(g_pool);
+}
+
+/* A handle is let go of while its task runs, ends or waits in the queue. */
+void test_pool_tasks_without_a_handle(void) {
+    g_pool = Iron_pool_create("test-detach", 3);
+    atomic_store(&g_sum, 0);
+    for (int i = 0; i < 20000; i++) iron_handle_detach(start_on_pool(add_one, (void *)1));
+    Iron_pool_barrier(g_pool);
+    TEST_ASSERT_EQUAL_INT64(20000, atomic_load(&g_sum));
+    for (int i = 0; i < 200; i++) iron_handle_detach(Iron_handle_create(add_one, (void *)1, NULL));
+    Iron_pool_destroy(g_pool);
+    unsigned round = 0;
+    while (atomic_load(&g_sum) < 20200) iron_spin_wait(&round);
+}
+
+/* A job that names nothing runs under the pool's name, whatever the task
+ * before it was called, and a waiting worker has its own name back after
+ * the child it ran. */
+static iron_thread_name_t g_names[2];
+static void named_child(void *arg) { (void)arg; iron_thread_set_name("child"); }
+static void named_parent(void *arg) {
+    (void)arg;
+    iron_thread_set_name("parent");
+    end_task(start_on_pool(named_child, NULL));
+    iron_thread_get_name(&g_names[0]);
+}
+static void unnamed_job(void *arg) { iron_thread_get_name((iron_thread_name_t *)arg); }
+
+void test_pool_thread_names(void) {
+    g_pool = Iron_pool_create("test-names", 1);
+    Iron_Handle *h = start_on_pool(named_parent, NULL);
+    Iron_pool_submit(g_pool, unnamed_job, &g_names[1]);
+    end_task(h);
+    Iron_pool_destroy(g_pool);
+    TEST_ASSERT_EQUAL_STRING("parent", g_names[0].text);
+    TEST_ASSERT_EQUAL_STRING("test-names", g_names[1].text);
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -341,6 +481,14 @@ int main(void) {
 #ifdef __linux__
     RUN_TEST(test_worker_stack_disables_huge_pages);
 #endif
+
+    /* Tasks on a pool */
+    RUN_TEST(test_pool_worker_awaits_its_children);
+    RUN_TEST(test_pool_tree_runs_every_task_once);
+    RUN_TEST(test_pool_starts_jobs_in_order);
+    RUN_TEST(test_pool_wakes_a_worker_for_every_job);
+    RUN_TEST(test_pool_tasks_without_a_handle);
+    RUN_TEST(test_pool_thread_names);
 
     /* Global pool */
     RUN_TEST(test_global_pool_exists);

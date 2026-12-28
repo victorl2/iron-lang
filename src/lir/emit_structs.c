@@ -3289,9 +3289,13 @@ void emit_extern_prototypes(EmitCtx *ctx) {
                 "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
                 "}\n"
+                "static inline %s iron_task_wrap_detached(Iron_Handle *h) {\n"
+                "    iron_handle_detach(h);\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(NULL) };\n"
+                "}\n"
                 "static inline %s iron_task_take(%s h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
-                "}\n", handle, handle, handle, handle, handle);
+                "}\n", handle, handle, handle, handle, handle, handle, handle);
             break;
         }
     }

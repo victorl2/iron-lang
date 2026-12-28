@@ -2516,6 +2516,19 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "bounds_kept OK")
     endif()
+    # The end of a task handle waits for the task (#3296): the shapes that
+    # wait for ever, a panic and OS.exit under a live handle, and the
+    # fixtures under valgrind and the thread sanitizer.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_handle_end
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/task_handle_end.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_handle_end PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "task_handle_end OK"
+            SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -3203,6 +3216,16 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # The jobs of a pool that several threads submit, in 100 interleavings
+        # (#3580).
+        add_test(
+            NAME test_pool_lanes_schedules
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/pool_lanes_schedules.sh
+                $<TARGET_FILE:test_runtime_pool_lanes> 1 100
+        )
+        set_tests_properties(test_pool_lanes_schedules PROPERTIES
+            LABELS "integration;ordering" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pool_lanes_schedules OK")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.

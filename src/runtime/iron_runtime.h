@@ -2659,6 +2659,10 @@ int  iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg);
 /* Names the calling thread (a spawned task's `spawn("name")`), as the
  * debugger's threads view and crash reports show it. */
 void iron_thread_set_name(const char *name);
+/* The name this thread was given last ("" when none), at most as long as
+ * the debuggers show. */
+typedef struct { char text[64]; } iron_thread_name_t;
+void iron_thread_get_name(iron_thread_name_t *out);
 /* The OS id of the calling thread, as debuggers show it (Linux tid,
  * macOS thread id, Windows thread id). */
 uint64_t iron_thread_os_id(void);
@@ -3202,7 +3206,9 @@ extern Iron_Pool *Iron_global_pool;
 /* Pool API */
 Iron_Pool *Iron_pool_create(const char *name, int thread_count);
 void       Iron_pool_destroy(Iron_Pool *pool);
-void       Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
+/* Returns the ticket of the work, which names it to Iron_pool_mark_leaked
+ * (never 0; other callers ignore it). */
+uint64_t   Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
 void       Iron_pool_barrier(Iron_Pool *pool);
 /* The work items of one parallel for: Iron_pool_group_wait returns once
  * every item submitted with the group has run (running queued ones on the
@@ -3230,10 +3236,14 @@ int  Iron_pool_max_threads(const Iron_Pool *p);
 int  Iron_pool_live_thread_count(const Iron_Pool *p);
 int  Iron_pool_leaked_count(const Iron_Pool *p);
 
-/* Bump leaked-worker bookkeeping and logically free the slot so elastic math
- * allows spawning a replacement on the next submit. See RESEARCH.md Pitfall 13
- * for the pending-decrement invariant. */
-void Iron_pool_mark_one_leaked(Iron_Pool *pool);
+/* Nobody waits any more for the work `ticket` names, and the worker of an
+ * elastic pool may be stuck in it. If a worker is running it, the work and
+ * the worker are counted out here, once: a barrier no longer waits for the
+ * work, and another worker may take the worker's place. The worker keeps
+ * its thread, so a pool never has more than max_threads of them, and is
+ * counted in again when it comes back (#1852). Returns false, and changes
+ * nothing, when no worker is in the work: it is still queued, or done. */
+bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket);
 
 /* Global elastic I/O pool — initialized in iron_threads_init(). Used by
  * blocking-DNS, blocking-syscall, and other I/O-bound work paths that would
@@ -3265,8 +3275,11 @@ Iron_PoolWait *Iron_poolwait_create(void);
 void           Iron_poolwait_destroy(Iron_PoolWait *w);
 bool           Iron_poolwait_completed(Iron_PoolWait *w);
 /* Block until the worker signals completion, the timeout expires, or an
- * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. */
+ * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. A
+ * wake-up without either is waited out: 0 means that the time is up. */
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
+/* Test hook: wakes who waits on `w` without completing it. */
+void           iron_poolwait_test_wake(Iron_PoolWait *w);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
@@ -3275,27 +3288,29 @@ void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
 /* Submit work to an elastic pool AND bind an Iron_PoolWait the worker will
  * signal on completion. Intended for elastic pools (I/O paths); calling this
  * on a fixed-size pool is undefined. */
-void Iron_pool_submit_wait(Iron_Pool *pool,
-                           void (*fn)(void *),
-                           void *arg,
-                           Iron_PoolWait *wait);
+uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
+                               void (*fn)(void *),
+                               void *arg,
+                               Iron_PoolWait *wait);
 
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
- * Created by spawn; awaited with Iron_handle_wait().
- * Panic in the spawned task is stored and re-raised on wait.
+ * Created by spawn; awaited with Iron_handle_wait(). A program holds it
+ * through a ticket (iron_task_ticket_create), whose end waits for a task
+ * nobody awaited (#3296). A panic in the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
-    bool            pooled;
-    bool            abandoned;
+    Iron_Pool      *pool;       /* it is a job of, or NULL: it has its own thread */
+    _Atomic uint32_t state;     /* how far it is: TASK_* in iron_threads.c */
     bool            boxed_result;
     void          (*drop_result)(void *slot);
-    bool            done;
     void           *result;
     void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
     bool            lent_stop;  /* iron_lent_awaited_take of the starter */
-    iron_mutex_t    lock;
-    iron_cond_t     cond;
+    /* What it runs: one of the two. */
+    void          (*fn)(void *);
+    void          (*result_fn)(void *, struct Iron_Handle *);
+    void           *arg;
 } Iron_Handle;
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
@@ -3308,6 +3323,9 @@ typedef struct Iron_IronTaskTicket Iron_IronTaskTicket;
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle);
 Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket);
 void *iron_task_await(Iron_IronTaskTicket *ticket);
+/* Lets a task go on with no handle: it releases itself when it finishes.
+ * `handle` is not used again. */
+void iron_handle_detach(Iron_Handle *handle);
 
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
