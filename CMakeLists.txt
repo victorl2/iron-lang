@@ -2572,6 +2572,12 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # The built-in functions on numbers run nothing: no view is pinned
+        # across them (#3409).
+        add_test(NAME test_view_numeric_builtins
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_numeric_builtins.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_numeric_builtins PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "view_numeric_builtins OK")
     endif()
     # A callee that assigns a place of interface type changes what lies in
     # the value it held (#2609): the matrix of what is under the narrowed
