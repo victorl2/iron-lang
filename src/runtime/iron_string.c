@@ -1,4 +1,3 @@
-#define IRON_STRING_EQUALS_FUNCTION   /* it is defined here */
 #include "iron_runtime.h"
 #include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
@@ -268,7 +267,7 @@ size_t iron_string_codepoint_count(const Iron_String *s) {
     return count_codepoints(s->sso.data, (size_t)s->sso.len);
 }
 
-bool iron_string_equals(const Iron_String *a, const Iron_String *b) {
+bool (iron_string_equals)(const Iron_String *a, const Iron_String *b) {
     size_t la = iron_string_byte_len(a);
     size_t lb = iron_string_byte_len(b);
     if (la != lb) return false;

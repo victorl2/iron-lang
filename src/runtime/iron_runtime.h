@@ -2781,9 +2781,7 @@ static inline bool iron_string_equals_inline(const Iron_String *a, const Iron_St
     if (n != iron_string_byte_len_inline(b)) return false;
     return n == 0 || iron_string_equals(a, b);
 }
-#ifndef IRON_STRING_EQUALS_FUNCTION
 #define iron_string_equals(a, b) iron_string_equals_inline((a), (b))
-#endif
 int          iron_string_compare(const Iron_String *a, const Iron_String *b);
 Iron_String  iron_string_concat(const Iron_String *a, const Iron_String *b);
 /* `s += t`: like concat, growing a uniquely owned buffer in place (#597). */
