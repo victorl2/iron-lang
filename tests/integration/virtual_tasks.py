@@ -174,22 +174,19 @@ func main() {
 }
 """
 
-# 60 calls of a tenth of a second, on one carrier: one after the other they
-# take six seconds.
+# Each call blocks its OS thread until 60 are there.
 BLOCKED = """
-import time
-
-extern func usleep(us: Int32) -> Int32
+extern func vtmeet(all: Int) -> Int
 
 func main() {
-    val t0 = Time.now_ms()
-    var tasks: [Task[Void]] = []
+    var tasks: [Task[Int]] = []
     for i in range(60) {
-        val t = spawn("blocks") { usleep(100000) }
+        val t = spawn("blocks") { return vtmeet(60) }
         tasks.push(t.take())
     }
-    for i in range(60) { await tasks[i] }
-    println("{Time.now_ms() - t0 < 4500}")
+    var met = 0
+    for i in range(60) { met += await tasks[i] }
+    println("{met}")
 }
 """
 
@@ -334,7 +331,7 @@ def in_both_modes():
     subprocess.run([f"{tool}/clang", "-O2", "-I", str(tests.parent / "src"), "-c", str(adapter), "-o", "pinned.o"], check=True)
     subprocess.run([f"{tool}/llvm-ar", "rcs", "libpinned.a", "pinned.o"], check=True)
     programs = [("kept", KEPT, 0, KEPT_OUT, "", ()), ("many", MANY, 0, "17997000\n", "", ()),
-                ("blocked", BLOCKED, 0, "true\n", "", ()), ("busy", BUSY, 0, "stopped\n", "", ()),
+                ("blocked", BLOCKED, 0, "60\n", "", ("-L.", "-lpinned")), ("busy", BUSY, 0, "stopped\n", "", ()),
                 ("panics", PANICS, None, "", "out of", ()), ("twice", TWICE, None, "", "RWLock read", ()),
                 ("pinned", PINNED, 0, "bad 0\n", "", ("-L.", "-lpinned"))]
     for name, source, code, out, err, flags in programs:
