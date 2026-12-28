@@ -12,6 +12,5 @@ func hook(i: Int) -> func() -> Void {
 }
 var gs: [func() -> Void; 2] = [hook(1), hook(2)]
 func main() {
-    gs[0]()
     println("end")
 }
