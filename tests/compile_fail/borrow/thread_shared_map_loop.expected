@@ -1,0 +1,1 @@
+error[E0379]: task `t` reaches a `shared Map` through a binding of its own

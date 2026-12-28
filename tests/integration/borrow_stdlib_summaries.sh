@@ -16,8 +16,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-DECLARED_ALL=25
-DECLARED_RAYLIB=351
+# The report has 3 more, which declare nothing: a method of the library that
+# is native, neither `readonly` nor `pure`, changes its object (#2446).
+# raylib.iron sees `Box.free` alone.
+DECLARED_ALL=$((25 + 3))
+DECLARED_RAYLIB=$((351 + 1))
 
 report() {
     local f="$1" out
@@ -60,6 +63,7 @@ expect "${rows}" "JsonNative.own_array"   "values>result, restructures(values)"
 expect "${rows}" "JsonNative.own_object"  "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.take_object" "keys>result, restructures(keys), values>result, restructures(values)"
 expect "${rows}" "JsonNative.small_object" "k1>result, v1>result, k2>result, v2>result"
+for m in Timer.update Timer.reset Box.free; do expect "${rows}" "${m}" "changes(self)"; done
 # The default is reported as such.
 expect "${rows}" "JsonNative.number_pair" "none"
 expect "${rows}" "Arena.save"             "none"

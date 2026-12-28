@@ -36,8 +36,8 @@
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_receiver.h"
 #include "analyzer/list_ownership.h"
-#include "analyzer/intrinsics.h"
 #include "analyzer/scope.h"
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
@@ -1030,13 +1030,9 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     ptrdiff_t count = arrlen(c.args);
     const Iron_MethodCallExpr *mc = n->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)n : NULL;
     if (mc && c.recv && !orders(type_of(c.recv))) {
-        const Iron_IntrinsicInfo *info =
-            mc->intrinsic ? iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic) : NULL;
-        bool builder = info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC) &&
-                       info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
-        const Iron_Type *t = behind(type_of(c.recv));
-        if (t && t->kind == IRON_TYPE_PTR) t = bare(t->ptr.pointee);
-        if (builder || iron_borrow_collection_method_changes(t, mc->method)) write_storage(h, c.recv);
+        /* (a declared method is a callee: its summary is read below) */
+        if (iron_builtin_receiver_use(type_of(c.recv), mc->method) == IRON_RECEIVER_CHANGED)
+            write_storage(h, c.recv);
     }
     int recv = c.recv ? 1 : 0;
     int first = c.decl && c.decl->kind == IRON_NODE_METHOD_DECL

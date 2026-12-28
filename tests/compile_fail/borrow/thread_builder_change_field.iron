@@ -1,0 +1,18 @@
+-- B7: a StringBuilder in a field of a global, changed by a function the task
+-- calls (#2586).
+object Page {
+    var text: StringBuilder
+    init() { self.text = StringBuilder.new() }
+}
+
+var page = Page()
+
+func add(n: Int) { page.text.push_int(n) }
+
+//iron:borrow
+func main() {
+    val t = spawn("t") { add(1) }
+    add(2)
+    await t
+    println("{page.text.len()}")
+}
