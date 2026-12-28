@@ -1100,6 +1100,26 @@ on, a change made by a callee under such a view is the hold of #2228
 (`VIEW_OF_PART`; the matrix of #2547, "A view of something an element
 owns, by how it is reached"); a default build accepts it (#2840).
 
+**A view taken after the write** (#2889). The flow B3 reads marks a value
+with every event that *may* change what it is a view of (`view_may_change`,
+which says yes for a lambda that writes through the view it is given), and
+keeps the value as it was made beside the marked one. The second walk says
+which of these events do. A view taken through a marked value
+(`val u = m[0].label.bytes()` after `put(m)`) took the mark over: the event
+was told of for `u`, a view of `gs[0].label`, which the write does end, and
+not only for `m`, a view of the list, which it does not. So a view taken
+again after a lambda had replaced the element was E0377. `taken_after`
+passes the marked values over where a view is taken through another one: at
+a place, by a call that returns it, and by a call that leaves it in a `var`
+view parameter. The view it is taken through is read there, so an event
+that ended that one is still an error, reported for that one. A name binding (the
+variable of a loop, the binding of a pattern) is not read as a view is and
+passes its marks on, as before. `test_view_taken_after_write_matrix`: who
+writes by how the view is taken and when, every body by every change of a
+global, and the writes made by an operand after `m` was read
+(`label_and(m, change())`), 1,961 programs. A default build stops 60 of
+them though they are right (#3239, `stops_now`).
+
 A writable view of a part that is taken through a view variable
 (`m[0].items.view_mut()`, written through in the statement or given to a
 function) is a view of a place under what `m` is a view of:
@@ -1344,7 +1364,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/borrow_ratchet.sh` (`test_borrow_ratchet`) | reasons on vouches (`vouch_reasons = true` and `"issue"`, `E0393` under check and build, kept by `iron fmt`, listed by `--report-borrow` in text and JSON), the ratchet (`E0392` below the minimum, a note above it, `--update-ratchet` raising and never lowering, not under build), unneeded vouches under it (`E0394`), and `borrow_check = "changed"`: changed, committed, `--borrow-base`, untracked files, new-vouch notes, flags overriding it, bad revisions and no repository |
 | `tests/integration/borrow_contracts.sh` (`test_borrow_contracts`) | `iron.borrow`: written sorted and deterministic, a widening is `E0390` at the function and not at the caller, the update moves it to the caller, narrowing, missing and extra contracts and another rules version make the file out of date (`E0391` under check, `W0625` under build), a vendored package's contract, a lower stamp, and the same stamps and summaries as the library's stub |
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
-| `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 31 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type that implements the library's interface or has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
+| `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4609,9 +4629,43 @@ no guard (#2390), and the read gave the bytes of no value. Three rules:
   `func inner(v: M?)` gives the place (`lent_optional_place`).
 
 A pointer to a part of the value, read after the place was left null, is
-stale (#2995). Not covered: an `M` that is no optional, given to an `M?`
-parameter, is wrapped into a copy of its bytes (#3180).
+stale (#2995).
 Test: `tests/integration/lent_optional_matrix.py`.
+
+**A `nocopy` object given where the parameter is `M?` (#3180).** `use(g)`
+for `func use(m: M?)` wrapped `g` into an optional on the caller's stack:
+the callee read a copy of the bytes, whose text and lists were released
+when the object was replaced under another name, and whose numbers were
+those of the call. Every other type that is lent was stopped at the change
+already, by the pin of its list or the guard of its part.
+
+The argument is now kept, pinned and given as for a parameter `m: M`: by
+the address of the caller's place (`lends_plain`, `call.args_plain`). The
+place has no flag beside its value, so the address says that it is no
+optional: its highest bit is set (`IRON_LENT_PLAIN_BIT`), and the callee
+masks it off before it reads. No signature changes, so function values,
+interfaces and libraries need nothing of their own. The emitter knows such
+a parameter, its slot and a borrow of it in a lambda or a task by
+`emit_lent_optional`:
+
+- a null check, `IRON_LENT_VALUE_CHECK`, a pin of the place and the
+  generation of a pointer into it ask `IRON_LENT_FLAG`, which for a plain
+  place is the address of a constant `true`;
+- the value is read through `IRON_LENT_PLACE`: it lies at the start of an
+  optional, so its address is the same for both;
+- given on or captured, the address goes as it came (`emit_given_addr`);
+- the guard of an operand (`$lent_guard`) covers `IRON_LENT_SIZE` bytes, and
+  what it records of the object is asked of the value, where there is one;
+- anywhere else the parameter is written as `IRON_LENT_READ`, a value: C
+  code that would take its address does not compile.
+
+Only the optional of an object declared `nocopy` is lent this way
+(`iron_type_lends_plain`). A parameter of a foreign function is not lent
+and gets the wrapped value as before.
+Cost: a mask at each read through such a parameter and a test of the bit at
+each null check; no copy of the object at the call.
+Test: `tests/integration/plain_in_optional_matrix.py`, which runs every
+program with both parameters and wants the same of both.
 
 **An element of a bounded vector given by address (#2483).** A bounded
 vector keeps its elements inline (`{ uint32_t len; T data[N]; }`), so a
@@ -6089,12 +6143,75 @@ a field of a list element, in a field behind two handles; a map, a set,
 each also behind a `shared` handle), each operation and each thing the block
 does (replace, grow, clear, read the length, read an element, a near
 miss): 668 programs, of which main at ab3f8ca3 reads freed memory in 191.
-`outcomes.txt` records the 141 that stop; the checker rejects all 141
-with `--borrow-check=strict`. Four cells are left for causes that are not
-a walk (`KNOWN`): a handle read back from the value that was stored after
-the release ran a block that assigned the global (#2804), and an
-assignment to a field, which drops the old value where it lies, through a
-handle the block lets go (#2805).
+`outcomes.txt` records those that stop (141 with #2009; 116 since #2805,
+where an assignment of the collection stores the new one first and the
+block may assign it again); the checker rejects all of them with
+`--borrow-check=strict`.
+
+**The place still names the value that is ending (#2805, with #2804,
+#2831, #2832 and the assignment of #2566).** A release was generated as if
+it ran no code of the program. The `drop` block it runs reaches the place
+under its own name, so it met the value that was ending there, and what
+the generated code had read before the block (a handle, the address of an
+element, the stored value) was used after it.
+
+- *Assignments.* When the release of the old value may run code
+  (`replaced_value_runs_code`), `$replaced(place, slot)` moves the value
+  out of the place (`IRON_REPLACED`, with the holds and guards on it, as
+  `$match_moved` does for an element), the new value is stored, a value
+  declared `nocopy` is asked about, and the old value is released out of
+  the slot last (`release_replaced` in `hir_to_lir.c`). Nothing the place
+  was reached through is used after the block, so no handle and no list has
+  to be kept. A place given as a descriptor (`<I>_replaced_ref`) or as a row of
+  a list in columns (`_replaced_ref`) is moved from where it lies. A release
+  that runs no code stays before the store, and its C is as it was.
+  `clear()` of a bounded vector moves its elements out in the same way.
+- *Reads after a release.* `run_store_load_elim` forgot what a global, a
+  reference parameter or an escaped slot holds at a call only; the release
+  of a handle whose object has code to run, a `free` and the end of an
+  arena are now the same.
+- *The end of the program.* `__iron_module_deinit` releases the globals
+  where they lie, because the `drop` block of a global may read the global.
+  The count of an object behind a handle is `IRON_RC_ENDING` while its glue
+  runs, so a retain and a release in it balance; a count that differs
+  afterwards stops the program. A part that ended is left as zero bytes
+  where a later part of the same value runs code (`IRON_SLOT_LEFT`), and so
+  is each global (`iron_ended_global`). The drop glue notes the values it is
+  ending (`IRON_ENDING_ENTER`, only once the globals are being released),
+  and an assignment or a `take()` of one of them, or of a part that has
+  ended, stops the program (`IRON_ENDING_CHECK`). A function value that
+  captured something is replaced by one that stops the program when it ends
+  (`iron_closure_end`); one that captured nothing stays as it is. Both are
+  left out of what is zeroed (`emit_value_left`), with the length of an
+  array of fixed size, the variant of an enum and the tag of an interface
+  value: zero bytes there are a call of address 0, an array of another
+  length, and the first variant or implementor in place of the one it was.
+
+`tests/integration/ending_place/matrix.py` (`test_ending_place_matrix_*`)
+writes one program for each kind of value (13), each place (a global, a
+field of one, behind one handle and two, in a field of a list element, a
+global given to a `var` parameter), an assignment and the end of the
+program, and what the block does (assigns the same place, replaces what it
+is reached through, uses it, a near miss): 533 programs. With main at
+4c87fc1f 46 of them make a memory error, 108 run a `drop` block twice or
+never and 56 crash. Now every assignment runs, 133 programs that change or
+call what is ending at the end of the program stop, and none that ran
+stops. `programs/` beside it holds the programs of the issues and the
+places the matrix lacks. One of them ended without an error before and
+stops now: a block that stores another handle to the object that is ending
+(`stops_handle_kept_at_end`). The handle outlived the object, and only
+because nothing read it was no freed memory read.
+
+A guard on a value a call was lent answers for a release at the address of
+the value. `iron_replaced_slow` moves the guards that lie in the value with
+it, leaves those against a change (the assignment asks them), and notes
+where the value lay, so that a guard on more than the value still answers
+when it is released from the slot; `IRON_REPLACED_END` drops the note.
+
+Left open: a `drop` block that holds a view of a list of its receiver
+while it calls something that grows the same list through the global, at
+the end of the program, where the global and `self` are one object
+(#2566, `borrow_view_read_gaps/drop_block_holds_view`).
 
 **What a value that is not copied owns (#2027).** A set, an optional
 list, map or set, an object, tuple, optional, enum or fixed array that
@@ -8257,6 +8374,18 @@ the rest, which is then lowered as the copy it was:
   An optional place narrowed by a null check (`if l.sh != null { match
   l.sh`) is held as the optional, and the binding is the value in what the
   hold yields (`__type_held`).
+- *Held where a view reads it (#3172):* an element of a view, or a part of
+  one (`v[0]`, `v[i].shape`, `v[i].rows.get(1)`), at its address in the
+  buffer the view is of (`subject_place_held`, which asks
+  `operand_keep_kind` as the operand of a call is asked, #2999). Such a
+  subject was a copy that was dropped, because an index of a view has no
+  address `operand_place_has_address` knows. The view and its index are
+  evaluated once, into bindings of their own (`lent_subject_view_once`),
+  so that a list further on can be pinned by its name and a `get` be
+  written as an index. The list the view is of is not pinned, since a view
+  names none: the hold follows the element when that list grows, and a
+  value the list releases is parked for the arm, so an arm that clears or
+  replaces the list runs where it stops by the name of the list.
 - *Lent without a hold of its own,* because something else keeps the
   value where it lies. What the value owns is still kept from its bytes
   for the match (`$lent_pin`, ended by `DROP_ENTRY_LENT_UNPIN`), so a
@@ -8502,9 +8631,7 @@ bindings written before the match would:
   reading it again runs nothing.
 
 A view is not bound: the subject is read through it once. A `heap` object
-is not freed, as a binding of one is not (manual, 6.2). Not covered: an
-element of interface type of a view of an array, which is copied and dropped
-also where the view has a name (#3172).
+is not freed, as a binding of one is not (manual, 6.2).
 
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
@@ -12691,8 +12818,10 @@ Not closed (each accepted with an invalid read before this change too):
   of): the clash is on a place the caller cannot name (#2565; closed by
   the rule for a handle that has no name, below);
 - a `drop` block that holds a view of its receiver while it calls
-  something that changes the global that is being replaced
-  (`borrow_view_read_gaps/drop_block_holds_view`, #2566).
+  something that changes the global that is ending
+  (`borrow_view_read_gaps/drop_block_holds_view`, #2566; since #2805 only
+  at the end of the program: a value that is replaced has left the global
+  before its block runs).
 
 Found by the probes of this change and not pinned by a fixture, each
 accepted before it too: an assignment to an interface, enum or optional
@@ -17128,6 +17257,41 @@ is not a view read after the call: the operand has none of the keep it has
 by the name of its list. That is #2998. The same for a pointer to such an
 element that is kept (`view_element_pointer_kept_*`).
 
+### Two parameters that are one place when the program runs (#3001)
+
+`func run(var a: Crate, var b: Crate) { val v = a.hs.view()  b.more()
+println(v[1].note) }`, called as `run(cs[i], cs[j])`. When `i == j` the view
+is read after its list has grown; when they differ the program is right, so
+an error of every build would refuse programs that run. A plain check
+accepted it and a default build read freed memory.
+
+The function cannot tell which call it runs for, as a function behind a
+function value cannot (above), and gets the same pin:
+`iron_lir_pin_views_over_calls` pins each view that is read later over every
+instruction that may change a place that is not the function's own, when
+`view_pin_params_overlap()` says two of its parameters may be one place. One
+of the two is a parameter the function changes its caller's place through (a
+`var` parameter, a receiver of a method that is not `readonly`, a handle,
+a writable view, whose elements it may give other values),
+and by their types the place of one may be, hold or lie in that of the other
+(`view_pin_type_has`: fields, elements, optionals, handles, type arguments;
+an enum with payloads and an interface value may hold anything). A view
+parameter counts as what its elements lie in. Two numbers are no such pair:
+giving a number another value frees nothing.
+
+The end of a value the function holds itself is one of those instructions
+(`view_pin_drops`): the element that `xs[i] = v` replaced, and what `pop()`
+or `take()` moved into a local, came out of the place the view may be of and
+are freed as locals. That holds for the functions a function value may run
+as well.
+
+A stop is exact, as for any pin: it is made where what the view reads is
+freed, moves or leaves its place, so two places that differ never stop.
+
+`tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
+whether the two are one place, and two pairs of views of which one is
+writable, 340 programs, each under valgrind.
+
 ### A change under a pointer to an element reached through a view (#2821)
 
 `two(v[0], grow(ys))` with `val v = ys.view()` and `func two(p: *Holder,
@@ -17266,11 +17430,10 @@ a view of a list inside an element when the outer list grows
 (`val v = ys[0].subs.view()`, `two(v[1], grow(ys))`: runs right,
 rejected by the rule of the operands with the checker only).
 
-**Not closed here** (it reads freed memory in a default build through a
-view, and is its own cause): the view itself read after the change, with
-no address held, in a function whose caller gives one object twice
-(`run(cs[0], cs[0])` with `b.more()` and then `v[1].note` in `run`: the
-rule of one thing given twice compares names, #3001). A pointer that
+The view itself read after the change, with no address held, in a
+function whose caller gives one object twice (`run(cs[0], cs[0])` with
+`b.more()` and then `v[1].note` in `run`) is "One place given for two
+names" (#3001), below. A pointer that
 outlives its call and an operand that nothing kept are the next section.
 An element of a bounded vector shifted by `remove` under the pointer
 (#3000) reads the element that is at the index then, which is what the
@@ -17316,6 +17479,69 @@ leaves alone: accepted by a plain check, clean under valgrind in two
 builds, E0377 with the checker at its marked lines. `compile_fail/view_carried_element_*.iron` are the
 pointer an inner call returns and the keeper made with `heap` (E0376
 beside it with the checker).
+
+### One place given for two names (#3001)
+
+`func run(var a: Crate, var b: Crate) { val v = a.hs.view()  b.more()
+println(v[1].note) }` is right by itself. The clash it records for its
+callers was reported at `run(cs[0], cs[0])` by the checker alone: places
+are compared without their subscripts (I4), so the report is the one
+`run(cs[0], cs[1])` gets, which runs right. The rule of every build for
+one thing given twice (E0328, `check_var_list_alias`) compares plain
+names, so an element, a field, `self` beside a parameter and a receiver
+given as an argument got past it, and a default build read freed memory.
+
+`given_twice()` (`borrow_structural.c`) looks at the two arguments as they
+are written: the one for the root of the clash's hold and the one for the
+root of its change. They are one place when the steps are the same down to
+one binding (or `self`): the same fields, and subscripts that have one
+value (`same_value`: a literal, a binding, a field or the length of one,
+arithmetic). A
+subscript that names a `var` or a field counts only when no call and no
+lambda stands in the arguments, since it could change the binding between
+the two readings. One argument may also lie in the other (`run(c, c.hs)`).
+Then the callee names the rest of the way itself: an element step there
+that both sides go through is an element nobody compared (`into(cs[0],
+cs)` with a change of `l[1]`), and nothing is said. The clash placed at the
+call then has `Hold.twice`, and `view_reached_unseen()` sends the report
+through the door of every build. It makes no report the checker does not
+make.
+
+Below one argument given twice the callee's own subscripts are not
+compared (`a.xs[0]` viewed, `b.xs[1]` changed, with `run(w.c, w.c)`): that
+is an error too, as it is for one name given twice. The rewrite is a
+`copy()`, or one parameter.
+
+A call is reported once, for the first clash it meets. `three(cs[0],
+cs[1], cs[0])` with a callee that changes its second and then its third
+parameter meets the one that may be right first; that is no last word
+(`report_ends()`, #2996), so the others are asked as well, and
+`view_reported()` promotes the report for the certain one.
+
+Left as it was: a value given to a parameter that is no `var`, whose lists
+the call pins (the program stops), a view the round of a loop keeps, a
+hold that is no view (a loop, an element given by address), which is
+pinned, and a view that nothing reads after the change but the return of a
+call that borrows an element through it without having its address for
+certain (`v[1].peek(b.more())`, `Clash.copied`): that element may be a copy
+made before the change, as #2821 says of the same call with nothing given
+twice. The flow of the views tells the two readings apart (`copied` of
+`Iron_ViewLive.live`), and one other reading after the change is enough.
+
+**Two arguments that may be one place and are not written so**:
+`run(cs[i], cs[j])` with `i == j` when the program runs, and two `shared`
+handles to one object (`run(s.c, t.c)`). An error of every build would
+refuse the programs where they differ. They stop at run time, at the pin of
+the view ("Two parameters that are one place when the program runs").
+
+**Tests.** `tests/integration/place_given_twice/matrix.py`: 243 programs,
+ten bodies by nineteen ways of writing one place twice and by near misses
+(two elements, two fields, a function that reads its view before the
+change, a change of another part). A break is E0377 in the three modes
+and, built with `--no-borrow-check`, makes an invalid read under valgrind;
+a near miss is accepted by a plain check and runs clean.
+`compile_fail/view_given_twice_*.iron` are in
+`borrow_view_read_memcheck.sh`.
 
 ### What lies in an interface value (#2609)
 

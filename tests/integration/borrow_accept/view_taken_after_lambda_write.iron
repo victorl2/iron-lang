@@ -1,0 +1,75 @@
+-- A view taken again after a lambda wrote through the writable view it was
+-- given is a view of what is there now (#2889): by a place, by a function
+-- that returns it, by a `var` view parameter, and in a loop.
+
+func make_name(i: Int) -> String {
+    return "name number {i} long enough for the heap"
+}
+
+object Quote {
+    var label: String
+    var n: Int
+    init(i: Int) {
+        self.label = make_name(i)
+        self.n = i
+    }
+}
+
+var quotes: [Quote] = [Quote(1), Quote(2)]
+
+func label_of(w: ViewMut[Quote]) -> Bytes {
+    return w[0].label.bytes()
+}
+
+func label_out(var d: Bytes, w: ViewMut[Quote]) {
+    d = w[0].label.bytes()
+}
+
+//iron:borrow
+func assigned_again() {
+    val put = func(w: ViewMut[Quote]) {
+        w[0] = Quote(7)
+    }
+    val m = quotes.view_mut()
+    var v = m[0].label.bytes()
+    println("{v[12]}")
+    put(m)
+    v = m[0].label.bytes()
+    println("{v[12]}")
+}
+
+//iron:borrow
+func by_a_call() {
+    var mine = [Quote(3), Quote(4)]
+    val put = func(w: ViewMut[Quote]) {
+        w[0].label = make_name(8)
+    }
+    val m = mine.view_mut()
+    put(m)
+    val u = label_of(m)
+    println("{u[12]}")
+    put(m)
+    var d = "zz".bytes()
+    label_out(d, m)
+    println("{d[12]}")
+}
+
+//iron:borrow
+func every_round() {
+    var mine = [Quote(5), Quote(6)]
+    val m = mine.view_mut()
+    for i in range(3) {
+        func(w: ViewMut[Quote]) {
+            w[0] = Quote(w[0].n + 1)
+        }(m)
+        val u = m[0].label.bytes()
+        println("{u[12]}")
+    }
+}
+
+func main() {
+    assigned_again()
+    by_a_call()
+    every_round()
+    println("end")
+}

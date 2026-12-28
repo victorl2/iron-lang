@@ -1,0 +1,44 @@
+-- At the end of the program a block calls function values that ended before
+-- it runs. What captured nothing can still be called, wherever it lies.
+func plain(i: Int) -> Int { return i + 1 }
+object Last {
+    var k: Int
+    init() { self.k = 1 }
+    drop { println("named {named(1)} lambda {lambda(1)} fixed {fixed(1)}")
+        println("field {held.f(1)} inner {held.inner.f(1)} text '{held.text}'")
+        val (f, text) = pair
+        println("tuple {f(1)} '{text}' array {both[0](1)} {both[1](1)}")
+        println("part {parts.a.f(1)}") }
+}
+object Inner { var f: func(Int) -> Int
+    init(f: func(Int) -> Int) { self.f = f } }
+object Held {
+    var f: func(Int) -> Int
+    var inner: Inner
+    var text: String
+    init() { self.f = plain
+        self.inner = Inner(func(i: Int) -> Int { return i + 20 })
+        self.text = "a text long enough for the heap {plain(1)}" }
+}
+object Part { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("part {self.n}: {parts.a.f(1)} {parts.g(1)}") } }
+object Parts {
+    var p: Part
+    var g: func(Int) -> Int
+    var a: Inner
+    init() { self.p = Part(3)  self.g = plain
+        self.a = Inner(plain) }
+}
+var last = Last()
+var named = plain
+val lambda = func(i: Int) -> Int { return i + 10 }
+var fixed = plain
+var held = Held()
+var pair = (plain, "a text long enough for the heap {plain(2)}")
+var both: [func(Int) -> Int; 2] = [plain, plain]
+var parts = Parts()
+func main() {
+    fixed = func(i: Int) -> Int { return i + 5 }
+    println("start")
+}
