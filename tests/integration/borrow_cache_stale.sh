@@ -219,12 +219,12 @@ for edit in written global lambda parameter field; do
 done
 
 # ── What the turns of a parallel `for` do to globals (#2325) ───────────────
-# A build with no marker and no `borrow_check`: `main` runs `bump` in the
+# A build with no marker and `borrow_check = "off"`: `main` runs `bump` in the
 # turns of a parallel `for`, and `bump` writes a global. The loop is an
 # error (E0380) unless a lock could order the turns, and whether one could
 # is read from outside `main` and `bump`: the type of a global that `bump`
 # names, and what a function two calls down does.
-printf '[package]\nname = "stale"\nversion = "0.1.0"\n' > iron.toml
+printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "off"\n' > iron.toml
 turns_with() {   # $1: the type of Desk.gate  $2: its value  $3: the body of `side`
     cat > src/main.iron <<IRON
 func eat(n: Int) {

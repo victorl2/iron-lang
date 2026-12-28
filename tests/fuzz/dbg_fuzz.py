@@ -207,7 +207,7 @@ def parse_output(stdout):
 
 
 def build(ironc, src, binary):
-    r = subprocess.run([ironc, "build", src, "--debug", "-o", binary], capture_output=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "-o", binary], capture_output=True,
                        text=True, timeout=300)
     if r.returncode != 0:
         raise Fail("build failed:\n" + (r.stdout + r.stderr)[-3000:])
@@ -448,7 +448,7 @@ def run_step(area, seed, ironc, iron, outdir, adapter):
     with open(tsrc, "w") as f:
         f.write(twin)
     tbin = os.path.join(work, "twin")
-    r = subprocess.run([ironc, "build", tsrc, "-o", tbin], capture_output=True, text=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", tsrc, "-o", tbin], capture_output=True, text=True,
                        timeout=300)
     if r.returncode != 0:
         raise Fail("twin build failed:\n" + (r.stdout + r.stderr)[-3000:])

@@ -308,16 +308,16 @@ def run_one(args):
     with open(path, 'w') as fh:
         fh.write(src)
     exe = os.path.join(work, name + '.bin')
-    for mode in ((), ('--borrow-check=on',), ('--borrow-check=strict',)):
+    for mode in (('--borrow-check=off',), ('--borrow-check=on',), ('--borrow-check=strict',)):
         chk = subprocess.run([ironc, 'check', *mode, path], capture_output=True, text=True, timeout=120)
         if chk.returncode != 0:
             # where the checker runs it may see the pointer go stale
             text = chk.stdout + chk.stderr
-            if mode and 'error[E03' in text and 'error[E02' not in text and 'error[E00' not in text:
+            if '--borrow-check=off' not in mode and 'error[E03' in text and 'error[E02' not in text and 'error[E00' not in text:
                 continue
             return name, 'check', f'{" ".join(mode) or "default"}: {text[:600]}'
     flags = ['--release'] if release else []
-    bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+    bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, *flags, '-o', exe], capture_output=True, text=True,
                          timeout=300, cwd=work)
     if bld.returncode != 0:
         return name, 'build', (bld.stdout + bld.stderr)[:600]
@@ -400,7 +400,7 @@ def library_cells(ironc, work, only, valgrind):
     with open(os.path.join(lib, 'src', 'lib.iron'), 'w') as fh:
         fh.write(LIBRARY)
     env = dict(os.environ, PATH=os.path.dirname(ironc) + os.pathsep + os.environ.get('PATH', ''))
-    bld = subprocess.run([iron, 'build'], capture_output=True, text=True, timeout=300, cwd=lib, env=env)
+    bld = subprocess.run([iron, 'build', '--borrow-check=off'], capture_output=True, text=True, timeout=300, cwd=lib, env=env)
     stub = os.path.join(lib, 'target', 'keeper.iron-stub')
     if bld.returncode != 0 or not os.path.exists(stub):
         return [('library', 'build', (bld.stdout + bld.stderr)[:600])], 0, 0
@@ -417,7 +417,7 @@ def library_cells(ironc, work, only, valgrind):
             fh.write(f'-- @file: "{name}.iron" @line: 1\n')
             fh.write(LIBRARY_APP % (call, change))
         exe = os.path.join(lib, 'target', name + '.bin')
-        bld = subprocess.run([ironc, 'build', '--packed-source', packed, '-L.', '-lkeeper', '-o', exe],
+        bld = subprocess.run([ironc, 'build', '--borrow-check=off', '--packed-source', packed, '-L.', '-lkeeper', '-o', exe],
                              capture_output=True, text=True, timeout=300, cwd=os.path.join(lib, 'target'), env=env)
         if bld.returncode != 0:
             out.append((name, 'build', (bld.stdout + bld.stderr)[:600]))
@@ -470,7 +470,7 @@ def site_cell(ironc, work, only):
         with open(path, 'w') as fh:
             fh.write(SITE)
         exe = os.path.join(d, name + '.bin')
-        bld = subprocess.run([ironc, 'build', path, *flags, '-o', exe], capture_output=True, text=True,
+        bld = subprocess.run([ironc, 'build', '--borrow-check=off', path, *flags, '-o', exe], capture_output=True, text=True,
                              timeout=300, cwd=d)
         if bld.returncode != 0:
             out.append((name, 'build', (bld.stdout + bld.stderr)[:600]))

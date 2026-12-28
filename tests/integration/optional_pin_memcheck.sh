@@ -14,7 +14,7 @@
 #       twice or that a pointer names, a task the callee waits for): the
 #       program
 #       stops after printing "before", without a memory error, in the
-#       default build, the release build and with --borrow-check=strict
+#       unchecked build, the release build and with --borrow-check=strict
 #       (where the checker may reject the call with E0377 instead).
 #       Built by the compiler before the fix these read the bytes of no
 #       value (a wrong number, a null handle, a null function value).
@@ -30,6 +30,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "optional_pin_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"

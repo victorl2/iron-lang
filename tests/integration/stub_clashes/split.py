@@ -44,7 +44,7 @@ KNOWN = {
     'view_read_by_function_value_given_places_kept_in_callee_object': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_tuple': 'on',
     'view_read_by_function_value_given_places_kept_in_callee_var': 'on',
-    'view_read_by_lambda_given_places_kept_in_callee': 'default,on',
+    'view_read_by_lambda_given_places_kept_in_callee': 'off,on',
     # Rejected against the stub alone: the rule on operands takes the receiver
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
@@ -119,7 +119,7 @@ def compare(build, path, work):
     for _ in range(2):
         with open(os.path.join(work, 'src', 'lib.iron'), 'w') as f:
             f.write(lib)
-        p = run([os.path.join(build, 'iron'), 'build'], cwd=work, env=env)
+        p = run([os.path.join(build, 'iron'), 'build', '--borrow-check=off'], cwd=work, env=env)
         if p.returncode == 0 and os.path.exists(stub_path):
             break
         if 'E0280' not in p.stdout:
@@ -137,7 +137,7 @@ def compare(build, path, work):
     with open(whole, 'w') as f:
         f.write(lib + '\n' + app)
     differs = []
-    for mode, flags in (('default', []), ('on', ['--borrow-check=on'])):
+    for mode, flags in (('off', ['--borrow-check=off']), ('on', ['--borrow-check=on'])):
         source = codes(run([ironc, 'check', *flags, whole]))
         through = codes(run([ironc, 'check', *flags, '--packed-source', packed]))
         # Something else is wrong with the program once it is split (a field

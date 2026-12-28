@@ -158,7 +158,7 @@ def run(args):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(src)
-    b = subprocess.run([ironc, 'build', 'p.iron', '-o', './p.bin'], cwd=d, capture_output=True, text=True, timeout=300)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', './p.bin'], cwd=d, capture_output=True, text=True, timeout=300)
     if b.returncode != 0 or not os.path.exists(os.path.join(d, 'p.bin')):
         return 'BUILD ' + (b.stderr or b.stdout)[:600]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=99', './p.bin'], cwd=d, capture_output=True, text=True,
