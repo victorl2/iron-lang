@@ -2897,6 +2897,19 @@ if(NOT WIN32)
         set_tests_properties(test_iface_list_reverse PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
+    # A list of a library's objects that a library function returns
+    # (#2967): each program of tests/integration/library_object_lists
+    # releases its elements as the one-source build does, in four builds
+    # under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_object_lists_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/library_object_lists_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_library_object_lists_memcheck PROPERTIES
+            LABELS "integration;memcheck" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "library_object_lists_memcheck (OK|SKIPPED)")
+    endif()
     # A `pub var` field given a new value is set in place (#2880): the
     # programs of tests/integration/pub_var_store, with and without `pub`,
     # and linked to a library whose methods replace the field, print their
@@ -4959,6 +4972,17 @@ if(Python3_EXECUTABLE)
             --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_runtime)
     set_tests_properties(prog_fuzz_borrow PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600)
+    # Mutations whose required outcome is known (#3342, pf_mutpair.py): a
+    # `free` before the last use, an inverted guard, `<=` for `<`. Every
+    # mutant must be refused, stop with its message or fail its test, in the
+    # default mode and with the borrow checker off and on. A short window
+    # here; the long runs are by hand and on the fuzz station
+    # (docs/dev/fuzzing.md).
+    add_test(NAME prog_fuzz_mutpair
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            mutpair $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_mutpair 1 40 -j4)
+    set_tests_properties(prog_fuzz_mutpair PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 3600)
     # The same oracle over operands read in place and changed by a later
     # operand of the same operation (#1522): seeds of their own, so the
     # programs above stay what they were. A break the checker accepts and a
@@ -6239,11 +6263,13 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "iface_readonly_implementor OK")
     endif()
-    add_test(NAME test_iface_readonly_implementor_library
-        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
-    set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
-        LABELS "codegen;borrow" TIMEOUT 300
-        PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
+    if(NOT WIN32)
+        add_test(NAME test_iface_readonly_implementor_library
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/iface_readonly_implementor/library.sh $<TARGET_FILE:iron>)
+        set_tests_properties(test_iface_readonly_implementor_library PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300
+            PASS_REGULAR_EXPRESSION "iface_readonly_implementor_library OK")
+    endif()
     # A round under a method of its own element, a loop over an array or a
     # bounded vector and a by-value parameter read a number the method
     # writes the same way whatever the layout of the implementor (#2490),
@@ -8661,6 +8687,14 @@ if(NOT WIN32)
                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
   set_tests_properties(debug_tuple_names PROPERTIES TIMEOUT 120
     ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1:detect_stack_use_after_return=1")
+endif()
+# A --debug build names enums, optionals, maps and tuples for the debugger
+# after their declaration (#2492).
+if(NOT WIN32)
+  add_test(NAME debug_type_anchors
+           COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/debug/debug_type_anchors.sh
+                   $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+  set_tests_properties(debug_type_anchors PROPERTIES TIMEOUT 600)
 endif()
 # A generic instance's statements keep their own lines in a --debug build
 # (#722).
