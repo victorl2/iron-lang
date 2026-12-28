@@ -512,6 +512,14 @@ static int ironc_command(int argc, char **argv) {
                         argv[i] + 12);
                 return 1;
             }
+        } else if (strncmp(argv[i], "--caps-limit=", 13) == 0) {
+            /* Written by `iron` from the [vendor.NAME] tables of iron.toml:
+             * vendor/<name>/=<list>. */
+            if (!iron_caps_config_add_limit_arg(argv[i] + 13)) {
+                fprintf(stderr, "error: --caps-limit takes vendor/<name>/=<capabilities>, not '%s'\n",
+                        argv[i] + 13);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
             iron_borrow_config_set_default(IRON_BORROW_ON);
             iron_borrow_config_set_waived(false);
