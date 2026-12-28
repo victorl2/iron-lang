@@ -28,8 +28,9 @@
  *   - anything that starts a task or evaluates at compile time: the thread
  *     rule asks what every function does, an evaluation runs bodies;
  *   - a changed file with something in it, now or before, that applies
- *     without being named: an import, a `drop` or `copy` block, a method of
- *     every list, something added to a library type, a library's name;
+ *     without being named: a `drop` or `copy` block, a method of every list,
+ *     something added to a library type, a library's name;
+ *   - a file that is gone, which another may import;
  *   - a changed file that the initializer of a global runs, or one with an
  *     initializer that runs something of another file (E0345).
  *

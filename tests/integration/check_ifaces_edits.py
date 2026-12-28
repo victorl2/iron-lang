@@ -70,6 +70,9 @@ def cut(rng, lines, most):
     for k, (a, b) in enumerate(parts):
         at = k * n // len(parts) if rng.random() < 0.7 else rng.randrange(n)
         files[at][1] += [l for l in lines[a:b] if not l.startswith("import ")]
+    for name, text in files:
+        if rng.random() < 0.3:
+            text.insert(0, "import " + rng.choice(files)[0].split("/")[-1][:-5])
     return files
 
 
