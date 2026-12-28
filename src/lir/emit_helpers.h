@@ -669,9 +669,9 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type);
 void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
 
 /* Phase 33 STDLIB-08 (Plan 33-05): synthesize the per-T Channel glue.
- *   - Iron_Channel_<T>_send(Iron_Channel*, T)  heap-boxes the value, enqueues
- *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T dequeues, unboxes, frees
- * Iron_Channel_<T>_new is the bare runtime Iron_channel_create(capacity).
+ *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
+ *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
+ *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 

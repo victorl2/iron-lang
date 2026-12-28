@@ -1446,9 +1446,9 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     if (!esc_copy) iron_oom_abort("emit_helpers.c:emit_ensure_channel esc_copy");
     arrput(ctx->emitted_channels, esc_copy);
 
-    /* send heap-boxes the value (the runtime ring stores void*); recv unboxes
-     * and frees the box, moving the item out. Channel[T](capacity) is the
-     * runtime's Iron_channel_create_i64, which checks the capacity. */
+    /* send moves the value into a slot of the ring and recv moves it out.
+     * `_new` is a macro, so that the runtime is told the Iron line of the
+     * `Channel[T](capacity)` whose capacity it refuses. */
     /* Items still queued when the channel goes away are dropped. */
     const char *drop_v = res_elem_stmt(ctx, elem_type, "(*v)", true);
     if (*drop_v) {
@@ -1463,21 +1463,19 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
 
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "/* Phase 33 STDLIB-08: Channel[%s] per-T glue */\n"
+        "#define Iron_Channel_%s_new(capacity) Iron_channel_create_of((capacity), sizeof(%s))\n"
         "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value) {\n"
-        "    %s *box = (%s *)iron_mem_alloc(sizeof(%s));\n"
-        "    if (!box) iron_oom_abort(\"Channel send\");\n"
-        "    *box = value;\n"
-        "    Iron_channel_send(*ch, box);\n"
+        "    Iron_channel_put(*ch, &value);\n"
         "}\n"
         "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch) {\n"
-        "    %s *box = (%s *)Iron_channel_recv(*ch);\n"
-        "    %s out = *box;\n"
-        "    iron_mem_free(box);\n"
+        "    %s out;\n"
+        "    Iron_channel_take(*ch, &out);\n"
         "    return out;\n"
         "}\n",
         /* comment */ elem_c,
-        /* _send */   esc, elem_c, elem_c, elem_c, elem_c,
-        /* _recv */   elem_c, esc, elem_c, elem_c, elem_c);
+        /* _new */    esc, elem_c,
+        /* _send */   esc, elem_c,
+        /* _recv */   elem_c, esc, elem_c);
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
