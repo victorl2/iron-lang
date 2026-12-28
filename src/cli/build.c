@@ -1072,12 +1072,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
     }
+    /* The same level with and without --release: a release build used to
+     * append -O2, which made it the slower of the two. */
     argv_buf[ai++] = "-O3";
-    if (opts.release) {
-        /* Phase 2: --release appends -O2 to native builds; clang's last-wins
-         * argv parsing means this overrides the -O3 above. */
-        argv_buf[ai++] = "-O2";
-    }
     /* --debug (#312): debug info at -O0, so variables stay inspectable and
      * the #line directives in the generated C map stepping to Iron lines.
      * Last wins over the -O3 above. */
@@ -1426,9 +1423,9 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
         argv_buf[ai++] = iron_toolchain_sysroot();
     }
     argv_buf[ai++] = "-c";
-    /* Default unoptimized; --release adds -O2 (matches bin path). */
+    /* Default unoptimized; --release adds -O3 (matches bin path). */
     if (opts.release) {
-        argv_buf[ai++] = "-O2";
+        argv_buf[ai++] = "-O3";
     } else {
         argv_buf[ai++] = "-O0";
     }
@@ -1791,7 +1788,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         cc[ci++] = "-fno-eliminate-unused-debug-types";
         cc[ci++] = "-fno-omit-frame-pointer";
     } else {
-        cc[ci++] = opts.release ? "-O2" : "-O3";
+        cc[ci++] = "-O3";
     }
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
