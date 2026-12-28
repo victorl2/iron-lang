@@ -258,6 +258,9 @@ typedef enum {
 } Iron_Temporaries;
 void iron_borrow_blocks_of_temporaries(const Iron_Node *n, Iron_Temporaries which,
                                        const Iron_Node ***out);
+/* Those of the value of `n` when it is a temporary, which nothing takes
+ * over: none for a place. */
+void iron_borrow_blocks_of_temporary(const Iron_Node *n, const Iron_Node ***out);
 /* Those of the temporaries a `match` on `subject` keeps to its end beside the
  * value it is on: what a view or a pointer without a name, which the subject
  * is read through, is of (#3142). */

@@ -114,7 +114,8 @@ STARTER = {
 # Correct programs that the checked modes refuse, and why. A function value
 # nothing names is taken to write what it is given, and a function that starts
 # a task is taken to start it where it is named, so the call it is given to
-# comes after that start.
+# comes after that start. A call that is given a value with a handle in it is
+# taken to use the object, whatever the blocks of the value do.
 OVER = {
     'function.given.global.both_read', 'function.given.list.both_read', 'function.given.list_callee.both_read',
     'function.given.param_arg.both_read', 'function.held.param_lambda.both_read',
@@ -124,7 +125,11 @@ OVER = {
     'function.starter.param_global.other',
     'function.starter.field.before', 'function.starter.field.both_read',
     'function.starter.list.before', 'function.starter.list.both_read',
-}
+    'block.copy.push.starts_read', 'block.copy.closure.starts_read', 'block.copy.closure.starts_other',
+} | {f'block.copy.{how}.{cell}' for how in ('argument', 'field', 'push', 'closure', 'returned')
+     for cell in ('both_read', 'apart')
+} | {f'block.drop.{how}.{cell}' for how in ('argument', 'nested', 'map', 'map_put', 'field_set', 'interface', 'closure')
+     for cell in ('both_read', 'apart')}
 
 
 def put(pair, text):
@@ -166,9 +171,174 @@ def functions():
     return bad, good
 
 
+# Where a `drop` block runs on a value made with {}: `D` holds a handle and its
+# block is the code under test. The block has run once the text is over.
+DROPS = {
+    'scope':      'if true {\n    val x = D(%s, 1)\n    println("in")\n}',
+    'loop_scope': 'for i in range(2) {\n    val x = D(%s, 1)\n    println("in {i}")\n}',
+    'temporary':  'D(%s, 1)',
+    'argument':   'see(D(%s, 1))',
+    'field_read': 'println("{D(%s, 1).n}")',
+    'nested':     'if true {\n    val x = Outer(D(%s, 1), 2)\n    println("in {x.n}")\n}',
+    'list':       'if true {\n    val x = [D(%s, 1)]\n    println("in {x.len()}")\n}',
+    'map':        'if true {\n    var m = Map[Int, D]()\n    m.put(1, D(%s, 1))\n}',
+    'assigned':   'var x = D(%s, 1)\nx = D(shared Cell(5), 1)',
+    'optional':   'var x: D? = D(%s, 1)\nx = null',
+    'element':    'var x = [D(%s, 1)]\nx[0] = D(shared Cell(5), 1)',
+    'clear':      'var x = [D(%s, 1)]\nx.clear()',
+    'set':        'var x = [D(%s, 1)]\nx.set(0, D(shared Cell(5), 1))',
+    'remove':     'var x = [D(%s, 1)]\nx.remove(0)',
+    'map_put':    'var m = Map[Int, D]()\nm.put(1, D(%s, 1))\nm.put(1, D(shared Cell(5), 1))',
+    'field_set':  'var x = Outer(D(%s, 1), 2)\nx.d = D(shared Cell(5), 1)',
+    'shared':     'if true {\n    val x = shared D(%s, 1)\n    println("in {x.n}")\n}',
+    'heap':       'val x = heap D(%s, 1)\nfree x',
+    'enum':       'if true {\n    val x = Slot.Has(D(%s, 1))\n    println("in")\n}',
+    'interface':  'if true {\n    val x: Shape = D(%s, 1)\n    println("in {x.area()}")\n}',
+    'tuple':      'if true {\n    val x = (D(%s, 1), 1)\n    println("in")\n}',
+    'closure':    'if true {\n    val x = D(%s, 1)\n    val f = func() { println("{x.n}") }\n    f()\n}',
+    'callee':     'make(%s)',
+    'deep':       'deeper(%s)',
+    'returned':   'if true {\n    val x = build(%s)\n    println("in {x.n}")\n}',
+    'method':     'var r = R(1)\nr.make(%s)',
+    'early':      'early(%s, true)',
+    'defer':      'if true {\n    val x = D(%s, 1)\n    defer println("bye")\n    println("in {x.n}")\n}',
+    'match':      'match Slot.Has(D(%s, 1)) {\n    Slot.Has(d) -> { println("has {d.n}") }\n    Slot.Empty -> { println("none") }\n}',
+}
+
+BLOCK_TYPES = '''interface Shape { readonly func area() -> Int }
+object D impl Shape {
+    val c: shared Cell
+    val n: Int
+    readonly func area() -> Int { return self.n }
+    %s { %s }
+}
+object Outer {
+    var d: D
+    val n: Int
+    init(d: D, n: Int) {
+        self.d = d
+        self.n = n
+    }
+}
+enum Slot { Has(D), Empty }
+func see(d: D) { println("see {d.n}") }
+func make(c: shared Cell) {
+    val x = D(c, 1)
+    println("make {x.n}")
+}
+func deeper(c: shared Cell) { make(c) }
+func build(c: shared Cell) -> D {
+    val x = D(c, 1)
+    println("build {x.n}")
+    return x
+}
+func early(c: shared Cell, b: Bool) {
+    val x = D(c, 1)
+    if b { return }
+    println("late {x.n}")
+}
+object R {
+    val n: Int
+    func make(c: shared Cell) {
+        val x = D(c, 1)
+        println("make {x.n}")
+    }
+}
+'''
+
+# Where a `copy` block runs on `p`, made with the object under test.
+COPIES = {
+    'val':      'val q = p',
+    'argument': 'println("{keep(p)}")',
+    'field':    'val h = Outer(p, 2)',
+    'element':  'val l = [p]',
+    'push':     'var l: [D] = []\nl.push(p)',
+    'read_out': 'val l = [p]\nval q = l[0]',
+    'closure':  'val f = func() { println("{p.n}") }\nf()',
+    'assigned': 'var q = D(shared Cell(3), 1)\nq = p',
+    'optional': 'val q: D? = p',
+    'payload':  'val q = Slot.Has(p)',
+    'task':     'val t2 = spawn("t2") { return p.n }\nprintln("{await t2}")',
+    'returned': 'val q = pass(p)',
+    'copy':     'val q = p.copy()',
+}
+COPY_HELP = 'func keep(d: D) -> Int {\n    val k = d\n    return k.n\n}\nfunc pass(d: D) -> D { return d }\n'
+
+
+# Where a task runs the block of `p`, or of a value it makes.
+IN_TASK = {
+    'captured':  'val t = spawn("t") { println("{p.n}") return 0 }',
+    'local':     'val t = spawn("t") { val x = p println("{x.n}") return 0 }',
+    'made':      'val t = spawn("t") { val x = D(cell, 1) println("{x.n}") return 0 }',
+    'temporary': 'val t = spawn("t") { see(D(cell, 1)) return 0 }',
+    'callee':    'val t = spawn("t") { make(cell) return 0 }',
+    'list':      'val t = spawn("t") { var l = [p] l.clear() println("{l.len()}") return 0 }',
+}
+
+
+def blocks():
+    bad, good = {}, {}
+    mk = 'val cell = shared Cell(0)\n'
+    start = 'val e = self.c spawn("t") { println("{look(e)}") }'
+    beside = 'val t = spawn("t") { println("{look(cell)}") return 0 }\n'
+    writer = 'val t = spawn("t") { add(cell) return 0 }\n'
+    for kind, table in (('drop', DROPS), ('copy', COPIES)):
+        for how, text in table.items():
+            def types(code, kind=kind):
+                return BLOCK_TYPES % (kind, code) + (COPY_HELP if kind == 'copy' else '')
+            pre = 'val p = D(cell, 1)\n' if kind == 'copy' else ''
+            run = text.replace('%s', 'cell')
+            far = text.replace('%s', 'shared Cell(8)')
+            n = f'block.{kind}.{how}'
+            bad[f'{n}.starts'] = program(mk + pre + run + '\nadd(cell)', types(start))
+            bad[f'{n}.writes'] = program(mk + pre + beside + run + '\nawait t', types('self.c.v += 1'))
+            bad[f'{n}.reads'] = program(mk + pre + writer + run + '\nawait t', types('println("{self.c.v}")'))
+            # The same with nothing but the block to find: the value is made
+            # before the task starts.
+            if kind == 'drop' and 'D(%s, 1)' in text and how not in ('temporary', 'field_read'):
+                pre, run = 'val p = D(cell, 1)\n', text.replace('D(%s, 1)', 'p')
+                bad[f'{n}.writes_alone'] = program(mk + pre + beside + run + '\nawait t', types('self.c.v += 1'))
+                bad[f'{n}.reads_alone'] = program(mk + pre + writer + run + '\nawait t', types('println("{self.c.v}")'))
+            if kind == 'copy' or ('D(%s, 1)' in text and how not in ('temporary', 'field_read')):
+                good[f'{n}.both_read'] = program(mk + pre + beside + run + '\nawait t', types('println("{self.c.v}")'))
+                good[f'{n}.apart'] = program(mk + pre + writer + run + '\nawait t', types('println("over")'))
+            if kind == 'drop':
+                pre, run = '', text.replace('%s', 'cell')
+            good[f'{n}.joined'] = program(mk + pre + beside + 'await t\n' + run, types('self.c.v += 1'))
+            good[f'{n}.starts_read'] = program(mk + pre + run + '\nprintln("{look(cell)}")', types(start))
+            good[f'{n}.starts_ended'] = program(mk + pre + run + '\nadd(cell)',
+                                                types(start.replace('spawn', 'val t = spawn') + ' await t'))
+            pot = 'val b = shared Pot(0)\n'
+            good[f'{n}.starts_other'] = program(pot + mk + pre + run + '\npour(b)', types(start))
+            if kind == 'drop':
+                good[f'{n}.before'] = program(mk + 'add(cell)\n' + run, types(start))
+            if '%s' in text:
+                good[f'{n}.other_object'] = program(mk + beside + far + '\nawait t', types('self.c.v += 1'))
+    # The task that runs the block, beside the object's own name.
+    for how, text in IN_TASK.items():
+        n = f'block.task.{how}'
+        for kind in ('drop', 'copy') if how in ('local', 'list') else ('drop',):
+            def types(code, kind=kind):
+                return BLOCK_TYPES % (kind, code)
+            mk = 'val cell = shared Cell(0)\nval p = D(cell, 1)\n'
+            bad[f'{n}.{kind}_writes'] = program(mk + text + '\nprintln("{look(cell)}")\nawait t', types('self.c.v += 1'))
+            bad[f'{n}.{kind}_reads'] = program(mk + text + '\nadd(cell)\nawait t', types('println("{self.c.v}")'))
+            good[f'{n}.{kind}_joined'] = program(mk + text + '\nawait t\nadd(cell)', types('self.c.v += 1'))
+            if how not in ('made', 'temporary', 'callee'):
+                good[f'{n}.{kind}_both_read'] = program(mk + text + '\nprintln("{look(cell)}")\nawait t', types('println("{self.c.v}")'))
+                good[f'{n}.{kind}_apart'] = program(mk + text + '\nadd(cell)\nawait t', types('println("over")'))
+    # The object of a global, in the block and by a name in the task.
+    for how, code in (('field', 'self.c.v += 1'), ('global', 'g.v += 1')):
+        text = 'val a = g\nval p = D(%s, 1)\nval t = spawn("t") { println("{look(a)}") return 0 }\nif true { val q = p println("{q.n}") }\nawait t'
+        given = 'g' if how == 'field' else 'shared Cell(1)'
+        bad[f'block.global.{how}.writes'] = program(text % given, BLOCK_TYPES % ('drop', code))
+        good[f'block.global.{how}.both_read'] = program(text % given, BLOCK_TYPES % ('drop', 'println("{' + code[:-5] + '}")'))
+    return bad, good
+
+
 def cells_of():
     bad, good = {}, {}
-    for part in (functions,):
+    for part in (functions, blocks):
         b, g = part()
         bad.update(b)
         good.update(g)

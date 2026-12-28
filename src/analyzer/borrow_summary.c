@@ -1,5 +1,6 @@
 /* borrow_summary.c — function summaries: the declared ones of bodyless
  * functions (`//iron:summary`) and their validation (#964). */
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_receiver.h"
 #include "analyzer/generics.h"
@@ -1514,6 +1515,8 @@ const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const 
         return (d && d->kind == IRON_NODE_FUNC_DECL && sym->sym_kind == IRON_SYM_FUNCTION) ? d : NULL;
     }
     if (call->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_Node *block = iron_borrow_run_block(call);
+    if (block) return block;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     if (!mc->object || !mc->method || mc->intrinsic || mc->is_memberwise ||
         mc->is_builtin_copy || mc->is_builtin_to_string ||

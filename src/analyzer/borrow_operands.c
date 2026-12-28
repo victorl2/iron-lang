@@ -61,6 +61,7 @@
 
 #include "analyzer/view_check.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_stub.h"
@@ -306,6 +307,7 @@ static void forget_given(void);
 static void forget_tasks(void);
 
 void iron_borrow_operand_forget(void) {
+    iron_borrow_runs_forget();
     forget_stub_changes();
     forget_rounds();
     forget_during();
@@ -2279,6 +2281,10 @@ static void add_temporary(const Iron_Node *n, bool copied_only, const Iron_Node 
         held_by_val(((const Iron_MethodCallExpr *)n)->object))
         return;
     add_blocks(blocks_of(t), out);
+}
+
+void iron_borrow_blocks_of_temporary(const Iron_Node *n, const Iron_Node ***out) {
+    add_temporary(n, false, out);
 }
 
 typedef struct { const Iron_Node *kept; const Iron_Node ***out; } Temporaries;

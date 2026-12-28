@@ -40,6 +40,7 @@
 #include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
+#include "analyzer/borrow_runs.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
@@ -925,6 +926,7 @@ static void enter_function(Lent *c, Iron_BorrowFunc *fn) {
     forget_followed(c);
     c->fn = fn;
     c->scope = fn->decl;
+    if (c->blocks) iron_borrow_runs_read(c->summaries, fn->decl);
     Parents p = { &c->parents, NULL, c };
     Iron_Visitor v = { &p, parents_visit, parents_post };
     iron_ast_walk((Iron_Node *)fn->decl, &v);
@@ -1398,7 +1400,29 @@ static void use_name(Doing *d, Iron_Node *id) {
     add_places(d, top, ps, false, exact);
 }
 
+static void shared_uses(Lent *c, const Iron_Node *n, Use **out);
+
+/* What a `drop` or `copy` block that runs there does: to globals, to what
+ * the value it runs on holds, and through the handles in it. */
+static void run_uses(Lent *c, const Iron_Node *run, Use **out) {
+    Doing d = { c, run, out, NULL };
+    use_globals(&d, iron_borrow_summary_of(c->summaries, iron_borrow_run_block(run)));
+    use_held(&d, ((const Iron_MethodCallExpr *)run)->object);
+    shared_uses(c, run, out);
+}
+
+/* The blocks that run at `n`, in the task written there when `in_task`. */
+static void runs_uses(Lent *c, const Iron_Node *n, bool in_task, Use **out) {
+    const Iron_BlockRun *runs = c->blocks ? iron_borrow_runs_of(n) : NULL;
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++)
+        if ((runs[i].when == IRON_RUN_TASK) == in_task) run_uses(c, runs[i].run, out);
+}
+
 static void uses_of(Lent *c, Iron_Node *n, Use **out) {
+    if (iron_borrow_run_block(n)) {
+        run_uses(c, n, out);
+        return;
+    }
     Doing d = { c, n, out, NULL };
     switch ((int)n->kind) {
         case IRON_NODE_ASSIGN: {
@@ -1457,6 +1481,8 @@ static bool inside(Iron_Span in, Iron_Span out) {
 static bool body_uses_visit(Iron_Visitor *v, Iron_Node *n) {
     BodyUses *b = v->ctx;
     uses_of(b->c, n, b->out);
+    runs_uses(b->c, n, false, b->out);
+    if (n->kind == IRON_NODE_SPAWN) runs_uses(b->c, n, true, b->out);
     /* The body of a lambda the code names and does not hold. */
     const Iron_Node *f = n->kind == IRON_NODE_IDENT ? iron_borrow_bound_lambda(n) : NULL;
     if (f && !inside(f->span, b->root->span)) {
@@ -1849,6 +1875,7 @@ static void check_task(Tasks *t, Iron_SpawnStmt *sp) {
     Use *mine = NULL, *beside = NULL;
     c->task = (const Iron_Node *)sp;
     body_uses(c, sp->body, &mine);
+    runs_uses(c, (const Iron_Node *)sp, true, &mine);
     c->task = NULL;
     for (ptrdiff_t i = arrlen(mine) - 1; i >= 0; i--)
         if (!task_has(sp, &mine[i].at) || (mine[i].write && mine[i].at.root == ROOT_ANY) ||

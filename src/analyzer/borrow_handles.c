@@ -33,6 +33,7 @@
  * not followed, as a global that is one is not listed (I4). */
 
 #include "analyzer/borrow_handles.h"
+#include "analyzer/borrow_runs.h"
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
@@ -1138,6 +1139,9 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
         call_writes(h, n);
     }
+    /* The blocks that run there. */
+    const Iron_BlockRun *runs = iron_borrow_runs_of(n);
+    for (ptrdiff_t i = 0; i < arrlen(runs); i++) call_writes(h, runs[i].run);
     return true;
 }
 
@@ -1257,6 +1261,7 @@ bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries
     h.table = table;
     h.own = own;
     h.arena = arena;
+    iron_borrow_runs_read(table, decl);
     run(&h);
     return h.changed;
 }
@@ -1270,6 +1275,7 @@ void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries
     h.table = table;
     h.write = write;
     h.write_ctx = ctx;
+    iron_borrow_runs_read(table, decl);
     run(&h);
 }
 
