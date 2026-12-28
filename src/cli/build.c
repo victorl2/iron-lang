@@ -798,6 +798,9 @@ static char *windows_library_arg(Iron_Arena *arena, IronBuildOpts opts, const ch
 static Iron_Arena s_fallback_lib_args;
 #endif
 
+/* IRON_TASKS=virtual (read_tasks_mode below). */
+static bool s_virtual_tasks;
+
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
                            const char *clang_path,
                            const char *c_file, const char *output,
@@ -1120,6 +1123,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     /* IRON_CFLAGS: extra C compiler flags for the program and the runtime
      * compiled into it, such as "-fsanitize=address,undefined -g" for a
      * sanitizer build of a whole project. Split on spaces, at most 16. */
@@ -1451,6 +1455,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
+    if (s_virtual_tasks) argv_buf[ai++] = "-DIRON_TASKS_VIRTUAL=1";
     /* Phase 94: archive members must keep the AST-emitted symbols externally
      * visible so consumers can link them. -fvisibility=default is the clang
      * default, but pinned here for clarity and to forestall future global flag
@@ -2297,6 +2302,30 @@ static int invoke_clang(const char *c_file, const char *output,
 #endif
 }
 
+/* IRON_TASKS: what a task runs on. "threads" (or unset): an OS thread each.
+ * "virtual": a stack of its own on one of a few OS threads
+ * (docs/dev/virtual-threads.md, #3655), so far on Linux for x86-64 only. It
+ * is a define of the runtime and the program, so it is in the keys of the
+ * caches like every flag. */
+static bool read_tasks_mode(IronBuildOpts opts) {
+    s_virtual_tasks = false;
+    const char *mode = getenv("IRON_TASKS");
+    if (!mode || !mode[0] || strcmp(mode, "threads") == 0) return true;
+    if (strcmp(mode, "virtual") != 0) {
+        fprintf(stderr, "error: IRON_TASKS is '%s'; it can be 'threads' (the default) or 'virtual'\n", mode);
+        return false;
+    }
+#if defined(__linux__) && defined(__x86_64__)
+    s_virtual_tasks = opts.target == IRON_TARGET_NATIVE;
+#else
+    (void)opts;
+#endif
+    if (!s_virtual_tasks)
+        fprintf(stderr, "error: IRON_TASKS=virtual is available only for a program built on Linux x86-64 "
+                "for that machine; build without it\n");
+    return s_virtual_tasks;
+}
+
 /* ── Main build function ─────────────────────────────────────────────────── */
 
 int iron_build(const char *source_path, const char *output_path,
@@ -2306,6 +2335,7 @@ int iron_build(const char *source_path, const char *output_path,
         fprintf(stderr, "error: invalid SIMD mode '%s' (choose dispatch, baseline, or off)\n", opts.simd_mode);
         return 1;
     }
+    if (!read_tasks_mode(opts)) return 1;
 #ifdef _WIN32
     char clang_cl_cpu[64];
 #endif
@@ -3078,6 +3108,7 @@ int iron_build(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_virtual_tasks(s_virtual_tasks);
         reserve_runtime_symbols();
         /* A library archive defines the initialization its stub declares,
          * named after the package as the stub names it (#1612). */

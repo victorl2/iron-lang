@@ -25,6 +25,9 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
 /* Emit `#line N "file.iron"` with each Iron source line change, so the
  * C compiler's debug info (-g) points at the Iron source. Off by default. */
 void iron_lir_emit_set_line_directives(bool on);
+/* Tasks are virtual threads (IRON_TASKS=virtual): a call of a C function says
+ * so to the scheduler. Off by default. */
+void iron_lir_emit_set_virtual_tasks(bool on);
 /* The package whose library archive the next modules are emitted for
  * (NULL for a program): the archive then defines the initialization its
  * stub declares, `iron_library_init_<package>` (#1612). */
