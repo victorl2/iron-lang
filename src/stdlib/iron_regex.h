@@ -5,7 +5,7 @@
  * test call; the lower half is what regex.iron declares without a body
  * (RegexNative).
  *
- * The syntax and the meaning of a match are in the manual, section 9.17. */
+ * The syntax and the meaning of a match are in the manual, section 9.18. */
 #ifndef IRON_REGEX_H
 #define IRON_REGEX_H
 
