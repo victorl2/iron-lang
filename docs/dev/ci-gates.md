@@ -350,7 +350,10 @@ The hosted Windows job (`build-and-test-windows`) also runs
 `test_windows_broker_standin`, natively against the runtime it builds
 from the checkout (#2449). `test_windows_adapter_imports` checks its lists
 everywhere and is reported Skipped where there is neither Windows nor Wine
-to run its probe.
+to run its probe. `test_windows_import_homes` checks that each function the
+runtime imports comes from the DLL it belongs to, and that Wine's DLL of that
+name exports it (#1813). To check a published bundle by hand, unpack it and
+run `python3 tests/windows/import_homes.py build/ironc --bundle DIR`.
 
 ## Required status checks
 

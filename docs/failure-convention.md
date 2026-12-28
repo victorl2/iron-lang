@@ -30,10 +30,10 @@ A `Result` is handled with `match`, or with one of its four methods:
 stops the program on an `Err`, for a failure that is a bug). There is no
 form that passes an error on to the caller yet: a function that cannot
 handle an `Err` returns it from the `Err` arm of its `match`. A `Result`
-that a statement ignores warns (`W0620`); `val _ = call()` ignores it on
-purpose, with the reason in a comment, and a build can be told to stop on
-any warning (`--warnings-as-errors`, or `warnings_as_errors = "on"` in
-`iron.toml`).
+that a statement ignores, that a task returns and nothing awaits, or whose
+name is never read warns (`W0620`); `val _ = call()` ignores it on purpose,
+with the reason in a comment, and a build can be told to stop on any warning
+(`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`).
 
 ## The rule for library authors
 
@@ -896,7 +896,7 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
-The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in.
 
 ### Binary (`src/stdlib/binary.iron`)
 
