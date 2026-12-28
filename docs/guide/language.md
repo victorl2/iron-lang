@@ -7,7 +7,8 @@ Syntax, types and statements of Iron: enough to read any program and to write a 
 ## A program
 
 - A file ends in `.iron`. Run one with `iron run hello.iron`. A program has one `func main()`; `func main(args: [String])` receives the command line.
-- A statement ends at the end of its line. There are no semicolons. Braces are required.
+- There are no semicolons, and a line break ends nothing: a line that begins with an operator, `(`, `[` or `.` continues the one above it. Lists and calls may run over several lines. Braces are required.
+- A `return` without a value is the last statement of its block. As a match arm it is written `{ return }`: the arm below would be read as its value.
 - Comments start with `//`. There are no block comments.
 - `println` and `print` take exactly one `String`. Put values in with `"{expression}"`; write a literal brace as `\{`.
 

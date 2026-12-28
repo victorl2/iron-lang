@@ -107,6 +107,8 @@ static const char *const k_private_decls[] = {
     "__tz_rule_instant",
     "__tz_interval",
     "__tz_later",
+    "__select_sift",
+    "__select_heap_sort",
     "__TZ_RELEASE",
     "__TZ_ZONE_COUNT",
     "__tz_zone_name",
