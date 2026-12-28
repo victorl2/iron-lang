@@ -15,7 +15,7 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX}"' EXIT
 cd "${SANDBOX}"
 export IRON_CACHE_DIR="${SANDBOX}/cache"
-unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS
+unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS IRON_C_UNITS
 
 cat > hello.iron <<'IRON'
 func main() {
