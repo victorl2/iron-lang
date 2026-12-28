@@ -7297,6 +7297,28 @@ static void check_var_param_arg(TypeCtx *ctx, Iron_Param *pp, Iron_Node *arg,
             break;
         }
     }
+    /* The callee can assign null to a `var` parameter of type `T?`, and a
+     * place declared `T` cannot hold it: a value of type T converts to T?,
+     * the place does not (#2491). */
+    Iron_Type *place_t = ((Iron_ExprNode *)arg)->resolved_type;
+    if (param_t && param_t->kind == IRON_TYPE_NULLABLE && place_t &&
+        place_t->kind != IRON_TYPE_NULLABLE && place_t->kind != IRON_TYPE_NULL &&
+        place_t->kind != IRON_TYPE_ERROR && is_lvalue_expression(arg) &&
+        types_assignable(param_t, place_t)) {
+        const char *want = iron_type_to_string(param_t, ctx->arena);
+        const char *got = iron_type_to_string(place_t, ctx->arena);
+        char msg[384], help[384];
+        snprintf(msg, sizeof(msg),
+                 "argument for `var` parameter '%s' type mismatch: expected a place of type "
+                 "'%s', got '%s'", pp->name ? pp->name : "<unnamed>", want, got);
+        snprintf(help, sizeof(help),
+                 "the function may assign null to '%s', which a '%s' cannot hold: declare what "
+                 "you pass as '%s'", pp->name ? pp->name : "<unnamed>", got, want);
+        emit_error(ctx, IRON_ERR_ARG_TYPE, arg->span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   iron_arena_strdup(ctx->arena, help, strlen(help)));
+        return;
+    }
     /* For the passes that count this as a write of the place (E0208). */
     if (arg->kind == IRON_NODE_IDENT) ((Iron_Ident *)arg)->is_var_arg = true;
     else if (arg->kind == IRON_NODE_FIELD_ACCESS) ((Iron_FieldAccess *)arg)->is_var_arg = true;
