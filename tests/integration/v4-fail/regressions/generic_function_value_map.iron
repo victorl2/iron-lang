@@ -1,0 +1,7 @@
+-- @expected-error: E0202
+-- Nor does the element type of the list map is called on (#1936).
+func count[T](xs: [T]) -> Int { return xs.len() }
+func id[T](x: T) -> T { return x }
+func main() {
+    println("{[1, 2].map(id).len()}")
+}

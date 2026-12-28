@@ -263,6 +263,9 @@ set_tests_properties(test_runtime_string PROPERTIES LABELS "unit")
 # text, Float.to_fixed is exact (compared with the C library where that is).
 add_executable(test_float_text test_float_text.c)
 target_link_libraries(test_float_text iron_runtime unity)
+if(NOT WIN32)
+    target_link_libraries(test_float_text m)
+endif()
 add_test(NAME test_float_text COMMAND test_float_text)
 set_tests_properties(test_float_text PROPERTIES LABELS "unit")
 
