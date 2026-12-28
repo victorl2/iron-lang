@@ -30,10 +30,10 @@ A `Result` is handled with `match`, or with one of its four methods:
 stops the program on an `Err`, for a failure that is a bug). There is no
 form that passes an error on to the caller yet: a function that cannot
 handle an `Err` returns it from the `Err` arm of its `match`. A `Result`
-that a statement ignores warns (`W0620`); `val _ = call()` ignores it on
-purpose, with the reason in a comment, and a build can be told to stop on
-any warning (`--warnings-as-errors`, or `warnings_as_errors = "on"` in
-`iron.toml`).
+that a statement ignores, that a task returns and nothing awaits, or whose
+name is never read warns (`W0620`); `val _ = call()` ignores it on purpose,
+with the reason in a comment, and a build can be told to stop on any warning
+(`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`).
 
 ## The rule for library authors
 
@@ -87,7 +87,7 @@ Each table lists the operations of one module that can fail or report absence: t
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 31 | 28 | 3 | 3 | converted |
-| Math | 9 | 8 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
+| Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
@@ -110,7 +110,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4009 | 413 | 3596 | 138 | |
+| Total (TLS not added) | 4010 | 414 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -249,7 +249,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 9. Follow the rule: 8. Do not: 1.
+Fallible operations: 10. Follow the rule: 9. Do not: 1.
 
 Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
 
@@ -258,6 +258,7 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func sqrt(x: Float) -> Float`, `readonly func asin(x: Float) -> Float`, `readonly func acos(x: Float) -> Float`, `readonly func log(x: Float) -> Float`, `readonly func log2(x: Float) -> Float`, `readonly func pow(base: Float, exp: Float) -> Float` (6) | NaN outside the domain (`sqrt` and `log` of a negative number, `asin` and `acos` outside -1..1, `pow` of a negative base with a fractional exponent); negative infinity for `log(0.0)`; infinity on overflow. No panic. | fine: NaN and infinity are the IEEE 754 results and are not values a success can have | unchanged |
 | `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
+| `static func select_kth(xs: ViewMut[Int], k: Int) -> Int` | New (#3268). Panic `iron: index out of bounds` with the index and the length when `k` is outside `0 ..< xs.len()`, before anything moves; the line it names is that of the check in `math.iron`. | fine: panic on a broken invariant | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
@@ -580,16 +581,16 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 | `Window.init(w: Int32, h: Int32, title: String)` | Returns nothing. When the platform layer fails (GLFW init, no primary monitor, window or context creation) raylib logs `SYSTEM: Failed to initialize platform` and returns; the GLFW error code and description are logged by raylib's GLFW error callback and kept nowhere. The only evidence is `Window.is_ready()` being false and `Window.should_close()` being true at once. Every other `Window.*`, `Draw.*` and GPU loader called afterwards runs without a context (undefined behaviour or zeroed results). | violates: failure silently ignored | `-> Result[Void, WindowError]` |
 | `Audio.init()` | Returns nothing. Four causes known to raylib (context, playback device, mixing mutex, device start), each only logged as `AUDIO: Failed to ...`; the miniaudio result code is dropped. Only `Audio.is_ready()` tells. | violates: failure silently ignored | `-> Result[Void, AudioError]` |
 | Image file loaders (3): `Image.load(path: String) -> Image`, `Image.load_anim(path: String) -> Image`, `Image.load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Image` | A zeroed `Image` (`_data` 0, width 0, height 0) is returned as if it were a handle. Causes raylib distinguishes only in its log: file name not valid, open failed, empty or unreadable file, allocation failed, file over 2 GiB, extension not supported, decoder rejected the bytes; for `load_raw`, file shorter than the requested pixel data. `load_anim` also drops the frame count. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Image, AssetError]` (`load_anim` returns `Result[(Image, Int32), AssetError]`) |
-| `Texture.load(path: String) -> Texture` | Zeroed `Texture` (`id` 0) for every cause of `Image.load`, and also when there is no GL context or the driver refuses the upload. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]` |
+| `Texture.load(path: String) -> Texture` | Zeroed `Texture` (`id` 0) for every cause of `Image.load`, and also when the driver refuses the upload. With no window open it stops the program with a message (#1938). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]` |
 | Audio file loaders (3): `Wave.load(filePath: String) -> Wave`, `Sound.load(filePath: String) -> Sound`, `Music.load(filePath: String) -> Music` | Zeroed handle (`Wave._data` 0, `Sound.stream._buffer` 0, `Music._ctxData` 0). Causes only logged: file not readable, format not supported, decoder failure, and for `Sound`/`Music` the audio buffer could not be created (the case without `Audio.init()` was not run). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Wave, AssetError]`, `-> Result[Sound, AssetError]`, `-> Result[Music, AssetError]` |
 | `Model.load(file_name: String) -> Model` | A `Model` with `meshCount` 0 but one default material already allocated; raylib logs `MESH: [path] Failed to load model mesh(es) data`. An extension that no loader handles gives the same result with no further message. `is_valid()` is false; the allocated material leaks unless the caller still unloads the invalid model. | violates: data readable without looking at the error | `-> Result[Model, AssetError]` |
 | Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | A zeroed `Font` (`is_valid()` false), whether the file cannot be read or not decoded (#1924). | violates: data readable without looking at the error | `-> Result[Font, AssetError]` |
 | Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | A zeroed `Font` (`is_valid()` false) on any failure: unknown `file_type`, undecodable data, image with no glyph grid (#1924). `data_size` is held to `data.len()` (#1944). | violates: data readable without looking at the error | `-> Result[Font, AssetError]`, without the `data_size` parameter |
 | `Font.load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo]` | An empty list when raylib cannot process the font data (logged `FONT: Failed to process TTF font data`). `data_size` is not checked against the list. | violates: failure is a valid success value | `-> Result[[GlyphInfo], AssetError]`, without `data_size` |
-| Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Shader`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` | Three outcomes. Both files missing, one file missing, or the program failing to link: raylib's default shader is substituted (wholly or for the missing stage) and `is_valid()` is true. A stage failing to compile: `id` 0 with locations allocated, `is_valid()` false. No GL context: `id` 0. The compile and link logs go to the trace log only. | violates: failure is a valid success value | `-> Result[Shader, AssetError]` |
+| Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Shader`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` | Three outcomes. Both files missing, one file missing, or the program failing to link: raylib's default shader is substituted (wholly or for the missing stage) and `is_valid()` is true. A stage failing to compile: `id` 0 with locations allocated, `is_valid()` false. With no window open they stop the program with a message (#1938). The compile and link logs go to the trace log only. | violates: failure is a valid success value | `-> Result[Shader, AssetError]` |
 | List loaders (2): `Material.load(file_name: String) -> [Material]`, `ModelAnimation.load(file_name: String) -> [ModelAnimation]` | An empty list: file missing, parse failure, extension not handled, or a file that holds none. An allocation failure in the shim also gives an empty list. | violates: failure is a valid success value | `-> Result[[Material], AssetError]`, `-> Result[[ModelAnimation], AssetError]` |
 | From-memory loaders (4): `Image.load_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> Image`, `Image.load_anim_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> (Image, Int32)`, `Wave.load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Wave`, `Music.load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Music` | Zeroed handle (and frame count 0) for empty data, unknown `file_type` or decoder failure, logged only. The size parameter is held to the length of the list, and a size below 1 loads nothing (#1944). | violates: data readable without looking at the error | `-> Result[T, AssetError]`, without the size parameter |
-| GPU constructors (3): `Image.to_texture() -> Texture`, `Texture.load_cubemap(img: Image, layout: CubemapLayout) -> Texture`, `RenderTexture.load(width: Int32, height: Int32) -> RenderTexture` | Zeroed handle (`id` 0): empty image, layout not detected, no GL context, driver refusal; logged only. A render texture whose framebuffer is incomplete is returned with a non-zero `id` and only a log line. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]`, `-> Result[RenderTexture, AssetError]` |
+| GPU constructors (3): `Image.to_texture() -> Texture`, `Texture.load_cubemap(img: Image, layout: CubemapLayout) -> Texture`, `RenderTexture.load(width: Int32, height: Int32) -> RenderTexture` | Zeroed handle (`id` 0): empty image, layout not detected, driver refusal; logged only. With no window open they stop the program with a message (#1938). A render texture whose framebuffer is incomplete is returned with a non-zero `id` and only a log line. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]`, `-> Result[RenderTexture, AssetError]` |
 | Read-backs (3): `Image.from_texture(tex: Texture) -> Image`, `Image.from_screen() -> Image`, `Window.load_image_from_screen() -> Image` | Zeroed `Image` when the pixels cannot be read (compressed texture format, no context); logged only. | violates: data readable without looking at the error | `-> Result[Image, AssetError]` |
 | `Window.get_clipboard_image() -> Image` | Zeroed `Image` when the clipboard holds no image, the platform has no support, or the read fails. | violates: failure is a valid success value | `-> Image?` |
 | `Window.get_clipboard_text() -> String` | Empty string when the clipboard is empty, holds no text, or the platform call fails (raylib returns NULL, the shim turns it into `""`). | violates: failure is a valid success value | `-> String?` |
@@ -895,7 +896,7 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
-The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in.
 
 ### Binary (`src/stdlib/binary.iron`)
 

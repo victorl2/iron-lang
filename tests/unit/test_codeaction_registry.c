@@ -2,8 +2,7 @@
  * code-action registry and the 5 P1 quickfix handlers.
  *
  * Covers:
- *   - ilsp_quickfix_lookup hits for all 5 P1 codes + miss for unknown
- *   - ilsp_quickfix_table sorted ASC by code (bsearch invariant)
+ *   - iron_diag_fix_known for every code with a fix, and for others
  *   - Each handler produces a D-06-compliant IronLsp_CodeAction shape:
  *       title / kind / is_preferred / edit_new_text / edit_start_* / edit_end_*
  *
@@ -13,7 +12,7 @@
  */
 
 #include "unity.h"
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/store/document.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -31,106 +30,24 @@ void tearDown(void) {
     iron_arena_free(&g_arena);
 }
 
-/* ── Test 1: registry lookups for 5 P1 codes ──────────────────────── */
+/* ── The codes with a fix ─────────────────────────────────────────── */
 
-static void test_lookup_undefined_var(void) {
-    IronLsp_QuickfixFn fn = ilsp_quickfix_lookup(IRON_ERR_UNDEFINED_VAR);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fn, "expected handler for 200");
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_undefined_var, fn);
-}
-
-static void test_lookup_type_mismatch_literal(void) {
-    IronLsp_QuickfixFn fn = ilsp_quickfix_lookup(IRON_ERR_TYPE_MISMATCH_LITERAL);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fn, "expected handler for 235");
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_type_mismatch_literal, fn);
-}
-
-static void test_lookup_missing_return(void) {
-    IronLsp_QuickfixFn fn = ilsp_quickfix_lookup(IRON_ERR_MISSING_RETURN);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fn, "expected handler for 236");
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_missing_return, fn);
-}
-
-static void test_lookup_unused_import(void) {
-    IronLsp_QuickfixFn fn = ilsp_quickfix_lookup(IRON_WARN_UNUSED_IMPORT);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fn, "expected handler for 611");
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_unused_import, fn);
-}
-
-static void test_lookup_redundant_cast(void) {
-    IronLsp_QuickfixFn fn = ilsp_quickfix_lookup(IRON_WARN_REDUNDANT_CAST);
-    TEST_ASSERT_NOT_NULL_MESSAGE(fn, "expected handler for 612");
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_redundant_cast, fn);
-}
-
-static void test_lookup_unknown_code_returns_null(void) {
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(9999));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(0));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(-1));
-    /* Ranges adjacent to real entries stay NULL. Phase 34 Plan 34-04
-     * adds codes 176, 296, 606, 613 (LSP-06/09/07/08). Gap codes now:
-     * 175 (below LSP-06), 237 (between 200 and 238), 263 (between
-     * 262 and 264), 297 (between 296 and 606), 610 (between 606 and
-     * 611), 614 (above 613). */
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(175));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(237));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(263));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(297));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(610));
-    TEST_ASSERT_NULL(ilsp_quickfix_lookup(614));
-}
-
-/* ── Test 7: table is sorted ASC by code ──────────────────────────── */
-
-static void test_table_sorted_asc_by_code(void) {
-    /* Sort order by NUMERIC value:
-     *   176, 177, 200, 238, 239, 262, 264, 292, 293, 328, 374, 375-380, 606, 611, 612, 613, 820
-     * The strict ASC invariant is checked unconditionally. */
-    size_t n = ilsp_quickfix_table_size;
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(22, n,
-        "ilsp_quickfix_table_size must be 22");
-    for (size_t i = 1; i < n; i++) {
-        TEST_ASSERT_TRUE_MESSAGE(
-            ilsp_quickfix_table[i - 1].code < ilsp_quickfix_table[i].code,
-            "ilsp_quickfix_table must be sorted ASC by code");
-    }
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_MISSING_VAL_VAR,          ilsp_quickfix_table[0].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_FUNC_TYPE_RETURN,         ilsp_quickfix_table[1].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_UNDEFINED_VAR,            ilsp_quickfix_table[2].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_READONLY_WRITE_SELF,      ilsp_quickfix_table[3].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_READONLY_CALLS_MUTATING,  ilsp_quickfix_table[4].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_V3_INLINE_DEFAULT,        ilsp_quickfix_table[5].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_V3_NO_INIT,               ilsp_quickfix_table[6].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_TYPE_MISMATCH_LITERAL,    ilsp_quickfix_table[7].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_MISSING_RETURN,           ilsp_quickfix_table[8].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_LIST_IMPLICIT_COPY,       ilsp_quickfix_table[9].code);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_implicit_copy,       ilsp_quickfix_table[9].handler);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_RAW_MEMORY,        ilsp_quickfix_table[10].code);
-    for (int k = 0; k < 6; k++) {
-        TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_CONSUMED + k,  ilsp_quickfix_table[11 + k].code);
-        TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_borrow_verified, ilsp_quickfix_table[11 + k].handler);
-    }
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_FORGOTTEN_FREE,          ilsp_quickfix_table[17].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_IMPORT,           ilsp_quickfix_table[18].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_REDUNDANT_CAST,          ilsp_quickfix_table[19].code);
-    TEST_ASSERT_EQUAL_INT(IRON_WARN_UNUSED_VAR,              ilsp_quickfix_table[20].code);
-    TEST_ASSERT_EQUAL_INT(IRON_ERR_READONLY_MEMORY,          ilsp_quickfix_table[21].code);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_missing_val_var,
-                            ilsp_quickfix_table[0].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_write_self,
-                            ilsp_quickfix_table[3].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_calls_mutating,
-                            ilsp_quickfix_table[4].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_v3_inline_default,
-                            ilsp_quickfix_table[5].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_object_no_init,
-                            ilsp_quickfix_table[6].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_forgotten_free,
-                            ilsp_quickfix_table[17].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_unused_var_alloc,
-                            ilsp_quickfix_table[20].handler);
-    TEST_ASSERT_EQUAL_PTR(ilsp_quickfix_readonly_memory,
-                            ilsp_quickfix_table[21].handler);
+static void test_known_codes(void) {
+    static const int known[] = {
+        IRON_ERR_MISSING_VAL_VAR, IRON_ERR_FUNC_TYPE_RETURN, IRON_ERR_UNDEFINED_VAR,
+        IRON_ERR_READONLY_WRITE_SELF, IRON_ERR_READONLY_CALLS_MUTATING,
+        IRON_ERR_V3_INLINE_DEFAULT, IRON_ERR_V3_NO_INIT, IRON_ERR_TYPE_MISMATCH_LITERAL,
+        IRON_ERR_MISSING_RETURN, IRON_ERR_LIST_IMPLICIT_COPY, IRON_ERR_BORROW_RAW_MEMORY,
+        IRON_ERR_BORROW_CONSUMED, IRON_ERR_BORROW_OUTLIVES, IRON_ERR_BORROW_STRUCTURAL,
+        IRON_ERR_BORROW_LONG_LIVED, IRON_ERR_BORROW_NOT_SENDABLE, IRON_ERR_BORROW_GLOBAL_RACE,
+        IRON_WARN_FORGOTTEN_FREE, IRON_WARN_UNUSED_IMPORT, IRON_WARN_REDUNDANT_CAST,
+        IRON_WARN_UNUSED_VAR, IRON_ERR_READONLY_MEMORY,
+    };
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+        TEST_ASSERT_TRUE(iron_diag_fix_known(known[i]));
+    static const int unknown[] = { 9999, 0, -1, 175, 237, 263, 297, 610, 614 };
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); i++)
+        TEST_ASSERT_FALSE(iron_diag_fix_known(unknown[i]));
 }
 
 /* ── Shared fixture helpers ───────────────────────────────────────── */
@@ -179,7 +96,7 @@ static void test_quickfix_undefined_var_shape(void) {
                                      "println");
     IronLsp_CodeAction out;
     size_t out_n = 0;
-    ilsp_quickfix_undefined_var(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     TEST_ASSERT_EQUAL_UINT(1, out_n);
 
     TEST_ASSERT_NOT_NULL(out.title);
@@ -217,7 +134,7 @@ static void test_quickfix_undefined_var_skips_when_no_suggestion(void) {
                                      NULL);
     IronLsp_CodeAction out;
     size_t out_n = 99;
-    ilsp_quickfix_undefined_var(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     /* Phase 12 D-12: refusal protocol now sets *out_n = 0 (Pitfall 2). */
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0, out_n,
         "NULL suggestion must produce zero actions (caller drops)");
@@ -237,7 +154,7 @@ static void test_quickfix_unused_import_shape(void) {
 
     IronLsp_CodeAction out;
     size_t out_n = 0;
-    ilsp_quickfix_unused_import(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     TEST_ASSERT_EQUAL_UINT(1, out_n);
 
     TEST_ASSERT_NOT_NULL(out.title);
@@ -276,7 +193,7 @@ static void test_quickfix_missing_return_shape(void) {
 
     IronLsp_CodeAction out;
     size_t out_n = 0;
-    ilsp_quickfix_missing_return(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     TEST_ASSERT_EQUAL_UINT(1, out_n);
 
     TEST_ASSERT_NOT_NULL(out.title);
@@ -323,7 +240,7 @@ static void test_quickfix_type_mismatch_literal_shape(void) {
 
     IronLsp_CodeAction out;
     size_t out_n = 0;
-    ilsp_quickfix_type_mismatch_literal(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     TEST_ASSERT_EQUAL_UINT(1, out_n);
 
     TEST_ASSERT_NOT_NULL(out.title);
@@ -365,7 +282,7 @@ static void test_quickfix_redundant_cast_shape(void) {
 
     IronLsp_CodeAction out;
     size_t out_n = 0;
-    ilsp_quickfix_redundant_cast(&d, doc, NULL, &g_arena, &out, 1, &out_n);
+    out_n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena, &out, 1);
     TEST_ASSERT_EQUAL_UINT(1, out_n);
 
     TEST_ASSERT_NOT_NULL(out.title);
@@ -387,59 +304,56 @@ static void test_quickfix_redundant_cast_shape(void) {
     ilsp_document_destroy(doc);
 }
 
-/* ── NULL-guard smoke tests ───────────────────────────────────────── */
-
-static void test_handlers_tolerate_null_inputs(void) {
+/* Columns count in the encoding of the client, also after text that is not
+ * ASCII: "é" is two bytes and one UTF-16 unit. */
+static void test_columns_in_the_client_encoding(void) {
+    const char *src = "func main() {\n  println(\"é\") prinln(\"\")\n}\n";
+    IronLsp_Document *doc = ilsp_document_create("file:///test.iron", src, strlen(src), 1);
+    TEST_ASSERT_NOT_NULL(doc);
+    /* `prinln` starts at byte column 17 of line 2. */
+    Iron_Diagnostic d = make_diag(IRON_ERR_UNDEFINED_VAR, mk_span(2, 17, 2, 22), "undefined",
+                                  "println");
     IronLsp_CodeAction out;
-    size_t out_n;
-    /* Phase 12 D-12 (Pitfall 2): NULL diag refusal now sets *out_n = 0
-     * rather than leaving edit_new_text NULL. Memset the slot before
-     * each call so we can verify the handler zero-filled it. */
-    memset(&out, 0xAB, sizeof(out));
-    out_n = 99;
-    ilsp_quickfix_undefined_var(NULL, NULL, NULL, NULL, &out, 1, &out_n);
-    TEST_ASSERT_EQUAL_UINT(0, out_n);
+    TEST_ASSERT_EQUAL_UINT(1, ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF16, &g_arena,
+                                                    &out, 1));
+    TEST_ASSERT_EQUAL_UINT(15u, out.edit_start_char);
+    TEST_ASSERT_EQUAL_UINT(21u, out.edit_end_char);
+    TEST_ASSERT_EQUAL_UINT(1, ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena,
+                                                    &out, 1));
+    TEST_ASSERT_EQUAL_UINT(16u, out.edit_start_char);
+    ilsp_document_destroy(doc);
+}
 
-    memset(&out, 0xAB, sizeof(out));
-    out_n = 99;
-    ilsp_quickfix_unused_import(NULL, NULL, NULL, NULL, &out, 1, &out_n);
-    TEST_ASSERT_EQUAL_UINT(0, out_n);
+/* A pattern (`return P(...)`) or advice is not code to insert. */
+static void test_missing_return_needs_a_value(void) {
+    const char *src = "object P { val x: Int }\nfunc f() -> P {\n    val x = 1\n}\n";
+    IronLsp_Document *doc = ilsp_document_create("file:///test.iron", src, strlen(src), 1);
+    TEST_ASSERT_NOT_NULL(doc);
+    Iron_Diagnostic d = make_diag(IRON_ERR_MISSING_RETURN, mk_span(2, 15, 4, 1), "missing return",
+                                  "return P(...)");
+    IronLsp_CodeAction out;
+    TEST_ASSERT_EQUAL_UINT(0, ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &g_arena,
+                                                    &out, 1));
+    ilsp_document_destroy(doc);
+}
 
-    memset(&out, 0xAB, sizeof(out));
-    out_n = 99;
-    ilsp_quickfix_missing_return(NULL, NULL, NULL, NULL, &out, 1, &out_n);
-    TEST_ASSERT_EQUAL_UINT(0, out_n);
-
-    memset(&out, 0xAB, sizeof(out));
-    out_n = 99;
-    ilsp_quickfix_type_mismatch_literal(NULL, NULL, NULL, NULL, &out, 1, &out_n);
-    TEST_ASSERT_EQUAL_UINT(0, out_n);
-
-    memset(&out, 0xAB, sizeof(out));
-    out_n = 99;
-    ilsp_quickfix_redundant_cast(NULL, NULL, NULL, NULL, &out, 1, &out_n);
-    TEST_ASSERT_EQUAL_UINT(0, out_n);
+static void test_null_inputs(void) {
+    IronLsp_CodeAction out;
+    TEST_ASSERT_EQUAL_UINT(0, ilsp_quickfix_actions(NULL, NULL, NULL, ILSP_ENC_UTF8, NULL, &out,
+                                                    1));
 }
 
 int main(void) {
     UNITY_BEGIN();
-
-    RUN_TEST(test_lookup_undefined_var);
-    RUN_TEST(test_lookup_type_mismatch_literal);
-    RUN_TEST(test_lookup_missing_return);
-    RUN_TEST(test_lookup_unused_import);
-    RUN_TEST(test_lookup_redundant_cast);
-    RUN_TEST(test_lookup_unknown_code_returns_null);
-    RUN_TEST(test_table_sorted_asc_by_code);
-
+    RUN_TEST(test_known_codes);
     RUN_TEST(test_quickfix_undefined_var_shape);
     RUN_TEST(test_quickfix_undefined_var_skips_when_no_suggestion);
     RUN_TEST(test_quickfix_unused_import_shape);
     RUN_TEST(test_quickfix_missing_return_shape);
     RUN_TEST(test_quickfix_type_mismatch_literal_shape);
     RUN_TEST(test_quickfix_redundant_cast_shape);
-
-    RUN_TEST(test_handlers_tolerate_null_inputs);
-
+    RUN_TEST(test_columns_in_the_client_encoding);
+    RUN_TEST(test_missing_return_needs_a_value);
+    RUN_TEST(test_null_inputs);
     return UNITY_END();
 }

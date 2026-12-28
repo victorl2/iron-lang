@@ -1,6 +1,7 @@
--- testing.iron -- generated input for `test` blocks (#3262).
+-- testing.iron -- what `test` blocks use beside `assert`: generated input
+-- (#3262) and the laws of an interface checked on samples (#3340).
 --
--- A test that makes a Gen and draws values from it is run by `iron test`
+-- Gen: a test that makes a Gen and draws values from it is run by `iron test`
 -- over a fixed set of seeds, and by `iron test --fuzz` over new ones. A
 -- failing case is made smaller and printed with a token that
 -- `iron test --replay` runs again (src/cli/test_runner.c).
@@ -80,5 +81,55 @@ patch object Gen {
         }
         TestingNative.list_end()
         return out
+    }
+}
+
+-- Checks that a test calls. Nothing of them is in a program that calls none.
+object Testing {}
+
+patch object Testing {
+    -- Fails the test when the keys show that K breaks a law `Map` and `Set`
+    -- rely on: every key equals itself, `equals` answers the same both ways,
+    -- equal keys have equal hashes, and keys equal to the same key are equal
+    -- to each other. The message has the law and the indices of the keys.
+    -- The time grows with the cube of the number of samples.
+    static func check_hashable[K: Hashable](samples: [K]) {
+        val n = len(samples)
+        assert(n > 0, "Testing.check_hashable needs at least one sample key")
+        var hashes: [Int] = []
+        -- eq[i * n + j]: samples[i].equals(samples[j])
+        var eq: [Bool] = []
+        for i in range(n) {
+            hashes.push(samples[i].hash())
+            for j in range(n) {
+                eq.push(samples[i].equals(samples[j]))
+            }
+        }
+        for i in range(n) {
+            assert(eq[i * n + i], "Hashable law broken: reflexivity: samples[{i}] does not equal itself")
+        }
+        for i in range(n) {
+            for j in range(i) {
+                val there = eq[j * n + i]
+                val back = eq[i * n + j]
+                assert(there == back, "Hashable law broken: symmetry: samples[{j}].equals(samples[{i}]) is {there}, samples[{i}].equals(samples[{j}]) is {back}")
+            }
+        }
+        for i in range(n) {
+            for j in range(i) {
+                if eq[j * n + i] {
+                    assert(hashes[i] == hashes[j], "Hashable law broken: equal keys have equal hashes: samples[{j}] equals samples[{i}], their hashes are {hashes[j]} and {hashes[i]}")
+                }
+            }
+        }
+        for i in range(n) {
+            for j in range(n) {
+                if eq[i * n + j] {
+                    for k in range(n) {
+                        assert(not eq[j * n + k] or eq[i * n + k], "Hashable law broken: transitivity: samples[{i}] equals samples[{j}] and samples[{j}] equals samples[{k}], but samples[{i}] does not equal samples[{k}]")
+                    }
+                }
+            }
+        }
     }
 }
