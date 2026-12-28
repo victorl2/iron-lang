@@ -896,7 +896,23 @@ typedef struct {
     Iron_Pool *pool; /* or NULL */
 } HandleWrapper;
 
-static void destroy_abandoned_task(Iron_Handle *h) {
+/* The tasks whose bodies this thread is inside, the innermost first: a
+ * pool's worker that waits for a queued task runs it on its own stack
+ * (help_queued_handle). */
+typedef struct RunningTask {
+    const Iron_Handle  *handle;
+    struct RunningTask *outer;
+} RunningTask;
+static _Thread_local RunningTask *running_task;
+
+static bool runs_inside_task(const Iron_Handle *h) {
+    for (const RunningTask *t = running_task; t; t = t->outer)
+        if (t->handle == h) return true;
+    return false;
+}
+
+/* Ends a task that has finished and whose result nobody will take. */
+static void destroy_unread_task(Iron_Handle *h) {
     if (h->drop_result) h->drop_result(h->boxed_result ? h->result : &h->result);
     if (h->boxed_result) iron_mem_free_aligned(h->result);
     Iron_handle_destroy(h);
@@ -915,14 +931,18 @@ static void *handle_thread_fn(void *arg) {
     /* The task asks about the bytes the code that started it was lent, and
      * tells who waits for it what it wrote there (#3029). */
     IronLentTask lent_was = iron_lent_task_begin(h->lent, h->lent_stop);
+    RunningTask self = {h, running_task};
+    running_task = &self;
     if (result_fn) result_fn(fn_arg, h);
     else fn(fn_arg);
+    running_task = self.outer;
     h->lent = iron_lent_task_end(lent_was, h->lent);
     if (own_pool) pool_lent_add(pool, iron_lent_told_again(h->lent));
 
     /* The task has ended once nothing of it can run any more (#1929):
-     * before its `await` is woken, or, when nobody will await it, after
-     * its result was dropped (a `drop` block may read a global). */
+     * before the code that waits for it is woken, or, when the task has
+     * no handle any more, after its result was dropped (a `drop`
+     * block may read a global). */
     IRON_MUTEX_LOCK(h->lock);
     h->done = true;
     bool abandoned = h->abandoned;
@@ -933,7 +953,7 @@ static void *handle_thread_fn(void *arg) {
         /* (the pool waits for the `drop` of the result as well) */
         lent_was = iron_lent_task_begin(h->lent, false);
         void *lent = iron_lent_told_again(h->lent);
-        destroy_abandoned_task(h);
+        destroy_unread_task(h);
         lent = iron_lent_task_end(lent_was, lent);
         if (own_pool) pool_lent_add(pool, lent);
         else iron_lent_told_free(lent);
@@ -1071,10 +1091,7 @@ struct Iron_IronTaskTicket {
     _Atomic(Iron_Handle *) handle;
 };
 
-static void drop_ticket(void *value) {
-    Iron_IronTaskTicket *ticket = value;
-    Iron_Handle *h = atomic_load(&ticket->handle);
-    if (!h) return;
+void iron_handle_detach(Iron_Handle *h) {
     IRON_MUTEX_LOCK(h->lock);
     bool done = h->done;
     if (!done) {
@@ -1084,8 +1101,29 @@ static void drop_ticket(void *value) {
     IRON_MUTEX_UNLOCK(h->lock);
     if (done) {
         if (!h->pooled) IRON_THREAD_JOIN(h->thread);
-        destroy_abandoned_task(h);
+        destroy_unread_task(h);
     }
+}
+
+/* The end of a handle's life waits for its task and drops the result
+ * nobody took (#3296), whatever held the handle: a task never outlives it.
+ * A ticket that was moved or awaited is empty and waits for nothing.
+ *
+ * One task cannot be waited for: the one that ends its own handle (it
+ * empties the global or the shared object the handle was in). It is
+ * detached and releases itself when it finishes. */
+static void drop_ticket(void *value) {
+    Iron_IronTaskTicket *ticket = value;
+    Iron_Handle *h = atomic_load(&ticket->handle);
+    if (!h) return;
+    if (runs_inside_task(h)) {
+        iron_handle_detach(h);
+        return;
+    }
+    Iron_handle_wait(h);
+    bool stop = iron_lent_learn(h->lent);   /* as an `await` does */
+    destroy_unread_task(h);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_TASK);
 }
 
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
@@ -1156,6 +1194,10 @@ struct Iron_Channel {
     bool            more;
 };
 
+uint64_t Iron_channel_shares(Iron_Channel *ch) {
+    return IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs);
+}
+
 /* A capacity below 1, or above what the ring's `int` indexes can count, is
  * a mistake of the program and a panic with the Iron line of the
  * `Channel[T](capacity)` and the capacity given (#1878). It used to become
@@ -1221,6 +1263,12 @@ static IRON_NORETURN void channel_gone(const char *what) {
 static inline void *channel_slot(const Iron_Channel *ch, int i) {
     int at = i < ch->slots - ch->head ? ch->head + i : i - (ch->slots - ch->head);
     return ch->ring + (size_t)at * ch->item_size;
+}
+
+/* Called for the last share: nothing else reads the queue. */
+void Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends) {
+    for (int i = 0; i < ch->count; i++)
+        iron_lent_ends_behind(to, channel_slot(ch, i), 1, 0, ends);
 }
 
 /* Every slot is taken and the capacity is not reached: twice the slots, the
