@@ -5,7 +5,7 @@
  *   - assets = "path"       -> asset_count=1
  *   - assets = ["a","b"]    -> asset_count=2
  *   - unknown [web].foo key -> warning, does not fail
- *   - misspelled [wbe]      -> "did you mean [web]?" warning, parse succeeds
+ *   - misspelled [wbe]      -> an error that names [web]
  *   - iron_toml_free releases every web heap allocation
  */
 
@@ -154,8 +154,9 @@ void test_web_defaults_when_unset(void) {
     iron_toml_free(proj);
 }
 
-/* Test 6: Misspelled [wbe] section: parse succeeds, keys not populated. */
-void test_web_misspelled_section_silent_on_parse(void) {
+/* Test 6: Misspelled [wbe] section: an error that names [web] (#3265), keys
+ * not populated. */
+void test_web_misspelled_section_is_an_error(void) {
     const char *fixture =
         "[wbe]\n"
         "title = \"Pong\"\n";
@@ -163,8 +164,8 @@ void test_web_misspelled_section_silent_on_parse(void) {
     const char *path = write_fixture(fixture);
     IronProject *proj = iron_toml_parse(path);
 
-    /* Parse must not fail (the section is unknown-recovered). */
     TEST_ASSERT_NOT_NULL(proj);
+    TEST_ASSERT_EQUAL_STRING("line 1: unknown table 'wbe'; did you mean 'web'?", proj->error);
 
     /* The typo means the [web] struct is untouched — title is NOT set. */
     TEST_ASSERT_NULL(proj->web.title);
@@ -172,8 +173,8 @@ void test_web_misspelled_section_silent_on_parse(void) {
     iron_toml_free(proj);
 }
 
-/* Test 7: Completely unrelated section is silently ignored. */
-void test_web_totally_unrelated_section_silent(void) {
+/* Test 7: A section iron does not know is an error (#3265). */
+void test_web_totally_unrelated_section_is_an_error(void) {
     const char *fixture =
         "[completely_different]\n"
         "foo = \"bar\"\n";
@@ -181,8 +182,8 @@ void test_web_totally_unrelated_section_silent(void) {
     const char *path = write_fixture(fixture);
     IronProject *proj = iron_toml_parse(path);
 
-    /* Parse must succeed and not crash. */
     TEST_ASSERT_NOT_NULL(proj);
+    TEST_ASSERT_EQUAL_STRING("line 1: unknown table 'completely_different'", proj->error);
 
     /* No web fields touched. */
     TEST_ASSERT_NULL(proj->web.title);
@@ -307,8 +308,8 @@ int main(void) {
     RUN_TEST(test_web_assets_array);
     RUN_TEST(test_web_unknown_key_does_not_fail);
     RUN_TEST(test_web_defaults_when_unset);
-    RUN_TEST(test_web_misspelled_section_silent_on_parse);
-    RUN_TEST(test_web_totally_unrelated_section_silent);
+    RUN_TEST(test_web_misspelled_section_is_an_error);
+    RUN_TEST(test_web_totally_unrelated_section_is_an_error);
     RUN_TEST(test_web_free_no_leak_on_full_section);
     RUN_TEST(test_toml_dir_is_populated);
     RUN_TEST(test_toml_dir_relative_path);

@@ -17,6 +17,29 @@
 void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena *arena,
                      Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
+/* An end that no expression and no assignment stands for: a local ends with
+ * its block, the binding of a match arm with the arm, the variable of a loop
+ * over a map with the round, a temporary with its full expression, and what
+ * a `for` loop runs over or a `match` is on when it is left (#3130). */
+typedef enum {
+    IRON_VIEW_END_LOCAL,
+    IRON_VIEW_END_PAYLOAD,
+    IRON_VIEW_END_ROUND,
+    IRON_VIEW_END_TEMPORARY,
+    IRON_VIEW_END_ARGUMENT,
+    IRON_VIEW_END_LEFT
+} Iron_ViewEndKind;
+
+typedef struct Iron_ViewEnd {
+    Iron_ViewEndKind   kind;
+    const Iron_Node   *at;       /* the declaration, the pattern, the loop, the expression */
+    const char        *name;     /* of the binding; NULL for a temporary, `_` for the parts
+                                  * of a tuple that are given no name */
+    /* The `drop` blocks that run there, at least one. */
+    const Iron_Node  **blocks;
+    int                block_count;
+} Iron_ViewEnd;
+
 /* The same flow for another reader (borrow_structural.c, #2228): which views
  * are read after which events. `may_change` is asked, at each expression and
  * each assignment of `root` in the order they take effect, about each view
@@ -91,6 +114,33 @@ typedef struct Iron_ViewLive {
      * once for each list a `var` view that is assigned may be a view of
      * (#2427). */
     void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
+    /* (may be NULL) Is the argument `operand` of the call `call` lent for a
+     * view the call hands out (a String, an array of fixed size or a
+     * bounded vector given to a function that returns a view)? The callee
+     * then takes its view of the caller's place, so the place is a view
+     * itself from where it is evaluated until the call returns: every later
+     * argument and the call are asked about it with `origin` the operand
+     * (#3081). `through`: the operand is an element reached through a view,
+     * and the values it may be are those of that view. */
+    bool (*lends)(void *ctx, Iron_Node *call, Iron_Node *operand, bool through);
+    /* (may be NULL) A call leaves a view of `origin` in a variable it was
+     * given for a `var` parameter. The argument may be one `lends` was asked
+     * about, and the view is read after the call. */
+    void (*left)(void *ctx, const Iron_Node *origin);
+    /* (may be NULL, both or none) As `may_change` and `live`, for the end
+     * `end`, which `may_end` is asked about once, for every view: the same
+     * one for every way the scope is left, allocated in the arena given to
+     * iron_view_live(). A binding that holds nothing there (a
+     * local that was moved out by `take()`, a `var` that is null) has no
+     * end. */
+    bool (*may_end)(void *ctx, const Iron_ViewEnd *end);
+    void (*live_end)(void *ctx, const Iron_ViewEnd *end, Iron_Node *origin, bool part, bool held,
+                     bool under, bool past, bool copied);
+    /* (with them) The blocks of what is kept for `n`, a call, an operation
+     * or a `for` loop, when the place it was read from was changed
+     * meanwhile: the kept value may be the last one. Appended to `blocks`
+     * (stb_ds). */
+    void (*kept)(void *ctx, const Iron_Node *n, const Iron_Node ***blocks);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);

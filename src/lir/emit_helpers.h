@@ -156,6 +156,13 @@ typedef struct {
      * the table functions waiting for a union (the table's struct, which
      * only points to its keys and values, is declared with its holder). */
     struct { char *key; bool value; } *emitted_unions;
+    /* The object and enum structs written so far, by C name, and whether
+     * every type is out (nothing waits from there on, #1668). A holder of
+     * its own type (`Map[K, Node]`, `[Node?]` or `RWLock[Node]` in Node)
+     * names the type ahead of its struct; what takes it by size waits for
+     * the struct as it waits for a union. */
+    struct { char *key; bool value; } *emitted_structs;
+    bool          types_complete;
     struct { char *key; bool value; } *emitted_split_structs;
     struct EmitPendingTable {
         const Iron_Type *t; const char *name; const char **ifaces;
@@ -686,8 +693,11 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force);
 /* Emits the pending bodies whose unions are all out, counting `ready` (an
  * interface whose union struct was just written) as out; all with force. */
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready);
-/* Whether t holds inline an interface whose union is not emitted yet; and
- * `text` appended to the struct bodies once those unions are out. */
+/* The struct of object or enum `c_name` is written, with the glue that a
+ * table of it calls: writes what waited for it. */
+void emit_struct_written(EmitCtx *ctx, const char *c_name);
+/* Whether t holds inline a union or a struct that is not written yet; and
+ * `text` appended to the struct bodies once they are all out. */
 bool emit_type_waits_for_union(EmitCtx *ctx, const Iron_Type *t);
 void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *t);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for

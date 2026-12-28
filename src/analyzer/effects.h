@@ -6,7 +6,8 @@
  * One fixed point over the call graph infers, for every function and
  * method, what running it can do: its capabilities (analyzer/caps.h: I/O,
  * network, spawning, clocks, randomness, foreign code, deliberate aborts)
- * and whether it writes a module global. A function without an Iron body
+ * and whether it writes a module global. So it does for the initializer of
+ * each global. A function without an Iron body
  * has what its declaration states (`//iron:caps` in the standard library
  * and in library stubs); a program's own `extern func` has every
  * capability.
@@ -25,7 +26,10 @@
  * A call reaches the function, method or `init` it names, every
  * implementation of an interface method it names, and the `drop`, `copy`,
  * `hash` and `equals` blocks of the types its expressions have (a pointer
- * is not such a holder: it runs no block of what it points to). A function
+ * is not such a holder: it runs no block of what it points to). An
+ * expression of interface type has those of every implementation, and one of
+ * function type those of what the closures it may be captured, unless it
+ * names a parameter: that value is lent, and ends with its owner. A function
  * value carries its capabilities to where it is made: naming a function as
  * a value, or writing a lambda, adds what it does to the function that
  * does so, and a call through a function value adds nothing.

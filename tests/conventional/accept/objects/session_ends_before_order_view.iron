@@ -1,0 +1,39 @@
+// The view of the book is taken once the session has ended, and a session
+// that is handed on to the desk does not end with the block it was made in
+// (#3130).
+var orders: [String] = ["carry the overnight position of the first desk"]
+var archive: [String] = ["yesterday: nothing was left open at the close"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    readonly func buy(quantity: Int) { orders.push("buy {quantity} at the open for {self.name}") }
+    drop { orders.push("close every open position of {self.name}") }
+}
+
+interface Running {
+    readonly func label() -> String
+}
+
+object Kept impl Running {
+    val session: shared Session
+    init(session: shared Session) { self.session = session }
+    readonly func label() -> String { return self.session.name }
+}
+
+func main() {
+    var desk: [Running] = []
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning session")
+        morning.buy(100)
+    }
+    shown = orders.view()
+    for order in shown { println(order) }
+    if archive.len() < 10 {
+        val evening: Running = Kept(shared Session("the evening session"))
+        desk.push(evening.take())
+        shown = orders.view()
+    }
+    println("{shown.len()} orders, {desk[0].label()} is running")
+}

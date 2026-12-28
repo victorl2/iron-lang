@@ -341,6 +341,8 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
     src/analyzer/borrow_fix.c
+    src/analyzer/diag_fix.c
+    src/analyzer/diag_json.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
     src/analyzer/unseen_code.c
@@ -406,6 +408,7 @@ add_library(iron_stdlib STATIC
     src/stdlib/iron_websocket.c
     src/stdlib/iron_json.c
     src/stdlib/iron_encoding.c
+    src/stdlib/iron_testing.c
     src/stdlib/iron_crypto.c
     src/stdlib/iron_mysql.c
 )
@@ -752,6 +755,8 @@ add_library(ironc_cli OBJECT
     src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
+    src/cli/diag_report.c
+    src/cli/json_summary.c
     src/cli/extern_header.c
     src/cli/borrow_witness.c
     src/cli/fmt.c
@@ -1065,58 +1070,14 @@ if(IRON_BUILD_LSP)
         # emit_defer_free_snippets hook; consumes the Iron_Program from
         # the single ilsp_facade_compile_for_nav call (CORE-22 intact).
         src/lsp/facade/edit/complete/defer_free.c
-        # Phase 4 Plan 04-04 (EDIT-07, EDIT-08, D-06, D-07): code-action
-        # registry + 5 P1 quickfix handler TUs. handlers_edit.c hosts the
-        # textDocument/codeAction + codeAction/resolve handlers that
-        # delegate to the registry + per-code handlers below.
-        src/lsp/facade/edit/codeaction/registry.c
-        src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-        src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-        src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-        src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-        src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-        # Phase 12 Plan 12-02 (QF-02, D-21..D-25): synthesize default init
-        # for code 264 (IRON_ERR_V3_NO_INIT). Walks Iron_ObjectDecl.fields[]
-        # filtered to is_var == true; co-located Iron_TypeAnnotation walker.
-        src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-        # Phase 12 Plan 12-03 (QF-03, D-26..D-28): multi-edit handler for
-        # code 262 (IRON_ERR_V3_INLINE_DEFAULT). Emits 1 CodeAction with 2
-        # atomic edits — delete inline `= expr` + insert/extend init body.
-        # First Phase 12 consumer of edit_text_edits[] (Plan 12-01 D-27).
-        src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-        # Phase 12 Plan 12-03 (QF-04, D-29..D-31): 2-action handler for
-        # code 238 (IRON_ERR_READONLY_WRITE_SELF). Emits both
-        # "Remove 'readonly' modifier" and "Remove offending write" with
-        # data_variant_idx 0/1; both is_preferred = false.
-        src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-        # Phase 12 Plan 12-03 (QF-05, D-32..D-34): 1-or-2 action handler
-        # for code 239 (IRON_ERR_READONLY_CALLS_MUTATING). Action A
-        # always emits; Action B gated on same-file callee + non-stdlib
-        # + idempotency (D-34 stdlib carve-out, DEF-12-11 cross-file
-        # deferral). Cross-file callees → Action A only.
-        src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-        # Phase 34 Plan 34-04 (LSP-06..09): 4 new memory-model quickfix
-        # handlers. Each is a single-action consumer-only handler routed
-        # through ilsp_facade_compile_for_nav (CORE-22). Codes 176, 296,
-        # 606, 613 — registered ASC-sorted in registry.c.
-        src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-        src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-        src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-        src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-        src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-        # Phase 34 Plan 34-04 (LSP-10): two-action quickfix for code 820
-        # (IRON_ERR_READONLY_MEMORY). Both variants is_preferred = false
-        # per D-31 semantic ambiguity.
-        src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
+        # Quick fixes: the compiler's fixes (src/analyzer/diag_fix.c) as code
+        # actions. handlers_edit.c hosts textDocument/codeAction and
+        # codeAction/resolve.
+        src/lsp/facade/edit/codeaction/quickfix.c
         # Plan 04-04 Task 02: code-action orchestrator + codeAction/resolve
         # facade (lazy edit compute, version-gated per D-07).
         src/lsp/facade/edit/codeaction/codeaction.c
         src/lsp/facade/edit/codeaction/resolve.c
-        # Phase 12 Plan 12-01 (D-23): shared body-indent helper. Lifted
-        # from quickfix_missing_return.c so QF-02 + QF-03 (Plans 12-02 /
-        # 12-03) consume the same source-of-truth.
-        src/lsp/facade/edit/codeaction/codeaction_indent.c
         # Plan 04-05 Task 01 (EDIT-09, D-08): source.organizeImports facade.
         # Classifies + sorts + dedups + optionally unused-removes the leading
         # Iron_ImportDecl run and emits a single TextEdit replacing its span.
@@ -1224,6 +1185,7 @@ add_executable(iron
     src/project/main.c
     src/project/init.c
     src/project/project_build.c
+    src/cli/json_summary.c
     src/cli/toml.c
     # src/cli/toml.c calls iron_fmt_options_default() to initialize
     # IronProject.fmt; src/fmt/options.c is self-contained (no
@@ -1992,6 +1954,39 @@ if(NOT WIN32)
             TIMEOUT 900
         )
     endforeach()
+    # `--format=json` against the text output over the diagnostic fixtures,
+    # the format of each command, and its fixes against the editor's (#3249).
+    foreach(_part RANGE 3)
+        add_test(
+            NAME test_diagnostics_json_corpus_${_part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics_json.py
+                    corpus $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests --part ${_part}/4
+        )
+        set_tests_properties(test_diagnostics_json_corpus_${_part} PROPERTIES
+            PASS_REGULAR_EXPRESSION "diagnostics_json OK"
+            TIMEOUT 900
+        )
+    endforeach()
+    add_test(
+        NAME test_diagnostics_json
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics_json.py
+                commands $<TARGET_FILE:ironc> $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_diagnostics_json PROPERTIES
+        PASS_REGULAR_EXPRESSION "diagnostics_json OK"
+        TIMEOUT 600
+    )
+    if(TARGET ironls)
+        add_test(
+            NAME test_diagnostics_json_editor
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics_json.py
+                    editor $<TARGET_FILE:ironc> $<TARGET_FILE:ironls> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_diagnostics_json_editor PROPERTIES
+            PASS_REGULAR_EXPRESSION "diagnostics_json OK"
+            TIMEOUT 600
+        )
+    endif()
     # The labels of fixes that move a value which runs `copy` or `drop`
     # blocks (#1622).
     add_test(
@@ -2229,6 +2224,16 @@ if(NOT WIN32)
         set_tests_properties(test_self_capture_matrix PROPERTIES
             LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "self_capture_matrix OK")
+    endif()
+    # An arena held by an object is destroyed once, with the object (#1872).
+    if(NOT WIN32)
+        add_test(
+            NAME test_arena_field_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/arena_field_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_arena_field_memcheck PROPERTIES
+            LABELS "integration;codegen;memcheck" TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "arena_field_memcheck (OK|SKIPPED)")
     endif()
     # An optional place left null under a call that was given the address
     # of its value (#2336): the program stops, under valgrind.
@@ -2500,6 +2505,17 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "tasks_at_exit_memcheck (OK|SKIPPED)")
     endif()
+    # Loops whose index leaves the list or view stop in every build: the
+    # bounds check elimination keeps the check (#3531).
+    if(NOT WIN32)
+        add_test(
+            NAME test_bounds_kept
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounds_kept.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_bounds_kept PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "bounds_kept OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -2572,6 +2588,22 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # A view of a place that a running task changes is pinned while it is
+        # read (#3004): what the view is of by where the handle of the task
+        # goes by what the task does, ordered by channels, under valgrind.
+        foreach(_part 1 2 3 4)
+            add_test(NAME test_view_task_pins_matrix_${_part}
+                COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --part ${_part}/4)
+            set_tests_properties(test_view_task_pins_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
+                PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+        endforeach()
+        add_test(NAME test_view_task_pins_library
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/library.py
+                ${CMAKE_BINARY_DIR})
+        set_tests_properties(test_view_task_pins_library PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300)
     endif()
     # A callee that assigns a place of interface type changes what lies in
     # the value it held (#2609): the matrix of what is under the narrowed
@@ -2590,6 +2622,21 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "iface_field_assign_matrix OK")
     endif()
+    # The order of the C types (#1668): what holds a field (an object, an
+    # enum, an instance of a generic one, an implementor) by how the field
+    # reaches its element (inline, a list, a table, a lock) by what the
+    # element is, the holder itself included. Every program that `check`
+    # accepts builds and runs.
+    if(NOT WIN32)
+        add_test(
+            NAME test_type_order_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/type_order_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_type_order_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "type_order_matrix OK")
+    endif()
     # A view of an array stored in an optional value, and code the function
     # calls that ends that value (#3021): ways of reaching the array by ways
     # of changing the optional, each with its verdict in the three modes and
@@ -2604,6 +2651,20 @@ if(NOT WIN32)
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "optional_view_matrix OK")
     endif()
+    # A value that ends with its block, an arm, a round or a statement, and
+    # whose `drop` block changes the list a view is of (#3130). Each is
+    # E0377 in the three modes and reads freed memory without the rule; the
+    # near misses are accepted and run clean.
+    if(NOT WIN32)
+        add_test(
+            NAME test_scope_end_drop_view_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/scope_end_drop_view_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_scope_end_drop_view_matrix PROPERTIES
+            LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION "scope_end_drop_view_matrix OK")
+    endif()
     # An assignment whose old value runs a `drop` block that changes the
     # list a view is of (#2614): kinds of value by places by views. Each is
     # E0377 in the three modes and reads freed memory without the rule; the
@@ -2617,6 +2678,19 @@ if(NOT WIN32)
         set_tests_properties(test_assign_drop_view_matrix PROPERTIES
             LABELS "integration;borrow;memcheck" PROCESSORS 4 TIMEOUT 1200
             PASS_REGULAR_EXPRESSION "assign_drop_view_matrix OK")
+    endif()
+    # A field assigned inside an `init` ends the value it held, but for the
+    # first store of a field of `self` (#1758): kinds of value by shapes of
+    # the stores, run under valgrind in the default mode and checked.
+    if(NOT WIN32)
+        add_test(
+            NAME test_init_store_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/init_store_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4
+        )
+        set_tests_properties(test_init_store_matrix PROPERTIES
+            LABELS "integration;memcheck" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "init_store_matrix OK")
     endif()
     # A view read after a function changed what it is a view of (#2228):
     # each program of tests/compile_fail/borrow/view_read_by_* is rejected
@@ -3119,6 +3193,17 @@ if(NOT WIN32)
     set_tests_properties(test_runtime_spin_locks PROPERTIES
         LABELS "integration" TIMEOUT 60
         PASS_REGULAR_EXPRESSION "runtime_spin_locks OK")
+    # IRON_SCHEDULE=<seed>: tasks run in an order chosen by a seed (#3259).
+    if(NOT WIN32)
+        add_test(
+            NAME test_schedule_seed
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/schedule_seed.py
+                $<TARGET_FILE:ironc>
+        )
+        set_tests_properties(test_schedule_seed PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "schedule_seed OK")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -3632,6 +3717,14 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # Generated input of `test` blocks, --fuzz and --replay (#3262).
+    add_test(NAME test_blocks_generated
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/generated_test.py
+                     $<TARGET_FILE:ironc> $<TARGET_FILE:iron>)
+    set_tests_properties(test_blocks_generated PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 3600
+        PASS_REGULAR_EXPRESSION "generated_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name
@@ -4144,6 +4237,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 1500 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_part_write_matrix (OK|SKIPPED)")
 
+    # Elements that change places under a view of bytes in one of them
+    # (`reverse()`, `sort()`, `insert()` of a bounded vector, #3081): what the
+    # view is of by what is done to it, against E0377 and under valgrind.
+    add_test(NAME test_view_reorder_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_reorder/matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_view_reorder_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+
     # The matrix of #2653: a part of a `for` variable behind a list of the
     # element (`x.items[0]`), matched on or given to a function while a
     # shared handle replaces it, in a loop over a view, a slice, an array and
@@ -4236,6 +4339,20 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # The same change made by a `drop` block that runs as the task ends
+    # (#3182): the task came out of a call, so no expression names it, and the
+    # view is pinned while it is read (#3004). What the task holds, what the
+    # view is of, how the block reaches it, how the handle gets to the `await`,
+    # and a task that a library starts, under valgrind.
+    foreach(_part 1 2)
+        add_test(NAME test_view_task_drops_${_part}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/view_task_pins/drops.py
+                ${CMAKE_BINARY_DIR} --jobs 4 --part ${_part}/2)
+        set_tests_properties(test_view_task_drops_${_part} PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1200
+            PASS_REGULAR_EXPRESSION " 0 failed|SKIPPED")
+    endforeach()
 
     # The result cache against the same files (#959): a check without the
     # cache, a cold one and a warm one show the same thing.
@@ -4397,6 +4514,13 @@ if(Python3_EXECUTABLE)
     add_test(NAME diagnostic_docs
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_docs.py)
     set_tests_properties(diagnostic_docs PROPERTIES LABELS "spec" TIMEOUT 30)
+
+    # The guide cards (docs/guide/, #3248): the size limit, the shape, the
+    # index, and no example kept in two documents. Their examples are compiled
+    # by the Doc Test workflow.
+    add_test(NAME guide_cards
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
+    set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
 
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
@@ -4633,6 +4757,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_math_failure_convention PROPERTIES
             LABELS "stdlib" TIMEOUT 600 PASS_REGULAR_EXPRESSION "math_failure_convention OK")
+        # Math.select_kth against a full sort, for every index of sorted,
+        # reversed, tied and random inputs, and its panic (#3268).
+        add_test(NAME test_select_kth
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/select_kth.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_select_kth PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "select_kth OK")
         # Float as text: negative zero keeps its sign, the text of every
         # Float reads back as the same value, to_fixed prints a fixed number
         # of decimals and panics with the Iron line for a negative one (#1820).
@@ -5839,6 +5970,22 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "var_iface_ref_matrix (OK|SKIPPED)")
     endif()
+    # An implementor written into a place of interface type is converted,
+    # whatever the place is (a binding, a global, a result, a field reached
+    # through a captured variable or a column, ...) and wherever the object
+    # comes from (a parameter, `self`, a heap object, ...) (#2046). One
+    # program in two here; the whole matrix (without --stride) when the
+    # conversion or a store changes.
+    if(NOT WIN32)
+        add_test(
+            NAME test_iface_slot_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/iface_slot_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 4 --stride 2
+        )
+        set_tests_properties(test_iface_slot_matrix PROPERTIES
+            LABELS "integration;codegen" PROCESSORS 4 TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "iface_slot_matrix OK")
+    endif()
     # A list in use by a `for` loop or a stage (`forEach`, `map`, `filter`,
     # `reduce`, a chain of them) cannot lose its buffer (#1842): every
     # stage by kind of element, place of the list and change (push past
@@ -6082,19 +6229,20 @@ if(Python3_EXECUTABLE)
         # A call lent such a variable by value, or lent the element by a
         # stage, over an array of fixed size or a bounded vector: the
         # object is recorded where the element lies by then (#3042). Every
-        # 17th of the 3264 programs.
+        # 37th of the 6914 programs, with those that lend the object itself
+        # out of the variable (#3106).
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 17 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 37 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")
         # The same where the element left its array by value and was stored
-        # again before the call (#3104): every 23rd of the 201 programs,
+        # again before the call (#3104): every 29th of the 288 programs,
         # each run 15 times (what was done between and what is changed).
         add_test(NAME test_for_round_lent_stored_again_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_stored_again_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 23 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_stored_again_matrix -j 4 --stride 29 --valgrind)
         set_tests_properties(test_for_round_lent_stored_again_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_stored_again_matrix (OK|SKIPPED)")
@@ -8320,7 +8468,7 @@ else()
 endif()
 
 # Install runtime C source files (needed by ironc at compile time)
-install(DIRECTORY src/runtime/ DESTINATION lib/runtime COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
+install(DIRECTORY src/runtime/ DESTINATION lib/runtime COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "schedule_ignore.txt")
 # Install util files used by the build pipeline
 install(FILES
     src/util/stb_ds_impl.c
