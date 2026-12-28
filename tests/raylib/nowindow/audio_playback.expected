@@ -1,0 +1,26 @@
+ready true
+sound: valid true, playing false
+play: true, slots 1
+paused: playing false
+ends: true
+slots after it: 1
+music: valid true, has a length true
+play: true, playing true
+ends: true
+every frame was heard: true
+slots after it: 1
+play again: true
+three passes: true, playing true
+time within the length: true
+stopped: playing false
+seek: length 3, off by less than 0.2 s true
+stream: valid true
+the mix runs: true
+before play: 0 frames
+a second of it: true
+playing true, in more than one call true
+the mix goes on: true
+after stop: playing false, 0 more frames
+ten buffers: true
+they were heard: true
+closed: ready false

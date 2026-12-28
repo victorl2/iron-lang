@@ -175,6 +175,11 @@ void lower_genchecks(IronLIR_Module *module);
  * taken (#537). Runs first in iron_lir_optimize. */
 void iron_lir_prune_stack_scopes(IronLIR_Module *module);
 
+/* May anything be freed on a way from the instruction `from` to `to`, by an
+ * instruction or by what a call runs? True whenever it is not known. */
+bool iron_lir_may_free_between(IronLIR_Func *fn, IronLIR_Instr *from, IronLIR_Instr *to,
+                               IronLIR_FuncSummaryEntry *summaries);
+
 /* The array of fixed size or bounded vector the view value `view` was made
  * of, or a part of (`*sliced`; may be NULL), when this function made the
  * view out of a variable, `self`, a field of one or an element of an array
@@ -196,6 +201,10 @@ void iron_lir_prune_view_keeps(IronLIR_Module *module);
 /* Pins each view that is read after a call which may run a function value,
  * for as long as the call runs (#2963). Run once, before SSA construction. */
 void iron_lir_pin_views_over_calls(IronLIR_Module *module);
+/* Pins each view whose source code that runs beside the function may
+ * change (a task), from where it is taken to where it is last read (#3004).
+ * Run once, before SSA construction. */
+void iron_lir_pin_views_of_tasks(IronLIR_Module *module);
 
 /* Leaves one end of each keep of a `for` variable on every way through
  * the round (hir_to_lir.c, keep_for_round): the first of the ends offered
@@ -225,6 +234,11 @@ ArrayParamMode iron_lir_get_array_param_mode(IronLIR_OptimizeInfo *info,
                                              const char *func_name,
                                              int param_index,
                                              Iron_Arena *arena);
+
+/* Whether the locks of the program check their ranks (#3344): every build
+ * but a --release one. Off by default. */
+void iron_lir_set_lock_ranks(bool on);
+bool iron_lir_lock_ranks(void);
 
 /* Function inlining is on by default; `ironc build --debug` turns it off. */
 void iron_lir_set_function_inlining(bool on);

@@ -9,6 +9,10 @@ rejects documentation references to unknown codes.
 `emitted` means a current compiler path can produce the code. `reserved`
 keeps a number allocated for an internal check that is not currently reached.
 `retired` keeps compatibility with an older diagnostic and must not be reused.
+Each code also has an entry for the person or tool that meets it,
+`docs/diagnostics/<CODE>.md`: what it means, a minimal program that gets it,
+and the fix. The same script holds that every code has one; the doc tests
+compile the programs.
 The example column gives a minimal trigger or, for compiler-bug diagnostics,
 the invalid internal state being reported.
 
@@ -40,7 +44,7 @@ the invalid internal state being reported.
 | E0208 | `IRON_ERR_PARALLEL_MUTATION` | Parallel loop mutates an outer binding. | Increment an outer `var` in `for ... parallel`. | emitted |
 | E0209 | `IRON_ERR_IMPORT_NOT_FOUND` | Imported module or package path does not exist. | `import missing_module` | emitted |
 | E0210 | `IRON_ERR_SELF_OUTSIDE_METHOD` | `self` is used outside a method. | `func f() { println(self) }` | emitted |
-| E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | emitted |
+| E0211 | `IRON_ERR_SUPER_NO_PARENT` | `super` is used where there is no parent object. | Use `super.f()` in a base object. | reserved |
 | E0212 | `IRON_ERR_FREE_NON_HEAP` | `free` targets a value not allocated with `heap`, or a `val` allocated in an arena with `heap(in: a)`, which is never freed individually. | `val p = P()` then `free p`. | emitted |
 | E0213 | `IRON_ERR_LEAK_NON_HEAP` | `leak` targets a non-heap value. | `val p = P()` then `leak p`. | emitted |
 | E0214 | `IRON_ERR_LEAK_RC` | `leak` targets a `shared` value. | `val p = shared P()` then `leak p`. | emitted |
@@ -65,7 +69,7 @@ the invalid internal state being reported.
 | E0233 | `IRON_ERR_BITWISE_NON_INT` | Bitwise operator receives a non-integer. | `true & false` | emitted |
 | E0234 | `IRON_ERR_MUT_FIELD_IMMUT_RECV` | Field write uses an immutable receiver. | Assign `p.x` where `p` is `val`. | emitted |
 | E0235 | `IRON_ERR_MUT_CALL_ON_VAL` | Mutating method is called on an immutable value. | Call `p.move()` where `p` is `val`. | emitted |
-| E0236 | `IRON_ERR_MUT_ON_PRIMITIVE` | `mut` receiver form is invalid for a primitive. | Declare a mutating receiver on `Int`. | emitted |
+| E0236 | `IRON_ERR_MUT_ON_PRIMITIVE` | `mut` receiver form is invalid for a primitive. | Declare a mutating receiver on `Int`. | reserved |
 | E0237 | `IRON_ERR_ACCESSOR_NAME_RESERVED` | Method collides with a generated accessor or destructor name. | Declare `drop` as an ordinary method. | emitted |
 | E0238 | `IRON_ERR_READONLY_WRITE_SELF` | Readonly method writes `self`. | Assign `self.x` in a `readonly func`. | emitted |
 | E0239 | `IRON_ERR_READONLY_CALLS_MUTATING` | Readonly method calls a mutating method. | Call `self.reset()` from a readonly method. | emitted |
@@ -129,7 +133,7 @@ the invalid internal state being reported.
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | An access or arithmetic operation on an opaque unchecked pointer. | Read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
-| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
+| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps`, or the program's `[vendor.NAME] caps`, does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
 | E0385 | `IRON_ERR_CAPS_HINT` | Malformed or misplaced `//iron:caps`, or a `caps` in `iron.toml` that is not a capability list. | `//iron:caps disk`; `//iron:caps none` above an `extern func`. | emitted |
 | E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
 | E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
@@ -233,9 +237,9 @@ the invalid internal state being reported.
 | W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
-| W0607 | `IRON_WARN_UNREACHABLE_FREE` | `free` cannot be reached. | Put `free p` after an unconditional return. | emitted |
+| W0607 | `IRON_WARN_UNREACHABLE_FREE` | A function frees the same name twice; frees on branches that exclude each other count too. | `free p` in an early return and again at the end. | emitted |
 | W0610 | `IRON_WARN_DOC_COMMENT_TRUNCATED` | Documentation comment exceeds the stored line limit. | A `///` line longer than 8192 bytes. | emitted |
-| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | emitted |
+| W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | reserved |
 | W0612 | `IRON_WARN_REDUNDANT_CAST` | Conversion leaves the type unchanged. | Convert an `Int` to `Int`. | emitted |
 | W0613 | `IRON_WARN_UNUSED_VAR` | Mutable local is never reassigned. | `var n = 1` followed only by reads. | emitted |
 | W0614 | `IRON_WARN_UNUSED_VAR_PARAM` | `var` parameter is never mutated. | Declare `func f(var n: Int)` and only read `n`. | emitted |
@@ -244,15 +248,15 @@ the invalid internal state being reported.
 | W0617 | `IRON_WARN_UNKNOWN_IRON_HINT` | Compiler hint is unknown or does not apply to that declaration. | Put `//iron:fusable` above a function. | emitted |
 | W0618 | `IRON_WARN_FUSIBLE_HINT_UNMET` | `//iron:fusible` is on a function that has an effect or can panic. | A `//iron:fusible` function that prints. | emitted |
 | W0619 | `IRON_WARN_BORROW_EMPTY_LIST` | Read from a list known to be empty after `take()` or `clear()`. | With borrow checking on, read `xs[0]` immediately after `xs.take()`. | emitted |
-| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` used as a statement: the `Err` it may carry is dropped. | `IO.delete_file(path)` on a line of its own. | emitted |
+| W0620 | `IRON_WARN_RESULT_DISCARDED` | A `Result` that nothing reads: the `Err` it may carry is dropped. It is used as a statement, returned by a task that nothing awaits, or held by a local name that is never read. | `IO.delete_file(path)` on a line of its own; `spawn("a") { return f() }` for an `f` that returns a `Result`; `val r = f()` and no use of `r`. | emitted |
 | W0625 | `IRON_WARN_BORROW_CONTRACT_STALE` | `iron.borrow` is out of date (`E0391` under `iron check`); also a vendored package's contract file written for other borrow rules. | `iron build` after a body edit that narrows a contract. | emitted |
 | W0630 | `IRON_WARN_SIMD_EMULATED` | A byte-table lookup uses scalar emulation for the selected target. | Call `lookup` with `--simd=off` or in a baseline x86-64 kernel. | emitted |
 | W0631 | `IRON_WARN_INLINE_NOT_HONORED` | `//iron:inline` cannot be honored. | A recursive function marked `//iron:inline`. | emitted |
-| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has more than one main-loop registration. | Call the raylib frame-loop form twice. | emitted |
-| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | Web main loop does not use the required canonical form. | Put the frame loop in an unsupported shape. | emitted |
-| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Web main loop appears inside another control-flow construct. | Put it inside an `if`. | emitted |
-| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Web main loop appears outside `main`. | Register it from a helper function. | emitted |
-| E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | emitted |
+| E0700 | `IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS` | Web build has a second frame loop. | Write `while not Window.should_close()` twice in `main`. | emitted |
+| E0701 | `IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP` | A loop of a web build asks `Window.should_close()` and is not `while not Window.should_close()`. | `while not done and not Window.should_close()`. | emitted |
+| E0702 | `IRON_ERR_WEB_NESTED_MAIN_LOOP` | Frame loop of a web build is inside another loop, or a block that has to stay open between frames. | Put it inside a `while`, or inside `in arena`. | emitted |
+| E0703 | `IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION` | Frame loop of a web build is outside `main`. | Write it in a function that `main` calls. | emitted |
+| E0820 | `IRON_ERR_READONLY_MEMORY` | Readonly-memory rule is violated. | Mutate memory reachable only through a readonly path. | reserved |
 | E0900 | `IRON_ERR_LIR_MISSING_TERMINATOR` | LIR block has no terminating instruction. | Compiler bug: block ends without return or branch. | emitted |
 | E0901 | `IRON_ERR_LIR_INVALID_BRANCH_TARGET` | LIR branch names an invalid block. | Compiler bug: branch target is out of range. | emitted |
 | E0902 | `IRON_ERR_LIR_USE_BEFORE_DEF` | LIR value is used before definition. | Compiler bug: instruction reads a later temporary. | emitted |

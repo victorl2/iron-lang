@@ -94,7 +94,7 @@ func main() {
 
     val pairs = Json.parse("[[1,0.0],[1,0.0],[1,0.0],[1,0.0]]").expect("a constant document")
     val tiny = Float.from_bits(UInt64(1))
-    val negative = Float.from_bits(UInt64(0x8000000000000001))
+    val negative = Float.from_bits(0x8000000000000001)
     must(pairs.at(0)).set_at(1, Json.float(tiny))
     flush_test_subnormals()
     val writer = JsonWriter.compact()

@@ -1,0 +1,11 @@
+-- B3 (#3081): a list is reversed by a function that is called, under a view
+-- of the text of an element: a short text lies in the String itself.
+func s(i: Int) -> String { return "s{i}" }
+var g: [String] = [s(1), s(2), s(3)]
+func change() { g.reverse() }
+//iron:borrow
+func main() {
+    val v = g[0].bytes()
+    change()
+    println("{v[1]}")
+}
