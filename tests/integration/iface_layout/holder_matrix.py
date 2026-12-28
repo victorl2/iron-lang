@@ -18,7 +18,9 @@ Part one: one program, in both layouts, for every combination of
   write   the number is assigned through a `var` parameter, by a method, or
           by a method given the `var` parameter
 
-Every program prints the number as it was and then as it is.
+Every program prints the number as it was and then as it is, but for a
+method called on a value with a `nocopy` object under a loop or a stage,
+which stops.
 
 Part two: what a function does with the `var` parameter it is given while
 the value is read. A copy does not copy a list, so one that writes inside a
@@ -66,12 +68,6 @@ def pad(layout):
     if layout == 'inline':
         return '', ''
     return (''.join(f'    var p{i}: Int\n' for i in range(16)), ''.join(f'        self.p{i} = 0\n' for i in range(16)))
-
-
-def open_cell(reader, kind):
-    """The issue that holds a cell whose layouts differ, or None: a large
-    implementor with a `nocopy` part is read where it lies."""
-    return '#2971' if kind == 'nocopy' else None
 
 
 def program(reader, kind, write, layout):
@@ -254,27 +250,21 @@ def main():
     with ThreadPoolExecutor(jobs) as pool:
         got = dict(pool.map(run, cells.items()))
 
-    bad = held = 0
+    bad = 0
     for reader in READERS:
         for kind in KINDS:
-            issue = open_cell(reader, kind)
-            same = []
             for write in WRITES:
                 one, two = (got[f'{reader}_{kind}_{write}_{l}'] for l in LAYOUTS)
-                same.append(one == two)
-                held += issue is not None
                 if '--all' in a:
                     print(reader, kind, write, repr(one), repr(two))
-                if issue is None and (one, two) != ('1 101', '1 101'):
+                # An object declared `nocopy` is not changed by a method of its
+                # value while a round, or the function of a stage, reads it
+                # (#2391): the program stops, in both layouts.
+                stops = kind == 'nocopy' and write == 'method' and reader in ('loop', 'nested', 'view', 'stage')
+                want = 'iron: an object that is in use was changed' if stops else '1 101'
+                if (one, two) != (want, want):
                     bad += 1
-                    print(f'WRONG {reader} {kind} {write}: in the value {one!r}, in a cell {two!r}, expected 1 101')
-                if one.startswith(('BUILD', 'VALGRIND')) or two.startswith(('BUILD', 'VALGRIND')):
-                    bad += issue is not None
-                    if issue:
-                        print(f'WRONG {reader} {kind} {write}: {one!r}, {two!r}')
-            if issue and all(same):
-                bad += 1
-                print(f'CLOSED {reader} {kind}: the layouts agree, take the cell out of open_cell ({issue})')
+                    print(f'WRONG {reader} {kind} {write}: in the value {one!r}, in a cell {two!r}, expected {want!r}')
     for change, (_, how) in CHANGES.items():
         for layout in LAYOUTS:
             g = got[f'change_{change}_{layout}']
@@ -288,7 +278,7 @@ def main():
     if bad:
         print(f'iface_layout_holder_matrix FAILED: {bad} of {n} programs')
         return 1
-    print(f'iface_layout_holder_matrix OK ({n} programs, {held * 2} held by an open issue)')
+    print(f'iface_layout_holder_matrix OK ({n} programs)')
     return 0
 
 

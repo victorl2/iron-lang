@@ -23,7 +23,9 @@ return. It must not build, with E0286.
 from pf_seg import Seg, SegProgram, iron_lit, ind
 from pf_lang import Expected
 
-HELPERS = '''nocopy object Res {
+# What pf_lockfield and pf_keeper start their programs with too: nothing here
+# may need an import, which each area declares for itself (IMPORTS).
+COMMON_HELPERS = '''nocopy object Res {
     val id: Int
     drop {
         println("drop {self.id}")
@@ -63,6 +65,13 @@ func keep(f: func() -> Int) -> Keeper {
 func keep_relay(f: func() -> Int) -> Int {
     val k = keep(f)
     return k.f()
+}
+'''
+
+# The `hasher` kind is of this area only, which imports crypto.
+HELPERS = COMMON_HELPERS + '''
+func idle(h: Hasher) -> Int {
+    return 0
 }
 '''
 
@@ -110,7 +119,7 @@ class Val:
         return {
             'res': f'{n}.id', 'var': f'{n}.id', 'rc': f'{n}.id',
             'holder': f'{n}.r.id + {n}.tag.len() * 0',
-            'hasher': f'{n}.handle * 0',
+            'hasher': f'idle({n})',
         }[self.kind]
 
     def body(self, k):

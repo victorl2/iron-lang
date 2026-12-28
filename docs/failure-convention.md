@@ -108,7 +108,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Total (TLS not added) | 3992 | 396 | 3596 | 138 | |
+| Binary | 3 | 3 | 0 | 0 | follows the rule from its first version (#3267) |
+| Total (TLS not added) | 3995 | 399 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -601,11 +602,11 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 | `Files.load_data(path: String) -> [UInt8]` | Empty list for a missing file, an unreadable file, a file over 2 GiB, an allocation failure, and also for a file that exists and is empty. | violates: failure is a valid success value | `-> Result[[UInt8], IOError]` |
 | `Files.load_text(path: String) -> String` | Empty string for the same causes, and for an empty file. | violates: failure is a valid success value | `-> Result[String, IOError]` |
 | File queries (2): `Files.length(path: String) -> Int32`, `Files.mod_time(path: String) -> Int64` | 0 when the file cannot be opened or stat fails; `length` also truncates sizes over 2 GiB with only a log line. | violates: failure is a valid success value | `-> Result[Int, IOError]` |
-| Directory listings (2): `Files.list(path: String) -> FilePathList`, `Files.list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList` | A list with `count` 0 when the path is not a directory or cannot be opened, the same as an empty directory. The returned `FilePathList` is a copyable value that stays usable after `Files.unload_list`, when its paths have been freed. | violates: failure is a valid success value | `-> Result[[String], IOError]` (no `FilePathList`, no `unload_list`) |
+| Directory listings (2): `Files.list(path: String) -> FilePathList`, `Files.list_ex(path: String, filter: String, scan_subdirs: Bool) -> FilePathList` | A list with `count` 0 when the path is not a directory or cannot be opened, the same as an empty directory. The returned `FilePathList` is `nocopy` and `Files.unload_list` consumes it. | violates: failure is a valid success value | `-> Result[[String], IOError]` (no `FilePathList`, no `unload_list`) |
 | Decoders (2): `Files.decompress(data: [UInt8]) -> [UInt8]`, `Files.decode_base64(b64: String) -> [UInt8]` | Empty list for malformed input (base64 logs `BASE64: Decoding error`), the same as for empty input. | violates: failure is a valid success value | `-> Result[[UInt8], AssetError]` |
 | `Files.working_directory() -> String` | Empty string when `getcwd` fails or the path does not fit the buffer (4095 bytes, 255 on Windows). | violates: failure is a valid success value | `-> Result[String, IOError]` |
 | `Files.application_directory() -> String` | `"./"` (or `".\"`) when the executable path cannot be read or does not fit; `"/"` on the web; `""` on an unknown platform. | violates: failure is a valid success value | `-> Result[String, IOError]` |
-| `FilePathList.get(index: Int32) -> String` | Empty string for an index outside `0 ..< count` or a list with no paths. After `Files.unload_list` or `Files.unload_dropped` the copy of the list still passes the check and reads freed memory. The shim is declared with `const char *` where the compiler's generated prototype uses the `String` struct, so what the Iron caller actually receives was not determined (read, not run). | violates: failure is a valid success value | removed with `FilePathList`; indexing a `[String]` panics |
+| `FilePathList.get(index: Int32) -> String` | Empty string for an index outside `0 ..< count` or a list with no paths. After `Files.unload_list` or `Files.unload_dropped` it stops the program (#1945). The shim is declared with `const char *` where the compiler's generated prototype uses the `String` struct, so what the Iron caller actually receives was not determined (read, not run). | violates: failure is a valid success value | removed with `FilePathList`; indexing a `[String]` panics |
 | Monitor queries (7): `Window.get_monitor_position(monitor: Int32) -> Vector2`, `Window.get_monitor_width(monitor: Int32) -> Int32`, `Window.get_monitor_height(monitor: Int32) -> Int32`, `Window.get_monitor_physical_width(monitor: Int32) -> Int32`, `Window.get_monitor_physical_height(monitor: Int32) -> Int32`, `Window.get_monitor_refresh_rate(monitor: Int32) -> Int32`, `Window.get_monitor_name(monitor: Int32) -> String` | 0, `(0, 0)` or `""` for a monitor index outside `0 ..< get_monitor_count()` (logged `GLFW: Failed to find selected monitor`) and also when the video mode cannot be read. | violates: failure is a valid success value | `-> Int32?`, `-> Vector2?`, `-> String?` (a monitor can be unplugged between the count and the query) |
 | `Window.set_monitor(monitor: Int32)` | An unknown monitor only logs a warning. | violates: failure silently ignored | panic on an index outside the monitor count |
 | `Gamepad.get_name(gamepad: Int32) -> String` | Empty string for an index outside `0 ..< 4` (checked in the shim, #1923). An unconnected slot gives its (empty) name buffer. The shim is declared with `const char *` where the compiler's generated prototype uses the `String` struct, so what the Iron caller actually receives was not determined (read, not run). | violates: failure is a valid success value; absence is an empty string | `-> String?`, panic outside `0 ..< 4` |
@@ -634,9 +635,11 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 
 Checks that exist today and cannot fail themselves (13): `is_valid()` on `Image`, `Texture`, `RenderTexture`, `Font`, `Wave`, `Sound`, `Music`, `AudioStream`, `Model`, `Material` and `Shader` (11, each forwards to raylib's `Is...Valid`), `Model.animation_valid(anim)`, and `Window.is_ready()` / `Audio.is_ready()`. They are the only way a program can learn that a loader failed, and for fonts and shaders they answer true for the substituted default.
 
-Use after unload: the handle types are `nocopy` and their `unload()` consumes the receiver, so the checker rejects a later use. `FilePathList` is the exception: it is a plain copyable `object` (see `Files.list`, `FilePathList.get`).
+Use after unload: the handle types are `nocopy` and their `unload()` consumes the receiver, so the checker rejects a later use. `FilePathList` is consumed by `Files.unload_list` and `Files.unload_dropped`, and a use after them stops a program built without the checker as well (#1945).
 
 Trace log: raylib reports every failure above through `TraceLog`. In this binding no callback is installed, so each message is formatted into a 256 byte buffer and printed to standard output with a `WARNING: ` prefix; the default threshold is `INFO`. Iron exposes only `Window.set_trace_log_level(level)`; `SetTraceLogCallback` is not bound and the shim never reads a message back. With the level set to `TraceLogLevel.NONE` a failed load leaves no trace at all.
+
+A use after unload stops the program in a build without the checker as well (#3118): the shims keep a table of the resources that are loaded, and `is_valid()` is false for one that was unloaded.
 
 ### ml (`src/stdlib/ml.iron`, `ml_autograd.iron`, `ml_data.iron`, `ml_nn.iron`, `ml_optim.iron`, `ml_serialize.iron`, `ml_ops.iron`)
 
@@ -887,3 +890,12 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
+### Binary (`src/stdlib/binary.iron`)
+
+Fallible operations: 3. Follow the rule: 3. Do not: 0.
+
+The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, `static func read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]`, `static func read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` (3) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |

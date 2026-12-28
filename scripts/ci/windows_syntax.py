@@ -8,7 +8,8 @@ for Windows does not have). This check is the cheap part of that job: it
 configures the tree for Windows with the MinGW-w64 cross compiler, which
 makes CMake take every `if(WIN32)` branch and write the compile command of
 every file the Windows build compiles, and then runs each command with
--fsyntax-only. Nothing is built or linked; about fifteen seconds.
+-fsyntax-only. Nothing is built or linked; with the two passes below about
+forty seconds on the hosted runner.
 
 What it finds: a name the Windows shims (src/util/os.h,
 src/util/pthread_compat.h, tests/support/posix_test.h) do not provide, a
@@ -23,10 +24,15 @@ pass runs the pinned clang for the Windows target as a preprocessor over
 every compile command, with the MinGW-w64 headers to satisfy #include, so
 clang itself decides what is an extension, in the branches the real build
 takes; first it proves on probe files that it reports each keyword
-MinGW-w64 hides. What it cannot find: anything about linking or running,
-other warnings of the real build, and a difference between the MinGW-w64
-headers and the Windows SDK the real build uses (MinGW-w64 has a few POSIX
-names the SDK lacks).
+MinGW-w64 hides. A third pass finds what the C library headers of MinGW-w64
+have and the Windows SDK of the real build does not (<strings.h> and
+strncasecmp stopped the Windows build of main for two days, #3054): it
+compiles every C file of the repository again with those headers and names
+(mingw_only_names.txt, measured against the SDK by mingw_only_names.py)
+taken away, so the compiler says who still uses one. What the check cannot
+find: anything about linking or running, other warnings of the real build,
+a name MinGW-w64 has and the SDK lacks outside the C library headers, and a
+function both have with different parameters.
 Warnings are not looked at: the real build has its own.
 
 usage: windows_syntax.py REPO_ROOT WORK_DIR [--unity DIR] [--jobs N]
@@ -60,6 +66,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+from mingw_only_names import LIBRARY
 
 # Arguments of a compile command that name outputs, or turn warnings into
 # errors: the check writes nothing and judges errors only.
@@ -132,6 +140,101 @@ static _inline int c(void) { return 0; }
 #endif
 int d(void) { return a[0]; }
 """
+
+
+# What the Windows SDK lacks. The list has the headers and the names of
+# MinGW-w64's C library that the SDK does not have. A directory searched
+# first answers each such header with an error, and a file included before
+# everything else reads the C library headers and then takes the names away:
+# a macro is undefined, a function or a type gets a name nothing declares.
+# A file or a shim that defines such a name itself (src/util/os.h has
+# clock_gettime) defines and uses it under the new name and compiles. That
+# file also hides a missing #include, which the first pass finds.
+SDK_LIST = "mingw_only_names.txt"
+SDK_SUFFIX = "_is_not_in_the_Windows_SDK"
+
+# Not read before the file: a file that does not include them may use their
+# names (`access` of io.h, which the MinGW-w64 sys/stat.h and fcntl.h
+# include) for its own functions.
+SDK_LATE = {"conio", "direct", "io", "process", "sys/stat", "fcntl"}
+
+# Each must be reported and the last must not, or the pass does not look.
+SDK_PROBES = {
+    "header": "#include <strings.h>\nint a;\n",
+    "macro": "#include <string.h>\nint a(const char *b) { return strncasecmp(b, b, 1); }\n",
+    "function": "#include <string.h>\nchar *a(char *b, char **c) { return strtok_r(b, b, c); }\n",
+    "type": "#include <sys/types.h>\nssize_t a;\n",
+    "quiet": """#include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
+typedef long long ssize_t;
+#define strcasecmp _stricmp
+static char *strtok_r(char *a, const char *b, char **c) { return strtok_s(a, b, c); }
+ssize_t a(char *b, char **c) { return strcasecmp(b, strtok_r(b, "strncasecmp", c)); }
+""",
+}
+
+
+def sdk_list(repo):
+    """(kind, name) of each header, macro and name the SDK does not have."""
+    text = (repo / "scripts" / "ci" / SDK_LIST).read_text()
+    return [tuple(line.split()) for line in text.splitlines() if not line.startswith("#")]
+
+
+def sdk_headers(repo, work):
+    """The arguments that make the MinGW-w64 headers say what the SDK's do."""
+    overlay = work / "sdk-overlay"
+    shutil.rmtree(overlay, ignore_errors=True)
+    overlay.mkdir(parents=True)
+    lines = [f"#include <{h}.h>" for h in LIBRARY if h not in SDK_LATE]
+    for kind, name in sdk_list(repo):
+        if kind == "header":
+            header = overlay / name
+            header.parent.mkdir(exist_ok=True)
+            header.write_text(f"#error \"the Windows SDK has no <{name}>\"\n")
+        elif kind == "macro":
+            lines.append(f"#undef {name}")
+        else:
+            lines.append(f"#define {name} {name}{SDK_SUFFIX}")
+    # src/util/os.h leaves out what MinGW-w64 has of its own.
+    lines.append("#undef __MINGW32__")
+    prelude = work / "sdk-prelude.h"
+    prelude.write_text("\n".join(lines) + "\n")
+    return ["-isystem", str(overlay), "-include", str(prelude),
+            "-Werror=implicit-function-declaration"]
+
+
+def sdk_pass(repo, work, args, cc, entries):
+    """The number of files that use what the Windows SDK does not have;
+    None when the pass misses its probes."""
+    extra = sdk_headers(repo, work)
+    probes = work / "sdk-probes"
+    probes.mkdir(exist_ok=True)
+    jobs = {}
+    for name, text in SDK_PROBES.items():
+        f = probes / f"{name}.c"
+        f.write_text(text)
+        jobs[name] = {"file": str(f), "directory": str(probes),
+                      "command": f"{shlex.quote(cc)} -std=gnu17 -c {shlex.quote(str(f))}"}
+    own = [e for e in entries.values()
+           if e["file"].endswith(".c") and own_file(e["file"], repo)]
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        for name, (_, status, errors) in zip(jobs, pool.map(lambda e: check(e, extra), jobs.values())):
+            if (status == 0) != (name == "quiet"):
+                print(f"    probe {name}: " + ("; ".join(errors) or "not reported"))
+                print("windows_syntax FAIL: the Windows SDK pass misses its probes; "
+                      "the check would pass without checking")
+                return None
+        for file, status, errors in pool.map(lambda e: check(e, extra), own):
+            if status == 0:
+                continue
+            failed += 1
+            print(f"{os.path.relpath(file, repo)}: uses what the Windows SDK does not have")
+            for line in errors[:8]:
+                print("    " + line.replace(str(repo) + os.sep, "").replace(SDK_SUFFIX, ""))
+    return failed
 
 
 def find_clang(repo, given):
@@ -248,8 +351,11 @@ def own_file(file, repo):
     return parts[0] in ("src", "tests") and "vendor" not in parts and "_deps" not in parts
 
 
-def check(entry):
-    p = subprocess.run(syntax_command(entry["command"]), cwd=entry["directory"],
+def check(entry, extra=()):
+    command = syntax_command(entry["command"])
+    if extra:
+        command.remove("-w")  # it would silence -Werror=... as well
+    p = subprocess.run(command[:1] + list(extra) + command[1:], cwd=entry["directory"],
                        capture_output=True, text=True)
     errors = [line for line in p.stderr.splitlines() if "error" in line]
     if p.returncode != 0 and not errors:
@@ -378,6 +484,10 @@ def main():
     if tokens is None:
         return 1
     failed += tokens
+    absent = sdk_pass(repo, work, args, cc, entries)
+    if absent is None:
+        return 1
+    failed += absent
     if failed:
         print(f"windows_syntax FAIL: {failed} of {len(entries)} files do not "
               "compile for Windows (see scripts/ci/windows_syntax.py)")

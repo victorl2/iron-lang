@@ -38,6 +38,22 @@ func each(v: View[String], h: Hooks) {
         println(s)
     }
 }
+-- The function that holds the view is given to one that runs it, beside a
+-- function that changes a list behind another handle: some object of the
+-- same type, here not the one the view is of.
+object Desk {
+    val shop: shared Book
+    init(s: shared Book) { self.shop = s }
+}
+func refill(b: shared Book) { for i in range(80) { b.items.push(name(i)) } }
+func held(v: View[String], f: func() -> Void) {
+    f()
+    println(v[0].upper())
+}
+func holder(b: shared Book, f: func() -> Void) { held(b.items.view(), f) }
+func beside(r: func(shared Book, func() -> Void) -> Void, b: shared Book, d: Desk) {
+    r(b, func() { refill(d.shop) })
+}
 func open() -> shared Book { return shared Book() }
 func main() {
     val book = open()
@@ -49,5 +65,6 @@ func main() {
     bytes(book.label.bytes(), Hooks(func() { same.count() })) // E0377
     -- An element that is given another value where it is.
     show(book.items.view(), Hooks(func() { same.items[1] = name(34) })) // E0377
+    beside(holder, book, Desk(open())) // E0377
     println("{ticks} {book.reads} {book.label}")
 }

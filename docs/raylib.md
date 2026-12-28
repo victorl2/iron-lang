@@ -279,6 +279,16 @@ Raylib resources have one owner. Calls borrow them, and `unload()` ends
 their lifetime. Draw with a render target’s texture in place, then unload
 the render target after its last use.
 
+<!-- unreleased -->
+A list of paths (`Files.list`, `Files.list_ex`, `Files.load_dropped`) is
+such a resource: `Files.unload_list(list)` or `Files.unload_dropped(list)`
+ends it. It is not copied (`val b = a` is `E0286`), and a `get` or a second
+unload after that stops the program with a message; the borrow checker
+rejects it before the program runs (`E0375`). A path that `get` returned is
+a `String` of its own and stays valid. A dropped list keeps its paths when
+another drop arrives.
+<!-- /unreleased -->
+
 Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:
@@ -337,6 +347,31 @@ fx_grayscale.unload()
 rt.unload()
 Window.close()
 ```
+
+<!-- unreleased -->
+A resource used after it was freed stops the program, in a build without the
+borrow checker as well: `iron: Texture.draw uses a Texture that was freed`.
+`is_valid()` answers `false` for it. What frees a resource:
+
+- its `unload()`. The parts go with it: the texture of a font or of a render
+  texture, the stream of a sound, the mesh a model was made from
+  (`Model.from_mesh`), the textures a material was given
+  (`Material.set_texture`).
+- a method that gives back a changed `Image` or `Wave`, such as `resize` or
+  `format`: raylib frees the old pixels or samples, so go on with the result.
+  The drawing methods (`draw_pixel`, `clear_background`) and `alpha_clear`
+  write into the pixels the image has, and the image they were called on stays
+  good.
+
+raylib's default font and default shader are its own: `unload()` leaves them
+alone, and the font ends when the window closes.
+
+A sound and its aliases play the same samples. Unload each of them once, in
+any order: `unload()` and `unload_alias()` do the same, and the samples are
+freed with the last sound that plays them. A music from
+`Music.load_from_memory` keeps a copy of the bytes until its `unload()`, so
+the list it was loaded from may change or end while it plays.
+<!-- /unreleased -->
 
 Shader uniforms are resolved by name once at load time and written per
 frame with `Shader.set_value`. The invert shader takes a `u_intensity`
@@ -448,6 +483,24 @@ call answers is what the function answers when there is nothing there:
   polygon), as raylib does for one too small. `Wave.format` and
   `AudioStream.load` take 8, 16 or 32 bits a sample;
   `AudioStream.set_buffer_size_default` takes 0 to 1048576 frames.
+<!-- unreleased -->
+- **A rectangle or a point beside an image.** `Image.from_rectangle`, `crop`
+  and `draw` use the part of a rectangle that lies on its image, in whole
+  pixels. With no part left (or a NaN) `from_rectangle` returns the empty
+  image and the other two the image as it was. A shape is drawn where it
+  meets the image, whatever its coordinates. `Image.rotate` and `to_pot`
+  return the image as it was when the new size is one no image can have, and
+  `Image.text_ex` returns the empty image for such a font size or spacing.
+- **The levels and the format of an image.** An operation that replaces the
+  pixels (`crop`, `resize`, `rotate`, `flip_vertical`, `color_tint`, ...)
+  makes the first level only, and the result has `mipmaps` 1: call
+  `mipmaps()` last. `format` and `color_grayscale` make the levels again.
+  The operations on pixels do nothing to an image in a compressed format,
+  and `from_rectangle`, `load_colors` and `export_to_memory` return nothing
+  for it; it can be copied, made a texture, and exported to `.ktx` or `.raw`.
+  `Texture.load_cubemap` returns the empty texture for an image that does
+  not have the shape of the layout.
+<!-- /unreleased -->
 - **A handle of a load that failed.** `Font.get_glyph_info` and
   `get_glyph_atlas_rec` return the zero glyph and rectangle,
   `Font.draw_codepoint` and `draw_codepoints` draw with the default font,

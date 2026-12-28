@@ -132,6 +132,7 @@ is language syntax instead. The hints are:
 | `//iron:caps LIST` | a function, a method or an object; above an `extern func` it is an error (`E0385`) | the capabilities (`io`, `net`, `spawn`, `time`, `random`, `ffi`, `panic`, or `none`) the function, or each method of the object, may use; checked against what it calls (section 5.11) |
 | `//iron:stamp STAMP` | a function, a method or an object of a library stub, written by the compiler | what the borrow check of the library found for it: `verified`, `vouched` or `unverified`, and ` full` after the first two when nothing the function can reach is unverified; above an object, the name of a block (`drop`, `copy`, `hash`, `equals`) comes first (section 6.9.11) |
 | `//iron:changes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | the places the function changes, for the rule on operands in use: `none`, `all`, or the items of section 6.9.11 |
+| <!-- unreleased -->`//iron:clashes ITEMS` | a function or a method of a library stub, written by the compiler; anywhere else it is an error (`E0382`) | what the function holds while it changes something or runs a function it is given, for the rule on lists and views (section 6.9.11)<!-- /unreleased --> |
 
 `//iron:borrow` and `//iron:noborrow` on an object are the default for the
 methods written in its body; a method's own hint comes first, and the
@@ -547,7 +548,16 @@ is null), the program stops with
 call would go on with no value. A place that is given another value does
 not stop, and the call sees the new value, as it does for a place that is
 not optional. A `readonly` method and a parameter that is not `var` are
-given the value the check found, which is kept for the call (6.8). Comparing a value whose type is not nullable with `null` warns
+given the value the check found, which is kept for the call (6.8).<!-- unreleased --> A
+value that is never copied (a `nocopy` object, 6.7) is read where the
+caller keeps it, also by a parameter of type `T?` that the callee checks:
+given another value, the place shows the new one; left null, the program
+stops where the callee next reads the value, with
+`a value was set to null while a call that reads it is running`. A callee
+that reads it no more goes on. Where the callee gives the value on by
+value, or calls a method of it, the place must keep a value until that
+call returns: leaving it null stops the program at the write, as for a
+`var` parameter.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
 (`W0616`): the answer is known before the program runs.
 
 ```iron
@@ -711,7 +721,10 @@ each element.<!-- /unreleased -->
 A list has exactly one owner. Assigning a list binding to another binding,
 storing it in a field or another list, or returning a parameter list is an
 error (`E0328`): write `xs.copy()` for an independent copy or `xs.take()`
-to move the contents out and leave `xs` empty. A list or a `nocopy` value passed to a
+to move the contents out and leave `xs` empty.<!-- unreleased --> `rows.get(i)`
+and `rows.get_unchecked(i)` on a list of lists are the element `rows[i]`
+where the list keeps it: read it, loop over it or pass it to a call as it
+is, and write `rows.get(i).copy()` to keep it.<!-- /unreleased --> A list or a `nocopy` value passed to a
 function is lent for the duration of the call (6.7).<!-- unreleased --> A list that a lambda or
 a spawn reads from the enclosing function still belongs to that function:
 `return xs` inside the lambda or the spawn is `E0328` as well, and
@@ -787,7 +800,8 @@ A `layout: soa` list of an object type keeps one column per field, all in
 one allocation: the values of the first field of every element, then those
 of the next field, and so on. Every list operation gives the same result,
 and the same panic at the same line, as for the default layout; what
-changes is where the bytes are:
+changes is where the bytes are<!-- unreleased -->, and that such a list has no view
+(2.3.1)<!-- /unreleased -->:
 
 - `ps[i].x` reads or writes one value of the `x` column and touches no
   other field, so a loop over one or two fields of a long list reads
@@ -886,7 +900,13 @@ vector, and `xs.view_mut()` for a writable view of a `var` collection.<!-- unrel
 growable list of interface values (`[Shape]`) has no view: it keeps its
 elements by implementor, so `view()`, `view_mut()` and lending it to a view
 parameter are compile errors (E0220). A fixed array and a bounded vector of
-interface values have views.<!-- /unreleased -->
+interface values have views. A list of objects kept in columns
+(`[P, layout: soa]`) has no view for the same reason, and the same calls
+are compile errors. `[P]` accepts a list of either layout, so where the type
+does not say `layout: soa` the program stops when a view is made of a list
+that is in columns and not empty (`iron: view of a list kept in columns`);
+`for p in xs.view()` with a list `xs: [P]` is a loop over the list (6.9.7) and
+reads either layout.<!-- /unreleased -->
 `v.slice(start, end)` checks `0 <= start <= end <= v.len()` once. Indexing
 and iteration use the same checked rules as lists. There is deliberately no
 unchecked view access. The optimizer removes proven checks from ordinary
@@ -967,7 +987,11 @@ an interface run the lambda they are given, so a change the lambda makes
 to the source of a view it reads afterwards is `E0370` as in the
 function around it. A lambda cannot assign a view to a view variable of the
 function around it, nor give that variable to a `var` parameter
-(`E0369`). The view a function takes of its parameter is a view of the
+(`E0369`), and neither can the block of a task (`spawn`): an object, an
+array of fixed size or a parameter that the task captures is a copy that
+goes with the task, and a view of a part of it would go with it too. Take
+the view after the `await`, or keep positions or a copy in the variable.
+The view a function takes of its parameter is a view of the
 caller's argument whatever the type of the parameter. The bytes of a
 String of 23 bytes or less, the elements of an array of fixed size and
 those of a bounded vector lie in the value itself, so a function that
@@ -975,7 +999,9 @@ hands out a view is given the place of such an argument beside its value:
 the parameter reads as a copy made when the function starts, and the view
 reads the caller's place. A call cannot change the place of such an
 argument while it runs, in the function, in a function it runs or in a
-later argument (`E0377`, in every build). A function value may run any
+later argument (`E0377`, in every build); a change inside an object
+declared `nocopy` in such an array that is not seen when the program is
+compiled stops the program (section 6.9.7). A function value may run any
 function, so a global, or a field or an element of one, is not given to
 a function value that returns a view of it: give it a copy in a local.
 The variable of a `for` loop is the element as the round read it, and a
@@ -992,7 +1018,18 @@ it (`E0370`): the statement runs after the `return` has read the value,
 which is the caller's by then (section 4.9). A read-only view may be used
 there.<!-- /unreleased -->
 A temporary and a list or String reached through a heap, shared or pointer
-handle cannot be borrowed.<!-- unreleased --> The initializer of a global is held to these
+handle cannot be borrowed.<!-- unreleased --> A value bound with `heap` is
+such a handle, whatever its type: a view of a list or a String inside it,
+or of the list itself when the value is one, is not bound to a name, not
+assigned and not left in a `var` view parameter, also when it comes out of
+a call that was given the list (`val k = first(d.items)`, `E0370`). Bind a
+copy (`val items = d.items.copy()`) and take the view of that. A call may
+read such a view while it runs, and a `for` loop may run over one: a
+`free` of the value that a later round follows, or that is made under a
+view taken of the loop variable, is `E0370`, and a view taken of the loop
+variable ends with the round. A loop over the bytes of a String, an array
+of fixed size or a bounded vector inside a value in an arena is `E0370` as
+well, since a reset hands their memory out again. The initializer of a global is held to these
 rules as a function body is: a lambda written in it, wherever the
 initializer keeps it, and what the initializer itself calls and
 reads.<!-- /unreleased -->
@@ -1096,7 +1133,10 @@ that is given, a slice of it and a view of the whole list stay good. A
 view that a function returned when it was given the list, or a view of it,
 may be a view of a part of any element (`first_tags(rows)`), so it ends
 with a write through a `ViewMut` of that list, a statement or a call, as
-it ends when the write names the list. Take
+it ends when the write names the list. A `ViewMut` that a function returned
+may likewise be of a list anywhere under what the function was given
+(`kids_mut(rows)`): a write through it ends a view of a part of any list
+there that has elements of the type of the view. Take
 the view of the part again after the call, or give the read-only form
 (`m.as_view()`, or a function that declares a `View` parameter, which is
 lent that form) when the function only reads.
@@ -2421,7 +2461,8 @@ a value nothing else owns (the result of a call, of an `await` or of a
 `try`, or an enum written in place) and the arm gives the payload itself
 as its last line: `val conn = match connect(url) { Result.Ok(c) -> c ... }`
 moves the connection out of the call's `Result`, which then holds nothing
-and is not dropped. A payload of a subject kept in a binding, a field or
+and is not dropped.<!-- unreleased --> `return match connect(url) { Result.Ok(c) -> c ... }` moves it to
+the caller in the same way.<!-- /unreleased --> A payload of a subject kept in a binding, a field or
 an element, one of several payloads of a variant, and a payload named
 anywhere but as the arm's value stay views (`E0286` for a `nocopy` value,
 `E0328` for a list or an interface value); a deferred block of the arm
@@ -2665,7 +2706,8 @@ Parameters are `val` by default: a parameter cannot be reassigned or
 mutated (`E0266`; `E0235` for a mutating method called on it). A function, method or initializer that declares
 `var p: T` receives the caller's place by reference. Every write through
 `p` is immediately visible through other references to that place. A closure
-or task that outlives the call cannot capture the parameter. A function
+or task that outlives the call cannot capture the parameter.<!-- unreleased --> The
+capture is `E0271`, and so is one of the `self` of a method (section 5.3).<!-- /unreleased --> A function
 with a `var` parameter is called by name only: its name anywhere but as
 the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
@@ -2746,7 +2788,10 @@ A top-level function name is a function value: `val f = twice`,
 name of an `extern func` (section 5.8) is a function value in the same
 way. A function with a `var` parameter, generic or `extern` included, is
 not (`E0395`). Compiler built-ins such as `print`, `println`, `len`, `range` and `fill`
-are calls, not values: naming one without calling it is `E0202`.
+are calls, not values: naming one without calling it is `E0202`.<!-- unreleased --> So is
+the name of a generic function that is not called: nothing chooses its type
+arguments (`via_any(count, ys)`, `val f = count`). Call it in a lambda,
+`via_any(func(xs: [String]) -> Int { return count(xs) }, ys)`.<!-- /unreleased -->
 
 Compiler hints on the line directly above a function are
 `//iron:fusible`, `//iron:inline`, `//iron:noinline` and `//iron:cold`.
@@ -2875,6 +2920,64 @@ may not call it (`E0242`), when it or a function it calls does one of
 these to a global `var`.
 The modifiers are only valid inside object, patch
 and interface bodies (`E0245`), and `init` takes none.
+<!-- unreleased -->
+
+The `self` of a mutating method, of an `init` and of a `drop` block is the
+caller's object, not a copy. The object may end, or move when it is an
+element of a list, once the call has returned, so a closure or a task that
+may outlive the call cannot capture `self` (`E0271`). It may be captured by
+a lambda passed directly to a callee that only calls it (3.7), by a `spawn`
+surely awaited in the block that starts it (7.1), and by a lambda bound to
+a local that the body only calls or passes to such a callee. To keep a
+closure or start a task that goes on, capture the fields it reads
+(`val n = self.n`), or write a function that takes the object as a
+`shared` handle and capture the handle. An object that owns a list is held
+to the rule of lists (6.8, `E0328`).
+
+```iron
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func bump(times: Int) -> Int {
+        val step = func() { self.n += 1 }
+        for i in range(times) {
+            step()
+        }
+        return self.n
+    }
+}
+
+func stepper(c: shared Counter) -> func() -> Int {
+    return func() -> Int { return c.bump(1) }
+}
+
+func main() {
+    val next = stepper(shared Counter())
+    println("{next()} {next()}")
+}
+```
+
+```output
+1 2
+```
+
+<!-- doctest-expect-error: E0271 -->
+```iron
+object Counter {
+    var n: Int
+    init() { self.n = 0 }
+    func reader() -> func() -> Int {
+        return func() -> Int { return self.n }
+    }
+}
+
+func main() {
+    var c = Counter()
+    val read = c.reader()
+    println("{read()}")
+}
+```
+<!-- /unreleased -->
 
 **Static functions.** `static func name(params) -> R { body }` declares a
 function of the type rather than of a value: it has no receiver (`self` in
@@ -3843,15 +3946,32 @@ change the method makes is made there, nothing is copied, and the
 temporary lives until the full expression is done, since what the call
 returns may still read it. A value read through several steps
 (`make().desk.lead.id`) is read where it lies too: only that value is
-copied out.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
+copied out. The same holds for a part of the object behind a `shared`
+handle a call returns (`show(session().user)`, `session().desk.lead.id`,
+`handles()[0].user`, `if session().route is Direct`): the object owns the
+part, so it is used where the object has it and nothing of it is dropped,
+as with the handle in a binding. The handle is kept for as long as the
+part is used, for a `match` until the match is done.<!-- /unreleased --> A `match` subject that is a temporary (`match make() { ... }`,
 `match make().res { ... }`) is the exception: it lives until the match is
 done, so the arm's pattern bindings can view its payload, and is dropped
 when the arm ends or leaves the match with `return`, `break` or
 `continue`, as a subject bound with `val` first would be.<!-- unreleased --> So
 does a part of a list literal or of an object built where the match is
-written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A value
-made only to be tested with `is` (`if shape(1) is Square`) is dropped
-after the test.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
+written (`match [a, b][1] { ... }`, `match Pair(1).b { ... }`). A subject
+that is a part of a temporary and cannot be copied (it is or holds a
+`nocopy` object) is viewed where it lies: the whole temporary lives until
+the match is done. So does the temporary a subject is read out of through a
+view (`match make().orders.view()[0] { ... }`) or through the pointer of a
+`Box` (`match load().unwrap().state { ... }`), whatever the subject is. A
+value made only to be tested with `is`
+(`if shape(1) is Square`) is dropped after the test. A part of a temporary
+that is only tested (`make().spare != null`, `make().shape is Square`) or
+is a statement of its own is not copied either. A part that cannot be
+copied, or that a method is called on, and that stands to the left of a
+`try` in the same statement (`show(make().one, try load())`) stays in its
+temporary while the `try` is evaluated; an argument that cannot be copied
+and lies behind a `shared` handle is `E0347` there, as a part of a binding
+is.<!-- /unreleased --> Lock guards and the resource temporaries listed in section 7.3
 live through the enclosing full expression. Destruction runs the object's
 `drop` block, if any (section
 6.7), then the drops of its fields in reverse declaration order.
@@ -3980,7 +4100,10 @@ or holds a `nocopy` part, by value or through a list, a map or a set,
 cannot be copied (`E0286`): construct it in the allocation. `free` drops
 the whole value it releases (an object's `drop` block and what its fields
 own, the elements of a list, the payload of an enum) before it gives the
-memory back.
+memory back, and it makes the generation check first: a second `free` stops
+before anything is dropped. The check is made at every use of the binding,
+whatever the value is (a method of a list or a map, a view, a copy into a
+field or another binding).
 <!-- /unreleased -->
 
 ```iron
@@ -4205,6 +4328,23 @@ argument (`E0270` otherwise), the pointer lives for that call, and so does
 a pointer a method called on the narrowed `var` takes from `self`. A `var`
 that is never assigned again and a narrowed `val` have no such limit.
 
+<!-- unreleased -->
+**A pointer into the value of a narrowed place.** A pointer made to the
+value of an optional field that a null check narrowed, or to a place inside
+the value of a narrowed optional (`val p: *Holder = b.opt`,
+`val q: *Leg = b.opt.leg`, the result of a function or a method that was
+given it and returns a pointer into it), and kept, is good for as long as
+the storage of the optional lives and the optional holds a value without a
+break. It ends when the optional is left null: `null` assigned, a `take()`,
+or what the optional lies in replaced by a value where it is null. A
+dereference after that stops the program with `stale pointer dereference`,
+also when a value was assigned again since. Another value assigned does not
+end the pointer, which reads the value that is there. A pointer made to the
+implementor that an `is` test found in a field, or to a place inside it,
+ends when the field is given any value, as the pointer a method takes from
+`self` does (below).
+<!-- /unreleased -->
+
 A variable, a field or an element of a fixed array or a bounded vector
 whose type is an interface holds a value of one of its implementors, and a
 method called on it runs on that value. A pointer the method takes from
@@ -4246,20 +4386,26 @@ inline, so nothing moves when it changes, and a method that changes its
 receiver, a `var` parameter and a `*T` or `?*T` parameter are given the
 address of the element where it lies (`v[i].fill(q)`, `bump(v[i])`,
 `show(v[i])`, and the same for a place inside the element). The element
-has to stay in the vector for as long as the call runs. Code the call
-runs may reach the vector under another name; when it leaves the vector
-with no element at that index (`pop()`, `remove(i)`, `clear()`, a shorter
-vector assigned to it, or the object, the optional or the outer vector it
-lies in replaced by one whose vector is shorter), the program stops with
-`an element left its bounded vector while a call that uses it is running`:
-the call would go on with the bytes of no element. A later argument of
-the same call that does it stops the program when the call is made
-(`index out of bounds`). A change that leaves an element at that index
-does not stop, and the call sees the value that is there: an element
-before it removed or inserted, the vector reversed, the element assigned,
-a vector at least as long assigned. With the borrow checker on, a change
-of the vector the checker can see under the call is `E0377` (section
-6.9.7).
+has to stay in its slot from the moment the operand is evaluated until
+the call returns, whether the call names the vector itself or reaches it
+through a view of the list around it (`w[1].bv[0]`). Code the call runs,
+a later argument of the call, or a task the call starts may reach the
+vector under another name. When it takes the element out (`pop()`,
+`remove(i)`, `clear()`), or leaves the vector with no element at that
+index (a shorter vector assigned to it, or the object, the optional or the
+outer vector it lies in replaced by one whose vector is shorter), the
+program stops with `an element left its bounded vector while a call that
+uses it is running`. When it removes an element before this one, or
+inserts one before it or at its index, the slot goes to another element,
+and the program stops with `an element moved in its bounded vector while a
+call that uses it is running`: the call would go on with an element it was
+not given. The same holds for the outer vector when the vector lies in an
+element of another one. A change behind the element does not stop, and
+neither does one that leaves the vector's elements in their slots or
+reverses them: the element assigned, the vector reversed, a vector at
+least as long assigned. The call then sees the value that is in the slot.
+With the borrow checker on, a change of the vector the checker can see
+under the call is `E0377` (section 6.9.7).
 <!-- /unreleased -->
 
 <!-- unreleased -->
@@ -4497,7 +4643,9 @@ before it is: restoring to one taken before a `reset`, or before an
 earlier `restore` to an older save point, or to a save point of another
 arena, aborts with `arena restored to a stale save point`. A value allocated after a restore never reuses the
 validity of one the restore ended. `shared` allocation inside an `in arena`
-block is an error (`E0301`).
+block is an error (`E0301`).<!-- unreleased --> `free` of a `val` made with `heap(in: a)` is
+an error (`E0212`), and `free` of any other binding that holds an arena
+value aborts with `free of a value allocated in an arena`.<!-- /unreleased -->
 `a.used()` and `a.capacity()` report the arena's byte counts. An arena
 value releases its memory when its binding ends; a `heap Arena(bytes)` is
 freed with `free`, like any heap value.
@@ -4588,15 +4736,28 @@ container is copied nowhere, like one with a `nocopy` implementor
 (below).<!-- /unreleased -->
 
 <!-- unreleased -->
-A value leaves its collection before its `drop` block runs. `clear()`, the
-assignment of a list, a map or a set, and the end of the collection take
-every element out first: a `drop` block that reads the collection sees it
-empty, never an element that has ended. `remove`, `pop`, `put` over a key
-and `xs[i] = v` take the one element out, and the block may then change
-the collection as any other code may. A `drop` block that puts elements
-into a collection while `clear()`, an assignment or the end of the
-collection is ending its elements stops the program (`collection changed
-while its elements were ending`). A `copy` block that frees, clears or
+A value leaves its place before its `drop` block runs. An assignment (to a
+variable, a field, an element, through a `var` parameter or a handle) puts
+the new value in the place first and ends the old one last: a `drop` block
+that names the place finds the new value there, may use it, and may assign
+the place again. `remove`, `pop` and `put` over a key take the one element
+out of the collection first in the same way. `clear()` and the end of a
+collection take every element out first: a `drop` block that reads the
+collection sees it empty, never an element that has ended, and one that
+puts elements into it meanwhile stops the program (`collection changed
+while its elements were ending`).
+
+At the end of the program the globals end where they are, the last declared
+first, and a `drop` block that runs then can still name them. A global whose
+own `drop` block is running can be read as before. A global, or a part of
+one, that has ended is empty: a number is 0, a string and a collection are
+empty, an optional is `null`, an array of fixed size keeps its length and has
+empty elements, an enum keeps its variant and an interface value its object,
+each with empty contents, and using a handle that was in it crashes the program. A
+function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
+it, or keeping a new handle to a shared object that is ending, stops the
+program, and so does a call of a function value while what it captured
+ends, or after that. A `copy` block that frees, clears or
 shrinks the collection being copied (`copy()`, a slice, `keys()`,
 `values()`) stops the program as such a change under a `for` loop over the
 collection does. Where the checker runs, both are rejected at the
@@ -4665,6 +4826,41 @@ func main() {
     println("{a.j.name} {b.j.name}")
 }
 ```
+
+<!-- unreleased -->
+`return x` moves a `val` or `var` local out of the function. Any other
+binding belongs to something else: a parameter to the caller, a global to
+the module, the variable of a `for` loop to the collection, a payload named
+in a `match` arm to the value the `match` looks at, and the value behind a
+`heap` binding to its allocation. Returning one of these is a copy, so it is
+`E0286` when the value is, holds or keeps a `nocopy` part, whatever the
+result type is (`T`, `T?`, the type a null test found). Return a fresh
+value, or hold the part behind a `shared` handle. The payload that
+`return match f() { ... }` gives moves (4.7.1).
+
+<!-- doctest-expect-error: E0286 -->
+```iron
+nocopy object Session {
+    val id: Int
+    drop { println("close {self.id}") }
+}
+
+object Desk {
+    val s: Session
+}
+
+val desk: Desk = Desk(Session(1))
+
+func current() -> Desk {
+    return desk
+}
+
+func main() {
+    val d = current()
+    println("{d.s.id}")
+}
+```
+<!-- /unreleased -->
 
 A closure or a thread can only borrow a `nocopy` value, as it borrows a
 list (6.8): a lambda passed directly as an argument to a callee that only
@@ -6265,11 +6461,24 @@ compiled code", below):
 - A list, a map and a set are never copied implicitly. One that is the
   element, or that the element owns, is pinned for the round, and the
   loop variable goes on reading it where it is: an element of that list
-  assigned in the round, or a value put into that map, is what the
-  variable reads afterwards. A change that would move or free the buffer
+  assigned in the round<!-- unreleased --> is what the
+  variable reads afterwards<!-- /unreleased --><!-- released: , or a value put into that map, is what the
+  variable reads afterwards -->. A change that would move or free the buffer
   of the list (replacing the element, growing the list in it past its
   capacity, removing from it, clearing it), or that replaces, frees or
   grows the table of the map or the set, stops the program with a panic.
+<!-- unreleased -->
+  So does every other `put`, `add`, `remove`, `clear` and `take` of that
+  map or set while the round may still read the variable, whatever the
+  capacity and whether or not the entry was there: the variable has the
+  length the table had when the round started, which would no longer say
+  what the table holds. A loop over a list or a view goes on when the
+  table is changed after the last read of the variable in the round. A
+  loop over an array of fixed size or a bounded vector pins the tables of
+  the elements it has still to read as well, each until its round ends.
+  To change the table of the element under its loop, loop over the
+  indices and name the element (`xs[i]`).
+<!-- /unreleased -->
   What else the element owns is kept by a count.
 <!-- unreleased -->
 - The variable of a loop over interface values (a list, an array of
@@ -6293,7 +6502,23 @@ compiled code", below):
   described below. The pins of a round end together, where no view made
   in it can be read any more: a builder or a list that is changed after
   that is not stopped, and one that is changed while another view of the
-  round is still to be read is.
+  round is still to be read is. In the round of a loop over other values
+  the bytes of a builder behind a list of the element (`s.rows[0].sb`)
+  are kept in this way too; the builders in the element itself are held
+  for the round, as described below.
+- That variable read as one of its implementors (`if x is Dot`, the
+  binding of an arm of `match x`), or a part of it, given to a function or
+  a method, or the receiver of a method that does not change it: where it
+  holds a `StringBuilder`, a `nocopy` object or another part that is never
+  copied, what it owns is kept for the call, from when the arguments have
+  been evaluated until the call returns, as it is for a value that owns
+  only lists. A builder, a list, a map or a set in it that is changed in a
+  way that would move or free its buffer while the call runs stops the
+  program with the panic of its kind, also when the callee reads nothing
+  of it after the change. An argument that changes the element before the
+  call is made does not. A part that is an interface value is kept the
+  same way, from where it is written: an argument after it that changes a
+  list in it stops the program too.
 - A `Box` and a `nocopy` object are never copied either. An element that
   holds one, or an interface value one of whose implementors does, is
   kept by what it owns: a `nocopy` object like any other object, part by
@@ -6463,6 +6688,12 @@ closure or a function a callee is given and runs, by an `init`, or by a
   in, is given another value. The implementor is released then, and where
   it lay are the bytes of the other one. A part of the implementor that is
   replaced where it lies is the element given another value below.
+- a view of anything that lies in an optional value (reached after a null
+  check, as in `self.last.best.view()`, and the optional array or String
+  itself): the optional is set to null, is given a value that may be null
+  (one whose type is optional), or loses its value to a `take()`, or what it
+  is stored in is replaced: there may be no value to read then. An optional that is given a value that is not null
+  (`self.last = Snapshot()`) is again the element given another value below.
 <!-- /unreleased -->
 
 An element that is given another value where it sits is accepted: the view
@@ -6483,14 +6714,23 @@ that is called reaches the source without being given it, or through
 another handle to the object, and nothing stops the read at run time. That
 includes the call that makes two names one place, as when a method called
 on an element of a global list replaces a part of `self` while it reads a
-view of the same part taken through the global. A call whose function
-changes nothing the view reads is accepted, whatever else it does. A view
+view of the same part taken through the global, or loops over a view of its
+own list while a function it calls adds to that list through the global. A
+call whose function changes nothing the view reads is accepted, whatever else it does. A view
 of another local, of a parameter or of the receiver is held this way where
 borrow checking is on, and so are two views that a default build reads
 safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
 call shows it (a `var` argument, a writable view that is given).
+
+The call that makes two names one place because it is written with one place
+twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
+`run(cs[i], cs[i])`, `c.join(c)`, or `stock(c, c.items)` with a part of the
+other argument, where the function reads a view it took under one name after
+a change it made under the other. Give one of them a `copy()`. Two elements
+that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
+is on, and a default build stops at the change when they are one.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
@@ -6505,7 +6745,11 @@ String or the `StringBuilder` is assigned) or takes an element the view
 reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
 value that changes something else, or gives an element another value where
 it sits, runs. A call through an interface and a call into a library are
-checked in the same way, since they may run a function value. To keep such
+checked in the same way, since they may run a function value. So is
+everything a function changes under a view when two of its parameters may
+be one place by their types (`func run(var a: Crate, var b: Crate)`, a
+receiver and a `var` parameter): `run(cs[i], cs[j])` runs when `i` and `j`
+differ, and stops at the change when they are equal. To keep such
 a program running, read what is needed before the call, take the view again
 after it, or take it of a `copy()`.
 <!-- /unreleased -->
@@ -6526,7 +6770,10 @@ element (`use(v[0], grow(xs))`), or by a callee that is an expression.
 The call has the address when the element is given to a pointer or a
 `var` parameter, is the receiver of a method that is not `readonly`, or
 is read where it lies by a method of the library or of an interface (a
-String or a number is read out first). So has the caller of a function
+String or a number is read out first). An array of fixed size or a
+bounded vector inside the element is held in the same way while the index
+or a bound of its subscript or slice runs (`v[0].cells[grow(xs)]`). So has
+the caller of a function
 that reaches the element through a view of one parameter and changes the
 list through another, when it gives one object for both. Two elements
 of one list (`cs[0]` and `cs[1]`) are not told apart. With the list
@@ -6663,6 +6910,14 @@ func(shared Book) -> Void, b: shared Book) { visit(func() { change(b) })
 that makes that function's changes behind `b`, and it is `E0377` when
 the function named for `visit` holds a view of them while it runs what
 it is given.
+
+A view that is given to a function value is a view of the same list for the
+function behind it, whether that function reads it or writes through it.
+With `func apply(m: ViewMut[Item], f: func(ViewMut[Item]) -> Void) { f(m)
+}`, `apply(items.view_mut(), rename)` is `E0377` on every build when
+`rename(items.view_mut())` is: when `rename` assigns `m[0].name` and then
+reads a view of `items[0].name` that it took before. `reduce` with a
+writable view as its start value is held to the same.
 
 <!-- doctest-expect-error: E0377 -->
 ```iron
@@ -7102,8 +7357,10 @@ The rule in full:
   that list. A handle that is the result of a call is kept by the
   statement, and so is the copy a map hands out. To keep the object for the call, bind the
   handle to a `val` and take the view through that (`val h = lib.b`,
-  `show(h.items.view(), f)`). The compiled code does not keep such a
-  handle: this operand is the checker's alone.<!-- /unreleased -->
+  `show(h.items.view(), f)`). The compiled code keeps such a handle for
+  the operation in every mode ("Operands kept in compiled code" below), so
+  a program the checker does not check reads the object the view was taken
+  of.<!-- /unreleased -->
 - *A later operand changes a place* when evaluating it assigns the place or
   a place it is part of, adds to, removes from or replaces a list, a map or
   a set that holds it, or calls a function that does, directly or through
@@ -7190,7 +7447,13 @@ The rule in full:
   is known of where it is called (the result of a call, a value read out
   of a field or a list) may hold anything under a view it is given: giving
   it two views of one list, one of them writable, or a view beside a
-  function the callee made, is rejected.
+  function the callee made, is rejected. The function that gives the views
+  may be given as a value too: `call(ap, walk)`, with a `call(a, g)` that
+  does `a(g)`, is `E0377` as `ap(walk)` is, through any number of functions
+  that hand the two on. Where nothing is known of the giver (the result of
+  a call, a value read out of a field or a list), it may give any view: a
+  function that holds a place under a view it is given while it changes
+  one is not given to it.
 - A value given by value is lent with its lists: the call keeps what the
   value owns itself and pins its lists, and does not keep the elements of
   those lists. A function that holds a view of something in such an element
@@ -7253,7 +7516,25 @@ keeps an operand that is in use by value, in every mode:
   for the operation as a `val` binding would hold them, and let go when
   the operation is done. The operation is given the value the operand had
   when it was evaluated: with the program above, `width` receives
-  `"a long enough name"` and `xs` is empty afterwards.
+  `"a long enough name"` and `xs` is empty afterwards.<!-- unreleased -->
+- A view keeps nothing by itself. The `shared` handle a view was read
+  through where it is written as an operand (`show(gx.items.view(), f)`,
+  `lib.b.title.bytes()`, a slice of such a view, a view a function makes
+  of one), the nearest handle on the way to the list or the `String`, is
+  held until the operation on the view is done. When the place the handle
+  was read out of is given another handle meanwhile, the operation goes on
+  reading the object the view was taken of, and a `drop` block of that
+  object runs when the operation is done. This keeps the object and not
+  the buffer of its list: a list that is changed where it is (`push`,
+  `clear`) under a view of it is not kept.
+- The elements of an array of fixed size and of a bounded vector, and the
+  bytes of a short `String`, lie in the bytes of the value they are a field
+  of. When that value is in an arena, the memory of the arena they lie in is
+  kept until the operation on a view of them is done (`show(d.three, a)`,
+  `use(p.t.bytes(), f)`). An arena that is reset, restored or replaced
+  meanwhile goes on in other memory of the same capacity, so the operation
+  reads what it was given, and the value itself is stale as after any reset.
+  The memory is used again when the operation is done.<!-- /unreleased -->
 - A list and a map are never copied implicitly (`E0328`). They are pinned
   for the operation instead, as a list is by a `for` loop over it: a later
   operand, or a function the callee runs, that would move or free the
@@ -7282,6 +7563,9 @@ keeps an operand that is in use by value, in every mode:
   list `pick` left in `gs[0]`, as `gs[0].items[pick()] += v` and
   `gs[0].items.push(f())` do. Indexes on the way to the list still run
   first, in the order they are written.
+  A variable or a field that a null check or a type test narrowed is such
+  a place too, here and in the item above: under `if s != null`,
+  `s[pick(s)] = v` stores into the list `pick` left in `s`.
 <!-- /unreleased -->
 - An interface value, and an optional one, is never copied implicitly
   either. The place it was read from is held for the operation instead:
@@ -7355,7 +7639,7 @@ keeps an operand that is in use by value, in every mode:
   a change that would move or free the buffer (growing it past its
   capacity, removing from it, clearing it, replacing it or what holds it)
   stops the program with the same panic, and replacing an element where it
-  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds.<!-- /unreleased --> This reaches the
+  is, or adding within the capacity, is not stopped<!-- unreleased --> by the pin (a method of the value that writes inside one is stopped for a reason of its own, below)<!-- /unreleased -->.<!-- unreleased --> A map and a set are stricter: `put`, `add`, `remove`, `clear` and `take` under the pin stop the program, whatever the capacity and whether or not the entry was there, because the length the operation was given would no longer say what the table holds. A `StringBuilder` in an element of such a list, in the cell of such a `Box` or behind a handle, and one that is lent itself, is held where a view of its bytes is made: a function that made one of a parameter, of `self` or of what a lambda captured holds the buffer until the view can no longer be read, and a change that would move the buffer or give it away before that stops the program with the panic of a held builder.<!-- /unreleased --> This reaches the
   parts inside an object, a tuple, an optional, a fixed array, an enum
   and another interface value that the value holds. A value in an element
   that `remove` or `insert` shifts inside a bounded vector stays held
@@ -7462,11 +7746,9 @@ keeps an operand that is in use by value, in every mode:
   interface values that is lent, and for the variable of a `for` loop over
   such a list that is given to a call; the loop itself reads what the
   method left. A large value (one kept behind a
-  pointer, below) cannot be copied either: it is lent where the variable
-  keeps it, and a method that changes it there is stopped in the same
-  way. The variable of a `for` loop whose element holds such an interface
-  value is stopped in the same way ("The loop variable kept in compiled
-  code", above).
+  pointer, below) is stopped in the same way, and so is the variable of a
+  `for` loop whose element holds such an interface value ("The loop
+  variable kept in compiled code", above).
   An interface value whose type holds no such part is read as it was at
   the call and is not stopped either.
 - Nor can a method write inside a list, a map, a set or a `Box` of a lent
@@ -7500,7 +7782,9 @@ keeps an operand that is in use by value, in every mode:
   by value, and for every statement that writes there, not only for a
   method of an interface value. An object of a concrete type, an enum, a
   tuple, an optional or an array of fixed size of them that is given to a
-  parameter that is not `var`, or is the receiver of a `readonly` method,
+  parameter that is not `var`, or is the receiver of a `readonly` method
+  (also one called through an interface that declares the method without
+  `readonly`),
   is read from a copy of its bytes that shares the elements of each list
   and what each `Box` holds with the place the caller keeps the value in.
   While the operation runs, a statement that writes one of those elements
@@ -7526,9 +7810,21 @@ keeps an operand that is in use by value, in every mode:
   in memory of its own is shared the same way and stops the same way: an
   inner list, the lists of an element that is an object, what a `Box` in
   an element or in the payload of an enum holds, an interface value in
-  an element, a `StringBuilder` in an element. Not yet: what a value of a `Map` of the lent value names
-  (`w.m.get(0).unwrap().a = 70` for a `Map[Int, Box[Pt]]`), and a write
-  by a task that the operation started with `spawn`.
+  an element, a `StringBuilder` in an element. So is what a value of a
+  `Map` owns where the map lends the value (one that is or holds a `Box`,
+  an interface value or a `nocopy` object): with a `Map[Int, Box[Pt]]` in
+  the value, `w.m.get(0).unwrap().a = 70` stops. A task that is started
+  while the operation runs counts as well. One that its block always
+  awaits stops where it writes; any other stops the code that waits for
+  it, at the `await` or where the pool it runs on ends, when the
+  operation is still running there. A task that is awaited after the
+  operation is done stops nothing, whenever it wrote. Not seen: a write
+  by a task that was running before the operation started, or that the
+  operation waits for by a channel and not by an `await`. What a `Mutex` or an `RWLock` in the value guards is shared by
+  everybody who holds the lock, the operation included: setting it while
+  the operation runs is not stopped, and the operation reads what the
+  lock guards as it is then. Nor is a write through a pointer that was
+  cast to another type with `Ptr.cast`.
 - An object of a concrete type given to a parameter of interface type is
   converted to the interface where the call is written, and the callee
   reads the interface value that was made: a copy of the object as it was
@@ -7570,10 +7866,11 @@ keeps an operand that is in use by value, in every mode:
   a file, a `nocopy` object other than a `Box`, or an object with a `drop`
   block is the exception: a large value of it is lent where the variable
   keeps it, and the operation sees such a change. --><!-- unreleased -->A value whose implementor holds
-  a `nocopy` object other than a `Box` is the exception: it is
-  never copied, and a change of it where the variable keeps it while it
-  is lent stops the program, as described above; the other implementors
-  of the same interface are copied. A value that holds a
+  a `nocopy` object other than a `Box` is the exception: a
+  change of it where the variable keeps it while it is lent to a call
+  stops the program, as described above. The binding of an arm of a
+  `match` on such a value reads it as it was when the `match` started,
+  whatever the size of the implementor. A value that holds a
   lock, a channel, a file or an object with a `drop` block is read as it
   was like any other.<!-- /unreleased --> (A list, a map,
   a set and a `Box`
@@ -7664,14 +7961,29 @@ keeps an operand that is in use by value, in every mode:
   `take` move them. When the value is an element of a list, the list may
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
-  while one of its elements is lent by value`. A `StringBuilder` is such an object: pushing to it, reserving,
+  while one of its elements is lent by value`. The variable of a `for`
+  loop over an array of fixed size or a bounded vector, and the element a
+  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
+  for the element where it lies when the call starts: the array may have
+  been reversed, or have gained and lost other elements, since the loop
+  began. Where the element was replaced before the call, the object that
+  was given is in the array no more, and changing the new one stops
+  nothing. An element that `pop`, `remove` or `take` handed out during the
+  loop is followed to where it was stored: changing the object there while
+  the call runs stops the program. Such an object is known by its value. Two
+  that own no memory and are equal in every field are not told apart, and
+  one that was changed after it left is told from others of its type by its
+  `val` fields; where nothing tells them apart the program stops. A
+  `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7), and so is a value behind a `heap` binding: the operation
-  reads it where it is kept and sees a change made there.<!-- /unreleased -->
+  (section 6.7): the operation reads it where it is kept and sees a change
+  made there. An object behind a `heap` or an arena binding is lent as the
+  same object in a variable is: given by value, it is read when the operand
+  is evaluated, before the later operands run.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a
@@ -7838,6 +8150,30 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   makes the change (`self.handle(steps)` where `handle` assigns
   `self.state`): the parameter refers to the payload until the call
   returns, as for the operands above.
+  <!-- unreleased -->It does not matter whether what is made of the view has
+  a name: a slice, a `view()` or the result of a function written as an
+  argument, in a loop header or in an operand
+  (`use(steps.view().slice(0, 1), reset)`) reads the payload as the view
+  bound to a `val` does, and a lambda given to a call beside a function
+  that replaces the subject reads what it names when the callee runs it.
+  A callee that runs that lambda before it changes the subject is
+  accepted.<!-- /unreleased -->
+<!-- unreleased -->
+- *A view kept past the arm*, in a variable of the function
+  (`keep = steps.view()`), stays a view of the payload it was made of. It
+  is held after the arm as it is in it, in later rounds of a loop too, and
+  entering the `match` again does not renew it. It ends when the variable
+  is given another view, by an assignment or by a function that assigns
+  it on every way to its end. A change of the subject before the view was
+  made does not count, unless a task that was not awaited makes it. A
+  function value of unknown origin that runs while such a view is kept may
+  change a global or a variable that a closure shares: reading the view
+  after the arm is then an error on every build. When the subject lies in a growable list the pin
+  ends with the arm, so a list replaced or cleared after the arm by a
+  function that names it is an error on every build when the view is read
+  afterwards; one that is only added to keeps every payload where it is,
+  and is `E0377` where borrow checking is on.
+<!-- /unreleased -->
 - *The subject is an element of a growable list, or lies in one*
   (`xs[i]`, `xs.get(i)`, `rows[i].state`). The list is pinned while an
   arm that binds a view runs, as it is for the body of a `for` loop over
@@ -7853,6 +8189,18 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   is read afterwards. The index is not compared, so `xs[j] = v` counts
   as the element that was matched. A `match` on what `m.get(k)` lends
   keeps the table pinned in the same way (section 6.7).
+<!-- unreleased -->
+- *A view of the payload that is kept past the arm* (`keep = steps.view()`
+  with `keep` declared around the `match`) is a view of the subject like
+  one taken of a list by its name. The arm holds the subject only while it
+  runs, so what a function changes after that is not held off, nor is what
+  it changed during the arm once the arm has ended. A function that reads
+  such a view after it ran a function it was given, or after it changed the
+  subject under a second name, is not rejected where it is written: the
+  call that gives a function which replaces the subject, or one variable
+  for both names, is `E0377` on every build. Reading the view in the arm,
+  or giving the variable another view first, is accepted by a plain check.
+<!-- /unreleased -->
 - *A change that only may reach the subject*: through another handle or
   pointer to the object that holds it, through a `var` parameter that
   may be given the same variable, or by a function value whose body is
@@ -7896,7 +8244,11 @@ copy what is needed (`val kept = steps.copy()`). The rule in full:
   stops the program when a method that may change its receiver is
   running on an interface value kept in one of the elements, as an
   assignment of that value does: the method would go on with another
-  element.
+  element.<!-- unreleased --> A list of interface values stops in the same way while one of its
+  elements is given to a `var` parameter, to a pointer parameter or to a
+  method that changes it, from the moment the operand is evaluated until
+  the call returns, also when a library made the call; a `for` loop over
+  the list and an arm that reads an element do not stop it.<!-- /unreleased -->
 
 **A type match on a place whose value cannot be copied.** The subject of
 a type match that is not a local variable is a field, an element or a
@@ -7923,8 +8275,26 @@ the end of an arm or by `return`, `break` or `continue`:
   frees it where the value lies, called on the place while the match
   runs, is that panic.
 
+<!-- unreleased -->
+- A `StringBuilder` in the bytes of the value (a field) is held for the
+  match: adding to it past its capacity, `reserve`, `spare`, `finish()`
+  or replacing it stops the program with the panic of a held builder
+  (`StringBuilder changed while a for loop is reading the element it is
+  in`). One behind a list or a `Box` of the value (`d.lines[0]`, a
+  builder in an object in a list) is held while a view of its bytes made
+  in the arm can still be read, and so by a function it is lent to. A
+  change when no view is left to be read, one within the capacity and one
+  to a builder of another value are not stopped.
+<!-- /unreleased -->
+
 The checker reports none of these: the programs are accepted with and
 without borrow checking.
+
+<!-- unreleased -->
+A subject read through a view (`match v[0]`, `match v[i].shape`,
+`match d.shapes.view()[0]`) is lent in the same way, where the array or the
+list keeps it. The view does not pin the list it is of.
+<!-- /unreleased -->
 
 A subject that is a part of the binding of an arm of a `match` around it
 (`match s { Slot.Full(h) -> match h.shape { ... } }`, `match o { Wrap(w)
@@ -7954,7 +8324,10 @@ until the loop is left when the elements cannot be copied, and reads them
 where they lie: each object in them is dropped once. The same holds for a
 list in a value built where the loop is written
 (`for s in (shared Bag(0)).rows`), for an array of fixed size that a call
-returns and for a literal.
+returns and for a literal. Behind a handle a call returns it also holds
+for elements that can be copied when copying them runs a `copy` or a
+`drop` block of the program: such a loop is the loop over the same list of
+a named handle, and a body that changes the list stops as it does there.
 
 A value also cannot be copied when an implementor keeps the `nocopy`
 object in a list, a map or a set of its own (`object Row impl Group` with
@@ -9133,7 +9506,7 @@ The line is `none`, `all`, or items separated by spaces:
 | `handle{T} PATH` | a place under some value of type `T` that a pointer or a handle refers to |
 | `globals` | a global that has no name there |
 | `runs(N)`, `runs` | whatever the function given for parameter `N`, or a function it keeps, changes |
-| `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it |
+| `calls(I.m)` | whatever the method `m` of the library's interface `I` changes in the types of the program that implement it<!-- unreleased -->; a program has none (`E0339`, below)<!-- /unreleased --> |
 | `blocks` | whatever a `drop` or `copy` block of the program changes: the function copies or ends a value of an interface, a function type or a type parameter |
 
 After the changes, and after `all` too, come the places the function lends
@@ -9164,9 +9537,33 @@ call gives a view of:
 | `held(o)any` | may hold any place while it makes any change |
 | `gives(N:S)PLACE` | calls the function given for parameter `N` with a view of `PLACE` as its argument `S` (`*` after the place: a view of something stored under it) |
 | `gives(_)any` | gives some function it is given some view |
+| `passes(N:S)param(M)` | calls the function given for parameter `N` with the function given for parameter `M` as its argument `S` (borrow format 12, as the next two) |
+| `passes(N:S)any` | the same with a function that is not one of its parameters |
+| `passes(_)any` | may call any function it is given with any other |
 
 A stub of an older format states none of these: a function of it that has
-a view parameter holds any place while it makes any change.
+a view parameter holds any place while it makes any change, and one that
+is given a function of functions may call it with any other it is given.
+
+Above `//iron:changes` may stand `//iron:clashes` (borrow format 11), with
+what the rule on lists and views (section 6.9.7) reads from a body: the
+loops, elements and views the function holds while it makes a change under
+another name or runs a function it is given, and each place it changes.
+
+```text
+//iron:clashes for(owns,)param(0).pages%{String} while=global(book).pages:ro; does global(book).pages:ro; exact;
+//iron:changes global(book){Book}.pages
+pub func fwalk(var o: Book) {
+}
+```
+
+A call is then judged as with the source of the library: `fwalk(book)` is
+`E0377` with the checker on, since its loop runs over the list it changes,
+and a call that gives a function a view of what it frees is `E0377` on every
+build. The form of the items belongs to the compiler and changes with the
+format. A line that cannot be read is an error (`E0382`). A stub of an older
+format has no such line, and those calls are not reported: rebuild the
+library.
 <!-- /unreleased -->
 
 `PATH` is the steps from there to the place, each after the type of the
@@ -9269,7 +9666,13 @@ ones included, whether or not anything constructs it. That is why the
 private implementors are declared. A list of an interface of a library
 therefore always keeps whole objects and the position of each element; a
 `layout:` hint on such a list has no effect, in the library or in the
-program.
+program.<!-- unreleased --> The library was built with the implementors it declares, so a
+type of the program cannot be another one: `impl I`, on an object or in a
+patch, is `E0339` where `I` is an interface of the stub. Implement it in the
+library, or give the library a function that calls the method. An instance
+the program makes of a generic object of the library (`Wrap[String]`) is such
+a type too: it has the methods and satisfies a bound `[T: I]`, and it does
+not convert to `I`.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
@@ -9299,7 +9702,8 @@ functions and types has them all.
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
 anywhere but above a function, a method or an object of a stub, or with
 another value, and `//iron:changes` anywhere but above a function or a
-method of a stub, is an error (`E0382`).
+method of a stub, is an error (`E0382`).<!-- unreleased --> So is
+`//iron:clashes` anywhere else.<!-- /unreleased -->
 
 A change to a public function's stamp, summary or list of changes changes
 the stub, so it is a change to the library's interface: code that the old
@@ -12920,8 +13324,9 @@ render texture. Its color and depth attachments belong to the target.
 Unload the owner once, after its last use. An update that returns the
 same resource transfers ownership to the result, as in
 `image = image.resize(w, h)`. Use `Image.copy()` or `Wave.copy()` for
-independent data. Release a sound alias with `unload_alias()` before
-unloading the source sound.
+independent data. <!-- released: Release a sound alias with `unload_alias()` before
+unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
+unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
@@ -13210,6 +13615,85 @@ through it moves the position under the reader.
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module
 is not available for the web target: `import compress` is an error there.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.16 `binary` (import)
+
+`import binary` gives `Binary`, which reads the numbers of a binary record
+and writes them: a file of fixed-size records, a message of an exchange
+feed, a journal. It does no file I/O: the bytes come from wherever the
+program has them.
+
+| Function | |
+|---|---|
+| `Binary.read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]` | the 4 bytes at `offset` as a signed integer (two's complement) |
+| `Binary.read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]` | the same as an unsigned integer |
+| `Binary.read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` | the 8 bytes at `offset` as a float |
+| `Binary.write_f64_le(var out: StringBuilder, value: Float)` | appends the 8 bytes of `value` |
+
+A name says the type (`i` signed, `u` unsigned, `f` float), its width in
+bits and the order of the bytes: `le` is little-endian, the least
+significant byte first.
+
+**Offsets.** An offset is an ordinary `Int`, counted from 0 in the bytes
+the call is given, and need not be a multiple of the width. `bytes` is a
+view (section 2.3.1): a `String`, a `[UInt8]` or a slice of either is lent
+to the call, nothing is copied, and the reader keeps nothing.
+
+**A record that is too short is an error.** Both ends are checked before a
+byte is read, and no missing byte is taken for a zero (for a scan that
+wants the padding there is `load_u64_le_or`):
+
+- `BinaryError.Truncated(offset, required, remaining)`: the number takes
+  `required` bytes and only `remaining` are left at `offset`, 0 at the end
+  of the bytes and past it;
+- `BinaryError.NegativeOffset(offset, required)`: the offset is below 0.
+
+**Bits are kept.** A float is read and written bit for bit: the sign of a
+zero and the payload of a NaN survive, and writing what was read gives
+the same bytes. A write cannot fail. Padding is written by the program,
+with `push_byte` or `push_bytes`.
+
+```iron
+import binary
+
+object Trade {
+    val number: UInt32
+    val price: Float
+}
+
+func read_trade(record: Bytes) -> Result[Trade, BinaryError] {
+    val number = try Binary.read_u32_le(record, 0)
+    -- Bytes 4 to 7 are padding.
+    val price = try Binary.read_f64_le(record, 8)
+    return Result.Ok(Trade(number, price))
+}
+
+func main() {
+    var out = StringBuilder()
+    out.push_bytes("\x2A\0\0\0\0\0\0\0".bytes())
+    Binary.write_f64_le(out, 5437.25)
+    val record = out.finish()
+    for size in [16, 11] {
+        match read_trade(record.bytes().slice(0, size)) {
+            Result.Ok(t) -> println("trade {t.number} at {t.price}")
+            Result.Err(e) -> {
+                match e {
+                    BinaryError.Truncated(at, required, remaining) ->
+                        println("byte {at}: {required} bytes needed, {remaining} left")
+                    BinaryError.NegativeOffset(at, _) -> println("no byte {at}")
+                }
+            }
+        }
+    }
+}
+```
+
+```output
+trade 42 at 5437.25
+byte 8: 8 bytes needed, 3 left
+```
 <!-- /unreleased -->
 
 ---
@@ -13621,7 +14105,7 @@ codes cited in this manual:
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
-| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method |
+| E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
@@ -13644,6 +14128,7 @@ codes cited in this manual:
 | E0336 | `return` inside a `defer` body |
 | E0337 | a local binding used after `take()` moved its value out, on every path or on some (6.8.1) |
 | E0338 | `take()` of a value that cannot be moved from where it is: a parameter, a view, a binding a closure or a pointer shares, a field, an element or a global that is not optional or cannot be assigned there (6.8.1) |
+| <!-- unreleased -->E0339<!-- /unreleased --> |<!-- unreleased --> `impl I` on a type of the program where a library used through its stub declares `I` (6.9.11)<!-- /unreleased --> |
 | E0340, E0341 | `try` on a value that is not a `Result`; `try` on an optional (9.1.2) |
 | E0342 | `try` where the error has nowhere to go: the function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` or `parallel for` body, or a global's initializer (9.1.2) |
 | E0343, E0344 | `try` on a `Result` whose error type is not the one the function returns; `try` in a `defer` body (9.1.2) |

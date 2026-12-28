@@ -1,0 +1,36 @@
+-- B3 (#2909): the closure calls a function parameter with an object made
+-- in place that holds the global handle. No record says what the function
+-- is called with, and what it changes behind the handle in the field is
+-- behind some `Shop`.
+-- Without the hint the default mode accepts, and the view is read in the
+-- buffer the list left.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Shop {
+    var items: [String]
+    init() { self.items = [name(30), name(31)] }
+    func more() {
+        for i in range(100) { self.items.push(name(i)) }
+    }
+    -- Holds a view of `items` while it runs what it is given.
+    func h0(f: func() -> Void) {
+        val v = self.items.view()
+        f()
+        println(v[0].upper())
+    }
+}
+val gs: shared Shop = shared Shop()
+func grow(o: shared Shop) { o.more() }
+func hg(f: func() -> Void) { gs.h0(f) }
+object Desk {
+    val shop: shared Shop
+    init(s: shared Shop) { self.shop = s }
+}
+func growd(d: Desk) { d.shop.more() }
+func top(r: func(func() -> Void) -> Void, q: func(Desk) -> Void) {
+    r(func() { q(Desk(gs)) })
+}
+//iron:borrow
+func main() {
+    top(hg, growd)
+    println("done")
+}

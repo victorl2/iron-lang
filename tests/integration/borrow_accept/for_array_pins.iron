@@ -5,10 +5,10 @@
 -- and the boxes by a pin. A function value read out of a field, which the
 -- checker does not follow (#1740), changes the array while the loop runs:
 -- a string of the element of the round or of a later one is replaced (the
--- variable reads the one the element had), something behind a list, a
--- table or a lock is changed where it is (the variable reads what is
--- there now), and an element the loop has finished with is replaced whole
--- (its round let go what it owned, so nothing stops).
+-- variable reads the one the element had), something behind a list or a
+-- lock is changed where it is (the variable reads what is there now), and
+-- an element the loop has finished with has its table changed and is
+-- replaced whole (its round let go what it owned, so nothing stops).
 -- Accepted in the three modes; clean under valgrind.
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 object Order {
@@ -143,8 +143,10 @@ func change(i: Int) {
         if i > 0 { store.orders[i - 1] = Order(300 + i) }
     } elif i < 20 {
         store.books[i - 10].sym = name(100 + i)
-        store.books[i - 10].levels.put(1, 80 + i)
-        if i > 10 { store.books[i - 11] = Book(300 + i) }
+        if i > 10 {
+            store.books[i - 11].levels.put(1, 80 + i)
+            store.books[i - 11] = Book(300 + i)
+        }
     } elif i < 30 {
         store.boxed[i - 20].note = name(100 + i)
         if i > 20 { store.boxed[i - 21] = Boxed(300 + i) }

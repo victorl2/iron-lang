@@ -204,13 +204,6 @@ KEPT = {
         '', impl='large', sweep=LOOP_UNDER_METHOD.replace('CHANGE', 'self.retag(100)'),
         main='xs[0].sweep()\nprintln("done")'),
         names(1, 2) + ['done']),
-    'kept_drop_block_elements': (program(
-        '#2857: the elements have a `drop` block and own a String. The array is\n'
-        'replaced as a whole: the blocks of the old elements run then, and the\n'
-        'loop reads memory it still owns.',
-        'for r in x.res {\n    touch(100)\n    println(r.tag)\n}\nprintln("{dropped}")',
-        retag='self.res = [Res(n), Res(n + 1)]'),
-        names(1, 2) + ['4', 'done']),
 }
 
 QUIET = {
@@ -222,6 +215,12 @@ QUIET = {
 }
 
 STOPS = {
+    'drop_block_elements': program(
+        '#3018, #2971: the elements have a `drop` block and own a String, and the\n'
+        'implementor is kept in its column. The guard of the round stops the program\n'
+        'before the block of an element the loop reads runs.',
+        'for r in x.res {\n    touch(100)\n    println(r.tag)\n}\nprintln("{dropped}")',
+        retag='self.res = [Res(n), Res(n + 1)]'),
     'objects_that_own_lists': program(
         '#2857: the elements own lists, which a copy would have to clone. The loop\n'
         'pins them, and the function that replaces the array stops the program.',

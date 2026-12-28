@@ -183,6 +183,11 @@ typedef struct {
      * has a flag only where its destruction can run a drop block (the
      * zero value of every other type drops as nothing). */
     bool           starts_unset;
+    /* The variable a lifted body (lambda, spawned task, turn of a parallel
+     * `for`) declares for entry `capture - 1` of its environment; 0 for
+     * every other variable. A name does not tell: a local, or a parameter
+     * of a function that is inlined, may have the same one (#3149). */
+    int            capture;
 } IronHIR_VarInfo;
 
 /* ── Module-level global binding (2026-07 remediation: true globals) ───────
@@ -253,6 +258,12 @@ typedef struct IronHIR_ViewUse {
     IronHIR_Expr           *expr;
     struct IronHIR_ViewUse *next;
 } IronHIR_ViewUse;
+
+/* For each capture of a lambda, a task or a parallel loop, the expression
+ * its value is read by when it is not a variable with storage of its own:
+ * the binding of a type match arm is a view of the subject. NULL for a
+ * capture that is such a variable, and as a whole when all of them are. */
+typedef struct IronHIR_Expr **IronHIR_CaptureReads;
 
 struct IronHIR_Stmt {
     IronHIR_StmtKind kind;
@@ -370,8 +381,10 @@ struct IronHIR_Stmt {
             const char        *lifted_name;   /* assigned top-level name e.g. "__spawn_0" */
             IronHIR_VarId      handle_var;    /* var ID for the handle (0 = no binding) */
             IronHIR_VarId     *capture_var_ids; /* stb_ds array: outer-scope VarIds for each capture */
+            IronHIR_CaptureReads capture_reads;
             Iron_CaptureEntry *captures;        /* capture metadata (name, type, is_mutable) */
             int                capture_count;
+            bool               surely_awaited;  /* Iron_SpawnStmt.surely_awaited */
         } spawn;
 
         /* IRON_HIR_STMT_LEAK */
@@ -485,6 +498,7 @@ struct IronHIR_Expr {
             Iron_CaptureEntry *captures;       /* from AST capture analysis */
             int               capture_count;
             IronHIR_VarId    *capture_var_ids; /* VarIds of captured vars in enclosing scope */
+            IronHIR_CaptureReads capture_reads;
         } closure;
 
         /* IRON_HIR_EXPR_HEAP */
@@ -563,6 +577,7 @@ struct IronHIR_Expr {
             IronHIR_Block     *body;
             const char        *lifted_name;       /* assigned top-level name e.g. "__pfor_0" */
             IronHIR_VarId     *capture_var_ids;   /* stb_ds array: outer-scope VarIds */
+            IronHIR_CaptureReads capture_reads;
             Iron_CaptureEntry *captures;           /* capture metadata */
             int                capture_count;
         } parallel_for;
@@ -645,6 +660,8 @@ struct IronHIR_Func {
     /* A free function of the program (not the standard library, not
      * extern): its C name avoids the runtime's symbols (#524). */
     bool               is_user_func;
+    /* The same of a method of the program (#1693). */
+    bool               is_user_method;
     /* The declaration carries `//iron:fusible`; see IronLIR_Func. */
     bool               is_fusible_hint;
     Iron_Span          fusible_hint_span;
@@ -673,6 +690,13 @@ struct IronHIR_Func {
      * (iron_type_lent_part): a caller may give it the address of bytes it
      * keeps for the call instead of the place (#2319). */
     bool               is_lent_receiver_method;
+    /* The method this function calls for an interface's dispatcher (its HIR
+     * name), or NULL. The interface declares the method as one that changes
+     * its receiver, so the dispatcher is given the address of the value;
+     * the implementor's method is readonly, and what the receiver owns has
+     * to be kept while it runs. This function takes the receiver by address
+     * and calls the method on it, which is a call like any other (#2986). */
+    const char        *dispatch_of;
     /* True for an object's `init`: its fields start uninitialized, so field
      * writes there never release / drop a previous value. */
     bool               is_init;
@@ -755,6 +779,11 @@ void            iron_hir_module_destroy(IronHIR_Module *mod);
 /* Variable allocation */
 IronHIR_VarId   iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
                                     Iron_Type *type, bool is_mutable);
+/* The variable of a lifted body for entry `index` of its captures. */
+IronHIR_VarId   iron_hir_alloc_capture(IronHIR_Module *mod, const Iron_CaptureEntry *cap,
+                                       int index);
+/* 1 + the entry of the captures `id` stands for, or 0. */
+int             iron_hir_var_capture(IronHIR_Module *mod, IronHIR_VarId id);
 const char     *iron_hir_var_name(IronHIR_Module *mod, IronHIR_VarId id);
 void            iron_hir_var_set_boxed(IronHIR_Module *mod, IronHIR_VarId id);
 bool            iron_hir_var_is_boxed(IronHIR_Module *mod, IronHIR_VarId id);

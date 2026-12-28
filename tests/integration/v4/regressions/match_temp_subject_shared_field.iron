@@ -1,6 +1,6 @@
-// A match subject read off a shared handle that a call returned: the
-// payload is copied out of the shared object, the match drops its copy and
-// the handle is released (#1119).
+// A match subject read off a shared handle that a call returned: the match
+// keeps the handle until it is done and matches the value where the shared
+// object has it, as it does for the handle in a binding (#1119, #2579).
 enum Res[T] {
     Ok(T),
     Err(String),

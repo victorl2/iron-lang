@@ -1,0 +1,38 @@
+-- What the array lies in is taken out of its list by value and stored again
+-- while the loop runs (#3104): no store says where the element is, and the
+-- object the call was given is known when it is about to be changed.
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var farms: [Farm] = [Farm(1), Farm(5)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func rotate() { farms.push(farms.remove(0)) }
+func main() {
+    for h in farms[0].hosts {
+        rotate()
+        println("open {use(h, func() { farms[1].hosts[0].c.close() })}")
+    }
+}

@@ -1,0 +1,4 @@
+error[E0375]: `list` is used after its resource was consumed
+error[E0375]: `dropped` is used after its resource was consumed
+error[E0375]: `again` is used after its resource was consumed
+error[E0375]: `b.files` is used after its resource was consumed

@@ -1,0 +1,29 @@
+-- #2991: the second program of the issue: a loop over the view parameter
+-- of a lambda, with a function beside the view.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+object Bag {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+}
+func u(s: Shape, f: func() -> Void) {
+    f()
+    println(s.label().upper())
+}
+//iron:borrow
+func ap2(g: func(View[Holder], func() -> Void) -> Void) {
+    val b = shared Bag()
+    g(b.hs.view(), func() { b.hs[0] = Holder(7) })
+}
+//iron:borrow
+func main() {
+    ap2(func(v: View[Holder], f: func() -> Void) { for h in v { u(h.shape, f) } })
+}

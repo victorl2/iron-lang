@@ -1,0 +1,59 @@
+// What `get` and `get_unchecked` of a list of lists lend is read where the
+// list keeps it, and `.copy()` keeps it (#1982). What `get` copies for the
+// caller (an object with a list, a map, a map's value) has its own owner.
+object Row {
+    val names: [String]
+}
+
+func name(i: Int) -> String {
+    return "name number {i}, long enough for the heap"
+}
+
+func grid() -> [[String]] {
+    return [[name(1), name(2)], [name(3)]]
+}
+
+func count(row: [String]) -> Int {
+    return row.len()
+}
+
+func pick(rows: [[String]], i: Int) -> [String] {
+    return rows.get(i).copy()
+}
+
+func same[T](items: [T]) -> T {
+    return items.get(0)
+}
+
+func main() {
+    var rows = grid()
+    var n = 0
+    for s in rows.get(0) {
+        n += s.len()
+    }
+    println("{n} {rows.get(0).len()} {rows.get(1).get(0)} {rows.get(0)[1]}")
+    println("{count(rows.get(0))} {count(rows.get_unchecked(1))}")
+
+    var kept = rows.get(0).copy()
+    kept.push(name(4))
+    val other = rows.get_unchecked(1).copy()
+    var all: [[String]] = []
+    all.push(rows.get(1).copy())
+    val chosen = match n {
+        0 -> rows.get(0).copy()
+        else -> rows.get(1).copy()
+    }
+    rows.clear()
+    println("{rows.len()} {kept.len()} {kept[0]} {other[0]} {all[0][0]} {chosen[0]}")
+    println("{pick(grid(), 1)[0]} {same([7, 8])}")
+
+    val table = [grid(), grid()]
+    println("{table.get(1).get(0).len()} {table.get(0).get(1).copy()[0]}")
+
+    val objects = [Row([name(5)]), Row([name(6)])]
+    val object_copy = objects.get(1)
+    var by_key: Map[Int, [String]] = Map()
+    by_key.put(1, [name(7)])
+    val value = by_key.get(1)
+    println("{object_copy.names[0]} {value[0]}")
+}

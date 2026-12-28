@@ -1,0 +1,17 @@
+// A task awaited in the arena of an allocation is awaited on every path, so
+// it may borrow a list of the function.
+object Node {
+    var size: Int
+    init(size: Int) { self.size = size }
+}
+func pick(a: Arena, n: Int) -> Arena {
+    println("arena {n}")
+    return a
+}
+func main() {
+    val a = Arena(1024)
+    val xs = [4, 5]
+    val t = spawn("w") { return xs.sum() }
+    val node = heap(in: pick(a, await t)) Node(3)
+    println("{node.size}")
+}

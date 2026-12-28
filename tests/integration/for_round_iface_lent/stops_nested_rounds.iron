@@ -1,0 +1,35 @@
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    func retag(n: Int)
+}
+object Dot impl Shape {
+    var sb: StringBuilder
+    init(s: Int) { self.sb = StringBuilder()  self.sb.push_str(name(s)) }
+    func retag(n: Int) { for k in range(20) { self.sb.push_str(name(n)) } }
+}
+object Slab impl Shape {
+    var n: Int
+    init(s: Int) { self.n = s }
+    func retag(n: Int) { self.n = n }
+}
+object Holder {
+    var items: [Shape]
+    init() { self.items = [Dot(1), Slab(2)] }
+    func bump(n: Int) { for i in range(self.items.len()) { self.items[i].retag(n) } }
+}
+var hs: [Holder] = [Holder(), Holder()]
+func touch(n: Int) { for i in range(hs.len()) { hs[i].bump(n) } }
+func ofshape(s: Shape) {
+    if s is Dot {
+        val b = s.sb.bytes()
+        touch(100)
+        println(b.to_string())
+    }
+}
+func main() {
+    for h in hs {
+        for x in h.items {
+            if x is Dot { ofshape(x) }
+        }
+    }
+}

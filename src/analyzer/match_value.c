@@ -352,6 +352,7 @@ static Iron_Node *make_arm_store(Ctx *c, const Target *t, Iron_Node *value) {
         r->kind  = IRON_NODE_RETURN;
         r->span  = value->span;
         r->value = value;
+        r->match_arm_value = true;
         return (Iron_Node *)r;
     }
     Iron_AssignStmt *as = ARENA_ALLOC(c->arena, Iron_AssignStmt);
@@ -692,8 +693,10 @@ static bool lower_expr(Ctx *c, Iron_Node **slot) {
             return r;
         }
         case IRON_NODE_HEAP: {
-            Kid k[1] = { { &((Iron_HeapExpr *)e)->inner, false } };
-            return lower_kids(c, e, k, 1);
+            Iron_HeapExpr *h = (Iron_HeapExpr *)e;
+            /* the order the lowering evaluates them in: the value, then the arena */
+            Kid k[2] = { { &h->inner, false }, { &h->arena_expr, false } };
+            return lower_kids(c, e, k, 2);
         }
         case IRON_NODE_RC: {
             Kid k[1] = { { &((Iron_RcExpr *)e)->inner, false } };

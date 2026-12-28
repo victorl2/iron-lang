@@ -11,6 +11,7 @@
 #endif
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_errors.h"
+#include "runtime/iron_spin.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -472,22 +473,16 @@ static FhClosed   *g_fh_closed;
 static size_t      g_fh_closed_len;
 static size_t      g_fh_closed_cap;
 
-static atomic_flag g_fh_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t g_fh_lock = IRON_SPIN_INIT;
 static FhEntry    *g_fh;             /* by descriptor */
 static size_t      g_fh_cap;
 static int64_t     g_fh_next;
 
 static void fh_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&g_fh_lock, memory_order_acquire)) {
-#ifdef _WIN32
-        Sleep(0);
-#else
-        sched_yield();
-#endif
-    }
+    iron_spin_lock(&g_fh_lock);
 }
 static void fh_unlock(void) {
-    atomic_flag_clear_explicit(&g_fh_lock, memory_order_release);
+    iron_spin_unlock(&g_fh_lock);
 }
 
 static void fh_register(int fd, int mode, const char *path, size_t len) {
@@ -1080,6 +1075,57 @@ int64_t Iron_linereader__newline_at(Iron_String text, int64_t from) {
 
 /* ── Threads and locks ──────────────────────────────────────────────────── */
 
+/* ── Waiting for another thread without keeping the processor (iron_spin.h) ─
+ * A holder that is running gives a lock back within the pauses. One that is
+ * not running needs a processor: a yield gives it this one when it is ready
+ * to run here, and a sleep does so whatever processor or priority it has
+ * (between threads of a real-time policy a yield never lets a lower priority
+ * run). */
+#define IRON_SPIN_PAUSES 64u
+#define IRON_SPIN_YIELDS 16u
+
+void iron_spin_wait(unsigned *round) {
+    unsigned r = *round;
+    if (r < IRON_SPIN_PAUSES) {
+        *round = r + 1;
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        __asm__ volatile("yield");
+#endif
+        return;
+    }
+    if (r < IRON_SPIN_PAUSES + IRON_SPIN_YIELDS) {
+        *round = r + 1;
+#ifdef _WIN32
+        Sleep(0);
+#else
+        sched_yield();
+#endif
+        return;
+    }
+    /* 50 us, twice as long each time, 800 us at most. */
+    unsigned step = r - IRON_SPIN_PAUSES - IRON_SPIN_YIELDS;
+    if (step < 4) *round = r + 1;
+#ifdef _WIN32
+    Sleep(1);
+#else
+    struct timespec t = { 0, 50000L << step };
+    int err = errno;
+    nanosleep(&t, NULL);    /* a signal only ends this step early */
+    errno = err;
+#endif
+}
+
+void iron_spin_lock_slow(iron_spin_t *l) {
+    unsigned round = 0;
+    do {
+        /* Waiting reads the lock and does not write it: the thread that
+         * gives it back does not compete with the ones that wait. */
+        while (atomic_load_explicit(&l->held, memory_order_relaxed)) iron_spin_wait(&round);
+    } while (atomic_exchange_explicit(&l->held, true, memory_order_acquire));
+}
+
 void iron_once(iron_once_t *once, void (*fn)(void)) {
     int expected = 0;
     if (atomic_compare_exchange_strong(&once->state, &expected, 1)) {
@@ -1088,13 +1134,8 @@ void iron_once(iron_once_t *once, void (*fn)(void)) {
         atomic_store_explicit(&once->state, 2, memory_order_release);
         return;
     }
-    while (atomic_load_explicit(&once->state, memory_order_acquire) != 2) {
-#ifdef _WIN32
-        Sleep(0);
-#else
-        sched_yield();
-#endif
-    }
+    unsigned round = 0;
+    while (atomic_load_explicit(&once->state, memory_order_acquire) != 2) iron_spin_wait(&round);
     IRON_HB_AFTER(&once->state);
 }
 

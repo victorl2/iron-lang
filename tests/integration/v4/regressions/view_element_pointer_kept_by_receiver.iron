@@ -1,0 +1,20 @@
+-- @expect-panic: stale pointer dereference
+-- #2998: a method returns its own address, called on an element reached
+-- through a view with no name.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+    func me() -> *Holder { return self }
+}
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func grl(var l: [Holder]) -> Int {
+    for i in range(40) { l.push(Holder(i)) }
+    return 1
+}
+func main() {
+    var ys: [Holder] = [Holder(1), Holder(2)]
+    val q = ys.view_mut()[1].me()
+    grl(ys)
+    two(q, 1)
+}

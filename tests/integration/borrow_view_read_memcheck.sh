@@ -7,12 +7,19 @@
 #       mode accepts each, or rejects it with E0377 alone when the view is
 #       of a global, of a part of one or of a local that a closure shares
 #       (#2840: an error of every build); --no-borrow-check builds each,
-#       and built so every one reads or writes freed memory: the view points into a buffer that the list
-#       left, into text that was given back, or past the end of a bounded
+#       and built so every one reads or writes freed memory: the view
+#       points into a buffer that the list left, into text that was given back, or past the end of a bounded
 #       vector, into the buffer a StringBuilder left (view_read_by_builder_*,
 #       #2344). The rejection stands for a real failure. A view pins
 #       nothing and retains nothing, so if code generation comes to keep
 #       the source of a view this fails and the rule can be relaxed.
+#       view_read_by_handle_repointed_* are rejected in the same way and run
+#       clean: the compiled code keeps the `shared` handle a view operand
+#       was read through until the operation is done (#2982).
+#   compile_fail/borrow/self_capture_*.iron   the same clash in a closure that
+#       captures `self` and may outlive the method: E0271 on every build
+#       (#2594) beside the E0377, in the three modes. No build makes the
+#       program, so nothing is run.
 #   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
 #       rule on every build (#2840): no hint, E0377 and nothing else in the
 #       three modes, and an invalid read when --no-borrow-check builds it.
@@ -29,8 +36,16 @@
 #       that a call holds (#2821): a later argument, the callee, the
 #       caller that gives one object for the view and for the change, a
 #       method of the library that reads an array where it lies.
+#   compile_fail/view_element_held_array_*.iron   the same when the change runs
+#       in the index or a bound of a subscript of an array inside such an
+#       element (#2999).
 #   compile_fail/view_lent_*.iron   the same for a view of something in a
 #       list of a value the function was given by value (#2966).
+#   compile_fail/view_payload_*.iron   the same for a view of the payload of
+#       a `match` that is kept past the arm (#3089).
+#   compile_fail/view_given_twice_*.iron   the same for a call that gives
+#       one place, as it is written, for the name the function has the view
+#       under and for the one it makes the change under (#3001).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -67,19 +82,30 @@
 #       element of a view parameter while the function that lends it
 #       makes a change, or runs a function it is given (#2734): E0377 in
 #       the three modes, at the call that gives the view. Without the hint
-#       each builds, and the ones that lend an interface value read freed
-#       memory; the others stop at a pin or run clean (the value is kept).
+#       each builds and stops at a pin or runs clean: the value is kept
+#       (the ones that lend an interface value read freed memory until
+#       #2999).
 #       borrow_accept/view_param_lent_near_misses.iron holds the near
 #       misses, borrow_accept/view_param_lent_calls_apart.iron the views
 #       that two calls of a function value give, which are not compared
 #       with each other.
+#       In view_param_lent_giver_* the function that gives the views is
+#       itself given as a value, and a third runs the one with the other
+#       (#2991); its near misses are
+#       borrow_accept/view_param_lent_giver_near_misses.iron and
+#       view_param_lent_giver_many_levels.iron.
 #   compile_fail/borrow/view_element_pointer_kept_*.iron   a pointer to an
 #       element reached through a view, kept after the call it was lent
-#       to (#2747): E0376 in the three modes, an invalid read without the
-#       hint.
+#       to (#2747): E0376 in the three modes; without the hint the program
+#       stops at the read (`stale pointer dereference`), as by the name of
+#       the list (#2998).
 #   borrow_accept/view_given_near_misses.iron   the same for a function
 #       value that is given a function (#2570): the function behind it may
 #       hold a view while it runs what it is given.
+#   borrow_accept/view_given_change_near_misses.iron   the same for a
+#       function that is given beside a view and writes through its view
+#       parameter while it holds a view of its own (#3185), whose breaks are
+#       compile_fail/borrow/view_read_by_given_view_*.
 #   borrow_accept/view_beside_near_misses.iron   the same for a function
 #       value that is given a `shared` handle beside a function (#2645): the
 #       function behind it may hold a view of what lies behind the handle.
@@ -98,6 +124,10 @@
 #       that is given to a function parameter and calls another function
 #       parameter with a handle, and for a closure handed on inside a
 #       closure that a holder runs (#2697).
+#   borrow_accept/view_unnamed_route_near_misses.iron   the same for a
+#       change reached through a handle without a name (a field, the result
+#       of a call), a lambda given to a helper, a holder that is kept and a
+#       view of a local a closure captured (#2909, #2910, #2911).
 #   borrow_accept/view_handle_origin_near_misses.iron   the same for a
 #       second handle whose origin is the result of a call, a `var` that
 #       was assigned, a tuple pattern or the parameter of a lambda (#2665).
@@ -130,9 +160,12 @@ stopped_view() {
 stopped_pin=0
 called=0
 every=0
+stopped_kept=0
 kept_round=0
 stopped_builder=0
+held_builder=0
 left_slot=0
+kept_handle=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -155,6 +188,15 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
     case "${name}" in
+        # What is read is a pointer to an element that a function gave
+        # back: it ended with the call that was lent it (#2998), so the
+        # read stops the program.
+        view_read_by_call_element_result_lambda)
+            [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
+                ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+                { cat "${work}/${name}.vg"; fail "a pointer kept past its call did not stop (exit ${rc}): ${f}"; }
+            stopped_kept=$((stopped_kept + 1))
+            continue ;;
         # The view is read by a loop, and the function value replaces the
         # elements and leaves the list where it is: the round of a loop
         # over a view keeps an element that holds an interface value
@@ -168,7 +210,8 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         # A value that holds a builder and is lent as the bytes it had at
         # the call (#2420): the push through the global stops the program
         # before the builder moves its buffer, where it read freed memory.
-        # (A builder that is lent itself is borrowed and still reads it.)
+        # A builder that is lent itself is held by the view the callee made
+        # of its bytes (#3091): the push stops at the builder.
         # A bounded vector popped under the view: the slot it gave up owns
         # nothing (#2772), so the view reads an empty string there and no
         # freed memory. The rule rejects it for the element that left.
@@ -177,11 +220,25 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 { cat "${work}/${name}.vg"; fail "the slot of an element that left owns nothing, and a failure at run time (exit ${rc}): ${f}"; }
             left_slot=$((left_slot + 1))
             continue ;;
+        # The view was read through a `shared` handle whose place is given
+        # another handle: the compiled code keeps the handle for the
+        # operation (#2982), so the object is read while it lives.
+        view_read_by_handle_repointed_*)
+            [ "${rc}" -eq 0 ] && [ ! -s "${work}/${name}.vg" ] ||
+                { cat "${work}/${name}.vg"; fail "the handle the view was read through is kept for the operation, and a failure at run time (exit ${rc}): ${f}"; }
+            kept_handle=$((kept_handle + 1))
+            continue ;;
         view_read_by_builder_*)
             if [ "${rc}" -eq 134 ] && grep -q 'an object that is in use was changed' "${work}/${name}.vg"; then
                 grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
                     { cat "${work}/${name}.vg"; fail "stopped after the freed buffer was read: ${f}"; }
                 stopped_builder=$((stopped_builder + 1))
+                continue
+            fi
+            if [ "${rc}" -eq 134 ] && grep -q 'StringBuilder changed while' "${work}/${name}.vg"; then
+                grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+                    { cat "${work}/${name}.vg"; fail "stopped after the freed buffer was read: ${f}"; }
+                held_builder=$((held_builder + 1))
                 continue
             fi ;;
     esac
@@ -194,11 +251,32 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
 done
+[ "${stopped_kept}" -eq 1 ] || fail "${stopped_kept} fixtures stopped at a pointer kept past its call, expected 1"
 [ "${kept_round}" -eq 1 ] || fail "${kept_round} fixtures kept by the round of a loop over a view, expected 1"
 [ "${left_slot}" -eq 1 ] || fail "${left_slot} fixtures that read the slot of an element that left, expected 1"
 [ "${stopped_builder}" -eq 5 ] || fail "${stopped_builder} fixtures stopped at the push to a lent builder, expected 5"
+[ "${held_builder}" -eq 2 ] || fail "${held_builder} fixtures stopped at a builder that a view of its bytes holds, expected 2"
+[ "${kept_handle}" -ge 39 ] || fail "${kept_handle} fixtures kept by the handle of the view, expected 39 or more"
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
+
+# The closure that makes or meets the change captures `self` and may outlive
+# the method: E0271, which --no-borrow-check does not waive (#2594), and the
+# E0377 of the clash beside it.
+self_captured=0
+for f in "${TESTS}"/compile_fail/borrow/self_capture_*.iron; do
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        codes="$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u | paste -sd' ' -)"
+        [ "${codes}" = "error[E0271] error[E0377]" ] ||
+            { echo "${out}"; fail "expected E0271 and E0377 (${mode:-default}): ${f}"; }
+    done
+    out="$("${IRONC}" check --no-borrow-check "${f}" 2>&1)" && fail "accepted with the checker off: ${f}"
+    grep -q 'error\[E0271\]' <<< "${out}" || { echo "${out}"; fail "no E0271 with the checker off: ${f}"; }
+    self_captured=$((self_captured + 1))
+done
+[ "${self_captured}" -eq 2 ] || fail "${self_captured} fixtures of a captured self, expected 2"
 
 # The same rule on every build (#2840): a view of a global, of a part of
 # one or of a local that a closure shares, read after code that is called
@@ -208,7 +286,9 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
-         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron; do
+         "${TESTS}"/compile_fail/view_given_twice_*.iron \
+         "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron \
+         "${TESTS}"/compile_fail/view_payload_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
     for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
@@ -262,8 +342,8 @@ done
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
-# the element of the list by its name, and an invalid read without the
-# hint. (Where the call that is given the result changes the list itself
+# the element of the list by its name, and without the checker the program
+# stops at the read, as by the name (#2998; it read freed memory). (Where the call that is given the result changes the list itself
 # the hold of that call reports E0377 beside it.)
 lent=0
 for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
@@ -280,14 +360,14 @@ for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    [ "${rc}" -eq 134 ] && grep -q 'stale pointer dereference' "${work}/${name}.vg" &&
+        ! grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "the pointer did not stop at the read (exit ${rc}): ${f}"; }
     lent=$((lent + 1))
 done
 [ "${lent}" -ge 12 ] || fail "only ${lent} fixtures of a kept pointer to an element of a view"
 
 param_lent=0
-param_read=0
 for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
@@ -301,12 +381,11 @@ for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
     (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
-    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" && param_read=$((param_read + 1))
+    grep -qE 'Invalid (read|write)' "${work}/${name}.vg" &&
+        { cat "${work}/${name}.vg"; fail "the value lent out of the view is not kept for the call: ${f}"; }
     param_lent=$((param_lent + 1))
 done
-[ "${param_lent}" -ge 63 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
-[ "${param_read}" -ge 43 ] ||
-    fail "only ${param_read} fixtures of a value lent out of a view parameter read freed memory without the rule"
+[ "${param_lent}" -ge 82 ] || fail "only ${param_lent} fixtures of a value lent out of a view parameter"
 
 kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
@@ -343,8 +422,11 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_calls_apart.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_giver_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_param_lent_giver_many_levels.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_lambda_hands_view_on.iron" \
          "${TESTS}/integration/borrow_accept/view_given_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_given_change_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_beside_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_places_kept_near_misses.iron" \
@@ -353,7 +435,8 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_origin_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_global_call_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_lent_near_misses.iron" \
-         "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron"; do
+         "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_unnamed_route_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }

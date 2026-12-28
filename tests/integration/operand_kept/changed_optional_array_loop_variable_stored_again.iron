@@ -1,0 +1,44 @@
+-- `take()` of the optional the array lies in, and of an optional element
+-- whose object owns no memory (#3104): the slot the loop read is empty when
+-- the call is lent the variable.
+nocopy object Conn {
+    var open: Bool
+    var port: Int
+    init(i: Int) {
+        self.open = true
+        self.port = i
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+object Farm {
+    var hosts: [Host?; 2]
+    init(i: Int) { self.hosts = [Host(i), Host(i + 1)] }
+}
+var farm = Farm(1)
+var kept: [Host] = []
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.port}")
+    return h.c.open
+}
+func away() {
+    val h = farm.hosts[0].take()
+    if h != null { kept.push(h.take()) }
+}
+func main() {
+    for h in farm.hosts {
+        if h != null {
+            away()
+            println("open {use(h, func() { kept[0].c.close() })}")
+        }
+    }
+}

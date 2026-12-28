@@ -729,6 +729,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_RETURN_IN_DEFER          336   /* `return` inside a defer body */
 #define IRON_ERR_USE_AFTER_TAKE           337   /* a local binding used after `take()` moved its value out, in every build (#1473) */
 #define IRON_ERR_TAKE_SOURCE              338   /* `take()` of a place whose value cannot be moved out: a lent parameter, a field with no empty state, a view, a binding a closure mentions (#1473) */
+#define IRON_ERR_LIBRARY_INTERFACE        339   /* a type of the program implements an interface a library's stub declares: the archive was built without the type (#1625) */
 #define IRON_ERR_TRY_NOT_RESULT           340   /* `try x` where x is not a Result (#2037) */
 #define IRON_ERR_TRY_OPTIONAL             341   /* `try x` where x is an optional: absence is not an error */
 #define IRON_ERR_TRY_NO_RESULT_RETURN     342   /* `try` where the Err has nowhere to go: the enclosing function (the innermost lambda) does not return a Result, or it is main, an init, drop or copy body, a spawn body, a parallel for body or a global's initializer */
@@ -758,7 +759,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_NOT_SENDABLE      379   /* B7: a task captures, or a channel is sent, a value that is not sendable; a captured `var` written while the other thread may use it */
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
-#define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub */
+#define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` or `//iron:clashes` outside a library stub, or a `//iron:clashes` line that cannot be read */
 #define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
 #define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
 /* Checked capabilities (analyzer/caps.h, manual 5.11). */

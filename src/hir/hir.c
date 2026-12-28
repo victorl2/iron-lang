@@ -90,6 +90,17 @@ IronHIR_VarId iron_hir_alloc_var(IronHIR_Module *mod, const char *name,
     return id;
 }
 
+IronHIR_VarId iron_hir_alloc_capture(IronHIR_Module *mod, const Iron_CaptureEntry *cap, int index) {
+    IronHIR_VarId id = iron_hir_alloc_var(mod, cap->name, cap->type, cap->is_mutable);
+    mod->name_table[id].capture = index + 1;
+    return id;
+}
+
+int iron_hir_var_capture(IronHIR_Module *mod, IronHIR_VarId id) {
+    return id != IRON_HIR_VAR_INVALID && (ptrdiff_t)id < arrlen(mod->name_table)
+               ? mod->name_table[id].capture : 0;
+}
+
 void iron_hir_var_set_boxed(IronHIR_Module *mod, IronHIR_VarId id) {
     if (id != IRON_HIR_VAR_INVALID && (ptrdiff_t)id < arrlen(mod->name_table))
         mod->name_table[id].is_boxed = true;
@@ -545,6 +556,7 @@ IronHIR_Expr *iron_hir_expr_closure(IronHIR_Module *mod,
     e->closure.captures            = captures;
     e->closure.capture_count       = capture_count;
     e->closure.capture_var_ids     = NULL;
+    e->closure.capture_reads       = NULL;
     return e;
 }
 

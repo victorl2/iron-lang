@@ -1,0 +1,17 @@
+-- @expect-panic: view of a list kept in columns
+-- A slice keeps the layout of its source (#2368).
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+func main() {
+    var pts: [P, layout: soa] = []
+    for i in range(5) { pts.push(P(i)) }
+    val part = pts[1..3]
+    println("{part.view()[1].x}")
+    println("unreachable")
+}

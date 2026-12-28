@@ -985,13 +985,16 @@ def copy_param(v, p):
 class Expected(list):
     """A program's expected outcome (prog_fuzz.py): its output lines, plus
     `errors`, a set of diagnostic codes one of which the compiler must
-    report (the program does not build), `panic`, text the run must print
+    report (the program does not build), `also`, codes it may report beside
+    them (any other code fails the program: it is rejected for a reason the
+    generator did not mean), `panic`, text the run must print
     to stderr when it aborts after the lines, and `leaks_ok`, leaks
     allowed (the leak checkers are off)."""
 
-    def __init__(self, lines=(), errors=None, panic=None, leaks_ok=False):
+    def __init__(self, lines=(), errors=None, panic=None, leaks_ok=False, also=None):
         super().__init__(lines)
         self.errors = set(errors) if errors else None
+        self.also = set(also) if also else set()
         self.panic = panic
         self.leaks_ok = leaks_ok
 

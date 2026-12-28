@@ -2,7 +2,7 @@
 <!-- doctest-build-only: the examples open a window, play sound or load files that are not there -->
 > **Types reference**
 >
-> Field order matches raylib's C structs. Pointer-bearing fields such as `Image._data`, `Font._recs`, and `Font._glyphs` carry a leading underscore and are opaque from Iron — load and unload them through the binding and do not dereference them directly.
+> Field order matches raylib's C structs. Pointer-bearing fields such as `Image._data`, `Font._recs`, and `Font._glyphs` carry a leading underscore and are opaque from Iron — load and unload them through the binding and do not dereference them directly.<!-- unreleased --> A resource ends with a private `_held`, the number the binding gave it: a method called on a resource that was unloaded stops the program, and `is_valid()` is `false` for it.<!-- /unreleased -->
 
 ## Math types {#math}
 
@@ -450,7 +450,7 @@ Music.play(bgm)
 
 Category: [Files](#files) · raylib: `struct FilePathList`
 
-Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.
+Directory listing — count + path array. Returned by `Files.list` / `Files.list_ex`; remember to `Files.unload_list(list)`. `FilePathList.count(list)` is the number of paths and `FilePathList.get(list, index)` is one of them.<!-- unreleased --> The list is `nocopy`, and a `get` or a second unload after it was unloaded stops the program.<!-- /unreleased -->
 
 
 ```iron

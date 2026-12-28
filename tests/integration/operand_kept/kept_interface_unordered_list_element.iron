@@ -1,0 +1,70 @@
+-- A `for` loop over an `[I, unordered]` list whose elements are assigned,
+-- or changed where they lie, through an `[I]` name of the list (#2286). The
+-- loop read the elements of each implementor by the counts it took when it
+-- started, so it went on to slots whose element was gone.
+interface Shape {
+    readonly func label() -> String
+    func sweep()
+}
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Dot impl Shape {
+    var tag: String
+    init(s: Int) { self.tag = name(s) }
+    readonly func label() -> String { return self.tag }
+    func sweep() { self.tag = name(77) }
+}
+object Square impl Shape {
+    var s: Int
+    var tag: String
+    var pts: [Int]
+    init(s: Int) {
+        self.s = s
+        self.tag = name(s)
+        self.pts = [s, s + 1]
+    }
+    readonly func label() -> String { return self.tag }
+    func sweep() {
+        for x in xs {
+            self.tag = name(self.s + 100)
+            println(x.label())
+        }
+    }
+}
+var xs: [Shape, unordered] = [Square(1), Dot(2), Square(3)]
+var ordered: [Shape] = [Square(1), Dot(2), Square(3)]
+
+func poke(var ys: [Shape]) {
+    ys[0] = Dot(9)
+    ys[2] = Dot(8)
+}
+func swap() { poke(xs) }
+func read_after(a: Shape, f: func() -> Void) -> String {
+    f()
+    return a.label()
+}
+func sweep_first(var l: [Shape]) { l[0].sweep() }
+
+-- The list the loop names as unordered is an `[Shape]` one of the caller.
+func walk(ys: [Shape, unordered]) {
+    for y in ys {
+        poke(ordered)
+        println(y.label())
+    }
+}
+-- The element is assigned before the loop starts, on a value of the list
+-- the function was given earlier.
+func walk_later(ys: [Shape, unordered]) {
+    swap()
+    for y in ys { println(y.label()) }
+}
+func main() {
+    for s in xs { println(read_after(s, swap)) }
+    println("--")
+    xs = [Square(1), Dot(2), Square(3)]
+    sweep_first(xs)
+    println("--")
+    walk(ordered)
+    println("--")
+    xs = [Square(1), Dot(2), Square(3)]
+    walk_later(xs)
+}

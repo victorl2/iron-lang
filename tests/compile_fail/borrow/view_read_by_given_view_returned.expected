@@ -1,0 +1,1 @@
+error[E0377]: cannot give `uses` here: `apply` calls it so that it replaces something under `g` while a view of `g[..].kids[..].label` that it holds is in use

@@ -93,6 +93,8 @@ static Iron_FuncDecl *make_decl(Iron_Arena *a, const char *name) {
  *   fn->web_frame_captures[0].name == "score"
  *   fn->web_frame_captures[0].is_mutable == true
  */
+static bool g_twin_slots; /* two more locals: another "score" and one without a name */
+
 static IronLIR_Module *build_canonical_module_with_captures(Iron_Arena *a) {
     IronLIR_Module *mod = iron_lir_module_create(a, "test_emit_web");
 
@@ -116,6 +118,14 @@ static IronLIR_Module *build_canonical_module_with_captures(Iron_Arena *a) {
     IronLIR_Instr *score_slot = iron_lir_alloca(fn, entry, int_type, "score", sp);
     IronLIR_Instr *zero       = iron_lir_const_int(fn, entry, 0, int_type, sp);
     iron_lir_store(fn, entry, score_slot->id, zero->id, sp);
+    IronLIR_Instr *twin = NULL, *unnamed = NULL;
+    if (g_twin_slots) {
+        twin    = iron_lir_alloca(fn, entry, bool_type, "score", sp);
+        unnamed = iron_lir_alloca(fn, entry, int_type, NULL, sp);
+        IronLIR_Instr *yes = iron_lir_const_bool(fn, entry, true, bool_type, sp);
+        iron_lir_store(fn, entry, twin->id, yes->id, sp);
+        iron_lir_store(fn, entry, unnamed->id, zero->id, sp);
+    }
 
     IronLIR_Instr *width  = iron_lir_const_int(fn, entry, 800, int_type, sp);
     IronLIR_Instr *height = iron_lir_const_int(fn, entry, 600, int_type, sp);
@@ -139,6 +149,11 @@ static IronLIR_Module *build_canonical_module_with_captures(Iron_Arena *a) {
     IronLIR_Instr *added  = iron_lir_binop(fn, loop_body, IRON_LIR_ADD,
                                            loaded->id, one->id, int_type, sp);
     iron_lir_store(fn, loop_body, score_slot->id, added->id, sp);
+    if (g_twin_slots) {
+        IronLIR_Instr *no = iron_lir_const_bool(fn, loop_body, false, bool_type, sp);
+        iron_lir_store(fn, loop_body, twin->id, no->id, sp);
+        iron_lir_store(fn, loop_body, unnamed->id, added->id, sp);
+    }
     iron_lir_jump(fn, loop_body, loop_hdr->id, sp);
 
     /* loop_exit: return void */
@@ -400,6 +415,47 @@ void test_emit_web_clean_boundary_invariant(void) {
         "emit_web.c must not #include \"lir/emit_c.h\" — boundary invariant violated (WEB-EMIT-05)");
 }
 
+/* ── Two locals of one name, and one without a name (#3149) ─────────────────
+ *
+ * Two variables of different scopes, or a variable and a parameter of an
+ * inlined callee, have the same name. Each is a field of its own: one field
+ * for both let the second overwrite the first. */
+void test_emit_web_locals_of_one_name_are_two_fields(void) {
+    g_twin_slots = true;
+    const char *c = build_and_emit();
+    g_twin_slots = false;
+    TEST_ASSERT_NOT_NULL(c);
+    TEST_ASSERT_NULL(strstr(c, "(anon)"));
+
+    const char *body = strstr(c, "typedef struct FrameState_main_loop {");
+    TEST_ASSERT_NOT_NULL(body);
+    char type[3][64], field[3][64];
+    TEST_ASSERT_EQUAL_INT(6, sscanf(strchr(body, '{') + 1,
+        " %63s %63[^;]; %63s %63[^;]; %63s %63[^;];",
+        type[0], field[0], type[1], field[1], type[2], field[2]));
+    TEST_ASSERT_EQUAL_STRING("int64_t", type[0]);
+    TEST_ASSERT_EQUAL_STRING("score", field[0]);
+    TEST_ASSERT_EQUAL_STRING("bool", type[1]);
+    TEST_ASSERT_EQUAL_STRING("int64_t", type[2]);
+    TEST_ASSERT_TRUE(strcmp(field[0], field[1]) != 0);
+    TEST_ASSERT_TRUE(strcmp(field[0], field[2]) != 0);
+    TEST_ASSERT_TRUE(strcmp(field[1], field[2]) != 0);
+
+    /* The callback stores to each of the three once. */
+    const char *cb = strstr(c, "main_loop_frame_cb(void *state_arg) {");
+    TEST_ASSERT_NOT_NULL(cb);
+    const char *end = strstr(cb, "\n}\n");
+    TEST_ASSERT_NOT_NULL(end);
+    for (int i = 0; i < 3; i++) {
+        char text[96];
+        snprintf(text, sizeof(text), "_e->%s = ", field[i]);
+        const char *at = strstr(cb, text);
+        TEST_ASSERT_TRUE_MESSAGE(at && at < end, text);
+        const char *again = strstr(at + 1, text);
+        TEST_ASSERT_TRUE_MESSAGE(!again || again > end, text);
+    }
+}
+
 /* ── Main runner ─────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -411,5 +467,6 @@ int main(void) {
     RUN_TEST(test_emit_web_no_iron_main_function);
     RUN_TEST(test_emit_web_extern_prototypes_and_struct_bodies);
     RUN_TEST(test_emit_web_clean_boundary_invariant);
+    RUN_TEST(test_emit_web_locals_of_one_name_are_two_fields);
     return UNITY_END();
 }

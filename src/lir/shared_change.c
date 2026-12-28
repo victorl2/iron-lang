@@ -13,8 +13,6 @@
 
 /* ── Types ───────────────────────────────────────────────────────────────── */
 
-#define TYPE_DEPTH 12
-
 static bool type_is_scalar(const Iron_Type *t) {
     return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL ||
                  t->kind == IRON_TYPE_NULL || t->kind == IRON_TYPE_VOID);
@@ -41,8 +39,8 @@ static bool object_is_plain_decl(const Iron_ObjectDecl *od) {
 
 /* Whether a value of type `t` may own memory, so that replacing it frees
  * something. Unknown types do. */
-static bool type_may_own(const Iron_Type *t, int depth) {
-    if (!t || depth > TYPE_DEPTH) return true;
+static bool type_may_own(const Iron_Type *t) {
+    if (!t) return true;
     if (type_is_scalar(t)) return false;
     switch ((int)t->kind) {
     case IRON_TYPE_PTR:
@@ -50,13 +48,13 @@ static bool type_may_own(const Iron_Type *t, int depth) {
     case IRON_TYPE_SIMD:
         return false;
     case IRON_TYPE_NULLABLE:
-        return type_may_own(t->nullable.inner, depth + 1);
+        return type_may_own(t->nullable.inner);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || type_may_own(t->tuple.elem_types[i], depth + 1)) return true;
+            if (!t->tuple.elem_types || type_may_own(t->tuple.elem_types[i])) return true;
         return false;
     case IRON_TYPE_ARRAY:
-        if (t->array.is_bounded || t->array.size >= 0) return type_may_own(t->array.elem, depth + 1);
+        if (t->array.is_bounded || t->array.size >= 0) return type_may_own(t->array.elem);
         return true;
     case IRON_TYPE_ENUM: {
         const Iron_EnumDecl *ed = t->enu.decl;
@@ -69,7 +67,7 @@ static bool type_may_own(const Iron_Type *t, int depth) {
         if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2) return true;
         if (od->field_count == 0) return true;      /* a type of the runtime, or nothing known */
         for (int i = 0; i < od->field_count; i++)
-            if (type_may_own(field_type(od->fields[i]), depth + 1)) return true;
+            if (type_may_own(field_type(od->fields[i]))) return true;
         return false;
     }
     default:
@@ -83,17 +81,22 @@ static bool type_may_own(const Iron_Type *t, int depth) {
 
 typedef struct {
     IronLIR_Module *module;
-    const Iron_ObjectDecl *open[TYPE_DEPTH + 2];   /* objects being looked at */
-    int open_count;
+    Iron_TypeSeen seen;                   /* the types it was in */
 } GlueWalk;
+
+static GlueWalk glue_walk(IronLIR_Module *module) {
+    GlueWalk w;
+    w.module = module;
+    iron_seen_init(&w.seen);
+    return w;
+}
 
 /* Whether dropping (or, with `copy`, copying) a value of type `t` may run
  * code of the program, or code whose effect is not known here: a `drop` or
  * `copy` block, the drop of an interface value or of what a function value
- * captured. An object met again while it is being looked at adds nothing
- * to what its first visit finds. */
-static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth) {
-    if (!t || depth > TYPE_DEPTH) return true;
+ * captured. A type met again adds nothing to what its first visit finds. */
+static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy) {
+    if (!t) return true;
     if (type_is_scalar(t)) return false;
     switch ((int)t->kind) {
     case IRON_TYPE_STRING:
@@ -106,21 +109,22 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth
     case IRON_TYPE_WEAK_RC:
         return false;                     /* never runs the drop of what it refers to */
     case IRON_TYPE_RC:
-        return copy ? false : glue_runs_code(w, t->rc.inner, false, depth + 1);
+        return copy ? false : glue_runs_code(w, t->rc.inner, false);
     case IRON_TYPE_NULLABLE:
-        return glue_runs_code(w, t->nullable.inner, copy, depth + 1);
+        return glue_runs_code(w, t->nullable.inner, copy);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || glue_runs_code(w, t->tuple.elem_types[i], copy, depth + 1))
+            if (!t->tuple.elem_types || glue_runs_code(w, t->tuple.elem_types[i], copy))
                 return true;
         return false;
     case IRON_TYPE_ARRAY:
-        return glue_runs_code(w, t->array.elem, copy, depth + 1);
+        return glue_runs_code(w, t->array.elem, copy);
     case IRON_TYPE_ENUM: {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return true;
         if (!ed->has_payloads) return false;
         if (!t->enu.variant_payload_types) return true;
+        if (!iron_type_enter(&w->seen, t)) return false;
         for (int j = 0; j < ed->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
             if (!ev) return true;
@@ -132,7 +136,7 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth
                                  (pt->enu.mangled_name && t->enu.mangled_name &&
                                   strcmp(pt->enu.mangled_name, t->enu.mangled_name) == 0))))
                     continue;             /* the enum itself, in a cell */
-                if (glue_runs_code(w, pt, copy, depth + 1)) return true;
+                if (glue_runs_code(w, pt, copy)) return true;
             }
         }
         return false;
@@ -141,9 +145,9 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth
         const Iron_ObjectDecl *od = t->object.decl;
         if (!od || !od->name) return true;
         if (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0) {
-            if (!t->object.elem || glue_runs_code(w, t->object.elem, copy, depth + 1)) return true;
+            if (!t->object.elem || glue_runs_code(w, t->object.elem, copy)) return true;
             if (strcmp(od->name, "Map") == 0 &&
-                (!t->object.elem2 || glue_runs_code(w, t->object.elem2, copy, depth + 1)))
+                (!t->object.elem2 || glue_runs_code(w, t->object.elem2, copy)))
                 return true;
             return false;
         }
@@ -151,14 +155,10 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth
         if (!w->module || !w->module->user_glue_known) return true;
         ptrdiff_t gi = shgeti(w->module->user_glue, od->name);
         if (gi >= 0 && (w->module->user_glue[gi].value & (copy ? GLUE_COPY : GLUE_DROP))) return true;
-        for (int i = 0; i < w->open_count; i++)
-            if (w->open[i] == od) return false;
-        if (w->open_count >= TYPE_DEPTH + 2) return true;
-        w->open[w->open_count++] = od;
+        if (!iron_type_enter(&w->seen, t)) return false;
         bool runs = false;
         for (int i = 0; i < od->field_count && !runs; i++)
-            runs = glue_runs_code(w, field_type(od->fields[i]), copy, depth + 1);
-        w->open_count--;
+            runs = glue_runs_code(w, field_type(od->fields[i]), copy);
         return runs;
     }
     default:
@@ -167,8 +167,10 @@ static bool glue_runs_code(GlueWalk *w, const Iron_Type *t, bool copy, int depth
 }
 
 static bool type_glue_runs_code(IronLIR_Module *module, const Iron_Type *t, bool copy) {
-    GlueWalk w = { module, { NULL }, 0 };
-    return glue_runs_code(&w, t, copy, 0);
+    GlueWalk w = glue_walk(module);
+    bool runs = glue_runs_code(&w, t, copy);
+    iron_seen_free(&w.seen);
+    return runs;
 }
 
 /* ── Values ──────────────────────────────────────────────────────────────── */
@@ -285,6 +287,10 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
     if (in->call.arg_count == 1 &&
         (strcmp(name, "__hash.pin") == 0 || strcmp(name, "iron_list_iter_unpin") == 0))
         return true;
+    /* The keep of the arena a view lies in, and its end (#3157): a count. */
+    if (in->call.arg_count == 1 &&
+        (strcmp(name, "$arena_keep") == 0 || strcmp(name, "$arena_unkeep") == 0))
+        return true;
     if (in->call.arg_count == 1 &&
         ((strncmp(name, "Iron_List_", 10) == 0 &&
           (has_suffix(name, "_len") || has_suffix(name, "_is_empty"))) ||
@@ -354,7 +360,7 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
          * native): nothing reached through it can be freed. */
         Iron_Type *at = value_type(fn, in->call.args[i]);
         if (at && at->kind == IRON_TYPE_NULLABLE) at = at->nullable.inner;
-        if (at && at->kind == IRON_TYPE_RC && !type_may_own(at->rc.inner, 0)) continue;
+        if (at && at->kind == IRON_TYPE_RC && !type_may_own(at->rc.inner)) continue;
         if (!type_is_plain_value(value_type(fn, in->call.args[i]))) return false;
     }
     return true;
@@ -400,25 +406,29 @@ static bool variable_bytes(IronLIR_Func *fn, IronLIR_ValueId target, bool part) 
 /* ── The bytes of an implementor (#2490) ─────────────────────────────────── */
 
 /* Adds the objects a value of type `t` holds in its own bytes. */
-static void note_implementor_part(IronLIR_Module *module, const Iron_Type *t, int depth) {
-    if (!t || depth > TYPE_DEPTH) return;
+static void note_implementor_part(IronLIR_Module *module, const Iron_Type *t) {
+    if (!t) return;
     switch ((int)t->kind) {
     case IRON_TYPE_NULLABLE:
-        note_implementor_part(module, t->nullable.inner, depth + 1);
+        note_implementor_part(module, t->nullable.inner);
         return;
     case IRON_TYPE_ARRAY:
         if (t->array.is_bounded || t->array.size >= 0)
-            note_implementor_part(module, t->array.elem, depth + 1);
+            note_implementor_part(module, t->array.elem);
         return;
     case IRON_TYPE_TUPLE:
         for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
-            note_implementor_part(module, t->tuple.elem_types[i], depth + 1);
+            note_implementor_part(module, t->tuple.elem_types[i]);
         return;
     case IRON_TYPE_ENUM:
         for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
-            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
-                note_implementor_part(module, t->enu.variant_payload_types[v][k], depth + 1);
+            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++) {
+                /* (a payload in a cell is not in the bytes) */
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[v] && t->enu.payload_is_boxed[v][k])
+                    continue;
+                note_implementor_part(module, t->enu.variant_payload_types[v][k]);
+            }
         }
         return;
     case IRON_TYPE_OBJECT: {
@@ -426,7 +436,7 @@ static void note_implementor_part(IronLIR_Module *module, const Iron_Type *t, in
         if (!od || hmgeti(module->implementor_parts, (const void *)od) >= 0) return;
         hmput(module->implementor_parts, (const void *)od, true);
         for (int i = 0; i < od->field_count; i++)
-            note_implementor_part(module, field_type(od->fields[i]), depth + 1);
+            note_implementor_part(module, field_type(od->fields[i]));
         return;
     }
     default:
@@ -445,7 +455,7 @@ static bool lies_in_implementor(IronLIR_Module *module, const Iron_ObjectDecl *o
             const Iron_Type *t = module->type_decls[i] ? module->type_decls[i]->type : NULL;
             if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl) continue;
             const Iron_ObjectDecl *d = t->object.decl;
-            if (d->implements_count > 0 || !object_is_plain_decl(d)) note_implementor_part(module, t, 0);
+            if (d->implements_count > 0 || !object_is_plain_decl(d)) note_implementor_part(module, t);
             else if (hmgeti(module->declared_objects, (const void *)d) < 0)
                 hmput(module->declared_objects, (const void *)d, true);
         }
@@ -465,7 +475,7 @@ static bool write_reaches_implementor(IronLIR_Module *module, IronLIR_Func *fn,
                 !(d->alloca.alloc_type && d->alloca.alloc_type->kind == IRON_TYPE_PTR);
     if (slot && !part && (d->alloca.global_name || d->alloca.is_boxed)) return false;
     const Iron_Type *t = value_type(fn, target);
-    for (int i = 0; t && i < TYPE_DEPTH; i++) {
+    while (t) {
         if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
         else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
         else if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
@@ -507,7 +517,7 @@ static bool store_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Valu
     /* A value that is or holds an optional may leave a place null that
      * held a value, whether or not it owns memory (#2336). */
     if (what == CHANGE_OPTIONALS && iron_type_stores_optional(vt)) return true;
-    return type_may_own(vt, 0);
+    return type_may_own(vt);
 }
 
 /* Whether a call gives a `var` parameter a place that is not the bytes
@@ -550,7 +560,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * array of the new value's implementor, which may grow (#1562). */
         Iron_Type *at = value_type(fn, in->index.array);
         if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
-        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem, 0))
+        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem))
             return false;
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
@@ -564,9 +574,14 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             return true;
         return what == CHANGE_WRITES || what == CHANGE_SHARED_BYTES ||
                what == CHANGE_SHARED_BYTES_CALLEE ||
-               type_may_own(value_type(fn, in->ptr_store.value), 0);
+               type_may_own(value_type(fn, in->ptr_store.value));
 
     case IRON_LIR_RC_RELEASE: {
+        /* The end of the keep of a handle a view operand was read through
+         * (#2982) gives back the count its start took. It ends the object
+         * only when something between the two let go of the place the
+         * handle was read out of, and that is what changes a place. */
+        if (in->view_handle != 0) return false;
         Iron_Type *t = value_type(fn, in->rc_release.target);
         if (!own_locals || !own_handle(fn, in->rc_release.target)) return true;
         return type_glue_runs_code(module, t, false);
@@ -599,6 +614,7 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             if (in->call.func_decl) return true;
             if (strcmp(name, "$iter_pin") == 0 || strcmp(name, "$iter_unpin") == 0 ||
                 strcmp(name, "$hold_pin") == 0 || strcmp(name, "$hold_unpin") == 0 ||
+                strcmp(name, "$hold_elem") == 0 || strcmp(name, "$hold_elem_end") == 0 ||
                 strcmp(name, "$cell_new") == 0 || strncmp(name, "$is:", 4) == 0)
                 return false;
             /* Keeping what a lent value owns, and letting it go (#2027).
@@ -612,6 +628,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                 strcmp(name, "$loop_pin") == 0 || strcmp(name, "$loop_unpin_at") == 0 ||
                 strcmp(name, "$loop_unpin_rest") == 0)
                 return false;
+            /* The positions a loop over an unordered list visits (#2286):
+             * a list of the loop's own, made from the order of the list. */
+            if (strcmp(name, "$group_order") == 0) return false;
             /* The guard on the bytes a lent value lies in, and its end
              * (#2390): nothing is taken, released or written. */
             if (strcmp(name, "$lent_guard") == 0 || strcmp(name, "$lent_unguard") == 0 ||
@@ -647,6 +666,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             /* As for `$round_guard`, for the guard of a loop over an
              * array of fixed size or a bounded vector (#2398). */
             if (strncmp(name, "$loop_guard", 11) == 0 || strcmp(name, "$loop_unguard") == 0)
+                return false;
+            /* The keep of the arena a view operand lies in, and its end
+             * (#3157): a count of the memory, no place of the program. */
+            if (strcmp(name, "$arena_keep") == 0 || strcmp(name, "$arena_unkeep") == 0)
                 return false;
             /* A view that holds nothing, and its end (prune_match_views). */
             if (strcmp(name, "$match_alias") == 0 || strcmp(name, "$match_unalias") == 0)
@@ -877,8 +900,10 @@ static void move_appended(IronLIR_Block *blk, int before, int at) {
  * clones a list or a table, gives a recursive enum cells of its own or
  * runs a `copy` block makes another value and costs its size; an object
  * with a `drop` block is not one of these either. */
-static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, int depth) {
-    if (!t || depth > TYPE_DEPTH) return false;
+static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, copy_keeps_value(module, t, &start));
+    if (!t) return false;
+    if (!iron_type_enter(seen, t)) return true;
     if (type_is_scalar(t)) return true;
     switch ((int)t->kind) {
     case IRON_TYPE_ENUM: {
@@ -893,7 +918,7 @@ static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, int dep
             if (!ev) return false;
             if (ev->payload_count > 0 && !t->enu.variant_payload_types[j]) return false;
             for (int k = 0; k < ev->payload_count; k++)
-                if (!copy_keeps_value(module, t->enu.variant_payload_types[j][k], depth + 1))
+                if (!copy_keeps_value(module, t->enu.variant_payload_types[j][k], seen))
                     return false;
         }
         return true;
@@ -905,10 +930,10 @@ static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, int dep
     case IRON_TYPE_PTR:
         return true;
     case IRON_TYPE_NULLABLE:
-        return copy_keeps_value(module, t->nullable.inner, depth + 1);
+        return copy_keeps_value(module, t->nullable.inner, seen);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || !copy_keeps_value(module, t->tuple.elem_types[i], depth + 1))
+            if (!t->tuple.elem_types || !copy_keeps_value(module, t->tuple.elem_types[i], seen))
                 return false;
         return true;
     case IRON_TYPE_OBJECT: {
@@ -922,7 +947,7 @@ static bool copy_keeps_value(IronLIR_Module *module, const Iron_Type *t, int dep
          * in the callee (manual, "Parameters"). */
         if (shgeti(module->user_glue, od->name) >= 0) return false;
         for (int i = 0; i < od->field_count; i++)
-            if (!copy_keeps_value(module, field_type(od->fields[i]), depth + 1)) return false;
+            if (!copy_keeps_value(module, field_type(od->fields[i]), seen)) return false;
         return true;
     }
     default:
@@ -940,6 +965,15 @@ bool iron_lir_copy_runs_code(IronLIR_Module *module, const Iron_Type *t) {
 
 bool iron_lir_drop_runs_code(IronLIR_Module *module, const Iron_Type *t) {
     return !module || !module->user_glue_known || type_glue_runs_code(module, t, false);
+}
+
+bool iron_lir_object_drop_runs_code(IronLIR_Module *module, const Iron_ObjectDecl *od) {
+    if (!module || !module->user_glue_known || !object_is_plain_decl(od)) return true;
+    ptrdiff_t gi = shgeti(module->user_glue, od->name);
+    if (gi >= 0 && (module->user_glue[gi].value & GLUE_DROP)) return true;
+    for (int i = 0; i < od->field_count; i++)
+        if (type_glue_runs_code(module, field_type(od->fields[i]), false)) return true;
+    return false;
 }
 
 /* A `Mutex`, an `RWLock`, a `Channel` or a `FileHandle`. */
@@ -964,8 +998,8 @@ static bool lent_part_is_resource(const Iron_Type *t) {
  * value pass as well, and `*guarded` says that one was met: the keep
  * reaches what such a part owns, and the guard on the bytes the value was
  * read from (`$lent_guard`, #2390) answers for its release there. */
-static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *guarded, int depth) {
-    if (!t || depth > TYPE_DEPTH) return false;
+static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *guarded) {
+    if (!t) return false;
     if (type_is_scalar(t)) return true;
     switch ((int)t->kind) {
     case IRON_TYPE_STRING:
@@ -975,16 +1009,16 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
     case IRON_TYPE_PTR:
         return true;
     case IRON_TYPE_NULLABLE:
-        return lent_parts_kept(w, t->nullable.inner, box, guarded, depth + 1);
+        return lent_parts_kept(w, t->nullable.inner, box, guarded);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || !lent_parts_kept(w, t->tuple.elem_types[i], box, guarded, depth + 1))
+            if (!t->tuple.elem_types || !lent_parts_kept(w, t->tuple.elem_types[i], box, guarded))
                 return false;
         return true;
     case IRON_TYPE_ARRAY:
         /* A list is pinned and its elements stay where they are. */
         if (t->array.size < 0 && !t->array.is_bounded) return true;
-        return lent_parts_kept(w, t->array.elem, box, guarded, depth + 1);
+        return lent_parts_kept(w, t->array.elem, box, guarded);
     case IRON_TYPE_ENUM: {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return false;
@@ -999,7 +1033,7 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
                 if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] &&
                     t->enu.payload_is_boxed[j][k])
                     continue;
-                if (!lent_parts_kept(w, t->enu.variant_payload_types[j][k], box, guarded, depth + 1))
+                if (!lent_parts_kept(w, t->enu.variant_payload_types[j][k], box, guarded))
                     return false;
             }
         }
@@ -1031,14 +1065,10 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
             if (!guarded) return false;
             *guarded = true;
         }
-        for (int i = 0; i < w->open_count; i++)
-            if (w->open[i] == od) return true;
-        if (w->open_count >= TYPE_DEPTH + 2) return false;
-        w->open[w->open_count++] = od;
+        if (!iron_type_enter(&w->seen, t)) return true;
         bool kept = true;
         for (int i = 0; i < od->field_count && kept; i++)
-            kept = lent_parts_kept(w, field_type(od->fields[i]), box, guarded, depth + 1);
-        w->open_count--;
+            kept = lent_parts_kept(w, field_type(od->fields[i]), box, guarded);
         return kept;
     }
     case IRON_TYPE_INTERFACE:
@@ -1054,31 +1084,37 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
 }
 
 /* Does a value of type `t` hold, in its own bytes, a list or a `Box`
- * (or an interface value, whose implementors may)? */
-static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t, int depth) {
+ * (or an interface value, whose implementors may), or a map or a set that
+ * lends such a value out of its table (#3029)? */
+static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
     if (!t) return false;
-    if (depth > TYPE_DEPTH) return true;
     switch ((int)t->kind) {
     case IRON_TYPE_NULLABLE:
-        return lent_holds_elements(w, t->nullable.inner, depth + 1);
+        return lent_holds_elements(w, t->nullable.inner);
     case IRON_TYPE_TUPLE:
         for (int i = 0; i < t->tuple.elem_count; i++)
-            if (!t->tuple.elem_types || lent_holds_elements(w, t->tuple.elem_types[i], depth + 1))
+            if (!t->tuple.elem_types || lent_holds_elements(w, t->tuple.elem_types[i]))
                 return true;
         return false;
     case IRON_TYPE_ARRAY:
         if (t->array.size < 0 && !t->array.is_bounded) return true;
-        return lent_holds_elements(w, t->array.elem, depth + 1);
+        return lent_holds_elements(w, t->array.elem);
     case IRON_TYPE_ENUM: {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return true;
         if (!ed->has_payloads) return false;
+        /* (a payload may be a map of the enum itself) */
+        if (!iron_type_enter(&w->seen, t)) return false;
         if (!t->enu.variant_payload_types) return true;
         for (int j = 0; j < ed->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
             if (!ev || (ev->payload_count > 0 && !t->enu.variant_payload_types[j])) return true;
-            for (int k = 0; k < ev->payload_count; k++)
-                if (lent_holds_elements(w, t->enu.variant_payload_types[j][k], depth + 1)) return true;
+            for (int k = 0; k < ev->payload_count; k++) {
+                /* (a payload in a cell may be the enum itself) */
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] && t->enu.payload_is_boxed[j][k])
+                    return true;
+                if (lent_holds_elements(w, t->enu.variant_payload_types[j][k])) return true;
+            }
         }
         return false;
     }
@@ -1089,16 +1125,15 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t, int depth) {
         if (!od || !od->name) return true;
         if (t->object.elem && strcmp(od->name, "Box") == 0) return true;
         if (t->object.elem && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
-            return false;
+            return (iron_type_map_value_lends(t->object.elem) &&
+                    lent_holds_elements(w, t->object.elem)) ||
+                   (t->object.elem2 && iron_type_map_value_lends(t->object.elem2) &&
+                    lent_holds_elements(w, t->object.elem2));
         if (lent_part_is_resource(t)) return false;
-        for (int i = 0; i < w->open_count; i++)
-            if (w->open[i] == od) return false;
-        if (w->open_count >= TYPE_DEPTH + 2) return true;
-        w->open[w->open_count++] = od;
+        if (!iron_type_enter(&w->seen, t)) return false;
         bool holds = false;
         for (int i = 0; i < od->field_count && !holds; i++)
-            holds = lent_holds_elements(w, field_type(od->fields[i]), depth + 1);
-        w->open_count--;
+            holds = lent_holds_elements(w, field_type(od->fields[i]));
         return holds;
     }
     default:
@@ -1108,7 +1143,7 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t, int depth) {
 
 bool iron_lir_lent_shares_elements(IronLIR_Module *module, const Iron_Type *t) {
     const Iron_Type *v = t;
-    for (int depth = 0; v && depth < TYPE_DEPTH; depth++) {
+    while (v) {
         if (v->kind == IRON_TYPE_NULLABLE) v = v->nullable.inner;
         else if (v->kind == IRON_TYPE_ARRAY && (v->array.size >= 0 || v->array.is_bounded)) v = v->array.elem;
         else break;
@@ -1121,15 +1156,19 @@ bool iron_lir_lent_shares_elements(IronLIR_Module *module, const Iron_Type *t) {
         (strcmp(v->object.decl->name, "Box") == 0 || strcmp(v->object.decl->name, "Map") == 0 ||
          strcmp(v->object.decl->name, "Set") == 0))
         return false;
-    GlueWalk w = { module, { NULL }, 0 };
-    return lent_holds_elements(&w, v, 0);
+    GlueWalk w = glue_walk(module);
+    bool holds = lent_holds_elements(&w, v);
+    iron_seen_free(&w.seen);
+    return holds;
 }
 
 bool iron_lir_lent_by_copy(IronLIR_Module *module, const Iron_Type *t) {
     if (!module || !t || !iron_type_lent_part(t)) return false;
-    GlueWalk w = { module, { NULL }, 0 };
+    GlueWalk w = glue_walk(module);
     bool box = false;
-    return lent_parts_kept(&w, t, &box, NULL, 0) && box;
+    bool kept = lent_parts_kept(&w, t, &box, NULL);
+    iron_seen_free(&w.seen);
+    return kept && box;
 }
 
 bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t) {
@@ -1141,9 +1180,11 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t) {
     if (v->kind == IRON_TYPE_OBJECT &&
         (!v->object.decl || v->object.decl->is_nocopy || lent_part_is_resource(v)))
         return false;
-    GlueWalk w = { module, { NULL }, 0 };
+    GlueWalk w = glue_walk(module);
     bool box = false, guarded = false;
-    return lent_parts_kept(&w, t, &box, &guarded, 0) && guarded;
+    bool kept = lent_parts_kept(&w, t, &box, &guarded);
+    iron_seen_free(&w.seen);
+    return kept && guarded;
 }
 
 static void emit_glue(IronLIR_Func *fn, IronLIR_Block *blk, const char *name, IronLIR_ValueId slot) {
@@ -1182,29 +1223,33 @@ static bool param_slot_ok(IronLIR_Func *fn, int p) {
 /* Whether a value of type `t` is or holds, in its own bytes, an interface
  * value. Where an implementor lies in a cell behind it, the bytes do not
  * hold what the implementor reads (#2490). */
-bool iron_lir_type_holds_iface(const Iron_Type *t, int depth) {
-    if (!t) return false;
-    if (depth > 12) return true;
+bool iron_lir_type_holds_iface(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, iron_lir_type_holds_iface(t, &start));
+    if (!t || !iron_type_enter(seen, t)) return false;
     switch ((int)t->kind) {
     case IRON_TYPE_INTERFACE: return true;
-    case IRON_TYPE_NULLABLE:  return iron_lir_type_holds_iface(t->nullable.inner, depth + 1);
+    case IRON_TYPE_NULLABLE:  return iron_lir_type_holds_iface(t->nullable.inner, seen);
     case IRON_TYPE_ARRAY:
-        return (t->array.is_bounded || t->array.size >= 0) && iron_lir_type_holds_iface(t->array.elem, depth + 1);
+        return (t->array.is_bounded || t->array.size >= 0) && iron_lir_type_holds_iface(t->array.elem, seen);
     case IRON_TYPE_TUPLE:
         for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
-            if (iron_lir_type_holds_iface(t->tuple.elem_types[i], depth + 1)) return true;
+            if (iron_lir_type_holds_iface(t->tuple.elem_types[i], seen)) return true;
         return false;
     case IRON_TYPE_ENUM:
         for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
-            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
-                if (iron_lir_type_holds_iface(t->enu.variant_payload_types[v][k], depth + 1)) return true;
+            for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++) {
+                /* (a payload in a cell may be the enum itself) */
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[v] && t->enu.payload_is_boxed[v][k])
+                    return true;
+                if (iron_lir_type_holds_iface(t->enu.variant_payload_types[v][k], seen)) return true;
+            }
         }
         return false;
     case IRON_TYPE_OBJECT:
         for (int i = 0; t->object.decl && i < t->object.decl->field_count; i++) {
             const Iron_Type *ft = field_type(t->object.decl->fields[i]);
-            if (iron_lir_type_holds_iface(ft, depth + 1)) return true;
+            if (iron_lir_type_holds_iface(ft, seen)) return true;
         }
         return false;
     default:

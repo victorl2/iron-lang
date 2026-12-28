@@ -1,0 +1,22 @@
+// A helper runs a lambda that reads a view, and then one that replaces the
+// list the view is of. Nothing reads the view after the change (#3139).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func first(a: func() -> Void, b: func() -> Void) {
+    a()
+    b()
+}
+
+func through(a: func() -> Void, b: func() -> Void) {
+    first(a, b)
+}
+
+func main() {
+    var xs: [String] = [name(1), name(2)]
+    val v = xs.view()
+    first(func() { println(v[0]) }, func() { xs = [name(3)] })
+    println(xs[0])
+    val w = xs.view()
+    through(func() { println(w[0]) }, func() { xs = [name(4)] })
+    println(xs[0])
+}

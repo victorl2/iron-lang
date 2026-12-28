@@ -1,0 +1,29 @@
+-- B3 (#2906): the returned view is of a list two lists down, so more than one step is unknown.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+object Top {
+    var rows: [Row]
+    init(i: Int) { self.rows = [Row(i)] }
+}
+var tops: [Top] = [Top(1)]
+func deep_mut(var p: [Top]) -> ViewMut[Kid] { return p[0].rows[0].kids.view_mut() }
+func uses(m: ViewMut[Kid]) {
+    val b = tops[0].rows[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() { uses(deep_mut(tops)) }

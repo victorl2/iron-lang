@@ -187,9 +187,16 @@ static void functional(bool read, const std::string &path, torch::Device dev) {
 
 static void sequential(bool read, const std::string &path, torch::Device dev) {
     made(read, 600);
-    nn::Sequential seq(nn::ConvTranspose1d(2, 3, 3), nn::ELU(),
-                       nn::InstanceNorm1d(nn::InstanceNorm1dOptions(3).affine(true).track_running_stats(true)),
-                       nn::AdaptiveAvgPool1d(4), nn::Flatten(), nn::Functional(halve), nn::Linear(12, 2));
+    // One statement each: C++ does not order the arguments of a call, and
+    // GCC would draw the parameters of the Linear first (#3062).
+    nn::Sequential seq;
+    seq->push_back(nn::ConvTranspose1d(2, 3, 3));
+    seq->push_back(nn::ELU());
+    seq->push_back(nn::InstanceNorm1d(nn::InstanceNorm1dOptions(3).affine(true).track_running_stats(true)));
+    seq->push_back(nn::AdaptiveAvgPool1d(4));
+    seq->push_back(nn::Flatten());
+    seq->push_back(nn::Functional(halve));
+    seq->push_back(nn::Linear(12, 2));
     names("sequential", *seq);
     ready(*seq, "sequential", read, path, dev);
     auto x = input(601, {2, 2, 5}, dev);

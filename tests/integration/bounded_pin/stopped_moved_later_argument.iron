@@ -1,0 +1,17 @@
+-- #3000: a later argument of the call removes an element before the one
+-- the pointer argument names: the call was given the next one.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+var bv: [Holder; <=4] = [Holder(1), Holder(2), Holder(3)]
+func two(p: *Holder, n: Int) { println(p.note.upper()) }
+func drop_first() -> Int {
+    bv.remove(0)
+    return 1
+}
+func main() {
+    println("before")
+    two(bv[1], drop_first())
+}

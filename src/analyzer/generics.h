@@ -51,6 +51,12 @@ const char *iron_generics_request(Iron_Node *decl, Iron_Type **args, int argc,
  * arguments (so `swap(p)` with `p: Pair[Int]` can bind T). NULL when the
  * name is not an instance. */
 Iron_Node *iron_generics_instance_of(const char *mangled, Iron_Type ***out_args, int *out_argc);
+
+/* Is `od` an instance the program made of a generic object of a library
+ * that implements `iface`? The instance itself does not implement an
+ * interface of the library (#1625): no value of the interface holds one. It
+ * has the methods, so it satisfies a bound `[T: iface]`. */
+bool iron_generics_library_implementor(const Iron_ObjectDecl *od, const char *iface);
 /* Source spellings substituted into an instance, or NULL for a non-instance. */
 const char *const *iron_generics_argument_texts(const char *mangled, int *count);
 const char *iron_generics_prettify(const char *text, Iron_Arena *arena);
@@ -59,6 +65,10 @@ const char *iron_generics_prettify(const char *text, Iron_Arena *arena);
  * Returns the number of instances added. */
 int iron_generics_materialize(Iron_Program *program, Iron_Arena *arena,
                               Iron_DiagList *diags);
+
+/* Report the name of a generic function used as a value (E0202, #1936). Run
+ * on the instances, after the templates are dropped. */
+void iron_generics_check_values(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *diags);
 
 /* Remove templates from the program (after the last type-check round). */
 void iron_generics_drop_templates(Iron_Program *program, struct Iron_Scope *scope, Iron_Arena *arena);

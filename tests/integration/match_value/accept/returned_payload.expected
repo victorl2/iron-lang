@@ -1,0 +1,15 @@
+tokens 1 100
+arm 2
+deferred 202
+drop 202
+deferred 200
+drop 200
+wraps 2 0
+optional true false
+names 2 a second name, long enough for the heap 5
+drop 4
+drop 3
+drop 101
+drop 2
+drop 100
+drop 1

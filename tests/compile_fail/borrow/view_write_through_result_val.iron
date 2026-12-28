@@ -1,0 +1,26 @@
+-- B3 (#2906): the returned view is bound to a `val` and sliced before it is given on.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+var g: [Row] = [Row(1), Row(2)]
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func uses(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    val v = kids_mut(g)
+    uses(v.slice(0, 1))
+}

@@ -309,6 +309,48 @@ bool iron_type_is_numeric(const Iron_Type *t);
  * closure or thread holds its own reference to (manual 7.1). */
 bool iron_type_is_shared_handle(const Iron_Type *t);
 
+/* ── The types a walk has been in ────────────────────────────────────────────
+ * A walk over a type ends at a type it has been in before, never at a
+ * number of levels: a type may be nested as deep as the program says, and a
+ * walk that stopped at the seventeenth object answered "owns nothing" for
+ * the list below it (#3034). What a type adds to an answer is the same
+ * wherever it is met, so a second visit adds nothing: a walk that looks
+ * for a part answers "not here" there, and one that asks something of
+ * every part answers "yes". It also visits a type once however many ways
+ * lead to it.
+ *
+ * iron_type_enter() is false for an object, an interface or an enum the
+ * walk was in before, and true for any other type (a list, an optional or a
+ * tuple is as deep as it is written). iron_seen_enter() is the same for a
+ * declaration. A walk whose answer for a part depends on the way that led
+ * to it needs a set of its own for that part.
+ *
+ * A walk is started with no set (a null pointer), and makes the one it
+ * hands down: IRON_TYPE_WALK_START, first in the function, where `call` is
+ * the call of the function itself with `&start`. */
+typedef struct {
+    int          count;
+    const void  *few[24];
+    const void **more;      /* a hash set, once there are more */
+    int          cap;
+} Iron_TypeSeen;
+
+void iron_seen_init(Iron_TypeSeen *seen);
+void iron_seen_free(Iron_TypeSeen *seen);
+bool iron_seen_enter(Iron_TypeSeen *seen, const void *decl);
+bool iron_type_enter(Iron_TypeSeen *seen, const Iron_Type *t);
+
+#define IRON_TYPE_WALK_START(result, seen, call) \
+    do {                                         \
+        if (!(seen)) {                           \
+            Iron_TypeSeen start;                 \
+            iron_seen_init(&start);              \
+            result whole = (call);               \
+            iron_seen_free(&start);              \
+            return whole;                        \
+        }                                        \
+    } while (0)
+
 /* Is `t` an interface value, or does it hold one by value: in an object
  * field, a tuple part, an optional, an enum payload, or an element of a
  * fixed array or a bounded vector (#1376, #1566)? Such a value is never
@@ -325,12 +367,12 @@ bool iron_type_stores_interface(const Iron_Type *t);
  * field, a tuple part or an element of a fixed array. Unknown types say
  * yes. */
 bool iron_type_stores_optional(const Iron_Type *t);
-/* Whether the bytes of a value of type `t` may include a bounded vector
- * (itself, or in a field, a tuple part, an optional, a fixed array, an
- * enum payload or an interface value): a write of such a value ends the
- * pointers to the elements of the vectors it replaces (#2848). Unknown
- * types say yes. */
-bool iron_type_stores_bounded(const Iron_Type *t);
+/* Whether the bytes of a value of type `t` may include a bounded vector or
+ * an optional (itself, or in a field, a tuple part, a fixed array, an enum
+ * payload or an interface value): a write of such a value ends the
+ * pointers to the elements the vector no longer has (#2848) and into the
+ * value the optional no longer holds (#2995). Unknown types say yes. */
+bool iron_type_stores_emptied(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such
@@ -362,11 +404,16 @@ bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
  * (iron_type_enum_has_boxed_payload). */
 bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
+/* The optional of an object declared `nocopy`: a by-value parameter of
+ * this type is also lent a place of the object itself (#3180). */
+bool iron_type_lends_plain(const Iron_Type *t);
 /* A value whose bytes, or whose elements, lie in the value itself: a
  * String (23 bytes or less are kept in it), an array of fixed size and a
  * bounded vector. A view of a parameter of such a type taken in the
- * callee's own copy would end with the call (#2781). False for a type
- * that is lent by its kind already (iron_type_lent_part). */
+ * callee's own copy would end with the call (#2781). True also where the
+ * elements are or hold a part that is never copied: an array that is lent
+ * by its kind is given to the callee as a copy of its bytes (#2420), and a
+ * view of that copy shows no later change of the array (#3111). */
 bool iron_type_keeps_bytes_inline(const Iron_Type *t);
 /* Whether parameter `i` of a function of type `ft` is given the address of
  * the caller's place beside its value (#2781): the function returns a
@@ -376,6 +423,9 @@ bool iron_type_keeps_bytes_inline(const Iron_Type *t);
  * value agree with every caller. */
 bool iron_func_type_lends_source(const Iron_Type *ft, int i);
 const Iron_Type *iron_type_nocopy_part(const Iron_Type *t);
+/* Whether a value of this type holds a `StringBuilder`, in its own bytes or
+ * through a list, a view, a map, a `Box` or a payload in a cell (#3091). */
+bool iron_type_reaches_builder(const Iron_Type *t);
 /* The same, also through the elements of dynamic lists, maps and sets: a
  * value a container read cannot copy (a copy of the list or table would
  * copy its nocopy elements, #1313). */
@@ -385,6 +435,13 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The name of a library type whose C type the runtime declares. */
+bool iron_type_name_is_runtime_provided(const char *name);
+/* A growable list whose type says that it keeps its elements in columns:
+ * `layout: soa` on a list of objects. The attribute changes nothing for
+ * any other element type. A list written `[T]` may be in columns too: the
+ * two are one type, and the list value carries its layout. */
+bool iron_type_list_in_columns(const Iron_Type *t);
 /* An interface type is the nocopy part of a value when one of its declared
  * implementors is or holds a nocopy object (#1341): adding such an
  * implementor makes the interface's values move-only program-wide. The
@@ -392,6 +449,12 @@ const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
  * analyzer sets it before resolving, and to NULL when the analysis's arena
  * is freed). Setting it forgets every answer given for the program before. */
 void iron_type_set_program(const void *program);   /* an Iron_Program */
+/* May a value of type `t` be a list, an array or a String that a view of
+ * elements of type `elem` is a view of, or have one somewhere in it? An
+ * interface value is asked by its implementors. True when it is not known: a
+ * type parameter, an instance of a generic object, a handle, a map, a
+ * function value, a pointer. */
+bool iron_type_may_hold_list_of(const Iron_Type *t, const Iron_Type *elem);
 /* The implementor that makes interface type `iface` nocopy, or NULL. */
 const struct Iron_ObjectDecl *iron_type_iface_nocopy_impl(const Iron_Type *iface);
 /* The same, counting an implementor that keeps the part in a list, a map

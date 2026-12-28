@@ -1,0 +1,105 @@
+-- @leaks-by-design: nothing frees an object made with `heap` in a subject
+--
+-- A match on a part of an object made with `heap` in the subject makes the
+-- object once, not once for the test and once for each binding of an arm,
+-- and no `drop` block runs, as for a `heap` binding nobody frees (#2977):
+-- on an enum with payloads that own memory, on one whose payload cannot be
+-- copied and on the type of an interface value, as a statement and as a
+-- value, with one binding, with two and with none.
+
+nocopy object Token {
+    var n: Int
+    var label: String
+    init(n: Int) {
+        self.n = n
+        self.label = "token number {n} long enough for the heap"
+    }
+    drop { println("  drop {self.n}") }
+}
+
+enum Figure { Circle(String), Sq(Int, String), Point }
+
+object Tag {
+    val id: Int
+    drop { println("  drop tag {self.id}") }
+}
+
+object Pair {
+    val a: Int
+    val b: Figure
+    val t: Tag
+}
+
+enum Slot { Full(Token), Free }
+
+interface Shape {
+    readonly func id() -> Int
+}
+
+nocopy object Square impl Shape {
+    var tok: Token
+    init(n: Int) { self.tok = Token(n) }
+    readonly func id() -> Int { return self.tok.n }
+}
+
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func id() -> Int { return self.n }
+}
+
+object Desk {
+    var slot: Slot
+    var shape: Shape
+    init(n: Int) {
+        self.slot = Slot.Full(Token(n))
+        self.shape = Square(n + 1)
+    }
+}
+
+var calls: Int = 0
+
+func count(i: Int) -> Int {
+    calls += 1
+    return i
+}
+
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+
+func area(n: Int) -> Int {
+    return match (heap Pair(1, Figure.Sq(n, name(n)), Tag(count(n)))).b {
+        Figure.Sq(side, label) -> side * side + label.len()
+        else -> 0
+    }
+}
+
+func main() {
+    match (heap Pair(10, Figure.Sq(10, name(10)), Tag(count(10)))).b {
+        Figure.Sq(n, s) -> println("two bindings: {n} {s}")
+        else -> println("other")
+    }
+    println("calls {calls}")
+    match (heap Pair(20, Figure.Circle(name(20)), Tag(count(20)))).b {
+        Figure.Circle(s) -> println("one binding: {s}")
+        else -> println("other")
+    }
+    println("calls {calls}")
+    match (heap Pair(30, Figure.Point, Tag(count(30)))).b {
+        Figure.Point -> println("no binding")
+        else -> println("other")
+    }
+    println("calls {calls}")
+    match (heap Desk(count(40))).slot {
+        Slot.Full(t) -> println("a payload that cannot be copied: {t.label} {t.n}")
+        else -> println("other")
+    }
+    println("calls {calls}")
+    match (heap Desk(count(50))).shape {
+        Square(q) -> println("an interface value: {q.tok.label}")
+        else -> println("other")
+    }
+    println("calls {calls}")
+    println("a value: {area(6)}")
+    println("calls {calls}")
+    println("end")
+}

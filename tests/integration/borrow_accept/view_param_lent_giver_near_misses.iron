@@ -1,0 +1,81 @@
+-- #2991: a function that gives views is itself given as a value, and the
+-- views it gives are of two lists, or the function it runs is done with what
+-- it read when it makes the change.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape { readonly func label() -> String }
+object Circle impl Shape {
+    val tag: String
+    readonly func label() -> String { return self.tag }
+}
+object Holder {
+    var shape: Shape
+    init(i: Int) { self.shape = Circle(name(i)) }
+}
+object Count {
+    var n: String
+    init(i: Int) { self.n = name(i) }
+}
+var xs: [Holder] = [Holder(1), Holder(2)]
+var ys: [Holder] = [Holder(3), Holder(4)]
+func um(s: Shape, m: ViewMut[Holder]) {
+    m[0] = Holder(7)
+    println(s.label().upper())
+}
+func inner(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) }
+func done(v: View[Holder], m: ViewMut[Holder]) {
+    println(v[0].shape.label())
+    m[0] = Holder(5)
+}
+func other(v: View[Count], m: ViewMut[Int]) {
+    m[0] = 4
+    println(v[0].n)
+}
+func ap(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    var l = [Holder(1), Holder(2)]
+    g(l.view(), l.view_mut())
+}
+func apart(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    var l = [Holder(1), Holder(2)]
+    var k = [Holder(3), Holder(4)]
+    g(l.view(), k.view_mut())
+}
+func crossed(g: func(View[Holder], ViewMut[Holder]) -> Void) {
+    g(ys.view(), xs.view_mut())
+    g(xs.view(), ys.view_mut())
+}
+func numbers(g: func(View[Count], ViewMut[Int]) -> Void) {
+    val c = [Count(6)]
+    var n = [1, 2]
+    g(c.view(), n.view_mut())
+}
+func call(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void, g: func(View[Holder], ViewMut[Holder]) -> Void) { a(g) }
+func gen[T](a: func(T) -> Void, g: T) { a(g) }
+func pickap() -> func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void { return ap }
+func picknum() -> func(func(View[Count], ViewMut[Int]) -> Void) -> Void { return numbers }
+func named(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) { a(inner) }
+func written(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void) {
+    a(func(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) })
+}
+-- Two calls: the pair that is one list is not the pair that holds.
+func pairs(a: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void, g: func(View[Holder], ViewMut[Holder]) -> Void,
+           b: func(func(View[Holder], ViewMut[Holder]) -> Void) -> Void, h: func(View[Holder], ViewMut[Holder]) -> Void) {
+    a(g)
+    b(h)
+}
+//iron:borrow
+func main() {
+    call(apart, inner)
+    call(apart, func(v: View[Holder], m: ViewMut[Holder]) { um(v[0].shape, m) })
+    call(crossed, inner)
+    call(ap, done)
+    gen(apart, inner)
+    gen(ap, done)
+    named(apart)
+    written(apart)
+    pairs(ap, done, apart, inner)
+    -- A giver that is not known, with a function that holds nothing, or
+    -- whose views are of lists that are never one.
+    pickap()(done)
+    picknum()(other)
+    call(func(h: func(View[Holder], ViewMut[Holder]) -> Void) { apart(h) }, inner)
+}

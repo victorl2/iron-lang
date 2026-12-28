@@ -29,9 +29,10 @@ typedef struct {
     bool ends_payload;    /* transitively stores a value that is or holds an
                            * interface value: the store ends the payload
                            * generations of the place it replaces (#2105);
-                           * or one that is or may hold a bounded vector,
-                           * which ends the pointers to the elements of the
-                           * vector it replaces (#2848) */
+                           * or one that is or may hold a bounded vector or
+                           * an optional, which ends the pointers to the
+                           * elements (#2848) and into the value (#2995) that
+                           * are gone after it */
     bool keeps_pointer;   /* a checked pointer the function is given, or
                            * makes into what it is given, may be found once
                            * it has returned: in its result, in what it

@@ -1,0 +1,72 @@
+-- A part that cannot be copied, of an object behind a handle that is a field
+-- of a temporary (#2819, #2579), and what `get` lends of a list behind a
+-- handle a call made: every token is dropped once, after it was read.
+
+nocopy object Token {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+interface Shape { readonly func id() -> Int }
+object Sq impl Shape {
+    var t: Token
+    init(n: Int) { self.t = Token(n) }
+    readonly func id() -> Int { return self.t.n }
+}
+enum En { A(Token), C }
+object Sub {
+    var o: Token?
+    var s: Shape
+    var e: En
+    var es: [En]
+    var ss: [Shape]
+    init(n: Int) {
+        self.o = Token(n)
+        self.s = Sq(n + 1)
+        self.e = En.A(Token(n + 2))
+        self.es = [En.A(Token(n + 3))]
+        self.ss = [Sq(n + 4)]
+    }
+}
+object Dk {
+    var h: shared Sub
+    init(n: Int) { self.h = shared Sub(n) }
+}
+func mkd(n: Int) -> Dk { return Dk(n) }
+func num(n: Int) -> Result[Int, String] { return Result.Ok(n) }
+var keep: shared Sub = shared Sub(900)
+func geth() -> shared Sub { return keep }
+func swap() { keep.es[0] = En.C }
+func f() -> Result[Int, String] {
+    if mkd(10).h.o != null { println("some") }
+    if mkd(20).h.s is Sq { println("sq") }
+    mkd(30).h.o
+    match mkd(40).h.e {
+        En.A(t) -> println("use {t.n}")
+        En.C -> println("c")
+    }
+    match mkd(50).h.es.get(0) {
+        En.A(t) -> println("use {t.n}")
+        En.C -> println("c")
+    }
+    match mkd(60).h.ss.get(try num(0)) {
+        Sq(q) -> println("use {q.t.n}")
+        else -> println("no")
+    }
+    match geth().es.get(0) {
+        En.A(t) -> {
+            swap()
+            println("use {t.n}")
+        }
+        En.C -> println("c")
+    }
+    println("{mkd(70).h.s.id() + try num(1)}")
+    return Result.Ok(0)
+}
+func main() {
+    match f() {
+        Result.Ok(n) -> println("ok {n}")
+        Result.Err(e) -> println(e)
+    }
+    println("end")
+}

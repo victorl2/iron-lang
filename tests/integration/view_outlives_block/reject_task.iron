@@ -1,0 +1,189 @@
+-- A task leaves a view in a variable of the function around it (#3014):
+-- kinds of source, of what the task captured and of ways to assign.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Row {
+    val tag: String
+    val items: [String]
+}
+enum Msg {
+    Items([String]),
+    Empty,
+}
+var xs: [String] = [name(1), name(2)]
+var ys: [String] = [name(3), name(4)]
+func row() -> Row { return Row(name(5), [name(6), name(7)]) }
+func put(l: [String], var out: View[String]) { out = l.view() }
+func run(f: func() -> Void) { f() }
+
+-- The list of an inner block: the program of the issue.
+func inner_block() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        val h = spawn("x") {
+            keep = t.view() // E0369
+        }
+        await h
+    }
+    println("{keep[0]}")
+}
+
+func inner_block_given() {
+    var keep = ys.view()
+    if xs.len() > 0 {
+        val t = [name(1), name(2)]
+        val h = spawn("x") {
+            put(t, keep) // E0369
+        }
+        await h
+    }
+    println("{keep[0]}")
+}
+
+-- What the task captured by value is a copy of its own.
+func field_of_captured() {
+    val t = row()
+    var keep = ys.view()
+    val h = spawn("x") {
+        keep = t.items.view() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func field_of_captured_given() {
+    val t = row()
+    var keep = ys.view()
+    val h = spawn("x") {
+        put(t.items, keep) // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func field_of_parameter(t: Row) {
+    var keep = ys.view()
+    val h = spawn("x") {
+        keep = t.items.view() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func fixed_array() {
+    val z = [7, 8]
+    val t: [Int; 3] = [1, 2, 3]
+    var keep = z.view()
+    val h = spawn("x") {
+        keep = t.view() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func payload_of_captured() {
+    val m = Msg.Items([name(1)])
+    var keep = ys.view()
+    val h = spawn("x") {
+        match m {
+            Msg.Items(q) -> {
+                keep = q.view() // E0369
+            }
+            Msg.Empty -> { }
+        }
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func bytes_of_captured() {
+    val t = row()
+    var keep = ys[0].bytes()
+    val h = spawn("x") {
+        keep = t.tag.bytes() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+-- A local of the task, and a source that outlives it.
+func local_of_task() {
+    var keep = ys.view()
+    val h = spawn("x") {
+        val t = [name(1), name(2)]
+        keep = t.view() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func global_source() {
+    var keep = ys.view()
+    val h = spawn("x") {
+        keep = xs.view() // E0369
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func var_parameter(l: [String], var keep: View[String]) {
+    val h = spawn("x") {
+        keep = l.view() // E0369
+    }
+    await h
+}
+
+-- One error, whatever closures are around the assignment.
+func task_in_task() {
+    val t = row()
+    var keep = ys.view()
+    val h = spawn("x") {
+        val g = spawn("y") {
+            keep = t.items.view() // E0369
+        }
+        await g
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func lambda_in_task() {
+    val t = row()
+    var keep = ys.view()
+    val h = spawn("x") {
+        run(func() {
+            keep = t.items.view() // E0369
+        })
+    }
+    await h
+    println("{keep[0]}")
+}
+
+func task_in_lambda() {
+    run(func() {
+        val t = row()
+        var keep = ys.view()
+        val h = spawn("x") {
+            keep = t.items.view() // E0369
+        }
+        await h
+        println("{keep[0]}")
+    })
+}
+
+func task_in_task_own_variable() {
+    val h = spawn("x") {
+        val t = row()
+        var keep = ys.view()
+        val g = spawn("y") {
+            keep = t.items.view() // E0369
+        }
+        await g
+        println("{keep[0]}")
+    }
+    await h
+}
+
+func main() {
+    inner_block()
+}

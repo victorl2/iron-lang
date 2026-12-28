@@ -1,0 +1,76 @@
+lam
+  3 2 3
+  70 2 70
+  5 2 5
+nested
+  3 2 3
+  70 2 70
+  5 2 5
+  in 144 2 144
+again
+  3 2 3
+  144 2 144
+  5 2 5
+  in 175 2 75
+  in 277 2 176
+between
+  3 2 3
+  277 2 176
+  5 2 5
+  in 70 2 70
+lends
+  3 2 3
+  70 2 70
+  5 2 5
+  in 70 2 70
+lends_on
+  3 2 3
+  70 2 70
+  5 2 5
+  in 73 2 73
+branch
+  3 2 3
+  73 2 73
+  5 2 5
+  in 70 70 2 70
+result
+  3 2 3
+  70 2 70
+  5 2 5
+  in 70 2 70
+task
+  3 2 3
+  70 2 70
+  5 2 5
+  in 4 2 4
+late
+  3 2 3
+  70 2 70
+  5 2 5
+  in 71 2 71
+by_method
+  3 2 3
+  71 2 71
+  5 2 5
+a list lent on, of a global
+  3 2 3
+  70 2 70
+  5 2 5
+a field
+  3 2 3
+  70 2 70
+  70 2 70
+behind a handle
+  70 2 70
+  4 2 4
+  5 2 5
+a list of lists
+  3 2 3
+  70 2 70
+  5 2 5
+a captured list
+  3 2 3
+  70 2 70
+  5 2 5
+a variable 70 2 70
+end

@@ -110,16 +110,16 @@ Three tests of the subset now find these kinds on Linux:
 - `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
   tree for Windows with the MinGW-w64 cross compiler, which makes CMake
   take every `if(WIN32)` branch, and runs the compile command of every C
-  file of the Windows build with `-fsyntax-only`: about 500 files, fifteen
-  to twenty seconds on four processors, nothing built. It is skipped
+  file of the Windows build with `-fsyntax-only`: about 500 files, nothing
+  built. It is skipped
   without the cross compiler (`apt install mingw-w64`), and a skipped
   test checks nothing: read the skipped lines of the report.
   `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure; the
-  pull request check must install `mingw-w64` and set it. MinGW-w64 is not the Windows SDK the real
-  build uses: it has a few POSIX names the SDK lacks, so the check can
-  pass where the Windows job fails, and `src/util/os.h` leaves three
-  declarations to MinGW-w64 that it makes itself for the SDK.
-  One such difference it reads for itself: the keywords of a compiler
+  pull request check must install `mingw-w64` and set it. MinGW-w64 is not
+  the Windows SDK the real build uses, and `src/util/os.h` leaves three
+  declarations to MinGW-w64 that it makes itself for the SDK. Two kinds of
+  difference the test finds for itself.
+  The first is a keyword: the keywords of a compiler
   extension (`__int64`, `__ptr64`, `_inline`, `__forceinline` and their
   like) are macros in MinGW-w64 or accepted by its gcc, and the Windows
   compiler refuses them under `-Wpedantic -Werror` (#2250 stopped the
@@ -130,6 +130,15 @@ Three tests of the subset now find these kinds on Linux:
   files that it still reports each keyword MinGW-w64 hides, and fails if
   it does not. It looks at extension keywords only: any other warning of
   the real build is still found by the Windows job alone.
+  The second is a header or a name of the C library that MinGW-w64 has and
+  the SDK does not. `#include <strings.h>` and two calls of `strncasecmp`
+  passed this test and stopped the Windows build of main, and with it every
+  development release, for two days (#3054). A third pass compiles the
+  repository's C files again with those headers and names taken away
+  (`scripts/ci/mingw_only_names.txt`), after checking on probe files that it
+  reports them. The list was measured against the real SDK;
+  `scripts/ci/mingw_only_names.py` says how to write it again. When the
+  pass names something, use what `src/util/os.h` provides or standard C.
 - `test_fixture_tmp_paths` fails when a run fixture that Windows runs
   names a path under `/tmp`.
 - `test_node_import_paths` (`tests/ci/test_node_import_paths.py`) fails
@@ -139,7 +148,8 @@ Three tests of the subset now find these kinds on Linux:
   `c:`); `editors/vscode/test/vsix.test.mjs` did that, passed on Linux and
   stopped the development release in the Windows release job (#2170).
 
-What the subset still cannot find: a Windows failure at link or run time
+What the subset still cannot find: a name outside the C library headers
+that MinGW-w64 has and the SDK lacks, a Windows failure at link or run time
 (the third fixture of #1904 failed because Windows reports a directory
 opened as a file as a permission error), a test that fails only under a
 sanitizer, a failure that needs another job on the same machine (a

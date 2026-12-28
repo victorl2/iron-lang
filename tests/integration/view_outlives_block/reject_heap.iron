@@ -1,0 +1,199 @@
+-- #3012: a list or a String inside a value made with `heap` is not lent to
+-- a view that is kept: `free` gives it back under the view, and the view
+-- that comes out of a call was followed by no rule. Ways of taking the
+-- view by kinds of source; then the loops, which may run over such a view
+-- as long as nothing in them ends the value. Before the fix every function
+-- was accepted by a default build, and those that take the view through a
+-- call by the checker too. (A loop that frees what it runs over is also
+-- E0375 with the checker: compile_fail/view_heap_loop_*.)
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func short(i: Int) -> String { return "a{i}c" }
+
+object Row {
+    val tag: String
+    val items: [String]
+}
+object Table { val rows: [Row] }
+object Cell { val three: [Int; 3] }
+enum Load { Items([String]), Empty }
+object Box2 { val load: Load }
+
+func row(i: Int) -> Row { return Row(name(i), [name(i + 1), name(i + 2)]) }
+func first(v: View[String]) -> View[String] { return v.slice(0, 1) }
+func whole(l: [String]) -> View[String] { return l.view() }
+func any[T](l: [T]) -> View[T] { return l.view() }
+func bytes_of(s: String) -> Bytes { return s.bytes() }
+func put(l: [String], var out: View[String]) { out = l.view() }
+func put_view(v: View[String], var out: View[String]) { out = v }
+func put_bytes(s: String, var out: Bytes) { out = s.bytes() }
+func show(v: View[String]) { println(v[0]) }
+
+func kept_call() {
+    val d = heap row(1)
+    val k = first(d.items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_call_list() {
+    val d = heap row(1)
+    val k = whole(d.items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_call_generic() {
+    val d = heap row(1)
+    val k = any(d.items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_call_of_view() {
+    val d = heap row(1)
+    val k = first(d.items.view()) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_call_twice() {
+    val d = heap row(1)
+    val k = first(first(d.items)) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_slice() {
+    val d = heap row(1)
+    val k = d.items.view().slice(0, 1) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_again() {
+    val d = heap row(1)
+    val z = [name(9)]
+    var k = z.view()
+    k = first(d.items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_out_list() {
+    val d = heap row(1)
+    val z = [name(9)]
+    var k = z.view()
+    put(d.items, k) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_out_view() {
+    val d = heap row(1)
+    val z = [name(9)]
+    var k = z.view()
+    put_view(d.items.view(), k) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_bytes() {
+    val d = heap row(1)
+    val k = bytes_of(d.tag) // E0370
+    free d
+    println("{k.len()}")
+}
+
+func kept_out_bytes() {
+    val z = name(9)
+    var k = z.bytes()
+    val d = heap row(1)
+    put_bytes(d.tag, k) // E0370
+    free d
+    println("{k[0]}")
+}
+
+func kept_heap_list() {
+    val d = heap [name(1), name(2)]
+    val k = whole(d) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_element_of_heap_list() {
+    val d = heap [row(1), row(2)]
+    val k = first(d[1].items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_var_binding() {
+    var d = heap row(1)
+    free d
+    d = heap row(2)
+    val k = first(d.items) // E0370
+    free d
+    println(k[0])
+}
+
+func kept_arena() {
+    val a = Arena(4096)
+    val d = heap(in: a) Cell([1, 2, 3])
+    val k = d.three.view() // E0370
+    println("{k[0]}")
+}
+
+func loop_named_part() {
+    val d = heap Table([row(1), row(2)])
+    for r in d.rows.view() {
+        val k = r.items.view()
+        free d // E0370
+        println(k[0])
+        break
+    }
+}
+
+func loop_kept_after() {
+    val d = heap Table([row(1), row(2)])
+    val z = [name(9)]
+    var k = z.view()
+    for r in d.rows { k = r.items.view() } // E0369
+    println(k[0])
+    free d
+}
+
+func match_kept_after() {
+    val d = heap Box2(Load.Items([name(1)]))
+    val z = [name(9)]
+    var k = z.view()
+    match d.load {
+        Load.Items(l) -> { k = l.view() } // E0369
+        Load.Empty -> {}
+    }
+    println(k[0])
+    free d
+}
+
+-- The elements of an array of fixed size and the bytes of a short String
+-- lie in the cell of the arena, which a reset hands out again.
+func loop_arena_cell() {
+    val a = Arena(4096)
+    val d = heap(in: a) Cell([1, 2, 3])
+    for n in d.three.view() { // E0370
+        a.reset()
+        val w = heap(in: a) Cell([7, 8, 9])
+        println("{n} {w.three[0]}")
+    }
+}
+
+func loop_arena_block() {
+    val a = Arena(4096)
+    in a {
+        val d = heap Row(short(1), [])
+        for b in bytes_of(d.tag) { // E0370
+            println("{b}")
+        }
+    }
+}
+
+func main() {}

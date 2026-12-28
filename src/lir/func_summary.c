@@ -239,7 +239,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_FIELD:
@@ -248,7 +248,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     break;
                 case IRON_LIR_SET_INDEX:
@@ -257,7 +257,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                     /* The store ends the payload generations of an interface
                      * value it replaces (#2105); no release shows it when
                      * the old value owned nothing. */
-                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_bounded(fn, in))
+                    if (iron_lir_store_replaces_iface(fn, in) || iron_lir_store_replaces_emptied(fn, in))
                         out->ends_payload = true;
                     /* An element of a list of interface values is replaced
                      * by the list's own set (emit_c.c, Iron_SplitList_<I>_set),
@@ -275,7 +275,7 @@ static void seed_func(IronLIR_Func *fn, IronLIR_FuncSummary *out) {
                 case IRON_LIR_PTR_STORE:
                     /* A bounded vector written through a pointer ends the
                      * pointers made to its elements (#2848). */
-                    if (iron_lir_store_replaces_bounded(fn, in)) out->ends_payload = true;
+                    if (iron_lir_store_replaces_emptied(fn, in)) out->ends_payload = true;
                     if (value_holds_pointer(fn, in->ptr_store.value)) out->keeps_pointer = true;
                     break;
 
@@ -393,7 +393,9 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                     if (callee && (strcmp(callee, "$iter_pin") == 0 ||
                                    strcmp(callee, "$iter_unpin") == 0 ||
                                    strcmp(callee, "$hold_pin") == 0 ||
-                                   strcmp(callee, "$hold_unpin") == 0))
+                                   strcmp(callee, "$hold_unpin") == 0 ||
+                                   strcmp(callee, "$hold_elem") == 0 ||
+                                   strcmp(callee, "$hold_elem_end") == 0))
                         continue;
                     /* The keep of what a lent value owns (#2027) retains
                      * and pins, and lets go what it took: a part is freed
@@ -409,7 +411,8 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$lent_unpin_round") == 0 ||
                                    strcmp(callee, "$loop_pin") == 0 ||
                                    strcmp(callee, "$loop_unpin_at") == 0 ||
-                                   strcmp(callee, "$loop_unpin_rest") == 0))
+                                   strcmp(callee, "$loop_unpin_rest") == 0 ||
+                                   strcmp(callee, "$group_order") == 0))
                         continue;
                     /* Taking the hold of a match subject, and moving one
                      * along with a replaced element, frees nothing (#1994);
@@ -444,6 +447,11 @@ IronLIR_FuncSummaryEntry *iron_lir_compute_func_summaries(IronLIR_Module *module
                                    strcmp(callee, "$view_unkeep") == 0 ||
                                    strcmp(callee, "$view_pin") == 0 ||
                                    strcmp(callee, "$view_unpin") == 0))
+                        continue;
+                    /* The keep of the arena a view operand lies in, and
+                     * its end (#3157). */
+                    if (callee && (strcmp(callee, "$arena_keep") == 0 ||
+                                   strcmp(callee, "$arena_unkeep") == 0))
                         continue;
                     /* As for `$round_guard`, for the guard of a loop over
                      * an array of fixed size or a bounded vector (#2398). */

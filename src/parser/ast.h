@@ -843,6 +843,9 @@ typedef struct {
     Iron_Span     span;
     Iron_NodeKind kind;  /* IRON_NODE_RETURN */
     Iron_Node    *value;  /* NULL if bare return */
+    /* The value of an arm of `return match ...` (match_value.c), not a
+     * `return` the program wrote. */
+    bool          match_arm_value;
 } Iron_ReturnStmt;
 
 typedef struct {
@@ -944,6 +947,7 @@ typedef struct {
     Iron_CaptureEntry *captures;      /* set by capture analysis; NULL before analysis */
     int                capture_count; /* 0 for non-capturing spawn blocks */
     struct Iron_Type  *result_type;   /* set by the type checker: the body's first return value */
+    bool               surely_awaited; /* set by capture analysis: the block that starts it always awaits it */
 } Iron_SpawnStmt;
 
 typedef struct {

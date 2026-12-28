@@ -92,6 +92,12 @@ typedef struct {
                                                           * types a copy of an interface value
                                                           * holds the bytes of (#2384) */
     bool          lent_parts_walked;
+    /* The guarded place of a `$lent_guard` that names a round, while it is
+     * written: its bytes are those the round read (`_rv`, emit_c.c). */
+    IronLIR_ValueId round_bytes_of;
+    /* The store to a field whose question (IRON_LENT_CHANGE_CHECK) was
+     * asked before the release of the value it replaces. */
+    const IronLIR_Instr *store_asked;
     /* The guard `_lent_take` gives the cell a copy is made from (#2891):
      * the C of the `how` argument written where emit_lent_stmt takes an
      * interface value, IRON_LENT_CELL_OPERATION when NULL. */
@@ -109,7 +115,6 @@ typedef struct {
      * long as the functions that were being looked at write nothing". */
     struct { uintptr_t key; int value; } *lent_param_scans;
     char        **emitted_adopt;        /* <T>_adopt already emitted (#2315) */
-    bool          lent_storage;         /* emit_lent_value pins a map or a set by its storage alone (#2287) */
     /* The types a place of which can lie in bytes an operation reads
      * through a copy of their owner (#2876, emit_lent_ranges_note): the
      * statements that write a place of another type ask nothing. With
@@ -304,12 +309,6 @@ typedef struct {
      * so a set can move any element between the per-type arrays. */
     struct { char *key; bool value; } *iface_elem_assigned;
     struct { char *key; bool value; } *iface_elem_lent;
-    /* The interfaces an element of whose lists code of this build lends by
-     * address. `iface_elem_lent` also has the interfaces a library and
-     * its program both know, whose elements the other build may lend
-     * (#2546); this one decides what only a lend of this build's own code
-     * asks for: the stop of a push or a reverse of a pinned list. */
-    struct { char *key; bool value; } *iface_elem_lent_here;
     /* interfaces with a list element some `for` variable's view is held at (#2192) */
     struct { char *key; bool value; } *iface_elem_viewed;
     /* interfaces with a list element that is held while it is lent by
@@ -481,10 +480,6 @@ void emit_ensure_iface_lent_glue(EmitCtx *ctx, const Iron_Type *it, bool take);
  * pointer, itself or in an interface value it holds by value: the callee
  * of a held call is then given the key of the hold, not the place. */
 bool emit_iface_lent_takes(EmitCtx *ctx, const Iron_Type *it);
-/* The glue of the take of the value behind a descriptor (#2585), which
- * copies every implementor: the suffix of its names (`_lent_take<sfx>`,
- * `_lent_untake<sfx>`). */
-const char *emit_ensure_iface_lent_ref_glue(EmitCtx *ctx, const Iron_Type *it);
 /* Is `place` a pointer to an interface value that may be a descriptor of
  * the place instead (#2585): the slot of a parameter given by reference
  * (also the view of a type match arm, whose subject may be one), or a
@@ -524,6 +519,13 @@ bool emit_type_lent_single(EmitCtx *ctx, const Iron_Type *t);
  * type emit_type_lent_single is false for. */
 void emit_copy_guard_value(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                            const char *key);
+/* `<T>_lent_objects`, the walk over the objects declared `nocopy` in the
+ * bytes of a value of type `t`, for the note of where the elements of a loop
+ * over an array are (iron_lent_track_span, #3104). Written on first use. */
+const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t);
+/* Is `t` (or what a pointer points at) an object a program or a library
+ * declared `nocopy`: not a `Box`, a lock, a channel, a table or a file. */
+bool emit_type_declared_nocopy(const Iron_Type *t);
 bool emit_impl_lent_single(EmitCtx *ctx, const Iron_IfaceImpl *im);
 /* Whether a value of the type is, or holds by value, a list, a map, a set
  * or a `Box` (#2384). The bytes an operation is given a copy of do not
@@ -605,6 +607,7 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -730,7 +733,7 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 /* ── Emit utilities ──────────────────────────────────────────────────────── */
 
 void emit_indent(Iron_StrBuf *sb, int level);
-void emit_set_lent_parameters(const IronLIR_Func *fn);
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
 /* The C name of a value: `_v12`, or while a function body is emitted for

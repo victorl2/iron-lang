@@ -1,0 +1,24 @@
+-- B3 (#2906): both views came out of a call: the bytes are of something in `l[0].kids`, and
+-- the write is somewhere under `l`.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    init(i: Int) { self.kids = [Kid(i)] }
+}
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func text_of(p: [Kid]) -> Bytes { return p[0].label.bytes() }
+func main() {
+    var l = [Row(1)]
+    val m = kids_mut(l)
+    val b = text_of(l[0].kids)
+    m[0].label = name(77)
+    println("{b[0]}")
+}

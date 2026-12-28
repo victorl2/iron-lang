@@ -1,0 +1,20 @@
+// expect: E0377 every build
+// A later operand empties the global bounded vector whose view the function
+// returns. The elements are declared `nocopy` (#3111).
+nocopy object Conn {
+    var name: String
+    init(i: Int) { self.name = "connection number {i} long enough for the heap" }
+}
+
+var conns: [Conn; <=4] = [Conn(1), Conn(2)]
+
+func empty() -> Int {
+    conns.clear()
+    return 0
+}
+
+func starting(v: [Conn; <=4], k: Int) -> View[Conn] { return v.view().slice(k, 1) }
+
+func main() {
+    println(starting(conns, empty())[0].name)
+}

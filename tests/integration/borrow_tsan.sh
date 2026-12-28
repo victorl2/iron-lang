@@ -9,11 +9,14 @@
 # Where the C compiler cannot build or run a thread-sanitized program (no
 # libtsan, a kernel the sanitizer cannot map its shadow on) the test is
 # skipped, and says so.
+# Each program takes well under a second to run. One that is still running
+# after RUN_LIMIT seconds has stalled, and is named (#2713).
 # Usage: borrow_tsan.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 TESTS="$(cd "$2" && pwd)"
 fail() { echo "FAIL: $*"; exit 1; }
+RUN_LIMIT="${IRON_TSAN_RUN_LIMIT:-120}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -63,8 +66,13 @@ for f in "${TESTS}"/integration/borrow_accept/thread_*.iron; do
     out="$("${IRONC}" check "${f}" --borrow-check=on 2>&1)" || { echo "${out}"; fail "rejected: ${f}"; }
     "${IRONC}" build "${f}" -o "${work}/${name}" > "${work}/${name}.build" 2>&1 ||
         { cat "${work}/${name}.build"; fail "sanitized build failed: ${f}"; }
-    "${work}/${name}" > "${work}/${name}.out" 2>&1 ||
-        { cat "${work}/${name}.out"; fail "sanitized run failed: ${f}"; }
+    timeout -k 5 "${RUN_LIMIT}" "${work}/${name}" > "${work}/${name}.out" 2>&1
+    rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        cat "${work}/${name}.out"
+        [ "${rc}" -ne 124 ] && [ "${rc}" -ne 137 ] || fail "sanitized run did not finish in ${RUN_LIMIT} s: ${f}"
+        fail "sanitized run failed (exit ${rc}): ${f}"
+    fi
     if grep -q 'WARNING: ThreadSanitizer' "${work}/${name}.out"; then
         grep -A30 'WARNING: ThreadSanitizer' "${work}/${name}.out" | head -80
         fail "the thread sanitizer reports on a program the thread rule accepts: ${f}"

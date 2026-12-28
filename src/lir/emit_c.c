@@ -35,7 +35,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -326,6 +325,11 @@ static void emit_insert_text(Iron_StrBuf *sb, size_t at, const char *text, size_
 }
 
 static IronLIR_Instr *emit_def_instr(IronLIR_Func *fn, IronLIR_ValueId vid);
+static const char *emit_lent_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId vid);
+static const char *column_object(EmitCtx *ctx, Iron_Type *t);
+static void emit_optional_flag(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId v);
+static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot);
 static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
                             IronLIR_ValueId pointer);
 
@@ -369,38 +373,26 @@ static bool emit_arg_lent_cast(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId a
     return true;
 }
 
-/* The interface whose generated dispatcher a C name is
- * (`Iron_<interface>_<method>`), and the signature of the method. Where an
- * interface's name continues another's (`Feed` and `Feed_x`), the method
- * tells them apart: the rest of the name is a method of the interface. The
- * first interface whose name starts the callee's is the answer when no
- * signature is found, as it was before. */
-static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *c_name,
+/* The interface whose generated dispatcher the function name is
+ * (iron_lir_dispatcher_name), and the signature of the method. */
+static Iron_IfaceEntry *emit_dispatcher_of(EmitCtx *ctx, const char *ir_name,
                                            Iron_FuncDecl **sig) {
     if (sig) *sig = NULL;
-    if (!ctx->iface_reg || !c_name || strncmp(c_name, "Iron_", 5) != 0) return NULL;
-    Iron_IfaceEntry *first = NULL;
+    size_t nl = iron_lir_dispatcher_iface_len(ir_name);
+    if (!ctx->iface_reg || nl == 0) return NULL;
     for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
         Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri].value;
-        size_t nl = strlen(ent->iface_name);
-        bool starts = true;
-        for (size_t ci = 0; ci < nl && starts; ci++) {
-            char ch = ent->iface_name[ci];
-            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + ('a' - 'A'));
-            if (c_name[5 + ci] != ch) starts = false;
-        }
-        if (!starts || c_name[5 + nl] != '_') continue;
-        if (!first) first = ent;
-        const char *mname = c_name + 5 + nl + 1;
+        if (strlen(ent->iface_name) != nl || strncmp(ent->iface_name, ir_name, nl) != 0) continue;
         for (int mi = 0; ent->iface_decl && mi < ent->iface_decl->method_count; mi++) {
             Iron_FuncDecl *ms = (Iron_FuncDecl *)ent->iface_decl->method_sigs[mi];
             if (!ms || ms->kind != IRON_NODE_FUNC_DECL || !ms->name ||
-                strcmp(ms->name, mname) != 0) continue;
+                strcmp(ms->name, ir_name + nl + 1) != 0) continue;
             if (sig) *sig = ms;
-            return ent;
+            break;
         }
+        return ent;
     }
-    return first;
+    return NULL;
 }
 
 /* A method of a table that reads the key it is given and keeps nothing of
@@ -1110,6 +1102,18 @@ static void emit_type_test(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *
     iron_strbuf_appendf(sb, ")");
 }
 
+/* Whether the optional `v` holds a value, as an expression. */
+static void emit_has_value(Iron_StrBuf *sb, IronLIR_ValueId v, IronLIR_Func *fn, EmitCtx *ctx,
+                           IronLIR_BlockId use_block_id, int depth) {
+    const char *lent = emit_lent_optional(fn, ctx, v);
+    if (lent) {
+        iron_strbuf_appendf(sb, "(*IRON_LENT_FLAG(%s))", lent);
+        return;
+    }
+    emit_expr_to_buf(sb, v, fn, ctx, use_block_id, depth);
+    iron_strbuf_appendf(sb, ".has_value");
+}
+
 static bool emit_optional_cast(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                IronLIR_Func *fn, EmitCtx *ctx,
                                IronLIR_BlockId use_block_id, int depth) {
@@ -1172,6 +1176,17 @@ static bool emit_optional_cast(Iron_StrBuf *sb, IronLIR_Instr *instr,
         return true;
     }
     if (src->kind == IRON_TYPE_NULLABLE && dst->kind != IRON_TYPE_NULLABLE) {
+        const char *lent = emit_lent_optional(fn, ctx, instr->cast.value);
+        if (lent) {
+            /* (One captured by a lambda or a task may be a row lent out of
+             * a list in columns, read there as a captured `var` is.) */
+            const char *row = strncmp(lent, "_e->", 4) == 0 ? column_object(ctx, dst) : NULL;
+            if (row)
+                iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)&IRON_LENT_PLACE(%s)->value)", row, row, lent);
+            else
+                iron_strbuf_appendf(sb, "IRON_LENT_PLACE(%s)->value", lent);
+            return true;
+        }
         iron_strbuf_appendf(sb, "(");
         emit_expr_to_buf(sb, instr->cast.value, fn, ctx, use_block_id, depth + 1);
         iron_strbuf_appendf(sb, ").value");
@@ -1395,11 +1410,18 @@ static bool emit_val_is_checked_ptr_typed(IronLIR_Func *fn,
     return t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked;
 }
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid);
+static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in);
+static bool emit_is_iface_object_view(IronLIR_Func *fn, IronLIR_Instr *in,
+                                      const char **out_iface, const char **out_impl,
+                                      bool *out_nullable);
 /* Whether `ad` (an ADDR_OF) addresses an element of a fixed array or a
  * bounded vector that lies in storage: its generation is the one of its
  * place (emit_place_gen) whatever the storage is. */
 static bool emit_addr_is_inline_element(IronLIR_Func *fn, IronLIR_Instr *ad) {
     IronLIR_Instr *td = emit_def_instr(fn, ad->addr_of.target);
+    /* The value of a narrowed optional or interface place lies there too. */
+    if (td && (emit_is_optional_unwrap(fn, td) || emit_is_iface_object_view(fn, td, NULL, NULL, NULL)))
+        return emit_vid_is_storage_path(fn, td->cast.value);
     if (!td || td->kind != IRON_LIR_GET_INDEX) return false;
     Iron_Type *at = emit_get_value_type(fn, td->index.array);
     if (!at || at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded)) return false;
@@ -1409,14 +1431,149 @@ static bool emit_addr_is_inline_element(IronLIR_Func *fn, IronLIR_Instr *ad) {
  * argument of such a call (#2848; IronLIR_Instr.call.keeps_no_pointer,
  * addr_of.for_call_arg), marked on the function as it is emitted: no pass
  * runs after this that could give such a pointer a second use. */
+static void emit_mark_addressed_slots(IronLIR_Func *fn);
+/* How often each value of a function is used, and the values an address is
+ * taken in or a call is given, made on first use. */
+typedef struct {
+    bool made;
+    struct { IronLIR_ValueId key; int value; } *uses, *passed;
+} EmitUseCounts;
+/* How many jumps, branches and switch arms of the function lead to `id`. */
+static int emit_block_entries(IronLIR_Func *fn, IronLIR_BlockId id) {
+    int n = fn->block_count > 0 && fn->blocks[0]->id == id;
+    for (int b = 0; b < fn->block_count; b++) {
+        IronLIR_Block *k = fn->blocks[b];
+        IronLIR_Instr *t = k->instr_count > 0 ? k->instrs[k->instr_count - 1] : NULL;
+        if (!t) continue;
+        if (t->kind == IRON_LIR_JUMP) {
+            n += t->jump.target == id;
+        } else if (t->kind == IRON_LIR_BRANCH) {
+            n += (t->branch.then_block == id) + (t->branch.else_block == id);
+        } else if (t->kind == IRON_LIR_SWITCH) {
+            n += t->sw.default_block == id;
+            for (int c = 0; c < t->sw.case_count; c++) n += t->sw.case_blocks[c] == id;
+        }
+    }
+    return n;
+}
+/* Whether `addr` (the ADDR_OF at `ii` of block `bi`) makes a pointer into a
+ * narrowed value that is read only in the instructions that follow it, in
+ * its block or in one that is entered only from there, with
+ * nothing in between that could leave the place null or give it another
+ * value: a call, a release, a store of anything but a number or a Bool. An
+ * inlined callee that reads its pointer parameter is the usual one; the
+ * lookup of a generation would be most of what it costs. */
+static bool emit_pointer_is_short_lived(IronLIR_Func *fn, int bi, int ii, EmitUseCounts *counts) {
+    IronLIR_Block *blk = fn->blocks[bi];
+    IronLIR_Instr *addr = blk->instrs[ii];
+    bool narrowed = false;
+    for (IronLIR_ValueId v = addr->addr_of.target; v != IRON_LIR_VALUE_INVALID && !narrowed; ) {
+        IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+        v = iron_lir_pinned_place_below(fn, v, &element);
+        IronLIR_Instr *ed = element != IRON_LIR_VALUE_INVALID ? emit_def_instr(fn, element) : NULL;
+        narrowed = v != IRON_LIR_VALUE_INVALID && !(ed && ed->kind == IRON_LIR_GET_INDEX);
+    }
+    if (!narrowed) return false;
+    if (!counts->made) {
+        counts->made = true;
+        for (int b = 0; b < fn->block_count; b++) {
+            for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+                IronLIR_Instr *in = fn->blocks[b]->instrs[i];
+                bool passes = in->kind == IRON_LIR_ADDR_OF || in->kind == IRON_LIR_CALL ||
+                              in->kind == IRON_LIR_MAKE_CLOSURE || in->kind == IRON_LIR_SPAWN ||
+                              in->kind == IRON_LIR_PARALLEL_FOR || in->kind == IRON_LIR_SLICE;
+                IronLIR_Operands ops = iron_lir_operands(in);
+                IronLIR_ValueId o;
+                while (iron_lir_next_operand(&ops, &o)) {
+                    ptrdiff_t at = hmgeti(counts->uses, o);
+                    if (at >= 0) counts->uses[at].value++;
+                    else hmput(counts->uses, o, 1);
+                    if (passes) hmput(counts->passed, o, 1);
+                }
+            }
+        }
+    }
+    ptrdiff_t ua = hmgeti(counts->uses, addr->id);
+    int left = ua >= 0 ? counts->uses[ua].value : 0;
+    int followed = 0;
+    for (int i = ii + 1; i < blk->instr_count && left > 0; i++) {
+        IronLIR_Instr *in = blk->instrs[i];
+        /* On into the block that is only reached from here (the body of
+         * an inlined callee). */
+        if (in->kind == IRON_LIR_JUMP) {
+            IronLIR_Block *to = NULL;
+            for (int b = 0; b < fn->block_count && !to; b++)
+                if (fn->blocks[b]->id == in->jump.target) to = fn->blocks[b];
+            if (!to || ++followed > 8 || emit_block_entries(fn, to->id) != 1) return false;
+            blk = to;
+            i = -1;
+            continue;
+        }
+        IronLIR_ValueId stored = IRON_LIR_VALUE_INVALID;
+        int here = 0;
+        IronLIR_Operands ops = iron_lir_operands(in);
+        IronLIR_ValueId o;
+        while (iron_lir_next_operand(&ops, &o)) here += o == addr->id;
+        switch ((int)in->kind) {
+            case IRON_LIR_GENCHECK:
+            case IRON_LIR_PTR_LOAD:
+                break;
+            case IRON_LIR_GET_FIELD:
+                /* A number read out of what it points to, not a place in
+                 * it that is given on. */
+                if (here && (!in->type || !(iron_type_is_numeric(in->type) || in->type->kind == IRON_TYPE_BOOL) ||
+                             hmgeti(counts->passed, in->id) >= 0))
+                    return false;
+                break;
+            case IRON_LIR_STORE:     stored = in->store.value; break;
+            case IRON_LIR_SET_FIELD: stored = in->field.value; break;
+            case IRON_LIR_CONST_INT:
+            case IRON_LIR_CONST_FLOAT:
+            case IRON_LIR_CONST_BOOL:
+            case IRON_LIR_ADD:
+            case IRON_LIR_SUB:
+            case IRON_LIR_MUL:
+            case IRON_LIR_EQ:
+            case IRON_LIR_NEQ:
+            case IRON_LIR_LT:
+            case IRON_LIR_LTE:
+            case IRON_LIR_GT:
+            case IRON_LIR_GTE:
+            case IRON_LIR_ALLOCA:
+            case IRON_LIR_LOAD:
+            case IRON_LIR_CAST:
+            case IRON_LIR_GET_INDEX:
+            case IRON_LIR_ADDR_OF:
+            case IRON_LIR_FUNC_REF:
+                if (here) return false;
+                break;
+            default:
+                return false;
+        }
+        if (stored != IRON_LIR_VALUE_INVALID) {
+            Iron_Type *st = emit_get_value_type(fn, stored);
+            if (stored == addr->id || !st || !(iron_type_is_numeric(st) || st->kind == IRON_TYPE_BOOL))
+                return false;
+        }
+        left -= here;
+    }
+    return left == 0;
+}
+
 static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
+    emit_mark_addressed_slots(fn);
     struct { IronLIR_ValueId key; int value; } *uses = NULL;
     bool counted = false;
+    EmitUseCounts counts = {0};
     for (int bi = 0; bi < fn->block_count; bi++) {
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind == IRON_LIR_ADDR_OF) in->addr_of.for_call_arg = false;
+            if (in->kind == IRON_LIR_ADDR_OF) {
+                in->addr_of.for_call_arg = false;
+                in->addr_of.value_stays = false;
+                in->addr_of.short_lived = emit_pointer_is_short_lived(fn, bi, ii, &counts);
+            }
             if (in->kind == IRON_LIR_CALL) in->call.keeps_no_pointer = false;
         }
     }
@@ -1429,6 +1586,7 @@ static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
             const char *cname = in->call.func_decl ? in->call.func_decl->name
                               : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
             IronLIR_Func *cf = NULL;
+            bool value_stays = false;
             for (int i = 0; cname && ctx->module && i < ctx->module->func_count; i++) {
                 IronLIR_Func *f = ctx->module->funcs[i];
                 if (f->name && strcmp(f->name, cname) == 0) { cf = f; break; }
@@ -1438,8 +1596,10 @@ static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
                     ctx->call_summaries = iron_lir_compute_func_summaries(ctx->module);
                     ctx->call_summaries_made = true;
                 }
-                in->call.keeps_no_pointer =
-                    !iron_lir_func_summary_lookup((IronLIR_FuncSummaryEntry *)ctx->call_summaries, cname).keeps_pointer;
+                IronLIR_FuncSummary sm =
+                    iron_lir_func_summary_lookup((IronLIR_FuncSummaryEntry *)ctx->call_summaries, cname);
+                in->call.keeps_no_pointer = !sm.keeps_pointer;
+                value_stays = !sm.keeps_pointer && !sm.ends_payload && !sm.may_free && !sm.may_spawn;
             }
             for (int ai = 0; ai < in->call.arg_count && ai < 64; ai++) {
                 if ((in->call.self_by_addr && ai == 0) ||
@@ -1480,10 +1640,82 @@ static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
                     if (uc < 0 || uses[uc].value != 1) continue;
                 }
                 d->addr_of.for_call_arg = in->call.keeps_no_pointer;
+                d->addr_of.value_stays = value_stays;
             }
         }
     }
     hmfree(uses);
+    hmfree(counts.uses);
+    hmfree(counts.passed);
+}
+
+/* The local slot the place `v` lies in, through fields, inline elements and
+ * narrowed values, or INVALID. */
+static IronLIR_ValueId emit_place_slot(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 64; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        switch ((int)d->kind) {
+            case IRON_LIR_ALLOCA:    return v;
+            case IRON_LIR_LOAD:      v = d->load.ptr; break;
+            case IRON_LIR_CAST:      v = d->cast.value; break;
+            case IRON_LIR_GET_FIELD: v = d->field.object; break;
+            case IRON_LIR_GET_INDEX: v = d->index.array; break;
+            default:                 return IRON_LIR_VALUE_INVALID;
+        }
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* Mark the local slots no pointer is made into (alloca.never_addressed): a
+ * store to one ends no generation. A place in the slot is given by its
+ * address to a pointer, a call (a receiver, a `var` argument, a view), a
+ * slice and what shares the slot with a closure or a task; every other
+ * instruction reads the value, unless it is given the slot itself. */
+static void emit_mark_addressed_slots(IronLIR_Func *fn) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind == IRON_LIR_ALLOCA)
+                in->alloca.never_addressed = !in->alloca.global_name && !in->alloca.reference_param &&
+                                             !in->alloca.is_boxed && fn->capture_count == 0;
+        }
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            while (iron_lir_next_operand(&ops, &o)) {
+                IronLIR_Instr *d = emit_def_instr(fn, o);
+                bool slot_itself = d && d->kind == IRON_LIR_ALLOCA;
+                bool value_only;
+                switch ((int)in->kind) {
+                    case IRON_LIR_ADDR_OF:
+                    case IRON_LIR_CALL:
+                    case IRON_LIR_MAKE_CLOSURE:
+                    case IRON_LIR_SPAWN:
+                    case IRON_LIR_PARALLEL_FOR:
+                    case IRON_LIR_SLICE:
+                        value_only = false;
+                        break;
+                    case IRON_LIR_LOAD:
+                    case IRON_LIR_SET_FIELD:
+                    case IRON_LIR_SET_INDEX:
+                        value_only = true;
+                        break;
+                    case IRON_LIR_STORE:
+                        value_only = o == in->store.ptr || !slot_itself;
+                        break;
+                    default:
+                        value_only = !slot_itself;
+                        break;
+                }
+                if (value_only) continue;
+                IronLIR_ValueId slot = emit_place_slot(fn, o);
+                IronLIR_Instr *a = slot != IRON_LIR_VALUE_INVALID ? emit_def_instr(fn, slot) : NULL;
+                if (a) a->alloca.never_addressed = false;
+            }
+        }
 }
 
 /* The address a call argument lends: the ADDR_OF behind a checked pointer
@@ -1738,6 +1970,22 @@ static void emit_capture_val(Iron_StrBuf *sb, IronLIR_ValueId cap_vid, EmitCtx *
         }
     }
     emit_val(sb, cap_vid);
+}
+
+/* A captured `heap` or arena binding captured again by a body inside the
+ * body: the environment's own entry, which is the handle (or the pointer to
+ * the cell that holds it, for a `var`), and not the object behind it. Read
+ * as a place the entry gives the address of the object, which the inner
+ * environment then kept and released as a cell (#2660). */
+static bool emit_handle_recapture(Iron_StrBuf *sb, IronLIR_ValueId cap_vid,
+                                  const Iron_CaptureEntry *cap, EmitCtx *ctx) {
+    if (!cap->is_heap_handle || !ctx->capture_alias_map) return false;
+    ptrdiff_t i = hmgeti(ctx->capture_alias_map, cap_vid);
+    if (i < 0) return false;
+    const Iron_CaptureEntry *outer = &ctx->current_captures[ctx->capture_alias_map[i].value];
+    if (!outer->is_heap_handle) return false;
+    iron_strbuf_appendf(sb, "_e->%s", cap_c_name(outer->name, ctx));
+    return true;
 }
 
 static void emit_capture_rhs(Iron_StrBuf *sb, IronLIR_ValueId cap_vid,
@@ -2131,6 +2379,37 @@ static const char *column_object(EmitCtx *ctx, Iron_Type *t) {
     return shgeti(ctx->soa_object_types, name) >= 0 ? name : NULL;
 }
 
+/* The question of #2384 (IRON_LENT_HIT) for the receiver `self_c` of the
+ * method that is being written, as an expression. A receiver that may name
+ * a row of a list kept in columns is asked about in the columns as well
+ * (#3066): its address is that of the copy gathered for this call, and the
+ * value an operation reads was recorded behind the address it was lent
+ * under and where the row lies (`Iron_List_<T>_lent_copy_guard_ref`). */
+static void emit_lent_list_hit(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, const char *self_c) {
+    Iron_Type *self_t = fn->param_count > 0 ? fn->params[0].type : NULL;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    const char *row = column_object(ctx, self_t);
+    if (row)
+        iron_strbuf_appendf(sb, "(IRON_LENT_HIT(%s, sizeof(*%s)) || "
+                                "(atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 && "
+                                "Iron_List_%s_lent_holds(%s)))", self_c, self_c, row, self_c);
+    else
+        iron_strbuf_appendf(sb, "IRON_LENT_HIT(%s, sizeof(*%s))", self_c, self_c);
+}
+
+/* The same as a statement: the program stops when the answer is yes. */
+static void emit_lent_list_check(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, const char *self_c) {
+    Iron_Type *self_t = fn->param_count > 0 ? fn->params[0].type : NULL;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    if (!column_object(ctx, self_t)) {
+        iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+        return;
+    }
+    iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_AT(");
+    emit_lent_list_hit(sb, ctx, fn, self_c);
+    iron_strbuf_appendf(sb, ");\n");
+}
+
 /* A lent SoA row is materialized from its columns at the point of a value read. */
 static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
                             IronLIR_ValueId pointer) {
@@ -2196,8 +2475,60 @@ static bool emit_column_field_addr(Iron_StrBuf *sb, IronLIR_Func *fn,
     return true;
 }
 
+/* The C name of the address a by-value parameter of type `M?` was given,
+ * with `M` declared `nocopy`, when `vid` is that parameter, its slot or a
+ * read of either, here or in a lambda or a task that borrows it: NULL for
+ * any other value. The address may be that of a plain `M` (#3180,
+ * IRON_LENT_PLAIN_BIT): given on or captured, it goes as it came, and the
+ * optional is read through the macros beside that bit. */
+static const char *emit_lent_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId vid) {
+    for (int depth = 0; depth < 8; depth++) {
+        if (vid != IRON_LIR_VALUE_INVALID && vid >= 1 && vid <= (IronLIR_ValueId)fn->param_count)
+            return fn->param_is_lent && fn->param_is_lent[vid - 1] &&
+                   iron_type_lends_plain(fn->params[vid - 1].type) ? emit_vname(vid) : NULL;
+        IronLIR_Instr *in = emit_def_instr(fn, vid);
+        if (!in) return NULL;
+        if (in->kind == IRON_LIR_LOAD) {
+            if (!iron_type_lends_plain(in->type)) return NULL;
+            vid = in->load.ptr;
+            continue;
+        }
+        if (in->kind != IRON_LIR_ALLOCA) return NULL;
+        ptrdiff_t ca = ctx->capture_alias_map ? hmgeti(ctx->capture_alias_map, vid) : -1;
+        if (ca >= 0) {
+            const Iron_CaptureEntry *cap = &ctx->current_captures[ctx->capture_alias_map[ca].value];
+            if (!cap->is_borrowed || cap->is_mutable || cap->is_heap_handle || !iron_type_lends_plain(cap->type))
+                return NULL;
+            const char *name = cap_c_name(cap->name, ctx);
+            size_t len = strlen(name) + 5;
+            char *at = iron_arena_alloc(ctx->arena, len, 1);
+            if (!at) iron_oom_abort("emit_c: lent optional");
+            snprintf(at, len, "_e->%s", name);
+            return at;
+        }
+        ptrdiff_t pa = ctx->param_alias_ids ? hmgeti(ctx->param_alias_ids, vid) : -1;
+        if (pa < 0) return NULL;
+        vid = ctx->param_alias_ids[pa].value;
+    }
+    return NULL;
+}
+
+/* The address of an argument or a capture that is lent: emit_place_addr,
+ * but of such a parameter the address it was given. */
+static void emit_given_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
+    const char *lent = emit_lent_optional(fn, ctx, vid);
+    if (lent) iron_strbuf_appendf(sb, "%s", lent);
+    else emit_place_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
+}
+
 static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                             IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
+    const char *lent = emit_lent_optional(fn, ctx, vid);
+    if (lent) {
+        iron_strbuf_appendf(sb, "IRON_LENT_PLACE(%s)", lent);
+        return;
+    }
     {
         /* The payload of a null-checked T? binding is addressed inside the
          * binding's own storage, so a mutating call or field write reaches
@@ -2474,6 +2805,10 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
 
 static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                IronLIR_ValueId vid, IronLIR_BlockId use_block_id) {
+    if (vid != IRON_LIR_VALUE_INVALID && vid == ctx->round_bytes_of) {
+        iron_strbuf_appendf(sb, "((const char *)&_rv + _ro)");   /* (`$lent_guard` of a round) */
+        return;
+    }
     emit_place_addr(sb, fn, ctx, vid, use_block_id, false);
 }
 
@@ -2540,8 +2875,8 @@ static IronLIR_Instr *emit_lent_unguard_columns(EmitCtx *ctx, IronLIR_Func *fn, 
         IronLIR_Block *blk = fn->blocks[bi];
         for (int ii = 0; ii < blk->instr_count; ii++) {
             IronLIR_Instr *in = blk->instrs[ii];
-            if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 2 ||
-                in->call.args[1] != key)
+            if (!in || in->kind != IRON_LIR_CALL || in->call.func_decl ||
+                (in->call.arg_count != 2 && in->call.arg_count != 3) || in->call.args[1] != key)
                 continue;
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             if (!ref || ref->kind != IRON_LIR_FUNC_REF || !ref->func_ref.func_name ||
@@ -2659,6 +2994,68 @@ static IronLIR_ValueId emit_elem_list(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Va
     if (emit_is_optional_unwrap(fn, d) || emit_is_iface_object_view(fn, d, NULL, NULL, NULL))
         return emit_elem_list(ctx, fn, d->cast.value, depth + 1);
     return IRON_LIR_VALUE_INVALID;
+}
+
+/* iron_lir_view_inline_source, when no handle or pointer is on the way (a
+ * `heap` binding is a slot typed as its value). */
+static IronLIR_ValueId emit_view_inline_source(IronLIR_Func *fn, IronLIR_ValueId view, bool *sliced) {
+    IronLIR_ValueId source = iron_lir_view_inline_source(fn, view, sliced);
+    IronLIR_ValueId at = source;
+    for (int depth = 0; at != IRON_LIR_VALUE_INVALID && depth < 40; depth++) {
+        if (fn->is_mut_receiver_method && at == 1) break;
+        if (emit_val_is_any_fat_ptr(fn, at)) return IRON_LIR_VALUE_INVALID;
+        IronLIR_Instr *in = emit_def_instr(fn, at);
+        if (!in) break;
+        if (in->kind == IRON_LIR_LOAD) at = in->load.ptr;
+        else if (in->kind == IRON_LIR_GET_FIELD) at = in->field.object;
+        else if (in->kind == IRON_LIR_GET_INDEX) at = in->index.array;
+        else break;
+    }
+    return source;
+}
+
+/* Whether the value `v` is a handle or a pointer: a method called on it runs
+ * on what lies behind it. */
+static bool emit_val_is_handle(IronLIR_Func *fn, IronLIR_ValueId v) {
+    const Iron_Type *t = emit_get_value_type(fn, v);
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR)) || emit_val_is_any_fat_ptr(fn, v);
+}
+
+/* Whether the place `v` is (a field or an inline element of) an element
+ * reached through a view whose storage is not known here: a list may have
+ * lent it, so its address is lent to one call, as emit_elem_list says of
+ * an element named by its list (#2998). */
+static bool emit_elem_in_view(IronLIR_Func *fn, IronLIR_ValueId v, int depth) {
+    IronLIR_Instr *d = emit_def_instr(fn, v);
+    if (!d || depth > 32) return false;
+    if (d->kind == IRON_LIR_GET_INDEX) {
+        const Iron_Type *at = emit_get_value_type(fn, d->index.array);
+        if (!at) return false;
+        if (at->kind == IRON_TYPE_VIEW)
+            return emit_view_inline_source(fn, d->index.array, NULL) == IRON_LIR_VALUE_INVALID;
+        if (at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded)) return false;
+        return emit_elem_in_view(fn, d->index.array, depth + 1);
+    }
+    if (d->kind == IRON_LIR_GET_FIELD) {
+        const Iron_Type *ot = emit_get_value_type(fn, d->field.object);
+        if (!ot || ot->kind == IRON_TYPE_PTR || ot->kind == IRON_TYPE_RC) return false;
+        if (emit_val_is_any_fat_ptr(fn, d->field.object)) return false;
+        return emit_elem_in_view(fn, d->field.object, depth + 1);
+    }
+    if (emit_is_optional_unwrap(fn, d) || emit_is_iface_object_view(fn, d, NULL, NULL, NULL))
+        return emit_elem_in_view(fn, d->cast.value, depth + 1);
+    return false;
+}
+
+/* Whether the place `v`, in the growable list `list` (emit_elem_list), is
+ * an element of a list of interface values itself, which is lent by its
+ * position in the order of the list (emit_receiver_addr). A part of an
+ * element is lent by its address in the array of its implementor. */
+static bool emit_is_split_row(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId list) {
+    IronLIR_Instr *d = emit_def_instr(fn, v);
+    return d && d->kind == IRON_LIR_GET_INDEX && d->index.array == list &&
+           hmgeti(ctx->split_collection_ids, list) >= 0;
 }
 
 /* Whether place `v` lies in the payload of a narrowed binding (a `T?`
@@ -3061,6 +3458,53 @@ static void emit_ensure_iface_drop_ref(EmitCtx *ctx, const Iron_Type *it) {
     iron_strbuf_free(&arms);
 }
 
+/* `<I>_replaced_ref(p, to)`: the value in a place that may be given as a
+ * descriptor leaves it before the place is assigned (#2805), to be
+ * released out of `to` afterwards. The object of a concrete type a `var`
+ * parameter was bound to is moved from where it lies. An element given by
+ * its position is moved out and released by the assignment itself, in
+ * that order (`Iron_SplitList_<I>_set`): `to` then holds the descriptor,
+ * whose release does nothing. */
+static void emit_ensure_iface_replaced_ref(EmitCtx *ctx, const Iron_Type *it) {
+    Iron_IfaceEntry *e = it && it->kind == IRON_TYPE_INTERFACE && it->interface.decl
+                         ? iron_iface_lookup(ctx->iface_reg, it->interface.decl->name) : NULL;
+    if (!e) return;
+    const char *ic = emit_type_to_c((Iron_Type *)it, ctx);
+    char done[600];
+    snprintf(done, sizeof(done), "%s:replacedref", ic);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], done) == 0) return;
+    char *name_copy = iron_arena_strdup(ctx->arena, done, strlen(done));
+    if (!name_copy) iron_oom_abort("emit_c.c:emit_ensure_iface_replaced_ref");
+    arrput(ctx->emitted_lent, name_copy);
+    Iron_StrBuf *sb = &ctx->lifted_funcs;
+    iron_strbuf_appendf(sb, "static void %s_replaced_ref(%s *p, %s *to) {\n    switch ((unsigned)p->tag) {\n",
+                        ic, ic, ic);
+    for (int j = 0; j < e->impl_count; j++) {
+        Iron_IfaceImpl *im = &e->impls[j];
+        if (!im->is_alive || !im->decl) continue;
+        const char *impl_t = emit_mangle_name(im->type_name, ctx->arena);
+        const char *member = emit_c_user_identifier(im->type_name, ctx->arena);
+        bool ind = iface_variant_is_indirect(ctx, ic, im->type_name);
+        iron_strbuf_appendf(sb, "    case IRON_IFACE_REF | %s_TAG_%s:\n        to->tag = %s_TAG_%s;\n",
+                            ic, member, ic, member);
+        if (!od_needs_drop(ctx, im->decl)) {
+            iron_strbuf_appendf(sb, "        iron_mem_set(&to->data, 0, sizeof(to->data));\n        return;\n");
+            continue;
+        }
+        if (ind)
+            iron_strbuf_appendf(sb, "        to->data.%s = (%s *)iron_mem_alloc(sizeof(%s));\n"
+                                    "        if (!to->data.%s) iron_oom_abort(\"%s\");\n",
+                                member, impl_t, impl_t, member, ic);
+        const char *cols = emit_object_in_columns(ctx, im->type_name);
+        if (cols) iron_strbuf_appendf(sb, "        Iron_List_%s_replaced_ref(", cols);
+        else iron_strbuf_appendf(sb, "        IRON_REPLACED(");
+        iron_strbuf_appendf(sb, "%s_ref_%s(p), %sto->data.%s, to);\n        return;\n",
+                            ic, member, ind ? "" : "&", member);
+    }
+    iron_strbuf_appendf(sb, "    default: IRON_REPLACED(p, to, to); return;\n    }\n}\n\n");
+}
+
 /* The place of the hold with key `key` when it may be a descriptor
  * (emit_note_held_refs), or IRON_LIR_VALUE_INVALID. */
 static IronLIR_ValueId emit_held_ref_place(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId key) {
@@ -3409,29 +3853,39 @@ static bool emit_param_writes(EmitCtx *ctx, IronLIR_Func *callee, int k) {
     return how != 0;
 }
 
+/* The method part of the function name `name` when it is a method of the
+ * type `type` (`<type>_<method>`, the type in any case: the name of a
+ * function may spell it in lower case), else NULL. Written out because
+ * strncasecmp is POSIX and the Windows C library does not have it. */
+static const char *emit_method_of_type(const char *name, const char *type) {
+    for (; *type; name++, type++) {
+        if (tolower((unsigned char)*name) != tolower((unsigned char)*type)) return NULL;
+    }
+    return *name == '_' ? name + 1 : NULL;
+}
+
 /* May the method `name` of the interface `t` (the call names the
- * dispatcher, `<interface>_<method>`) write inside such a part of its
+ * dispatcher, iron_lir_dispatcher_name) write inside such a part of its
  * receiver? No, when every implementor's method is readonly (it is given
  * the receiver by value) and writes nothing through it. */
 static bool emit_iface_method_writes(EmitCtx *ctx, const Iron_Type *t, const char *name, int k) {
     if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !ctx->iface_reg || !name) return true;
     Iron_IfaceEntry *e = iron_iface_lookup(ctx->iface_reg, t->interface.decl->name);
     if (!e || e->library_abi || !t->interface.decl->name) return true;
-    if (strncmp(name, "Iron_", 5) == 0) name += 5;
-    size_t il = strlen(t->interface.decl->name);
-    if (strncasecmp(name, t->interface.decl->name, il) != 0 || name[il] != '_') return true;
-    const char *method = name + il + 1;
+    size_t iface_len = iron_lir_dispatcher_iface_len(name);
+    if (iface_len == 0) return true;
+    const char *method = name + iface_len + 1;
     for (int j = 0; j < e->impl_count; j++) {
         Iron_IfaceImpl *im = &e->impls[j];
         if (!im->type_name) return true;
-        size_t tl = strlen(im->type_name);
         IronLIR_Func *f = NULL;
         for (int i = 0; !f && i < ctx->module->func_count; i++) {
             IronLIR_Func *c = ctx->module->funcs[i];
             const char *cn = c && c->name ? c->name : NULL;
             if (!cn) continue;
             if (strncmp(cn, "Iron_", 5) == 0) cn += 5;
-            if (strncasecmp(cn, im->type_name, tl) == 0 && cn[tl] == '_' && strcmp(cn + tl + 1, method) == 0)
+            const char *cm = emit_method_of_type(cn, im->type_name);
+            if (cm && strcmp(cm, method) == 0)
                 f = c;
         }
         if (!f) {
@@ -3582,6 +4036,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
              * of a value): `show(g, change(self))` in a method of `g`. */
             if (collect && in->kind == IRON_LIR_FUNC_REF && in->func_ref.func_name &&
                 in->func_ref.func_name[0] == '$' && strcmp(in->func_ref.func_name, "$drop") != 0 &&
+                strncmp(in->func_ref.func_name, "$replaced", 9) != 0 &&
                 strcmp(in->func_ref.func_name, "$copy") != 0)
                 ctx->lent_change_cached = false;
             IronLIR_Operands ops = iron_lir_operands(in);
@@ -3638,6 +4093,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                  * of a function value, a method of a list, a map or a set
                  * that reads it. */
                 bool reader = name && (strcmp(name, "$drop") == 0 || strcmp(name, "$copy") == 0 ||
+                                       strncmp(name, "$replaced", 9) == 0 ||
                                        emit_name_reads_collection(name));
                 /* A pin, a hold, a guard or a view the method takes for a
                  * call or a loop of its own writes in none. */
@@ -3647,7 +4103,7 @@ static int emit_fn_change_scan(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId r
                      strncmp(name, "$lent_", 6) == 0 || strncmp(name, "$hold_", 6) == 0 ||
                      strncmp(name, "$iter_", 6) == 0 || strncmp(name, "$loop_", 6) == 0 ||
                      strncmp(name, "$match_", 7) == 0 || strncmp(name, "$parts_", 7) == 0 ||
-                     strncmp(name, "$round_", 7) == 0))
+                     strncmp(name, "$round_", 7) == 0 || strncmp(name, "$arena_", 7) == 0))
                     break;
                 bool safe = true;
                 for (int k = 0; safe && k < in->call.arg_count; k++) {
@@ -3900,6 +4356,114 @@ static IronLIR_Instr *emit_loop_guard_of(IronLIR_Func *fn, IronLIR_ValueId slot)
     return NULL;
 }
 
+/* Whether a call that is lent the variable of a loop asks where the
+ * element is by `slot`, the slot of the loop or of its round
+ * (`$loop_guard_track`, #3042), through any number of loops. */
+static bool emit_track_read(IronLIR_Func *fn, IronLIR_ValueId slot, int depth) {
+    if (depth > 64) return true;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count != 3 ||
+                (in->call.args[0] != slot && in->call.args[2] != slot))
+                continue;
+            IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+            const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+            if (!n) continue;
+            if (in->call.args[2] == slot && strcmp(n, "$lent_guard") == 0) return true;
+            if (in->call.args[2] == slot && strcmp(n, "$loop_guard_track") == 0 &&
+                emit_track_read(fn, in->call.args[1], depth + 1))
+                return true;
+            if (in->call.args[0] == slot && strcmp(n, "$loop_guard_track_next") == 0 &&
+                emit_track_read(fn, in->call.args[2], depth + 1))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* The type of the elements of the loop whose round has the slot `round`
+ * (`$loop_guard_track`), NULL when there is none. */
+static Iron_Type *emit_track_element_type(IronLIR_Func *fn, IronLIR_ValueId round) {
+    IronLIR_ValueId loop = IRON_LIR_VALUE_INVALID;
+    for (int pass = 0; pass < 2; pass++)
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) continue;
+                if (pass == 0 ? in->call.arg_count != 3 || in->call.args[2] != round
+                              : in->call.args[1] != loop)
+                    continue;
+                IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
+                const char *n = ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
+                if (!n || strcmp(n, pass == 0 ? "$loop_guard_track_next" : "$loop_guard_track") != 0) continue;
+                if (pass == 0) {
+                    loop = in->call.args[0];
+                    continue;
+                }
+                Iron_Type *at = emit_get_value_type(fn, in->call.args[0]);
+                return at && at->kind == IRON_TYPE_ARRAY ? at->array.elem : NULL;
+            }
+        }
+    return NULL;
+}
+
+/* The read of the variable of the loop whose round has the slot `round`
+ * that `v` is, or is a part of in its bytes (hir_to_lir.c,
+ * round_track_of). The variable may be read as the element of the loop's
+ * own copy of the array it is the bytes of, so it is found by its type:
+ * no value holds one of its own type in its bytes. (The copy need not lie
+ * in a slot: its address is written as that of `v`, whose guard it is.) */
+static IronLIR_ValueId emit_track_variable(IronLIR_Func *fn, IronLIR_ValueId v, IronLIR_ValueId round) {
+    Iron_Type *et = emit_track_element_type(fn, round);
+    for (int depth = 0; et && depth < 256; depth++) {
+        Iron_Type *vt = emit_get_value_type(fn, v);
+        if (vt && iron_type_equals(vt, et)) return v;
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else if (emit_is_optional_unwrap(fn, d)) v = d->cast.value;
+        else break;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* The block of memory the place `v` lies in, as C: the buffer of the
+ * innermost list on the way to it, or the object behind the innermost
+ * handle; NULL for a place in a variable, and for one that is reached
+ * through an address, whose owner keeps it for the call. */
+static void emit_track_home(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId v) {
+    for (int depth = 0; depth < 256; depth++) {
+        IronLIR_Instr *d = emit_def_instr(fn, v);
+        if (!d) break;
+        IronLIR_ValueId below;
+        if (d->kind == IRON_LIR_GET_FIELD) below = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) below = d->index.array;
+        else if (emit_is_optional_unwrap(fn, d)) below = d->cast.value;
+        else break;
+        Iron_Type *bt = emit_get_value_type(fn, below);
+        if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
+            !bt->array.is_bounded) {
+            iron_strbuf_appendf(sb, "(");
+            emit_expr_to_buf(sb, below, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ").items");
+            return;
+        }
+        if (d->kind == IRON_LIR_GET_FIELD &&
+            ((bt && bt->kind == IRON_TYPE_RC) || emit_val_is_any_fat_ptr(fn, below))) {
+            iron_strbuf_appendf(sb, "(");
+            emit_expr_to_buf(sb, below, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, bt && bt->kind == IRON_TYPE_RC ? ")" : ").addr");
+            return;
+        }
+        v = below;
+    }
+    iron_strbuf_appendf(sb, "NULL");
+}
+
 /* The slot that names a round of a `for` loop (`$round_hold(element, key, variable)`,
  * #2218) is not written out where the hold is not: for an interface whose
  * list elements no code of the program assigns. Called after
@@ -4028,6 +4592,69 @@ static int g_addr_scope;
  * of a bounded vector takes the generation of its vector's storage, as a
  * field does, since the call sees to the element (#2848). */
 static bool g_bvec_gen_plain;
+/* Set while the generation is made for a pointer argument of a call that
+ * may leave null the optional the pointer is made into. A call pins the
+ * value of an optional it is given as a receiver or a `var` argument
+ * (#2336), and not one it is given a pointer into: that pointer is held to
+ * its generation (#2995). */
+static bool g_opt_gen_kept;
+static void emit_container_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                               IronLIR_ValueId obj, int depth);
+
+/* The generation of a pointer into the value of a narrowed place: `in` (the
+ * definition of `vid`) reads the value of an optional a null check
+ * narrowed, or an interface value as the implementor an `is` test found
+ * (#2995). The place outlives the value. An optional left null has the
+ * bytes of no value where it was, and an interface value that is replaced
+ * has another implementor there, or had this one in a block that was
+ * freed; with the generation of the place a kept pointer read either. It
+ * takes one the runtime keeps for the place: iron_opt_value_gen, live
+ * while the place holds a value, and the payload generation of an
+ * interface place (iron_payload_gen, #2105), live until it is replaced.
+ * Returns false, with nothing written, where the generation of the storage
+ * is the right one: a slot that is written once, a pointer that is gone
+ * with its call, a place in an element of a list (lent to one call with
+ * the generation of the list's pin, E0330), the binding of a match arm and
+ * the variable of a `for` loop, which keep the value. */
+static bool emit_narrowed_value_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                    IronLIR_ValueId vid, IronLIR_Instr *in, int depth) {
+    const char *iface = NULL, *impl = NULL;
+    bool iface_null = false;
+    bool is_iface = emit_is_iface_object_view(fn, in, &iface, &impl, &iface_null);
+    if (g_bvec_gen_plain && (is_iface || !g_opt_gen_kept)) return false;
+    IronLIR_ValueId place = iron_lir_pinned_place_below(fn, vid, NULL);
+    if (place == IRON_LIR_VALUE_INVALID || place != in->cast.value ||
+        !emit_vid_is_storage_path(fn, place) ||
+        emit_elem_list(ctx, fn, place, 0) != IRON_LIR_VALUE_INVALID)
+        return false;
+    IronLIR_Instr *src = emit_def_instr(fn, place);
+    if (src && src->kind == IRON_LIR_LOAD) {
+        IronLIR_Instr *slot = emit_def_instr(fn, src->load.ptr);
+        if (slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.reference_param &&
+            !emit_place_in_changeable_narrowed(fn, ctx, vid, 0))
+            return false;
+    }
+    Iron_StrBuf at = iron_strbuf_create(64);
+    emit_receiver_addr(&at, fn, ctx, place, ctx->current_block_id);
+    if (is_iface) {
+        /* (A descriptor that lends an object kept elsewhere cannot take
+         * another implementor.) */
+        const char *pl = iron_strbuf_get(&at), *v = iface_null ? ".value" : "";
+        iron_strbuf_appendf(sb, "((*%s)%s.tag & IRON_IFACE_REF ? ", pl, v);
+        emit_container_gen(sb, fn, ctx, place, depth);
+        iron_strbuf_appendf(sb, " : iron_payload_gen((const void *)&(*%s)%s, ", pl, v);
+        emit_container_gen(sb, fn, ctx, place, depth);
+        iron_strbuf_appendf(sb, "))");
+    } else {
+        iron_strbuf_appendf(sb, "iron_opt_value_gen((const void *)");
+        emit_optional_flag(sb, fn, ctx, place);
+        iron_strbuf_appendf(sb, ", ");
+        emit_container_gen(sb, fn, ctx, place, depth);
+        iron_strbuf_appendf(sb, ")");
+    }
+    iron_strbuf_free(&at);
+    return true;
+}
 
 /* The generation of the storage behind `obj` when a field or inline element
  * of obj is addressed. */
@@ -4079,6 +4706,7 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         return;
     }
     if (emit_is_optional_unwrap(fn, in) || emit_is_iface_object_view(fn, in, NULL, NULL, NULL)) {
+        if (emit_narrowed_value_gen(sb, fn, ctx, vid, in, depth)) return;
         emit_place_gen(sb, fn, ctx, in->cast.value, depth + 1);
         return;
     }
@@ -4174,6 +4802,38 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             emit_container_gen(sb, fn, ctx, in->index.array, depth);
             return;
         }
+        if (at && at->kind == IRON_TYPE_VIEW) {
+            /* An element of an array of this function by its other name
+             * (#2998): what the element has by the name of the array. In a
+             * bounded vector the generation of its slot; the slot is told
+             * by the address, for a view of a part starts elsewhere. */
+            bool sliced = false;
+            IronLIR_ValueId src = emit_view_inline_source(fn, in->index.array, &sliced);
+            Iron_Type *bt = src != IRON_LIR_VALUE_INVALID ? emit_get_value_type(fn, src) : NULL;
+            if (!bt) break;
+            if (!bt->array.is_bounded || g_bvec_gen_plain) {
+                emit_container_gen(sb, fn, ctx, src, depth);
+                return;
+            }
+            const char *bv_c = emit_type_to_c(bt, ctx);
+            iron_strbuf_appendf(sb, "iron_bvec_elem_gen((const void *)(");
+            emit_receiver_addr(sb, fn, ctx, src, ctx->current_block_id);
+            iron_strbuf_appendf(sb, "), (const void *)");
+            emit_receiver_addr(sb, fn, ctx, vid, ctx->current_block_id);
+            iron_strbuf_appendf(sb, ", (int64_t)(");
+            if (sliced) {
+                emit_receiver_addr(sb, fn, ctx, vid, ctx->current_block_id);
+                iron_strbuf_appendf(sb, " - ((%s *)(", bv_c);
+                emit_receiver_addr(sb, fn, ctx, src, ctx->current_block_id);
+                iron_strbuf_appendf(sb, "))->data");
+            } else {
+                emit_expr_to_buf(sb, in->index.index, fn, ctx, ctx->current_block_id, 0);
+            }
+            iron_strbuf_appendf(sb, "), ");
+            emit_container_gen(sb, fn, ctx, src, depth);
+            iron_strbuf_appendf(sb, ")");
+            return;
+        }
         break;
     }
     default:
@@ -4182,7 +4842,26 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
     iron_strbuf_appendf(sb, "%s", emit_scope_gen(fn, g_addr_scope));
 }
 
+/* The address of the flag that says whether the optional at place `v`
+ * holds a value. */
+static void emit_optional_flag(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx, IronLIR_ValueId v) {
+    const char *lent = emit_lent_optional(fn, ctx, v);
+    if (lent) {
+        iron_strbuf_appendf(sb, "IRON_LENT_FLAG(%s)", lent);
+        return;
+    }
+    iron_strbuf_appendf(sb, "&(*");
+    emit_receiver_addr(sb, fn, ctx, v, ctx->current_block_id);
+    iron_strbuf_appendf(sb, ").has_value");
+}
+
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid) {
+    /* A by-value parameter that is lent names the caller's place, which
+     * the C parameter points to. Taken for a value, a part of it was
+     * copied where it was lent on, and the next callee read the copy
+     * after the caller's value had been released (#3068). */
+    if (vid != IRON_LIR_VALUE_INVALID && vid <= (IronLIR_ValueId)fn->param_count)
+        return fn->param_is_lent && fn->param_is_lent[vid - 1];
     IronLIR_Instr *in = emit_def_instr(fn, vid);
     if (!in) return false;
     if (emit_is_optional_unwrap(fn, in) ||
@@ -4400,7 +5079,7 @@ static bool emit_bvec_method(Iron_StrBuf *sb, IronLIR_Instr *instr,
     /* An element that moves takes along the bounded vectors kept in it:
      * the slot a pointer to one of their elements points at is in another
      * vector from here on (#2848). */
-    bool moves_bvecs = iron_type_stores_bounded(bt->array.elem);
+    bool moves_bvecs = iron_type_stores_emptied(bt->array.elem);
     /* The elements are kept inline and a hold on one goes by its address
      * (an interface value lent to an operation, #2023; the element a
      * `for` arm reads, #2019): an element that moves inside the vector
@@ -4452,6 +5131,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "IRON_PAYLOAD_REPLACED(&_bv->data[_bv->len - 1]);\n", elem_c);
             emit_indent(sb, ind + 1);
         }
+        /* A call that is using the element where it is stops the program
+         * (#2483, #3000). */
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bv->len - 1, 1);\n");
+        emit_indent(sb, ind + 1);
         /* The slot holds no element from here on: the pointers made to
          * it, or into it, end (#2848). */
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(&_bv->data[_bv->len - 1], sizeof(%s));\n", elem_c);
@@ -4472,10 +5155,28 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(_bv, sizeof(*_bv)); IRON_PAYLOAD_REPLACED(_bv);\n");
             emit_indent(sb, ind + 1);
         }
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, 0, _bv->len);\n");
+        emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb, "IRON_BVEC_ELEMS_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
         emit_indent(sb, ind + 1);
         if (bvec_needs_glue(ctx, bt, false)) {
             emit_ensure_bvec_glue(ctx, bt, true);
+            if (iron_lir_drop_runs_code(ctx->module, bt)) {
+                /* The glue may run code of the program, which finds the
+                 * vector empty, as it finds a list (#2009), and may end
+                 * what the vector lies in: the elements leave the vector
+                 * first (#2805). */
+                iron_strbuf_appendf(sb, "%s _gone; IRON_REPLACED(_bv, &_gone, &_gone);\n", bv_c);
+                emit_indent(sb, ind + 1);
+                if (left_zero) {
+                    iron_strbuf_appendf(sb, "IRON_SLOT_LEFT(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
+                    emit_indent(sb, ind + 1);
+                }
+                iron_strbuf_appendf(sb, "_bv->len = 0;\n");
+                emit_indent(sb, ind + 1);
+                iron_strbuf_appendf(sb, "%s_drop(&_gone); IRON_REPLACED_END(&_gone);\n", bv_c);
+                goto bvec_cleared;
+            }
             iron_strbuf_appendf(sb, "%s_drop(_bv);\n", bv_c);
             emit_indent(sb, ind + 1);
         }
@@ -4484,6 +5185,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             emit_indent(sb, ind + 1);
         }
         iron_strbuf_appendf(sb, "_bv->len = 0;\n");
+    bvec_cleared:;
     } else if (strcmp(m, "remove") == 0) {
         iron_strbuf_appendf(sb, "int64_t _bi = ");
         emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
@@ -4515,6 +5217,11 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "%s(&_bv->data[_bi], sizeof(%s), "
                                     "\"remove\");\n", lent_check, elem_c);
         }
+        /* The element leaves and the ones behind it move down: a call
+         * that is using one of them where it is would go on with another
+         * element, so it stops the program (#3000). */
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 1);\n");
         emit_indent(sb, ind + 1);
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = _bv->data[_bi];\n");
@@ -4560,6 +5267,9 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
                                     "iron_payload_replaced(&_bv->data[_bi], "
                                     "(size_t)(_bv->len - _bi) * sizeof(%s));\n", elem_c, elem_c);
         }
+        /* (As for `remove`: the elements from the index on move up.) */
+        emit_indent(sb, ind + 1);
+        iron_strbuf_appendf(sb, "IRON_BVEC_SHIFT_CHECK(_bv, _bi, 0);\n");
         emit_indent(sb, ind + 1);
         iron_strbuf_appendf(sb,
             "iron_mem_move(&_bv->data[_bi + 1], &_bv->data[_bi], "
@@ -4576,7 +5286,8 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
         if (ends_payloads) {
             /* (The middle element of an odd number stays where it is.) */
             iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_REVERSED(_bv->data, _bv->len, sizeof(%s)); "
-                                    "IRON_PAYLOAD_REPLACED(_bv);\n", elem_c);
+                                    "iron_payload_reversed(_bv->data, (size_t)_bv->len, sizeof(%s));\n",
+                                elem_c, elem_c);
             emit_indent(sb, ind + 1);
         }
         /* The elements change places inside the vector: what is held in
@@ -4586,8 +5297,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
+        /* `len` is unsigned: without the cast an empty vector had its last
+         * index at 4294967295 (#3016). */
         iron_strbuf_appendf(sb,
-            "for (int64_t _i = 0, _j = _bv->len - 1; _i < _j; _i++, _j--) { "
+            "for (int64_t _i = 0, _j = (int64_t)_bv->len - 1; _i < _j; _i++, _j--) { "
             "%s _t = _bv->data[_i]; _bv->data[_i] = _bv->data[_j]; _bv->data[_j] = _t; }\n",
             elem_c);
     } else if (strcmp(m, "sort") == 0) {
@@ -4618,7 +5331,7 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
     if (moves_bvecs && (strcmp(m, "remove") == 0 || strcmp(m, "insert") == 0 ||
                         strcmp(m, "reverse") == 0 || strcmp(m, "sort") == 0)) {
         emit_indent(sb, ind + 1);
-        iron_strbuf_appendf(sb, "IRON_BVEC_WRITTEN(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
+        iron_strbuf_appendf(sb, "IRON_PLACE_WRITTEN(_bv->data, (size_t)_bv->len * sizeof(%s));\n", elem_c);
     }
     emit_indent(sb, ind);
     iron_strbuf_appendf(sb, "}\n");
@@ -6000,9 +6713,12 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
              * caller binding's alloca; render its address. Module-global
              * slot: already the static's address — verbatim. */
             if (instr->call.args_by_addr && instr->call.args_by_addr[i]) {
+                bool plain = instr->call.args_plain && instr->call.args_plain[i];
+                if (plain) iron_strbuf_appendf(sb, "iron_lent_plain(");
                 ctx->place_addr_checked++;
-                emit_receiver_addr(sb, fn, ctx, instr->call.args[i], use_block_id);
+                emit_given_addr(sb, fn, ctx, instr->call.args[i], use_block_id, false);
                 ctx->place_addr_checked--;
+                if (plain) iron_strbuf_appendf(sb, ")");
                 continue;
             }
             if (instr->call.self_through_handle && i == 0) {
@@ -6017,28 +6733,23 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                                    fn->value_table[arg_id])
                                   ? fn->value_table[arg_id]->type : NULL;
             bool did_wrap = false;
-            /* (A dispatcher is generated, never a function of the module:
-             * a user function whose name starts with an interface's, such
-             * as `parse_or_zero` next to `interface Parse`, had its object
-             * arguments wrapped into the interface, #672.) */
-            if (arg_type && arg_type->kind == IRON_TYPE_OBJECT &&
-                arg_type->object.decl && ctx->iface_reg &&
-                !(callee_short && emit_find_ir_func(ctx, callee_short))) {
-                /* Check if callee is an interface dispatch function */
-                for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
-                    Iron_IfaceEntry *ent = &ctx->iface_reg->map[ri].value;
-                    const char *im = emit_mangle_name(ent->iface_name, ctx->arena);
-                    size_t imlen = strlen(im);
-                    if (callee_c && strncmp(callee_c, im, imlen) == 0 &&
-                        callee_c[imlen] == '_') {
-                        /* This is an interface dispatch call — wrap the arg */
-                        iron_strbuf_appendf(sb, "%s_from_%s(",
-                            im, emit_c_user_identifier(arg_type->object.decl->name, ctx->arena));
-                        emit_iface_wrap_operand(sb, arg_id, fn, ctx, use_block_id, depth+1);
-                        iron_strbuf_appendf(sb, ")");
-                        did_wrap = true;
-                        break;
-                    }
+            /* The argument of a dispatcher: its receiver is the interface,
+             * and another argument has the type the signature gives. */
+            if (arg_type && arg_type->kind == IRON_TYPE_OBJECT && arg_type->object.decl) {
+                Iron_FuncDecl *ms = NULL;
+                Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_short, &ms);
+                const char *to = ent && i == 0 ? ent->iface_name : NULL;
+                if (ent && i > 0 && ms && i - 1 < ms->param_count) {
+                    Iron_Type *mt = ((Iron_Param *)ms->params[i - 1])->resolved_type;
+                    if (mt && mt->kind == IRON_TYPE_INTERFACE && mt->interface.decl)
+                        to = mt->interface.decl->name;
+                }
+                if (to) {
+                    iron_strbuf_appendf(sb, "%s_from_%s(", emit_mangle_name(to, ctx->arena),
+                        emit_c_user_identifier(arg_type->object.decl->name, ctx->arena));
+                    emit_iface_wrap_operand(sb, arg_id, fn, ctx, use_block_id, depth+1);
+                    iron_strbuf_appendf(sb, ")");
+                    did_wrap = true;
                 }
             }
             /* Interface wrapping for USER functions: the callee's parameter
@@ -6083,13 +6794,13 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
     /* IS_NULL / IS_NOT_NULL */
     case IRON_LIR_IS_NULL:
         iron_strbuf_appendf(sb, "(!");
-        emit_expr_to_buf(sb, instr->null_check.value, fn, ctx, use_block_id, depth+1);
-        iron_strbuf_appendf(sb, ".has_value)");
+        emit_has_value(sb, instr->null_check.value, fn, ctx, use_block_id, depth+1);
+        iron_strbuf_appendf(sb, ")");
         break;
     case IRON_LIR_IS_NOT_NULL:
         iron_strbuf_appendf(sb, "(");
-        emit_expr_to_buf(sb, instr->null_check.value, fn, ctx, use_block_id, depth+1);
-        iron_strbuf_appendf(sb, ".has_value)");
+        emit_has_value(sb, instr->null_check.value, fn, ctx, use_block_id, depth+1);
+        iron_strbuf_appendf(sb, ")");
         break;
 
     /* FUNC_REF */
@@ -6286,6 +6997,24 @@ static size_t utf8_seq_len(const unsigned char *p, size_t avail) {
     return n;
 }
 
+/* Whether hir_to_lir wrote the loops over the `[I, unordered]` lists of this
+ * type by position (#2286): every element of one is then read through the
+ * order of the list, also where the code that made it so was dropped since. */
+static bool emit_loops_by_position(EmitCtx *ctx, const Iron_Type *list) {
+    return list && list->kind == IRON_TYPE_ARRAY && list->array.elem &&
+           list->array.elem->kind == IRON_TYPE_INTERFACE &&
+           hmgeti(ctx->module->position_ifaces, (const void *)list->array.elem->interface.decl) >= 0;
+}
+
+/* A loop written one implementor after another reads by the counts of its
+ * list value, which are wrong once an element is given another implementor.
+ * hir_to_lir writes none where the program assigns an element
+ * (iron_lir_ifaces_changed_by_position); if one is found all the same the
+ * build fails here, since the loop could read freed memory. */
+static bool emit_loop_by_count_is_wrong(EmitCtx *ctx, const char *iface_c) {
+    return ctx->iface_elem_assigned && shgeti(ctx->iface_elem_assigned, iface_c) >= 0;
+}
+
 /* Is `get` the element read of a `for` loop over its list? Lowering
  * (hir_to_lir.c) gives such a loop the blocks for_pre -> for_header ->
  * for_body: for_pre reads the list's `.count`, the header branches to the
@@ -6353,7 +7082,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
  * `self_too` says that `v` itself may be the object (a store to a field
  * of `v`). The receiver of a method is left out: its head has asked, and
  * an init and a `drop` block write a value nothing reads. */
-static bool emit_type_declared_nocopy(const Iron_Type *t) {
+bool emit_type_declared_nocopy(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || !t->object.decl->is_nocopy) return false;
     const char *n = t->object.decl->name;
@@ -6373,6 +7102,15 @@ static bool emit_type_declared_nocopy(const Iron_Type *t) {
  * member are recorded there, and an element that is itself declared
  * `nocopy` is recorded as its members. The list does not grow or lose
  * elements meanwhile (its pin), so the columns stay where they are. */
+/* The address of the bytes of place `place` a guard walks. Of a parameter
+ * `M?` that may be lent a plain `M` (emit_lent_optional), whose name is
+ * `lent`, that is the address of its value: a plain place has no flag. */
+static void emit_guarded_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                              IronLIR_ValueId place, const char *lent) {
+    if (lent) iron_strbuf_appendf(sb, "&IRON_LENT_PLACE(%s)->value", lent);
+    else emit_receiver_addr(sb, fn, ctx, place, ctx->current_block_id);
+}
+
 static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                       IronLIR_Instr *col_el, IronLIR_ValueId place, Iron_Type *gt,
                                       IronLIR_ValueId key, bool single, bool listed, int ind) {
@@ -6422,7 +7160,7 @@ static void emit_converted_row_record(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx
             /* (an address: a row lent to a `var` parameter, or an object
              * where it lies) */
             iron_strbuf_appendf(sb, "; %s *_ga = (%s *)", gtc, gtc);
-            emit_receiver_addr(sb, fn, ctx, place, ctx->current_block_id);
+            emit_guarded_addr(sb, fn, ctx, place, emit_lent_optional(fn, ctx, place));
             iron_strbuf_appendf(sb, "; Iron_List_%s _gl = {0}; int64_t _gi = 0; IronRowRef _gr;\n", gtc);
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "  bool _grow = iron_row_find(_ga, &_gr); "
@@ -6456,6 +7194,27 @@ static bool emit_column_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *i
     return lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size < 0 && !lt->array.is_bounded &&
            emit_list_has_columns(ctx, lt) &&
            get_stack_array_origin(ctx, in->index.array) == IRON_LIR_VALUE_INVALID;
+}
+
+/* The store to the field `old` reads, when `drop`, in the same block,
+ * releases what the store replaces; NULL when there is none. */
+static IronLIR_Instr *emit_store_after_release(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *drop,
+                                               IronLIR_Instr *old) {
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *b = fn->blocks[bi];
+        if (b->id != ctx->current_block_id) continue;
+        int i = 0;
+        while (i < b->instr_count && b->instrs[i] != drop) i++;
+        for (i++; i < b->instr_count; i++) {
+            IronLIR_Instr *in = b->instrs[i];
+            if (in->kind == IRON_LIR_SET_FIELD)
+                return in->field.field && old->field.field &&
+                       strcmp(in->field.field, old->field.field) == 0 ? in : NULL;
+            if (in->kind == IRON_LIR_CALL) return NULL;
+        }
+        return NULL;
+    }
+    return NULL;
 }
 
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
@@ -6709,6 +7468,17 @@ static void emit_site(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, E
     }
 }
 
+/* The optional at place `v` still holds a value, or the program stops. */
+static void emit_lent_value_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                                  IronLIR_ValueId v, int indent) {
+    const char *lent = emit_lent_optional(fn, ctx, v);
+    emit_indent(sb, indent);
+    iron_strbuf_appendf(sb, "IRON_LENT_VALUE_CHECK(");
+    if (lent) iron_strbuf_appendf(sb, "%s", lent);
+    else emit_receiver_addr(sb, fn, ctx, v, ctx->current_block_id);
+    iron_strbuf_appendf(sb, ");\n");
+}
+
 /* Whether the bytes of a value of type `t` may include a String. */
 static bool type_holds_text(const Iron_Type *t, int depth) {
     if (!t || depth > 16) return true;
@@ -6768,6 +7538,14 @@ static bool emit_writes_over_text(IronLIR_Func *fn, IronLIR_Instr *instr, EmitCt
 
 void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
+    /* The value of a narrowed optional that lies where the caller keeps it
+     * (#3068): asked here, where the read is, also when the read itself is
+     * written in the expression that uses it. */
+    if (instr->kind == IRON_LIR_CAST && instr->cast.lent_value &&
+        emit_vid_is_storage_path(fn, instr->cast.value)) {
+        emit_site(sb, instr, fn, ctx);
+        emit_lent_value_check(sb, fn, ctx, instr->cast.value, ctx->indent);
+    }
     bool list_site = emit_call_is_checked_list_method(fn, ctx, instr);
     ptrdiff_t lent_before = arrlen(ctx->soa_borrows);
     bool pin_check = emit_stores_iface(fn, instr);
@@ -6778,9 +7556,10 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
     bool hold_key = store_to && store_to->kind == IRON_LIR_ALLOCA && store_to->alloca.name_hint &&
                     strcmp(store_to->alloca.name_hint, "__held_at") == 0;
     bool replaces_iface = pin_check || iron_lir_store_replaces_iface(fn, instr);
-    bool replaces_bounded = iron_lir_store_replaces_bounded(fn, instr);
+    bool replaces_emptied = iron_lir_store_replaces_emptied(fn, instr) &&
+                            !(store_to && store_to->kind == IRON_LIR_ALLOCA && store_to->alloca.never_addressed);
     bool over_text = emit_writes_over_text(fn, instr, ctx);
-    if (!hold_key && (replaces_iface || replaces_bounded || over_text)) {
+    if (!hold_key && (replaces_iface || replaces_emptied || over_text)) {
         /* Replacing an interface value whose payload a running method is
          * using as its receiver panics (iron_recv_pin): check the address of
          * the assignment's target before the assignment. */
@@ -6790,7 +7569,7 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * the instruction before it. */
         emit_site(sb, instr, fn, ctx);
         emit_instr_inner(&tmp, instr, fn, ctx);
-        g_bvec_gen_plain = false;
+        g_bvec_gen_plain = g_opt_gen_kept = false;
         const char *text = iron_strbuf_get(&tmp);
         const char *assign = NULL;
         for (const char *ln = text; ln && *ln; ) {
@@ -6835,13 +7614,14 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_PAYLOAD_REPLACED(&(%.*s));\n", (int)(eq - t), t);
             /* A pointer to an element of a bounded vector in the target
              * ends when the vector now there has no element in the slot
-             * (#2848): looked at once the value is written, where the
-             * names of the assignment are in scope. */
+             * (#2848), and one into the value of an optional there when it
+             * holds none (#2995): looked at once the value is written,
+             * where the names of the assignment are in scope. */
             const char *rest = strchr(assign, '\n');
-            if (replaces_bounded && rest) {
+            if (replaces_emptied && rest) {
                 iron_strbuf_appendf(sb, "%.*s", (int)(rest + 1 - assign), assign);
                 iron_strbuf_appendf(sb, "%.*s", (int)(t - assign), assign);
-                iron_strbuf_appendf(sb, "IRON_BVEC_WRITTEN(&(%.*s), sizeof(%.*s));\n",
+                iron_strbuf_appendf(sb, "IRON_PLACE_WRITTEN(&(%.*s), sizeof(%.*s));\n",
                                     (int)(eq - t), t, (int)(eq - t), t);
                 iron_strbuf_appendf(sb, "%s", rest + 1);
             } else {
@@ -6853,7 +7633,7 @@ void emit_instr(Iron_StrBuf *sb, IronLIR_Instr *instr,
         iron_strbuf_free(&tmp);
     } else {
         emit_instr_inner(sb, instr, fn, ctx);  /* records the site after IRON_SITE */
-        g_bvec_gen_plain = false;
+        g_bvec_gen_plain = g_opt_gen_kept = false;
     }
     if (list_site) {
         emit_indent(sb, ctx->indent);
@@ -7383,7 +8163,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (ctx->lent_change_cached)
                 iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_AT(_iron_lent_hit);\n");
             else
-                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+                emit_lent_list_check(sb, ctx, fn, self_c);
         }
     }
 
@@ -8353,6 +9133,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     const char *row = column_object(ctx, cap->type);
                     iron_strbuf_appendf(sb, "Iron_List_%s_read_ref((%s *)_e->%s);\n", row, row,
                                         cap_c_name(cap->name, ctx));
+                } else if (emit_lent_optional(fn, ctx, instr->load.ptr)) {
+                    iron_strbuf_appendf(sb, "IRON_LENT_READ(%s, _e->%s);\n",
+                                        emit_type_to_c(cap->type, ctx), cap_c_name(cap->name, ctx));
                 } else if (cap->is_mutable || cap->is_borrowed) {
                     /* var capture or nocopy borrow: dereference pointer field */
                     iron_strbuf_appendf(sb, "*_e->%s;\n", cap_c_name(cap->name, ctx));
@@ -8744,7 +9527,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
     case IRON_LIR_SET_FIELD: {
         const char *field_c = emit_c_user_member_path(instr->field.field, ctx->arena);
-        emit_nocopy_change_check(sb, fn, ctx, instr->field.object, true, ind);
+        if (ctx->store_asked == instr) ctx->store_asked = NULL;   /* (asked before the release) */
+        else emit_nocopy_change_check(sb, fn, ctx, instr->field.object, true, ind);
         /* `ps[i].field = v` on a list that may hold columns writes the
          * field's column. */
         if (ctx->soa_object_types) {
@@ -8987,7 +9771,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * element than the same read unoptimized (#1673). */
                     bool no_order = sp_arr_t && sp_arr_t->kind == IRON_TYPE_ARRAY &&
                                     sp_arr_t->array.is_unordered &&
+                                    !emit_loops_by_position(ctx, sp_arr_t) &&
                                     emit_get_index_is_for_read(fn, instr);
+                    if (no_order && emit_loop_by_count_is_wrong(ctx, sp_iface)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "#error \"unordered loop by count over elements that are assigned\"\n");
+                    }
                     if (no_order) {
                         Iron_StrBuf arr0 = iron_strbuf_create(48);
                         emit_expr_to_buf(&arr0, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -9577,14 +10366,53 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* The list an interface value lent by value was read
                      * out of may grow under its pin (#2310). */
                     bool grows = gname[1] == 'h' && instr->call.pin_grows;
+                    /* (An element given by its position, #2884.) */
+                    bool row = gname[1] == 'h' && instr->call.pin_row && emit_type_is_split_list(lt);
                     iron_strbuf_appendf(sb, "%s((const void *)(",
-                                        gname[6] == 'p' ? (grows ? "iron_list_grow_pin" : "iron_list_iter_pin")
-                                                        : (grows ? "iron_list_grow_unpin" : "iron_list_iter_unpin"));
+                                        gname[6] == 'p' ? (grows ? "iron_list_grow_pin"
+                                                           : row ? "iron_list_row_hold" : "iron_list_iter_pin")
+                                                        : (grows ? "iron_list_grow_unpin"
+                                                           : row ? "iron_list_row_unhold" : "iron_list_iter_unpin"));
                     emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                     /* A split list has one buffer per implementor: the
                      * pin is on the registry of them (#1562). */
                     iron_strbuf_appendf(sb, ").%s);\n", emit_type_is_split_list(lt) ? "_tracked" : "items");
                 }
+                break;
+            }
+            if (gname && instr->call.arg_count == 2 && strcmp(gname, "$hold_elem") == 0) {
+                /* An element of a bounded vector given by address, held
+                 * while the later operands run (#3000, hir_to_lir.c,
+                 * hold_address_place): the pin the call itself takes
+                 * ("Optional pins" below), by the address of the length,
+                 * which the end of the hold is given back. */
+                IronLIR_ValueId ov = instr->call.args[0];
+                bool place = emit_vid_is_storage_path(fn, ov);
+                emit_indent(sb, ind);
+                if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                    iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                iron_strbuf_appendf(sb, "%s = ", emit_vname(instr->id));
+                if (!place) {
+                    iron_strbuf_appendf(sb, "NULL;\n");
+                    break;
+                }
+                iron_strbuf_appendf(sb, "(void *)&(*");
+                ctx->place_addr_checked++;
+                emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
+                ctx->place_addr_checked--;
+                iron_strbuf_appendf(sb, ").len;\n");
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_bvec_pin(%s, iron_bounds_idx(", emit_vname(instr->id));
+                emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", (int64_t)*(const uint32_t *)%s, IRON_SITE));\n",
+                                    emit_vname(instr->id));
+                break;
+            }
+            if (gname && instr->call.arg_count == 1 && strcmp(gname, "$hold_elem_end") == 0) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_opt_unpin(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && (strcmp(gname, "$lent_pin") == 0 || strcmp(gname, "$lent_unpin") == 0 ||
@@ -9614,9 +10442,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * at a copy of its cell, and the operation reads the slot. */
                 bool take = emit_hold_takes(fn, ka);
                 Iron_StrBuf walk = iron_strbuf_create(256);
-                /* For the round of a `for` loop (keep_for_round) a map or
-                 * a set is pinned by its storage alone. */
-                ctx->lent_storage = strstr(gname, "_round") != NULL;
+                /* The keep of the round of a `for` loop (keep_for_round). */
+                bool round = strstr(gname, "_round") != NULL;
                 /* The cell of an interface value that is taken is guarded
                  * as the bytes of the place: by the guard of an operation
                  * (`$lent_guard`, #2390), or by that of a round, which
@@ -9625,14 +10452,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* (The copy of an array a loop owns is kept this way only
                  * for an element that holds no interface value, #2136:
                  * nothing is taken there.) */
-                ctx->lent_take_how = ctx->lent_storage ? "IRON_LENT_CELL_ROUND" : "IRON_LENT_CELL_OPERATION";
+                ctx->lent_take_how = round ? "IRON_LENT_CELL_ROUND" : "IRON_LENT_CELL_OPERATION";
                 /* An operation reads the lists of a value with parts
                  * where the owner keeps them (#2876): the walk records
                  * them. The round of a loop does not. */
-                bool ranges = !ctx->lent_storage && emit_type_lent_ranges(kt);
+                bool ranges = !round && emit_type_lent_ranges(kt);
                 emit_lent_value(ctx, &walk, kt, "(*_lent)", gname[6] == 'p', take);
                 ctx->lent_take_how = NULL;
-                ctx->lent_storage = false;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "{ %s *_lent = (%s *)", ktc, ktc);
@@ -9657,6 +10483,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                 }
+                break;
+            }
+            if (gname && strcmp(gname, "$group_order") == 0 && instr->call.arg_count == 2) {
+                /* The positions a loop over an unordered list visits, in
+                 * the order it visits them (#2286, hir_to_lir.c,
+                 * unordered_loop_by_position), into the slot given. */
+                Iron_Type *lt = emit_get_value_type(fn, instr->call.args[1]);
+                const char *order_fn = emit_split_ensure_group_order(ctx, lt);
+                emit_indent(sb, ind);
+                if (!order_fn) {
+                    iron_strbuf_appendf(sb, "#error \"order of a list that is not split\"\n");
+                    break;
+                }
+                iron_strbuf_appendf(sb, "*(Iron_List_int64_t *)");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, " = %s(", order_fn);
+                emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && ((strcmp(gname, "$loop_pin") == 0 &&
@@ -9688,9 +10532,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 const char *ktc = emit_type_to_c(kt, ctx);
                 Iron_StrBuf walk = iron_strbuf_create(256);
-                /* A map or a set is pinned by its storage alone, as for the
-                 * round of a loop over a list. */
-                ctx->lent_storage = true;
                 /* The cell the loop takes a copy of is guarded as the
                  * elements are where the array keeps them (#2891): by the
                  * guard of the loop and of its rounds where the loop has
@@ -9712,7 +10553,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_lent_value(ctx, &walk, kt, "(*_lent)", true, true);
                 else
                     emit_lent_value(ctx, &walk, kt->array.elem, "(*_lent).data[_at]", false, true);
-                ctx->lent_storage = false;
                 ctx->lent_take_how = NULL;
                 if (walk.len > 0) {
                     emit_indent(sb, ind);
@@ -9858,7 +10698,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_free(&walk);
                 break;
             }
-            if (gname && strcmp(gname, "$lent_guard") == 0 && instr->call.arg_count == 2) {
+            if (gname && strcmp(gname, "$lent_guard") == 0 &&
+                (instr->call.arg_count == 2 || instr->call.arg_count == 3)) {
                 /* The bytes a lent value was read from are guarded for the
                  * operation (#2390): a part of it that nothing keeps (an
                  * object with a `drop` block, a `nocopy` object, a lock, a
@@ -9885,6 +10726,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 bool unkept = emit_type_lent_unkept(ctx, gt);
                 if (!unkept && !converted) break;
                 bool recorded = false;
+                /* The variable of a loop over an array of fixed size or a
+                 * bounded vector (#3042): the guard and the records are
+                 * taken on its bytes as the round read them, and go to the
+                 * element below. Not on the slot of the array the loop
+                 * read, which the read of the variable may be written as:
+                 * another element can lie there by now, or none (the
+                 * optional `take()` left, #3104). */
+                IronLIR_ValueId round_var = IRON_LIR_VALUE_INVALID;
+                if (instr->call.arg_count == 3) {
+                    round_var = emit_track_variable(fn, instr->call.args[0], instr->call.args[2]);
+                    emit_indent(sb, ind);
+                    if (round_var == IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "#error \"lent guard of a round without its variable\"\n");
+                        break;
+                    }
+                    const char *rvc = emit_type_to_c(emit_get_value_type(fn, round_var), ctx);
+                    iron_strbuf_appendf(sb, "{ %s _rv = ", rvc);
+                    emit_expr_to_buf(sb, round_var, fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "; const size_t _ro = (size_t)((const char *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, " - (const char *)");
+                    emit_receiver_addr(sb, fn, ctx, round_var, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    ctx->round_bytes_of = instr->call.args[0];
+                }
                 /* A place in an element of a list that may be kept in
                  * columns (#2580): each member of the element has its own
                  * address there, in its column, and the columns move as
@@ -9922,6 +10788,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         emit_converted_row_record(sb, fn, ctx, col_el, IRON_LIR_VALUE_INVALID, gt,
                                                   instr->call.args[1], emit_type_lent_single(ctx, gt),
                                                   emit_type_lent_listed(ctx, gt), ind);
+                    if (round_var != IRON_LIR_VALUE_INVALID) {
+                        ctx->round_bytes_of = IRON_LIR_VALUE_INVALID;
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "}\n");
+                    }
                     break;
                 }
                 /* An object of a type some list keeps in columns, reached
@@ -9930,8 +10801,35 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * whose members lie in their columns and not behind the
                  * address (#2924). `_lent_guard_ref` asks when the code
                  * runs; the caller that lent the row pinned the list. */
+                /* A parameter `M?` that may be lent a plain `M` (#3180): the
+                 * place is guarded whole, or where the members of the row
+                 * lie, and what is recorded of the value is asked of the
+                 * value, where there is one. */
+                const char *lent = behind_rc ? NULL : emit_lent_optional(fn, ctx, instr->call.args[0]);
+                if (lent) {
+                    const char *guard_c = emit_type_to_c(gt, ctx);
+                    gt = gt->nullable.inner;
+                    if (unkept) {
+                        const char *row = column_object(ctx, gt);
+                        emit_indent(sb, ind);
+                        if (row) {
+                            iron_strbuf_appendf(sb, "if (IRON_LENT_IS_PLAIN(%s)) Iron_List_%s_lent_guard_ref((%s *)", lent, row, row);
+                            emit_guarded_addr(sb, fn, ctx, instr->call.args[0], lent);
+                            iron_strbuf_appendf(sb, ", (const void *)");
+                            emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                            iron_strbuf_appendf(sb, "); else ");
+                        }
+                        iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", (const void *)IRON_LENT_PLACE(%s), ", lent);
+                        if (row) iron_strbuf_appendf(sb, "sizeof(%s));\n", guard_c);
+                        else iron_strbuf_appendf(sb, "IRON_LENT_SIZE(%s));\n", lent);
+                    }
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "if (*IRON_LENT_FLAG(%s)) {\n", lent);
+                }
                 const char *row_guard = unkept && !behind_rc ? column_object(ctx, gt) : NULL;
-                if (row_guard) {
+                if (row_guard && !lent) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "Iron_List_%s_lent_guard_ref((%s *)", row_guard, row_guard);
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -9940,7 +10838,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                 }
                 if (unkept) {
-                if (!row_guard) {
+                if (!row_guard && !lent) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_lent_guard_object((const void *)");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
@@ -9993,7 +10891,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (behind_rc)
                             emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
                         else
-                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                            emit_guarded_addr(sb, fn, ctx, instr->call.args[0], lent);
                         iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
                         /* The bytes of the value itself, for an array in
                          * them whose elements change places (#2420). */
@@ -10043,12 +10941,28 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         if (behind_rc)
                             emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
                         else
-                            emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                            emit_guarded_addr(sb, fn, ctx, instr->call.args[0], lent);
                         iron_strbuf_appendf(sb, ";\n%s", iron_strbuf_get(&walk));
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "}\n");
                     }
                     iron_strbuf_free(&walk);
+                }
+                if (lent) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "}\n");
+                }
+                /* The variable of a loop over an array of fixed size or a
+                 * bounded vector (#3042): what was taken on its bytes goes
+                 * to the element, where the array has it now. */
+                if (round_var != IRON_LIR_VALUE_INVALID) {
+                    ctx->round_bytes_of = IRON_LIR_VALUE_INVALID;
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "iron_lent_guard_to_round((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[1], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)&_rv, sizeof _rv, (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, "); }\n");
                 }
                 break;
             }
@@ -10169,6 +11083,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_ValueId tv = instr->call.args[0];
                 Iron_Type *tt = emit_get_value_type(fn, tv);
                 if (!tt) break;
+                if (iron_lir_drop_runs_code(ctx->module, tt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(tt, ctx),
+                                        emit_type_to_c(tt, ctx));
+                }
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "IRON_TAKE_CHECK(");
                 emit_receiver_addr(sb, fn, ctx, tv, ctx->current_block_id);
@@ -10187,9 +11108,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 break;
             }
-            if (gname && strcmp(gname, "$match_moved") == 0 && instr->call.arg_count == 2) {
+            bool replaced = gname && strcmp(gname, "$replaced") == 0;
+            if (gname && (replaced || strcmp(gname, "$match_moved") == 0) &&
+                instr->call.arg_count == 2) {
                 /* An element about to be overwritten was copied out to be
-                 * released from the copy: holds on it move along (#1994). */
+                 * released from the copy: holds on it move along (#1994).
+                 * `$replaced` is the same for the value of a variable or a
+                 * field, and moves the bytes itself (#2805). The guards on
+                 * the value answer when it is released from the slot, as
+                 * they did for a release in the place: only an object that
+                 * runs its `drop` block stops (iron_replaced_slow). */
                 IronLIR_ValueId ma = instr->call.args[1];
                 IronLIR_Instr *min = (ma != IRON_LIR_VALUE_INVALID &&
                                       ma < (IronLIR_ValueId)arrlen(fn->value_table))
@@ -10200,7 +11128,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * address: each member is followed out of its column
                  * (#2020; `Iron_List_<T>_moved`, emit_structs.c). */
                 IronLIR_Instr *gin = emit_def_instr(fn, instr->call.args[0]);
-                if (column_object(ctx, mt) && gin && gin->kind == IRON_LIR_GET_INDEX &&
+                if (!replaced && column_object(ctx, mt) && gin && gin->kind == IRON_LIR_GET_INDEX &&
                     !(ctx->split_collection_ids &&
                       hmgeti(ctx->split_collection_ids, gin->index.array) >= 0) &&
                     emit_list_has_columns(ctx, emit_get_value_type(fn, gin->index.array)) &&
@@ -10234,7 +11162,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * an array inside a value an operation was given a copy
                  * of: it is about to be released, and the program stops
                  * before anything of it is (#2320). */
-                if (emit_type_lent_unkept(ctx, mt)) {
+                if (!replaced && emit_type_lent_unkept(ctx, mt)) {
                     emit_indent(sb, ind);
                     /* The same for an element with a `drop` block in it
                      * that a round of a `for` loop keeps, or that lies in
@@ -10252,12 +11180,83 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
                 }
+                if (iron_lir_drop_runs_code(ctx->module, mt)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(mt, ctx),
+                                        emit_type_to_c(mt, ctx));
+                }
                 emit_indent(sb, ind);
+                if (replaced) {
+                    const char *old_t = emit_type_to_c(mt, ctx);
+                    /* A list kept as a C array of the frame owns no buffer. */
+                    if (mt->kind == IRON_TYPE_ARRAY && mt->array.size < 0 && !mt->array.is_bounded &&
+                        get_stack_array_origin(ctx, instr->call.args[0]) != IRON_LIR_VALUE_INVALID) {
+                        iron_strbuf_appendf(sb, "iron_mem_set(");
+                        emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", 0, sizeof(%s));\n", old_t);
+                        break;
+                    }
+                    /* The place may be given as a descriptor (#2585) or as
+                     * a row lent out of a list kept in columns (#2924):
+                     * what it names is moved. */
+                    const char *row = column_object(ctx, mt);
+                    bool ref = emit_place_may_be_iface_ref(fn, instr->call.args[0]);
+                    if (ref) emit_ensure_iface_replaced_ref(ctx, mt);
+                    if (row) iron_strbuf_appendf(sb, "Iron_List_%s_replaced_ref(", row);
+                    else if (ref) iron_strbuf_appendf(sb, "%s_replaced_ref(", old_t);
+                    else iron_strbuf_appendf(sb, "IRON_REPLACED(");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", ");
+                    emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                    if (row || !ref) {
+                        iron_strbuf_appendf(sb, ", ");
+                        emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
+                    }
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
                 iron_strbuf_appendf(sb, "IRON_MATCH_MOVED(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", ");
                 emit_receiver_addr(sb, fn, ctx, ma, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ", sizeof(%s));\n", emit_type_to_c(mt, ctx));
+                break;
+            }
+            if (gname && strcmp(gname, "$arena_keep") == 0 && instr->call.arg_count == 1) {
+                /* The memory of the arena a view operand lies in is kept
+                 * for the operation (#3157, view_cell_keep_source). A
+                 * pointer without a generation is looked up by its
+                 * address. */
+                IronLIR_ValueId kv = instr->call.args[0];
+                Iron_Type *kt = emit_get_value_type(fn, kv);
+                if (kt && kt->kind == IRON_TYPE_NULLABLE) kt = kt->nullable.inner;
+                /* The slot of a captured heap or arena binding stands for
+                 * its entry of the environment, the handle. */
+                Iron_CaptureEntry *cap = NULL;
+                ptrdiff_t kci = ctx->capture_alias_map ? hmgeti(ctx->capture_alias_map, kv) : -1;
+                if (kci >= 0 && ctx->current_captures[ctx->capture_alias_map[kci].value].is_heap_handle)
+                    cap = &ctx->current_captures[ctx->capture_alias_map[kci].value];
+                bool fat = cap || emit_val_is_any_fat_ptr(fn, kv) ||
+                           (kt && kt->kind == IRON_TYPE_PTR && !kt->ptr.is_unchecked);
+                emit_indent(sb, ind);
+                if (!(ctx->phi_hoisted && hmgeti(ctx->phi_hoisted, instr->id) >= 0))
+                    iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+                iron_strbuf_appendf(sb, "%s = (%s)%s(", emit_vname(instr->id),
+                                    emit_type_to_c(instr->type, ctx),
+                                    fat ? "iron_arena_keep" : "iron_arena_keep_slow");
+                if (cap) iron_strbuf_appendf(sb, "%s_e->%s", cap->is_mutable ? "*" : "",
+                                             cap_c_name(cap->name, ctx));
+                else emit_expr_to_buf(sb, kv, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$arena_unkeep") == 0 && instr->call.arg_count == 1) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_arena_unkeep(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ");\n");
                 break;
             }
             if (gname && strcmp(gname, "$view_keep") == 0) {
@@ -10455,6 +11454,63 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
                 emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                 iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strncmp(gname, "$loop_guard_track", 17) == 0) {
+                /* Where the elements of such a loop are, for the calls
+                 * that are lent its variable (hir_to_lir.c,
+                 * loop_track_start, #3042). Nothing is written where no
+                 * such call is left. */
+                const char *what = gname + 17;
+                IronLIR_ValueId slot = what[0] == 0 ? instr->call.args[1] : instr->call.args[0];
+                if (strcmp(what, "_take") == 0 || !emit_track_read(fn, slot, 0)) break;
+                emit_indent(sb, ind);
+                if (strcmp(what, "_end") == 0) {
+                    iron_strbuf_appendf(sb, "IRON_LENT_UNGUARD(");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                if (strcmp(what, "_next") == 0) {
+                    iron_strbuf_appendf(sb, "iron_lent_track_next((const void *)");
+                    emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (size_t)(");
+                    emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
+                    iron_strbuf_appendf(sb, "), (const void *)");
+                    if (instr->call.arg_count == 3 && emit_track_read(fn, instr->call.args[2], 0))
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                    else
+                        iron_strbuf_appendf(sb, "NULL");
+                    iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                IronLIR_ValueId av = instr->call.args[0];
+                Iron_Type *lt = emit_get_value_type(fn, av);
+                IronLIR_ValueId var = instr->call.arg_count == 3 ? emit_track_variable(fn, av, instr->call.args[2])
+                                                                 : IRON_LIR_VALUE_INVALID;
+                if (!lt || lt->kind != IRON_TYPE_ARRAY || lt->array.size < 0 ||
+                    (var == IRON_LIR_VALUE_INVALID && !emit_vid_is_storage_path(fn, av) &&
+                     !emit_lent_param_part(fn, av)) ||
+                    (instr->call.arg_count == 3 && var == IRON_LIR_VALUE_INVALID)) {
+                    iron_strbuf_appendf(sb, "#error \"loop over an array without the place of its elements\"\n");
+                    break;
+                }
+                const char *ltc = emit_type_to_c(lt, ctx);
+                iron_strbuf_appendf(sb, "{ %s *_lg = (%s *)", ltc, ltc);
+                emit_receiver_addr(sb, fn, ctx, av, ctx->current_block_id);
+                iron_strbuf_appendf(sb, "; %s((const void *)",
+                                    instr->call.arg_count == 3 ? "iron_lent_track_part" : "iron_lent_track_span");
+                emit_receiver_addr(sb, fn, ctx, slot, ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", (const void *)_lg->data, sizeof(_lg->data[0]), (size_t)_lg->len, "
+                                        "(const void *)");
+                if (instr->call.arg_count == 3) {
+                    emit_receiver_addr(sb, fn, ctx, var, ctx->current_block_id);
+                    iron_strbuf_appendf(sb, ", (const void *)");
+                    emit_receiver_addr(sb, fn, ctx, instr->call.args[2], ctx->current_block_id);
+                } else {
+                    emit_track_home(sb, fn, ctx, av);
+                }
+                iron_strbuf_appendf(sb, ", %s); }\n", emit_lent_objects_fn(ctx, lt->array.elem));
                 break;
             }
             if (gname && strncmp(gname, "$loop_guard", 11) == 0) {
@@ -10662,7 +11718,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * keeps is not released in the list during the round
                      * (#2320). */
                     emit_lent_guard_element(sb, ctx, fn, kt, el->index.array, el->index.index, ka,
-                                            true, false, ind);
+                                            false, false, ind);
                 } else {
                     iron_strbuf_appendf(sb, "{ void *_mp = iron_match_unhold((const void *)");
                     emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -10772,8 +11828,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     if (kt != kit) iron_strbuf_appendf(sb, ").value");
                     iron_strbuf_appendf(sb, ").data, sizeof(((%s *)0)->data));\n", nkc);
-                    /* A large implementor lies outside those bytes and is
-                     * read where it is: its cell is recorded (#2891). */
+                    /* A large implementor lies outside those bytes: its
+                     * cell is recorded (#2891). */
                     if (emit_ensure_iface_lent_cells(ctx, kit)) {
                         const char *nktc = emit_type_to_c(kt, ctx);
                         emit_indent(sb, ind);
@@ -10930,7 +11986,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * the end of the hold. */
                     bool refp = kt == kit && emit_held_ref_place(ctx, fn, ka) != IRON_LIR_VALUE_INVALID;
                     if (refp) {
-                        const char *rsfx = emit_ensure_iface_lent_ref_glue(ctx, kit);
+                        emit_ensure_iface_lent_glue(ctx, kit, true);
                         emit_ensure_iface_ref_glue(ctx, kit);
                         emit_indent(sb, ind);
                         if (hold) {
@@ -10946,13 +12002,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                             iron_strbuf_appendf(sb, ");\n");
                             emit_indent(sb, ind + 1);
-                            iron_strbuf_appendf(sb, "%s_lent_take%s((%s *)", kc, rsfx, kc);
+                            /* (The lists the value owns are read where
+                             * the object keeps them, as those of a value
+                             * in its own place are below: recorded under
+                             * the key, #2876, #3066.) */
+                            bool ref_ranges = !instr->call.subject_hold;
+                            if (ref_ranges) {
+                                iron_strbuf_appendf(sb, "iron_lent_walk_key = (const void *)");
+                                emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                                iron_strbuf_appendf(sb, "; ");
+                            }
+                            iron_strbuf_appendf(sb, "%s_lent_take((%s *)", kc, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
                             /* (The implementor itself is guarded by
                              * `_lent_ref_guard` below as well; the guard
                              * of the take reaches a cell held inside it,
                              * #2891.) */
-                            iron_strbuf_appendf(sb, ", IRON_LENT_CELL_OPERATION);\n");
+                            iron_strbuf_appendf(sb, ", IRON_LENT_CELL_OPERATION);%s\n",
+                                                ref_ranges ? " iron_lent_walk_key = NULL;" : "");
                             emit_indent(sb, ind + 1);
                             iron_strbuf_appendf(sb, "iron_match_hold(%s_lent_ref_place((%s *)", kc, kc);
                             emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
@@ -10968,9 +12035,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "} else {\n");
                         } else {
-                            iron_strbuf_appendf(sb, "if (_hd%u) %s_lent_untake%s((%s *)", (unsigned)ka, kc, rsfx, kc);
+                            iron_strbuf_appendf(sb, "if (_hd%u) { %s_lent_untake((%s *)", (unsigned)ka, kc, kc);
                             emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
-                            iron_strbuf_appendf(sb, ");\n");
+                            iron_strbuf_appendf(sb, "); IRON_LENT_RANGES_END(");
+                            emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
+                            iron_strbuf_appendf(sb, "); }\n");
                             emit_indent(sb, ind);
                             iron_strbuf_appendf(sb, "else\n");
                         }
@@ -10982,9 +12051,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * recorded for the hold and a method that changes the
                      * object there stops the program (#2384,
                      * IRON_LENT_LIST_CHANGE_CHECK). The cell of one that
-                     * is or holds an object declared `nocopy` is not
-                     * copied (emit_iface_lent_takes) and is recorded the
-                     * same way: a method that changes it there stops the
+                     * is or holds an object declared `nocopy` is recorded
+                     * the same way: a method that changes it there stops the
                      * program as for one that lies in the bytes (#2891,
                      * IRON_LENT_CHANGE_CHECK).
                      * The subject of a type match is not recorded against
@@ -11078,9 +12146,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * hold is armed stops the program (#2320). A
                          * variant kept behind a pointer lies outside these
                          * bytes: it is copied, and `_lent_take` guards the
-                         * cell the same way (#2891); one that is or holds
-                         * an object declared `nocopy` is read where it is,
-                         * and its cell was recorded above. */
+                         * cell the same way (#2891). */
                         emit_indent(sb, ind);
                         iron_strbuf_appendf(sb, "iron_lent_guard((const void *)");
                         emit_receiver_addr(sb, fn, ctx, ka, ctx->current_block_id);
@@ -11351,6 +12417,35 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(sb, ";\n");
                 break;
             }
+            /* The globals end where they lie (`__iron_module_deinit`,
+             * #2805): `$ending` before the first, `$ended` after each. */
+            if (gname && strcmp(gname, "$ending") == 0) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_ending_begin();\n");
+                break;
+            }
+            /* The value `$replaced` moved to the slot was released. */
+            if (gname && strcmp(gname, "$replaced_end") == 0 && instr->call.arg_count == 1) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_REPLACED_END(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ");\n");
+                break;
+            }
+            if (gname && strcmp(gname, "$ended") == 0 && instr->call.arg_count == 1) {
+                IronLIR_ValueId ev = instr->call.args[0];
+                emit_indent(sb, ind);
+                Iron_StrBuf at = iron_strbuf_create(64);
+                iron_strbuf_appendf(&at, "(*");
+                emit_receiver_addr(&at, fn, ctx, ev, ctx->current_block_id);
+                iron_strbuf_appendf(&at, ")");
+                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at));
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_ended_global(&%s, sizeof(%s));\n", iron_strbuf_get(&at),
+                                    emit_type_to_c(emit_get_value_type(fn, ev), ctx));
+                iron_strbuf_free(&at);
+                break;
+            }
             if (gname && gname[0] == '$' && instr->call.arg_count == 1) {
                 if (ctx->fusion_dead && hmgeti(ctx->fusion_dead, (const void *)instr) >= 0) break;
                 bool is_drop = strcmp(gname, "$drop") == 0;
@@ -11361,6 +12456,18 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *gt = (gin && gin->kind == IRON_LIR_ALLOCA)
                                 ? gin->alloca.alloc_type
                                 : emit_get_value_type(fn, ga);
+                /* The value an assignment to a field replaces is released
+                 * before the store. The store's question about the object
+                 * the field lies in is asked before both: an object that
+                 * left its array by value is known by its bytes (#3104),
+                 * which the release changes. */
+                if (is_drop && gin && gin->kind == IRON_LIR_GET_FIELD) {
+                    IronLIR_Instr *set = emit_store_after_release(fn, ctx, instr, gin);
+                    if (set) {
+                        emit_nocopy_change_check(sb, fn, ctx, gin->field.object, true, ind);
+                        ctx->store_asked = set;
+                    }
+                }
                 /* An owned list: free it through its runtime _free, which
                  * drops each element. A list the optimizer kept as a C stack
                  * array owns no heap buffer and is skipped. */
@@ -11399,7 +12506,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* A closure shares its counted env (#190). */
                 if (gt && gt->kind == IRON_TYPE_FUNC) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "%s(*", is_drop ? "iron_closure_release" : "iron_closure_retain");
+                    bool named = is_drop && emit_vid_global_slot(fn, ga);
+                    iron_strbuf_appendf(sb, "%s(%s", named ? "iron_closure_end"
+                                        : is_drop ? "iron_closure_release" : "iron_closure_retain",
+                                        named ? "" : "*");
                     emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
                     break;
@@ -11785,25 +12895,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (strcmp(coll_method, "push") != 0 && strcmp(coll_method, "len") != 0 &&
                         strcmp(coll_method, "clear") != 0)
                         emit_split_note_order_use(ctx, sp_iface);
-                    /* (Asked of this build's own code: an interface that
-                     * only a library may lend elements of has the stop
-                     * where the library's code is, #2546.) */
-                    if (shgeti(ctx->iface_elem_lent_here, sp_iface) >= 0 &&
-                        (strcmp(coll_method, "push") == 0 || strcmp(coll_method, "pop") == 0 ||
-                         strcmp(coll_method, "insert") == 0 || strcmp(coll_method, "remove") == 0 ||
-                         strcmp(coll_method, "clear") == 0 || strcmp(coll_method, "reverse") == 0)) {
-                        emit_indent(sb, ind);
-                        /* (Any push and a reverse too: the element is lent
-                         * by its position. The pin is on the registry of
-                         * the list's buffers, emit_split.c. The pin of an
-                         * element lent by value, #2310, stops only the
-                         * clear here: the others take its hold along or
-                         * look for it themselves.) */
-                        iron_strbuf_appendf(sb, "%s(", strcmp(coll_method, "clear") == 0
-                                                       ? "IRON_LIST_PIN_CHECK" : "IRON_LIST_GROW_CHECK");
-                        emit_split_self_lvalue(sb, fn, ctx, self_arg);
-                        iron_strbuf_appendf(sb, "._tracked);\n");
-                    }
                     Iron_IfaceEntry *sp_entry = NULL;
                     if (ctx->iface_reg) {
                         for (int ri = 0; ri < (int)shlen(ctx->iface_reg->map); ri++) {
@@ -12593,20 +13684,31 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         bool small_pins[16] = { false };
         int small_kinds[16] = { 0 };
         bool small_opts[16] = { false };
+        bool small_rows[16] = { false };
         bool *lpinned = small_pins;
         bool *lopt = small_opts;
+        bool *lrow = small_rows;
         int *vkind = small_kinds;
         if (instr->call.arg_count > 16) {
             size_t n = (size_t)instr->call.arg_count;
             lpinned = iron_arena_alloc(ctx->arena, n * sizeof(*lpinned), _Alignof(bool));
             lopt = iron_arena_alloc(ctx->arena, n * sizeof(*lopt), _Alignof(bool));
             vkind = iron_arena_alloc(ctx->arena, n * sizeof(*vkind), _Alignof(int));
-            if (!lpinned || !lopt || !vkind) iron_oom_abort("argument pins");
+            lrow = iron_arena_alloc(ctx->arena, n * sizeof(*lrow), _Alignof(bool));
+            if (!lpinned || !lopt || !vkind || !lrow) iron_oom_abort("argument pins");
             memset(lopt, 0, n * sizeof(*lopt));
+            memset(lrow, 0, n * sizeof(*lrow));
         }
+        /* A pointer to an element reached through a view lives for the
+         * call too, whatever the view is of (#2998). There is no list to
+         * pin: a change of it under the call is E0377 on every build
+         * (#2821). A callee that keeps no pointer leaves none behind, and
+         * the call then makes no generation. */
+        bool may_keep = !instr->call.keeps_no_pointer;
         for (int i = 0; i < instr->call.arg_count; i++) {
             IronLIR_ValueId av = instr->call.args[i];
             IronLIR_ValueId lv = IRON_LIR_VALUE_INVALID;
+            IronLIR_ValueId place = av;     /* what is lent */
             /* A pointer into the payload of a narrowed binding that can
              * change (or the receiver's generation handed to a method that
              * takes &self there) lives for the call only, like an element
@@ -12616,15 +13718,22 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             if (instr->call.self_by_addr && i == 0) {
                 if (instr->call.pin_recv) lv = emit_elem_list(ctx, fn, av, 0);
                 if (lv == IRON_LIR_VALUE_INVALID && instr->call.pass_self_gen)
-                    narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
+                    narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0) ||
+                               /* (A receiver behind a handle is the object,
+                                * which is not in the element.) */
+                               (may_keep && !emit_val_is_handle(fn, av) &&
+                                emit_elem_in_view(fn, av, 0));
             } else if (instr->call.var_scopes && instr->call.var_scopes[i] >= 0) {
                 lv = emit_elem_list(ctx, fn, av, 0);
                 narrowed = emit_place_in_changeable_narrowed(fn, ctx, av, 0);
                 if (iface_refs && iface_refs[i]) narrowed = true;
+                if (lv == IRON_LIR_VALUE_INVALID && may_keep && emit_elem_in_view(fn, av, 0))
+                    narrowed = true;
             } else {
                 IronLIR_Instr *ad = emit_lent_addr_arg(fn, av, &lopt[i]);
                 if (ad) {
-                    lv = emit_elem_list(ctx, fn, ad->addr_of.target, 0);
+                    place = ad->addr_of.target;
+                    lv = emit_elem_list(ctx, fn, place, 0);
                     /* (A pointer made before the call and kept is a value
                      * with a generation of its own, not a place lent to
                      * this call: the generation of the call in its place
@@ -12632,6 +13741,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * that had left since, #2848.) */
                     if (lv == IRON_LIR_VALUE_INVALID && iron_lir_addr_made_for_call(ad, instr))
                         narrowed = emit_place_in_changeable_narrowed(fn, ctx, ad->addr_of.target, 0);
+                    /* (The address of an element of a view is made for no
+                     * other use than this call, E0330.) */
+                    if (lv == IRON_LIR_VALUE_INVALID && may_keep &&
+                        emit_elem_in_view(fn, ad->addr_of.target, 0))
+                        narrowed = true;
                 }
             }
             if (lv == IRON_LIR_VALUE_INVALID && !narrowed) continue;
@@ -12661,8 +13775,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, lv, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ").items");
             }
-            iron_strbuf_appendf(sb, "; uint64_t _lpg%u_%d = iron_list_pin(_lpb%u_%d);\n",
-                                (unsigned)instr->id, i, (unsigned)instr->id, i);
+            /* (The element of a list of interface values, by its position:
+             * a reverse stops while it is lent, #2884.) */
+            lrow[i] = emit_is_split_row(ctx, fn, place, lv);
+            iron_strbuf_appendf(sb, "; uint64_t _lpg%u_%d = iron_list_%spin(_lpb%u_%d);\n",
+                                (unsigned)instr->id, i, lrow[i] ? "row_" : "", (unsigned)instr->id, i);
             /* The element of a list of interface values is lent by the
              * address of its list and its position (IronIfaceRow), so the
              * list itself has to stay where it is too: the storage that
@@ -12760,6 +13877,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
          * an address in the interface value. It is pinned by its address
          * for the call, and what replaces it stops the program
          * (iron_narrow_pin, the checks of a pinned receiver). */
+        /* A value given by its address in an optional the caller keeps,
+         * read before a later operand ran (#3068): asked again here. */
+        for (int i = 0; instr->call.check_opt_mask && i < instr->call.arg_count && i < 64; i++) {
+            if (!(instr->call.check_opt_mask & ((uint64_t)1 << i))) continue;
+            IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+            for (IronLIR_ValueId ov = iron_lir_pinned_place_below(fn, instr->call.args[i], &element);
+                 ov != IRON_LIR_VALUE_INVALID && emit_vid_is_storage_path(fn, ov);
+                 ov = iron_lir_pinned_place_below(fn, ov, &element)) {
+                Iron_Type *ot = emit_get_value_type(fn, ov);
+                if (element != IRON_LIR_VALUE_INVALID || !ot || ot->kind != IRON_TYPE_NULLABLE) continue;
+                emit_lent_value_check(sb, fn, ctx, ov, ind);
+            }
+        }
         int opt_pins = 0, narrow_pins = 0;
         /* (bit i: argument i is a pointer to an element of a bounded
          * vector, or into one, whose generation is taken again here) */
@@ -12823,9 +13953,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                      * is #2806.) */
                     if (!by_addr) continue;
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "const void *_opin%u_%d = &(*", (unsigned)instr->id, opt_pins);
-                    emit_receiver_addr(sb, fn, ctx, ov, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ").has_value; iron_opt_pin(_opin%u_%d);\n",
+                    iron_strbuf_appendf(sb, "const void *_opin%u_%d = ", (unsigned)instr->id, opt_pins);
+                    emit_optional_flag(sb, fn, ctx, ov);
+                    iron_strbuf_appendf(sb, "; iron_opt_pin(_opin%u_%d);\n",
                                         (unsigned)instr->id, opt_pins);
                     opt_pins++;
                     continue;
@@ -13018,6 +14148,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 const char *c_name = emit_resolve_func_c_name(
                     ctx, fn->value_table[fptr]->func_ref.func_name);
                 if (dbg_list.method) dbg_list.call_at = sb->len;
+                /* A list whose type may be kept in columns: a view of
+                 * its rows is checked, since the value knows its layout
+                 * and the type `[T]` does not (#2368). */
+                if (strcmp(c_name, "iron_t_list_view") == 0 && instr->call.arg_count == 1) {
+                    const Iron_Type *lt = emit_get_value_type(fn, instr->call.args[0]);
+                    while (lt && (lt->kind == IRON_TYPE_PTR || lt->kind == IRON_TYPE_RC))
+                        lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
+                    if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
+                }
                 iron_strbuf_appendf(sb, "%s(", c_name);
                 emitted_direct = true;
                 /* An intrinsic helper macro that builds a value of the
@@ -13134,6 +14273,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (cf && !cf->is_extern) callee_ir_name = rn2;
                 if (cf) callee_any_name = rn2;
             }
+        }
+        /* The callee when its body is Iron code, here or in a library: it
+         * takes its parameters as a function of the program does. */
+        const char *callee_code_name = callee_ir_name;
+        if (!callee_code_name && callee_any_name) {
+            IronLIR_Func *lf = emit_find_ir_func(ctx, callee_any_name);
+            if (lf && lf->is_library_decl) callee_code_name = callee_any_name;
         }
 
         /* Receiver ABI: the HIR→LIR lowering layer sets `self_by_addr` on
@@ -13341,9 +14487,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * `var` parameter had no declared slot to take). */
                 Iron_Type *type = emit_get_value_type(fn, arg_id);
                 bool pointer_slot = type && type->kind == IRON_TYPE_PTR;
+                bool plain = instr->call.args_plain && instr->call.args_plain[i];
+                if (plain) iron_strbuf_appendf(sb, "iron_lent_plain(");
                 ctx->place_addr_checked++;
-                emit_place_addr(sb, fn, ctx, arg_id, ctx->current_block_id, pointer_slot);
+                emit_given_addr(sb, fn, ctx, arg_id, ctx->current_block_id, pointer_slot);
                 ctx->place_addr_checked--;
+                if (plain) iron_strbuf_appendf(sb, ")");
                 continue;
             }
 
@@ -13505,8 +14654,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * *((T *)_vN.addr) instead of *_vN for deref. */
                 bool needs_deref = false;
                 bool arg_is_fat_ptr = emit_val_is_any_fat_ptr(fn, arg_id);
-                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && callee_ir_name) {
-                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_ir_name);
+                if ((arg_is_fat_ptr || emit_val_is_heap_ptr(fn, arg_id)) && callee_code_name) {
+                    IronLIR_Func *callee_fn = emit_find_ir_func(ctx, callee_code_name);
                     if (callee_fn && i < callee_fn->param_count) {
                         Iron_Type *param_t = callee_fn->params[i].type;
                         if (param_t && param_t->kind == IRON_TYPE_OBJECT) {
@@ -13543,8 +14692,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * converted to the first of them in the registry
                          * whatever the parameter's type was. */
                         const char *param_iface_name = NULL;
-                        if (callee_ir_name) {
-                            IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_ir_name);
+                        if (callee_code_name) {
+                            IronLIR_Func *callee_fn2 = emit_find_ir_func(ctx, callee_code_name);
                             if (callee_fn2 && i < callee_fn2->param_count) {
                                 Iron_Type *pt2 = callee_fn2->params[i].type;
                                 if (pt2 && pt2->kind == IRON_TYPE_INTERFACE &&
@@ -13557,7 +14706,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         /* A function value: its type gives the parameter's.
                          * The object was passed as it is, and the C did not
                          * compile. */
-                        if (!param_iface_t && !callee_ir_name && has_env_arg) {
+                        if (!param_iface_t && !callee_code_name && has_env_arg) {
                             Iron_Type *fvt = emit_get_value_type(fn, instr->call.func_ptr);
                             if (fvt && fvt->kind == IRON_TYPE_FUNC && i < fvt->func.param_count) {
                                 Iron_Type *pt3 = fvt->func.param_types[i];
@@ -13573,15 +14722,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                          * `shape_twice(x: Sq)` next to `interface Shape`
                          * had its argument wrapped, #672). */
                         if (!param_iface_t &&
-                            !(callee_ir_name && emit_find_ir_func(ctx, callee_ir_name))) {
+                            !(callee_code_name && emit_find_ir_func(ctx, callee_code_name))) {
                             const char *callee_resolved = NULL;
                             IronLIR_ValueId fp = instr->call.func_ptr;
                             if (fp != IRON_LIR_VALUE_INVALID &&
                                 fp < (IronLIR_ValueId)arrlen(fn->value_table) &&
                                 fn->value_table[fp] &&
                                 fn->value_table[fp]->kind == IRON_LIR_FUNC_REF) {
-                                callee_resolved = emit_resolve_func_c_name(ctx,
-                                    fn->value_table[fp]->func_ref.func_name);
+                                callee_resolved = fn->value_table[fp]->func_ref.func_name;
                             }
                             Iron_FuncDecl *ms = NULL;
                             Iron_IfaceEntry *ent = emit_dispatcher_of(ctx, callee_resolved, &ms);
@@ -13655,7 +14803,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     }
                     if (!wrapped) {
                         const char *lt = NULL, *lcell = NULL;
-                        bool lends = callee_ir_name || has_env_arg;
+                        bool lends = callee_code_name || has_env_arg;
                         if (!lends && !instr->call.func_decl) {
                             /* A lookup in a table, or the dispatcher of an
                              * interface method, which hands its parameters
@@ -13666,8 +14814,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             Iron_FuncDecl *dsig = NULL;
                             lends = rn && ((i == 1 && emit_hash_call_lends_key(rn)) ||
                                            (!emit_find_ir_func(ctx, rn) &&
-                                            emit_dispatcher_of(ctx, emit_resolve_func_c_name(ctx, rn),
-                                                               &dsig) && dsig));
+                                            emit_dispatcher_of(ctx, rn, &dsig) && dsig));
                         }
                         if (lends && emit_arg_lent_cast(ctx, fn, arg_id, &lt, &lcell)) {
                             EmitLentCell lc = { lt, lcell, i };
@@ -13761,7 +14908,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         for (int i = instr->call.arg_count - 1; i >= 0; i--) {
             if (!lpinned[i]) continue;
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_list_unpin(_lpb%u_%d, _lpg%u_%d);\n",
+            iron_strbuf_appendf(sb, "iron_list_%sunpin(_lpb%u_%d, _lpg%u_%d);\n", lrow[i] ? "row_" : "",
                                 (unsigned)instr->id, i, (unsigned)instr->id, i);
         }
         /* (After the lists are unpinned: releasing the shared object that
@@ -14324,6 +15471,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                            ? fn->value_table[instr->free_instr.value]->type : NULL)
                         : NULL;
         struct Iron_ObjectDecl *od = (vt && vt->kind == IRON_TYPE_OBJECT) ? vt->object.decl : NULL;
+        /* The cell is checked before its value is dropped: a second `free`
+         * ran the drop on the cell the first one gave back (#2978). */
+        if (od && ((od->name && strcmp(od->name, "Arena") == 0) || od_needs_drop(ctx, od))) {
+            emit_indent(sb, ind);
+            iron_strbuf_appendf(sb, "iron_heap_free_check(");
+            emit_expr_to_buf(sb, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, ", IRON_SITE);\n");
+        }
         /* Phase 28 ARENA (Plan 28-04, Open Q3): the stdlib `Arena` type carries
          * a synthesized drop that releases its malloc-backed region via
          * iron_arena_rt_destroy. arena.iron declares no user `drop` block (it
@@ -14811,8 +15966,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "bool ");
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = !");
-        emit_expr_to_buf(sb, instr->null_check.value, fn, ctx, ctx->current_block_id, 0);
-        iron_strbuf_appendf(sb, ".has_value;\n");
+        emit_has_value(sb, instr->null_check.value, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ";\n");
         break;
 
     case IRON_LIR_IS_NOT_NULL:
@@ -14820,8 +15975,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (!is_hoisted) iron_strbuf_appendf(sb, "bool ");
         emit_val(sb, instr->id);
         iron_strbuf_appendf(sb, " = ");
-        emit_expr_to_buf(sb, instr->null_check.value, fn, ctx, ctx->current_block_id, 0);
-        iron_strbuf_appendf(sb, ".has_value;\n");
+        emit_has_value(sb, instr->null_check.value, fn, ctx, ctx->current_block_id, 0);
+        iron_strbuf_appendf(sb, ";\n");
         break;
 
     /* ── String interpolation ───────────────────────────────────────────── */
@@ -15398,12 +16553,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             for (int ci = 0; ci < cap_count; ci++) {
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                if (emit_handle_recapture(sb, instr->make_closure.captures[ci], &cap_meta[ci], ctx)) {
+                    /* written */
+                } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                     /* var capture: store the address of the outer variable's
                      * storage. A borrowed nocopy capture uses the same address
                      * path but remains immutable in the lifted body (#704). */
-                    emit_receiver_addr(sb, fn, ctx, instr->make_closure.captures[ci],
-                                       ctx->current_block_id);
+                    emit_given_addr(sb, fn, ctx, instr->make_closure.captures[ci],
+                                    ctx->current_block_id, false);
                 } else {
                     /* val capture: store loaded value */
                     emit_capture_val(sb, instr->make_closure.captures[ci], ctx);
@@ -15509,6 +16666,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
             pool = pool_name;
         }
+        /* A task its block always waits for: a write into bytes a running
+         * call was lent stops where it is made (#3029). Said right before
+         * the start: a `copy` block of a capture may start tasks too. It is
+         * said whether or not this program lends anything: that is a fact of
+         * the whole program, which the ml operators nobody names change
+         * (tests/integration/ml/prune_parity.sh). */
+        const char *awaited = instr->spawn.surely_awaited ? "iron_lent_task_awaited = true;\n" : NULL;
         const char *func_name   = instr->spawn.lifted_func_name;
         const char *c_func_name = emit_mangle_func_name(func_name, ctx->arena);
         int cap_count = instr->spawn.capture_count;
@@ -15651,12 +16815,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 for (int ci = 0; ci < cap_count; ci++) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                    if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                    if (emit_handle_recapture(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx)) {
+                        /* written */
+                    } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                         /* the outer variable's storage, as for a closure:
                          * in a lifted body that is the enclosing env's
                          * pointer, not the address of its alias slot */
-                        emit_receiver_addr(sb, fn, ctx, instr->spawn.captures[ci],
-                                           ctx->current_block_id);
+                        emit_given_addr(sb, fn, ctx, instr->spawn.captures[ci],
+                                        ctx->current_block_id, false);
                     } else {
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
@@ -15685,6 +16851,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_spawn_env_cell_retains(sb, ctx, ind, instr->id, cap_meta, cap_count);
                 /* Result wrappers receive both env and handle so the value is
                  * visible to await before completion is signalled. */
+                if (awaited) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", awaited);
+                }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
@@ -15703,6 +16873,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
             } else {
                 /* Non-capturing handled spawn: use iron_handle_create_self_ref */
+                if (awaited) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", awaited);
+                }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
@@ -15731,12 +16905,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 for (int ci = 0; ci < cap_count; ci++) {
                     emit_indent(sb, inner);
                     iron_strbuf_appendf(sb, "_env_%u->%s = ", instr->id, cap_c_name(cap_meta[ci].name, ctx));
-                    if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
+                    if (emit_handle_recapture(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx)) {
+                        /* written */
+                    } else if (cap_meta[ci].is_mutable || cap_meta[ci].is_borrowed) {
                         /* the outer variable's storage, as for a closure:
                          * in a lifted body that is the enclosing env's
                          * pointer, not the address of its alias slot */
-                        emit_receiver_addr(sb, fn, ctx, instr->spawn.captures[ci],
-                                           ctx->current_block_id);
+                        emit_given_addr(sb, fn, ctx, instr->spawn.captures[ci],
+                                        ctx->current_block_id, false);
                     } else {
                         emit_capture_rhs(sb, instr->spawn.captures[ci], &cap_meta[ci], ctx);
                     }
@@ -15884,7 +17060,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (pfor_lent) iron_strbuf_appendf(&pfor_wrap, "    const void *lent;\n");
         if (pfor_cap_count > 0 && pfor_cap_meta) {
             for (int ci = 0; ci < pfor_cap_count; ci++) {
-                const char *field_type = pfor_cap_meta[ci].type
+                const char *field_type = pfor_cap_meta[ci].is_heap_handle
+                                         ? "Iron_FatPtr"
+                                         : pfor_cap_meta[ci].type
                                          ? emit_type_to_c(pfor_cap_meta[ci].type, ctx)
                                          : "void*";
                 if (pfor_cap_meta[ci].is_mutable) {
@@ -15930,7 +17108,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 /* Pre-declare it in struct_bodies */
                 iron_strbuf_appendf(&ctx->struct_bodies, "typedef struct {\n");
                 for (int ci = 0; ci < pfor_cap_count; ci++) {
-                    const char *field_type = pfor_cap_meta[ci].type
+                    const char *field_type = pfor_cap_meta[ci].is_heap_handle
+                                             ? "Iron_FatPtr"
+                                             : pfor_cap_meta[ci].type
                                              ? emit_type_to_c(pfor_cap_meta[ci].type, ctx)
                                              : "void*";
                     if (pfor_cap_meta[ci].is_mutable) {
@@ -16046,7 +17226,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             for (int ci = 0; ci < pfor_cap_count; ci++) {
                 emit_indent(sb, inner2);
                 iron_strbuf_appendf(sb, "_pctx->%s = ", cap_c_name(pfor_cap_meta[ci].name, ctx));
-                if (pfor_cap_meta[ci].is_mutable) {
+                if (emit_handle_recapture(sb, instr->parallel_for.captures[ci],
+                                          &pfor_cap_meta[ci], ctx)) {
+                    /* written */
+                } else if (pfor_cap_meta[ci].is_mutable) {
                     emit_receiver_addr(sb, fn, ctx, instr->parallel_for.captures[ci],
                                        ctx->current_block_id);
                 } else {
@@ -16142,7 +17325,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     case IRON_LIR_ADDR_OF: {
         g_addr_scope = instr->addr_of.scope_id;
         /* (taken back by emit_instr once the instruction is written) */
-        g_bvec_gen_plain = instr->addr_of.for_call_arg;
+        g_bvec_gen_plain = instr->addr_of.for_call_arg || instr->addr_of.short_lived;
+        g_opt_gen_kept = !instr->addr_of.value_stays && !instr->addr_of.short_lived;
         emit_indent(sb, ind);
         if (!is_hoisted)
             iron_strbuf_appendf(sb, "%s ", emit_debug_fatptr(ctx,
@@ -16318,6 +17502,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * IRON_LIR_GENCHECK immediately before this PTR_LOAD; the GENCHECK
              * arm expands it to the byte-identical iron_check_*_pointer_gen
              * string. This arm now emits ONLY the load body. */
+            if (instr->ptr_load.for_free) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_heap_free_check(");
+                emit_expr_to_buf(sb, instr->ptr_load.fp, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", IRON_SITE);\n");
+            }
             emit_indent(sb, ind);
             if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
             emit_val(sb, instr->id);
@@ -16541,8 +17731,9 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
                             simd_targets[i].arch, simd_targets[i].attr);
     }
     /* Each archive and its consumer synthesize independent closure/worker
-     * entries and Pool lifecycle bodies. Keep those copies TU-local. */
-    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) ||
+     * entries, calls of their dispatchers (#2986) and Pool lifecycle bodies.
+     * Keep those copies TU-local. */
+    if (!fn->is_extern && !fn->public_api && (is_lifted_func(fn->name) || fn->dispatch_of ||
         strcmp(c_name, "Iron_pool_init") == 0 || strcmp(c_name, "Iron_pool_drop") == 0))
         iron_strbuf_appendf(sb, "IRON_ARCHIVE_LOCAL ");
     /* (A function of a library stub is declared as its library defined it.) */
@@ -18854,7 +20045,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
 
     ctx->indent = 1;
-    emit_set_lent_parameters(fn);
+    emit_set_lent_parameters(fn, ctx);
     /* A parameter that is given the address of the caller's place (#2781):
      * its value is the copy made here, as a parameter passed by value is
      * a copy. A view is taken at the address (IronLIR alloca source_param). */
@@ -18909,15 +20100,16 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             ctx->lent_change_head_pos = sb->len;
             if (how == 1 || how == 3) {
                 emit_indent(sb, 1);
-                iron_strbuf_appendf(sb, "IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+                emit_lent_list_check(sb, ctx, fn, self_c);
             } else if (how == 2 && ctx->lent_change_cached) {
                 /* What is lent while a statement of this method runs was
                  * lent when the method was entered: asked once, here, and
                  * each statement tests the answer (a loop that assigns
                  * elements tests a local). */
                 emit_indent(sb, 1);
-                iron_strbuf_appendf(sb, "const bool _iron_lent_hit = IRON_LENT_HIT(%s, sizeof(*%s)); (void)_iron_lent_hit;\n",
-                                    self_c, self_c);
+                iron_strbuf_appendf(sb, "const bool _iron_lent_hit = ");
+                emit_lent_list_hit(sb, ctx, fn, self_c);
+                iron_strbuf_appendf(sb, "; (void)_iron_lent_hit;\n");
             }
         }
     }
@@ -19041,26 +20233,14 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->current_captures      = fn->capture_metadata;
         ctx->current_capture_count = fn->capture_count;
 
-        /* Build capture_alias_map: alloca ValueId -> capture index.
-         * Scan all ALLOCAs in the function; if name_hint matches a capture name,
-         * record the mapping. */
+        /* Build capture_alias_map: alloca ValueId -> capture index, from
+         * the mark of the slot (never from its name, #3149). */
         for (int bi = 0; bi < fn->block_count; bi++) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++) {
                 IronLIR_Instr *ins = blk->instrs[ii];
-                if (ins->kind != IRON_LIR_ALLOCA) continue;
-                /* Module-global slots are never captures (hir_lower filters
-                 * globals out of capture lists); a slot whose global shares a
-                 * capture's name must not be redirected into the env. */
-                if (ins->alloca.global_name) continue;
-                const char *hint = ins->alloca.name_hint;
-                if (!hint) continue;
-                for (int ci = 0; ci < fn->capture_count; ci++) {
-                    if (strcmp(hint, fn->capture_metadata[ci].name) == 0) {
-                        hmput(ctx->capture_alias_map, ins->id, ci);
-                        break;
-                    }
-                }
+                const Iron_CaptureEntry *cap = iron_lir_slot_capture(fn, ins);
+                if (cap) hmput(ctx->capture_alias_map, ins->id, (int)(cap - fn->capture_metadata));
             }
         }
 
@@ -19493,7 +20673,9 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * floating-point sum, observes the order). */
             {
                 Iron_Type *it = emit_get_value_type(fn, split_arr_vid);
-                if (!it || it->kind != IRON_TYPE_ARRAY || !it->array.is_unordered) continue;
+                if (!it || it->kind != IRON_TYPE_ARRAY || !it->array.is_unordered ||
+                    emit_loops_by_position(ctx, it))
+                    continue;
             }
 
             /* Find header block (JUMP target of pre) */
@@ -19651,6 +20833,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 }
                 if (sp_entry2) {
                     IronLIR_Block *body_blk = fn->blocks[matched->body_bi];
+                    if (emit_loop_by_count_is_wrong(ctx, sp_iface))
+                        iron_strbuf_appendf(sb, "\n#error \"unordered loop by count over elements that are assigned\"\n");
                     /* Emit any non-GET_INDEX, non-STORE instructions from pre block
                      * (like initial value assignments) */
                     for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
@@ -19869,7 +21053,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             iron_strbuf_appendf(&tail, "%s", sb->data + ctx->lent_change_head_pos);
             sb->len = ctx->lent_change_head_pos;
             sb->data[sb->len] = '\0';
-            iron_strbuf_appendf(sb, "    IRON_LENT_LIST_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
+            iron_strbuf_appendf(sb, "    ");
+            emit_lent_list_check(sb, ctx, fn, self_c);
             iron_strbuf_appendf(sb, "%s", iron_strbuf_get(&tail));
             iron_strbuf_free(&tail);
         }
@@ -19877,7 +21062,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->lent_change_sites = NULL;
     }
     iron_strbuf_appendf(sb, "}\n");
-    emit_set_lent_parameters(NULL);
+    emit_set_lent_parameters(NULL, NULL);
     /* The value names of boxed slots (#210) are function-local macros. */
     for (ptrdiff_t bi = 0; bi < arrlen(ctx->boxed_vids); bi++)
         iron_strbuf_appendf(sb, "#undef %s\n", emit_vname(ctx->boxed_vids[bi]));
@@ -19920,19 +21105,6 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 shput(ctx->specialization_registry, spec_key, iface_mangled);
             }
 
-            /* Build lowercased dispatch function name prefix:
-             * Iron_Shape → Iron_shape (matches hir_to_lir method call mangling) */
-            size_t iml = strlen(entry->iface_name);
-            char *iface_lower = (char *)iron_arena_alloc(ctx->arena, 5 + iml + 1, 1);
-            if (!iface_lower) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_lower");
-            memcpy(iface_lower, "Iron_", 5);
-            for (size_t ci = 0; ci < iml; ci++) {
-                char ch = entry->iface_name[ci];
-                iface_lower[5 + ci] = (ch >= 'A' && ch <= 'Z')
-                    ? (char)(ch + ('a' - 'A')) : ch;
-            }
-            iface_lower[5 + iml] = '\0';
-
             /* Generate one dispatch function per interface method */
             for (int mi = 0; mi < entry->iface_decl->method_count; mi++) {
                 Iron_Node *sig_node = entry->iface_decl->method_sigs[mi];
@@ -19942,6 +21114,9 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                  * callable through an interface value (E0354). */
                 if (!iron_iface_sig_dispatchable(sig)) continue;
 
+                const char *dispatch_c = emit_mangle_func_name(
+                    iron_lir_dispatcher_name(ctx->arena, entry->iface_name, sig->name),
+                    ctx->arena);
                 const char *ret_type_c = "void";
                 bool has_return = false;
                 /* `-> Self`: each implementor returns itself; the dispatcher
@@ -20002,14 +21177,10 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                 if (!params) iron_oom_abort("emit_c.c:iron_lir_emit_c iface_dispatch_params");
                 iron_strbuf_free(&param_buf);
 
-                /* Prototype — use lowercased name to match call site mangling */
                 iron_strbuf_appendf(&ctx->prototypes,
-                    "static inline %s %s_%s(%s);\n",
-                    ret_type_c, iface_lower, sig->name, params);
-
-                /* Implementation — use lowercased name */
+                    "static inline %s %s(%s);\n", ret_type_c, dispatch_c, params);
                 iron_strbuf_appendf(&ctx->lifted_funcs,
-                    "static inline %s %s_%s(%s) {\n", ret_type_c, iface_lower, sig->name, params);
+                    "static inline %s %s(%s) {\n", ret_type_c, dispatch_c, params);
                 if (shgeti(ctx->iface_elem_lent, iface_mangled) >= 0) {
                     if (sig_is_mut) iron_strbuf_appendf(&ctx->lifted_funcs,
                         "    %s resolved; if (self->tag == IRON_IFACE_ROW) { resolved = %s_project_row(self->data._iron_source); self = &resolved; }\n",
@@ -20059,8 +21230,6 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                      * the method without the pointer, which did not compile). */
                     bool callee_sret = false;
                     {
-                        char want[512];
-                        snprintf(want, sizeof(want), "%s_%s", impl_lower, sig->name);
                         char ir_want[512];
                         snprintf(ir_want, sizeof(ir_want), "%s_%s",
                                  impl->type_name, sig->name);
@@ -20072,9 +21241,10 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                              * of its type arguments (Iron_gh__Gp__Int_show for
                              * GH[Gp[Int]]), and the method of a type whose
                              * name collides with a C keyword is encoded whole
-                             * (`_Alignas.h`): call it by its own name. */
-                            if (cname && (strcmp(f->name, ir_want) == 0 ||
-                                          emit_ascii_caseeq(cname, want))) {
+                             * (`_Alignas.h`): call it by its own name, which
+                             * is another one when a function of the runtime
+                             * has the name a method would get (#1693). */
+                            if (cname && emit_ascii_caseeq(f->name, ir_want)) {
                                 callee = cname;
                                 callee_ir = f->name;
                                 /* Same predicate emit_func_signature uses to
@@ -20085,6 +21255,20 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
                                 callee_sret = emit_func_use_sret(f);
                                 break;
                             }
+                        }
+                        /* A readonly implementor of a method the interface
+                         * declares as changing its receiver: the function
+                         * that keeps what the receiver owns and calls it
+                         * (#2986). Without one nothing has to be kept. */
+                        for (int fi = 0; sig_is_mut && callee_ir && fi < ctx->module->func_count; fi++) {
+                            IronLIR_Func *f = ctx->module->funcs[fi];
+                            if (!f || !f->dispatch_of || strcmp(f->dispatch_of, callee_ir) != 0) continue;
+                            callee = emit_mangle_func_name(f->name, ctx->arena);
+                            callee_ir = f->name;
+                            recv_is_ptr = true;
+                            wants_self_gen = f->needs_self_gen;
+                            callee_sret = emit_func_use_sret(f);
+                            break;
                         }
                     }
                     /* Forward the extra parameters. The dispatcher takes a

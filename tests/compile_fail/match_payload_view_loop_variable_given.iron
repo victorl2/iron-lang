@@ -1,0 +1,19 @@
+// The loop walks the view it was entered with: giving the variable another
+// one in the body does not end that (#3019).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+enum Msg { Items([String]), Empty }
+var ys: [String] = [name(3), name(4)]
+var gm: Msg = Msg.Items([name(5), name(55)])
+func wipe() { gm = Msg.Empty }
+func main() {
+    var keep = ys.view()
+    match gm {
+        Msg.Items(q) -> { keep = q.view() }
+        else -> {}
+    }
+    for s in keep {
+        println(s)
+        keep = ys.view()
+        wipe()
+    }
+}

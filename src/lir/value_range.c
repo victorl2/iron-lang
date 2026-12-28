@@ -171,18 +171,6 @@ static bool local_is_generic_integer(const Iron_Type *type) {
     return type && (type->kind == IRON_TYPE_INT || type->kind == IRON_TYPE_UINT);
 }
 
-static bool local_alloca_is_capture_alias(IronLIR_Func *fn,
-                                          IronLIR_Instr *alloca_instr) {
-    if (!fn || !alloca_instr || !alloca_instr->alloca.name_hint ||
-        !fn->capture_metadata) return false;
-    for (int i = 0; i < fn->capture_count; i++) {
-        if (fn->capture_metadata[i].name &&
-            strcmp(fn->capture_metadata[i].name,
-                   alloca_instr->alloca.name_hint) == 0) return true;
-    }
-    return false;
-}
-
 static void local_mark_observable_allocas(struct IronVR_LocalFuncAnalysis *lf) {
     IronLIR_Func *fn = lf->fn;
     for (int bi = 0; bi < fn->block_count; bi++) {
@@ -703,7 +691,7 @@ static void analyze_local_ranges(ValueRangeAnalysis *vra, IronLIR_Func *fn) {
             if (in->kind == IRON_LIR_ALLOCA && in->id < count &&
                 local_is_generic_integer(in->alloca.alloc_type) &&
                 !in->alloca.global_name && !in->alloca.reference_param &&
-                !local_alloca_is_capture_alias(fn, in))
+                !iron_lir_slot_capture(fn, in))
                 lf.alloca_eligible[in->id] = true;
         }
     }

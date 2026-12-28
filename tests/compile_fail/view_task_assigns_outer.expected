@@ -1,0 +1,1 @@
+error[E0369]: a task cannot assign a view to 'keep', a variable of the function around it

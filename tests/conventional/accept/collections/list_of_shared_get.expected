@@ -1,0 +1,22 @@
+1 1 1
+1 1
+2 2
+item number 2, long enough for the heap
+gone 2
+3 4
+gone 4
+10
+11
+21 20
+23
+12
+item number 13, long enough for the heap
+no index
+gone 12
+31 31 2
+40 41
+gone 16
+61 62 51 50
+63 true
+60
+gone 24

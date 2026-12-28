@@ -1,0 +1,36 @@
+== loaded
+true true true
+0 []
+returned
+exit 0
+== get_after
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== get_after_another
+true
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== unload_twice
+iron: Files.unload_list on a list of paths that was unloaded
+exit 134
+== unload_as_dropped
+iron: Files.unload_dropped on a list of paths that was unloaded
+exit 134
+== dropped_twice
+iron: Files.unload_dropped on a list of paths that was unloaded
+exit 134
+== in_a_field
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== through_a_handle
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== in_a_list
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== by_a_callee
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134
+== in_a_task
+iron: FilePathList.get on a list of paths that was unloaded
+exit 134

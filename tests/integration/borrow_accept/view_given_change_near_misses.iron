@@ -1,0 +1,88 @@
+-- B3 (#3185), near misses of a function that is given beside a view, holds
+-- a view and writes through its view parameter: accepted in the default
+-- mode, with --borrow-check=on and with strict, and each runs clean under
+-- valgrind (borrow_view_read_memcheck.sh).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var nums: [Int]
+    init(i: Int) {
+        self.label = name(i)
+        self.nums = [i, 2, 3]
+    }
+}
+object Row {
+    var kids: [Kid]
+    var pets: [Kid]
+    var title: String
+    init(i: Int) {
+        self.kids = [Kid(i)]
+        self.pets = [Kid(i + 1)]
+        self.title = name(i)
+    }
+}
+var g: [Row] = [Row(1)]
+var o: [Row] = [Row(4)]
+func kids_mut(var p: [Row]) -> ViewMut[Kid] { return p[0].kids.view_mut() }
+func apply(m: ViewMut[Kid], f: func(ViewMut[Kid]) -> Void) { f(m) }
+func apply2(a: ViewMut[Kid], m: ViewMut[Kid], f: func(ViewMut[Kid], ViewMut[Kid]) -> Void) { f(a, m) }
+func uses(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(77)
+    println("{b.len()}")
+}
+func two(a: ViewMut[Kid], m: ViewMut[Kid]) {
+    val b = a[0].label.bytes()
+    m[0].label = name(78)
+    println("{b.len()}")
+}
+-- Reads the view before it writes.
+func early(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].label.bytes()
+    println("{b.len()}")
+    m[0].label = name(79)
+}
+-- Another field, another list, a list whose elements are written.
+func other_field(m: ViewMut[Kid]) {
+    val b = g[0].kids[0].nums.view()
+    m[0].label = name(80)
+    println("{b[0]}")
+}
+func other_list(m: ViewMut[Kid]) {
+    val b = g[0].pets[0].label.bytes()
+    m[0].label = name(81)
+    println("{b.len()}")
+}
+func the_list(m: ViewMut[Kid]) {
+    val b = g[0].kids.view()
+    m[0].label = name(82)
+    println(b[0].label)
+}
+func the_rows(m: ViewMut[Kid]) {
+    for r in g {
+        m[0].label = name(83)
+        println(r.title)
+    }
+}
+func step(m: ViewMut[Kid], i: Int) -> ViewMut[Kid] {
+    val b = g[0].kids[0].label.bytes()
+    m[0].label = name(i)
+    println("{b.len()}")
+    return m
+}
+func main() {
+    apply(o[0].kids.view_mut(), uses)
+    apply(kids_mut(o), uses)
+    apply(g[0].pets.view_mut(), uses)
+    apply2(g[0].kids.view_mut(), o[0].kids.view_mut(), two)
+    apply(g[0].kids.view_mut(), early)
+    apply(g[0].kids.view_mut(), other_field)
+    apply(kids_mut(g), other_field)
+    apply(g[0].kids.view_mut(), other_list)
+    apply(g[0].kids.view_mut(), the_list)
+    apply(kids_mut(g), the_list)
+    apply(g[0].kids.view_mut(), the_rows)
+    apply(kids_mut(g), the_rows)
+    val r = [5].reduce(o[0].kids.view_mut(), step)
+    println(r[0].label)
+}

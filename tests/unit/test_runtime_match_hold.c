@@ -1153,6 +1153,250 @@ void test_span_guard_follows_what_moves_element_by_element(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
 }
 
+/* Where the elements of a loop over an array are (#3042): a guard taken on
+ * the loop variable goes to the element, wherever that lies by then. */
+static bool lent_at(const Val *place) { return iron_lent_guarded_in(place, sizeof *place); }
+
+void test_track_moves_a_guard_to_the_element(void) {
+    Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 0, 0 } }, var = { 1, 1 };
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 3, NULL, NULL);
+    /* the note itself guards nothing */
+    TEST_ASSERT_TRUE(atomic_load(&iron_lent_guard_count) > 0);
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[3], sizeof(Val)));
+    iron_lent_track_next(&span, 0, &round);
+    IRON_MATCH_REVERSED(buf, 3, sizeof(Val));                       /* now at 2 */
+    IRON_MATCH_SHIFTED(&buf[0], &buf[1], 3 * sizeof(Val));          /* now at 3 */
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_copy_guard_object(&call, &var.payload, sizeof var.payload);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_FALSE(lent_at(&var));
+    TEST_ASSERT_TRUE(lent_at(&buf[3]));
+    TEST_ASSERT_FALSE(lent_at(&buf[1]));
+    TEST_ASSERT_TRUE(iron_lent_copy_replaced(&buf[3], sizeof(Val)));
+    TEST_ASSERT_TRUE(iron_lent_copy_replaced(&buf[3].payload, sizeof buf[3].payload));
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[3].tag, sizeof buf[3].tag));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(lent_at(&buf[3]));
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* A replaced element is no longer the one the round reads, and the part of
+ * an element that was replaced is not either; what is left is guarded. */
+void test_track_ends_with_what_is_replaced(void) {
+    Val buf[2] = { { 1, 1 }, { 2, 2 } }, var = { 1, 1 };
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, NULL);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[1], sizeof(Val)));   /* the other one */
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(lent_at(&buf[0]));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0].payload, sizeof buf[0].payload));
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_lent_guarded_in(&buf[0].tag, sizeof buf[0].tag));
+    TEST_ASSERT_FALSE(iron_lent_guarded_in(&buf[0].payload, sizeof buf[0].payload));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_replaced(&buf[0], sizeof(Val)));   /* all of it goes */
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_FALSE(lent_at(&buf[0]));
+    TEST_ASSERT_FALSE(lent_at(&var));
+    IRON_LENT_UNGUARD(&call);
+    /* the round of the replaced second element finds none */
+    iron_lent_track_next(&span, 1, &round);
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_FALSE(lent_at(&buf[1]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* An array in the variable of an outer loop is where the element of that
+ * loop is. */
+void test_track_of_an_array_in_an_outer_variable(void) {
+    typedef struct { int64_t pad; Val xs[2]; } Row;
+    Row rows[2] = { { 0, { { 1, 1 }, { 2, 2 } } }, { 0, { { 3, 3 }, { 4, 4 } } } }, o = rows[0];
+    Val x = o.xs[1];
+    int outer = 0, oround = 0, inner = 0, round = 0, call = 0;
+    iron_lent_track_span(&outer, rows, sizeof(Row), 2, NULL, NULL);
+    iron_lent_track_next(&outer, 0, &oround);
+    IRON_MATCH_REVERSED(rows, 2, sizeof(Row));
+    iron_lent_track_part(&inner, o.xs, sizeof(Val), 2, &o, &oround, NULL);
+    IRON_MATCH_REVERSED(rows[1].xs, 2, sizeof(Val));
+    iron_lent_track_next(&inner, 1, &round);
+    iron_lent_guard_object(&call, &x, sizeof x);
+    iron_lent_guard_to_round(&call, &x, sizeof x, &round);
+    TEST_ASSERT_TRUE(lent_at(&rows[1].xs[0]));
+    TEST_ASSERT_FALSE(lent_at(&rows[1].xs[1]));
+    TEST_ASSERT_FALSE(lent_at(&rows[0].xs[0]));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&inner);
+    IRON_LENT_UNGUARD(&oround);
+    IRON_LENT_UNGUARD(&outer);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* The note ends with the block the array lies in, and the block is not let
+ * go while a call reads a copy of what is in it. */
+void test_track_ends_with_its_block(void) {
+    Val *buf = malloc(2 * sizeof(Val)), var = { 1, 1 };
+    memset(buf, 0, 2 * sizeof(Val));
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, buf, NULL);
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_list_pin_count));
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_EQUAL_UINT64(2, atomic_load(&iron_list_pin_count));
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_list_is_pinned(buf));
+    IRON_LENT_UNGUARD(&call);
+    /* asking whether the list may let go of its buffer ends the notes */
+    TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, buf, NULL);
+    IRON_LENT_HOME_GONE(buf);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(buf);
+}
+
+/* An element that is handed out by value is found by its bytes when it is
+ * about to be changed, wherever it was stored (#3104). */
+static int same_val(const void *a, const void *b, bool fixed) {
+    const Val *x = a, *y = b;
+    if (x->tag != y->tag) return 0;
+    return fixed || x->payload == y->payload;
+}
+static void parts_val(const void *el, IronLentPart part, void *to) {
+    (void)el;
+    part(to, 0, sizeof(Val), _Alignof(Val), same_val);
+}
+static void lend(int *call, const Val *var, int *round) {
+    iron_lent_copy_guard_object(call, var, sizeof *var);
+    iron_lent_guard_to_round(call, var, sizeof *var, round);
+}
+void test_track_finds_an_object_that_was_handed_out(void) {
+    Val buf[3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 3, NULL, parts_val);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[0], sizeof(Val), true));   /* remove(0) */
+    Val there = buf[0], other = { 9, 1 };
+    IRON_MATCH_SHIFTED(&buf[1], &buf[0], 2 * sizeof(Val));
+    buf[0] = buf[1];
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there, sizeof there));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&other, sizeof other));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&buf[0], sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    /* changed while no call reads it: known by what cannot change */
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));
+    there.payload = 50;
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there, sizeof there));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&other, sizeof other));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there, sizeof there));
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* An object that was changed after it left can have the value another one
+ * left with: it is told by the place it was changed at, and where it moved
+ * on by what the two own. */
+static int same_loose(const void *a, const void *b, bool fixed) {
+    return fixed || ((const Val *)a)->payload == ((const Val *)b)->payload;
+}
+static int same_owner(const void *a, const void *b, bool fixed) {
+    return same_loose(a, b, fixed) ? IRON_LENT_SAME_OWNS : 0;
+}
+static IronLentSame s_same;
+static void parts_any(const void *el, IronLentPart part, void *to) {
+    (void)el;
+    part(to, 0, sizeof(Val), _Alignof(Val), s_same);
+}
+static void changed_into_the_other(IronLentSame same, bool other_stops) {
+    s_same = same;
+    Val buf[2] = { { 0, 1 }, { 0, 2 } }, var = buf[0];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 2, NULL, parts_any);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(buf, sizeof buf, true));
+    Val there[2] = { buf[0], buf[1] };
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&there[0], sizeof(Val)));
+    there[0].payload = 2;
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there[0], sizeof(Val)));
+    TEST_ASSERT_EQUAL(other_stops, iron_lent_copy_holds(&there[1], sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+void test_track_tells_a_changed_object_from_its_neighbour(void) {
+    changed_into_the_other(same_owner, false);
+    changed_into_the_other(same_loose, true);
+}
+
+/* An element handed out before its round keeps its place in the order of
+ * the loop, and equal elements the loop still finds are not taken for it. */
+void test_track_hands_what_left_to_its_round(void) {
+    Val buf[3] = { { 1, 1 }, { 7, 7 }, { 7, 7 } }, var = buf[1];
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, buf, sizeof(Val), 3, NULL, parts_val);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(&buf[1], sizeof(Val), false));
+    Val there = buf[1];
+    IRON_LENT_UNGUARD(&round);
+    iron_lent_track_next(&span, 1, &round);
+    lend(&call, &var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(&there, sizeof there));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&buf[2], sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
+/* A list kept in columns moves its members one by one into another block,
+ * and an element leaves it: the notes follow, and nothing stops. */
+void test_track_follows_the_columns_of_a_list(void) {
+    Val *a = malloc(3 * sizeof(Val)), *b = malloc(3 * sizeof(Val)), var = { 2, 2 };
+    memset(a, 0, 3 * sizeof(Val));
+    int span = 0, round = 0, call = 0;
+    iron_lent_track_span(&span, &a[1], sizeof(Val), 1, a, NULL);
+    iron_lent_track_next(&span, 0, &round);
+    TEST_ASSERT_FALSE(iron_list_is_held(a));
+    TEST_ASSERT_EQUAL_UINT64(1, atomic_load(&iron_lent_guard_count));
+    IRON_LENT_TRACK_MOVED(a, b, 3 * sizeof(Val));
+    IRON_LENT_TRACK_HOME(a, b);
+    IRON_LENT_HOME_GONE(a);
+    free(a);
+    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));            /* remove(0) */
+    IRON_LENT_TRACK_MOVED(&b[1], &b[0], 2 * sizeof(Val));
+    iron_lent_guard_object(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(lent_at(&b[0]));
+    TEST_ASSERT_TRUE(iron_list_is_held(b));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_TRACK_MOVED(&b[0], NULL, sizeof(Val));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    IRON_LENT_UNGUARD(&round);
+    IRON_LENT_UNGUARD(&span);
+    free(b);
+}
+
 void test_span_guard_out_of_order_and_empty(void) {
     Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
     int span = 0, round = 0;
@@ -1273,6 +1517,14 @@ int main(void) {
     RUN_TEST(test_copy_guard_of_a_place_answers_for_an_array_inside_it);
     RUN_TEST(test_span_guard_gives_up_one_element_a_round);
     RUN_TEST(test_span_guard_follows_what_moves_element_by_element);
+    RUN_TEST(test_track_moves_a_guard_to_the_element);
+    RUN_TEST(test_track_ends_with_what_is_replaced);
+    RUN_TEST(test_track_of_an_array_in_an_outer_variable);
+    RUN_TEST(test_track_ends_with_its_block);
+    RUN_TEST(test_track_follows_the_columns_of_a_list);
+    RUN_TEST(test_track_finds_an_object_that_was_handed_out);
+    RUN_TEST(test_track_hands_what_left_to_its_round);
+    RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);

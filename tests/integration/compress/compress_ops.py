@@ -126,6 +126,15 @@ def find_tool(env_name, name):
     return path if path and os.path.exists(path) else None
 
 
+def gnu_gzip(path):
+    """Is the tool GNU gzip? Apple's does not read a member with zero bytes
+    after it as GNU gzip does (#3059)."""
+    done = subprocess.run([path, "--version"], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=60)
+    first = done.stdout.decode("utf-8", "replace").splitlines()[:1]
+    return done.returncode == 0 and bool(first) and first[0].startswith("gzip ")
+
+
 def reference_decode(tools, fmt, path):
     """The bytes the reference tool reads from the archive, or None when it
     refuses it; False when there is no tool for the format."""
@@ -405,7 +414,9 @@ def failures_are_values(tool, tools, work, sets, paths):
                     want = results[1] if n == len(padded) - 1 else results[0]
                     check(a.startswith("ok ") and (a, b) == want,
                           "gzip with zero padding (%d): %s / %s" % (n, a, b))
-            if tools["gzip"]:
+            if tools["gzip"] and not gnu_gzip(tools["gzip"]):
+                print("the gzip tool is not GNU gzip: not asked how it reads zero padding", flush=True)
+            elif tools["gzip"]:
                 path = os.path.join(work, "padded.gz")
                 write(path, whole + b"\0" * 512)
                 check(reference_decode(tools, "gzip", path) == text, "the gzip tool reads past zero padding")
@@ -483,6 +494,25 @@ def failures_are_values(tool, tools, work, sets, paths):
         if sys.platform.startswith("linux") and os.path.exists("/dev/full"):
             got = tool.out(fmt, "write", paths["noise"], "/dev/full", chunk=4096)
             check(got.startswith("err Io(DiskFull)"), "%s writer on a full device: %s" % (fmt, got))
+
+
+def checksum_kernels(tool, work):
+    """The CRC-32 of gzip has a path for processors with carry-less
+    multiplication (#3278). Python's archives carry the right sum: every
+    length around the 16 and 64 byte steps, and one across several reads,
+    must pass, and fail once the sum is changed, on that path and on the
+    tables (IRON_CPU=baseline)."""
+    rng = random.Random(3278)
+    for chunk, lengths in ((13, list(range(0, 330))), (4096, [4095, 4096, 4097, 70001, 1 << 20])):
+        data = [rng.randbytes(n) for n in lengths]
+        good = [gzip.compress(d, 1, mtime=0) for d in data]
+        bad = [g[:-8] + bytes([g[-8] ^ 1]) + g[-7:] for g in good]
+        for cpu in ({}, {"IRON_CPU": "baseline"}):
+            there = Tool(tool.binary, tool.wrapper, dict(tool.extra_env, **cpu), tool.launcher)
+            for n, (a, b) in enumerate(sweep(there, "gzip", work, good + bad, chunk=chunk) or []):
+                want = expect_ok(data[n]) if n < len(data) else "err BadChecksum"
+                check(a == want and b.startswith(want),
+                      "gzip checksum of %d bytes %s: %s / %s" % (lengths[n % len(data)], cpu, a, b))
 
 
 def random_changes(tool, work, sets, paths, rounds):
@@ -698,6 +728,7 @@ def main():
             ("round trips", lambda: round_trips(tool, tools, work, sets, paths, quick)),
             ("pipe", lambda: pipe_reader(tool, work, sets, paths)),
             ("failures", lambda: failures_are_values(tool, tools, work, sets, paths)),
+            ("checksum kernels", lambda: checksum_kernels(tool, work)),
             ("random changes", lambda: random_changes(tool, work, sets, paths, 300 if quick else 3000)),
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),

@@ -1,0 +1,113 @@
+-- A wave or an image used after raylib freed it, one use per run (#3118).
+-- The value still has its fields and raylib has freed its samples or
+-- pixels: without the borrow checker the program stops with a message (exit
+-- 134 is abort). Before that, each of these but the first two read freed
+-- memory or freed it twice.
+-- cases: live drawn_in_place copy_after unload_twice after_another replaced in_a_field through_a_handle in_a_list by_a_callee in_a_task a_stored_function
+
+import raylib
+import os
+
+object Clip {
+    val wave: Wave
+}
+
+func close(wave: Wave) {
+    wave.unload()
+}
+
+func load() -> Wave {
+    return Wave.load("tests/assets/bounce.wav")
+}
+
+func main() -> Int32 {
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    if c == "live" {
+        -- What a program does with resources it unloads once.
+        val wave = load()
+        val second = wave.copy()
+        wave.unload()
+        println("{second.is_valid()} {wave.is_valid()}")
+        val short = second.crop(Int32(0), Int32(10))
+        println("{short.frameCount}")
+        short.unload()
+        var img = Image.color(Int32(8), Int32(8), WHITE)
+        for i in range(20) { img = img.flip_vertical().resize_nn(Int32(8 + i), Int32(8)) }
+        println("{img.width}x{img.height} {img.is_valid()}")
+        img.unload()
+        img = Image.color(Int32(4), Int32(4), WHITE)
+        println("{img.load_colors().len()}")
+        img.unload()
+        -- A load that failed has nothing to free, however often it is asked.
+        val missing = Wave.load("no/such/file.wav")
+        missing.unload()
+        missing.unload()
+    }
+    if c == "drawn_in_place" {
+        -- The drawing methods change the pixels where they are.
+        val img = Image.color(Int32(4), Int32(4), WHITE)
+        val same = img.draw_pixel(Int32(1), Int32(1), RED)
+        println("{img.load_colors()[5].g} {same.load_colors()[5].g}")
+        same.unload()
+        println("{img.is_valid()}")
+    }
+    if c == "copy_after" {
+        val wave = load()
+        wave.unload()
+        println("{wave.copy().frameCount}")
+    }
+    if c == "unload_twice" {
+        val wave = load()
+        wave.unload()
+        wave.unload()
+    }
+    if c == "after_another" {
+        -- The second wave may lie where the first one was.
+        val wave = load()
+        wave.unload()
+        val next = load()
+        println("{next.load_samples().len() > 0}")
+        println("{wave.load_samples()[0]}")
+    }
+    if c == "replaced" {
+        val img = Image.color(Int32(64), Int32(64), WHITE)
+        val small = img.resize_nn(Int32(2), Int32(2))
+        println("{small.load_colors().len()}")
+        println("{img.load_colors().len()}")
+    }
+    if c == "in_a_field" {
+        val clip = Clip(load())
+        clip.wave.unload()
+        println("{clip.wave.copy().frameCount}")
+    }
+    if c == "through_a_handle" {
+        val clip = shared Clip(load())
+        val same = clip
+        clip.wave.unload()
+        println("{same.wave.copy().frameCount}")
+    }
+    if c == "in_a_list" {
+        val waves = [load()]
+        waves[0].unload()
+        println("{waves[0].copy().frameCount}")
+    }
+    if c == "by_a_callee" {
+        val wave = load()
+        close(wave)
+        println("{wave.copy().frameCount}")
+    }
+    if c == "in_a_task" {
+        val wave = load()
+        val t = spawn("unload") { wave.unload() }
+        await t
+        println("{wave.copy().frameCount}")
+    }
+    if c == "a_stored_function" {
+        val clip = shared Clip(load())
+        val end = func() { clip.wave.unload() }
+        end()
+        println("{clip.wave.copy().frameCount}")
+    }
+    println("returned")
+    return Int32(0)
+}

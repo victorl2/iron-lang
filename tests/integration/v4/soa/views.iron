@@ -1,0 +1,45 @@
+-- Views in a program that keeps lists of the same object in columns: a list
+-- in rows has views, a loop over `xs.view()` is the loop over the list and
+-- reads either layout, an empty list in columns has nothing to read, and
+-- `layout: soa` changes nothing for elements that are not objects (#2368).
+object P {
+    var x: Int
+    var y: Float
+    init(x: Int) {
+        self.x = x
+        self.y = 0.5
+    }
+}
+enum Side { Buy, Sell }
+func total(v: View[P]) -> Int {
+    var t = 0
+    for p in v { t += p.x }
+    return t
+}
+func lent(xs: [P]) -> Int { return total(xs) }
+func header(xs: [P]) -> Int {
+    var t = 0
+    for p in xs.view() { t += p.x }
+    for p in xs.view().slice(1, 3) { t += 100 * p.x }
+    return t
+}
+func main() {
+    var pts: [P, layout: soa] = []
+    for i in range(5) { pts.push(P(i)) }
+    var rows: [P] = [P(4), P(5), P(6)]
+    println("{lent(rows)} {header(rows)} {header(pts)}")
+    var m = rows.view_mut()
+    m[1].x = 50
+    println("{rows[1].x} {total(rows)}")
+    val none: [P, layout: soa] = []
+    println("{lent(none)}")
+    val aos: [P, layout: aos] = [P(7)]
+    println("{total(aos)}")
+    val ns: [Int, layout: soa] = [1, 2, 3]
+    var n = 0
+    for x in ns.view() { n += x }
+    val names: [String, layout: soa] = ["a", "b"]
+    val nv = names.view()
+    val sides: [Side, layout: soa] = [Side.Buy, Side.Sell]
+    println("{n} {nv[1]} {sides.view().len()}")
+}

@@ -1004,6 +1004,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
     if m:
         res['audit_site'] = m.group(1)
     if rc4 == 0:
+        res['out'] = out4
         if unverified:
             u = unverified[0]
             res.update(status='false_reject' if safe else 'reject_ran', code=(u[3] or {}).get('code'),

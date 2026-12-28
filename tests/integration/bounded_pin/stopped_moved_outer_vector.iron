@@ -1,0 +1,20 @@
+-- #3000: the vector lies in an element of another one, and that element
+-- moves with everything in it.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i) }
+}
+object Row {
+    var v: [Holder; <=4]
+    init(i: Int) { self.v = [Holder(i), Holder(i + 1)] }
+}
+var rows: [Row; <=3] = [Row(1), Row(10)]
+func show(p: *Holder) -> String {
+    rows.remove(0)
+    return p.note.upper()
+}
+func main() {
+    println("before")
+    println(show(rows[1].v[0]))
+}

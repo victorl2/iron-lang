@@ -689,7 +689,7 @@ static void unify_lambda_written_types(TypeCtx *ctx, Iron_Node *ann, Iron_Node *
                                        Iron_Node **gps, int ngp, Iron_Type **bind);
 /* Phase 28 ARENA-09 (Plan 28-03): transitive non-trivial-destructor walk. */
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
-                                           int depth);
+                                           Iron_TypeSeen *seen);
 
 /* Whether type t still has a part nothing decided (#1208): the type of
  * `null` itself, the missing type argument of a generic enum variant
@@ -1261,16 +1261,18 @@ static char copying_lookup(const Iron_Node *node) {
  * interface value in it, a part that is not copied (`nocopy`), or a type
  * the checker does not see into (a type parameter, a library object with
  * storage of its own). */
-static bool copy_shares_nothing(const Iron_Type *t, int depth) {
-    if (!t || depth > 8) return false;
+static bool copy_shares_nothing(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, copy_shares_nothing(t, &start));
+    if (!t) return false;
+    if (!iron_type_enter(seen, t)) return true;
     switch ((int)t->kind) {
         case IRON_TYPE_NULLABLE:
-            return copy_shares_nothing(t->nullable.inner, depth + 1);
+            return copy_shares_nothing(t->nullable.inner, seen);
         case IRON_TYPE_ARRAY:
-            return copy_shares_nothing(t->array.elem, depth + 1);
+            return copy_shares_nothing(t->array.elem, seen);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!copy_shares_nothing(t->tuple.elem_types[i], depth + 1)) return false;
+                if (!copy_shares_nothing(t->tuple.elem_types[i], seen)) return false;
             return true;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
@@ -1279,8 +1281,8 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
             if (t->object.elem || t->object.elem2) {
                 if (strcmp(od->name, "Map") != 0 && strcmp(od->name, "Set") != 0)
                     return false;
-                return copy_shares_nothing(t->object.elem, depth + 1) &&
-                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, depth + 1));
+                return copy_shares_nothing(t->object.elem, seen) &&
+                       (!t->object.elem2 || copy_shares_nothing(t->object.elem2, seen));
             }
             if (od->generic_param_count > 0) return false;
             for (int i = 0; i < od->field_count; i++) {
@@ -1288,7 +1290,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 if (!fn || fn->kind != IRON_NODE_FIELD) return false;
                 const Iron_Field *f = (const Iron_Field *)fn;
                 const Iron_Type *ft = f->resolved_type ? f->resolved_type : f->field_type_cached;
-                if (!copy_shares_nothing(ft, depth + 1)) return false;
+                if (!copy_shares_nothing(ft, seen)) return false;
             }
             return true;
         }
@@ -1304,7 +1306,7 @@ static bool copy_shares_nothing(const Iron_Type *t, int depth) {
                 for (int k = 0; k < ev->payload_count; k++) {
                     if (pts[k] && pts[k]->kind == IRON_TYPE_ENUM && pts[k]->enu.decl == ed)
                         continue;
-                    if (!copy_shares_nothing(pts[k], depth + 1)) return false;
+                    if (!copy_shares_nothing(pts[k], seen)) return false;
                 }
             }
             return true;
@@ -2007,6 +2009,10 @@ static bool method_implements_interface(TypeCtx *ctx, const char *type_name,
     if (!tsym || !tsym->decl_node || tsym->decl_node->kind != IRON_NODE_OBJECT_DECL)
         return false;
     Iron_ObjectDecl *od = (Iron_ObjectDecl *)tsym->decl_node;
+    /* (As the generic object was written: an instance made of a library's
+     * keeps the methods and not the interface, #1625.) */
+    Iron_Node *generic = iron_generics_instance_of(od->name, NULL, NULL);
+    if (generic && generic->kind == IRON_NODE_OBJECT_DECL) od = (Iron_ObjectDecl *)generic;
     for (int j = 0; j < od->implements_count; j++) {
         Iron_Symbol *isym = od->implements_names[j]
             ? iron_scope_lookup(ctx->global_scope, od->implements_names[j]) : NULL;
@@ -2261,7 +2267,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
     if (expected->kind == IRON_TYPE_INTERFACE && expected->interface.decl &&
         got->kind == IRON_TYPE_OBJECT && got->object.decl && got->object.decl->name) {
         const char *in = expected->interface.decl->name ? expected->interface.decl->name : es;
-        snprintf(buf, sizeof(buf),
+        if (iron_generics_library_implementor(got->object.decl, in))
+            snprintf(buf, sizeof(buf),
+                 "'%s' is made by this program: the library that declares '%s' was built "
+                 "without it, and could not call its methods",
+                 iron_type_to_string(got, ctx->arena), in);
+        else snprintf(buf, sizeof(buf),
                  "object '%s' does not declare `impl %s`: write `object %s impl %s { ... }` "
                  "and define its methods",
                  got->object.decl->name, in, got->object.decl->name, in);
@@ -3604,6 +3615,7 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
             if (strcmp(od->implements_names[i], constraint_name) == 0)
                 return true;
         }
+        if (iron_generics_library_implementor(od, constraint_name)) return true;
     }
 
     if (concrete_type->kind == IRON_TYPE_OBJECT && concrete_type->object.decl &&
@@ -7846,27 +7858,40 @@ static bool intr_argc(TypeCtx *ctx, Iron_MethodCallExpr *mc, int n,
  * one buffer of whole interface values for a view to point at, and the C
  * of `xs.view()` did not compile (#2203). `view()`, `view_mut()` and the
  * lending of such a list to a view parameter are rejected; a fixed array
- * and a bounded vector hold whole values and keep their views. Returns
- * true when it reported; the call keeps its view type, so that one error
- * is reported and not one more for each use of the view. */
-static bool intr_reject_iface_list_view(TypeCtx *ctx, const Iron_Type *list_t, Iron_Span span,
+ * and a bounded vector hold whole values and keep their views. The same
+ * goes for a list of objects kept in columns (`layout: soa`, #2368): a
+ * view of it read the columns as if they were rows. A list declared `[T]`
+ * may be such a list as well, and only the value knows: making a view of
+ * it is checked at run time (iron_t_list_rows_view). Returns true when it
+ * reported; the call keeps its view type, so that one error is reported
+ * and not one more for each use of the view. */
+static bool intr_reject_list_view(TypeCtx *ctx, const Iron_Type *list_t, Iron_Span span,
                                         const char *method, const Iron_Type *param_t) {
     if (!list_t || list_t->kind != IRON_TYPE_ARRAY || list_t->array.size >= 0 ||
-        list_t->array.is_bounded || !list_t->array.elem ||
-        list_t->array.elem->kind != IRON_TYPE_INTERFACE)
+        list_t->array.is_bounded || !list_t->array.elem)
         return false;
+    bool columns = iron_type_list_in_columns(list_t);
+    if (!columns && list_t->array.elem->kind != IRON_TYPE_INTERFACE) return false;
+    const char *what = columns ? "a list kept in columns (`layout: soa`) has no view"
+                               : "a list of interface values has no view";
+    const char *help;
+    if (columns)
+        help = param_t ? "declare the parameter as the list type `[T]`, which takes a list of either "
+                         "layout, or drop `layout: soa` from the list"
+                       : "loop over the list itself (`for x in xs`) or index it; "
+                         "a list in the default layout has views";
+    else
+        help = param_t ? "declare the parameter as the list type, or pass a fixed array or a bounded vector"
+                       : "loop over the list itself (`for x in xs`) or index it; a fixed array "
+                         "and a bounded vector of interface values have views";
     char msg[320];
     if (param_t)
-        snprintf(msg, sizeof(msg),
-                 "'%s' cannot be lent to a '%s' parameter: a list of interface values has no view",
-                 iron_type_to_string(list_t, ctx->arena), iron_type_to_string(param_t, ctx->arena));
+        snprintf(msg, sizeof(msg), "'%s' cannot be lent to a '%s' parameter: %s",
+                 iron_type_to_string(list_t, ctx->arena), iron_type_to_string(param_t, ctx->arena), what);
     else
-        snprintf(msg, sizeof(msg), "'%s' is not available for '%s': a list of interface values has no view",
-                 method, iron_type_to_string(list_t, ctx->arena));
-    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, span, msg,
-               param_t ? "declare the parameter as the list type, or pass a fixed array or a bounded vector"
-                       : "loop over the list itself (`for x in xs`) or index it; a fixed array "
-                         "and a bounded vector of interface values have views");
+        snprintf(msg, sizeof(msg), "'%s' is not available for '%s': %s", method,
+                 iron_type_to_string(list_t, ctx->arena), what);
+    emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, span, msg, help);
     return true;
 }
 
@@ -7887,7 +7912,7 @@ static bool intr_coerce_view_arg(TypeCtx *ctx, Iron_Node **slot, Iron_Type *para
     } else if (at->kind == IRON_TYPE_ARRAY && at->array.elem &&
                iron_type_equals(at->array.elem, param_t->view.elem)) {
         if (param_t->view.is_mut) return false;   /* write access is spelled .view_mut() */
-        intr_reject_iface_list_view(ctx, at, (*slot)->span, "view", param_t);
+        intr_reject_list_view(ctx, at, (*slot)->span, "view", param_t);
         id = IRON_INTR_LIST_VIEW; method = "view";
     } else if (at->kind == IRON_TYPE_VIEW && at->view.is_mut && !param_t->view.is_mut &&
                iron_type_equals(at->view.elem, param_t->view.elem)) {
@@ -8325,11 +8350,11 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, u8_t, false));
         case IRON_INTR_LIST_VIEW:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
-            intr_reject_iface_list_view(ctx, recv_t, mc->span, "view", NULL);
+            intr_reject_list_view(ctx, recv_t, mc->span, "view", NULL);
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, elem, false));
         case IRON_INTR_LIST_VIEW_MUT:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
-            intr_reject_iface_list_view(ctx, recv_t, mc->span, "view_mut", NULL);
+            intr_reject_list_view(ctx, recv_t, mc->span, "view_mut", NULL);
             check_array_mutable(ctx, mc->object, mc->span, "take a writable view of");
             return intr_finish(mc, info->id, iron_type_make_view(ctx->arena, elem, true));
         case IRON_INTR_LIST_SPARE:
@@ -16218,8 +16243,10 @@ static Iron_Type *check_expected(TypeCtx *ctx, Iron_Node **slot, Iron_Type *expe
 
 /* Does destroying a value of type `t` run code: a drop block, an rc /
  * weak rc field to release, or a by-value object field with a destructor? */
-static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
-    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl || depth > 16)
+static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, type_has_destructor(ctx, t, &start));
+    if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
+        !iron_type_enter(seen, t))
         return false;
     Iron_ObjectDecl *od = t->object.decl;
     int mn = 0;
@@ -16231,7 +16258,7 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, int depth) {
         Iron_Type *ft = f ? f->resolved_type : NULL;
         if (!ft) continue;
         if (ft->kind == IRON_TYPE_RC || ft->kind == IRON_TYPE_WEAK_RC) return true;
-        if (type_has_destructor(ctx, ft, depth + 1)) return true;
+        if (type_has_destructor(ctx, ft, seen)) return true;
     }
     return false;
 }
@@ -16364,29 +16391,31 @@ static void check_match_result_destructor(TypeCtx *ctx, Iron_VarDecl *vd, Iron_T
  * of the match is a value nothing else owns and the store is the arm's
  * last statement (IRON_NODE_MATCH_CASE): a value that is never copied
  * implicitly moves out of the subject. The store is written as the take()
- * of the payload binding, the move every later pass knows. */
-static void move_payload_into_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
-    if (!ctx->movable_store || ctx->movable_store != (const Iron_Node *)as ||
-        !as->value || as->value->kind != IRON_NODE_IDENT)
+ * of the payload binding, the move every later pass knows. The arm of
+ * `return match ...` gives its value by returning it (#2784): a copy there
+ * left a nocopy part to the subject and to the caller. */
+static void move_payload_into_arm_value(TypeCtx *ctx, const Iron_Node *store, Iron_Node **value) {
+    if (!ctx->movable_store || ctx->movable_store != store ||
+        !*value || (*value)->kind != IRON_NODE_IDENT)
         return;
-    Iron_Ident *id = (Iron_Ident *)as->value;
+    Iron_Ident *id = (Iron_Ident *)*value;
     Iron_Symbol *sym = tc_lookup(ctx, id->name);
     if (!sym || sym->decl_node != ctx->movable_pattern || sym->sym_kind != IRON_SYM_VARIABLE)
         return;
-    Iron_Type *vt = check_expr(ctx, as->value);
+    Iron_Type *vt = check_expr(ctx, *value);
     if (!vt || vt->kind == IRON_TYPE_ERROR || !never_copied_implicitly(vt)) return;
     Iron_MethodCallExpr *mc = ARENA_ALLOC(ctx->arena, Iron_MethodCallExpr);
     if (!mc) return;
     memset(mc, 0, sizeof(*mc));
-    mc->span = as->value->span;
+    mc->span = (*value)->span;
     mc->kind = IRON_NODE_METHOD_CALL;
-    mc->object = as->value;
+    mc->object = *value;
     mc->method = "take";
     mc->moves_binding = true;
     mc->moves_payload = true;
     mc->resolved_type = vt;
     if (ctx->program) ctx->program->has_binding_take = true;
-    as->value = (Iron_Node *)mc;
+    *value = (Iron_Node *)mc;
 }
 
 /* A value read without running code of the program and with nothing to
@@ -16467,7 +16496,7 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
         ? (Iron_VarDecl *)sym->decl_node : NULL;
     int first = ctx->diags->count;
     bool inferred = vd && !vd->type_ann;
-    move_payload_into_arm_value(ctx, as);
+    move_payload_into_arm_value(ctx, (const Iron_Node *)as, &as->value);
     if (vd && !vd->declared_type) {
         /* The first arm that gives a value: as `var name = value`. */
         int errs_before = ctx->diags->error_count;
@@ -17800,6 +17829,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 break;
             }
 
+            if (rs->match_arm_value) move_payload_into_arm_value(ctx, node, &rs->value);
+
             if (rs->value) {
                 /* `return f()` in a function that returns nothing is E0215
                  * below, whatever f returns. A spawn body returns what it
@@ -19127,16 +19158,19 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 int vi = st && st->kind == IRON_TYPE_ENUM && st->enu.decl && p->variant_name
                     ? find_variant_index(st->enu.decl, p->variant_name) : -1;
                 Iron_Node *last = b->stmt_count > 0 ? b->stmts[b->stmt_count - 1] : NULL;
+                Iron_Node *given = NULL;   /* the value the arm gives */
+                if (last && last->kind == IRON_NODE_ASSIGN &&
+                    ((Iron_AssignStmt *)last)->match_arm_value)
+                    given = ((Iron_AssignStmt *)last)->value;
+                else if (last && last->kind == IRON_NODE_RETURN &&
+                         ((Iron_ReturnStmt *)last)->match_arm_value)
+                    given = ((Iron_ReturnStmt *)last)->value;
                 if (vi >= 0 && ((Iron_EnumVariant *)st->enu.decl->variants[vi])->payload_count == 1 &&
                     p->binding_count == 1 && p->binding_names && p->binding_names[0] &&
                     !(p->nested_patterns && p->nested_patterns[0]) &&
                     !iron_type_enum_has_boxed_payload(st) &&
-                    last && last->kind == IRON_NODE_ASSIGN &&
-                    ((Iron_AssignStmt *)last)->match_arm_value &&
-                    ((Iron_AssignStmt *)last)->value &&
-                    ((Iron_AssignStmt *)last)->value->kind == IRON_NODE_IDENT &&
-                    strcmp(((Iron_Ident *)((Iron_AssignStmt *)last)->value)->name,
-                           p->binding_names[0]) == 0) {
+                    given && given->kind == IRON_NODE_IDENT &&
+                    strcmp(((Iron_Ident *)given)->name, p->binding_names[0]) == 0) {
                     ctx->movable_pattern = mc->pattern;
                     ctx->movable_store = last;
                 }
@@ -19362,14 +19396,18 @@ static void check_block_stmts(TypeCtx *ctx, Iron_Node **stmts, int count) {
  * .has_user_copy_cached so codegen can read the cached field directly
  * without a cross-TU helper call (I8 fix). Also caches the resolved
  * Iron_Type* into each Iron_Field.field_type_cached for emit_helpers.c. */
-/* Recursive worker. `stack` holds the ObjectDecls currently being walked
+/* Recursive worker. `up` holds the ObjectDecls currently being walked
  * (the in-progress path) so a self-referential by-value object — direct
  * (`object A { val x: A }`) or mutual (A→B→A) — ends the walk instead of
  * recursing forever (stack overflow). check_by_value_cycles reports it
  * (E0223). */
-#define IRON_HUC_MAX_DEPTH 64
+typedef struct HucPath {
+    const Iron_ObjectDecl *od;
+    const struct HucPath  *up;
+} HucPath;
+
 static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
-                                      Iron_ObjectDecl **stack, int depth) {
+                                      const HucPath *up) {
     if (!t) return false;
     /* Only these kinds can hold a user copy. The rest are answered without
      * touching the memo: primitive types are process-wide singletons, and
@@ -19383,13 +19421,13 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
     /* `T?` and `[T; N]` hold their T by value: walk through them, so a
      * `val next: Node?` field is caught as the cycle it is. */
     if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner) {
-        result = compute_has_user_copy_rec(t->nullable.inner, ctx, stack, depth);
+        result = compute_has_user_copy_rec(t->nullable.inner, ctx, up);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
     }
     if (t->kind == IRON_TYPE_ARRAY && t->array.size >= 0 && t->array.elem) {
-        result = compute_has_user_copy_rec(t->array.elem, ctx, stack, depth);
+        result = compute_has_user_copy_rec(t->array.elem, ctx, up);
         t->has_user_copy_transitive = result;
         t->has_user_copy_cached = true;
         return result;
@@ -19399,11 +19437,9 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         /* A by-value object type that (transitively) contains itself by
          * value has infinite size (E0223, check_by_value_cycles): stop
          * rather than recursing forever. */
-        for (int si = 0; si < depth; si++) {
-            if (stack[si] == od) return false;
-        }
-        if (depth >= IRON_HUC_MAX_DEPTH) return false;
-        stack[depth] = od;
+        for (const HucPath *p = up; p; p = p->up)
+            if (p->od == od) return false;
+        HucPath here = { od, up };
         /* (a) scan program->decls for MethodDecl nodes whose type_name == od->name
          * and which have is_copy=true. Methods are NOT stored on Iron_ObjectDecl;
          * they are top-level IRON_NODE_METHOD_DECL nodes (Plan 86 layout). */
@@ -19418,7 +19454,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
             Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
-            if (compute_has_user_copy_rec(ft, ctx, stack, depth + 1))
+            if (compute_has_user_copy_rec(ft, ctx, &here))
                 result = true;
         }
     }
@@ -19428,8 +19464,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
 }
 
 static bool compute_has_user_copy_transitive(Iron_Type *t, TypeCtx *ctx) {
-    Iron_ObjectDecl *stack[IRON_HUC_MAX_DEPTH];
-    return compute_has_user_copy_rec(t, ctx, stack, 0);
+    return compute_has_user_copy_rec(t, ctx, NULL);
 }
 
 /* ── E0223: types that contain themselves by value ──────────────────────────
@@ -19634,22 +19669,20 @@ static void check_by_value_cycles_late(CycWalk *w) {
  * reset()/restore(). Mirrors compute_has_user_copy_transitive but keys on
  * is_drop and does NOT cache (no dedicated Iron_Type cache field; the warning
  * fires at most once per heap(in:) / arena-block alloc site so the cost is
- * negligible). The `seen` depth guard prevents runaway recursion on cyclic
- * type graphs (forward-reference safety). */
+ * negligible). `seen` ends the walk of a cyclic type graph (forward-reference
+ * safety). */
 static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
-                                            int depth) {
-    if (!t || depth > 32) return false;
-    /* The object decls on the current walk, by depth (see below). */
-    static _Thread_local Iron_ObjectDecl *walk_path[40];
-    walk_path[depth] = NULL;
+                                            Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, arena_type_has_nontrivial_dtor(t, ctx, &start));
+    if (!t) return false;
     /* A value that owns storage outside the arena has a destructor too, even
      * without a `drop` block: a list's buffer, a string, a map or set's
      * table, an rc reference, a closure's environment. An arena object
      * holding one leaked it on reset, with no warning (#330). */
-    if (t->kind == IRON_TYPE_NULLABLE) return arena_type_has_nontrivial_dtor(t->nullable.inner, ctx, depth + 1);
+    if (t->kind == IRON_TYPE_NULLABLE) return arena_type_has_nontrivial_dtor(t->nullable.inner, ctx, seen);
     if (t->kind == IRON_TYPE_ARRAY)
         return (t->array.size < 0 && !t->array.is_bounded) ||
-               arena_type_has_nontrivial_dtor(t->array.elem, ctx, depth + 1);
+               arena_type_has_nontrivial_dtor(t->array.elem, ctx, seen);
     if (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_RC ||
         t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_FUNC)
         return true;
@@ -19662,9 +19695,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
     /* An object met again on the walk (a circular by-value type, E0223
      * elsewhere) adds nothing: without this, an object with two fields of
      * its own type took 2^32 steps (ironc check hung). */
-    for (int i = 0; i < depth; i++)
-        if (walk_path[i] == od) return false;
-    walk_path[depth] = od;
+    if (!iron_type_enter(seen, t)) return false;
     /* (a) direct user `drop` block: methods live as top-level
      * IRON_NODE_METHOD_DECL nodes with type_name == od->name (Plan 86 layout). */
     int mn = 0;
@@ -19678,7 +19709,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
         Iron_Type *ft = f->field_type_cached
                         ? f->field_type_cached
                         : resolve_type_annotation(ctx, f->type_ann);
-        if (arena_type_has_nontrivial_dtor(ft, ctx, depth + 1)) return true;
+        if (arena_type_has_nontrivial_dtor(ft, ctx, seen)) return true;
     }
     return false;
 }
@@ -20492,6 +20523,27 @@ static bool is_builtin_type_name(const char *name) {
     return false;
 }
 
+/* `impl I` on a type of the program, or in a patch the program writes,
+ * where a library's stub declares `I` (#1625). An interface value is stored
+ * as one of the implementors its build knows, numbered by that build: the
+ * library's archive was compiled without this type, so it would run another
+ * type's method on it, and the numbers of its own types would change here. */
+static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
+                                     const char *name, Iron_Span span) {
+    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
+        !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "'%s' cannot implement '%s', an interface of a library: the library was "
+             "built without this type, and could not call its methods",
+             od->name ? od->name : "?", name);
+    emit_error(ctx, IRON_ERR_LIBRARY_INTERFACE, span, msg,
+               "implement it in the library, or give the library a function "
+               "(`func(...) -> ...`) that calls the method");
+}
+
 /* An interface a declaration names outside type annotations: in an
  * object's or patch's `impl` list or as the bound of a generic parameter.
  * A name that is no type, enum or interface is E0202, as in a type
@@ -20591,6 +20643,7 @@ static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
             if (!od->implements_names || !od->implements_names[j]) continue;
             Iron_Span span = od->implements_spans ? od->implements_spans[j] : od->span;
             check_interface_name(ctx, od->implements_names[j], span);
+            report_library_interface(ctx, od, od->implements_names[j], span);
         }
     }
 }

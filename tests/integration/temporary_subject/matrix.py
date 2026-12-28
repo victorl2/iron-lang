@@ -22,12 +22,21 @@ writes one program for every combination that makes sense of
             call returns; the subscript and `get` of a list in a field of
             either; the field, the subscript and `get` of a list in a field
             of an object behind a `shared` handle made where the statement
-            is written; `get` of a map a call returns; and, for
-            comparison, a local list
+            is written; `get` of a map a call returns; an element of an
+            array of fixed size or a bounded vector a call returns, and of
+            an array in a field of an object a call returns or a `try`
+            gives; and, for comparison, a local list. For a `match` alone,
+            also the starts of #3142: an element of a view of a list or an
+            array in a temporary (`view()`, a slice, a view a call hands on);
+            a part of the object in a `Box`, a local one and one a call
+            returns, behind the pointer `unwrap()` or a function returns; a
+            part of an object made with `heap` in the subject
   consumer  who reads it: a `match` on the enum (statement and value), a
             `match` on the type of the interface value, `is`, a null test,
             a method call, a field read, a `for` loop over a list in it or
-            over it, a binding, a tuple that is taken apart, an argument
+            over it, a binding, a tuple that is taken apart, an argument, a
+            statement that only names it, and an argument, a receiver and a
+            null test evaluated ahead of a `try` in the same statement
 
 and requires of every program `ironc check` accepts in the default mode
 
@@ -36,6 +45,8 @@ and requires of every program `ironc check` accepts in the default mode
   - valgrind reports no invalid read, write or free and no lost block;
   - every `drop` block runs once for each `nocopy` object the program
     makes, and after the line the statement prints;
+  - a `heap` object made in the subject is made once and, since nothing
+    frees it, none of its `drop` blocks runs (manual, 6.2);
   - a cell that held() names still ends as it did: the open issue it waits
     for is named there.
 
@@ -189,6 +200,45 @@ MAP = '''func table() -> Map[Int, T] {
 }
 '''
 LOCAL = LIST
+FIXED = 'func fixed() -> [T; 2] { return [NEW0, NEW1] }\n'
+BOUNDED = 'func bounded() -> [T; <=3] { return [NEW0, NEW1] }\n'
+RACK = '''object Rack {
+    var cells: [T; 2]
+    init() { self.cells = [NEW0, NEW1] }
+}
+func rack() -> Rack { return Rack() }
+func tried() -> Result[Rack, String] { return Result.Ok(Rack()) }
+'''
+
+BOX = PAIR.replace('func pair() -> Pair { return Pair() }', '') + CRATE + '''func boxed() -> Box[Pair] { return Box(Pair()) }
+func inside(k: Int, b: Box[Pair]) -> *unchecked Pair { return b.unwrap() }
+func boxed_crate() -> Box[Crate] { return Box(Crate()) }
+'''
+# Named as a lock guard of the standard library is, and it owns the box.
+GUARD = BOX + '''nocopy object PairGuard {
+    val b: Box[Pair]
+    init() { self.b = boxed() }
+}
+func guarded(g: PairGuard) -> *unchecked Pair { return g.b.unwrap() }
+'''
+SAME = 'func same(v: View[T], k: Int) -> View[T] { return v }\n'
+COUNTED = '''func counted(k: Int) -> Int {
+    println("made")
+    return k
+}
+object Chest {
+    var a: T
+    var b: T
+    var xs: [T]
+    var k: Int
+    init(k: Int) {
+        self.a = NEW0
+        self.b = NEW1
+        self.xs = [NEW0, NEW1]
+        self.k = k
+    }
+}
+'''
 
 # way: declarations, the part (part 1 of two the temporary holds), how
 #      many parts the temporary holds, and statements before the consumer
@@ -208,8 +258,33 @@ WAYS = {
     'shared_list_index': (CRATE, '(shared Crate()).xs[1]', 2, ''),
     'shared_list_get': (CRATE, '(shared Crate()).xs.get(1)', 2, ''),
     'map_get': (MAP, 'table().get(1)', 2, ''),
+    'fixed_index': (FIXED, 'fixed()[1]', 2, ''),
+    'bounded_index': (BOUNDED, 'bounded()[1]', 2, ''),
+    'fixed_field_index': (RACK, 'rack().cells[1]', 2, ''),
+    'tried_field_index': (RACK, '(try tried()).cells[1]', 2, ''),
     'local_index': (LOCAL, 'xs[1]', 2, 'val xs = mk()'),
+    'view_index': (CRATE, 'crate().xs.view()[1]', 2, ''),
+    'view_computed_index': (CRATE + 'func at(k: Int) -> Int { return k }\n', 'crate().xs.view()[at(1)]', 2, ''),
+    'view_slice_index': (CRATE, 'crate().xs.view().slice(1, 2)[0]', 2, ''),
+    'view_of_list_index': (LIST, 'mk().view()[1]', 2, ''),
+    'view_of_fixed_index': (RACK, 'rack().cells.view()[1]', 2, ''),
+    'view_given_back_index': (CRATE + SAME, 'same(crate().xs.view(), 1)[1]', 2, ''),
+    'view_shared_index': (CRATE, '(shared Crate()).xs.view()[1]', 2, ''),
+    'local_box_field': (BOX, 'held.unwrap().b', 2, 'val held = boxed()'),
+    'local_box_list_index': (BOX, 'held.unwrap().xs[1]', 2, 'val held = boxed_crate()'),
+    'box_field': (BOX, 'boxed().unwrap().b', 2, ''),
+    'box_list_index': (BOX, 'boxed_crate().unwrap().xs[1]', 2, ''),
+    'box_list_get': (BOX, 'boxed_crate().unwrap().xs.get(1)', 2, ''),
+    'box_view_index': (BOX, 'boxed_crate().unwrap().xs.view()[1]', 2, ''),
+    'pointer_of_call_field': (BOX, 'inside(0, boxed()).b', 2, ''),
+    'pointer_of_guard_field': (GUARD, 'guarded(PairGuard()).b', 2, ''),
+    'heap_field': (COUNTED, '(heap Chest(counted(1))).b', 4, ''),
+    'heap_list_index': (COUNTED, '(heap Chest(counted(1))).xs[1]', 4, ''),
+    'heap_list_get': (COUNTED, '(heap Chest(counted(1))).xs.get(1)', 4, ''),
+    'heap_view_index': (COUNTED, '(heap Chest(counted(1))).xs.view()[1]', 4, ''),
 }
+# Only a `match` binds what its subject starts at (#3142).
+MATCH_WAYS = ('view_', 'local_box_', 'box_', 'pointer_', 'heap_')
 
 # consumer: the class of kind it takes, top-level declarations, the
 #           statements (P is the part, V(x) the value read from x, N the
@@ -230,6 +305,11 @@ CONSUMERS = {
     'for_index': ('row', '', 'println("v {@P[1].size()}")', True),
     'binding': ('copy', '', 'val x = @P\nprintln("v {@V(x)}")', False),
     'tuple': ('copy', '', 'val (x, k) = (@P, 0)\nprintln("v {@V(x) + k}")', False),
+    'statement': ('each', '', '@P\nprintln("v @N")', False),
+    # Evaluated ahead of a `try` to its right (#2819).
+    'argument_try': ('any', 'func use(x: T, k: Int) -> Int { return @V(x) + k }\n', 'println("v {use(@P, try number(0))}")', True),
+    'method_try': ('object', 'func same(x: Int, k: Int) -> Int { return x + k }\n', 'println("v {same(@P.size(), try number(0))}")', True),
+    'null_test_try': ('optional', '', 'if (@P != null) == (try number(1) == 1) { println("v @N") }', False),
     'argument': ('any', 'func use(x: T) -> Int { return @V(x) }\n', 'println("v {use(@P)}")', True),
 }
 
@@ -258,6 +338,8 @@ COPYABLE = {'enum_string', 'enum_object', 'enum_list', 'interface', 'object', 'r
 def takes(kind, consumer):
     cls = CONSUMERS[consumer][0]
     kcls = KINDS[kind][4]
+    if cls == 'each':
+        return True
     if cls == 'any':
         return VALUE[kind] is not None
     if cls == 'copy':
@@ -276,6 +358,10 @@ NOCOPY_KINDS = ('enum_nocopy', 'interface_nocopy', 'object_nocopy')
 
 def held(kind, way, consumer):
     """(issue, how the program ends) for a cell an open issue holds."""
+    if consumer == 'statement' and way in GET_WAYS:
+        return None     # the element is lent, and nothing reads it
+    if way.startswith(MATCH_WAYS):
+        return None
     if way in GET_WAYS:
         if kind in ('enum_string', 'enum_object', 'enum_list'):
             return ('#2550', ('invalid',))
@@ -283,46 +369,21 @@ def held(kind, way, consumer):
             return ('#2550', ('invalid',))
         if consumer in ('for_field', 'for'):
             return ('#2550', ('invalid',))
-        if kind == 'interface_nocopy' and consumer == 'type_match':
-            # "list changed while one of its elements is lent by value"
-            return ('#2550', ('rc=-6',))
-        if kind == 'enum_nocopy' and not (consumer == 'match_value' and
-                                          way in ('literal_get', 'call_get')):
-            return ('#2550', ('drops',))
+        # A `match` on a value that holds a `nocopy` object keeps the
+        # temporary the list is in (#2819).
         return None
-    if kind not in NOCOPY_KINDS or way in ('made', 'local_index', 'map_get'):
-        pass
-    else:
-        # An element of a list that is itself the temporary, which holds a
-        # `nocopy` object, is copied out of the list, and the copy and the
-        # list both drop the object (#2550: pull request #2908 reads it
-        # where the list keeps it). A part of a temporary object, or of a
-        # list in one, is copied out the same way (#2819). A part only
-        # tested with `is` keeps the copy undropped instead (a leak).
-        issue = '#2550' if way in ('literal_index', 'call_index') else '#2819'
-        whole = way in ('literal_index', 'call_index')
-        if kind == 'enum_nocopy':
-            return (issue, ('drops',))
-        if kind == 'interface_nocopy':
-            if consumer == 'is':
-                return (issue, ('leak',))
-            if consumer == 'type_match':
-                return (issue, ('leak',) if way == 'shared_list_index' else ('drops',))
-            if consumer == 'argument' and way == 'shared_list_index':
-                return (issue, ('leak',))
-            if whole or (consumer == 'argument' and way == 'shared_field'):
-                return (issue, ('drops',))
-            return None
-        if (whole or (consumer == 'field' and way not in ('construct_field', 'call_field')) or
-                (way.startswith('shared') and consumer != 'method')):
-            return (issue, ('drops',))
+    # A `match` keeps the temporary its subject is a part of, and a part of
+    # a temporary object that is tested, read or is a statement is used where
+    # it lies (#2819), as a part of the object behind a `shared` handle an
+    # expression made is (#2579). What is left: an element of a list that is
+    # itself the temporary, read by anything but a `match`, is copied out of
+    # the list, and the copy and the list both drop the object (#2550). A
+    # part only tested with `is` keeps the copy undropped instead (a leak).
+    if kind not in NOCOPY_KINDS or way not in ('literal_index', 'call_index'):
         return None
-    # A list of interface values read out of an object behind a `shared`
-    # handle that an expression made is handed out, and the handle is
-    # never released (#2819: the row of interface values that leaks).
-    if kind == 'interface' and way == 'shared_list_index' and consumer != 'iface_method':
-        return ('#2819', ('leak',))
-    return None
+    if consumer in ('match', 'match_value', 'type_match'):
+        return None
+    return ('#2550', ('leak',) if consumer == 'is' else ('drops',))
 
 
 def program(kind, way, consumer):
@@ -351,14 +412,22 @@ def program(kind, way, consumer):
     src = re.sub(r'\bT\b', lambda m: typ, src)
     src = src.replace('NEW0', new(0)).replace('NEW1', new(1))
     body = body.replace('NEW0', new(0)).replace('NEW1', new(1))
-    src += 'func main() {\n    println("before")\n'
+    # A statement with a `try` is in a function that can return its error.
+    tries = 'try ' in body
+    if tries:
+        src += 'func number(k: Int) -> Result[Int, String] { return Result.Ok(k) }\n'
+        src += 'func run() -> Result[Int, String] {\n    println("before")\n'
+    else:
+        src += 'func main() {\n    println("before")\n'
     lines = ([before] if before else []) + body.split('\n')
     src += ''.join('    %s\n' % line for line in lines)
+    if tries:
+        src += '    return Result.Ok(0)\n}\nfunc main() {\n    val ran = run()\n'
     src += '    println("end")\n}\n'
     # Each time the statement names the part it makes a temporary; a local
     # is made once, and dropped when main ends.
     made = 1 if way.startswith('local') else len(re.findall(r'@P(?!AT)', CONSUMERS[consumer][2]))
-    drops = nocopy * parts * made
+    drops = 0 if way.startswith('heap_') else nocopy * parts * made
     # A temporary that is read whole (a receiver, an argument) may end as
     # soon as the expression that used it is done, before the statement
     # prints (manual 6.1); a match subject lasts for the match.
@@ -373,6 +442,24 @@ def matrix():
         for way in WAYS:
             for consumer in CONSUMERS:
                 if not takes(kind, consumer):
+                    continue
+                if way.startswith(MATCH_WAYS) and 'match' not in consumer:
+                    continue
+                # A list of interface values has no view (E0220).
+                if kind.startswith('interface') and 'view' in way and way != 'view_of_fixed_index':
+                    continue
+                # A line that starts with `[` or `(` goes on with the
+                # expression of the line before it.
+                if consumer == 'statement' and way.startswith(('literal', 'shared')):
+                    continue
+                # A part of a binding to the left of a `try` is refused at
+                # build time (E0347): the tried expression may change it.
+                if consumer.endswith('_try') and way == 'local_index':
+                    continue
+                # So is one that cannot be copied behind a `shared` handle
+                # (#2579).
+                if (consumer == 'argument_try' and kind in NOCOPY_KINDS and
+                        way in ('shared_field', 'shared_list_index')):
                     continue
                 cells.append(('%s-%s-%s' % (kind, way, consumer), kind, way, consumer))
     return cells
@@ -402,14 +489,20 @@ def outcome(ironc, d, kind, way, consumer, valgrind, modes):
         if rc != 0:
             return 'no-build (%s): %s' % (mode, (o + e).strip()[-300:])
         rc, o, e = run([valgrind, '-q', '--error-exitcode=9', '--leak-check=full',
-                        '--errors-for-leak-kinds=definite', './' + exe], d)
+                        '--errors-for-leak-kinds=%s' % ('none' if way.startswith('heap_') else 'definite'),
+                        './' + exe], d)
         if 'Invalid read' in e or 'Invalid write' in e or 'Invalid free' in e:
             return 'invalid (%s)' % mode
-        if 'definitely lost' in e:
+        heap = way.startswith('heap_')
+        if 'definitely lost' in e and not heap:
             return 'leak (%s)' % mode
         if rc != 0:
             return 'rc=%d (%s): %s' % (rc, mode, (o + e).strip()[-200:])
         lines = o.split('\n')[:-1]
+        if heap:
+            if lines.count('made') != 1:
+                return 'output (%s): made %d times' % (mode, lines.count('made'))
+            lines.remove('made')
         if way.startswith('local'):
             # The local is dropped when main ends, after the last line: its
             # drops are counted as if they came before it.

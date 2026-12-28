@@ -114,8 +114,24 @@ pub func retwin(t: shared Twin) -> Int {
 }
 
 pub interface Poker { func poke() -> Int }
--- An interface only the consumer implements.
 pub interface Tagger { func tag() -> Int }
+-- Changes its receiver.
+pub object Named impl Tagger {
+    var nm: String
+    pub init(nm: String) { self.nm = nm }
+    func tag() -> Int {
+        self.nm = "another name that is long enough for the heap"
+        return 1
+    }
+}
+
+-- Runs a function of the consumer. (A type of the consumer cannot implement
+-- an interface of the library, #1625.)
+pub object Ring impl Poker {
+    val f: func() -> Int
+    pub init(f: func() -> Int) { self.f = f }
+    func poke() -> Int { return self.f() }
+}
 
 -- An implementation the consumer never sees.
 object CellPoker impl Poker {
@@ -126,8 +142,7 @@ object CellPoker impl Poker {
     }
 }
 
--- Holds a value the consumer may have made: ending it runs a block of
--- the consumer's.
+-- Holds a value the consumer made: ending it runs the value's block.
 pub object Slot {
     var held: Poker?
     pub init() { self.held = null }
@@ -183,7 +198,8 @@ pub object GenNudger[T] impl Nudger {
         return 1
     }
 }
-pub func nudge_it(var p: Nudger) -> Int { return p.nudge() }
+pub func nudge_any[N: Nudger](var p: N) -> Int { return p.nudge() }
+pub func poke_any[P: Poker](var p: P) -> Int { return p.poke() }
 pub object GenWiper[T] {
     pub val c: shared Cell
     pub var t: T
@@ -200,15 +216,18 @@ pub func let_go() -> Int {
     return 1
 }
 
--- An interface with a default method: an implementor of the consumer has
--- a copy of it.
+-- An interface with a default method: each implementor has a copy of it,
+-- and the consumer makes that of an instance of a generic one.
 pub interface Marker {
     func mark(c: shared Cell) -> Int {
         c.b = "another string that is long enough for the heap"
         return 1
     }
 }
-pub func mark_it(var m: Marker, c: shared Cell) -> Int { return m.mark(c) }
+pub object Plain[T] impl Marker {
+    pub val n: T
+}
+pub func mark_any[M: Marker](var m: M, c: shared Cell) -> Int { return m.mark(c) }
 
 -- Private types with a drop block: the consumer holds one behind an
 -- interface, another inside a function value, and ends it.
@@ -334,6 +353,10 @@ pub func later_two(v: View[Row], m: ViewMut[Row]) -> Int { return both_sizes(v[0
 pub func each_view(g: func(View[Row]) -> Int, v: View[Row]) -> Int { return g(v) }
 -- Reads through the view and changes nothing.
 pub func first_size(v: View[Row]) -> Int { return size(v[0].tag) }
+-- Runs the function it is given first with the one it is given second,
+-- itself and through another function (#2991): it names no list.
+pub func relay(a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int, g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return a(g) }
+pub func relay_far(g: func(View[Row], ViewMut[Row]) -> Int, a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int) -> Int { return relay(a, g) + 1 }
 IRON
 
 cd "${WORK}"
@@ -342,7 +365,7 @@ STUB="${WORK}/lib/target/cells.iron-stub"
 [ -f "${STUB}" ] || fail "no stub written"
 
 # What the stub states.
-grep -q '^-- iron-stub-borrow: 10$' "${STUB}" || fail "the stub is not of borrow format 10"
+grep -q '^-- iron-stub-borrow: 12$' "${STUB}" || fail "the stub is not of borrow format 12"
 expect_line() {   # $1: the declaration line, $2: the changes line above it
     grep -B1 -F -- "$1" "${STUB}" | head -1 | grep -qxF -- "$2" ||
         { grep -B3 -F -- "$1" "${STUB}"; fail "above \`$1\` the stub does not state \`$2\`"; }
@@ -355,13 +378,13 @@ expect_line 'pub func grow(var xs: [String]) -> Int {' '//iron:changes param(0){
 expect_line 'pub func peek(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line 'pub func bump(c: shared Cell) -> Int {' '//iron:changes none'
 expect_line '    pub func rename(k: String) -> Int {' '    //iron:changes self{Cell}.s'
-expect_line '    func poke() -> Int' '    //iron:changes handle{Cell}{shared Cell}.s handle{Cell}{shared Cell}.e'
+expect_line '    func poke() -> Int' '    //iron:changes global(fired){} runs handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks handle{Cell}{shared Cell}.s'
 grep -A1 -F '    //iron:changes handle{Cell}{shared Cell}.xs' "${STUB}" | grep -qx '    drop {' ||
     fail "the drop block of Wiper has no list of changes"
 grep -q '^    //iron:changes runs .*blocks' "${STUB}" || fail "Crate.fire does not state \`runs\` and \`blocks\`"
 grep -q '^//iron:changes runs(0) .*blocks$' "${STUB}" || fail "run does not state \`runs(0)\`"
 grep -q '^//iron:changes calls(Poker.poke)' "${STUB}" || fail "poke_it does not state \`calls(Poker.poke)\`"
-expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
+expect_line 'pub func tag_it(var t: Tagger) -> Int {' '//iron:changes calls(Tagger.tag) param(0){Tagger} param(0){Tagger}.nm handle{Cell}{shared Cell}.xs handle{Cell}{shared Cell}.e blocks'
 expect_line 'pub func note(s: String) -> Int {' '//iron:changes handle{Registry}{shared Registry}.last'
 grep -q '^object Registry {$' "${STUB}" || fail "the stub does not declare Registry, which a list of changes names"
 expect_line 'pub func retwin(t: shared Twin) -> Int {' '//iron:changes all handle{Twin}{Twin}*'
@@ -386,7 +409,9 @@ changes_of 'pub func over_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=pa
 changes_of 'pub func over_two_far(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(o\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func later_two(v: View[Row], m: ViewMut[Row]) -> Int {' 'while=param\(1\)\{ViewMut\[Row\]\}\[\] held\(l\)param\(0\)\{View\[Row\]\}\[\]'
 changes_of 'pub func each_view(g: func(View[Row]) -> Int, v: View[Row]) -> Int {' 'gives\(0:0\)param\(1\)\{View\[Row\]\}'
-grep -B1 -F 'pub func first_size(v: View[Row]) -> Int {' "${STUB}" | head -1 | grep -qE 'held|gives|lends' &&
+changes_of 'pub func relay(a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int, g: func(View[Row], ViewMut[Row]) -> Int) -> Int {' 'passes\(0:0\)param\(1\)'
+changes_of 'pub func relay_far(g: func(View[Row], ViewMut[Row]) -> Int, a: func(func(View[Row], ViewMut[Row]) -> Int) -> Int) -> Int {' 'passes\(1:0\)param\(0\)'
+grep -B1 -F 'pub func first_size(v: View[Row]) -> Int {' "${STUB}" | head -1 | grep -qE 'held|gives|lends|passes' &&
     fail "first_size states that it holds a place"
 # The types the lists name, the private one declared for them.
 grep -q '^func __iron_changes_types_cells(.*: shared Hidden' "${STUB}" || fail "the stub lists no \`shared Hidden\`"
@@ -398,37 +423,9 @@ func name(i: Int) -> String { return "name number {i} long enough for the heap" 
 func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 var mine: [String] = []
 
-object Loud impl Poker {
-    val n: Int
-    func poke() -> Int {
-        mine.clear()
-        return self.n
-    }
-}
-
--- Changes its receiver.
-object Named impl Tagger {
-    var nm: String
-    init(nm: String) { self.nm = nm }
-    func tag() -> Int {
-        self.nm = "another name that is long enough for the heap"
-        return 1
-    }
-}
-
-object Calm impl Poker {
-    val n: Int
-    func poke() -> Int { return self.n }
-    drop { mine.clear() }
-}
-
-object Carrier impl Poker {
-    val g: GenWiper[Int]
-    func poke() -> Int { return 1 }
-}
-
-object Plain impl Marker {
-    val n: Int
+func clear_mine() -> Int {
+    mine.clear()
+    return 1
 }
 
 func end_poker(var p: Poker?) -> Int {
@@ -457,6 +454,20 @@ func other_put() -> Int {
 func rows_put() -> Int {
     rows[0] = Row(name(5))
     return 1
+}
+-- Give two views, of one list and of two; hold an element of the one while
+-- the other is written through, and hold nothing.
+func give_one(g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return g(rows.view(), rows.view_mut()) }
+func give_two(g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return g(others.view(), rows.view_mut()) }
+func put_under(r: Row, m: ViewMut[Row]) -> Int {
+    m[0] = Row(name(6))
+    return r.tag.upper().len()
+}
+func hold_and_put(v: View[Row], m: ViewMut[Row]) -> Int { return put_under(v[0], m) }
+func read_then_put(v: View[Row], m: ViewMut[Row]) -> Int {
+    val n = v[0].tag.len()
+    m[0] = Row(name(6))
+    return n
 }
 IRON
 
@@ -599,18 +610,19 @@ both interface_hidden E0377 <<'IRON'
     var p = make_poker(c)
     println("{width(c.s, p.poke())}")
 IRON
-# An implementation of the consumer, called by the library.
+# A function of the consumer, run by a method the library calls.
 both interface_mine E0377 <<'IRON'
     mine.push(name(1))
-    var p: Poker = Loud(1)
+    var p: Poker = Ring(clear_mine)
     println("{width(mine[0], poke_it(p))}")
 IRON
-# A block of the consumer, run by the library.
+# The block of a value of a private type, run by a method of the library.
 both block_mine E0377 <<'IRON'
-    mine.push(name(1))
+    val c = make_cell(name(1))
     var s = Slot()
-    s.put(Calm(1))
-    println("{width(mine[0], s.clear())}")
+    val held = make_secret(c)
+    s.put(held)
+    println("{width(c.e, s.clear())}")
 IRON
 # The drop block of a library value (#1611), now with its own list.
 both block_library E0377 <<'IRON'
@@ -618,25 +630,31 @@ both block_library E0377 <<'IRON'
     println("{width(c.xs[0], Wiper(1, c).n)}")
 IRON
 
-# An instance of a generic type of the library, made in the consumer: its
-# method is called by the library through the interface.
+# An instance of a generic type of the library, made in the consumer: a
+# generic function of the library calls its method. (It does not implement
+# the library's interface: the archive was built without it, #1625.)
 both generic_implementor E0377 <<'IRON'
     val c = make_cell(name(1))
-    var p: Poker = GenPoker[Int](c, 1)
-    println("{width(c.a, poke_it(p))}")
+    var p = GenPoker[Int](c, 1)
+    println("{width(c.a, poke_any(p))}")
 IRON
-# Its drop block, run by the library when it ends the consumer's value.
-both generic_block E0377 not-run <<'IRON'
+# The drop block of such an instance.
+both generic_block E0377 <<'IRON'
     val c = make_cell(name(1))
-    val held: Poker = Carrier(GenWiper[Int](c, 1))
-    keep(held)
-    println("{width(c.d, let_go())}")
+    println("{width(c.d, GenWiper[Int](c, 1).t)}")
 IRON
-# The copy of an interface's default method in a type of the consumer.
+# A block run by the library when it ends a value it kept.
+both kept_block E0377 <<'IRON'
+    val c = make_cell(name(1))
+    val held = make_secret(c)
+    keep(held)
+    println("{width(c.e, let_go())}")
+IRON
+# The copy of an interface's default method in an instance the consumer makes.
 both default_method E0377 <<'IRON'
     val c = make_cell(name(1))
-    var m: Marker = Plain(1)
-    println("{width(c.b, mark_it(m, c))}")
+    var m = Plain[Int](1)
+    println("{width(c.b, mark_any(m, c))}")
 IRON
 # The drop block of a type the stub does not declare, behind an interface
 # value and inside a function value that the consumer ends.
@@ -743,6 +761,20 @@ IRON
 both held_view_given_on_other_list ok <<'IRON'
     println("{each_view(tag_of, others.view())} {each_view(first_size, rows.view())}")
 IRON
+# The library runs a function that gives two views with the function that is
+# given them (#2991).
+both relayed E0377 pinned <<'IRON'
+    println("{relay(give_one, hold_and_put)}")
+IRON
+both relayed_far E0377 pinned <<'IRON'
+    println("{relay_far(hold_and_put, give_one)}")
+IRON
+both relayed_two_lists ok <<'IRON'
+    println("{relay(give_two, hold_and_put)} {relay_far(hold_and_put, give_two)}")
+IRON
+both relayed_holds_nothing ok <<'IRON'
+    println("{relay(give_one, read_then_put)} {relay_far(read_then_put, give_one)}")
+IRON
 both held_nothing ok <<'IRON'
     println("{first_size(rows.view())}")
 IRON
@@ -795,12 +827,20 @@ both private_global ok <<'IRON'
     println("{width(c.s, note(name(2)))}")
 IRON
 
-# A method of the consumer called through the library's interface by the
-# consumer itself: its changes are placed through the call, as always.
+# A method called through the library's interface by the consumer itself:
+# its changes are placed through the call, as always.
 both interface_direct ok <<'IRON'
     val c = make_cell(name(1))
     var t: Tagger = Named(name(2))
     println("{width(c.grid[0][0], t.tag())}")
+IRON
+
+# The library calls a method through an interface that changes its receiver:
+# the stub states which value that is.
+both receiver_changed ok <<'IRON'
+    val c = make_cell(name(1))
+    var t: Tagger = Named(name(2))
+    println("{width(c.grid[0][0], tag_it(t))}")
 IRON
 
 # A method of a generic library type that the consumer names nowhere and
@@ -813,8 +853,8 @@ func width(k: String, n: Int) -> Int { return k.upper().len() + n }
 //iron:borrow
 func main() {
     val c = make_cell(name(1))
-    var p: Nudger = GenNudger[Int](c, 1)
-    println("{width(c.grid[0][0], nudge_it(p))}")
+    var p = GenNudger[Int](c, 1)
+    println("{width(c.grid[0][0], nudge_any(p))}")
 }
 IRON
 pack "${STUB}" unnamed
@@ -841,23 +881,6 @@ grep -q '^error\[E0377\]' check.log || { cat check.log; fail "unspelled: not E03
 grep -q '`retwin` may change `c.s`' check.log || { cat check.log; fail "unspelled: wording"; }
 cat lib/src/lib.iron unspelled.iron > vendored.iron
 "${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "unspelled: rejected with the source"; }
-
-# Known over-rejection: the library calls a method of the consumer that
-# changes its receiver. Which value the library calls it on is not stated.
-{ cat pre.iron; cat <<'IRON'
-//iron:borrow
-func main() {
-    val c = make_cell(name(1))
-    var t: Tagger = Named(name(2))
-    println("{width(c.grid[0][0], tag_it(t))}")
-}
-IRON
-} > receiver_changed.iron
-pack "${STUB}" receiver_changed
-"${IRONC}" check --packed-source package.iron > check.log 2>&1 && fail "receiver_changed: accepted against the stub"
-grep -q '^error\[E0377\]' check.log || { cat check.log; fail "receiver_changed: not E0377"; }
-cat lib/src/lib.iron receiver_changed.iron > vendored.iron
-"${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "receiver_changed: rejected with the source"; }
 
 # The consumer builds and runs: the function that lists the types is
 # declared, not defined and not called.
@@ -899,7 +922,7 @@ unread() {   # $1: what was done to the stub; the stub is on stdin
 }
 pack "${STUB}" strict
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "strict: rejected with the stub as written"; }
-grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 6/' | unread "format 6"
+grep -v '^ *//iron:changes ' "${STUB}" | grep -v '^func __iron_changes_types' | sed 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 6/' | unread "format 6"
 awk '{ if (NR > 1 && !(prev ~ /iron:changes/ && $0 ~ /^pub func peek\(/)) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "no line"
 sed '/^pub func peek(/i //iron:changes none' "${STUB}" | unread "two lines"
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "handle{Nothing}{shared Cell}.s", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a type that is not listed"
@@ -920,7 +943,7 @@ func main() {
     println("{got}")
 }
 IRON
-sed -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
+sed -e 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 7/' -e '/iron:changes/s/ lends[_a-z]*([0-9_]*)[^ ]*//g' "${STUB}" > edited.iron-stub
 grep -q 'iron:changes.*lends' edited.iron-stub && fail "format 7: a lends item is left"
 pack edited.iron-stub lends
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 7: accepted"; }
@@ -993,10 +1016,10 @@ IRON
 pack "${STUB}" held
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 || { cat check.log; fail "held: rejected with the stub as written"; }
 # (A type in braces may hold a space: `{shared Cell}`.)
-sed -E -e 's/^-- iron-stub-borrow: 10$/-- iron-stub-borrow: 9/' \
+sed -E -e 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 9/' \
     -e '/iron:changes/s/ (while=([^ {]|\{[^}]*\})* )?held[_a-z]*\([ol]\)([^ {]|\{[^}]*\})*//g' \
-    -e '/iron:changes/s/ gives\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > edited.iron-stub
-grep -qE 'iron:changes.* (while=|held[_a-z]*\(|gives\()' edited.iron-stub && fail "format 9: a held item is left"
+    -e '/iron:changes/s/ (gives|passes)\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > edited.iron-stub
+grep -qE 'iron:changes.* (while=|held[_a-z]*\(|gives\(|passes\()' edited.iron-stub && fail "format 9: a held item is left"
 pack edited.iron-stub held
 "${IRONC}" check --packed-source package.iron > check.log 2>&1 && { cat check.log; fail "format 9: accepted"; }
 grep -q '^error\[E0377\]' check.log || { cat check.log; fail "format 9: not E0377"; }
@@ -1020,6 +1043,55 @@ held_line 'while=param(1){ViewMut[Row]}[]' | unread_held "a change with no held 
 held_line 'while=param(1){ViewMut[Nothing]}[] held(o)param(0){View[Row]}[]' | unread_held "a held item with a type that is not listed"
 held_line 'held(o)any' | unread_held "held(o)any"
 held_line 'gives(0:0)' | unread_held "a gives item with no place"
+
+# A stub of format 11 does not say which functions its functions run with
+# which (#2991): one that is given a function of functions may run it with
+# any. The same call is accepted against the stub as written
+# (`relayed_two_lists` above), and the other functions are read as before.
+cat > relayed.iron <<'IRON'
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var rows: [Row] = [Row(name(1)), Row(name(2))]
+var others: [Row] = [Row(name(3)), Row(name(4))]
+func give_two(g: func(View[Row], ViewMut[Row]) -> Int) -> Int { return g(others.view(), rows.view_mut()) }
+func put_under(r: Row, m: ViewMut[Row]) -> Int {
+    m[0] = Row(name(6))
+    return r.tag.upper().len()
+}
+func hold_and_put(v: View[Row], m: ViewMut[Row]) -> Int { return put_under(v[0], m) }
+//iron:borrow
+func main() {
+    println("{relay(give_two, hold_and_put)}")
+}
+IRON
+relayed_verdict() {   # $1: what was done, $2: ok or E0377; the stub is on stdin
+    cat > edited.iron-stub
+    pack edited.iron-stub relayed
+    if "${IRONC}" check --packed-source package.iron > check.log 2>&1; then
+        [ "$2" = ok ] || { cat check.log; fail "$1: accepted"; }
+    else
+        [ "$2" = E0377 ] || { cat check.log; fail "$1: rejected"; }
+        grep -q '^error\[E0377\]' check.log || { cat check.log; fail "$1: not E0377"; }
+    fi
+}
+relayed_verdict "relayed: the stub as written" ok < "${STUB}"
+sed -E -e 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 11/' \
+    -e '/iron:changes/s/ passes\([0-9_:]*\)([^ {]|\{[^}]*\})*//g' "${STUB}" > format11.iron-stub
+grep -q 'iron:changes.* passes(' format11.iron-stub && fail "format 11: a passes item is left"
+relayed_verdict "format 11" E0377 < format11.iron-stub
+pack format11.iron-stub held
+"${IRONC}" check --packed-source package.iron > check.log 2>&1 ||
+    { cat check.log; fail "format 11: a function that is given no function of functions is rejected"; }
+# A `passes` item that cannot be read is no list.
+passes_line() {   # $1: what replaces the passes item of `relay`
+    awk -v with="$1" '{ if (prev ~ /iron:changes/ && $0 ~ /^pub func relay\(/) sub(/passes[^ ]*/, with, prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" > passes.iron-stub
+    cmp -s passes.iron-stub "${STUB}" && fail "passes_line $1: the stub was not edited"
+    cat passes.iron-stub
+}
+passes_line 'passes(0:0)' | relayed_verdict "a passes item with no function" E0377
+passes_line 'passes(x:0)param(1)' | relayed_verdict "a passes item with no index" E0377
+passes_line 'passes(0:0)param(1' | relayed_verdict "a passes item cut short" E0377
+passes_line 'passes(0:0)any' | relayed_verdict "passes(0:0)any" ok
+passes_line 'passes(_)any' | relayed_verdict "passes(_)any" E0377
 
 # An item that is cut short does not hide the ones after it.
 awk '{ if (prev ~ /iron:changes none/ && $0 ~ /^pub func peek\(/) sub(/none/, "calls(Poker handle{Cell}{shared Cell}.s calls(Poker.poke)", prev); if (NR > 1) print prev; prev = $0 } END { print prev }' "${STUB}" | unread "a call item cut short"
