@@ -1397,6 +1397,74 @@ void test_track_follows_the_columns_of_a_list(void) {
     free(b);
 }
 
+/* A round of a loop over a list in columns notes each member of its row
+ * where its column has it (#3106): what is taken on the variable, of the
+ * whole value too, goes to the members, and not to what lies behind the
+ * first one. */
+void test_track_of_a_row_in_columns(void) {
+    Val *cols = malloc(4 * sizeof(Val)), var = { 2, 2 };
+    memset(cols, 0, 4 * sizeof(Val));
+    char *base = (char *)cols, *first = base, *second = base + 2 * sizeof(Val);
+    size_t half = sizeof(Val) / 2;
+    int round = 0, call = 0;
+    iron_lent_track_row(&round, first, half, 0, sizeof var, cols, NULL);
+    iron_lent_track_row(&round, second, half, half, sizeof var, cols, NULL);
+    iron_lent_copy_guard(&call, &var, sizeof var);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(first, half));
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(second, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(first + half, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(&var, sizeof var));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(first, half));
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(cols);
+}
+
+/* One member of a row in columns is handed out by value (`take()` of a
+ * field, #3104, #3106): the object in it is found by its bytes. */
+static int same_half(const void *a, const void *b, bool fixed) {
+    (void)fixed;
+    return memcmp(a, b, sizeof(Val) / 2) == 0 ? IRON_LENT_SAME_OWNS : 0;
+}
+static void parts_half(const void *el, IronLentPart part, void *to) {
+    (void)el;
+    part(to, sizeof(Val) / 2, sizeof(Val) / 2, 1, same_half);
+}
+void test_track_of_a_member_handed_out_of_a_row(void) {
+    Val *cols = malloc(2 * sizeof(Val)), var = { 4, 5 };
+    size_t half = sizeof(Val) / 2;
+    char *first = (char *)cols, *second = first + sizeof(Val), there[sizeof(Val) / 2];
+    memset(cols, 0, 2 * sizeof(Val));
+    memcpy(first, &var, half);
+    memcpy(second, (char *)&var + half, half);
+    int round = 0, call = 0;
+    iron_lent_track_row(&round, first, half, 0, sizeof var, cols, parts_half);
+    iron_lent_track_row(&round, second, half, half, sizeof var, cols, parts_half);
+    TEST_ASSERT_FALSE(iron_lent_guarded_out(second, half, true));
+    memcpy(there, second, half);
+    memset(second, 0, half);
+    iron_lent_copy_guard_object(&call, (char *)&var + half, half);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(there, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(second, half));
+    IRON_LENT_UNGUARD(&call);
+    /* lent as the loop's copy: releasing the object stops nothing */
+    iron_lent_copy_guard_object(&call, (char *)&var + half, half);
+    iron_lent_copy_ends_replaced(&call);
+    iron_lent_guard_to_round(&call, &var, sizeof var, &round);
+    TEST_ASSERT_TRUE(iron_lent_copy_holds(there, half));
+    TEST_ASSERT_FALSE(iron_lent_guarded_part(there, half));
+    TEST_ASSERT_FALSE(iron_lent_copy_holds(there, half));
+    IRON_LENT_UNGUARD(&call);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
+    free(cols);
+}
+
 void test_span_guard_out_of_order_and_empty(void) {
     Val buf[4] = { { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 } };
     int span = 0, round = 0;
@@ -1525,6 +1593,8 @@ int main(void) {
     RUN_TEST(test_track_finds_an_object_that_was_handed_out);
     RUN_TEST(test_track_hands_what_left_to_its_round);
     RUN_TEST(test_track_tells_a_changed_object_from_its_neighbour);
+    RUN_TEST(test_track_of_a_row_in_columns);
+    RUN_TEST(test_track_of_a_member_handed_out_of_a_row);
     RUN_TEST(test_span_guard_out_of_order_and_empty);
     RUN_TEST(test_span_guard_lets_go_what_the_loop_holds);
     RUN_TEST(test_many_holds);
