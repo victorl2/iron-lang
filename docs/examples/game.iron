@@ -45,7 +45,7 @@ func main() {
     val SCREEN_H: Int = 600
     val COIN_R: Int = 10
 
-    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Iron Game")
+    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Iron Game").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     var player = Player(100, 100)

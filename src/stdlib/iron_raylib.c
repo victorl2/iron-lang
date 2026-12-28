@@ -30,6 +30,7 @@
  *     byte-for-byte layout compatibility at build time via _Static_assert.
  */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #ifdef _WIN32
@@ -54,6 +55,7 @@ __declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int, unsigned l
 #include "raylib.h"
 #include "rlgl.h"
 #include "iron_raylib_digest.h"
+#include "iron_io.h"
 /* raymath.h reuses raylib's Vector2/3/4/Matrix typedefs via the
  * RL_VECTOR2_TYPE guard family. raylib.h defines those guards BEFORE
  * declaring the typedefs (line 167), so raylib.h must be included
@@ -589,6 +591,287 @@ static bool iron_rl_list_fits_int(int64_t list_count) {
     return list_count >= 0 && list_count <= INT32_MAX;
 }
 
+/* ── Why a call failed (#1888) ────────────────────────────────────────
+ *
+ * raylib answers a failure with an empty struct, one of its defaults or
+ * `false`, and says why in its log. A shim that can fail (`_load`,
+ * `_export`, ...) leaves the reason here, one per thread, and the method of
+ * raylib.iron that called it reads it at once and returns a RaylibError.
+ * The reason comes from three places:
+ *
+ * - The file. raylib is given functions that read and write with the
+ *   runtime (`Iron_io__read`, `Iron_io__write`), which know the cause; the
+ *   first file that failed in a call is kept, whichever file it was.
+ * - raylib's log: `iron_raylib_log` hears each message before the level the
+ *   program set takes it out, and keeps the warnings of the call.
+ * - What the shim itself refuses. */
+
+enum {  /* RaylibFailure._error in raylib.iron has the same numbers */
+    FAILED_NOTHING = 0,
+    FAILED_FILE = 1,
+    FAILED_UNSUPPORTED = 2,
+    FAILED_DECODE = 3,
+    FAILED_EMPTY = 4,
+    FAILED_GPU = 5,
+    FAILED_COMPILE = 6,
+    FAILED_LINK = 7,
+    FAILED_PLATFORM = 8,
+    FAILED_REJECTED = 9,
+    FAILED_AUDIO_NOT_READY = 10,
+    FAILED_AUDIO_INIT = 11,
+    FAILED_AUDIO_BUFFER = 12,
+    FAILED_NO_SLOT = 13,
+};
+
+typedef struct {
+    bool    listening;      /* a shim that can fail is at work */
+    char   *heard;          /* the warnings of raylib, one a line */
+    size_t  heard_length, heard_room;
+    char   *file;           /* the first file that could not be read or written */
+    int64_t file_code, file_errno, file_count;
+    int64_t code, number;   /* the failure the program is told of */
+    char   *path, *text, *detail;
+} Failure;
+static _Thread_local Failure failure;
+
+static char *copy_text(const char *text) {
+    size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+    if (!copy) iron_oom_abort("the reason of a raylib failure");
+    memcpy(copy, text, size);
+    return copy;
+}
+
+static void clear_failure(void) {
+    free(failure.heard);
+    free(failure.file);
+    free(failure.path);
+    free(failure.text);
+    free(failure.detail);
+    failure = (Failure){0};
+}
+
+/* Called by TraceLog of the vendored rcore.c. */
+void iron_raylib_log(int level, const char *format, va_list args) {
+    if (!failure.listening || level < LOG_WARNING || !format) return;
+    /* What raylib does instead of the font, which the binding does not. */
+    if (strstr(format, "Using default font")) return;
+    va_list again;
+    va_copy(again, args);
+    int length = vsnprintf(NULL, 0, format, again);
+    va_end(again);
+    if (length < 0) return;
+    size_t need = failure.heard_length + (size_t)length + 2;
+    if (need > failure.heard_room) {
+        size_t room = need < 256 ? 256 : need * 2;
+        char *grown = realloc(failure.heard, room);
+        if (!grown) iron_oom_abort("the reason of a raylib failure");
+        failure.heard = grown;
+        failure.heard_room = room;
+    }
+    if (failure.heard_length > 0) failure.heard[failure.heard_length++] = '\n';
+    va_copy(again, args);
+    vsnprintf(failure.heard + failure.heard_length, (size_t)length + 1, format, again);
+    va_end(again);
+    failure.heard_length += (size_t)length;
+}
+
+static const char *heard(void) { return failure.heard ? failure.heard : ""; }
+static bool heard_text(const char *text) { return strstr(heard(), text) != NULL; }
+
+/* What the last message with `mark` in it says after the mark, up to the end
+ * of what was heard: a compiler's log has several lines. */
+static const char *heard_after(const char *mark) {
+    const char *found = NULL;
+    for (const char *at = heard(); (at = strstr(at, mark)) != NULL; at += strlen(mark)) found = at + strlen(mark);
+    return found;
+}
+
+static bool file_ok(const char *path) {
+    int64_t code = Iron_filehandle__error_code();
+    if (code == 0) return true;
+    if (failure.listening && !failure.file) {
+        failure.file = copy_text(path);
+        failure.file_code = code;
+        failure.file_errno = Iron_filehandle__error_errno();
+        failure.file_count = Iron_filehandle__error_count();
+    }
+    return false;
+}
+
+/* raylib counts the bytes of a file in int. */
+static bool read_whole_file(const char *path, Iron_String *bytes) {
+    Iron_String name = iron_string_from_cstr(path, strlen(path));
+    *bytes = Iron_io__read(name, INT32_MAX);
+    bool ok = file_ok(path);
+    iron_string_release(&name);
+    if (!ok) {
+        TraceLog(LOG_WARNING, "FILEIO: [%s] Failed to open file", path);
+    } else if (iron_string_byte_len(bytes) == 0) {
+        TraceLog(LOG_WARNING, "FILEIO: [%s] The file is empty", path);
+    } else {
+        TraceLog(LOG_INFO, "FILEIO: [%s] File loaded successfully", path);
+        return true;
+    }
+    iron_string_release(bytes);
+    return false;
+}
+
+static unsigned char *load_file_data(const char *path, int *size) {
+    *size = 0;
+    Iron_String bytes;
+    if (!read_whole_file(path, &bytes)) return NULL;
+    size_t length = iron_string_byte_len(&bytes);
+    unsigned char *data = RL_MALLOC(length);
+    if (!data) iron_oom_abort("reading a file for raylib");
+    memcpy(data, iron_string_cstr(&bytes), length);
+    *size = (int)length;
+    iron_string_release(&bytes);
+    return data;
+}
+
+static char *load_file_text(const char *path) {
+    Iron_String bytes;
+    if (!read_whole_file(path, &bytes)) return NULL;
+    size_t length = iron_string_byte_len(&bytes), kept = 0;
+    const char *from = iron_string_cstr(&bytes);
+    char *text = RL_MALLOC(length + 1);
+    if (!text) iron_oom_abort("reading a file for raylib");
+    for (size_t i = 0; i < length; i++) {
+#ifdef _WIN32  /* as a file opened as text */
+        if (from[i] == '\r' && i + 1 < length && from[i + 1] == '\n') continue;
+#endif
+        text[kept++] = from[i];
+    }
+    text[kept] = '\0';
+    iron_string_release(&bytes);
+    return text;
+}
+
+static bool write_whole_file(const char *path, const void *data, size_t size) {
+    Iron_String name = iron_string_from_cstr(path, strlen(path));
+    Iron_String bytes = iron_string_from_cstr(size ? data : "", size);
+    Iron_io__write(name, bytes);
+    bool ok = file_ok(path);
+    iron_string_release(&name);
+    iron_string_release(&bytes);
+    if (ok) TraceLog(LOG_INFO, "FILEIO: [%s] File saved successfully", path);
+    else TraceLog(LOG_WARNING, "FILEIO: [%s] Failed to write file", path);
+    return ok;
+}
+
+static bool save_file_data(const char *path, void *data, int size) {
+    return size >= 0 && write_whole_file(path, data, (size_t)size);
+}
+static bool save_file_text(const char *path, const char *text) {
+    return write_whole_file(path, text, strlen(text));
+}
+
+static iron_once_t files_once = IRON_ONCE_INIT;
+static void give_raylib_files(void) {
+    SetLoadFileDataCallback(load_file_data);
+    SetLoadFileTextCallback(load_file_text);
+    SetSaveFileDataCallback(save_file_data);
+    SetSaveFileTextCallback(save_file_text);
+}
+
+/* Starts a call that can fail. It ends with one of the next functions: with
+ * `succeed`, or with a `fail` that says why. */
+static void attempt(void) {
+    iron_once(&files_once, give_raylib_files);
+    clear_failure();
+    failure.listening = true;
+}
+
+static void succeed(void) { clear_failure(); }
+
+/* `path`, `text` and `detail` may lie in what was heard. */
+static void fail_with(int64_t code, const char *path, const char *text, const char *detail, int64_t number) {
+    Failure said = {.code = code, .number = number, .path = path ? copy_text(path) : NULL,
+                    .text = text ? copy_text(text) : NULL, .detail = detail ? copy_text(detail) : NULL};
+    clear_failure();
+    failure = said;
+}
+static void fail(int64_t code, const char *text) { fail_with(code, NULL, text, NULL, 0); }
+
+static void fail_file(void) {
+    int64_t code = failure.file_code, number = failure.file_errno, count = failure.file_count;
+    fail_with(FAILED_FILE, failure.file, NULL, NULL, 0);
+    iron_io_error_set(code, (int)number, count);  /* __io_error reads it */
+}
+
+static const char *extension_of(const char *path) {
+    const char *dot = GetFileExtension(path);
+    return dot ? dot : "";
+}
+
+static void fail_unsupported(const char *path, const char *extension) {
+    fail_with(FAILED_UNSUPPORTED, path, extension, NULL, 0);
+}
+
+/* A file, or the bytes of one (`path` is then empty), gave nothing. */
+static void fail_load(const char *path, const char *extension) {
+    if (failure.file) fail_file();
+    else if (heard_text("format not supported")) fail_unsupported(path, extension);
+    else fail_with(FAILED_DECODE, path, failure.heard ? heard() : "raylib gives no reason", NULL, 0);
+}
+
+/* A file was written, or not. raylib answers true for some that were not. */
+static bool end_write(bool written, const char *path) {
+    if (failure.file) fail_file();
+    else if (written) succeed();
+    else if (heard_text("requested not supported")) fail_unsupported(path, extension_of(path));
+    else fail(FAILED_REJECTED, failure.heard ? heard() : "there is nothing to write");
+    return failure.code == FAILED_NOTHING;
+}
+
+/* For a loader of raylib that opens the file by itself. */
+static bool can_read(const char *path) {
+    Iron_String name = iron_string_from_cstr(path, strlen(path));
+    Iron_String first = Iron_io__read_range(name, 0, 1);
+    bool ok = file_ok(path);
+    iron_string_release(&first);
+    iron_string_release(&name);
+    return ok;
+}
+
+/* raylib compares the type of data in memory letter by letter. */
+static const char *lower_type(Iron_String type, char lower[16]) {
+    const char *text = iron_string_cstr(&type);
+    size_t i = 0;
+    for (; text && text[i] && i < 15; i++) lower[i] = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + 32) : text[i];
+    lower[i] = '\0';
+    return text && text[i] ? "" : lower;
+}
+
+static bool same_type(const char *type, const char *lower) {
+    for (; *type && *lower; type++, lower++) {
+        if ((*type >= 'A' && *type <= 'Z' ? *type + 32 : *type) != *lower) return false;
+    }
+    return *type == *lower;
+}
+
+/* The bytes of a list for a loader that counts them in int. */
+static bool list_bytes(Iron_List_uint8_t list) {
+    if (list.count > 0 && list.items && iron_rl_list_fits_int(list.count)) return true;
+    if (list.count <= 0) fail_with(FAILED_DECODE, "", "there are no bytes", NULL, 0);
+    else fail_with(FAILED_DECODE, "", "there are more bytes than raylib can count", NULL, 0);
+    return false;
+}
+
+static Iron_String take_failure_text(char **text) {
+    Iron_String taken = iron_string_from_cstr(*text ? *text : "", *text ? strlen(*text) : 0);
+    free(*text);
+    *text = NULL;
+    return taken;
+}
+
+int64_t     Iron_raylibfailure__code(void)   { return failure.code; }
+int64_t     Iron_raylibfailure__number(void) { return failure.number; }
+Iron_String Iron_raylibfailure__path(void)   { return take_failure_text(&failure.path); }
+Iron_String Iron_raylibfailure__text(void)   { return take_failure_text(&failure.text); }
+Iron_String Iron_raylibfailure__detail(void) { return take_failure_text(&failure.detail); }
+
 /* Unattended runs (docs/raylib.md, "Running without a person"). Two
  * environment variables, read once when the window opens, let a program
  * with an ordinary `while not Window.should_close()` loop be run by a
@@ -638,13 +921,36 @@ static void iron_rl_unattended_frame(void) {
     UnloadImage(frame);
 }
 
-void Iron_window_init(int32_t w, int32_t h, Iron_String title) {
+bool Iron_window__init(int32_t w, int32_t h, Iron_String title) {
     /* iron_string_cstr yields a NUL-terminated const char * into the
      * Iron-owned string buffer. raylib copies the title into its own
      * storage via strdup internally, so we do not need to keep the
      * pointer alive past this call. */
+    attempt();
     InitWindow((int)w, (int)h, iron_string_cstr(&title));
-    iron_rl_unattended_init();
+    if (IsWindowReady()) {
+        succeed();
+        iron_rl_unattended_init();
+        return true;
+    }
+    /* The step is raylib's message before "Failed to initialize platform",
+     * and the cause what GLFW told raylib's error callback, if it did. */
+    char step[256] = "raylib could not open the window", cause[512] = "";
+    int number = 0;
+    const char *glfw = heard_after("GLFW: Error: ");
+    if (glfw) {
+        number = atoi(glfw);
+        const char *text = strstr(glfw, "Description: ");
+        if (text) snprintf(cause, sizeof(cause), "%.*s", (int)strcspn(text + 13, "\n"), text + 13);
+    }
+    for (const char *line = heard(); *line; line += strcspn(line, "\n"), line += *line == '\n') {
+        size_t length = strcspn(line, "\n");
+        if (strncmp(line, "GLFW: Error: ", 13) != 0 && strncmp(line, "SYSTEM: Failed to initialize platform", 37) != 0) {
+            snprintf(step, sizeof(step), "%.*s", (int)length, line);
+        }
+    }
+    fail_with(FAILED_PLATFORM, NULL, cause, step, number);
+    return false;
 }
 
 void Iron_window_close(void) {
@@ -861,9 +1167,25 @@ struct Iron_Image Iron_window_get_clipboard_image(void) {
 
 /* Screenshot (WIN-09) */
 
-void Iron_window_take_screenshot(Iron_String filename) {
+bool Iron_window__take_screenshot(Iron_String filename) {
     IRON_RL_NEED_WINDOW("Window.take_screenshot");
-    TakeScreenshot(iron_string_cstr(&filename));
+    attempt();
+    const char *file = iron_string_cstr(&filename);
+    TakeScreenshot(file);
+    /* raylib says that the file is there, not that it was written. */
+    return end_write(!heard_text("Failed to export image") && !heard_text("malicious"), file);
+}
+
+/* An image read back from the GPU. */
+static struct Iron_Image read_image(Image image) {
+    if (image.data) succeed();
+    else fail(FAILED_GPU, failure.heard ? heard() : "the pixels could not be read back");
+    return image.data ? hold_image(image) : (struct Iron_Image){0};
+}
+
+static struct Iron_Image image_from_screen(void) {
+    attempt();
+    return read_image(LoadImageFromScreen());
 }
 
 /* Screen-to-Image (WIN-09 second clause) — captures the current
@@ -872,10 +1194,9 @@ void Iron_window_take_screenshot(Iron_String filename) {
  * Phase 63 lands those; Phase 61's FFI wrapper just proves the
  * binding works. Caller owns the returned Image and is responsible
  * for unloading it when done. */
-struct Iron_Image Iron_window_load_image_from_screen(void) {
+struct Iron_Image Iron_window__load_image_from_screen(void) {
     IRON_RL_NEED_WINDOW("Window.load_image_from_screen");
-    Image rl = LoadImageFromScreen();
-    return hold_image(rl);
+    return image_from_screen();
 }
 
 /* Config flags + trace log + event waiting (WIN-08, WIN-10) */
@@ -924,8 +1245,12 @@ double Iron_window_get_time(void) {
 }
 
 /* URL (WIN-13) */
-void Iron_window_open_url(Iron_String url) {
+bool Iron_window__open_url(Iron_String url) {
+    attempt();
     OpenURL(iron_string_cstr(&url));
+    if (failure.heard) fail(FAILED_REJECTED, heard());
+    else succeed();
+    return failure.code == FAILED_NOTHING;
 }
 
 /* Wait (FILE-07) */
@@ -1114,11 +1439,16 @@ float Iron_gamepad_get_axis_movement(int32_t gamepad, int32_t axis) {
     return GetGamepadAxisMovement((int)gamepad, (int)axis);
 }
 
-/* Returns the count of newly registered mappings (raylib's own
- * SDL_GameControllerDB parser tallies them). Iron-side stub keeps
- * this as Int32; users may ignore the return. */
-int32_t Iron_gamepad_set_mappings(Iron_String mappings) {
-    return (int32_t)SetGamepadMappings(iron_string_cstr(&mappings));
+bool Iron_gamepad__set_mappings(Iron_String mappings) {
+    attempt();
+    if (SetGamepadMappings(iron_string_cstr(&mappings)) != 0) {
+        succeed();
+        return true;
+    }
+    /* GLFW refuses nothing that is in the text; it has to be running. */
+    fail(FAILED_REJECTED, IsWindowReady() ? "this platform takes no gamepad mappings"
+                                          : "gamepad mappings are given once a window is open");
+    return false;
 }
 
 void Iron_gamepad_set_vibration(int32_t gamepad, float left_motor, float right_motor, float duration) {
@@ -3670,11 +4000,16 @@ int32_t Iron_color_pixel_data_size(int32_t width, int32_t height, int32_t format
  * ════════════════════════════════════════════════════════════════════ */
 
 /* TEX-01 + narrowed TEX-02 (file-path load + screen/texture sources) */
-struct Iron_Image Iron_image_load(struct Iron_Image self, Iron_String path) {
-    (void)self;
-    const char *cpath = iron_string_cstr(&path);
-    Image src = LoadImage(cpath ? cpath : "");
-    return hold_image(src);
+static struct Iron_Image loaded_image(Image image, const char *path, const char *extension) {
+    if (image.data) succeed();
+    else fail_load(path, extension);
+    return hold_image(image);
+}
+
+struct Iron_Image Iron_image__load(Iron_String path) {
+    const char *file = iron_string_cstr(&path);
+    attempt();
+    return loaded_image(LoadImage(file), file, extension_of(file));
 }
 
 void Iron_image_unload(struct Iron_Image img) {
@@ -3687,31 +4022,29 @@ bool Iron_image_is_valid(struct Iron_Image img) {
     return (bool)(IsImageValid(src) != 0);
 }
 
-/* LoadImageAnim writes the animation frame count into an `int *frames`
- * out-param. Iron has no out-ref mechanism; the frame count is
- * discarded here. Callers needing it must wait for [UInt8]-FFI phase
- * when an out-tuple variant can land alongside. */
-struct Iron_Image Iron_image_load_anim(struct Iron_Image self, Iron_String path) {
-    (void)self;
-    const char *cpath = iron_string_cstr(&path);
+/* The image has the frames one under the other. */
+Iron_Tuple_Image_Int32 Iron_image__load_anim(Iron_String path) {
+    const char *file = iron_string_cstr(&path);
     int frames = 0;
-    Image src = LoadImageAnim(cpath ? cpath : "", &frames);
-    return hold_image(src);
+    attempt();
+    Image image = LoadImageAnim(file, &frames);
+    return (Iron_Tuple_Image_Int32){.v0 = loaded_image(image, file, extension_of(file)), .v1 = frames};
 }
 
-struct Iron_Image Iron_image_from_texture(struct Iron_Image self, const struct Iron_Texture *tex) {
+struct Iron_Image Iron_image__from_texture(const struct Iron_Texture *tex) {
     IRON_RL_NEED_WINDOW("Image.from_texture");
-    (void)self;
     RL_USE(Texture, texture, t, tex, "Image.from_texture");
-    Image src = LoadImageFromTexture(t);
-    return hold_image(src);
+    attempt();
+    if (t.id == 0) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Image){0};
+    }
+    return read_image(LoadImageFromTexture(t));
 }
 
-struct Iron_Image Iron_image_from_screen(struct Iron_Image self) {
+struct Iron_Image Iron_image__from_screen(void) {
     IRON_RL_NEED_WINDOW("Image.from_screen");
-    (void)self;
-    Image src = LoadImageFromScreen();
-    return hold_image(src);
+    return image_from_screen();
 }
 
 /* TEX-03 procedural generators (9 functions) */
@@ -3864,14 +4197,19 @@ struct Iron_Image Iron_image_text(struct Iron_Image self, int32_t width, int32_t
 }
 
 /* narrowed TEX-04 (file export — ExportImageToMemory deferred) */
-bool Iron_image_export(struct Iron_Image img, Iron_String path) {
+bool Iron_image__export(struct Iron_Image img, Iron_String path) {
     RL_USE(Image, image, src, &img, "Image.export");
     const char *cpath = iron_string_cstr(&path);
     if (!cpath) cpath = "";
     /* The bytes of a compressed image go into a .ktx or a .raw file as they
      * are; the other formats need its pixels. */
-    if (!IsFileExtension(cpath, ".ktx;.raw") && !iron_rl_image_pixels(&img, "Image.export")) return false;
-    return (bool)(ExportImage(src, cpath) != 0);
+    attempt();
+    if (!src.data) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
+    if (!IsFileExtension(cpath, ".ktx;.raw") && !iron_rl_image_pixels(&img, "Image.export")) return end_write(false, cpath);
+    return end_write(ExportImage(src, cpath), cpath);
 }
 
 /* Match GetFileNameWithoutExt: truncate the basename to 255 bytes before
@@ -3926,7 +4264,7 @@ static bool code_save(Iron_SBRT *out, const char *path) {
     Iron_String text = iron_sb_finish(out);
     bool ok = SaveFileText(path, iron_string_cstr(&text));
     iron_string_release(&text);
-    return ok;
+    return end_write(ok, path);
 }
 
 static void code_bytes(Iron_SBRT *out, const uint8_t *bytes, size_t count, bool wave) {
@@ -3942,11 +4280,15 @@ static void code_bytes(Iron_SBRT *out, const uint8_t *bytes, size_t count, bool 
     code_printf(out, " };\n");
 }
 
-bool Iron_image_export_as_code(struct Iron_Image img, Iron_String path) {
+bool Iron_image__export_as_code(struct Iron_Image img, Iron_String path) {
     RL_USE(Image, image, src, &img, "Image.export_as_code");
     const char *file = iron_string_cstr(&path);
     int bytes = GetPixelDataSize(src.width, src.height, src.format);
-    if (bytes <= 0 || !src.data) return false;
+    attempt();
+    if (bytes <= 0 || !src.data) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
     char name[256];
     Iron_SBRT out = {0};
     code_header(&out, file, name, "ImageAsCode exporter v1.0 - Image pixel data exported as an array of bytes",
@@ -3971,8 +4313,9 @@ bool Iron_image_export_as_code(struct Iron_Image img, Iron_String path) {
  * LoadImageColors / LoadImagePalette allocate the returned Color*; we
  * memcpy-own the data then call UnloadImageColors / UnloadImagePalette
  * so Iron holds the single authoritative copy. */
-Iron_List_Iron_Color Iron_image_load_colors(struct Iron_Image img) {
+Iron_List_Iron_Color Iron_image__load_colors(struct Iron_Image img) {
     RL_USE(Image, image, src, &img, "Image.load_colors");
+    attempt();
     bool pixels = iron_rl_image_pixels(&img, "Image.load_colors");
     Color *colors = pixels ? LoadImageColors(src) : NULL;
     int64_t count = pixels ? (int64_t)src.width * src.height : 0;
@@ -3989,16 +4332,20 @@ Iron_List_Iron_Color Iron_image_load_colors(struct Iron_Image img) {
         }
     }
     UnloadImageColors(colors);
+    if (out.count > 0) succeed();
+    else if (!src.data) fail(FAILED_EMPTY, NULL);
+    else fail(FAILED_REJECTED, failure.heard ? heard() : "the image has no size raylib can count");
     return out;
 }
 
-Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_palette_size) {
+Iron_List_Iron_Color Iron_image__load_palette(struct Iron_Image img, int32_t max_palette_size) {
     RL_USE(Image, image, src, &img, "Image.load_palette");
     int color_count = 0;
     /* The palette is a table of max_palette_size colours, allocated
      * unchecked and written from entry 0: no table for a size below 1, and
      * no more entries than the image has pixels (#1944). */
     Color *colors = NULL;
+    attempt();
     if (max_palette_size >= 1 && iron_rl_image_pixels(&img, "Image.load_palette")) {
         int64_t pixels = (int64_t)src.width * (int64_t)src.height;
         int size = (int64_t)max_palette_size > pixels ? (int)pixels : (int)max_palette_size;
@@ -4017,6 +4364,12 @@ Iron_List_Iron_Color Iron_image_load_palette(struct Iron_Image img, int32_t max_
         }
     }
     UnloadImagePalette(colors);
+    if (out.count > 0) succeed();
+    else if (!src.data) fail(FAILED_EMPTY, NULL);
+    else if (max_palette_size < 1) fail(FAILED_REJECTED, "a palette has at least one colour");
+    /* Pixels without any opacity are in no palette of raylib. */
+    else if (colors) succeed();
+    else fail(FAILED_REJECTED, failure.heard ? heard() : "the image has no size raylib can count");
     return out;
 }
 
@@ -4634,19 +4987,40 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
 
 /* TEX-08: Texture load/unload/valid (4 shims). */
 
-struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path) {
-    IRON_RL_NEED_WINDOW("Texture.load");
-    (void)self;
-    const char *cpath = iron_string_cstr(&path);
-    Texture2D t = LoadTexture(cpath ? cpath : "");
-    return hold_texture(t);
+/* A texture that raylib made of an image, or did not. Without a name of
+ * OpenGL the size and the format it has are those of the image. */
+static struct Iron_Texture made_texture(Texture texture) {
+    if (texture.id) {
+        succeed();
+        return hold_texture(texture);
+    }
+    fail(FAILED_GPU, failure.heard ? heard() : "the texture could not be made");
+    return (struct Iron_Texture){0};
 }
 
-struct Iron_Texture Iron_image_to_texture(struct Iron_Image img) {
+struct Iron_Texture Iron_texture__load(Iron_String path) {
+    IRON_RL_NEED_WINDOW("Texture.load");
+    const char *file = iron_string_cstr(&path);
+    attempt();
+    Image image = LoadImage(file);
+    if (!image.data) {
+        fail_load(file, extension_of(file));
+        return (struct Iron_Texture){0};
+    }
+    Texture texture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    return made_texture(texture);
+}
+
+struct Iron_Texture Iron_image__to_texture(struct Iron_Image img) {
     IRON_RL_NEED_WINDOW("Image.to_texture");
     RL_USE(Image, image, src, &img, "Image.to_texture");
-    Texture2D t = LoadTextureFromImage(src);
-    return hold_texture(t);
+    attempt();
+    if (!src.data) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Texture){0};
+    }
+    return made_texture(LoadTextureFromImage(src));
 }
 
 void Iron_texture_unload(struct Iron_Texture tex) {
@@ -4662,19 +5036,37 @@ bool Iron_texture_is_valid(struct Iron_Texture tex) {
 /* TEX-09: Cubemap + RenderTexture load/unload/valid (4 shims).
  * First RenderTexture-by-value RETURN at 44 B. */
 
-struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout) {
+struct Iron_Texture Iron_texture__load_cubemap(const struct Iron_Image *img, int32_t layout) {
     IRON_RL_NEED_WINDOW("Texture.load_cubemap");
-    (void)self;
     RL_USE(Image, image, src, img, "Texture.load_cubemap");
-    TextureCubemap tc = LoadTextureCubemap(src, (int)layout);
-    return hold_texture(tc);
+    attempt();
+    if (!src.data) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Texture){0};
+    }
+    Texture cubemap = LoadTextureCubemap(src, (int)layout);
+    if (cubemap.id == 0 && (heard_text("cubemap layout") || heard_text("cubemap image layout"))) {
+        fail(FAILED_REJECTED, "the image does not have the layout of a cubemap");
+        return (struct Iron_Texture){0};
+    }
+    return made_texture(cubemap);
 }
 
-struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height) {
+struct Iron_RenderTexture Iron_rendertexture__load(int32_t width, int32_t height) {
     IRON_RL_NEED_WINDOW("RenderTexture.load");
-    (void)self;
-    RenderTexture2D rt = LoadRenderTexture((int)width, (int)height);
-    return hold_rendertexture(rt);
+    attempt();
+    if (width < 1 || height < 1) {
+        fail(FAILED_REJECTED, "a render texture has at least one pixel");
+        return (struct Iron_RenderTexture){0};
+    }
+    RenderTexture target = LoadRenderTexture((int)width, (int)height);
+    if (target.id && target.texture.id && rlFramebufferComplete(target.id)) {
+        succeed();
+        return hold_rendertexture(target);
+    }
+    fail(FAILED_GPU, failure.heard ? heard() : "the framebuffer is not complete");
+    if (target.id) UnloadRenderTexture(target);
+    return (struct Iron_RenderTexture){0};
 }
 
 void Iron_rendertexture_unload(struct Iron_RenderTexture rt) {
@@ -4917,20 +5309,27 @@ struct Iron_Font Iron_font_default(struct Iron_Font self) {
     return hold_font(rl);
 }
 
-/* raylib answers a font it cannot read with its default font. A loader of the
- * binding gives a font that `is_valid()` refuses, as for a file that is not
- * there: the program could not tell the two apart (#1924). Text drawn with
- * it is still drawn, in the default font. */
-static struct Iron_Font hold_loaded_font(Font r) {
-    if (r.glyphs && r.glyphs == GetFontDefault().glyphs) r = (Font){ 0 };
-    return hold_font(r);
+/* raylib answers a font it cannot read with its default font (#1924). With no
+ * window a font has its glyphs and no texture (docs/raylib.md, "Without a
+ * window"). */
+static struct Iron_Font loaded_font(Font font, const char *path, const char *extension) {
+    if (!font.glyphs || font.glyphs == GetFontDefault().glyphs) {
+        fail_load(path, extension);
+        return (struct Iron_Font){0};
+    }
+    if (font.texture.id == 0 && IsWindowReady()) {
+        fail(FAILED_GPU, failure.heard ? heard() : "the texture could not be made");
+        UnloadFont(font);
+        return (struct Iron_Font){0};
+    }
+    succeed();
+    return hold_font(font);
 }
 
-struct Iron_Font Iron_font_load(struct Iron_Font self, Iron_String file_name) {
-    (void)self;
-    const char *cpath = iron_string_cstr(&file_name);
-    Font rl = LoadFont(cpath ? cpath : "");
-    return hold_loaded_font(rl);
+struct Iron_Font Iron_font__load(Iron_String file_name) {
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    return loaded_font(LoadFont(file), file, extension_of(file));
 }
 
 /* A list of codepoints for a font loader. raylib reads 95 codepoints
@@ -4956,30 +5355,47 @@ static bool iron_rl_font_has_glyphs(const Font *f) {
     return f->glyphs && f->recs && f->glyphCount > 0 && f->baseSize > 0;
 }
 
-struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name, int32_t font_size,
-                                    Iron_List_int32_t codepoints) {
-    (void)self;
+/* The fonts raylib makes glyphs of; config.h leaves .bdf out. */
+static bool is_font_type(const char *extension) {
+    return same_type(extension, ".ttf") || same_type(extension, ".otf");
+}
+
+struct Iron_Font Iron_font__load_ex(Iron_String file_name, int32_t font_size,
+                                     Iron_List_int32_t codepoints) {
     const char *cpath = iron_string_cstr(&file_name);
     /* codepoints.items is int32_t * (pre-declared in iron_runtime.h:826);
      * raylib's LoadFontEx expects int *. Same type on all 64-bit targets
      * Iron supports. */
     int codepoint_count = 0;
     const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
-    Font rl = LoadFontEx(cpath ? cpath : "", (int)font_size, cps, codepoint_count);
-    return hold_loaded_font(rl);
+    attempt();
+    Font font = LoadFontEx(cpath, (int)font_size, cps, codepoint_count);
+    /* raylib says nothing of a type that is none of its fonts'. */
+    if (!failure.file && !is_font_type(extension_of(cpath))) {
+        if (font.glyphs != GetFontDefault().glyphs) UnloadFont(font);
+        fail_unsupported(cpath, extension_of(cpath));
+        return (struct Iron_Font){0};
+    }
+    return loaded_font(font, cpath, extension_of(cpath));
 }
 
-struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_Image *image, struct Iron_Color key,
-                                       int32_t first_char) {
-    (void)self;
+struct Iron_Font Iron_font__from_image(const struct Iron_Image *image, struct Iron_Color key,
+                                        int32_t first_char) {
     Color col;
     RL_USE(Image, image, img, image, "Font.from_image");
     memcpy(&col, &key,   sizeof(Color));
-    /* An image without glyphs has no font, for which raylib gives its default. */
-    Font rl = iron_rl_image_pixels(image, "Font.from_image")
-        ? LoadFontFromImage(img, col, (int)first_char)
-        : GetFontDefault();
-    return hold_loaded_font(rl);
+    attempt();
+    if (!img.data) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Font){0};
+    }
+    Font font = {0};
+    if (iron_rl_image_pixels(image, "Font.from_image")) font = LoadFontFromImage(img, col, (int)first_char);
+    if (!failure.heard && (!font.glyphs || font.glyphs == GetFontDefault().glyphs)) {
+        fail(FAILED_REJECTED, "the image has no glyphs between lines of the key colour");
+        return (struct Iron_Font){0};
+    }
+    return loaded_font(font, "", "");
 }
 
 bool Iron_font_is_valid(struct Iron_Font font) {
@@ -4992,10 +5408,15 @@ void Iron_font_unload(struct Iron_Font font) {
     UnloadFont(rl);
 }
 
-bool Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name) {
+bool Iron_font__export_as_code(struct Iron_Font font, Iron_String file_name) {
     RL_USE(Font, font, rl, &font, "Font.export_as_code");
-    const char *cpath = iron_string_cstr(&file_name);
-    return (bool)(ExportFontAsCode(rl, cpath ? cpath : "") != 0);
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (!iron_rl_font_has_glyphs(&rl)) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
+    return end_write(ExportFontAsCode(rl, file), file);
 }
 
 /*
@@ -5788,8 +6209,21 @@ static void play_slot_set_paused(void *buffer_ptr, bool paused) {
  * this for graceful headless / CI degradation.
  */
 
-void Iron_audio_init(void) {
+extern int iron_audio_result;  /* the ma_result of the step that failed (raudio.c) */
+
+bool Iron_audio__init(void) {
+    attempt();
+    iron_audio_result = 0;
     InitAudioDevice();
+    if (IsAudioDeviceReady()) {
+        succeed();
+        return true;
+    }
+    const char *said = heard_after("AUDIO: Failed to ");
+    char step[64] = "initialize the audio device";
+    if (said) snprintf(step, sizeof(step), "%.*s", (int)strcspn(said, "\n"), said);
+    fail_with(FAILED_AUDIO_INIT, NULL, step, NULL, iron_audio_result);
+    return false;
 }
 
 /* Nothing plays once the device is closed: the registry is emptied with it. */
@@ -5830,22 +6264,40 @@ float Iron_audio_get_master_volume(void) {
  * TRACELOG warning. Users MUST call wave.is_valid() before wave.to_sound().
  */
 
-struct Iron_Wave Iron_wave_load(struct Iron_Wave self, Iron_String file_name) {
-    (void)self;
-    Wave rl = LoadWave(iron_string_cstr(&file_name));
-    return hold_wave(rl);
+static struct Iron_Wave loaded_wave(Wave wave, const char *path, const char *extension) {
+    if (wave.data && wave.frameCount > 0) {
+        succeed();
+        return hold_wave(wave);
+    }
+    UnloadWave(wave);
+    fail_load(path, extension);
+    return (struct Iron_Wave){0};
 }
 
-struct Iron_Wave Iron_wave_load_from_memory(struct Iron_Wave self, Iron_String file_type,
-                                             Iron_List_uint8_t file_data,
-                                             int32_t data_size) {
-    (void)self;
-    /* Pass Iron_List_uint8_t.items directly — raylib takes
-     * `const unsigned char *fileData`. items is already uint8_t *. */
-    int size = iron_rl_bytes_in_list(file_data.count, data_size);
-    Wave rl = { 0 };
-    if (size > 0) rl = LoadWaveFromMemory(iron_string_cstr(&file_type), file_data.items, size);
-    return hold_wave(rl);
+static Wave read_wave(const char *file) {
+    int size = 0;
+    char type[16];
+    unsigned char *bytes = LoadFileData(file, &size);
+    if (!bytes) return (Wave){0};
+    Iron_String extension = iron_string_from_cstr(extension_of(file), strlen(extension_of(file)));
+    Wave wave = LoadWaveFromMemory(lower_type(extension, type), bytes, size);
+    iron_string_release(&extension);
+    UnloadFileData(bytes);
+    return wave;
+}
+
+struct Iron_Wave Iron_wave__load(Iron_String file_name) {
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    return loaded_wave(read_wave(file), file, extension_of(file));
+}
+
+struct Iron_Wave Iron_wave__load_from_memory(Iron_String file_type, Iron_List_uint8_t file_data) {
+    char type[16];
+    attempt();
+    if (!list_bytes(file_data)) return (struct Iron_Wave){0};
+    Wave wave = LoadWaveFromMemory(lower_type(file_type, type), file_data.items, (int)file_data.count);
+    return loaded_wave(wave, "", iron_string_cstr(&file_type));
 }
 
 bool Iron_wave_is_valid(struct Iron_Wave wave) {
@@ -5858,17 +6310,32 @@ void Iron_wave_unload(struct Iron_Wave wave) {
     UnloadWave(rl);
 }
 
-bool Iron_wave_export(struct Iron_Wave wave, Iron_String file_name) {
+bool Iron_wave__export(struct Iron_Wave wave, Iron_String file_name) {
     RL_USE(Wave, wave, rl, &wave, "Wave.export");
-    return (bool)(ExportWave(rl, iron_string_cstr(&file_name)) != 0);
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (!rl.data || rl.frameCount == 0) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
+    /* raylib only says that it failed. */
+    if (!IsFileExtension(file, ".wav;.qoa;.raw")) {
+        fail_unsupported(file, extension_of(file));
+        return false;
+    }
+    return end_write(ExportWave(rl, file), file);
 }
 
-bool Iron_wave_export_as_code(struct Iron_Wave wave, Iron_String file_name) {
+bool Iron_wave__export_as_code(struct Iron_Wave wave, Iron_String file_name) {
     RL_USE(Wave, wave, rl, &wave, "Wave.export_as_code");
     const char *file = iron_string_cstr(&file_name);
     uint64_t samples = (uint64_t)rl.frameCount * rl.channels;
     unsigned sample_bytes = rl.sampleSize / 8;
-    if (!samples || !rl.data || !sample_bytes || samples > SIZE_MAX / sample_bytes) return false;
+    attempt();
+    if (!samples || !rl.data || !sample_bytes || samples > SIZE_MAX / sample_bytes) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
     size_t bytes = (size_t)samples * sample_bytes;
     char name[256];
     Iron_SBRT out = {0};
@@ -5988,21 +6455,55 @@ Iron_List_float Iron_wave_load_samples(struct Iron_Wave wave) {
  * or alias, by unload or unload_alias, frees them (#1973).
  */
 
-struct Iron_Sound Iron_sound_load(struct Iron_Sound self, Iron_String file_name) {
-    (void)self;
-    Sound rl = LoadSound(iron_string_cstr(&file_name));
-    return hold_sound(rl);
+/* A sound, an alias or a stream has a buffer that the mixer reads. */
+static bool audio_ready(void) {
+    if (IsAudioDeviceReady()) return true;
+    fail(FAILED_AUDIO_NOT_READY, NULL);
+    return false;
 }
 
-struct Iron_Sound Iron_sound_from_wave(struct Iron_Sound self, const struct Iron_Wave *wave) {
-    (void)self;
-    /* Shared with AUDIO-03 wave.to_sound — raylib.iron exposes both
-     * entry points (Sound.from_wave + wave.to_sound); ironc mangles
-     * them to distinct C symbols (Path B in the plan's aliasing
-     * strategy), so Iron_wave_to_sound below forwards here. */
+static void fail_audio_buffer(void) {
+    fail(FAILED_AUDIO_BUFFER, failure.heard ? heard() : "the audio buffer could not be made");
+}
+
+static struct Iron_Sound made_sound(Sound sound) {
+    if (sound.stream.buffer && sound.frameCount > 0) {
+        succeed();
+        return hold_sound(sound);
+    }
+    fail_audio_buffer();
+    UnloadSound(sound);
+    return (struct Iron_Sound){0};
+}
+
+static struct Iron_Sound sound_from_wave(Wave wave) {
+    attempt();
+    if (!audio_ready()) return (struct Iron_Sound){0};
+    if (!wave.data) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Sound){0};
+    }
+    return made_sound(LoadSoundFromWave(wave));
+}
+
+struct Iron_Sound Iron_sound__load(Iron_String file_name) {
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (!audio_ready()) return (struct Iron_Sound){0};
+    Wave wave = read_wave(file);
+    if (!wave.data || wave.frameCount == 0) {
+        UnloadWave(wave);
+        fail_load(file, extension_of(file));
+        return (struct Iron_Sound){0};
+    }
+    Sound sound = LoadSoundFromWave(wave);
+    UnloadWave(wave);
+    return made_sound(sound);
+}
+
+struct Iron_Sound Iron_sound__from_wave(const struct Iron_Wave *wave) {
     RL_USE(Wave, wave, w, wave, "Sound.from_wave");
-    Sound rl = LoadSoundFromWave(w);
-    return hold_sound(rl);
+    return sound_from_wave(w);
 }
 
 static Backing *new_backing(size_t file_size, const char *call) {
@@ -6012,14 +6513,23 @@ static Backing *new_backing(size_t file_size, const char *call) {
     return backing;
 }
 
-struct Iron_Sound Iron_sound_alias(struct Iron_Sound source) {
+struct Iron_Sound Iron_sound__alias(struct Iron_Sound source) {
     /* The source is held for the whole call: its samples stay. */
     RL_USE(Sound, sound, rl, &source, "Sound.alias");
-    /* LoadSoundAlias reads the source's buffer without looking; a sound
-     * that did not load has none, and neither has its alias. */
-    if (!rl.stream.buffer) return hold_sound((Sound){0});
-    struct Iron_Sound alias = hold_sound(LoadSoundAlias(rl));
-    if (HELD_Sound(&alias) == 0) return alias;
+    attempt();
+    if (!audio_ready()) return (struct Iron_Sound){0};
+    /* LoadSoundAlias reads the source's buffer without looking. */
+    if (!rl.stream.buffer) {
+        fail(FAILED_EMPTY, NULL);
+        return (struct Iron_Sound){0};
+    }
+    Sound made = LoadSoundAlias(rl);
+    if (!made.stream.buffer) {
+        fail_audio_buffer();
+        return (struct Iron_Sound){0};
+    }
+    struct Iron_Sound alias = hold_sound(made);
+    succeed();
     lock_audio_registry(&play_lock);
     lock_resources();
     Backing *samples = find_resource(HELD_Sound(&source))->backing;
@@ -6080,9 +6590,9 @@ void Iron_sound_unload_alias(struct Iron_Sound alias) {
  * Iron_sound_from_wave). Keeping one shim body avoids divergent
  * semantics; the forwarder is a pure call-through.
  */
-struct Iron_Sound Iron_wave_to_sound(struct Iron_Wave wave) {
+struct Iron_Sound Iron_wave__to_sound(struct Iron_Wave wave) {
     RL_USE(Wave, wave, w, &wave, "Wave.to_sound");
-    return hold_sound(LoadSoundFromWave(w));
+    return sound_from_wave(w);
 }
 
 /* ── AUDIO-06 Sound management (5 shims) ───────────────────────────── */
@@ -6093,33 +6603,25 @@ struct Iron_Sound Iron_wave_to_sound(struct Iron_Wave wave) {
  * returns + 1 bool return).
  */
 
-/* Phase 81 AUDIO-01 + AUDIO-04: Sound.play returns Result[Void, AudioError].
- * - Ok(_) on successful registry alloc + PlaySound dispatch.
- * - Err(DeviceNotReady) when !IsAudioDeviceReady() — raylib would
+/* Sound.play. The failures it leaves for RaylibFailure (#1888):
+ * - AudioDeviceNotReady when !IsAudioDeviceReady() — raylib would
  *   silently no-op; Iron makes it diagnosable.
- * - Err(NoFreeSlot) when all 16 registry slots are occupied — raylib
+ * - NoFreeSlot when all 16 registry slots are occupied — raylib
  *   would silently drop; Iron makes it diagnosable.
  * Registry is updated BEFORE PlaySound so a concurrent stop on the
  * same buffer pointer cannot race past a partially-registered play. */
-Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
+bool Iron_sound__play(struct Iron_Sound sound) {
     /* Held before the registry is locked: an unload in another task waits
      * for this use, and takes the lock after it. */
     RL_USE(Sound, sound, rl, &sound, "Sound.play");
-    Iron_Result_void_AudioError out;
-    out.data.Ok._dummy = 0;
-
-    if (!IsAudioDeviceReady()) {
-        out.tag = Iron_Result_void_AudioError_TAG_Err;
-        out.data.Err._0 = Iron_AudioError_DeviceNotReady;
-        return out;
-    }
+    attempt();
+    if (!audio_ready()) return false;
     lock_audio_registry(&play_lock);
     PlaySlot *slot = play_slot_take(PLAY_SLOT_SOUND, sound.stream._buffer);
     if (!slot) {
-        out.tag = Iron_Result_void_AudioError_TAG_Err;
         iron_mutex_unlock(&play_lock);
-        out.data.Err._0 = Iron_AudioError_NoFreeSlot;
-        return out;
+        fail(FAILED_NO_SLOT, NULL);
+        return false;
     }
 
     slot->sound_copy = rl;
@@ -6127,8 +6629,8 @@ Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
     PlaySound(rl);
     iron_mutex_unlock(&play_lock);
 
-    out.tag = Iron_Result_void_AudioError_TAG_Ok;
-    return out;
+    succeed();
+    return true;
 }
 
 /* Phase 81 AUDIO-02: Sound.stop releases the registry slot BEFORE
@@ -6246,22 +6748,41 @@ static struct Iron_Music back_music(Music rl, Backing *backing) {
     return music;
 }
 
-struct Iron_Music Iron_music_load(struct Iron_Music self, Iron_String file_name) {
-    (void)self;
-    return back_music(LoadMusicStream(iron_string_cstr(&file_name)), new_backing(0, "Music.load"));
+static struct Iron_Music loaded_music(Music music, Backing *backing, const char *path, const char *extension) {
+    if (IsMusicValid(music) && music.stream.buffer) {
+        succeed();
+        return back_music(music, backing);
+    }
+    bool buffer_failed = music.ctxData != NULL && !music.stream.buffer;
+    if (music.ctxData) UnloadMusicStream(music);
+    free(backing);
+    if (buffer_failed) fail_audio_buffer();
+    else fail_load(path, extension);
+    return (struct Iron_Music){0};
 }
 
-struct Iron_Music Iron_music_load_from_memory(struct Iron_Music self, Iron_String file_type,
-                                                Iron_List_uint8_t data,
-                                                int32_t data_size) {
-    (void)self;
-    int size = iron_rl_bytes_in_list(data.count, data_size);
-    if (size <= 0) return hold_music((Music){0});
+struct Iron_Music Iron_music__load(Iron_String file_name) {
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (!audio_ready()) return (struct Iron_Music){0};
+    /* raylib's decoders open the file. */
+    if (!can_read(file)) {
+        fail_file();
+        return (struct Iron_Music){0};
+    }
+    return loaded_music(LoadMusicStream(file), new_backing(0, "Music.load"), file, extension_of(file));
+}
+
+struct Iron_Music Iron_music__load_from_memory(Iron_String file_type, Iron_List_uint8_t data) {
+    char type[16];
+    attempt();
+    if (!audio_ready() || !list_bytes(data)) return (struct Iron_Music){0};
     /* The decoders read the file as the music plays, and the program may
      * change or free its list: the music plays from a copy (#1973). */
-    Backing *backing = new_backing((size_t)size, "Music.load_from_memory");
-    memcpy(backing->bytes, data.items, (size_t)size);
-    return back_music(LoadMusicStreamFromMemory(iron_string_cstr(&file_type), backing->bytes, size), backing);
+    Backing *backing = new_backing((size_t)data.count, "Music.load_from_memory");
+    memcpy(backing->bytes, data.items, (size_t)data.count);
+    Music music = LoadMusicStreamFromMemory(lower_type(file_type, type), backing->bytes, (int)data.count);
+    return loaded_music(music, backing, "", iron_string_cstr(&file_type));
 }
 
 bool Iron_music_is_valid(struct Iron_Music music) {
@@ -6313,27 +6834,20 @@ struct Iron_Music Iron_music_set_looping(struct Iron_Music music, bool looping) 
  * optional but recommended for clarity in headless environments.
  */
 
-/* Phase 81 AUDIO-01 + AUDIO-04: Music.play mirrors Sound.play — same
- * shared 16-slot registry, same Result[Void, AudioError] return. */
-Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music) {
+/* Music.play mirrors Sound.play: same shared 16-slot registry, same
+ * failures. */
+bool Iron_music__play(struct Iron_Music music) {
     /* Held before the registry is locked: an unload in another task waits
      * for this use, and takes the lock after it. */
     RL_USE(Music, music, rl, &music, "Music.play");
-    Iron_Result_void_AudioError out;
-    out.data.Ok._dummy = 0;
-
-    if (!IsAudioDeviceReady()) {
-        out.tag = Iron_Result_void_AudioError_TAG_Err;
-        out.data.Err._0 = Iron_AudioError_DeviceNotReady;
-        return out;
-    }
+    attempt();
+    if (!audio_ready()) return false;
     lock_audio_registry(&play_lock);
     PlaySlot *slot = play_slot_take(PLAY_SLOT_MUSIC, music.stream._buffer);
     if (!slot) {
-        out.tag = Iron_Result_void_AudioError_TAG_Err;
         iron_mutex_unlock(&play_lock);
-        out.data.Err._0 = Iron_AudioError_NoFreeSlot;
-        return out;
+        fail(FAILED_NO_SLOT, NULL);
+        return false;
     }
 
     slot->music_copy = rl;
@@ -6341,8 +6855,8 @@ Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music) {
     PlayMusicStream(rl);
     iron_mutex_unlock(&play_lock);
 
-    out.tag = Iron_Result_void_AudioError_TAG_Ok;
-    return out;
+    succeed();
+    return true;
 }
 
 bool Iron_music_is_playing(struct Iron_Music music) {
@@ -6472,19 +6986,25 @@ float Iron_music_get_time_played(struct Iron_Music music) {
  * Image.*, Texture.* precedent).
  */
 
-struct Iron_AudioStream Iron_audiostream_load(struct Iron_AudioStream self, uint32_t sample_rate,
+struct Iron_AudioStream Iron_audiostream__load(uint32_t sample_rate,
                                                uint32_t sample_size,
                                                uint32_t channels) {
-    (void)self;
+    attempt();
+    if (!audio_ready()) return (struct Iron_AudioStream){0};
     /* raylib allocates the buffer as float for any sample size other
-     * than 8 and 16 and then writes sampleSize/8 bytes a sample: a stream
-     * with a size that is not 8, 16 or 32 does not load (#1944). */
-    AudioStream rl = { 0 };
-    if (sample_size == 8 || sample_size == 16 || sample_size == 32) {
-        rl = LoadAudioStream((unsigned int)sample_rate, (unsigned int)sample_size,
-                             (unsigned int)channels);
+     * than 8 and 16 and then writes sampleSize/8 bytes a sample (#1944). */
+    if (sample_size != 8 && sample_size != 16 && sample_size != 32) {
+        fail(FAILED_REJECTED, "a sample has 8, 16 or 32 bits");
+        return (struct Iron_AudioStream){0};
     }
-    return hold_audiostream(rl);
+    AudioStream stream = LoadAudioStream((unsigned int)sample_rate, (unsigned int)sample_size,
+                                         (unsigned int)channels);
+    if (!stream.buffer) {
+        fail_audio_buffer();
+        return (struct Iron_AudioStream){0};
+    }
+    succeed();
+    return hold_audiostream(stream);
 }
 
 bool Iron_audiostream_is_valid(struct Iron_AudioStream stream) {
@@ -7025,11 +7545,34 @@ void Iron_draw_grid(int32_t slices, float spacing) {
 
 /* MODEL-01: Model load / from_mesh / is_valid / unload — raylib.h:1553-1556 */
 
-struct Iron_Model Iron_model_load(struct Iron_Model self, Iron_String file_name) {
+/* raylib 6 frees the skeleton in UnloadModel. Its animated-model loaders
+ * also allocate these two independent runtime pose arrays. */
+static void free_model(Model model) {
+    RL_FREE(model.currentPose);
+    RL_FREE(model.boneMatrices);
+    UnloadModel(model);
+}
+
+struct Iron_Model Iron_model__load(Iron_String file_name) {
     IRON_RL_NEED_WINDOW("Model.load");
-    (void)self;
-    Model rl = LoadModel(iron_string_cstr(&file_name));
-    return hold_model(rl);
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (!IsFileExtension(file, ".obj;.iqm;.gltf;.glb;.vox;.m3d")) {
+        if (can_read(file)) fail_unsupported(file, extension_of(file));
+        else fail_file();
+        return (struct Iron_Model){0};
+    }
+    Model model = LoadModel(file);
+    /* The software renderer keeps no buffers, which IsModelValid looks for. */
+    if (model.meshCount > 0 && (IsModelValid(model) || rlGetVersion() == RL_OPENGL_SOFTWARE)) {
+        succeed();
+        return hold_model(model);
+    }
+    if (model.meshCount > 0 && !failure.file) fail(FAILED_GPU, failure.heard ? heard() : "a mesh could not be uploaded");
+    else fail_load(file, extension_of(file));
+    /* raylib gives a model without meshes a material. */
+    free_model(model);
+    return (struct Iron_Model){0};
 }
 
 struct Iron_Model Iron_model_from_mesh(struct Iron_Model self, const struct Iron_Mesh *mesh) {
@@ -7048,11 +7591,7 @@ bool Iron_model_is_valid(struct Iron_Model model) {
 
 void Iron_model_unload(struct Iron_Model model) {
     RL_TAKE(Model, model, rm, &model, "Model.unload");
-    /* raylib 6 frees the skeleton in UnloadModel. Its animated-model
-     * loaders also allocate these two independent runtime pose arrays. */
-    RL_FREE(rm.currentPose);
-    RL_FREE(rm.boneMatrices);
-    UnloadModel(rm);
+    free_model(rm);
 }
 
 /* MODEL-02: Bounding box — raylib.h:1557 */
@@ -7155,9 +7694,19 @@ void Iron_mesh_unload(struct Iron_Mesh mesh) {
     UnloadMesh(rm);
 }
 
-bool Iron_mesh_export(struct Iron_Mesh mesh, Iron_String file_name) {
+bool Iron_mesh__export(struct Iron_Mesh mesh, Iron_String file_name) {
     RL_USE(Mesh, mesh, rm, &mesh, "Mesh.export");
-    return (bool)(ExportMesh(rm, iron_string_cstr(&file_name)) != 0);
+    const char *file = iron_string_cstr(&file_name);
+    attempt();
+    if (rm.vertexCount <= 0 || !rm.vertices) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
+    if (!IsFileExtension(file, ".obj")) {
+        fail_unsupported(file, extension_of(file));
+        return false;
+    }
+    return end_write(ExportMesh(rm, file), file);
 }
 
 static void code_floats(Iron_SBRT *out, const char *name, const char *attribute,
@@ -7171,11 +7720,14 @@ static void code_floats(Iron_SBRT *out, const char *name, const char *attribute,
     code_printf(out, " };\n\n");
 }
 
-bool Iron_mesh_export_as_code(struct Iron_Mesh mesh, Iron_String file_name) {
+bool Iron_mesh__export_as_code(struct Iron_Mesh mesh, Iron_String file_name) {
     RL_USE(Mesh, mesh, rm, &mesh, "Mesh.export_as_code");
-    if (rm.vertexCount < 0 || rm.triangleCount < 0 ||
-        (uint64_t)rm.vertexCount > SIZE_MAX / 4 || (uint64_t)rm.triangleCount > SIZE_MAX / 3)
+    attempt();
+    if (rm.vertexCount <= 0 || rm.triangleCount < 0 || !rm.vertices ||
+        (uint64_t)rm.vertexCount > SIZE_MAX / 4 || (uint64_t)rm.triangleCount > SIZE_MAX / 3) {
+        fail(FAILED_EMPTY, NULL);
         return false;
+    }
     const char *file = iron_string_cstr(&file_name);
     size_t vertices = (size_t)rm.vertexCount, indices = (size_t)rm.triangleCount * 3;
     char name[256];
@@ -7412,27 +7964,36 @@ struct Iron_Mesh Iron_mesh_cubicmap(struct Iron_Mesh self, const struct Iron_Ima
  * mutating-return-by-value (Phase 66-03 template).
  */
 
-Iron_List_Iron_Material Iron_material_load(struct Iron_Material self, Iron_String file_name) {
+Iron_List_Iron_Material Iron_material__load(Iron_String file_name) {
     IRON_RL_NEED_WINDOW("Material.load");
-    (void)self;
-    int count = 0;
-    Material *raw = LoadMaterials(iron_string_cstr(&file_name), &count);
+    const char *file = iron_string_cstr(&file_name);
     Iron_List_Iron_Material out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
+    int count = 0;
+    attempt();
+    /* The reader of .mtl files opens the file. */
+    if (!can_read(file)) {
+        fail_file();
+        return out;
+    }
+    if (!IsFileExtension(file, ".mtl")) {
+        fail_unsupported(file, extension_of(file));
+        return out;
+    }
+    Material *raw = LoadMaterials(file, &count);
     if (count > 0 && raw) {
-        out.items = (struct Iron_Material *)calloc((size_t)count,
-                                                    sizeof(struct Iron_Material));
-        out.capacity = count;
-        if (out.items) {
-            for (int i = 0; i < count; i++) out.items[i] = hold_material(raw[i]);
-            out.count = count;
-        }
+        out.items = calloc((size_t)count, sizeof(*out.items));
+        if (!out.items) iron_oom_abort("Material.load");
+        out.count = out.capacity = count;
+        for (int i = 0; i < count; i++) out.items[i] = hold_material(raw[i]);
+        succeed();
+    } else if (failure.heard) {
+        fail_with(FAILED_DECODE, file, heard(), NULL, 0);
+    } else {
+        succeed();  /* a file that is read and names no material */
     }
     /* Free ONLY the outer raylib wrapper array; Materials' interior _maps
      * pointers remain valid and released per-element via UnloadMaterial. */
-    if (raw) free(raw);
+    RL_FREE(raw);
     return out;
 }
 
@@ -7507,26 +8068,36 @@ struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
  * signature matches raylib: model.animation_valid(anim).
  */
 
-Iron_List_Iron_ModelAnimation Iron_modelanimation_load(struct Iron_ModelAnimation self, Iron_String file_name) {
-    (void)self;
-    int count = 0;
-    ModelAnimation *raw = LoadModelAnimations(iron_string_cstr(&file_name), &count);
+Iron_List_Iron_ModelAnimation Iron_modelanimation__load(Iron_String file_name) {
+    const char *file = iron_string_cstr(&file_name);
     Iron_List_Iron_ModelAnimation out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
+    int count = 0;
+    attempt();
+    if (!can_read(file)) {
+        fail_file();
+        return out;
+    }
+    if (!IsFileExtension(file, ".iqm;.m3d;.gltf;.glb")) {
+        fail_unsupported(file, extension_of(file));
+        return out;
+    }
+    ModelAnimation *raw = LoadModelAnimations(file, &count);
     if (count > 0 && raw) {
-        out.items = (struct Iron_ModelAnimation *)calloc(
-            (size_t)count, sizeof(struct Iron_ModelAnimation));
-        out.capacity = count;
-        if (out.items) {
-            for (int i = 0; i < count; i++) out.items[i] = hold_modelanimation(raw[i]);
-            out.count = count;
-        }
+        out.items = calloc((size_t)count, sizeof(*out.items));
+        if (!out.items) iron_oom_abort("ModelAnimation.load");
+        out.count = out.capacity = count;
+        for (int i = 0; i < count; i++) out.items[i] = hold_modelanimation(raw[i]);
+        succeed();
+    } else if (failure.file) {
+        fail_file();
+    } else if (failure.heard) {
+        fail_with(FAILED_DECODE, file, heard(), NULL, 0);
+    } else {
+        succeed();  /* a model that is not animated */
     }
     /* Free ONLY the outer raylib wrapper array. Interior _keyframePoses
      * stay live for later unload_all() to reach via list.items. */
-    if (raw) free(raw);
+    RL_FREE(raw);
     return out;
 }
 
@@ -7663,30 +8234,73 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
 /* SHADER-01: Load with empty-string → NULL fallback.
  * See rcore.c:1302-1303: LoadShader calls LoadFileText only if path != NULL.
  * Iron users pass "" to get raylib's default shader for that stage. */
-struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path) {
+/* raylib puts its default shader in the place of one that does not link, and
+ * gives none for a stage that does not compile. The compiler's log comes last. */
+static struct Iron_Shader loaded_shader(Shader shader) {
+    bool vertex = heard_text("Failed to compile vertex shader code");
+    bool fragment = heard_text("Failed to compile fragment shader code");
+    bool link = heard_text("Failed to link shader program");
+    if (!failure.file && !vertex && !fragment && !link && shader.id) {
+        succeed();
+        return hold_shader(shader);
+    }
+    if (failure.file) {
+        fail_file();
+    } else if (vertex || fragment) {
+        /* The first stage that did not compile: its log ends where the next message starts. */
+        const char *log = strstr(heard(), "Compile error: ");
+        const char *next = log ? strstr(log, "\nSHADER: ") : NULL;
+        size_t length = !log ? 0 : next ? (size_t)(next - log) : strlen(log);
+        char *text = log ? copy_text(log + 15) : copy_text("the compiler gives no reason");
+        if (next) text[length - 15] = '\0';
+        fail_with(FAILED_COMPILE, NULL, text, vertex ? "vertex" : "fragment", 0);
+        free(text);
+    } else if (link) {
+        const char *log = strstr(heard(), "Link error: ");
+        const char *next = log ? strstr(log, "\nSHADER: ") : NULL;
+        char *text = log ? copy_text(log + 12) : copy_text("the linker gives no reason");
+        if (next) text[(size_t)(next - log) - 12] = '\0';
+        fail(FAILED_LINK, text);
+        free(text);
+    } else {
+        fail(FAILED_GPU, failure.heard ? heard() : "the shader could not be made");
+    }
+    if (shader.locs != rlGetShaderLocsDefault()) {
+        if (shader.id != 0) UnloadShader(shader);
+        else RL_FREE(shader.locs);
+    }
+    return (struct Iron_Shader){0};
+}
+
+struct Iron_Shader Iron_shader__load(Iron_String vs_path, Iron_String fs_path) {
     IRON_RL_NEED_WINDOW("Shader.load");
-    (void)self;
-    const char *vs_c = iron_string_cstr(&vs_path);
-    const char *fs_c = iron_string_cstr(&fs_path);
-    Shader rl = LoadShader(
-        (vs_c && *vs_c) ? vs_c : NULL,
-        (fs_c && *fs_c) ? fs_c : NULL
-    );
-    return hold_shader(rl);
+    const char *vs = iron_string_cstr(&vs_path);
+    const char *fs = iron_string_cstr(&fs_path);
+    attempt();
+    char *vs_code = *vs ? LoadFileText(vs) : NULL;
+    char *fs_code = *fs ? LoadFileText(fs) : NULL;
+    const char *empty = *vs && !vs_code ? vs : *fs && !fs_code ? fs : NULL;
+    if (empty) {
+        if (failure.file) fail_file();
+        else fail_with(FAILED_DECODE, empty, "the file is empty", NULL, 0);
+        UnloadFileText(vs_code);
+        UnloadFileText(fs_code);
+        return (struct Iron_Shader){0};
+    }
+    Shader shader = LoadShaderFromMemory(vs_code, fs_code);
+    UnloadFileText(vs_code);
+    UnloadFileText(fs_code);
+    return loaded_shader(shader);
 }
 
 /* SHADER-01: Same NULL-fallback convention for inline source code strings.
  * "vs_code" / "fs_code" are GLSL source text, NOT paths. */
-struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code) {
+struct Iron_Shader Iron_shader__load_from_memory(Iron_String vs_code, Iron_String fs_code) {
     IRON_RL_NEED_WINDOW("Shader.load_from_memory");
-    (void)self;
-    const char *vs_c = iron_string_cstr(&vs_code);
-    const char *fs_c = iron_string_cstr(&fs_code);
-    Shader rl = LoadShaderFromMemory(
-        (vs_c && *vs_c) ? vs_c : NULL,
-        (fs_c && *fs_c) ? fs_c : NULL
-    );
-    return hold_shader(rl);
+    const char *vs = iron_string_cstr(&vs_code);
+    const char *fs = iron_string_cstr(&fs_code);
+    attempt();
+    return loaded_shader(LoadShaderFromMemory(*vs ? vs : NULL, *fs ? fs : NULL));
 }
 
 /* SHADER-01: Validity probe; bool-coerce per Phase 62/68 precedent. */
@@ -7832,8 +8446,12 @@ bool Iron_files_save_data(Iron_String path, Iron_List_uint8_t data) {
 }
 
 /* The data exporter also replaces punctuation in its C identifier. */
-bool Iron_files_export_data_as_code(Iron_List_uint8_t data, Iron_String path) {
-    if (!data.items || data.count <= 0 || (uint64_t)data.count > SIZE_MAX) return false;
+bool Iron_files__export_data_as_code(Iron_List_uint8_t data, Iron_String path) {
+    attempt();
+    if (!data.items || data.count <= 0) {
+        fail(FAILED_EMPTY, NULL);
+        return false;
+    }
     const char *file = iron_string_cstr(&path);
     char name[256];
     Iron_SBRT out = {0};
@@ -8069,26 +8687,197 @@ Iron_List_uint8_t Iron_files_compress(Iron_List_uint8_t data) {
     return out;
 }
 
-/* Pitfall 3: raylib heap buffer (RL_MALLOC + RL_REALLOC in rcore.c:2491). */
-Iron_List_uint8_t Iron_files_decompress(Iron_List_uint8_t data) {
-    int orig_size = 0;
-    unsigned char *buf = iron_rl_list_fits_int(data.count)
-        ? DecompressData((const unsigned char *)data.items, (int)data.count, &orig_size)
-        : NULL;
-    Iron_List_uint8_t out = {0};
-    out.items    = NULL;
-    out.count    = 0;
-    out.capacity = 0;
-    if (orig_size > 0 && buf) {
-        out.items    = (uint8_t *)calloc((size_t)orig_size, sizeof(uint8_t));
-        out.capacity = (int64_t)orig_size;
-        if (out.items) {
-            memcpy(out.items, buf, (size_t)orig_size);
-            out.count = (int64_t)orig_size;
+/* DEFLATE (RFC 1951), checked. raylib's DecompressData gives what it had when
+ * the data turned out to be damaged, stops at 64 MB without a word, and its
+ * decoder writes past its tables and its output for data made to do that. */
+typedef struct {
+    const uint8_t *in;
+    size_t   in_size, at;
+    uint32_t bits;
+    int      bit_count;
+    bool     damaged, ended;   /* `ended`: for want of more bytes */
+    uint8_t *out;
+    size_t   out_size, out_room;
+} Inflate;
+
+static int inflate_bits(Inflate *s, int count) {
+    while (s->bit_count < count) {
+        if (s->at == s->in_size) {
+            s->damaged = s->ended = true;
+            return 0;
         }
+        s->bits |= (uint32_t)s->in[s->at++] << s->bit_count;
+        s->bit_count += 8;
     }
-    MemFree(buf);
-    return out;
+    int value = (int)(s->bits & ((1u << count) - 1));
+    s->bits >>= count;
+    s->bit_count -= count;
+    return value;
+}
+
+static void inflate_put(Inflate *s, uint8_t byte) {
+    if (s->out_size == s->out_room) {
+        size_t room = s->out_room ? s->out_room * 2 : 4096;
+        uint8_t *grown = realloc(s->out, room);
+        if (!grown) iron_oom_abort("Files.decompress");
+        s->out = grown;
+        s->out_room = room;
+    }
+    s->out[s->out_size++] = byte;
+}
+
+/* A canonical Huffman code: how many symbols have each length, and the
+ * symbols in the order of their codes. */
+typedef struct { uint16_t count[16], symbol[288]; } InflateCode;
+
+/* False for lengths that are no code. One symbol of one bit is a code. */
+static bool inflate_code(InflateCode *code, const uint8_t *lengths, int symbols) {
+    uint16_t start[16] = {0};
+    memset(code, 0, sizeof(*code));
+    for (int i = 0; i < symbols; i++) code->count[lengths[i]]++;
+    int used = symbols - code->count[0], left = 1;
+    code->count[0] = 0;
+    for (int length = 1; length < 16; length++) {
+        left = left * 2 - code->count[length];
+        if (left < 0) return false;
+    }
+    for (int length = 1; length < 15; length++) start[length + 1] = (uint16_t)(start[length] + code->count[length]);
+    for (int i = 0; i < symbols; i++) if (lengths[i]) code->symbol[start[lengths[i]]++] = (uint16_t)i;
+    return left == 0 || used == 0 || (used == 1 && code->count[1] == 1);
+}
+
+static int inflate_symbol(Inflate *s, const InflateCode *code) {
+    int value = 0, first = 0, index = 0;
+    for (int length = 1; length < 16; length++) {
+        value |= inflate_bits(s, 1);
+        if (s->damaged) return 0;
+        int count = code->count[length];
+        if (value - count < first) return code->symbol[index + (value - first)];
+        index += count;
+        first = (first + count) << 1;
+        value <<= 1;
+    }
+    s->damaged = true;
+    return 0;
+}
+
+static void inflate_block(Inflate *s, const InflateCode *literals, const InflateCode *distances) {
+    static const uint16_t length_base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+                                             35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static const uint8_t length_bits[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+                                            3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    static const uint16_t distance_base[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513,
+                                               769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static const uint8_t distance_bits[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8,
+                                              9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    while (!s->damaged) {
+        int symbol = inflate_symbol(s, literals);
+        if (s->damaged || symbol == 256) return;
+        if (symbol < 256) {
+            inflate_put(s, (uint8_t)symbol);
+            continue;
+        }
+        symbol -= 257;
+        if (symbol >= 29) break;
+        int length = length_base[symbol] + inflate_bits(s, length_bits[symbol]);
+        int code = inflate_symbol(s, distances);
+        if (s->damaged || code >= 30) break;
+        size_t distance = (size_t)distance_base[code] + (size_t)inflate_bits(s, distance_bits[code]);
+        if (s->damaged || distance > s->out_size) break;
+        for (int i = 0; i < length; i++) inflate_put(s, s->out[s->out_size - distance]);
+    }
+    s->damaged = true;
+}
+
+static void inflate_stored(Inflate *s) {
+    s->bits = 0;
+    s->bit_count = 0;
+    if (s->in_size - s->at < 4) {
+        s->damaged = s->ended = true;
+        return;
+    }
+    const uint8_t *head = s->in + s->at;
+    size_t length = (size_t)head[0] | (size_t)head[1] << 8;
+    size_t check = (size_t)head[2] | (size_t)head[3] << 8;
+    s->at += 4;
+    if (length != (check ^ 0xffff) || length > s->in_size - s->at) {
+        s->damaged = true;
+        s->ended = length == (check ^ 0xffff);
+        return;
+    }
+    for (size_t i = 0; i < length; i++) inflate_put(s, s->in[s->at++]);
+}
+
+static void inflate_dynamic(Inflate *s) {
+    static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+    InflateCode literals, distances;
+    uint8_t lengths[320] = {0};
+    int literal_count = inflate_bits(s, 5) + 257;
+    int distance_count = inflate_bits(s, 5) + 1;
+    int order_count = inflate_bits(s, 4) + 4;
+    for (int i = 0; i < order_count; i++) lengths[order[i]] = (uint8_t)inflate_bits(s, 3);
+    if (s->damaged || literal_count > 286 || distance_count > 30 || !inflate_code(&literals, lengths, 19)) {
+        s->damaged = true;
+        return;
+    }
+    memset(lengths, 0, sizeof(lengths));
+    for (int i = 0, all = literal_count + distance_count; i < all;) {
+        int symbol = inflate_symbol(s, &literals);
+        if (s->damaged) return;
+        if (symbol < 16) {
+            lengths[i++] = (uint8_t)symbol;
+            continue;
+        }
+        if (symbol == 16 && i == 0) {
+            s->damaged = true;
+            return;
+        }
+        uint8_t repeated = symbol == 16 ? lengths[i - 1] : 0;
+        int times = symbol == 16 ? 3 + inflate_bits(s, 2) : symbol == 17 ? 3 + inflate_bits(s, 3) : 11 + inflate_bits(s, 7);
+        if (s->damaged || times > all - i) {
+            s->damaged = true;
+            return;
+        }
+        while (times-- > 0) lengths[i++] = repeated;
+    }
+    if (lengths[256] == 0 || !inflate_code(&literals, lengths, literal_count) ||
+        !inflate_code(&distances, lengths + literal_count, distance_count)) {
+        s->damaged = true;
+        return;
+    }
+    inflate_block(s, &literals, &distances);
+}
+
+static void inflate_fixed(Inflate *s) {
+    InflateCode literals, distances;
+    uint8_t lengths[288];
+    for (int i = 0; i < 288; i++) lengths[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+    inflate_code(&literals, lengths, 288);
+    memset(lengths, 5, 30);
+    inflate_code(&distances, lengths, 30);
+    inflate_block(s, &literals, &distances);
+}
+
+Iron_List_uint8_t Iron_files__decompress(Iron_List_uint8_t data) {
+    Inflate s = {.in = data.items, .in_size = data.count > 0 ? (size_t)data.count : 0};
+    attempt();
+    bool last = false;
+    while (!last && !s.damaged) {
+        last = inflate_bits(&s, 1) != 0;
+        int type = inflate_bits(&s, 2);
+        if (s.damaged) break;
+        if (type == 0) inflate_stored(&s);
+        else if (type == 1) inflate_fixed(&s);
+        else if (type == 2) inflate_dynamic(&s);
+        else s.damaged = true;
+    }
+    if (s.damaged) {
+        free(s.out);
+        fail_with(FAILED_DECODE, "", s.ended ? "the DEFLATE data ends too early" : "the DEFLATE data is damaged", NULL, 0);
+        return (Iron_List_uint8_t){0};
+    }
+    succeed();
+    return (Iron_List_uint8_t){.items = s.out, .count = (int64_t)s.out_size, .capacity = (int64_t)s.out_room};
 }
 
 /* raylib returns char*; Iron returns String (human-readable base64).
@@ -8216,23 +9005,20 @@ void Iron_random_unload_sequence(Iron_List_int32_t seq) {
  * raylib LoadFontFromMemory(const char *fileType, const unsigned char *fileData,
  *                           int dataSize, int fontSize, int *codepoints,
  *                           int codepointCount) -> Font */
-struct Iron_Font Iron_font_from_memory(struct Iron_Font self, Iron_String file_type,
-                                        Iron_List_uint8_t data,
-                                        int32_t data_size,
-                                        int32_t font_size,
+struct Iron_Font Iron_font__from_memory(Iron_String file_type, Iron_List_uint8_t data, int32_t font_size,
                                         Iron_List_int32_t codepoints) {
-    (void)self;
-    const char *cft = iron_string_cstr(&file_type);
-    /* `data_size` bytes of the list, and never more than it holds; with
-     * nothing to read there is no font (#1944). */
-    int size = iron_rl_bytes_in_list(data.count, data_size);
+    char type[16];
     int codepoint_count = 0;
     const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
-    Font rl = size > 0
-        ? LoadFontFromMemory(cft ? cft : "", (const unsigned char *)data.items, size,
-                             (int)font_size, cps, codepoint_count)
-        : (Font){ 0 };
-    return hold_loaded_font(rl);
+    attempt();
+    if (!is_font_type(iron_string_cstr(&file_type))) {
+        fail_unsupported("", iron_string_cstr(&file_type));
+        return (struct Iron_Font){0};
+    }
+    if (!list_bytes(data)) return (struct Iron_Font){0};
+    Font font = LoadFontFromMemory(lower_type(file_type, type), data.items, (int)data.count, (int)font_size,
+                                   cps, codepoint_count);
+    return loaded_font(font, "", "");
 }
 
 /* Font.load_data — returns GlyphInfo array via raylib RL_MALLOC.
@@ -8243,70 +9029,71 @@ struct Iron_Font Iron_font_from_memory(struct Iron_Font self, Iron_String file_t
  * raylib's LoadFontData retains per-glyph image.data ptrs into its own
  * heap — a plain free() on glyphs.items would leak those. Pitfall
  * documented alongside Iron_font_unload_data. */
-Iron_List_Iron_GlyphInfo Iron_font_load_data(struct Iron_Font self, Iron_List_uint8_t file_data,
-                                              int32_t data_size,
+Iron_List_Iron_GlyphInfo Iron_font__load_data(Iron_List_uint8_t file_data,
                                               int32_t font_size,
                                               Iron_List_int32_t codepoints,
                                               int32_t type) {
-    (void)self;
     int glyph_count = 0;
-    int size = iron_rl_bytes_in_list(file_data.count, data_size);
     int codepoint_count = 0;
     const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
-    GlyphInfo *raw = NULL;
-    if (size > 0) {
-        raw = LoadFontData((const unsigned char *)file_data.items, size, (int)font_size,
-                           cps, codepoint_count, (int)type, &glyph_count);
+    Iron_List_Iron_GlyphInfo out = {0};
+    attempt();
+    if (!list_bytes(file_data)) return out;
+    GlyphInfo *raw = LoadFontData(file_data.items, (int)file_data.count, (int)font_size,
+                                  cps, codepoint_count, (int)type, &glyph_count);
+    if (!raw || glyph_count <= 0) {
+        RL_FREE(raw);
+        fail_load("", "");
+        return out;
     }
-    if (!raw) glyph_count = 0;
     /* The glyphs' images are the program's from here; raylib's array of
      * them is not. */
-    Iron_List_Iron_GlyphInfo out = {0};
-    if (glyph_count > 0) {
-        out.items = calloc((size_t)glyph_count, sizeof(*out.items));
-        if (!out.items) iron_oom_abort("Font.load_data");
-        out.count = out.capacity = glyph_count;
-        for (int i = 0; i < glyph_count; i++) out.items[i] = hold_glyphinfo(raw[i]);
-    }
+    out.items = calloc((size_t)glyph_count, sizeof(*out.items));
+    if (!out.items) iron_oom_abort("Font.load_data");
+    out.count = out.capacity = glyph_count;
+    for (int i = 0; i < glyph_count; i++) out.items[i] = hold_glyphinfo(raw[i]);
     RL_FREE(raw);
+    succeed();
     return out;
 }
 
 /* Image.load_raw — file-path only (NOT [UInt8] per raylib.h:1324). */
-struct Iron_Image Iron_image_load_raw(struct Iron_Image self, Iron_String file_name,
+struct Iron_Image Iron_image__load_raw(Iron_String file_name,
                                        int32_t width, int32_t height,
                                        int32_t format, int32_t header_size) {
-    (void)self;
     const char *cpath = iron_string_cstr(&file_name);
     /* LoadImageRaw computes the byte count of width*height pixels of
      * `format` in int and compares it with the file's size: a negative
      * count passes, an unknown format counts 0 bytes for an image that
      * then claims its size, and a header size added to the count wraps.
-     * The image is empty unless the size is one an image can have, the
+     * The call is refused unless the size is one an image can have, the
      * format is one of raylib's 24 and the header size is not negative
      * (#1944). 16 bytes is the largest pixel. */
     Image rl = { 0 };
+    attempt();
     if (width >= 1 && height >= 1 && (int64_t)width * (int64_t)height <= INT32_MAX / 16 &&
         format >= PIXELFORMAT_UNCOMPRESSED_GRAYSCALE && format <= PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA &&
         header_size >= 0 &&
         (int64_t)header_size + GetPixelDataSize((int)width, (int)height, (int)format) <= INT32_MAX) {
-        rl = LoadImageRaw(cpath ? cpath : "", (int)width, (int)height, (int)format, (int)header_size);
+        rl = LoadImageRaw(cpath, (int)width, (int)height, (int)format, (int)header_size);
+    } else {
+        fail(FAILED_REJECTED, "no image has this size, format and header");
+        return (struct Iron_Image){0};
     }
-    return hold_image(rl);
+    if (!rl.data && !failure.file && !failure.heard) {
+        fail_with(FAILED_DECODE, cpath, "the file is shorter than the image", NULL, 0);
+        return (struct Iron_Image){0};
+    }
+    return loaded_image(rl, cpath, "");
 }
 
 /* Image.load_from_memory — Template A. */
-struct Iron_Image Iron_image_load_from_memory(struct Iron_Image self, Iron_String file_type,
-                                               Iron_List_uint8_t file_data,
-                                               int32_t data_size) {
-    (void)self;
-    const char *cft = iron_string_cstr(&file_type);
-    int size = iron_rl_bytes_in_list(file_data.count, data_size);
-    Image rl = { 0 };
-    if (size > 0) {
-        rl = LoadImageFromMemory(cft ? cft : "", (const unsigned char *)file_data.items, size);
-    }
-    return hold_image(rl);
+struct Iron_Image Iron_image__load_from_memory(Iron_String file_type, Iron_List_uint8_t file_data) {
+    char type[16];
+    attempt();
+    if (!list_bytes(file_data)) return (struct Iron_Image){0};
+    Image image = LoadImageFromMemory(lower_type(file_type, type), file_data.items, (int)file_data.count);
+    return loaded_image(image, "", iron_string_cstr(&file_type));
 }
 
 /* Image.load_anim_from_memory — raylib writes frame count into int *frames
@@ -8314,33 +9101,25 @@ struct Iron_Image Iron_image_load_from_memory(struct Iron_Image self, Iron_Strin
  * (auto-emitted by ironc in consumer TUs; guarded here for standalone
  * `clang -c iron_raylib.c`). */
 Iron_Tuple_Image_Int32
-Iron_image_load_anim_from_memory(struct Iron_Image self, Iron_String file_type,
-                                  Iron_List_uint8_t file_data,
-                                  int32_t data_size) {
-    (void)self;
-    const char *cft = iron_string_cstr(&file_type);
+Iron_image__load_anim_from_memory(Iron_String file_type, Iron_List_uint8_t file_data) {
+    char type[16];
     int frames = 0;
-    int size = iron_rl_bytes_in_list(file_data.count, data_size);
-    Image rl = { 0 };
-    if (size > 0) {
-        rl = LoadImageAnimFromMemory(cft ? cft : "", (const unsigned char *)file_data.items,
-                                     size, &frames);
-    }
-    Iron_Tuple_Image_Int32 out;
-    out.v0 = hold_image(rl);
-    out.v1 = (int32_t)frames;
-    return out;
+    attempt();
+    if (!list_bytes(file_data)) return (Iron_Tuple_Image_Int32){0};
+    Image image = LoadImageAnimFromMemory(lower_type(file_type, type), file_data.items, (int)file_data.count, &frames);
+    return (Iron_Tuple_Image_Int32){.v0 = loaded_image(image, "", iron_string_cstr(&file_type)), .v1 = frames};
 }
 
 /* Image.export_to_memory — Template B (reverse-direction [UInt8] return).
  * raylib RL_MALLOC's the byte buffer; shim memcpy + MemFree pairing. */
-Iron_List_uint8_t Iron_image_export_to_memory(struct Iron_Image image,
+Iron_List_uint8_t Iron_image__export_to_memory(struct Iron_Image image,
                                                Iron_String file_type) {
     RL_USE(Image, image, img, &image, "Image.export_to_memory");
     const char *cft = iron_string_cstr(&file_type);
     int size = 0;
     unsigned char *buf = NULL;
-    if (iron_rl_image_pixels(&image, "Image.export_to_memory")) buf = ExportImageToMemory(img, cft ? cft : "", &size);
+    attempt();
+    if (iron_rl_image_pixels(&image, "Image.export_to_memory")) buf = ExportImageToMemory(img, same_type(cft, ".png") ? ".png" : "", &size);
     Iron_List_uint8_t out = {0};
     out.items    = NULL;
     out.count    = 0;
@@ -8354,6 +9133,10 @@ Iron_List_uint8_t Iron_image_export_to_memory(struct Iron_Image image,
         }
     }
     MemFree(buf);
+    if (out.count > 0) succeed();
+    else if (!img.data) fail(FAILED_EMPTY, NULL);
+    else if (!same_type(cft, ".png")) fail_unsupported("", cft);
+    else fail(FAILED_REJECTED, failure.heard ? heard() : "the image could not be encoded");
     return out;
 }
 

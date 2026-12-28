@@ -3989,7 +3989,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The vendored sources and shim normally compile with the Iron driver flags.
     target_compile_options(raylib_headless PRIVATE -w -ffunction-sections -fdata-sections)
     target_link_options(raylib_headless INTERFACE -Wl,--gc-sections)
-    target_link_libraries(raylib_headless PUBLIC iron_runtime m ${CMAKE_DL_LIBS})
+    target_link_libraries(raylib_headless PUBLIC iron_stdlib iron_runtime m ${CMAKE_DL_LIBS})
     add_executable(test_raylib_audio_threads tests/unit/test_raylib_audio_threads.c)
     target_link_libraries(test_raylib_audio_threads PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_audio_threads COMMAND test_raylib_audio_threads

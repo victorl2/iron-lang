@@ -68,7 +68,9 @@ def parse_iron(path):
     methods = []
     for m in re.finditer(r"^patch\s+object\s+(\w+)\s*\{(.*?)^\}", text, re.M | re.S):
         obj, body = m.group(1), m.group(2)
-        for f in re.finditer(r"(static\s+)?func\s+(\w+)\s*\((.*?)\)\s*(?:->\s*([^{]+?))?\s*\{\s*\}", body, re.S):
+        for f in re.finditer(r"(static\s+)?func\s+(\w+)\s*"
+                             # The parameters, a function type's own among them.
+                             r"\(([^(){}]*(?:\([^()]*\)[^(){}]*)*)\)\s*(?:->\s*([^{]+?))?\s*\{\s*\}", body, re.S):
             params = []
             for p in split_top(f.group(3)):
                 name, _, ty = p.partition(":")

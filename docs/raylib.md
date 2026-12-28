@@ -37,7 +37,27 @@ Install Iron (see [INSTALL.md](../INSTALL.md) or
 [ironlang.dev/install](https://ironlang.dev/install/)), then put this in
 `hello.iron`:
 
+<!-- unreleased -->
 ```iron
+import raylib
+
+func main() {
+    Window.init(800, 600, "first window").expect("Window.init")
+    Window.set_target_fps(60)
+
+    while not Window.should_close() {
+        Draw.begin()
+        Draw.clear(BLACK)
+        Draw.text("Hello, Iron + raylib", Int32(200), Int32(280), Int32(24), WHITE)
+        Draw.end()
+    }
+
+    Window.close()
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import raylib
 
 func main() {
@@ -54,6 +74,7 @@ func main() {
     Window.close()
 }
 ```
+-->
 
 `iron run hello.iron` opens a window with the text and exits cleanly on
 ESC or when the window is closed. Every raylib program has this shape:
@@ -90,7 +111,38 @@ fit together.
 The top of the file sets up the title, play and game-over state machine,
 the colors, the key bindings and the starting positions:
 
+<!-- unreleased -->
 ```iron
+import raylib
+
+enum GameState {
+    TITLE    = 0,
+    PLAYING  = 1,
+    GAME_OVER = 2,
+}
+
+func main() {
+    val title: String = "Iron Pong"
+    val bg: Color = BLACK
+    val fg: Color = WHITE
+    val accent: Color = RED
+    val divider: Color = DARKGRAY
+    val ball_origin: Vector2 = Vector2(Float32(400.0), Float32(300.0))
+    val start_key: KeyboardKey = KeyboardKey.SPACE
+    val left_up: KeyboardKey    = KeyboardKey.W
+    val left_down: KeyboardKey  = KeyboardKey.S
+    val right_up: KeyboardKey   = KeyboardKey.UP
+    val right_down: KeyboardKey = KeyboardKey.DOWN
+    val initial_state: GameState = GameState.TITLE
+
+    Window.init(800, 600, title).expect("Window.init")
+    Window.set_target_fps(60)
+    Window.close()
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 import raylib
 
 enum GameState {
@@ -118,11 +170,28 @@ func main() {
     Window.close()
 }
 ```
+-->
 
 Scores are formatted with `to_string()` and `pad_left(3, " ")` so the
 scoreboard keeps its width as they grow:
 
+<!-- unreleased -->
 ```iron
+val left_score = 7
+val right_score = 12
+val left_str = left_score.to_string().pad_left(3, " ")
+val right_str = right_score.to_string().pad_left(3, " ")
+
+Window.init(800, 600, "scores").expect("Window.init")
+Draw.begin()
+Draw.text(left_str, Int32(200), Int32(20), Int32(40), WHITE)
+Draw.text(right_str, Int32(600), Int32(20), Int32(40), WHITE)
+Draw.end()
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val left_score = 7
 val right_score = 12
 val left_str = left_score.to_string().pad_left(3, " ")
@@ -135,6 +204,7 @@ Draw.text(right_str, Int32(600), Int32(20), Int32(40), WHITE)
 Draw.end()
 Window.close()
 ```
+-->
 
 ### The ball and the paddles
 
@@ -142,7 +212,19 @@ The ball's position is a `Vector2`; its velocity is integrated each frame
 and it is drawn as a filled rectangle. `Vector2` takes `Float32`
 components, raylib is float-first at the ABI boundary:
 
+<!-- unreleased -->
 ```iron
+val ball_origin: Vector2 = Vector2(Float32(400.0), Float32(300.0))
+Window.init(800, 600, "ball").expect("Window.init")
+Draw.begin()
+Draw.rectangle(0, 250, 10, 100, WHITE)
+Draw.line(400, 0, 400, 600, DARKGRAY)
+Draw.end()
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val ball_origin: Vector2 = Vector2(Float32(400.0), Float32(300.0))
 Window.init(800, 600, "ball")
 Draw.begin()
@@ -151,11 +233,24 @@ Draw.line(400, 0, 400, 600, DARKGRAY)
 Draw.end()
 Window.close()
 ```
+-->
 
 Input is polled with `Keyboard.is_down` (held) and `Keyboard.is_pressed`
 (edge), using the `KeyboardKey` enum:
 
+<!-- unreleased -->
 ```iron
+Window.init(800, 600, "input").expect("Window.init")
+val start: Bool      = Keyboard.is_pressed(KeyboardKey.SPACE)
+val left_up: Bool    = Keyboard.is_down(KeyboardKey.W)
+val left_down: Bool  = Keyboard.is_down(KeyboardKey.S)
+val right_up: Bool   = Keyboard.is_down(KeyboardKey.UP)
+val right_down: Bool = Keyboard.is_down(KeyboardKey.DOWN)
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.init(800, 600, "input")
 val start: Bool      = Keyboard.is_pressed(KeyboardKey.SPACE)
 val left_up: Bool    = Keyboard.is_down(KeyboardKey.W)
@@ -164,6 +259,7 @@ val right_up: Bool   = Keyboard.is_down(KeyboardKey.UP)
 val right_down: Bool = Keyboard.is_down(KeyboardKey.DOWN)
 Window.close()
 ```
+-->
 
 In the game loop these drive the paddles' `y` positions, and the SPACE
 press moves `GameState.TITLE` to `PLAYING`. Paddles are drawn with
@@ -192,7 +288,24 @@ tests.
 
 Audio is two steps: initialize the device, then load and play sounds:
 
+<!-- unreleased -->
 ```iron
+Window.init(800, 600, "audio").expect("Window.init")
+Audio.init().expect("Audio.init")
+match Sound.load("tests/assets/bounce.wav") {
+    Result.Ok(bounce) -> {
+        val played = bounce.play()
+        bounce.unload()
+    }
+    Result.Err(e) -> { println("no sound: {e}") }
+}
+
+Audio.close()
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.init(800, 600, "audio")
 Audio.init()
 val bounce: Sound = Sound.load("tests/assets/bounce.wav")
@@ -205,10 +318,21 @@ Sound.unload(bounce)
 Audio.close()
 Window.close()
 ```
+-->
 
+<!-- unreleased -->
+A missing `bounce.wav`, or a machine without a sound device, need not end
+the game: `examples/pong` keeps its sound as a `Sound?` and plays in silence
+without one. See [When something fails](#when-something-fails).
+<!-- /unreleased -->
+<!-- released:
 The `Sound.is_valid` guard is the pattern for "the asset did not load"
 (missing file, wrong format, a headless machine): a missing `bounce.wav`
 must not crash the game. For music streams and the mixer see the
+-->
+<!-- unreleased -->
+For music streams and the mixer see the
+<!-- /unreleased -->
 [Audio reference](https://ironlang.dev/raylib/reference/audio.html).
 
 ## Rotating cube, a first 3D scene
@@ -222,7 +346,39 @@ A `Camera3D` is built from a position, a target, an up vector, the field of
 view and the projection. It is a `var`: the orbital update rebinds it every
 frame:
 
+<!-- unreleased -->
 ```iron
+var cam = Camera3D(
+    Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
+    Vector3(Float32(0.0),  Float32(0.0),  Float32(0.0)),
+    Vector3(Float32(0.0),  Float32(1.0),  Float32(0.0)),
+    Float32(45.0),
+    CameraProjection.PERSPECTIVE
+)
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
+val size   = Float32(2.0)
+
+Window.init(800, 600, "Rotating Cube").expect("Window.init")
+Window.set_target_fps(60)
+while not Window.should_close() {
+    cam = Camera3D.update(cam, CameraMode.ORBITAL)
+
+    Draw.begin()
+    Draw.clear(SKYBLUE)
+    Draw.begin_mode_3d(cam)
+
+    Draw.cube(origin, size, size, size, RED)
+    Draw.cube_wires(origin, size, size, size, BLACK)
+    Draw.grid(Int32(10), Float32(1.0))
+
+    Draw.end_mode_3d()
+    Draw.end()
+}
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 var cam = Camera3D(
     Vector3(Float32(10.0), Float32(10.0), Float32(10.0)),
     Vector3(Float32(0.0),  Float32(0.0),  Float32(0.0)),
@@ -251,6 +407,7 @@ while not Window.should_close() {
 }
 Window.close()
 ```
+-->
 
 3D drawing is bracketed by `Draw.begin_mode_3d(cam)` and
 `Draw.end_mode_3d()` inside the normal frame; between them every `Draw.*`
@@ -293,7 +450,64 @@ Two `Shader` resources are loaded at startup; each frame renders the scene
 into the `RenderTexture`, then draws that texture full screen with the
 active shader:
 
+<!-- unreleased -->
 ```iron
+var cam = Camera3D(
+    Vector3(Float32(4.0), Float32(4.0), Float32(4.0)),
+    Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
+    Vector3(Float32(0.0), Float32(1.0), Float32(0.0)),
+    Float32(45.0),
+    CameraProjection.PERSPECTIVE
+)
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
+
+Window.init(800, 600, "post fx").expect("Window.init")
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+
+-- An empty vertex shader path uses raylib's default full-screen quad stage.
+val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
+val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs").expect("Shader.load")
+var invert = false
+
+while not Window.should_close() {
+    if Keyboard.is_pressed(KeyboardKey.SPACE) {
+        invert = not invert
+    }
+
+    -- Pass 1: the 3D scene into the offscreen render texture.
+    Draw.begin_texture_mode(rt)
+    Draw.clear(RAYWHITE)
+    Draw.begin_mode_3d(cam)
+    Draw.cube(origin, Float32(2.0), Float32(2.0), Float32(2.0), RED)
+    Draw.end_mode_3d()
+    Draw.end_texture_mode()
+
+    -- Pass 2: the render texture through the active shader. The negative
+    -- height flips it: a render texture's origin is bottom left in OpenGL.
+    Draw.begin()
+    Draw.clear(BLACK)
+    if invert {
+        Draw.begin_shader_mode(fx_invert)
+    } else {
+        Draw.begin_shader_mode(fx_grayscale)
+    }
+    Texture.draw_rec(
+        rt.texture,
+        Rectangle(Float32(0.0), Float32(0.0), Float32(800.0), Float32(-600.0)),
+        Vector2(Float32(0.0), Float32(0.0)),
+        WHITE
+    )
+    Draw.end_shader_mode()
+    Draw.end()
+}
+fx_invert.unload()
+fx_grayscale.unload()
+rt.unload()
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 var cam = Camera3D(
     Vector3(Float32(4.0), Float32(4.0), Float32(4.0)),
     Vector3(Float32(0.0), Float32(0.0), Float32(0.0)),
@@ -347,6 +561,7 @@ fx_grayscale.unload()
 rt.unload()
 Window.close()
 ```
+-->
 
 <!-- unreleased -->
 A resource used after it was freed stops the program, in a build without the
@@ -377,7 +592,24 @@ Shader uniforms are resolved by name once at load time and written per
 frame with `Shader.set_value`. The invert shader takes a `u_intensity`
 float, passed as its little-endian IEEE-754 bytes:
 
+<!-- unreleased -->
 ```iron
+Window.init(800, 600, "uniforms").expect("Window.init")
+val fx_invert = Shader.load("", "tests/assets/shaders/invert.fs").expect("Shader.load")
+val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
+
+-- Float32(1.0) is 0x3F800000: [0x00, 0x00, 0x80, 0x3F] little endian.
+val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
+
+-- raylib ignores the write when the uniform was not found (location -1).
+if loc_intensity >= Int32(0) {
+    Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
+}
+Window.close()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.init(800, 600, "uniforms")
 val fx_invert = Shader.load("", "tests/assets/shaders/invert.fs")
 val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
@@ -391,9 +623,68 @@ if loc_intensity >= Int32(0) {
 }
 Window.close()
 ```
+-->
 
 Matrix uniforms, texture samplers and the full `ShaderUniformDataType`
 enum are in the [Shader reference](https://ironlang.dev/raylib/reference/shader.html).
+
+<!-- unreleased -->
+## When something fails
+
+What raylib, the file system, the graphics driver or the sound device can
+refuse returns a `Result` whose error is a `RaylibError`: opening the window
+and the sound device, every loader, every writer, `play()` of a sound or a
+music. A value in `Result.Ok` is good to use.
+
+```iron
+import raylib
+
+func why(e: RaylibError) -> String {
+    return match e {
+        RaylibError.File(cause) -> "the file: {cause}"
+        RaylibError.Unsupported(path, kind) -> "{path}: no reader for {kind}"
+        RaylibError.Decode(path, what) -> "{path} is damaged: {what}"
+        RaylibError.ShaderCompile(stage, log) -> "the {stage} shader: {log}"
+        else -> "{e}"
+    }
+}
+
+func main() {
+    match Image.load("hero.png") {
+        Result.Ok(hero) -> {
+            println("{hero.width} x {hero.height}")
+            hero.unload()
+        }
+        Result.Err(e) -> { println(why(e)) }
+    }
+}
+```
+
+| `RaylibError` | what happened |
+|---|---|
+| `File(IOError)` | a file could not be read or written; it may be one that the file asked for names, such as the picture of a `.fnt` |
+| `Unsupported(path, type)` | no reader or writer for that extension or type |
+| `Decode(path, what)` | the bytes are not a valid file of their type |
+| `Empty` | there is nothing to work on: an image without pixels, a wave without samples |
+| `Gpu(message)` | the driver refused a texture, a framebuffer or a mesh |
+| `ShaderCompile(stage, log)`, `ShaderLink(log)` | the driver's log; the stage is `"vertex"` or `"fragment"` |
+| `Platform(number, description, step)` | the window could not be opened: what GLFW said, and the step |
+| `Rejected(what)` | what was asked for is not possible |
+| `AudioDeviceNotReady` | `Audio.init` was not called or did not succeed |
+| `AudioDeviceInit(step, number)` | what `Audio.init` was doing, and miniaudio's number |
+| `AudioBuffer(message)` | the buffer of a sound, a music or a stream could not be made |
+| `NoFreeSlot` | 16 sounds and music are playing |
+
+The path is empty when the bytes came from memory. A loader does not put
+something else in the place of what failed: a shader that does not compile is
+an error, not raylib's default shader, and a font that cannot be read is not
+the default font. One thing is not an error: a model whose texture or `.mtl`
+file is missing loads with the default material.
+
+`Material.load` and `ModelAnimation.load` give an empty list for a file that
+is read and has no material or animation. `Image.load_anim` returns the image
+and its number of frames.
+<!-- /unreleased -->
 
 ## Without a window
 
@@ -423,7 +714,7 @@ are left to raylib, which answers without touching what is gone:
 - queries: `Window.is_ready()` is false, `Window.should_close()` is true
   (so the usual main loop does not run), sizes, monitors, keys and the
   pointer read as zero<!-- unreleased -->, `Window.is_focused()` is false<!-- /unreleased -->;
-- loading a <!-- unreleased -->font: its glyphs are there (`is_valid()`), so it can draw
+- loading a <!-- unreleased -->font: it loads with its glyphs, so it can draw
   text into an `Image` (`Image.text_ex`, `Image.draw_text_ex`), but it has
   no texture: drawn to the screen once a window is open, the text comes in
   the built-in font. Load a font that is drawn after `Window.init`<!-- /unreleased --><!-- released: texture, a render texture, a shader or a font: the handle is
@@ -437,10 +728,9 @@ A window can be opened again after it was closed.
 ## Files that are not what they say
 
 A font, a picture, a sound or a 3D model that is short, damaged or something else
-altogether loads as a missing file does: the value is not valid
-(`is_valid()`), and `Font.load_data` gives no glyphs. That holds for a file
-and for a list given to a `load_from_memory`, and nothing outside the bytes
-of the file is read, whatever its header says.
+altogether is `RaylibError.Decode`. That holds for a file and for a list
+given to a `load_from_memory`, and nothing outside the bytes of the file is
+read, whatever its header says.
 
 - A font with an offset that leaves the file, a glyph made of itself, no
   height, or none of the characters asked for is not loaded. A font size is
@@ -456,7 +746,7 @@ of the file is read, whatever its header says.
 
 - A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`, `.m3d`) with a corner, a triangle,
   a joint or an array the file does not have is not loaded, and an animation
-  file like that gives no animations. An `.obj` whose normal or texture corner
+  file like that is an error. An `.obj` whose normal or texture corner
   is missing loads without it. A face may have any number of corners: it is cut
   into triangles from its first corner.
 <!-- /unreleased -->
@@ -486,9 +776,9 @@ call answers is what the function answers when there is nothing there:
   `Image.draw_triangle_fan` and `draw_triangle_strip`,
   `Mesh.draw_instanced` (transforms), `Shader.set_value_v` (values of the
   uniform's type), `Sound.update` and `AudioStream.update` (frames), and
-  the `data_size` of `Image.load_from_memory`,
+  the `data_size` of<!-- released:  `Image.load_from_memory`,
   `Image.load_anim_from_memory`, `Wave.load_from_memory`,
-  `Music.load_from_memory`, `Font.from_memory`, `Font.load_data` and
+  `Music.load_from_memory`, `Font.from_memory`, `Font.load_data` and-->
   `Mesh.update_buffer`. A list too short for the request does nothing or
   loads nothing: `Shader.set_value` with fewer bytes than the uniform has,
   `Image.kernel_convolution` with a `kernel_size` larger than the kernel.
@@ -501,12 +791,12 @@ call answers is what the function answers when there is nothing there:
   call and the two sizes.
 - **A size raylib computes a buffer from.** An image has at least one
   pixel and at most 536870911 (four bytes each fit `Int32`): the `Image`
-  generators return the empty image for any other size, as a load that
-  failed does, and `Image.resize`, `resize_nn` and `resize_canvas` return
+  generators return the empty image for any other size<!-- released: , as a load that
+  failed does-->, and `Image.resize`, `resize_nn` and `resize_canvas` return
   the image as it was. `Image.checked` and `Image.cellular` need a check
   and a tile size of at least 1. `Image.blur_gaussian` holds its size to
   the image and does nothing for a negative one; `Image.load_palette`
-  returns no colours for a size below 1; `Image.dither` takes the three
+  <!-- unreleased -->is an error<!-- /unreleased --><!-- released: returns no colours--> for a size below 1; `Image.dither` takes the three
   splits of 16 bits raylib has a format for (5-6-5-0, 5-5-5-1, 4-4-4-4).
   The mesh generators return the empty mesh for a count too large to
   address (65536 points for the sphere, hemisphere, torus, knot and plane,
@@ -527,16 +817,24 @@ call answers is what the function answers when there is nothing there:
   makes the first level only, and the result has `mipmaps` 1: call
   `mipmaps()` last. `format` and `color_grayscale` make the levels again.
   The operations on pixels do nothing to an image in a compressed format,
-  and `from_rectangle`, `load_colors` and `export_to_memory` return nothing
-  for it; it can be copied, made a texture, and exported to `.ktx` or `.raw`.
-  `Texture.load_cubemap` returns the empty texture for an image that does
-  not have the shape of the layout.
+  `from_rectangle` returns the empty image for it, and `load_colors` and
+  `export_to_memory` are errors; it can be copied, made a texture, and exported to `.ktx` or `.raw`.
+  `Texture.load_cubemap` is an error for an image that does not have the
+  shape of the layout.
 <!-- /unreleased -->
+<!-- unreleased -->
+- **An empty font**, which only `Font.default()` before a window gives:
+  `Font.get_glyph_info` and `get_glyph_atlas_rec` return the zero glyph and
+  rectangle, and `Font.draw_codepoint` and `draw_codepoints` draw with the
+  default font.
+<!-- /unreleased -->
+<!-- released:
 - **A handle of a load that failed.** `Font.get_glyph_info` and
   `get_glyph_atlas_rec` return the zero glyph and rectangle,
   `Font.draw_codepoint` and `draw_codepoints` draw with the default font,
   `Sound.alias` returns a sound that is not valid, and `Music.seek` and
   the stream processors do nothing.
+-->
 
 These answers are the ones the functions already gave for a number too
 large where raylib did check. Reporting them as failures instead, by the

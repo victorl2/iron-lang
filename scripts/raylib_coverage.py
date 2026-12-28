@@ -64,6 +64,7 @@ OWN_NAME = {
     "GetPrevDirectoryPath": "Iron_files_parent_directory",
     "GetWorkingDirectory": "Iron_files_working_directory",
     "GetApplicationDirectory": "Iron_files_application_directory",
+    "DecompressData": "Iron_files__decompress",
     # raylib has a second form without its limit of 1024 bytes. An Iron
     # string never had it.
     "TextReplaceAlloc": "Iron_text_replace",
@@ -78,6 +79,10 @@ OWN_FORM = {
     "AttachAudioStreamProcessor": "AttachAudioContextProcessor",
     "AttachAudioMixedProcessor": "AttachAudioContextProcessor",
 }
+
+# Called by the shims for their own use, which does not make them a program's.
+FOR_ITSELF = {"SetLoadFileDataCallback", "SetSaveFileDataCallback",
+              "SetLoadFileTextCallback", "SetSaveFileTextCallback"}
 
 
 def sections_and_functions():
@@ -106,11 +111,13 @@ def main():
     shim = re.sub(r"/\*.*?\*/", "", SHIM.read_text(), flags=re.S)
     shim = re.sub(r"//[^\n]*", "", shim)
     called = set(re.findall(r"\b([A-Z][A-Za-z0-9]+)\s*\(", shim))
-    methods = len(re.findall(r"^\s*(?:readonly\s+|static\s+)*func\s+\w+\(.*\{\s*\}\s*$",
+    # What starts with `_` is the C part of a method written in Iron.
+    methods = len(re.findall(r"^    (?:readonly\s+|static\s+)*func\s+[a-z]\w*\(.*\{\s*\}?\s*$",
                              BINDING.read_text(), re.M))
     # A shim named like the raylib function, with at most the type added
     # (TextToUpper and Iron_text_to_upper, LoadUTF8 and Iron_text_load_utf8).
-    shim_tokens = [sorted(sym.split("_")[1:]) for sym in
+    # The C part of a method written in Iron has two underscores.
+    shim_tokens = [sorted(filter(None, sym.split("_")[1:])) for sym in
                    set(re.findall(r"\b(Iron_[a-z0-9]+_[a-z0-9_]+)\s*\(", shim))]
 
     def tokens(name):
@@ -132,7 +139,7 @@ def main():
 
     bound, missing, purpose = [], [], []
     for module, section, name, proto in functions:
-        if name in called or OWN_FORM.get(name) in called or implemented(name):
+        if (name in called and name not in FOR_ITSELF) or OWN_FORM.get(name) in called or implemented(name):
             bound.append((module, section, name, proto))
             continue
         for pattern, reason in ON_PURPOSE:

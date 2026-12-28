@@ -1789,7 +1789,7 @@ int InitPlatform(void)
     }
     else
     {
-        TRACELOG(LOG_FATAL, "PLATFORM: Failed to initialize graphics device");
+        TRACELOG(LOG_WARNING, "PLATFORM: Failed to initialize graphics device");  // Iron: Window.init returns the failure (#1888)
         return -1;
     }
 

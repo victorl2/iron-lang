@@ -198,9 +198,9 @@ int main(int argc, char **argv) {
     iron_runtime_init(0, NULL);
     SetTraceLogLevel(LOG_NONE);
     Iron_String title = asset_text("assets");
-    Iron_window_init(16, 16, title);
+    Iron_window__init(16, 16, title);
     iron_string_release(&title);
-    Iron_audio_init();
+    Iron_audio__init();
     assert(Iron_window_is_ready() && Iron_audio_is_ready());
     int count = 0;
     if (!part) interpolation();

@@ -6,7 +6,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(320), Int32(240), "win_test")
+    Window.init(Int32(320), Int32(240), "win_test").expect("Window.init")
     Window.set_target_fps(Int32(60))
     val ready = Window.is_ready()
     val w = Window.get_screen_width()

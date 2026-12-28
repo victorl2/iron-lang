@@ -480,6 +480,8 @@ static void FreeAudioProcessors(rAudioProcessor *processor);    // Iron
 // Module Functions Definition - Audio Device initialization and Closing
 //----------------------------------------------------------------------------------
 
+int iron_audio_result = 0;  // Iron: why InitAudioDevice() failed, a ma_result (#1888)
+
 // Initialize audio device
 void InitAudioDevice(void)
 {
@@ -497,6 +499,7 @@ void InitAudioDevice(void)
     ma_result result = ma_context_init(discard? &nullBackend : NULL, discard? 1 : 0, &ctxConfig, &AUDIO.System.context);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize context");
         return;
     }
@@ -517,6 +520,7 @@ void InitAudioDevice(void)
     result = ma_device_init(&AUDIO.System.context, &config, &AUDIO.System.device);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize playback device");
         ma_context_uninit(&AUDIO.System.context);
         return;
@@ -538,6 +542,7 @@ void InitAudioDevice(void)
     result = ma_device_start(&AUDIO.System.device);
     if (result != MA_SUCCESS)
     {
+        iron_audio_result = result;
         TRACELOG(LOG_WARNING, "AUDIO: Failed to start playback device");
         ma_device_uninit(&AUDIO.System.device);
         ma_context_uninit(&AUDIO.System.context);
@@ -1171,8 +1176,11 @@ bool ExportWave(Wave wave, const char *fileName)
             qoa.samplerate = wave.sampleRate;
             qoa.samples = wave.frameCount;
 
-            int bytesWritten = qoa_write(fileName, (const short *)wave.data, &qoa);
-            if (bytesWritten > 0) result = true;
+            // Iron: written as the other formats are, a disk that is full is a failure
+            unsigned int fileDataSize = 0;
+            void *fileData = qoa_encode((const short *)wave.data, &qoa, &fileDataSize);
+            if (fileData != NULL) result = SaveFileData(fileName, fileData, (int)fileDataSize);
+            QOA_FREE(fileData);
         }
         else TRACELOG(LOG_WARNING, "AUDIO: Wave data must be 16 bit per sample for QOA format export");
     }

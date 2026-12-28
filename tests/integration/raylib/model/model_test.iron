@@ -6,7 +6,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(320), Int32(240), "model_test")
+    Window.init(Int32(320), Int32(240), "model_test").expect("Window.init")
 
     val cam = Camera3D(
         Vector3.of(Float32(10.0), Float32(10.0), Float32(10.0)),
@@ -30,10 +30,10 @@ func main() -> Int32 {
     var mat = Material.default()
     val mat_valid = Material.is_valid(mat)
     val placeholder_img = Image.color(Int32(2), Int32(2), RED)
-    val placeholder_tex = Image.to_texture(placeholder_img)
+    val placeholder_tex = Image.to_texture(placeholder_img).expect("Image.to_texture")
 
-    -- ModelAnimation (empty list on nonexistent file)
-    val anims = ModelAnimation.load("nonexistent.iqm")
+    -- ModelAnimation
+    val anims = ModelAnimation.load("tests/raylib/assets/good/square.iqm").expect("ModelAnimation.load")
 
     -- Billboard + Model.draw inside 3D mode
     val src_rec = Rectangle.of(Float32(0.0), Float32(0.0), Float32(2.0), Float32(2.0))

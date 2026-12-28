@@ -12,7 +12,7 @@ object Voice {
 }
 
 func load() -> Sound {
-    return Sound.load("tests/assets/bounce.wav")
+    return Sound.load("tests/assets/bounce.wav").expect("Sound.load")
 }
 
 func hear(sound: Sound) {
@@ -22,19 +22,19 @@ func hear(sound: Sound) {
 
 func load_music() -> Music {
     val bytes = Files.load_data("tests/assets/bounce.wav")
-    return Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+    return Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
 }
 
 func voice() -> Voice {
     val source = load()
-    val voice = Voice(source.alias())
+    val voice = Voice(source.alias().expect("alias"))
     source.unload()
     return voice
 }
 
 func main() -> Int32 {
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
-    Audio.init()
+    Audio.init().expect("Audio.init")
     if c == "source_first" {
         val v = voice()
         hear(v.sound)
@@ -42,22 +42,22 @@ func main() -> Int32 {
     }
     if c == "alias_first" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         echo.unload_alias()
         hear(source)
         source.unload()
     }
     if c == "alias_by_unload" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         echo.unload()
         hear(source)
         source.unload()
     }
     if c == "alias_of_an_alias" {
         val source = load()
-        val echo = source.alias()
-        val third = echo.alias()
+        val echo = source.alias().expect("alias")
+        val third = echo.alias().expect("alias")
         echo.unload_alias()
         source.unload()
         hear(third)
@@ -65,7 +65,7 @@ func main() -> Int32 {
     }
     if c == "stream_of_a_sound" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         source.stream.unload()
         println("{source.is_valid()}")
         hear(echo)
@@ -73,7 +73,7 @@ func main() -> Int32 {
     }
     if c == "in_a_task" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         val t = spawn("unload") { source.unload() }
         hear(echo)
         await t
@@ -91,7 +91,7 @@ func main() -> Int32 {
     }
     if c == "list_changed" {
         var bytes = Files.load_data("tests/assets/bounce.wav")
-        val music = Music.load_from_memory(".wav", bytes, Int32(bytes.len()))
+        val music = Music.load_from_memory(".wav", bytes).expect("Music.load_from_memory")
         bytes.clear()
         for i in range(10000) { bytes.push(UInt8(255)) }
         println("{music.play().is_ok()}")
@@ -100,14 +100,14 @@ func main() -> Int32 {
     }
     if c == "alias_twice" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         echo.unload_alias()
         println("once")
         echo.unload_alias()
     }
     if c == "source_after_unload" {
         val source = load()
-        val echo = source.alias()
+        val echo = source.alias().expect("alias")
         source.unload()
         println("{echo.is_valid()} {source.is_valid()}")
         hear(source)

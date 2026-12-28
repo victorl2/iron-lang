@@ -1,0 +1,118 @@
+-- What the driver, the GPU and the open sound device refuse is an error that
+-- says why (#1888): textures, shaders, models, materials, sounds and music.
+-- A loader does not put raylib's default in the place of what failed.
+-- audio: null
+-- cases: textures shaders models sounds slots reopened
+
+import raylib
+import os
+
+func reason(e: RaylibError) -> String {
+    return match e {
+        RaylibError.File(_) -> "File"
+        RaylibError.Unsupported(path, kind) -> "Unsupported({path}, {kind})"
+        RaylibError.Decode(path, _) -> "Decode({path})"
+        RaylibError.ShaderCompile(stage, log) -> "ShaderCompile({stage}), a log: {log.len() > 0}"
+        RaylibError.ShaderLink(log) -> "ShaderLink, a log: {log.len() > 0}"
+        RaylibError.Rejected(what) -> "Rejected({what})"
+        RaylibError.NoFreeSlot -> "NoFreeSlot"
+        RaylibError.AudioDeviceNotReady -> "AudioDeviceNotReady"
+        else -> "{e}"
+    }
+}
+
+func shown[T](loaded: Result[T, RaylibError]) -> String {
+    return match loaded {
+        Result.Ok(_) -> "Ok"
+        Result.Err(e) -> reason(e)
+    }
+}
+
+func did(done: Result[Void, RaylibError]) -> String {
+    return match done {
+        Result.Ok(_) -> "Ok"
+        Result.Err(e) -> reason(e)
+    }
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    Window.init(Int32(64), Int32(64), "load failures").expect("the window")
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    if c == "textures" {
+        println(shown(Texture.load("no/such.png")))
+        println(shown(Texture.load("CMakeLists.txt")))
+        println(shown(Texture.load("tests/raylib/assets/good/page.png")))
+        val empty = Image.color(Int32(0), Int32(0), RED)
+        println(shown(empty.to_texture()))
+        val strip = Image.color(Int32(7), Int32(3), RED)
+        println(shown(Texture.load_cubemap(strip, CubemapLayout.AUTO_DETECT)))
+        println(shown(RenderTexture.load(Int32(8), Int32(8))))
+        println(shown(RenderTexture.load(Int32(0), Int32(8))))
+    }
+    if c == "shaders" {
+        val good_vs = "#version 330\nin vec3 vertexPosition;\nuniform mat4 mvp;\nout vec4 tone;\nvoid main() \{ tone = vec4(1.0); gl_Position = mvp*vec4(vertexPosition, 1.0); \}\n"
+        val good_fs = "#version 330\nin vec4 tone;\nout vec4 finalColor;\nvoid main() \{ finalColor = tone; \}\n"
+        val other_fs = "#version 330\nin vec2 tone;\nout vec4 finalColor;\nvoid main() \{ finalColor = vec4(tone, 0.0, 1.0); \}\n"
+        val broken = "#version 330\nvoid main() \{ this is not GLSL \}\n"
+        println(shown(Shader.load_from_memory(good_vs, good_fs)))
+        println(shown(Shader.load_from_memory("", "")))
+        println(shown(Shader.load_from_memory(broken, good_fs)))
+        println(shown(Shader.load_from_memory(good_vs, broken)))
+        println(shown(Shader.load_from_memory("", broken)))
+        println(shown(Shader.load_from_memory(good_vs, other_fs)))
+        println(shown(Shader.load("no/such.vs", "")))
+        println(shown(Shader.load("", "no/such.fs")))
+    }
+    if c == "models" {
+        println(shown(Model.load("no/such.obj")))
+        println(shown(Model.load("CMakeLists.txt")))
+        println(shown(Model.load("tests/raylib/assets/bad/magic_only.iqm")))
+        println(shown(Model.load("tests/raylib/assets/good/square.obj")))
+        println(shown(Material.load("no/such.mtl")))
+        println(shown(ModelAnimation.load("no/such.glb")))
+        val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+        println(did(cube.export("no/such/cube.obj")))
+        println(did(cube.export_as_code("no/such/cube.h")))
+        cube.unload()
+    }
+    if c == "sounds" {
+        println(shown(Sound.load("tests/assets/bounce.wav")))
+        println(shown(Music.load("tests/assets/loop.ogg")))
+        Audio.init().expect("the null device")
+        println(shown(Sound.load("no/such.wav")))
+        println(shown(Sound.load("CMakeLists.txt")))
+        println(shown(Sound.load("tests/raylib/assets/bad/no_frames.wav")))
+        println(shown(Music.load("no/such.ogg")))
+        println(shown(Music.load("CMakeLists.txt")))
+        println(shown(Sound.load("tests/assets/bounce.wav")))
+        println(shown(Music.load("tests/assets/loop.ogg")))
+        Audio.close()
+    }
+    if c == "slots" {
+        Audio.init().expect("the null device")
+        val music = Music.load("tests/assets/loop.ogg").expect("loop.ogg")
+        music.play().expect("the first slot")
+        val sound = Sound.load("tests/assets/bounce.wav").expect("bounce.wav")
+        var aliases: [Sound] = []
+        for i in range(16) { aliases.push(sound.alias().expect("an alias")) }
+        var played = 0
+        var refused = ""
+        for i in range(aliases.len()) {
+            match aliases[i].play() {
+                Result.Ok(_) -> { played += 1 }
+                Result.Err(e) -> { refused = reason(e) }
+            }
+        }
+        println("{played} played beside the music, then {refused}")
+    }
+    if c == "reopened" {
+        println(did(Window.take_screenshot("no/such/shot.png")))
+        println(shown(Window.load_image_from_screen()))
+        Window.close()
+        println(did(Window.init(Int32(32), Int32(32), "again")))
+        println("{Window.get_screen_width()}")
+    }
+    Window.close()
+    return Int32(0)
+}

@@ -10,11 +10,18 @@
 
 Category: [Image loading](#image-load) · raylib: `LoadImage`
 
-Load image from PNG/JPG/TGA/BMP/GIF/QOI/PSD/DDS/HDR/KTX/PIC/PVR/PKM/ASTC. Returns invalid-shaped Image on failure; check with `Image.is_valid`.
+Load image from PNG/JPG/TGA/BMP/GIF/QOI/PSD/DDS/HDR/KTX/PIC/PVR/PKM/ASTC. Returns invalid-shaped Image on failure; check with `Image.is_valid`.<!-- unreleased --> Returns `Result[Image, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("sprite.png").expect("Image.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("sprite.png")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1371) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -24,13 +31,24 @@ Category: [Image loading](#image-load) · raylib: `IsImageValid / UnloadImage`
 
 Runtime validity guard + pixel-buffer release.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+if Image.is_valid(img) {
+    -- process
+    Image.unload(img)
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 if Image.is_valid(img) {
     -- process
     Image.unload(img)
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1374) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -38,11 +56,18 @@ if Image.is_valid(img) {
 
 Category: [Image loading](#image-load) · raylib: `LoadImageRaw`
 
-Load a headerless byte-plane image. `format` = `PixelFormat` variant ordinal.
+Load a headerless byte-plane image. `format` = `PixelFormat` variant ordinal.<!-- unreleased --> Returns `Result[Image, RaylibError]`; a file shorter than the pixels asked for is `Decode`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load_raw("data.raw", Int32(256), Int32(256), Int32(4), Int32(0)).expect("Image.load_raw")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load_raw("data.raw", Int32(256), Int32(256), Int32(4), Int32(0))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1548) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -50,11 +75,18 @@ val img = Image.load_raw("data.raw", Int32(256), Int32(256), Int32(4), Int32(0))
 
 Category: [Image loading](#image-load) · raylib: `LoadImageAnim`
 
-Load animated image (GIF) as a sequence of concatenated frames. `Image.load_anim_from_memory(file_type, file_data, data_size)` does the same from bytes and returns the image with its frame count.
+Load animated image (GIF) as a sequence of concatenated frames. `Image.load_anim_from_memory(file_type, file_data, data_size)` does the same from bytes and returns the image with its frame count.<!-- unreleased --> Both return `Result[(Image, Int32), RaylibError]`, the image and its number of frames, and `load_anim_from_memory` takes no `data_size`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val anim = Image.load_anim("walk.gif").expect("Image.load_anim")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val anim = Image.load_anim("walk.gif")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1528) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -62,12 +94,20 @@ val anim = Image.load_anim("walk.gif")
 
 Category: [Image loading](#image-load) · raylib: `LoadImageFromMemory`
 
-Load image from in-memory byte buffer. `file_type` is the extension including dot (".png").
+Load image from in-memory byte buffer. `file_type` is the extension including dot (".png").<!-- unreleased --> Returns `Result[Image, RaylibError]`, and takes no `data_size`: the list knows its length.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val bytes = Files.load_data("assets/data.bin")
+val img = Image.load_from_memory(".png", bytes).expect("Image.load_from_memory")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bytes = Files.load_data("assets/data.bin")
 val img = Image.load_from_memory(".png", bytes, Int32(bytes.len()))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1549) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -75,12 +115,20 @@ val img = Image.load_from_memory(".png", bytes, Int32(bytes.len()))
 
 Category: [Image loading](#image-load) · raylib: `LoadImageFromTexture / LoadImageFromScreen`
 
-Read back GPU texture to CPU Image; capture current framebuffer. `Image.copy(img)`, `Image.from_rectangle(img, rec)` and `Image.from_channel(img, channel)` make a new image from one already loaded.
+Read back GPU texture to CPU Image; capture current framebuffer. `Image.copy(img)`, `Image.from_rectangle(img, rec)` and `Image.from_channel(img, channel)` make a new image from one already loaded.<!-- unreleased --> `from_texture` and `from_screen` return `Result[Image, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+val img = Image.from_texture(tex).expect("Image.from_texture")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 val img = Image.from_texture(tex)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1531) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -154,12 +202,20 @@ val label = Image.text(Int32(128), Int32(32), "hello")
 
 Category: [Export](#image-export) · raylib: `ExportImage / ExportImageAsCode / ExportImageToMemory`
 
-Write image to disk (auto-detects format by extension); embed as C source; export to byte buffer.
+Write image to disk (auto-detects format by extension); embed as C source; export to byte buffer.<!-- unreleased --> `export` and `export_as_code` return `Result[Void, RaylibError]`, `export_to_memory` returns `Result[[UInt8], RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+Image.export(img, "out.png").expect("Image.export")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 Image.export(img, "out.png")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1376) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -171,10 +227,18 @@ Category: [Transforms](#image-transforms) · raylib: `ImageCrop / Resize / Resiz
 
 Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+var resized = Image.resize(img, Int32(512), Int32(512))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 var resized = Image.resize(img, Int32(512), Int32(512))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1413) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -184,10 +248,18 @@ Category: [Transforms](#image-transforms) · raylib: `ImageFlip / Rotate*`
 
 Flip and rotate in CPU. `rotate` accepts arbitrary degrees; `rotate_cw` / `_ccw` are 90° shortcuts.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+var flipped = Image.flip_vertical(img)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 var flipped = Image.flip_vertical(img)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1435) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -197,10 +269,18 @@ Category: [Transforms](#image-transforms) · raylib: `ImageColor*`
 
 Per-pixel color operations on CPU. Chainable.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+var gray = Image.color_grayscale(img)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 var gray = Image.color_grayscale(img)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1445) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -210,10 +290,18 @@ Category: [Transforms](#image-transforms) · raylib: `ImageAlpha* / BlurGaussian
 
 Alpha/gaussian/dither/mip/format/kernel ops. `alpha_mask` uses another Image as alpha source.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+var blurred = Image.blur_gaussian(img, Int32(4))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 var blurred = Image.blur_gaussian(img, Int32(4))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1415) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -223,12 +311,20 @@ var blurred = Image.blur_gaussian(img, Int32(4))
 
 Category: [Extraction](#image-extract) · raylib: `LoadImageColors / LoadImagePalette / GetImageAlphaBorder / GetImageColor`
 
-Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.
+Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.<!-- unreleased --> `load_colors` and `load_palette` return `Result[[Color], RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+val colors = Image.load_colors(img).expect("Image.load_colors")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 val colors = Image.load_colors(img)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1380) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -240,10 +336,18 @@ Category: [CPU draw](#image-draw) · raylib: `ImageDraw*`
 
 Rasterize into an Image in CPU — same primitive set as GPU `Draw.*` but pixel-exact, useful for atlases / offline baking. The other shapes: `clear_background`, `draw_pixel_v`, `draw_line_v`, `draw_line_ex`, `draw_circle_v`, `draw_circle_lines`, `draw_circle_lines_v`, `draw_rectangle_v`, `draw_rectangle_rec`, `draw_rectangle_lines`, `draw_triangle_ex`, `draw_triangle_lines`, `draw_triangle_fan`, `draw_triangle_strip`, `draw_text_ex`. Each takes the image and returns it.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+var labelled = Image.draw_text(img, "label", Int32(10), Int32(10), Int32(20), BLACK)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 var labelled = Image.draw_text(img, "label", Int32(10), Int32(10), Int32(20), BLACK)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1480) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -253,11 +357,18 @@ var labelled = Image.draw_text(img, "label", Int32(10), Int32(10), Int32(20), BL
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTexture`
 
-Load image from file and upload to GPU in one step. `Texture.is_valid(tex)` tells whether it loaded; `Texture.unload(tex)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
+Load image from file and upload to GPU in one step. `Texture.is_valid(tex)` tells whether it loaded; `Texture.unload(tex)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message. Returns `Result[Texture, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("sprite.png").expect("Texture.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("sprite.png")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1581) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -265,12 +376,20 @@ val tex = Texture.load("sprite.png")
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTextureFromImage`
 
-Upload an existing `Image` (CPU) to the GPU as a `Texture`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
+Upload an existing `Image` (CPU) to the GPU as a `Texture`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message. Returns `Result[Texture, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+val tex = Image.to_texture(img).expect("Image.to_texture")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 val tex = Image.to_texture(img)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1523) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
@@ -278,12 +397,20 @@ val tex = Image.to_texture(img)
 
 Category: [Texture loading](#texture-load) · raylib: `LoadTextureCubemap`
 
-Unpack 6-face cubemap from a single Image using `CubemapLayout`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
+Unpack 6-face cubemap from a single Image using `CubemapLayout`.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message. Returns `Result[Texture, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE).expect("Texture.load_cubemap")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1616) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -291,11 +418,18 @@ val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
 
 Category: [Texture loading](#texture-load) · raylib: `LoadRenderTexture`
 
-Allocate offscreen framebuffer. `rt.texture` is the color attachment. `RenderTexture.is_valid(rt)` tells whether it was created; `RenderTexture.unload(rt)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
+Allocate offscreen framebuffer. `rt.texture` is the color attachment. `RenderTexture.is_valid(rt)` tells whether it was created; `RenderTexture.unload(rt)` releases it.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message. Returns `Result[RenderTexture, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val rt = RenderTexture.load(Int32(800), Int32(600))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1625) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
@@ -309,7 +443,24 @@ Upload new pixel data to an existing texture — whole texture or a rectangle re
 
 `pixels` is a `[UInt8]`: the bytes of the pixels in the texture's format, row by row from the top, with no padding between rows: `width * height` pixels for `update`, the rectangle's for `update_rec` (`Color.pixel_data_size(width, height, format)` is the number of bytes). A list may be longer than that; one that is shorter stops the program, and so does a rectangle that is not inside the texture. A rectangle's coordinates are whole pixels (the fraction is dropped), and one with no pixels uploads nothing. A texture in a compressed format is not updated: raylib logs a warning.
 
+<!-- unreleased -->
 ```iron
+val tex = Image.to_texture(Image.color(Int32(2), Int32(2), BLACK)).expect("Image.to_texture")
+-- 2 x 2 pixels of R8G8B8A8: red, green, blue, white.
+val pixels: [UInt8] = [
+    UInt8(255), UInt8(0), UInt8(0), UInt8(255),
+    UInt8(0), UInt8(255), UInt8(0), UInt8(255),
+    UInt8(0), UInt8(0), UInt8(255), UInt8(255),
+    UInt8(255), UInt8(255), UInt8(255), UInt8(255)
+]
+Texture.update(tex, pixels)
+-- The pixel at 1,1 alone.
+val one: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(255)]
+Texture.update_rec(tex, Rectangle(Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0)), one)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Image.to_texture(Image.color(Int32(2), Int32(2), BLACK))
 -- 2 x 2 pixels of R8G8B8A8: red, green, blue, white.
 val pixels: [UInt8] = [
@@ -323,6 +474,7 @@ Texture.update(tex, pixels)
 val one: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(255)]
 Texture.update_rec(tex, Rectangle(Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0)), one)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1586) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/window/texture_update.iron)
 
@@ -332,10 +484,18 @@ Category: [Update](#texture-update) · raylib: `SetTextureFilter / SetTextureWra
 
 Configure texture sampler. `POINT` filter for pixel-art; `BILINEAR` for smoother.
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+Texture.set_filter(tex, TextureFilter.POINT)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 Texture.set_filter(tex, TextureFilter.POINT)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1591) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -347,10 +507,18 @@ Category: [Draw](#texture-draw) · raylib: `DrawTexture`
 
 Draw texture at integer screen position.
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+Texture.draw(tex, Int32(100), Int32(100), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 Texture.draw(tex, Int32(100), Int32(100), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1604) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/raylib_showcase/raylib_showcase.iron)
 
@@ -360,12 +528,22 @@ Category: [Draw](#texture-draw) · raylib: `DrawTextureV / Ex / Rec / Pro / NPat
 
 Vector2 pos (`_v`); rotation + scale (`_ex`); source region (`_rec`); source + dest + origin + rotation (`_pro`); n-patch UI scale (`_n_patch`).
 
+<!-- unreleased -->
 ```iron
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Texture.draw_rec(rt.texture, src, pos, WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val rt = RenderTexture.load(Int32(800), Int32(600))
 val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
 val pos = Vector2(Float32(100.0), Float32(100.0))
 Texture.draw_rec(rt.texture, src, pos, WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1606) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 

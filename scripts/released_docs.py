@@ -13,7 +13,8 @@ leave it out until the next release is cut (docs/dev/site-and-releases.md):
   <!-- released: old text -->    what the release does where main differs:
                                  hidden on GitHub, shown on the site. It may
                                  hold a code block that is not ```iron (the
-                                 doc tests of main would compile that one).
+                                 doc tests of main would compile that one);
+                                 ```released iron is shown as ```iron.
 
 A passage that opens after text on one line and closes before text on a
 later line leaves that text as one line, so the sentence goes on where the
@@ -66,6 +67,8 @@ TOKEN = re.compile(r"<!-- /?unreleased -->")
 NEAR_MISS = re.compile(r"<!--\s*/?\s*(?:unreleased|released)\b[^>]*-->", re.IGNORECASE)
 FENCE = re.compile(r"^(```|~~~)")
 IRON_FENCE = re.compile(r"^(```|~~~)\s*iron\b")
+# An Iron block of the release, inside <!-- released: -->.
+RELEASED_IRON = re.compile(r"^(```|~~~)released iron\b", re.MULTILINE)
 ONLY_BARS = re.compile(r"^[|\s]*$")
 
 
@@ -137,7 +140,7 @@ def problems(text: str) -> list[str]:
             inside = line.split("-->")[0]
             if IRON_FENCE.match(line):
                 errors.append(f"{number}: an iron block inside <!-- released: --> is compiled by the doc tests of main: "
-                              "mark the new block unreleased and keep the released one outside the markers")
+                              "write ```released iron, which the released view shows as ```iron")
             if TOKEN.search(inside):
                 errors.append(f"{number}: a marker inside <!-- released: -->")
             if "-->" not in line:
@@ -232,6 +235,7 @@ def released_view(text: str, keep_lines: bool = False) -> str:
             part = RELEASED.sub(lambda found: found.group(0)[len("<!-- released:"):-len("-->")], part)
         else:
             part = RELEASED.sub(lambda found: found.group(1), part)
+        part = RELEASED_IRON.sub(r"\1iron", part)
         kept: list[str] = []
         # The kept line a passage opened in after text, while it is open.
         join_to: int | None = None

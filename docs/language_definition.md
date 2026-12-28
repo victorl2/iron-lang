@@ -13535,6 +13535,14 @@ independent data. <!-- released: Release a sound alias with `unload_alias()` bef
 unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
 unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
+<!-- unreleased -->
+What raylib, the file system, the graphics driver or the sound device can
+refuse returns a `Result` whose error is a `RaylibError`: `Window.init`,
+`Audio.init`, every loader and writer, and `play()`. A window that cannot be
+opened is `RaylibError.Platform`, a file that cannot be read
+`RaylibError.File(IOError)`.
+<!-- /unreleased -->
+
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
 `Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread

@@ -104,7 +104,7 @@ func resident_kb() -> Int {
 }
 
 func main() -> Int32 {
-    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib")
+    Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Trading UI: Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     val bg = Color.rgb(UInt8(18), UInt8(20), UInt8(26))

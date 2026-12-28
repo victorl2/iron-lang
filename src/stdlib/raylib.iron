@@ -618,16 +618,82 @@ enum NPatchLayout {
     THREE_PATCH_HORIZONTAL = 2,
 }
 
--- ── AudioError (Phase 81 AUDIO-04) ───────────────────────────────
--- Typed failure returned by Sound.play / Music.play when the 16-slot
--- play registry cannot allocate a slot (NoFreeSlot) or when the audio
--- device is not ready (DeviceNotReady). Matches CONTEXT.md lock for
--- Phase 81; variants are intentionally terminal (no future growth
--- in v2.2 — extension is a v2.3 decision).
-enum AudioError {
+-- ── RaylibError ─────────────────────────────────────────────────────
+-- Why raylib, the file system, the GPU or the sound device refused an
+-- operation (#1888). A path is empty when the data came from memory.
+enum RaylibError {
+    -- A file could not be read or written. It is the file that failed,
+    -- which may be one that the file asked for names (the picture of a
+    -- .fnt, the .bin of a .gltf).
+    File(IOError),
+    -- The type names no format this build reads or writes: the path and
+    -- the extension or type.
+    Unsupported(String, String),
+    -- The bytes are not a valid file of their type: the path and what is
+    -- wrong with them.
+    Decode(String, String),
+    -- There is nothing to work on: an image without pixels, a wave
+    -- without samples, a sound, a font or a mesh that holds nothing.
+    Empty,
+    -- The GPU refused a texture, a framebuffer, a shader or a read-back:
+    -- raylib's message.
+    Gpu(String),
+    -- A stage of a shader does not compile: "vertex" or "fragment", and
+    -- the compiler's log.
+    ShaderCompile(String, String),
+    -- The stages of a shader do not link: the linker's log.
+    ShaderLink(String),
+    -- The window could not be opened: the error number and the message of
+    -- the platform (GLFW; 0 and "" when it gave none), and the step that
+    -- failed.
+    Platform(Int, String, String),
+    -- What was asked for is not possible: what is wrong with it.
+    Rejected(String),
+    -- Audio.init was not called, or did not succeed.
+    AudioDeviceNotReady,
+    -- Audio.init: the step that failed, and the number miniaudio gave.
+    AudioDeviceInit(String, Int),
+    -- The buffer of a sound, a music or a stream could not be made:
+    -- raylib's message.
+    AudioBuffer(String),
+    -- The 16 plays that can go on at a time are taken.
     NoFreeSlot,
-    DeviceNotReady,
 }
+
+-- The reason of the last failure on this thread (iron_raylib.c).
+//iron:caps none
+object RaylibFailure {}
+
+//iron:caps none
+patch object RaylibFailure {
+    static func _code() -> Int {}
+    static func _number() -> Int {}
+    static func _path() -> String {}
+    static func _text() -> String {}
+    static func _detail() -> String {}
+
+    -- The method whose C part has just failed calls it at once.
+    static func _error() -> RaylibError {
+        val code = RaylibFailure._code()
+        val path = RaylibFailure._path()
+        val text = RaylibFailure._text()
+        val detail = RaylibFailure._detail()
+        if code == 1 { return RaylibError.File(__io_error(path)) }
+        if code == 2 { return RaylibError.Unsupported(path, text) }
+        if code == 3 { return RaylibError.Decode(path, text) }
+        if code == 4 { return RaylibError.Empty }
+        if code == 5 { return RaylibError.Gpu(text) }
+        if code == 6 { return RaylibError.ShaderCompile(detail, text) }
+        if code == 7 { return RaylibError.ShaderLink(text) }
+        if code == 8 { return RaylibError.Platform(RaylibFailure._number(), text, detail) }
+        if code == 10 { return RaylibError.AudioDeviceNotReady }
+        if code == 11 { return RaylibError.AudioDeviceInit(text, RaylibFailure._number()) }
+        if code == 12 { return RaylibError.AudioBuffer(text) }
+        if code == 13 { return RaylibError.NoFreeSlot }
+        return RaylibError.Rejected(text)
+    }
+}
+
 
 -- ══════════════════════════════════════════════════════════════════════
 -- Image / Texture / Font types (TYPE-07..12)
@@ -1389,18 +1455,41 @@ patch object Color {
 -- Image load/unload/valid (TEX-01) + narrowed TEX-02
 //iron:caps none
 patch object Image {
+    static func load(path: String) -> Result[Image, RaylibError] {
+        val image = Image._load(path)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
     //iron:caps io
-    readonly func load(path: String) -> Image {}
+    static func _load(path: String) -> Image {}
     //iron:summary consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
+    readonly func export(path: String) -> Result[Void, RaylibError] {
+        if not self._export(path) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:caps io
-    readonly func export(path: String) -> Bool {}
+    readonly func _export(path: String) -> Bool {}
+    readonly func export_as_code(path: String) -> Result[Void, RaylibError] {
+        if not self._export_as_code(path) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:caps io
-    readonly func export_as_code(path: String) -> Bool {}
+    readonly func _export_as_code(path: String) -> Bool {}
 -- Image data extraction (TEX-06) — reverse-direction `-> [Color]`
-    readonly func load_colors() -> [Color] {}
-    readonly func load_palette(max_palette_size: Int32) -> [Color] {}
+    readonly func load_colors() -> Result[[Color], RaylibError] {
+        var colors = self._load_colors()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(colors.take())
+    }
+    readonly func _load_colors() -> [Color] {}
+    readonly func load_palette(max_palette_size: Int32) -> Result[[Color], RaylibError] {
+        var colors = self._load_palette(max_palette_size)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(colors.take())
+    }
+    readonly func _load_palette(max_palette_size: Int32) -> [Color] {}
     readonly func get_alpha_border(threshold: Float32) -> Rectangle {}
     readonly func get_color(x: Int32, y: Int32) -> Color {}
 -- ──────────────────────────────────────────────────────────────────────
@@ -1540,20 +1629,45 @@ patch object Image {
     readonly func draw_text(text: String, pos_x: Int32, pos_y: Int32, font_size: Int32, color: Color) -> Image {}
     //iron:summary consumes(self)
     readonly func draw_text_ex(font: Font, text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    readonly func to_texture() -> Result[Texture, RaylibError] {
+        val texture = self._to_texture()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(texture.take())
+    }
     //iron:caps io
     //iron:summary main-thread
-    readonly func to_texture() -> Texture {}
-    readonly func export_to_memory(file_type: String) -> [UInt8] {}
+    readonly func _to_texture() -> Texture {}
+    readonly func export_to_memory(file_type: String) -> Result[[UInt8], RaylibError] {
+        var bytes = self._export_to_memory(file_type)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(bytes.take())
+    }
+    readonly func _export_to_memory(file_type: String) -> [UInt8] {}
     //iron:summary consumes(self)
     readonly func kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image {}
+    static func load_anim(path: String) -> Result[(Image, Int32), RaylibError] {
+        val frames = Image._load_anim(path)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(frames.take())
+    }
     //iron:caps io
-    readonly func load_anim(path: String) -> Image {}
+    static func _load_anim(path: String) -> (Image, Int32) {}
+    static func from_texture(tex: Texture) -> Result[Image, RaylibError] {
+        val image = Image._from_texture(tex)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
     //iron:caps io
     //iron:summary main-thread
-    readonly func from_texture(tex: Texture) -> Image {}
+    static func _from_texture(tex: Texture) -> Image {}
+    static func from_screen() -> Result[Image, RaylibError] {
+        val image = Image._from_screen()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
     //iron:caps io
     //iron:summary main-thread
-    readonly func from_screen() -> Image {}
+    static func _from_screen() -> Image {}
     readonly func color(width: Int32, height: Int32, color: Color) -> Image {}
     readonly func gradient_linear(width: Int32, height: Int32, direction: Int32, start: Color, finish: Color) -> Image {}
     readonly func gradient_radial(width: Int32, height: Int32, density: Float32, inner: Color, outer: Color) -> Image {}
@@ -1566,10 +1680,25 @@ patch object Image {
     readonly func cellular(width: Int32, height: Int32, tile_size: Int32) -> Image {}
     readonly func text(width: Int32, height: Int32, text: String) -> Image {}
     readonly func text_ex(font: Font, text: String, fontSize: Float32, spacing: Float32, tint: Color) -> Image {}
+    static func load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Result[Image, RaylibError] {
+        val image = Image._load_raw(file_name, width, height, format, header_size)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
     //iron:caps io
-    readonly func load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Image {}
-    readonly func load_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> Image {}
-    readonly func load_anim_from_memory(file_type: String, file_data: [UInt8], data_size: Int32) -> (Image, Int32) {}
+    static func _load_raw(file_name: String, width: Int32, height: Int32, format: Int32, header_size: Int32) -> Image {}
+    static func load_from_memory(file_type: String, file_data: [UInt8]) -> Result[Image, RaylibError] {
+        val image = Image._load_from_memory(file_type, file_data)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
+    static func _load_from_memory(file_type: String, file_data: [UInt8]) -> Image {}
+    static func load_anim_from_memory(file_type: String, file_data: [UInt8]) -> Result[(Image, Int32), RaylibError] {
+        val frames = Image._load_anim_from_memory(file_type, file_data)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(frames.take())
+    }
+    static func _load_anim_from_memory(file_type: String, file_data: [UInt8]) -> (Image, Int32) {}
 }
 
 
@@ -1599,8 +1728,13 @@ patch object Image {
 -- TEX-08 Texture load/unload/valid
 //iron:caps io
 patch object Texture {
+    static func load(path: String) -> Result[Texture, RaylibError] {
+        val texture = Texture._load(path)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(texture.take())
+    }
     //iron:summary main-thread
-    readonly func load(path: String) -> Texture {}
+    static func _load(path: String) -> Texture {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
@@ -1634,8 +1768,13 @@ patch object Texture {
     readonly func draw_pro(source: Rectangle, dest: Rectangle, origin: Vector2, rotation: Float32, tint: Color) {}
     //iron:summary main-thread
     readonly func draw_n_patch(n_patch_info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: Float32, tint: Color) {}
+    static func load_cubemap(img: Image, layout: CubemapLayout) -> Result[Texture, RaylibError] {
+        val texture = Texture._load_cubemap(img, layout)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(texture.take())
+    }
     //iron:summary main-thread
-    readonly func load_cubemap(img: Image, layout: CubemapLayout) -> Texture {}
+    static func _load_cubemap(img: Image, layout: CubemapLayout) -> Texture {}
 }
 
 
@@ -1643,8 +1782,13 @@ patch object Texture {
 -- TEX-09 Cubemap + RenderTexture
 //iron:caps io
 patch object RenderTexture {
+    static func load(width: Int32, height: Int32) -> Result[RenderTexture, RaylibError] {
+        val target = RenderTexture._load(width, height)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(target.take())
+    }
     //iron:summary main-thread
-    readonly func load(width: Int32, height: Int32) -> RenderTexture {}
+    static func _load(width: Int32, height: Int32) -> RenderTexture {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
     readonly func is_valid() -> Bool {}
@@ -1674,8 +1818,8 @@ patch object RenderTexture {
 -- PITFALLS (see 67-RESEARCH.md for full detail):
 -- • Font.default requires Window.init() first — raylib loads the default
 --   atlas inside InitWindow via rtext.c:LoadFontDefault.
--- • Font.load returns a Font with baseSize=0 on failure; no exception.
---   Callers MUST check with Font.is_valid before drawing.
+-- • Font.load returns an error for a file it cannot read; it does not
+--   give the default font in its place, as raylib does.
 -- • Font.unload invalidates the Font's _recs / _glyphs pointers (and the
 --   embedded texture); do not use the value after unload.
 --
@@ -1689,17 +1833,36 @@ patch object RenderTexture {
 //iron:caps io
 patch object Font {
     readonly func default() -> Font {}
+    static func load(filePath: String) -> Result[Font, RaylibError] {
+        val font = Font._load(filePath)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(font.take())
+    }
     //iron:summary main-thread
-    readonly func load(filePath: String) -> Font {}
+    static func _load(filePath: String) -> Font {}
+    static func load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Result[Font, RaylibError] {
+        val font = Font._load_ex(filePath, fontSize, codepoints)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(font.take())
+    }
     //iron:summary main-thread
-    readonly func load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font {}
+    static func _load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font {}
+    static func from_image(image: Image, keyColor: Color, firstChar: Int32) -> Result[Font, RaylibError] {
+        val font = Font._from_image(image, keyColor, firstChar)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(font.take())
+    }
     //iron:summary main-thread
-    readonly func from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font {}
+    static func _from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
+    readonly func export_as_code(filePath: String) -> Result[Void, RaylibError] {
+        if not self._export_as_code(filePath) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:summary main-thread
-    readonly func export_as_code(filePath: String) -> Bool {}
+    readonly func _export_as_code(filePath: String) -> Bool {}
     //iron:summary main-thread
     readonly func draw_ex(text: String, position: Vector2, fontSize: Float32, spacing: Float32, tint: Color) {}
 -- draw_pro: same as draw_ex but rotates the baseline around `origin`.
@@ -1737,9 +1900,19 @@ patch object Font {
     readonly func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
     //iron:summary consumes(glyphs)
     readonly func unload_data(glyphs: [GlyphInfo]) {}
+    static func from_memory(file_type: String, data: [UInt8], font_size: Int32, codepoints: [Int32]) -> Result[Font, RaylibError] {
+        val font = Font._from_memory(file_type, data, font_size, codepoints)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(font.take())
+    }
     //iron:summary main-thread
-    readonly func from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font {}
-    readonly func load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo] {}
+    static func _from_memory(file_type: String, data: [UInt8], font_size: Int32, codepoints: [Int32]) -> Font {}
+    static func load_data(file_data: [UInt8], font_size: Int32, codepoints: [Int32], type: Int32) -> Result[[GlyphInfo], RaylibError] {
+        var glyphs = Font._load_data(file_data, font_size, codepoints, type)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(glyphs.take())
+    }
+    static func _load_data(file_data: [UInt8], font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo] {}
 }
 
 -- TEXT-02 / TEXT-04 / TEXT-06 lifecycle + validity + export
@@ -1948,8 +2121,12 @@ val RAYWHITE   = Color(245, 245, 245, 255)
 -- user to follow the lifecycle.
 //iron:caps io
 patch object Window {
+    static func init(w: Int32, h: Int32, title: String) -> Result[Void, RaylibError] {
+        if not Window._init(w, h, title) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:summary main-thread
-    readonly func init(w: Int32, h: Int32, title: String) {}
+    static func _init(w: Int32, h: Int32, title: String) -> Bool {}
     //iron:summary main-thread
     readonly func close() {}
     //iron:summary main-thread
@@ -2040,10 +2217,19 @@ patch object Window {
     readonly func set_clipboard_text(text: String) {}
     //iron:summary main-thread
     readonly func get_clipboard_image() -> Image {}
+    static func take_screenshot(filename: String) -> Result[Void, RaylibError] {
+        if not Window._take_screenshot(filename) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:summary main-thread
-    readonly func take_screenshot(filename: String) {}
+    static func _take_screenshot(filename: String) -> Bool {}
+    static func load_image_from_screen() -> Result[Image, RaylibError] {
+        val image = Window._load_image_from_screen()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(image.take())
+    }
     //iron:summary main-thread
-    readonly func load_image_from_screen() -> Image {}
+    static func _load_image_from_screen() -> Image {}
     //iron:summary main-thread
     readonly func set_config_flags(flags: [ConfigFlags]) {}
     readonly func set_trace_log_level(level: TraceLogLevel) {}
@@ -2074,7 +2260,11 @@ patch object Window {
     readonly func get_frame_time() -> Float32 {}
     //iron:caps io time
     readonly func get_time() -> Float {}
-    readonly func open_url(url: String) {}
+    static func open_url(url: String) -> Result[Void, RaylibError] {
+        if not Window._open_url(url) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    static func _open_url(url: String) -> Bool {}
     //iron:caps io time
     readonly func wait_time(seconds: Float) {}
 }
@@ -2303,8 +2493,12 @@ patch object Gamepad {
     readonly func get_axis_count(gamepad: Int32) -> Int32 {}
     //iron:summary main-thread
     readonly func get_axis_movement(gamepad: Int32, axis: GamepadAxis) -> Float32 {}
+    static func set_mappings(mappings: String) -> Result[Void, RaylibError] {
+        if not Gamepad._set_mappings(mappings) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
     //iron:summary main-thread
-    readonly func set_mappings(mappings: String) -> Int32 {}
+    static func _set_mappings(mappings: String) -> Bool {}
     readonly func set_vibration(gamepad: Int32, left_motor: Float32, right_motor: Float32, duration: Float32) {}
 }
 
@@ -2378,7 +2572,11 @@ patch object Files {
     readonly func unload_dropped(list: FilePathList) {}
     readonly func load_data(path: String) -> [UInt8] {}
     readonly func save_data(path: String, data: [UInt8]) -> Bool {}
-    readonly func export_data_as_code(data: [UInt8], path: String) -> Bool {}
+    static func export_data_as_code(data: [UInt8], path: String) -> Result[Void, RaylibError] {
+        if not Files._export_data_as_code(data, path) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    static func _export_data_as_code(data: [UInt8], path: String) -> Bool {}
     readonly func load_text(path: String) -> String {}
     readonly func save_text(path: String, text: String) -> Bool {}
     readonly func exists(path: String) -> Bool {}
@@ -2410,8 +2608,13 @@ patch object Files {
     readonly func unload_list(list: FilePathList) {}
     //iron:caps none
     readonly func compress(data: [UInt8]) -> [UInt8] {}
+    static func decompress(data: [UInt8]) -> Result[[UInt8], RaylibError] {
+        var bytes = Files._decompress(data)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(bytes.take())
+    }
     //iron:caps none
-    readonly func decompress(data: [UInt8]) -> [UInt8] {}
+    static func _decompress(data: [UInt8]) -> [UInt8] {}
     //iron:caps none
     readonly func encode_base64(data: [UInt8]) -> String {}
     //iron:caps none
@@ -2930,12 +3133,15 @@ patch object Ray {
 -- Matches Phase 61 Window.* precedent. raylib's _device suffix is
 -- dropped — the Audio namespace already implies device scope.
 --
--- Pitfall: InitAudioDevice logs a TRACELOG warning on backend failure
--- but does NOT crash. Callers should guard play/update calls with
--- Audio.is_ready() for graceful headless / CI degradation.
+-- Audio.init returns AudioDeviceInit when there is no device to open. A
+-- program that goes on without sound can ask Audio.is_ready() later.
 //iron:caps io
 patch object Audio {
-    readonly func init() {}
+    static func init() -> Result[Void, RaylibError] {
+        if not Audio._init() { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    static func _init() -> Bool {}
     readonly func close() {}
     readonly func is_ready() -> Bool {}
     readonly func set_master_volume(volume: Float32) {}
@@ -2963,18 +3169,34 @@ patch object Audio {
 -- `_device` suffix dropped — namespace implies device scope.
 -- ABI-UINT8 consumer: Wave.load_from_memory takes [UInt8] data (new
 -- in Phase 68 — matches Plan 68-01 Task 1 runtime plumbing).
--- Note: Wave.load returns Wave with frameCount=0 on failure + prints
--- TRACELOG warning. Callers MUST check with wave.is_valid() before
--- passing to Sound.from_wave / wave.to_sound.
+-- A wave in Result.Ok has samples.
 //iron:caps io
 patch object Wave {
-    readonly func load(filePath: String) -> Wave {}
-    readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Wave {}
+    static func load(filePath: String) -> Result[Wave, RaylibError] {
+        val wave = Wave._load(filePath)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(wave.take())
+    }
+    static func _load(filePath: String) -> Wave {}
+    static func load_from_memory(fileType: String, data: [UInt8]) -> Result[Wave, RaylibError] {
+        val wave = Wave._load_from_memory(fileType, data)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(wave.take())
+    }
+    static func _load_from_memory(fileType: String, data: [UInt8]) -> Wave {}
     readonly func is_valid() -> Bool {}
     //iron:summary consumes(self)
     readonly func unload() {}
-    readonly func export(filePath: String) -> Bool {}
-    readonly func export_as_code(filePath: String) -> Bool {}
+    readonly func export(filePath: String) -> Result[Void, RaylibError] {
+        if not self._export(filePath) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _export(filePath: String) -> Bool {}
+    readonly func export_as_code(filePath: String) -> Result[Void, RaylibError] {
+        if not self._export_as_code(filePath) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _export_as_code(filePath: String) -> Bool {}
 -- ── AUDIO-03 Wave manipulation (4 methods; Wave.to_sound in 68-03) ──
 -- Wave.copy returns a fresh Wave by value.
 -- Wave.crop and Wave.format use mutating-return-by-value: raylib
@@ -3005,7 +3227,12 @@ patch object Wave {
 -- Iron_sound_from_wave), so iron_raylib.c ships a trivial forwarding
 -- stub — one raylib-facing shim body, two Iron entry points. Use
 -- whichever reads better at the call site.
-    readonly func to_sound() -> Sound {}
+    readonly func to_sound() -> Result[Sound, RaylibError] {
+        val sound = self._to_sound()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(sound.take())
+    }
+    readonly func _to_sound() -> Sound {}
 }
 
 
@@ -3020,9 +3247,24 @@ patch object Wave {
 -- Use whichever reads better at the call site.
 //iron:caps io
 patch object Sound {
-    readonly func load(filePath: String) -> Sound {}
-    readonly func from_wave(wave: Wave) -> Sound {}
-    readonly func alias() -> Sound {}
+    static func load(filePath: String) -> Result[Sound, RaylibError] {
+        val sound = Sound._load(filePath)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(sound.take())
+    }
+    static func _load(filePath: String) -> Sound {}
+    static func from_wave(wave: Wave) -> Result[Sound, RaylibError] {
+        val sound = Sound._from_wave(wave)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(sound.take())
+    }
+    static func _from_wave(wave: Wave) -> Sound {}
+    readonly func alias() -> Result[Sound, RaylibError] {
+        val sound = self._alias()
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(sound.take())
+    }
+    readonly func _alias() -> Sound {}
     readonly func is_valid() -> Bool {}
     //iron:summary consumes(self)
     readonly func unload() {}
@@ -3033,13 +3275,16 @@ patch object Sound {
 -- is not ready; wrap call sites with Audio.is_ready() for graceful
 -- headless / CI degradation.
 --
--- Phase 81 API break: Sound.play returns Result[Void, AudioError].
--- Ok(_) means the sample was placed in the 16-slot play registry
--- AND raylib's PlaySound was invoked. Err(NoFreeSlot) fires when
--- all 16 slots are occupied; Err(DeviceNotReady) fires when
+-- Sound.play: Ok means the sample was placed in the 16-slot play
+-- registry AND raylib's PlaySound was invoked. Err(NoFreeSlot) when all
+-- 16 slots are occupied; Err(AudioDeviceNotReady) when
 -- !IsAudioDeviceReady(). Sound.stop stays at Void return (idempotent
 -- slot release). Sound.pause / resume / is_playing unchanged.
-    readonly func play() -> Result[Void, AudioError] {}
+    readonly func play() -> Result[Void, RaylibError] {
+        if not self._play() { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _play() -> Bool {}
     readonly func stop() {}
     readonly func pause() {}
     readonly func resume() {}
@@ -3078,8 +3323,18 @@ patch object Sound {
 -- it plays, and the list may change or end before that.
 //iron:caps io
 patch object Music {
-    readonly func load(filePath: String) -> Music {}
-    readonly func load_from_memory(fileType: String, data: [UInt8], dataSize: Int32) -> Music {}
+    static func load(filePath: String) -> Result[Music, RaylibError] {
+        val music = Music._load(filePath)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(music.take())
+    }
+    static func _load(filePath: String) -> Music {}
+    static func load_from_memory(fileType: String, data: [UInt8]) -> Result[Music, RaylibError] {
+        val music = Music._load_from_memory(fileType, data)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(music.take())
+    }
+    static func _load_from_memory(fileType: String, data: [UInt8]) -> Music {}
     readonly func is_valid() -> Bool {}
     //iron:summary consumes(self)
     readonly func unload() {}
@@ -3120,11 +3375,14 @@ patch object Music {
 -- raylib is a no-op when the audio device is not ready; wrap calls
 -- with Audio.is_ready() for graceful headless / CI degradation.
 --
--- Phase 81 API break: Music.play returns Result[Void, AudioError]
--- (same semantics as Sound.play — shared 16-slot play registry).
+-- Music.play returns what Sound.play does (shared 16-slot play registry).
 -- Music.stop stays at Void return. Music.is_playing / update / pause
 -- / resume unchanged.
-    readonly func play() -> Result[Void, AudioError] {}
+    readonly func play() -> Result[Void, RaylibError] {
+        if not self._play() { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _play() -> Bool {}
     readonly func is_playing() -> Bool {}
     readonly func update() {}
     readonly func stop() {}
@@ -3160,7 +3418,12 @@ patch object Music {
 -- AudioStream. Call BEFORE AudioStream.load().
 //iron:caps io
 patch object AudioStream {
-    readonly func load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> AudioStream {}
+    static func load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> Result[AudioStream, RaylibError] {
+        val stream = AudioStream._load(sampleRate, sampleSize, channels)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(stream.take())
+    }
+    static func _load(sampleRate: UInt32, sampleSize: UInt32, channels: UInt32) -> AudioStream {}
     readonly func is_valid() -> Bool {}
     //iron:summary consumes(self)
     readonly func unload() {}
@@ -3362,8 +3625,13 @@ patch object Camera3D {
 -- Dual constructors per Phase 66/68 precedent (Image.load / Image.from_memory).
 //iron:caps io
 patch object Model {
+    static func load(file_name: String) -> Result[Model, RaylibError] {
+        val model = Model._load(file_name)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(model.take())
+    }
     //iron:summary main-thread
-    readonly func load(file_name: String) -> Model {}
+    static func _load(file_name: String) -> Model {}
     //iron:summary consumes(mesh)
     readonly func from_mesh(mesh: Mesh) -> Model {}
     readonly func is_valid() -> Bool {}
@@ -3407,8 +3675,16 @@ patch object Mesh {
     readonly func upload(dynamic: Bool) -> Mesh {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
-    readonly func export(file_name: String) -> Bool {}
-    readonly func export_as_code(file_name: String) -> Bool {}
+    readonly func export(file_name: String) -> Result[Void, RaylibError] {
+        if not self._export(file_name) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _export(file_name: String) -> Bool {}
+    readonly func export_as_code(file_name: String) -> Result[Void, RaylibError] {
+        if not self._export_as_code(file_name) { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok()
+    }
+    readonly func _export_as_code(file_name: String) -> Bool {}
     readonly func bounding_box() -> BoundingBox {}
     //iron:summary main-thread, consumes(self)
     readonly func gen_tangents() -> Mesh {}
@@ -3470,8 +3746,13 @@ patch object Mesh {
 -- (Pitfall 1 — NO .ordinal suffix, NO .albedo shorthand).
 //iron:caps io
 patch object Material {
+    static func load(file_name: String) -> Result[[Material], RaylibError] {
+        var materials = Material._load(file_name)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(materials.take())
+    }
     //iron:summary main-thread
-    readonly func load(file_name: String) -> [Material] {}
+    static func _load(file_name: String) -> [Material] {}
     readonly func default() -> Material {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
@@ -3493,7 +3774,12 @@ patch object Material {
 -- ModelAnimation.unload_all(anims) — namespace-level for list-cleanup.
 //iron:caps io
 patch object ModelAnimation {
-    readonly func load(file_name: String) -> [ModelAnimation] {}
+    static func load(file_name: String) -> Result[[ModelAnimation], RaylibError] {
+        var animations = ModelAnimation._load(file_name)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(animations.take())
+    }
+    static func _load(file_name: String) -> [ModelAnimation] {}
     //iron:summary consumes(self)
     readonly func unload() {}
     //iron:summary consumes(anims)
@@ -3520,10 +3806,20 @@ patch object ModelAnimation {
 -- Empty String "" for either stage => shim passes NULL => raylib uses default shader for that stage.
 //iron:caps io
 patch object Shader {
+    static func load(vs_path: String, fs_path: String) -> Result[Shader, RaylibError] {
+        val shader = Shader._load(vs_path, fs_path)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(shader.take())
+    }
     //iron:summary main-thread
-    readonly func load(vs_path: String, fs_path: String) -> Shader {}
+    static func _load(vs_path: String, fs_path: String) -> Shader {}
+    static func load_from_memory(vs_code: String, fs_code: String) -> Result[Shader, RaylibError] {
+        val shader = Shader._load_from_memory(vs_code, fs_code)
+        if RaylibFailure._code() != 0 { return Result.Err(RaylibFailure._error()) }
+        return Result.Ok(shader.take())
+    }
     //iron:summary main-thread
-    readonly func load_from_memory(vs_code: String, fs_code: String) -> Shader {}
+    static func _load_from_memory(vs_code: String, fs_code: String) -> Shader {}
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}

@@ -4,9 +4,9 @@ import raylib
 
 //iron:borrow
 func main() {
-    Window.init(Int32(320), Int32(200), "tasks")
+    Window.init(Int32(320), Int32(200), "tasks").expect("Window.init")
     val t = spawn("loader") {
-        val tex = Texture.load("assets/hero.png")
+        val tex = Texture.load("assets/hero.png").expect("Texture.load")
         return tex.width
     }
     println("{await t}")

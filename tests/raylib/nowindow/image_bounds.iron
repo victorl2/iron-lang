@@ -25,8 +25,8 @@ func main() -> Int32 {
 
     -- PNG from a format of 16 bits a pixel.
     val packed = Image.color(Int32(8), Int32(8), RED).format(PixelFormat.UNCOMPRESSED_R5G6B5)
-    val png = packed.export_to_memory(".png")
-    val back = Image.load_from_memory(".png", png, Int32(png.len()))
+    val png = packed.export_to_memory(".png").expect("export_to_memory")
+    val back = Image.load_from_memory(".png", png).expect("Image.load_from_memory")
     println("png {back.width}x{back.height} red {back.get_color(Int32(7), Int32(7)).r > UInt8(200)}")
 
     -- A size that leaves Int32.

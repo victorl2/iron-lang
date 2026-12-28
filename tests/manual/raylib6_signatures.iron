@@ -25,7 +25,7 @@ func main() -> Int32 {
         val center = Vector2.of(Float32(0.0), Float32(0.0))
         Draw.circle_gradient(center, Float32(20.0), WHITE, BLACK)
 
-        val anims = ModelAnimation.load("/tmp/raylib6_sig_nonexistent.iqm")
+        val anims = ModelAnimation.load("/tmp/raylib6_sig_nonexistent.iqm").expect("ModelAnimation.load")
         val cube  = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
         val model = Model.from_mesh(cube)
 

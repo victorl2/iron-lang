@@ -15,7 +15,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Phase 70 models_smoke")
+    Window.init(Int32(800), Int32(600), "Phase 70 models_smoke").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     var cam = Camera3D(
@@ -63,9 +63,9 @@ func main() -> Int32 {
     val mbbox = Mesh.bounding_box(work_mesh)
     val _k_mbb = mbbox.min.x
     work_mesh = Mesh.gen_tangents(work_mesh)
-    val export_ok = Mesh.export(work_mesh, "/tmp/phase70_mesh.obj")
+    val export_ok = Mesh.export(work_mesh, "/tmp/phase70_mesh.obj").is_ok()
     val _k_exp = export_ok
-    val export_code_ok = Mesh.export_as_code(work_mesh, "/tmp/phase70_mesh.h")
+    val export_code_ok = Mesh.export_as_code(work_mesh, "/tmp/phase70_mesh.h").is_ok()
     val _k_exp_code = export_code_ok
     print("MODEL-04: mesh upload + bbox + gen_tangents + export + export_as_code exercised")
 
@@ -109,18 +109,16 @@ func main() -> Int32 {
     val _k_mat_valid = mat_valid
     -- set_texture: use a procedural 2x2 placeholder texture
     val place_img = Image.color(Int32(2), Int32(2), RED)
-    val place_tex = Image.to_texture(place_img)
+    val place_tex = Image.to_texture(place_img).expect("Image.to_texture")
     -- set_mesh_material: reassign mesh 0's material index on model_a
     model_a = Model.set_mesh_material(model_a, Int32(0), Int32(0))
     print("MODEL-07: set_mesh_material exercised")
 
 -- ── MODEL-08: Model animations ──────────────────────────────────
-    -- Attempt to load a nonexistent .iqm — expect empty list (see RESEARCH.md
-    -- Claude's Discretion: no .iqm asset vendored; ABI-level smoke only).
-    val anims = ModelAnimation.load("/tmp/phase70_nonexistent.iqm")
+    -- A missing file is an error.
+    val _k_missing = ModelAnimation.load("/tmp/phase70_nonexistent.iqm").is_err()
+    val anims = ModelAnimation.load("tests/raylib/assets/good/square.iqm").expect("ModelAnimation.load")
     val _k_count = anims.len()
-    -- If the list is non-empty, exercise update_animation + animation_valid;
-    -- on empty list (expected), we skip those calls safely.
     ModelAnimation.unload_all(anims)
     print("MODEL-08: ModelAnimation.load + unload_all exercised")
 

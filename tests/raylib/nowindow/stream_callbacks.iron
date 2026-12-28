@@ -16,9 +16,9 @@ func heard(what: String, frames: AtomicInt) {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
-    Audio.init()
-    val first = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
-    val second = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1))
+    Audio.init().expect("Audio.init")
+    val first = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
+    val second = AudioStream.load(UInt32(44100), UInt32(32), UInt32(1)).expect("AudioStream.load")
     val a = AtomicInt.new(0)
     val b = AtomicInt.new(0)
     val c = AtomicInt.new(0)

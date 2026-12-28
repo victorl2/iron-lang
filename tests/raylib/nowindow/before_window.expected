@@ -72,6 +72,7 @@ closed nothing
 returned
 exit 0
 == no_display
+opened false
 ready false
 frames 0
 returned

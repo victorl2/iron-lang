@@ -18,7 +18,7 @@ func bytes(count: Int, value: UInt8) -> [UInt8] {
 }
 
 func show(name: String, tex: Texture, x: Int32, y: Int32) {
-    val img = Image.from_texture(tex)
+    val img = Image.from_texture(tex).expect("Image.from_texture")
     val c = img.get_color(x, y)
     println("{name} {x},{y}: {c.r} {c.g} {c.b} {c.a}")
     img.unload()
@@ -27,10 +27,10 @@ func show(name: String, tex: Texture, x: Int32, y: Int32) {
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.NONE)
     val c = OS.env_or("IRON_RAYLIB_CASE", "")
-    Window.init(Int32(160), Int32(120), "texture_update")
-    val tex = Image.to_texture(Image.color(Int32(4), Int32(4), RED))
-    val rgb = Image.to_texture(Image.color(Int32(3), Int32(3), RED).format(PixelFormat.UNCOMPRESSED_R8G8B8))
-    val gray = Image.to_texture(Image.color(Int32(3), Int32(5), RED).format(PixelFormat.UNCOMPRESSED_GRAYSCALE))
+    Window.init(Int32(160), Int32(120), "texture_update").expect("Window.init")
+    val tex = Image.to_texture(Image.color(Int32(4), Int32(4), RED)).expect("Image.to_texture")
+    val rgb = Image.to_texture(Image.color(Int32(3), Int32(3), RED).format(PixelFormat.UNCOMPRESSED_R8G8B8)).expect("Image.to_texture")
+    val gray = Image.to_texture(Image.color(Int32(3), Int32(5), RED).format(PixelFormat.UNCOMPRESSED_GRAYSCALE)).expect("Image.to_texture")
     println("formats {tex.format} {rgb.format} {gray.format}")
 
     if c == "updates" {

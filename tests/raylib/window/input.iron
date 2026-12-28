@@ -7,7 +7,7 @@ import raylib
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
-    Window.init(Int32(320), Int32(240), "input")
+    Window.init(Int32(320), Int32(240), "input").expect("Window.init")
     Window.set_target_fps(Int32(60))
     var a_down = false
     var typed = ""

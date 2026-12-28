@@ -146,7 +146,7 @@ static void strings(void) {
     Iron_String mapping = str("03000000de280000ff11000001000000,Stand-in Pad,a:b0,b:b1,platform:Linux,");
     /* The platform without a window registers no mapping; the desktop one
      * returns how many it registered. */
-    assert(Iron_gamepad_set_mappings(mapping) >= 0);
+    assert(Iron_gamepad__set_mappings(mapping) >= 0);
     iron_string_release(&mapping);
 }
 
@@ -454,17 +454,17 @@ static void sizes_with_lists(void) {
     struct Iron_Image picture = Iron_image_color(none, 16, 16, white);
     assert(!image_is_empty(picture));
     Iron_String png = str(".png");
-    Iron_List_uint8_t file = Iron_image_export_to_memory(picture, png);
+    Iron_List_uint8_t file = Iron_image__export_to_memory(picture, png);
     assert(file.count > 32);
 
     /* The whole file with its own size, and with a size larger than it. */
     int32_t sizes[] = {(int32_t)file.count, (int32_t)file.count + 1, 100000000, INT32_MAX};
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
         Iron_List_uint8_t whole = bytes_of(file.items, (size_t)file.count);
-        struct Iron_Image loaded = Iron_image_load_from_memory(none, png, whole, sizes[i]);
+        struct Iron_Image loaded = Iron_image__load_from_memory(png, whole);
         assert(loaded.width == 16 && loaded.height == 16);
         Iron_image_unload(loaded);
-        Iron_Tuple_Image_Int32 anim = Iron_image_load_anim_from_memory(none, png, whole, sizes[i]);
+        Iron_Tuple_Image_Int32 anim = Iron_image__load_anim_from_memory(png, whole);
         assert(anim.v0.width == 16 && anim.v1 == 1);
         Iron_image_unload(anim.v0);
         free(whole.items);
@@ -473,29 +473,28 @@ static void sizes_with_lists(void) {
     Iron_List_uint8_t half = bytes_of(file.items, (size_t)file.count / 2);
     int32_t claims[] = {(int32_t)file.count, 100000000, INT32_MAX, 0, -1, INT32_MIN};
     for (size_t i = 0; i < sizeof(claims) / sizeof(claims[0]); i++) {
-        assert(image_is_empty(Iron_image_load_from_memory(none, png, half, claims[i])));
-        assert(image_is_empty(Iron_image_load_anim_from_memory(none, png, half, claims[i]).v0));
+        assert(image_is_empty(Iron_image__load_from_memory(png, half)));
+        assert(image_is_empty(Iron_image__load_anim_from_memory(png, half).v0));
     }
     /* An empty list, one that kept its buffer included. */
     Iron_List_uint8_t cleared = half;
     cleared.count = 0;
     Iron_List_uint8_t empty = {0};
-    assert(image_is_empty(Iron_image_load_from_memory(none, png, cleared, 100)));
-    assert(image_is_empty(Iron_image_load_from_memory(none, png, empty, 100)));
-    assert(image_is_empty(Iron_image_load_anim_from_memory(none, png, empty, 100).v0));
+    assert(image_is_empty(Iron_image__load_from_memory(png, cleared)));
+    assert(image_is_empty(Iron_image__load_from_memory(png, empty)));
+    assert(image_is_empty(Iron_image__load_anim_from_memory(png, empty).v0));
 
     /* A font: no decoder is named for these bytes, so what is checked is
      * that nothing is read; the font is raylib's default, which without a
      * window has no glyphs. */
-    struct Iron_Font no_font = {0};
     Iron_List_int32_t no_codepoints = {0};
-    struct Iron_Font font = Iron_font_from_memory(no_font, png, half, INT32_MAX, 32, no_codepoints);
+    struct Iron_Font font = Iron_font__from_memory(png, half, 32, no_codepoints);
     assert(font.glyphCount == 0);
-    font = Iron_font_from_memory(no_font, png, empty, 100, 32, no_codepoints);
+    font = Iron_font__from_memory(png, empty, 32, no_codepoints);
     assert(font.glyphCount == 0);
-    Iron_List_Iron_GlyphInfo glyphs = Iron_font_load_data(no_font, empty, 100, 32, no_codepoints, 0);
+    Iron_List_Iron_GlyphInfo glyphs = Iron_font__load_data(empty, 32, no_codepoints, 0);
     assert(glyphs.count == 0 && glyphs.items == NULL);
-    glyphs = Iron_font_load_data(no_font, cleared, 100, 32, no_codepoints, 0);
+    glyphs = Iron_font__load_data(cleared, 32, no_codepoints, 0);
     assert(glyphs.count == 0 && glyphs.items == NULL);
 
     /* A list raylib's int cannot count: nothing of it is read. */
@@ -506,7 +505,7 @@ static void sizes_with_lists(void) {
         huge.count = huge.capacity = counts[i];
         assert(!Iron_files_save_data(path, huge));
         assert(Iron_files_compress(huge).count == 0);
-        assert(Iron_files_decompress(huge).count == 0);
+        assert(Iron_files__decompress(huge).count == 0);
         expect(Iron_files_encode_base64(huge), "");
         assert(Iron_files_compute_crc32(huge) == 0);
     }
@@ -692,19 +691,19 @@ static void audio(const char *wav_path) {
 
     /* Handles of failed loads, with no device and with one. */
     for (int pass = 0; pass < 2; pass++) {
-        struct Iron_Sound alias = Iron_sound_alias(no_sound);
+        struct Iron_Sound alias = Iron_sound__alias(no_sound);
         assert(alias.stream._buffer == NULL && alias.frameCount == 0);
         Iron_sound_update(no_sound, ten, 10);
         Iron_music_seek(no_music, 1.0f);
         Iron_audiostream_update(no_stream, ten, 10);
         Iron_audiostream_attach_processor(no_stream, callback);
         Iron_audiostream_detach_processor(no_stream);
-        if (pass == 0) Iron_audio_init();
+        if (pass == 0) Iron_audio__init();
     }
     assert(Iron_audio_is_ready());
 
     Iron_String path = str(wav_path), wav = str(".wav");
-    struct Iron_Wave wave = Iron_wave_load(no_wave, path);
+    struct Iron_Wave wave = Iron_wave__load(path);
     assert(wave.frameCount > 0 && wave._data != NULL);
 
     /* Wave.format: the wave comes back as it was for a format raylib
@@ -740,33 +739,25 @@ static void audio(const char *wav_path) {
     /* A size with a list of bytes. */
     Iron_List_uint8_t file = Iron_files_load_data(path);
     assert(file.count > 64);
-    int32_t larger[] = {(int32_t)file.count, (int32_t)file.count + 1, 100000000, INT32_MAX};
-    for (size_t i = 0; i < sizeof(larger) / sizeof(larger[0]); i++) {
-        Iron_List_uint8_t whole = bytes_of(file.items, (size_t)file.count);
-        struct Iron_Wave loaded = Iron_wave_load_from_memory(no_wave, wav, whole, larger[i]);
-        assert(loaded.frameCount > 0);
-        Iron_wave_unload(loaded);
-        free(whole.items);
-    }
+    Iron_List_uint8_t whole = bytes_of(file.items, (size_t)file.count);
+    struct Iron_Wave loaded = Iron_wave__load_from_memory(wav, whole);
+    assert(loaded.frameCount > 0);
+    Iron_wave_unload(loaded);
+    free(whole.items);
     Iron_List_uint8_t half = bytes_of(file.items, (size_t)file.count / 2);
-    int32_t claims[] = {(int32_t)file.count, 100000000, INT32_MAX, 0, -1, INT32_MIN};
-    for (size_t i = 0; i < sizeof(claims) / sizeof(claims[0]); i++) {
-        struct Iron_Wave loaded = Iron_wave_load_from_memory(no_wave, wav, half, claims[i]);
-        if (claims[i] <= 0) assert(loaded.frameCount == 0 && loaded._data == NULL);
-        Iron_wave_unload(loaded);
-        struct Iron_Music music = Iron_music_load_from_memory(no_music, wav, half, claims[i]);
-        if (claims[i] <= 0) assert(music._ctxData == NULL && music.stream._buffer == NULL);
-        Iron_music_unload(music);
-    }
+    loaded = Iron_wave__load_from_memory(wav, half);
+    Iron_wave_unload(loaded);
+    struct Iron_Music music = Iron_music__load_from_memory(wav, half);
+    Iron_music_unload(music);
     Iron_List_uint8_t no_bytes = {0};
-    assert(Iron_wave_load_from_memory(no_wave, wav, no_bytes, 100).frameCount == 0);
-    assert(Iron_music_load_from_memory(no_music, wav, no_bytes, 100)._ctxData == NULL);
+    assert(Iron_wave__load_from_memory(wav, no_bytes).frameCount == 0);
+    assert(Iron_music__load_from_memory(wav, no_bytes)._ctxData == NULL);
     free(half.items);
     free(file.items);
 
     /* Sound.update: frames of two Float32, as many as the sound and the
      * list hold. */
-    struct Iron_Sound sound = Iron_sound_from_wave(no_sound, &wave);
+    struct Iron_Sound sound = Iron_sound__from_wave(&wave);
     assert(sound.stream._buffer != NULL && sound.frameCount > 0);
     int32_t frames = (int32_t)sound.frameCount;
     Iron_List_float all = floats_of((size_t)frames * 2), more = floats_of((size_t)frames * 2 + 64);
@@ -784,7 +775,7 @@ static void audio(const char *wav_path) {
     /* AudioStream.load: 8, 16 and 32 bits a sample. */
     uint32_t bits[] = {0, 1, 7, 12, 24, 33, 64, 4096, UINT32_MAX};
     for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); i++) {
-        struct Iron_AudioStream stream = Iron_audiostream_load(no_stream, 44100, bits[i], 2);
+        struct Iron_AudioStream stream = Iron_audiostream__load(44100, bits[i], 2);
         assert(stream._buffer == NULL && !Iron_audiostream_is_valid(stream));
     }
     /* AudioStream.update: no more frames than the list has, with the
@@ -794,7 +785,7 @@ static void audio(const char *wav_path) {
         Iron_audiostream_set_buffer_size_default(no_stream, buffer_sizes[b]);
         uint32_t good[] = {8, 16, 32};
         for (size_t g = 0; g < 3; g++) {
-            struct Iron_AudioStream stream = Iron_audiostream_load(no_stream, 44100, good[g], 2);
+            struct Iron_AudioStream stream = Iron_audiostream__load(44100, good[g], 2);
             assert(stream._buffer != NULL);
             int32_t wanted[] = {INT32_MAX, 100000000, 4097, 4096, 65, 64, 21, 20, 6, 5, 1, 0, -1, INT32_MIN};
             for (size_t i = 0; i < sizeof(wanted) / sizeof(wanted[0]); i++) {
@@ -1098,8 +1089,8 @@ static void image_formats(const char *scratch_dir) {
     Iron_String png = str(".png");
     for (int32_t format = 1; format <= 13; format++) {
         struct Iron_Image image = Iron_image_format(Iron_image_color(none, 8, 8, white), format);
-        Iron_List_uint8_t file = Iron_image_export_to_memory(image, png);
-        struct Iron_Image back = Iron_image_load_from_memory(none, png, file, (int32_t)file.count);
+        Iron_List_uint8_t file = Iron_image__export_to_memory(image, png);
+        struct Iron_Image back = Iron_image__load_from_memory(png, file);
         assert(back.width == 8 && back.height == 8);
         assert(Iron_image_get_color(back, 7, 7).r >= 248);
         Iron_image_unload(back);
@@ -1124,7 +1115,7 @@ static void image_formats(const char *scratch_dir) {
     for (int32_t format = 14; format <= 24; format++) {
         /* 5 by 5 pixels are four blocks. */
         assert(Iron_color_pixel_data_size(5, 5, format) == 4 * Iron_color_pixel_data_size(4, 4, format));
-        struct Iron_Image image = Iron_image_load_raw(none, raw_path, 5, 5, format, 0);
+        struct Iron_Image image = Iron_image__load_raw(raw_path, 5, 5, format, 0);
         assert(!image_is_empty(image));
         whole(image);
         struct Iron_Image canvas = numbered(5, 5, 7);
@@ -1161,12 +1152,12 @@ static void image_formats(const char *scratch_dir) {
         assert(same_image(Iron_image_draw(canvas, &image, rect(0, 0, 5, 5), rect(0, 0, 3, 3), white), canvas));
         assert(image_is_empty(Iron_image_from_rectangle(image, rect(0, 0, 4, 4))));
         assert(image_is_empty(Iron_image_from_channel(image, 0)));
-        assert(Iron_image_load_colors(image).count == 0);
-        assert(Iron_image_load_palette(image, 4).count == 0);
+        assert(Iron_image__load_colors(image).count == 0);
+        assert(Iron_image__load_palette(image, 4).count == 0);
         assert(Iron_image_get_alpha_border(image, 0.5f).width == 0);
-        assert(Iron_image_export_to_memory(image, png).count == 0);
-        assert(!Iron_image_export(image, png_path));
-        assert(Iron_image_export(image, raw_path));
+        assert(Iron_image__export_to_memory(image, png).count == 0);
+        assert(!Iron_image__export(image, png_path));
+        assert(Iron_image__export(image, raw_path));
         bytes = bytes_of(zeros, sizeof(zeros));
         assert(Iron_files_save_data(raw_path, bytes));
         free(bytes.items);
@@ -1184,7 +1175,7 @@ static void image_formats(const char *scratch_dir) {
     assert(image_is_empty(Iron_image_alpha_mask(none, &none)));
     assert(same_image(Iron_image_alpha_mask(image, &none), image));
     assert(same_image(Iron_image_draw(image, &none, rect(0, 0, 1, 1), rect(0, 0, 1, 1), red), image));
-    assert(Iron_image_load_colors(none).count == 0);
+    assert(Iron_image__load_colors(none).count == 0);
     float shares[] = {-1, 2, 1.0e30f, INFINITY, -INFINITY, NAN};
     for (size_t i = 0; i < sizeof(shares) / sizeof(shares[0]); i++) {
         (void)Iron_image_get_alpha_border(image, shares[i]);
@@ -1324,15 +1315,15 @@ static void images(const char *scratch_dir) {
      * the image has pixels. */
     int32_t palettes[] = {0, -1, INT32_MIN};
     for (size_t i = 0; i < sizeof(palettes) / sizeof(palettes[0]); i++) {
-        assert(Iron_image_load_palette(image, palettes[i]).count == 0);
+        assert(Iron_image__load_palette(image, palettes[i]).count == 0);
     }
     int32_t tables[] = {1, 2, 3, 192, 193, 100000000, INT32_MAX};
     for (size_t i = 0; i < sizeof(tables) / sizeof(tables[0]); i++) {
-        Iron_List_Iron_Color colors = Iron_image_load_palette(image, tables[i]);
+        Iron_List_Iron_Color colors = Iron_image__load_palette(image, tables[i]);
         assert(colors.count == (tables[i] == 1 ? 1 : 2));
         free(colors.items);
     }
-    assert(Iron_image_load_palette(none, 16).count == 0);
+    assert(Iron_image__load_palette(none, 16).count == 0);
 
     /* Image.dither: the three splits of 16 bits raylib has a format for. */
     int32_t splits[][4] = {
@@ -1395,10 +1386,10 @@ static void images(const char *scratch_dir) {
     Iron_List_uint8_t raw_bytes = bytes_of(raw, sizeof(raw));
     assert(Iron_files_save_data(raw_path, raw_bytes));
     free(raw_bytes.items);
-    struct Iron_Image loaded = Iron_image_load_raw(none, raw_path, 4, 4, 7, 8);
+    struct Iron_Image loaded = Iron_image__load_raw(raw_path, 4, 4, 7, 8);
     assert(loaded.width == 4 && loaded.height == 4 && ((uint8_t *)loaded._data)[0] == 8);
     Iron_image_unload(loaded);
-    loaded = Iron_image_load_raw(none, raw_path, 4, 4, 7, 0);
+    loaded = Iron_image__load_raw(raw_path, 4, 4, 7, 0);
     assert(loaded.width == 4 && ((uint8_t *)loaded._data)[0] == 0);
     Iron_image_unload(loaded);
     int32_t raws[][4] = {
@@ -1408,7 +1399,7 @@ static void images(const char *scratch_dir) {
         {4, 4, 7, INT32_MIN}, {4, 4, 7, INT32_MAX - 63}, {5, 5, 7, 0}, {INT32_MAX, 1, 1, 0},
     };
     for (size_t i = 0; i < sizeof(raws) / sizeof(raws[0]); i++) {
-        struct Iron_Image refused = Iron_image_load_raw(none, raw_path, raws[i][0], raws[i][1], raws[i][2], raws[i][3]);
+        struct Iron_Image refused = Iron_image__load_raw(raw_path, raws[i][0], raws[i][1], raws[i][2], raws[i][3]);
         if (!image_is_empty(refused)) {
             fprintf(stderr, "load_raw(%d, %d, %d, %d) gave an image\n", raws[i][0], raws[i][1], raws[i][2], raws[i][3]);
             abort();
@@ -1720,9 +1711,9 @@ static void freed_images(void) {
     STOPS(Iron_image_draw(other, &img, (struct Iron_Rectangle){0, 0, 1, 1}, (struct Iron_Rectangle){0, 0, 1, 1}, red),
           "Image.draw uses an Image");
     STOPS(Iron_image_alpha_mask(other, &img), "Image.alpha_mask uses an Image");
-    STOPS(Iron_image_load_colors(img), "Image.load_colors uses an Image");
+    STOPS(Iron_image__load_colors(img), "Image.load_colors uses an Image");
     Iron_String path = str("/dev/null");
-    STOPS(Iron_image_export_as_code(img, path), "Image.export_as_code uses an Image");
+    STOPS(Iron_image__export_as_code(img, path), "Image.export_as_code uses an Image");
     /* Its own mask, as raylib allows. */
     struct Iron_Image masked = Iron_image_alpha_mask(other, &other);
     assert(Iron_image_is_valid(masked) && !Iron_image_is_valid(other));
@@ -1755,50 +1746,46 @@ static void freed_images(void) {
 }
 
 static void freed_sounds(const char *wav_path) {
-    struct Iron_Wave no_wave = {0};
-    struct Iron_Sound no_sound = {0};
-    struct Iron_Music no_music = {0};
-    struct Iron_AudioStream no_stream = {0};
     Iron_String path = str(wav_path), code = str("/dev/null");
-    struct Iron_Wave wave = Iron_wave_load(no_wave, path);
+    struct Iron_Wave wave = Iron_wave__load(path);
     struct Iron_Wave copy = Iron_wave_copy(wave);
     struct Iron_Wave part = Iron_wave_crop(wave, 0, 10);
     assert(Iron_wave_is_valid(copy) && !Iron_wave_is_valid(wave));
     STOPS(Iron_wave_copy(wave), "Wave.copy uses a Wave");
     STOPS(Iron_wave_format(wave, 8000, 8, 1), "Wave.format uses a Wave");
     STOPS(Iron_wave_load_samples(wave), "Wave.load_samples uses a Wave");
-    STOPS(Iron_wave_export_as_code(wave, code), "Wave.export_as_code uses a Wave");
-    STOPS(Iron_wave_to_sound(wave), "Wave.to_sound uses a Wave");
+    STOPS(Iron_wave__export_as_code(wave, code), "Wave.export_as_code uses a Wave");
+    STOPS(Iron_wave__to_sound(wave), "Wave.to_sound uses a Wave");
     STOPS(Iron_wave_unload(wave), "Wave.unload uses a Wave");
     Iron_wave_unload(part);
 
-    Iron_audio_init();
-    struct Iron_Sound sound = Iron_sound_from_wave(no_sound, &copy);
+    Iron_audio__init();
+    struct Iron_Sound sound = Iron_sound__from_wave(&copy);
     Iron_wave_unload(copy);
-    STOPS(Iron_sound_from_wave(no_sound, &copy), "Sound.from_wave uses a Wave");
+    STOPS(Iron_sound__from_wave(&copy), "Sound.from_wave uses a Wave");
     assert(Iron_sound_is_valid(sound));
     struct Iron_AudioStream inside = sound.stream;
     Iron_audiostream_set_volume(inside, 0.5f);
-    assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+    assert(Iron_sound__play(sound));
     Iron_sound_unload(sound);
     assert(!Iron_sound_is_valid(sound));
-    STOPS(Iron_sound_play(sound), "Sound.play uses a Sound");
+    STOPS(Iron_sound__play(sound), "Sound.play uses a Sound");
     STOPS(Iron_sound_stop(sound), "Sound.stop uses a Sound");
     STOPS(Iron_sound_is_playing(sound), "Sound.is_playing uses a Sound");
-    STOPS(Iron_sound_alias(sound), "Sound.alias uses a Sound");
+    STOPS(Iron_sound__alias(sound), "Sound.alias uses a Sound");
     STOPS(Iron_sound_unload(sound), "Sound.unload uses a Sound");
     STOPS(Iron_audiostream_set_volume(inside, 0.5f), "AudioStream.set_volume uses an AudioStream");
 
     /* A sound's stream unloaded on its own ends the sound, and what plays. */
-    struct Iron_Sound playing = Iron_sound_load(no_sound, path);
-    assert(Iron_sound_play(playing).tag == Iron_Result_void_AudioError_TAG_Ok);
+    struct Iron_Sound playing = Iron_sound__load(path);
+    assert(Iron_sound__play(playing));
     assert(Iron_audio_active_slot_count() == 1);
     Iron_audiostream_unload(playing.stream);
     assert(Iron_audio_active_slot_count() == 0);
     Iron_audio_detach_all();
     STOPS(Iron_sound_unload(playing), "Sound.unload uses a Sound");
 
-    struct Iron_Music music = Iron_music_load(no_music, path);
+    struct Iron_Music music = Iron_music__load(path);
     assert(Iron_music_is_valid(music));
     struct Iron_Music looping = Iron_music_set_looping(music, true);
     Iron_music_update(music);   /* one stream under both values */
@@ -1806,11 +1793,11 @@ static void freed_sounds(const char *wav_path) {
     Iron_music_unload(looping);
     assert(!Iron_music_is_valid(music));
     STOPS(Iron_music_update(music), "Music.update uses a Music");
-    STOPS(Iron_music_play(looping), "Music.play uses a Music");
+    STOPS(Iron_music__play(looping), "Music.play uses a Music");
     STOPS(Iron_music_seek(music, 0.0f), "Music.seek uses a Music");
     STOPS(Iron_music_unload(music), "Music.unload uses a Music");
 
-    struct Iron_AudioStream stream = Iron_audiostream_load(no_stream, 8000, 32, 1);
+    struct Iron_AudioStream stream = Iron_audiostream__load(8000, 32, 1);
     assert(Iron_audiostream_is_valid(stream));
     Iron_audiostream_unload(stream);
     STOPS(Iron_audiostream_play(stream), "AudioStream.play uses an AudioStream");
@@ -1846,7 +1833,7 @@ static float play_until(struct Iron_Sound sound, float want) {
     for (int i = 0; i < 10000 && (now == 0.0f || (want != 0.0f && fabsf(now - want) > 0.001f)); i++) {
         if (!Iron_sound_is_playing(sound)) {
             Iron_sound_stop(sound);  /* gives the slot of a play that ended back */
-            assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+            assert(Iron_sound__play(sound));
         }
         pause_ms();
         now = atomic_load(&heard);
@@ -1864,17 +1851,16 @@ static void unload_by(struct Iron_Sound sound, int way) {
 /* A sound, an alias and an alias of the alias, unloaded in every order and
  * by every call: the ones that are left play the samples as they were. */
 static void shared_samples(void) {
-    struct Iron_Sound none = {0};
     enum { length = 8000 };
     static float level[length];
     for (int i = 0; i < length; i++) level[i] = 0.5f;
     struct Iron_Wave wave = {.frameCount = length, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
-    Iron_audio_init();
+    Iron_audio__init();
     void (*fn)(void *, void *, unsigned) = listen;
     Iron_Closure hear = {0};
     memcpy(&hear.fn, &fn, sizeof(fn));
     Iron_audio_attach_mixed_processor(hear);
-    struct Iron_Sound alone = Iron_sound_from_wave(none, &wave);
+    struct Iron_Sound alone = Iron_sound__from_wave(&wave);
     float want = play_until(alone, 0.0f);
     assert(want > 0.1f && want < 1.0f);
     size_t size = (size_t)alone.frameCount * 2 * sizeof(float);
@@ -1884,9 +1870,9 @@ static void shared_samples(void) {
     for (int order = 0; order < 6; order++) {
         for (int way = 0; way < 6; way++) {
             struct Iron_Sound all[3];
-            all[0] = Iron_sound_from_wave(none, &wave);
-            all[1] = Iron_sound_alias(all[0]);
-            all[2] = Iron_sound_alias(all[1]);
+            all[0] = Iron_sound__from_wave(&wave);
+            all[1] = Iron_sound__alias(all[0]);
+            all[2] = Iron_sound__alias(all[1]);
             for (int step = 0; step < 3; step++) {
                 struct Iron_Sound gone = all[orders[order][step]];
                 unload_by(gone, way < 3 ? way : (way + step) % 3);
@@ -1901,15 +1887,15 @@ static void shared_samples(void) {
                 }
                 free(other);
             }
-            STOPS(Iron_sound_play(all[order % 3]), "Sound.play uses a Sound");
-            STOPS(Iron_sound_alias(all[0]), "Sound.alias uses a Sound");
+            STOPS(Iron_sound__play(all[order % 3]), "Sound.play uses a Sound");
+            STOPS(Iron_sound__alias(all[0]), "Sound.alias uses a Sound");
             STOPS(Iron_sound_unload_alias(all[1]), "Sound.unload_alias uses a Sound");
         }
     }
     /* An alias made after the sound it came from has lost another. */
-    struct Iron_Sound first = Iron_sound_from_wave(none, &wave);
+    struct Iron_Sound first = Iron_sound__from_wave(&wave);
     for (int i = 0; i < 20; i++) {
-        struct Iron_Sound next = Iron_sound_alias(first);
+        struct Iron_Sound next = Iron_sound__alias(first);
         Iron_sound_unload(first);
         first = next;
     }
@@ -1931,11 +1917,11 @@ static void shared_samples_in_threads(void) {
     static struct Iron_Sound sounds[threads][rounds];
     static float level[512];
     struct Iron_Wave wave = {.frameCount = 512, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
-    Iron_audio_init();
+    Iron_audio__init();
     for (int i = 0; i < rounds; i++) {
-        sounds[0][i] = Iron_sound_from_wave((struct Iron_Sound){0}, &wave);
-        for (int t = 1; t < threads; t++) sounds[t][i] = Iron_sound_alias(sounds[0][i]);
-        for (int t = 0; t < threads && i < 5; t++) Iron_sound_play(sounds[t][i]);
+        sounds[0][i] = Iron_sound__from_wave(&wave);
+        for (int t = 1; t < threads; t++) sounds[t][i] = Iron_sound__alias(sounds[0][i]);
+        for (int t = 0; t < threads && i < 5; t++) Iron_sound__play(sounds[t][i]);
     }
     pthread_t ids[threads];
     for (int t = 0; t < threads; t++) assert(pthread_create(&ids[t], NULL, unload_all, sounds[t]) == 0);
@@ -1954,13 +1940,13 @@ static void music_owns_file(const char *wav_path, const char *scratch_dir) {
     snprintf(name, sizeof(ogg) - (size_t)(name - ogg), "loop.ogg");
     snprintf(qoa, sizeof(qoa), "%s/music_owns_file.qoa", scratch_dir);
     Iron_String wav_name = str(wav_path), qoa_name = str(qoa);
-    struct Iron_Wave wave = Iron_wave_format(Iron_wave_load((struct Iron_Wave){0}, wav_name), 8000, 16, 1);
-    assert(Iron_wave_export(wave, qoa_name));
+    struct Iron_Wave wave = Iron_wave_format(Iron_wave__load(wav_name), 8000, 16, 1);
+    assert(Iron_wave__export(wave, qoa_name));
     Iron_wave_unload(wave);
     iron_string_release(&wav_name);
     iron_string_release(&qoa_name);
 
-    Iron_audio_init();
+    Iron_audio__init();
     const char *files[][2] = {{wav_path, ".wav"}, {ogg, ".ogg"}, {qoa, ".qoa"}};
     for (int f = 0; f < 3; f++) {
         for (int by_stream = 0; by_stream < 2; by_stream++) {
@@ -1971,10 +1957,10 @@ static void music_owns_file(const char *wav_path, const char *scratch_dir) {
             assert(pages != MAP_FAILED);
             memcpy(pages, file.items, (size_t)file.count);
             Iron_List_uint8_t list = {.items = pages, .count = file.count, .capacity = file.count};
-            struct Iron_Music music = Iron_music_load_from_memory((struct Iron_Music){0}, type, list, (int32_t)file.count);
+            struct Iron_Music music = Iron_music__load_from_memory(type, list);
             assert(mprotect(pages, (size_t)file.count, PROT_NONE) == 0);
             assert(Iron_music_is_valid(music));
-            assert(Iron_music_play(music).tag == Iron_Result_void_AudioError_TAG_Ok);
+            assert(Iron_music__play(music));
             /* To its end and past it: the last bytes are read, and the first again. */
             float most = 0.0f, now = 0.0f;
             for (int i = 0; i < 30000 && now + 0.02f >= most; i++) {
@@ -1988,7 +1974,7 @@ static void music_owns_file(const char *wav_path, const char *scratch_dir) {
             Iron_music_update(music);
             struct Iron_Music looping = Iron_music_set_looping(music, false);
             Iron_music_stop(looping);
-            Iron_music_play(looping);
+            Iron_music__play(looping);
             Iron_music_update(looping);
             if (by_stream) Iron_audiostream_unload(looping.stream);
             else Iron_music_unload(looping);
@@ -2021,7 +2007,7 @@ static void freed_animations(const char *scratch_dir) {
     struct Iron_ModelAnimation none = {0};
     struct Iron_Model no_model = {0};
     Iron_String path = str(file);
-    Iron_List_Iron_ModelAnimation anims = Iron_modelanimation_load(none, path);
+    Iron_List_Iron_ModelAnimation anims = Iron_modelanimation__load(path);
     assert(anims.count == 1 && anims.items[0].keyframeCount > 0);
     (void)Iron_model_animation_valid(no_model, &anims.items[0]);
     Iron_modelanimation_unload_all(none, anims);
@@ -2035,34 +2021,32 @@ static void freed_animations(const char *scratch_dir) {
 
 static void freed_in_window(void) {
     struct Iron_Image no_image = {0};
-    struct Iron_RenderTexture no_target = {0};
     struct Iron_Font no_font = {0};
     struct Iron_Mesh no_mesh = {0};
     struct Iron_Model no_model = {0};
     struct Iron_Material no_material = {0};
-    struct Iron_Shader no_shader = {0};
     struct Iron_Color white = {255, 255, 255, 255};
     struct Iron_Vector3 origin = {0, 0, 0};
     struct Iron_Matrix unit = Iron_matrix_identity();
     Iron_String text = str("abc"), title = str("t"), empty = str("");
-    Iron_window_init(64, 64, title);
+    Iron_window__init(64, 64, title);
     assert(Iron_window_is_ready());
     struct Iron_Image img = Iron_image_color(no_image, 8, 8, white);
 
     /* A texture, and the next one, which OpenGL gives the same name. */
-    struct Iron_Texture tex = Iron_image_to_texture(img);
+    struct Iron_Texture tex = Iron_image__to_texture(img);
     struct Iron_Texture mip = Iron_texture_gen_mipmaps(tex);
     assert(mip._held == tex._held);
     Iron_texture_draw(tex, 0, 0, white);
     Iron_texture_unload(tex);
-    struct Iron_Texture next = Iron_image_to_texture(img);
+    struct Iron_Texture next = Iron_image__to_texture(img);
     assert(next._held != tex._held && Iron_texture_is_valid(next) && !Iron_texture_is_valid(tex));
     STOPS(Iron_texture_draw(tex, 0, 0, white), "Texture.draw uses a Texture");
     STOPS(Iron_texture_draw(mip, 0, 0, white), "Texture.draw uses a Texture");
-    STOPS(Iron_image_from_texture(no_image, &tex), "Image.from_texture uses a Texture");
+    STOPS(Iron_image__from_texture(&tex), "Image.from_texture uses a Texture");
     STOPS(Iron_texture_unload(tex), "Texture.unload uses a Texture");
 
-    struct Iron_RenderTexture target = Iron_rendertexture_load(no_target, 16, 16);
+    struct Iron_RenderTexture target = Iron_rendertexture__load(16, 16);
     Iron_draw_begin_texture_mode(&target);
     Iron_draw_end_texture_mode();
     Iron_texture_draw(target.texture, 0, 0, white);
@@ -2087,7 +2071,7 @@ static void freed_in_window(void) {
     struct Iron_Color key = {255, 0, 255, 255};
     struct Iron_Image letters = Iron_image_color(no_image, 13, 6, key);
     for (int i = 0; i < 4; i++) letters = Iron_image_draw_rectangle(letters, 1 + 3 * i, 1, 2, 4, white);
-    struct Iron_Font font = Iron_font_from_image(no_font, &letters, key, 'a');
+    struct Iron_Font font = Iron_font__from_image(&letters, key, 'a');
     assert(font.glyphCount == 4 && font.texture._held != standard.texture._held);
     assert(Iron_font_measure_ex(font, text, 10, 1).x > 0);
     Iron_font_unload(font);
@@ -2105,13 +2089,13 @@ static void freed_in_window(void) {
     Iron_String ttf = iron_string_from_cstr(".ttf", 4), other = iron_string_from_cstr(".txt", 4);
     struct Iron_Image plain = Iron_image_color(no_image, 4, 4, white);
     struct Iron_Font unread[] = {
-        Iron_font_load(no_font, zeros_ttf),
-        Iron_font_load(no_font, missing_png),
-        Iron_font_load_ex(no_font, zeros_ttf, 20, no_points),
-        Iron_font_from_memory(no_font, ttf, bytes, sizeof(zeros), 20, no_points),
-        Iron_font_from_memory(no_font, other, bytes, sizeof(zeros), 20, no_points),
-        Iron_font_from_memory(no_font, ttf, bytes, 0, 20, no_points),
-        Iron_font_from_image(no_font, &plain, key, 'a'),
+        Iron_font__load(zeros_ttf),
+        Iron_font__load(missing_png),
+        Iron_font__load_ex(zeros_ttf, 20, no_points),
+        Iron_font__from_memory(ttf, bytes, 20, no_points),
+        Iron_font__from_memory(other, bytes, 20, no_points),
+        Iron_font__from_memory(ttf, bytes, 20, no_points),
+        Iron_font__from_image(&plain, key, 'a'),
     };
     for (size_t i = 0; i < sizeof(unread) / sizeof(unread[0]); i++) {
         assert(!Iron_font_is_valid(unread[i]));
@@ -2120,6 +2104,7 @@ static void freed_in_window(void) {
         Iron_font_unload(unread[i]);
     }
     Iron_image_unload(plain);
+    iron_string_release(&missing_png);
     remove("raylib_shims_zeros.ttf");
     STOPS(Iron_font_measure_ex(font, text, 10, 1), "Font.measure_ex uses a Font");
     int32_t capital = 'A';
@@ -2162,11 +2147,11 @@ static void freed_in_window(void) {
     material = Iron_material_set_texture(material, 0, &next);
     material = Iron_material_set_texture(material, 1, &next);
     Iron_texture_draw(next, 0, 0, white);
-    struct Iron_Texture second = Iron_image_to_texture(img);
+    struct Iron_Texture second = Iron_image__to_texture(img);
     struct Iron_Material changed = Iron_material_set_texture(material, 0, &second);
     assert(changed._held == material._held);
     assert(Iron_texture_is_valid(next));      /* map 1 has it still */
-    struct Iron_Texture third = Iron_image_to_texture(img);
+    struct Iron_Texture third = Iron_image__to_texture(img);
     material = Iron_material_set_texture(material, 1, &third);
     assert(!Iron_texture_is_valid(next));     /* the last map gave it up */
     struct Iron_Mesh plane = Iron_mesh_plane(no_mesh, 1, 1, 1, 1);
@@ -2180,9 +2165,9 @@ static void freed_in_window(void) {
     STOPS(Iron_material_unload(material), "Material.unload uses a Material");
     STOPS(Iron_mesh_draw(plane, &shares, unit), "Mesh.draw uses a Texture");
     /* The name of `third` is another's by now, and stays with it. */
-    struct Iron_Texture reuses = Iron_image_to_texture(img);
+    struct Iron_Texture reuses = Iron_image__to_texture(img);
     Iron_material_unload(shares);
-    struct Iron_Image pixels = Iron_image_from_texture(no_image, &reuses);
+    struct Iron_Image pixels = Iron_image__from_texture(&reuses);
     assert(pixels.width == 8 && Iron_image_is_valid(pixels));
     Iron_image_unload(pixels);
     /* A map the material does not have: the texture is released. */
@@ -2193,7 +2178,7 @@ static void freed_in_window(void) {
 
     /* The software renderer has no shaders: the default one is what a load
      * with no source gives. It is raylib's. */
-    struct Iron_Shader shader = Iron_shader_load_from_memory(no_shader, empty, empty);
+    struct Iron_Shader shader = Iron_shader__load_from_memory(empty, empty);
     Iron_shader_unload(shader);
     (void)Iron_shader_is_valid(shader);
     Iron_mesh_unload(plane);

@@ -9,7 +9,7 @@
 --             highlights the model, closes cleanly on ESC / window close.
 --
 -- Asset resolution: loads "tests/assets/models/cube.obj" relative to the
--- binary's working directory. If Model.is_valid returns false (wrong cwd
+-- binary's working directory. If Model.load returns an error (wrong cwd
 -- or missing asset), falls back to Model.from_mesh(Mesh.cube(...)) so the
 -- showcase always produces a visible 3D scene.
 --
@@ -17,7 +17,7 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(800), Int32(600), "Model Viewer — Iron + raylib")
+    Window.init(Int32(800), Int32(600), "Model Viewer — Iron + raylib").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
     var cam = Camera3D(
@@ -30,10 +30,9 @@ func main() -> Int32 {
 
     -- Try .obj load; fall back to procedural cube if asset missing / ironc
     -- invoked from non-repo-root directory.
-    var model = Model.load("tests/assets/models/cube.obj")
-    if not Model.is_valid(model) {
-        model.unload()
-        model = Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
+    val model = match Model.load("tests/assets/models/cube.obj") {
+        Result.Ok(loaded) -> loaded
+        Result.Err(_) -> Model.from_mesh(Mesh.cube(Float32(2.0), Float32(2.0), Float32(2.0)))
     }
 
     val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))

@@ -3,6 +3,7 @@ true false
 10
 27x8 true
 16
+true
 returned
 exit 0
 == drawn_in_place

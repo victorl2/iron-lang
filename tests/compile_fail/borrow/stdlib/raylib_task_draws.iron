@@ -4,7 +4,7 @@ import raylib
 
 //iron:borrow
 func main() {
-    Window.init(Int32(320), Int32(200), "tasks")
+    Window.init(Int32(320), Int32(200), "tasks").expect("Window.init")
     val t = spawn("painter") {
         Draw.rectangle(Int32(0), Int32(0), Int32(10), Int32(10), RED)
         return 0

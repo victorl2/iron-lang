@@ -11,7 +11,7 @@ import raylib
 -- takes the "no canonical loop" branch and produces a valid WASM module.
 func main() {
     val title: String = "Hello Raylib Assets"
-    Window.init(800, 600, title)
+    Window.init(800, 600, title).expect("Window.init")
     val _should: Bool = Window.should_close()
     Draw.begin()
     Draw.clear(WHITE)

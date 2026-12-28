@@ -4,13 +4,13 @@
 # tests/raylib/nowindow/before_window.iron and tests/raylib/window/after_close.iron.
 
 Font.default returns the default font as it is: no glyphs without a window
-Font.export_as_code reads the font texture back; with an invalid font raylib writes nothing
-Font.from_image builds the font from the image on the CPU; without a window it has no texture
-Font.from_memory a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
-Font.load a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
-Font.load_ex a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
+Font._export_as_code reads the font texture back; with an invalid font raylib writes nothing
+Font._from_image builds the font from the image on the CPU; without a window it has no texture
+Font._from_memory a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
+Font._load a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
+Font._load_ex a font loaded without a window has its glyph images, for text drawn into an Image, and no texture
 Font.unload unloading is allowed after Window.close(): the GPU objects went with the window and the rest is freed
-Gamepad.set_mappings GLFW ignores it when it is not initialised
+Gamepad._set_mappings GLFW ignores it when it is not initialised
 Gestures.get_hold_duration reads the clock, which is 0 without a window
 Image.draw_text_ex draws from the glyph images of the font given, on the CPU
 Image.text_ex draws from the glyph images of the font given, on the CPU

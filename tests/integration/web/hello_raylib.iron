@@ -15,7 +15,7 @@ func main() {
     val bg: Color = WHITE
     val fg: Color = BLACK
 
-    Window.init(800, 600, title)
+    Window.init(800, 600, title).expect("Window.init")
     val _should: Bool = Window.should_close()
     Draw.begin()
     Draw.clear(bg)

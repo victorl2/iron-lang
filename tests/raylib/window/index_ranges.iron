@@ -8,7 +8,9 @@ import raylib
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
-    Window.init(Int32(320), Int32(240), "index_ranges")
+    -- Before a window the default font is empty.
+    val bad = Font.default()
+    Window.init(Int32(320), Int32(240), "index_ranges").expect("Window.init")
     val far = Int32(100000000)
     val back = Int32(-100000000)
 
@@ -31,8 +33,7 @@ func main() -> Int32 {
     val (cp_c, size_c) = Text.codepoint_previous("abc", Int32(3))
     println("at {cp_a},{size_a} previous {cp_p},{size_p} {cp_q},{size_q} {cp_c},{size_c}")
 
-    -- A font that did not load has no glyph table.
-    val bad = Font.load("/nonexistent/font.ttf")
+    -- A font that is empty has no glyph table.
     val glyph = bad.get_glyph_info(Int32(65))
     val rec = bad.get_glyph_atlas_rec(Int32(65))
     println("glyph {glyph.value} rec {rec.width == Float32(0.0)} index {bad.get_glyph_index(Int32(65))}")
@@ -109,7 +110,7 @@ func main() -> Int32 {
     -- Shader.set_value: a list shorter than the uniform, a count larger
     -- than the list.
     val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nuniform vec4 u_tint;\nuniform float u_gains[4];\nout vec4 finalColor;\nvoid main() \{ finalColor = texture(texture0, fragTexCoord) * fragColor * u_tint * u_gains[3]; \}\n"
-    val sh = Shader.load_from_memory("", fs)
+    val sh = Shader.load_from_memory("", fs).expect("Shader.load_from_memory")
     val tint = sh.get_location("u_tint")
     val gains = sh.get_location("u_gains")
     println("shader {sh.is_valid()} locations {tint >= Int32(0)} {gains >= Int32(0)}")

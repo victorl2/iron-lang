@@ -19,24 +19,24 @@ func main() -> Int32 {
     if c == "draw_text" { Draw.text("x", Int32(1), Int32(1), Int32(10), WHITE) }
     if c == "text_measure" { println("{Text.measure("abc", Int32(20))}") }
     if c == "mesh_cube" { val m = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))  m.unload() }
-    if c == "model_load" { val m = Model.load("tests/assets/models/cube.obj")  m.unload() }
+    if c == "model_load" { val m = Model.load("tests/assets/models/cube.obj").expect("Model.load")  m.unload() }
     if c == "material_default" { val m = Material.default()  m.unload() }
-    if c == "material_load" { println("{Material.load("tests/assets/models/cube.obj").len()}") }
-    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png")  t.unload() }
-    if c == "texture_missing" { val t = Texture.load("tests/assets/none.png")  t.unload() }
-    if c == "image_to_texture" { val t = Image.color(Int32(8), Int32(8), RED).to_texture()  t.unload() }
-    if c == "texture_cubemap" { val t = Texture.load_cubemap(Image.color(Int32(4), Int32(24), RED), CubemapLayout.LINE_VERTICAL)  t.unload() }
-    if c == "render_texture" { val rt = RenderTexture.load(Int32(8), Int32(8))  rt.unload() }
-    if c == "shader_load" { val s = Shader.load("", "tests/assets/shaders/grayscale.fs")  s.unload() }
-    if c == "shader_from_memory" { val s = Shader.load_from_memory("", "")  s.unload() }
+    if c == "material_load" { println("{Material.load("tests/assets/models/cube.obj").expect("Material.load").len()}") }
+    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png").expect("Texture.load")  t.unload() }
+    if c == "texture_missing" { val t = Texture.load("tests/assets/none.png").expect("Texture.load")  t.unload() }
+    if c == "image_to_texture" { val t = Image.color(Int32(8), Int32(8), RED).to_texture().expect("to_texture")  t.unload() }
+    if c == "texture_cubemap" { val t = Texture.load_cubemap(Image.color(Int32(4), Int32(24), RED), CubemapLayout.LINE_VERTICAL).expect("Texture.load_cubemap")  t.unload() }
+    if c == "render_texture" { val rt = RenderTexture.load(Int32(8), Int32(8)).expect("RenderTexture.load")  rt.unload() }
+    if c == "shader_load" { val s = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")  s.unload() }
+    if c == "shader_from_memory" { val s = Shader.load_from_memory("", "").expect("Shader.load_from_memory")  s.unload() }
     if c == "set_title" { Window.set_title("x") }
     if c == "set_state" { Window.set_state([ConfigFlags.WINDOW_RESIZABLE]) }
     if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
     if c == "hide_cursor" { Window.hide_cursor() }
     if c == "set_clipboard" { Window.set_clipboard_text("x") }
-    if c == "screenshot" { Window.take_screenshot("iron_raylib_never.png") }
+    if c == "screenshot" { Window.take_screenshot("iron_raylib_never.png").expect("Window.take_screenshot") }
     if c == "wait_time" { Window.wait_time(0.01) }
-    if c == "image_from_screen" { val i = Window.load_image_from_screen()  i.unload() }
+    if c == "image_from_screen" { val i = Window.load_image_from_screen().expect("Window.load_image_from_screen")  i.unload() }
     if c == "close" {
         -- Nothing to close, twice.
         Window.close()
@@ -46,7 +46,7 @@ func main() -> Int32 {
     if c == "no_display" {
         -- This test runs with no DISPLAY: the window cannot be opened. The
         -- usual main loop then does not run, and closing is harmless.
-        Window.init(Int32(320), Int32(240), "no display")
+        println("opened {Window.init(Int32(320), Int32(240), "no display").is_ok()}")
         println("ready {Window.is_ready()}")
         var frames = 0
         while not Window.should_close() {
@@ -78,7 +78,7 @@ func main() -> Int32 {
         val atlas = Image.color(Int32(13), Int32(10), MAGENTA)
             .draw_rectangle(Int32(1), Int32(1), Int32(5), Int32(8), WHITE)
             .draw_rectangle(Int32(7), Int32(1), Int32(5), Int32(8), WHITE)
-        val font = Font.from_image(atlas, MAGENTA, Int32(65))
+        val font = Font.from_image(atlas, MAGENTA, Int32(65)).expect("Font.from_image")
         println("font {font.is_valid()} glyphs {font.glyphCount} texture {font.texture.is_valid()}")
         val size = font.measure_ex("AB", Float32(8.0), Float32(1.0))
         println("measured {size.x}x{size.y}")
@@ -95,7 +95,7 @@ func main() -> Int32 {
         val px = img.get_color(Int32(8), Int32(0))
         println("image {img.width}x{img.height} pixel {px.r} {px.g} {px.b}")
         img.unload()
-        val w = Wave.load("tests/assets/bounce.wav")
+        val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
         println("wave {w.is_valid()}")
         w.unload()
         println("text '{Text.to_upper("abc")}' {Text.codepoint_count("ação")}")

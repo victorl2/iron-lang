@@ -22,7 +22,7 @@ val bytes = Files.load_data("assets/data.bin")
 
 Category: [I/O](#io) · raylib: `SaveFileData / ExportDataAsCode`
 
-Write bytes to file; embed as C source.
+Write bytes to file; embed as C source.<!-- unreleased --> `export_data_as_code` returns `Result[Void, RaylibError]`.<!-- /unreleased -->
 
 ```iron
 val bytes = Files.load_data("assets/data.bin")
@@ -117,13 +117,22 @@ Files.unload_list(list)
 
 Category: [Compression](#data-util) · raylib: `CompressData / DecompressData`
 
-DEFLATE compress / decompress.
+DEFLATE compress / decompress.<!-- unreleased --> `decompress` returns `Result[[UInt8], RaylibError]`: `Decode` for bytes that are damaged or end too early.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val bytes = Files.load_data("assets/data.bin")
+val packed = Files.compress(bytes)
+val unpacked = Files.decompress(packed).expect("Files.decompress")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bytes = Files.load_data("assets/data.bin")
 val packed = Files.compress(bytes)
 val unpacked = Files.decompress(packed)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2386) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/files_smoke.iron)
 
