@@ -1,0 +1,108 @@
+-- A place declared `threadsafe func` given to a `var` parameter of a plain
+-- function type is E0217 (#3401): the function may assign a closure that is
+-- not thread-safe, and a task may call what the place holds. Every marked
+-- line is an error, and no other (keep_nocopy_positions.sh). Each line
+-- passed in every mode, and the two threads of `raced` raced.
+var hits = 0
+interface Sink {
+    func put(var f: func() -> Int)
+}
+object H impl Sink {
+    var f: threadsafe func() -> Int
+    init(var f: func() -> Int) {
+        self.f = func() -> Int { return 1 }
+        f = counter()
+    }
+    init with(var f: func() -> Int) {
+        self.f = func() -> Int { return 2 }
+        f = counter()
+    }
+    func put(var f: func() -> Int) { f = counter() }
+    static func over(var f: func() -> Int) { f = counter() }
+    func same[T](y: T, var x: T) { x = y }
+}
+object Cell[T] {
+    var v: T
+    init(v: T) { self.v = v }
+    func out(var x: T) { x = self.v }
+}
+patch object H {
+    func store(var f: func() -> Int) { f = counter() }
+}
+func counter() -> func() -> Int {
+    return func() -> Int {
+        hits += 1
+        return hits
+    }
+}
+var shared_job: threadsafe func() -> Int = func() -> Int { return 1 }
+func setf(var f: func() -> Int) { f = counter() }
+func generic[T](y: T, var x: T) { x = y }
+func behind(var s: Sink) {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    s.put(g) // E0217
+}
+func inner(var f: threadsafe func() -> Int) {
+    setf(f) // E0217
+}
+
+func refused() {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    var xs: [threadsafe func() -> Int] = [g]
+    var pair: [threadsafe func() -> Int; 2] = [g, g]
+    val b = counter()
+    setf(g) // E0217
+    setf(shared_job) // E0217
+    setf(xs[0]) // E0217
+    setf(pair[1]) // E0217
+    generic(b, g) // E0217
+    var h = H(g) // E0217
+    var k = H.with(g) // E0217
+    h.put(g) // E0217
+    H.over(g) // E0217
+    h.same(b, g) // E0217
+    setf(k.f) // E0217
+    var c = Cell[func() -> Int](b)
+    c.out(g) // E0217
+    h.store(g) // E0217
+    inner(g)
+    behind(h)
+}
+
+func captured() {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    val run = func() {
+        setf(g) // E0217
+    }
+    run()
+}
+
+func raced() {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    setf(g) // E0217
+    val k = g
+    val a = spawn("a") {
+        var s = 0
+        for i in range(1000) { s = k() }
+        return s
+    }
+    for i in range(1000) { k() }
+    await a
+}
+
+-- The same type on both sides is accepted, and so is a value: only the
+-- place is written.
+func call(f: func() -> Int) -> Int { return f() }
+func accepted() {
+    var g: threadsafe func() -> Int = func() -> Int { return 1 }
+    inner(g)
+    var p: func() -> Int = g
+    setf(p)
+    println("{call(g)}")
+}
+func main() {
+    refused()
+    captured()
+    raced()
+    accepted()
+}

@@ -174,6 +174,13 @@ void iron_borrow_operand_write_edges(const Iron_BorrowSummaries *table, Iron_Nod
 void iron_borrow_operand_write_params(const Iron_BorrowSummaries *table, const Iron_Node *decl,
                                       Iron_OperandWrite **found);
 void iron_borrow_operand_param_edges(const Iron_Node *decl, const Iron_Node ***out);
+/* Is the argument `arg` of the call `op` lent for the view the call hands
+ * out: a String, an array of fixed size or a bounded vector given to a
+ * function that returns a view (iron_params_lend_source)? The view is then
+ * of the caller's place. */
+bool iron_borrow_operand_lends_source(const Iron_BorrowSummaries *summaries, const Iron_Node *op,
+                                      const Iron_Node *arg);
+
 /* While `on`, the lists that are computed also carry IRON_OPW_CALLS and
  * IRON_OPW_BLOCKS: set by the writer of a stub around its own table
  * (borrow_stub.c), off during a check. */
@@ -209,6 +216,68 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_
  * any other node, and for an assignment that gives a place its first value.
  * `decl` is the function `n` is written in (NULL: not known). */
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n, const Iron_Node ***out);
+/* The `drop` blocks that run where something ends that no expression and
+ * no assignment stands for (#3130), each a stb_ds array of the caller's in
+ * which a block may be there twice. `owned`: those of what ends there for
+ * certain. `late`: those of what something else holds as well when the
+ * binding is made (what a second name of a handle or a function value
+ * refers to, a payload that is only lent to the arm, the lock of a guard),
+ * and which end with the binding when that other holder ended first. */
+typedef struct {
+    const Iron_Node **owned;
+    const Iron_Node **late;
+} Iron_EndBlocks;
+/* `decl`, a `val` or a `var` of a function, ends with its block; `binding`
+ * is the index of the name for one that takes a tuple apart, 0 otherwise.
+ * Nothing for a name of a `heap` value, which only `free` ends. */
+void iron_borrow_blocks_of_local(const Iron_Node *decl, int binding, Iron_EndBlocks *out);
+/* The binding of a match arm ends with the arm; `type` is the type of the
+ * payload and `subject` what is matched on, the root of which a lambda or a
+ * task names (`captured`). It owns a copy when naming the type copies it,
+ * and is lent the payload otherwise. */
+void iron_borrow_blocks_of_payload(const Iron_Node *subject, const struct Iron_Type *type,
+                                   bool captured, Iron_EndBlocks *out);
+/* The variable of the loop `loop` ends with the round: `second` for `v` in
+ * `for (k, v) in m`. The entries of a map or a set are copied out, but for
+ * those with a part that cannot be copied; an element of a list or an array
+ * is only named. */
+void iron_borrow_blocks_of_round(const Iron_Node *loop, bool second, Iron_EndBlocks *out);
+/* The temporaries of `n` that end
+ *   - with the full expression `n`, of which nothing is made (_STATEMENT)
+ *     or which gives its own value away (_KEPT);
+ *   - where the `for` or the `match` that was entered with `n` is left: the
+ *     value `n` is, or is a part of (_ENTERED);
+ *   - as soon as the call `n` returned: what it was given, but for a value
+ *     that cannot be copied, which lasts to the end of the full expression
+ *     (_CALL). */
+typedef enum {
+    IRON_TEMPORARIES_STATEMENT,
+    IRON_TEMPORARIES_KEPT,
+    IRON_TEMPORARIES_ENTERED,
+    IRON_TEMPORARIES_CALL
+} Iron_Temporaries;
+void iron_borrow_blocks_of_temporaries(const Iron_Node *n, Iron_Temporaries which,
+                                       const Iron_Node ***out);
+/* Those of the temporaries a `match` on `subject` keeps to its end beside the
+ * value it is on: what a view or a pointer without a name, which the subject
+ * is read through, is of (#3142). */
+void iron_borrow_blocks_of_match_sources(const Iron_Node *subject, const Iron_Node ***out);
+/* The `drop` blocks that run when a kept value of the type of `e` is given
+ * back as the last one, appended to `out`. */
+void iron_borrow_blocks_of_kept(const Iron_Node *e, const Iron_Node ***out);
+/* May making a value of type `t`, or the value of `n`, run a `copy` block? */
+bool iron_borrow_copy_block_in(const struct Iron_Type *t);
+bool iron_borrow_copies_at(const Iron_Node *n);
+
+/* An operand that a call or an operation of `fn` holds while something
+ * changes the place it was read from: a later operand, or the callee. The
+ * rule of this file reports those (iron_borrow_rule_operands); the value
+ * that was read is kept until the call returns. And the array a `for` loop
+ * runs over, which is copied for it, when the body changes it. */
+typedef struct { const Iron_Node *op, *operand; } Iron_KeptOperand;
+void iron_borrow_kept_operands(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *summaries,
+                               Iron_Arena *arena, Iron_DiagList *diags, Iron_KeptOperand **out);
+
 /* Has the program any such block at all? */
 bool iron_borrow_operand_any_blocks(void);
 /* Is `is_one` true of some `drop` or `copy` block of the program (those a

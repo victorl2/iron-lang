@@ -16,6 +16,11 @@ if(NOT WIN32)
                 ${CMAKE_CURRENT_SOURCE_DIR}/rounding.iron
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rounding)
     set_tests_properties(test_json_rounding PROPERTIES LABELS "stdlib")
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/reader)
+    add_test(NAME test_json_reader
+        COMMAND $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/reader.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/reader)
+    set_tests_properties(test_json_reader PROPERTIES LABELS "stdlib")
     # ironc links the fixture and generated program outside CMake. Use the
     # same sanitizer runtime for both. The pinned clang has no profile runtime.
     if(IRON_ENABLE_COVERAGE)
@@ -84,6 +89,19 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_json_conformance PROPERTIES LABELS "stdlib")
+endif()
+
+# The same documents through the json module built with scalar code, with SIMD
+# and, where emcc is on PATH, for WebAssembly: the same values, errors and
+# positions (#3343). A fixed corpus and a short window of random documents;
+# the fuzz station moves the window, web.yml runs the WebAssembly builds.
+# (Started through prog_fuzz.py, whose seed and count the station knows.)
+if(NOT WIN32)
+    add_test(
+        NAME prog_fuzz_json_targets
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+                jsontargets $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_json_targets 1 3000)
+    set_tests_properties(prog_fuzz_json_targets PROPERTIES LABELS "stdlib" TIMEOUT 3600)
 endif()
 
 # Differential fuzzing against Python's json and yyjson: a short fixed-seed

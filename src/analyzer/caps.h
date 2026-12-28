@@ -2,7 +2,9 @@
  *
  * What a function may do beyond computing: the capability set the effects
  * pass (effects.c) infers for every function and method over the call
- * graph, in the same fixed point as the purity tiers. A function, an
+ * graph, in the same fixed point as the purity tiers. The initializer of
+ * a global, which runs before `main`, is one more function there: it has
+ * the package's bound (#3264). A function, an
  * object (its methods) or a package claims a bound with `//iron:caps` or
  * the `caps` key of iron.toml; a function whose inferred capabilities
  * exceed its bound is an error that names the call adding the capability
@@ -59,6 +61,23 @@ bool iron_caps_config_add_path_arg(const char *arg);
  * there is none (the standard library, a library stub, no default). */
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound);
 
+/* ── Limits on vendored libraries ────────────────────────────────────────
+ * `--caps-limit=vendor/<name>/=<list>`, which iron writes from the
+ * [vendor.NAME] tables of the program's iron.toml (#3275): a ceiling on
+ * every function of the library, whatever its own iron.toml and its hints
+ * say. */
+bool iron_caps_config_add_limit_arg(const char *arg);
+bool iron_caps_has_limits(void);
+
+/* The limit that holds for the code in `filename`, and the name of the
+ * library (valid until the configuration is reset); false when there is
+ * none. */
+bool iron_caps_limit_for_file(const char *filename, uint8_t *limit, const char **library);
+
+/* Is `filename` a source of a vendored library? iron names the files of a
+ * package from its root, so those under `vendor/`. */
+bool iron_caps_file_is_vendored(const char *filename);
+
 /* ── Results ────────────────────────────────────────────────────────────── */
 
 /* Where a capability comes from: the call (or `spawn`) in the function's
@@ -76,16 +95,20 @@ typedef struct {
     uint8_t          caps;
     uint8_t          bound;
     bool             has_bound;
+    uint8_t          limit;           /* of a vendored library, set by the program */
+    bool             has_limit;
+    bool             is_initializer;  /* `name` is a global: its initializer */
     Iron_CapVia      via[IRON_CAP_COUNT];
 } Iron_CapsFunc;
 
 typedef struct Iron_CapsResult {
-    Iron_CapsFunc *funcs;  /* the functions of the package and of vendored code */
+    /* The functions of the package and of vendored code, and the
+     * initializers of their globals that have a capability. */
+    Iron_CapsFunc *funcs;
     int            count;
 } Iron_CapsResult;
 
-/* `--report-caps`: one line per function of the package and of vendored
- * code with its capabilities, then the totals; `json` for the JSON form. */
+/* `--report-caps`: one line per entry of the result with its capabilities, then the totals; `json` for the JSON form. */
 void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json);
 
 #endif /* IRON_CAPS_H */
