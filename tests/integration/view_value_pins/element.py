@@ -26,7 +26,9 @@ STOPS = ('value changed while a view of it is in use',
          'an interface value was replaced while one of its methods',
          'a part of a value that is in use was released',
          # The array in an element of a bounded vector is found from the vector.
-         'an element left its bounded vector', 'an element moved in its bounded vector')
+         'an element left its bounded vector', 'an element moved in its bounded vector',
+         # And the array of fixed size in one of an array of fixed size (#3153).
+         'array reversed or sorted while a call that uses one of its elements')
 
 PRELUDE = '''object In {
     var name: String
