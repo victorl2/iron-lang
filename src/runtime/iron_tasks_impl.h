@@ -99,6 +99,11 @@ _Thread_local intptr_t       iron_tl_delta;
 #define VT_NEVER        UINT64_MAX
 #define VT_GUARD        ((size_t)64 * 1024)
 #define VT_CARRIERS_MAX 1024
+/* How long a carrier beyond the number of processors stays without work. (A
+ * test sets less.) */
+#ifndef VT_IDLE_NS
+#define VT_IDLE_NS UINT64_C(5000000000)
+#endif
 
 /* ── Time ────────────────────────────────────────────────────────────────── */
 
@@ -247,6 +252,10 @@ static _Atomic int      s_ncarriers;        /* slots in use or used once */
 static int              s_carriers_base;    /* as many as processors */
 static int              s_carriers_max;
 static Carrier         *s_left;             /* ended, to be joined; linked by next_idle */
+/* Joined, for the next ones. Another carrier may be about to look into the
+ * queue of one that has ended, or to give back the lock it was woken with, so
+ * its memory goes only when no carrier is left. */
+static Carrier         *s_spare;
 static iron_spin_t      s_idle_lock = IRON_SPIN_INIT;
 static Carrier         *s_idle;             /* the last to go idle first */
 static _Atomic int      s_nidle;
@@ -703,6 +712,7 @@ static void carrier_wanted(void) {
     iron_sched_point();
     if (atomic_load(&s_nsearching) != 0) return;
     if (atomic_load(&s_nidle) == 0 && atomic_load(&s_ncarriers) >= s_carriers_base) return;
+again:;
     int none = 0;
     if (!atomic_compare_exchange_strong(&s_nsearching, &none, 1)) return;
     vt_lock(&s_idle_lock);
@@ -714,7 +724,11 @@ static void carrier_wanted(void) {
     vt_unlock(&s_idle_lock);
     if (c) os_wake(&c->park);
     else if (atomic_load(&s_ncarriers) < s_carriers_base) carrier_start(true);
-    else atomic_fetch_sub(&s_nsearching, 1);
+    else {
+        /* Somebody else may have left it to this look, which finds nobody. */
+        atomic_fetch_sub(&s_nsearching, 1);
+        if (atomic_load(&s_nidle) > 0 && work_visible()) goto again;
+    }
 }
 
 static void vt_ready(IronVt *v) {
@@ -850,7 +864,7 @@ static bool carrier_sleep(Carrier *c) {
     uint64_t until = c->armed;
     bool may_end = false;
     if (extra && until == VT_NEVER) {
-        until = vt_now() + UINT64_C(5000000000);
+        until = vt_now() + VT_IDLE_NS;
         may_end = true;
     }
     bool ends = false, woken = false;
@@ -943,19 +957,39 @@ static void carriers_join(void) {
         vt_unlock(&s_carriers_lock);
         if (!c) return;
         iron_thread_join(c->thread);
-        VT_QUIET_BEGIN();
         if (c->signal_stack) munmap(c->signal_stack, 65536);
-        iron_mem_free_aligned(c);
-        VT_QUIET_END();
+        c->signal_stack = NULL;
+        vt_lock(&s_carriers_lock);
+        c->next_idle = s_spare;
+        s_spare = c;
+        vt_unlock(&s_carriers_lock);
     }
+}
+
+/* A carrier that has not run. What others may still touch stays as it is:
+ * the queue, which is empty, and the park, which has no token. */
+static Carrier *carrier_new(void) {
+    vt_lock(&s_carriers_lock);
+    Carrier *c = s_spare;
+    if (c) s_spare = c->next_idle;
+    vt_unlock(&s_carriers_lock);
+    if (!c) {
+        c = iron_mem_alloc_aligned(sizeof(*c), IRON_CACHELINE);
+        if (!c) iron_oom_abort("a carrier of tasks");
+        memset(c, 0, sizeof(*c));
+        c->park = (OsPark)OS_PARK_INIT;
+    }
+    atomic_store(&c->clock_known, false);
+    c->seen_picks = c->seen_time = 0;
+    atomic_store(&c->picks, 0);
+    c->next_idle = NULL;
+    c->idle = false;
+    return c;
 }
 
 static void carrier_start(bool searching) {
     VT_QUIET_BEGIN();
-    Carrier *c = iron_mem_alloc_aligned(sizeof(*c), IRON_CACHELINE);
-    if (!c) iron_oom_abort("a carrier of tasks");
-    memset(c, 0, sizeof(*c));
-    c->park = (OsPark)OS_PARK_INIT;
+    Carrier *c = carrier_new();
     c->searching = searching;
     c->index = -1;
     vt_lock(&s_carriers_lock);
@@ -978,7 +1012,10 @@ static void carrier_start(bool searching) {
     }
     if (c->index >= 0) atomic_store(&s_carriers[c->index], NULL);
     if (c->index == 0) iron_thread_start_failed("carrier of tasks", NULL, rc);
-    iron_mem_free_aligned(c);
+    vt_lock(&s_carriers_lock);
+    c->next_idle = s_spare;
+    s_spare = c;
+    vt_unlock(&s_carriers_lock);
     VT_QUIET_END();
     if (searching) atomic_fetch_sub(&s_nsearching, 1);
 }
@@ -1235,6 +1272,13 @@ void iron_tasks_shutdown(void) {
             nanosleep(&ts, NULL);
         }
     }
+    VT_QUIET_BEGIN();
+    while (s_spare) {
+        Carrier *c = s_spare;
+        s_spare = c->next_idle;
+        iron_mem_free_aligned(c);
+    }
+    VT_QUIET_END();
     while (s_stacks) {
         FreeStack *f = s_stacks;
         s_stacks = f->next;

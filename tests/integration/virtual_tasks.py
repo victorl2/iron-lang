@@ -283,6 +283,34 @@ func main() {
 }
 """
 
+# Over at once: the carriers are still starting when the program ends. And
+# tasks that block now and then, so that carriers are added, which end again.
+SHORT = """
+import time
+
+extern func usleep(us: Int32) -> Int32
+
+func tree(depth: Int) -> Int {
+    if depth == 0 { return 1 }
+    val left = spawn("left") { return tree(depth - 1) }
+    val right = tree(depth - 1)
+    return right + await left
+}
+
+func main(args: [String]) {
+    var sum = tree(4)
+    if args.len() > 0 {
+        for round in range(40) {
+            val t = spawn("blocks") { usleep(3000) }
+            sum += tree(5) - 32
+            await t
+            Time.sleep(2)
+        }
+    }
+    println("{sum}")
+}
+"""
+
 RACE = """
 var total = 0
 
@@ -334,6 +362,19 @@ def in_both_modes():
     check("a stack that is used up is named", got[0] == -11 and "the task 'bottomless' has used up its stack" in got[2], str(got))
 
 
+def over_and_over():
+    ok, log = build("short", SHORT, "virtual", "-DVT_IDLE_NS=300000")
+    check("short builds", ok, log)
+    for i in range(300 if ok else 0):
+        got = run(["./short"], IRON_CARRIERS="16")
+        check(f"short, run {i}", got == (0, "16\n", ""), str(got))
+        if failures:
+            return
+    for carriers in ("1", "2", "4") if ok else ():
+        got = run(["./short", "more"], IRON_CARRIERS=carriers)
+        check(f"carriers come and go, {carriers} at first", got == (0, "16\n", ""), str(got))
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -383,6 +424,7 @@ if platform.system() != "Linux" or platform.machine() != "x86_64":
 with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     os.chdir(work)
     in_both_modes()
+    over_and_over()
     switch()
     schedules()
     sanitized()
