@@ -346,6 +346,9 @@ typedef struct {
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
     struct { char *key; const Iron_Type *value; } *soa_object_types;
+    /* Mangled element types whose lists stay in rows, since C reaches one
+     * in a way no call converts (emit_find_rows_only). */
+    struct { const char *key; bool value; } *rows_only;
     /* C name of a native -> the function that gives it lists in rows
      * (emit_native_rows.c). */
     struct { const char *key; const char *value; } *native_rows;

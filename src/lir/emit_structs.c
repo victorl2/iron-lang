@@ -12,6 +12,7 @@
  */
 
 #include "lir/emit_structs.h"
+#include "lir/emit_native_rows.h"
 #include "lir/emit_split.h"
 #include "lir/shared_change.h"
 #include "parser/ast.h"
@@ -909,7 +910,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("@ @_create(void) {\n"
         "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
-        "IRON_ARCHIVE_LOCAL @ @_create_soa(void) {\n  @ out = @_create();\n  out.soa = true;\n  return out;\n}\n"
+        "IRON_ARCHIVE_LOCAL @ @_create_soa(void) {\n  @ out = @_create();\n");
+    if (emit_shares_lists(ctx)) SOA("  out.soa = iron_columns_kept(\"$\");\n  return out;\n}\n");
+    else SOA("  out.soa = true;\n  return out;\n}\n");
+    SOA(
         "static void @_reserve_impl(@ *self, int64_t cap) {\n"
         "  if (cap <= self->capacity) return;\n"
         "  if ((uint64_t)cap > SIZE_MAX / (sizeof($) ? sizeof($) : 1))\n"

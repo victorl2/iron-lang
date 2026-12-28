@@ -6336,6 +6336,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
     shfree(ctx->native_rows);
+    shfree(ctx->rows_only);
     arrfree(ctx->soa_borrows);
     hmfree(ctx->dyn_fill_sites);
     /* Fusion chain cleanup */
@@ -6935,5 +6936,15 @@ void emit_prescan_object_soa(EmitCtx *ctx) {
                 if (in->kind == IRON_LIR_ALLOCA)
                     prescan_soa_type(ctx, in->alloca.alloc_type, 0);
             }
+    }
+    /* A type C reaches lists of keeps them in rows. (One that is shared with
+     * a library has the same C struct in both builds, and its lists ask the
+     * runtime when they are made.) */
+    if (shlen(ctx->soa_object_types) == 0) return;
+    emit_find_rows_only(ctx);
+    for (int i = 0; i < (int)shlen(ctx->rows_only); i++) {
+        ptrdiff_t at = shgeti(ctx->soa_object_types, ctx->rows_only[i].key);
+        if (at < 0 || iron_lir_object_crosses_library(ctx->soa_object_types[at].value->object.decl)) continue;
+        (void)shdel(ctx->soa_object_types, ctx->rows_only[i].key);
     }
 }

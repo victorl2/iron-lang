@@ -25,11 +25,15 @@
  * the elements it holds then. One that lies deeper in a `var` parameter is
  * moved to rows and stays there (rows_stay).
  *
- * What is reached through an address in the value (a pointer, a handle, a
- * Box, a boxed payload, a map, an interface value) is given as it is. */
+ * What C reaches in another way cannot be given another header for the
+ * length of a call: behind an address in the value (a pointer, a handle, a
+ * Box, a boxed payload, a map, an interface value) it is shared, and what a
+ * function value given to C takes and returns has no such function. No list
+ * of those elements is kept in columns then (emit_find_rows_only, #3650). */
 
 #include "lir/emit_native_rows.h"
 #include "lir/emit_structs.h"
+#include "lir/lir_optimize.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -97,6 +101,142 @@ static bool holds_columns(EmitCtx *ctx, const Iron_Type *t) {
     bool holds = holds_columns_rec(ctx, t, &seen);
     iron_seen_free(&seen);
     return holds;
+}
+
+/* The walk of emit_find_rows_only over a type C is given or gives back.
+ * `behind`: C reaches the value in a way no call converts. */
+typedef struct {
+    EmitCtx     *ctx;
+    Iron_TypeSeen seen[2];      /* by value, behind */
+} Reach;
+
+static void reach(Reach *r, const Iron_Type *t, bool behind);
+
+static void reach_fields(Reach *r, const Iron_ObjectDecl *od, bool behind) {
+    for (int i = 0; od && i < od->field_count; i++) reach(r, field_type(od, i), behind);
+}
+
+static void reach(Reach *r, const Iron_Type *t, bool behind) {
+    if (!t) return;
+    EmitCtx *ctx = r->ctx;
+    switch ((int)t->kind) {
+    case IRON_TYPE_ARRAY:
+        if (behind && !is_vector(t) && iron_type_has_columns(t->array.elem))
+            shput(ctx->rows_only, emit_mangle_name(t->array.elem->object.decl->name, ctx->arena), true);
+        reach(r, t->array.elem, behind);
+        return;
+    case IRON_TYPE_NULLABLE:
+        reach(r, t->nullable.inner, behind);
+        return;
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++) reach(r, t->tuple.elem_types[i], behind);
+        return;
+    case IRON_TYPE_PTR:
+        reach(r, t->ptr.pointee, true);
+        return;
+    case IRON_TYPE_RC:
+        reach(r, t->rc.inner, true);
+        return;
+    case IRON_TYPE_WEAK_RC:
+        reach(r, t->weak_rc.inner, true);
+        return;
+    case IRON_TYPE_VIEW:
+        reach(r, t->view.elem, true);
+        return;
+    case IRON_TYPE_FUNC:
+        for (int i = 0; i < t->func.param_count; i++) reach(r, t->func.param_types[i], true);
+        reach(r, t->func.return_type, true);
+        return;
+    case IRON_TYPE_INTERFACE: {
+        if (!ctx->iface_reg || !t->interface.decl || !iron_type_enter(&r->seen[1], t)) return;
+        ptrdiff_t at = shgeti(ctx->iface_reg->map, t->interface.decl->name);
+        const Iron_IfaceEntry *e = at >= 0 ? &ctx->iface_reg->map[at].value : NULL;
+        for (int i = 0; e && i < e->impl_count; i++)
+            if (e->impls[i].decl && iron_seen_enter(&r->seen[1], e->impls[i].decl))
+                reach_fields(r, e->impls[i].decl, true);
+        return;
+    }
+    case IRON_TYPE_OBJECT:
+        if (!is_plain_object(t) || t->object.elem || t->object.elem2) {
+            /* A map, a set, a Box, a lock or a channel, by what it holds. */
+            reach(r, t->object.elem, true);
+            reach(r, t->object.elem2, true);
+            return;
+        }
+        if (iron_type_enter(&r->seen[behind], t)) reach_fields(r, t->object.decl, behind);
+        return;
+    case IRON_TYPE_ENUM:
+        if (!t->enu.decl || !t->enu.decl->has_payloads || !t->enu.variant_payload_types ||
+            !iron_type_enter(&r->seen[behind], t))
+            return;
+        for (int j = 0; j < t->enu.decl->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[j];
+            for (int k = 0; t->enu.variant_payload_types[j] && k < ev->payload_count; k++)
+                reach(r, t->enu.variant_payload_types[j][k], behind || !payload_type(t, j, k));
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+/* A native of the standard library that is called with types its Iron
+ * declaration gives (emit_native_rows writes the function for it). */
+static const char *library_native(EmitCtx *ctx, const IronLIR_Func *fn) {
+    if (!fn || !fn->is_extern || fn->extern_c_name || fn->is_library_decl) return NULL;
+    const char *c_name = emit_mangle_func_name(fn->name, ctx->arena);
+    return c_name && emit_foreign_method_has_prototype(c_name) ? c_name : NULL;
+}
+
+static const Iron_Type *pointee(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_PTR ? t->ptr.pointee : NULL;
+}
+
+bool emit_shares_lists(const EmitCtx *ctx) {
+    return iron_lir_archive_abi() || ctx->module->library_init_count > 0;
+}
+
+void emit_find_rows_only(EmitCtx *ctx) {
+    Reach r = { .ctx = ctx };
+    iron_seen_init(&r.seen[0]);
+    iron_seen_init(&r.seen[1]);
+    const IronLIR_Module *module = ctx->module;
+    for (int i = 0; i < module->extern_decl_count; i++) {
+        const IronLIR_ExternDecl *ed = module->extern_decls[i];
+        if (!ed) continue;
+        reach(&r, ed->return_type, false);
+        for (int p = 0; p < ed->param_count; p++) reach(&r, ed->param_types[p], false);
+    }
+    bool to_c = module->extern_decl_count > 0 || emit_shares_lists(ctx);
+    for (int i = 0; i < module->func_count; i++) {
+        const IronLIR_Func *fn = module->funcs[i];
+        if (library_native(ctx, fn)) {
+            reach(&r, fn->return_type, false);
+            for (int p = 0; p < fn->param_count; p++) reach(&r, fn->params[p].type, false);
+        }
+        /* `Ptr.cast` hides from the declarations what C is given: both
+         * what the pointer was to and what it is said to be to. */
+        for (int b = 0; to_c && fn && b < fn->block_count; b++)
+            for (int k = 0; k < fn->blocks[b]->instr_count; k++) {
+                const IronLIR_Instr *in = fn->blocks[b]->instrs[k];
+                if (in->kind != IRON_LIR_CAST) continue;
+                const Iron_Type *to = pointee(in->type);
+                const Iron_Type *from = to ? pointee(emit_get_value_type((IronLIR_Func *)fn, in->cast.value))
+                                           : NULL;
+                if (!to || !from || iron_type_equals(to, from)) continue;
+                reach(&r, from, true);
+                reach(&r, to, true);
+            }
+    }
+    iron_seen_free(&r.seen[0]);
+    iron_seen_free(&r.seen[1]);
+}
+
+void emit_tell_rows_only(EmitCtx *ctx) {
+    if (!emit_shares_lists(ctx)) return;
+    for (int i = 0; i < (int)shlen(ctx->rows_only); i++)
+        iron_strbuf_appendf(&ctx->global_consts, "IRON_ROWS_ONLY(%s)\n", ctx->rows_only[i].key);
 }
 
 /* What a walk over a value does with each list it finds. */
@@ -558,9 +698,8 @@ void emit_native_rows(EmitCtx *ctx) {
     }
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
-        if (!fn || !fn->is_extern || fn->extern_c_name || fn->is_library_decl) continue;
-        const char *c_name = emit_mangle_func_name(fn->name, ctx->arena);
-        if (!c_name || !emit_foreign_method_has_prototype(c_name)) continue;
+        const char *c_name = library_native(ctx, fn);
+        if (!c_name) continue;
         Iron_Type **types = NULL;
         for (int p = 0; p < fn->param_count; p++) arrput(types, fn->params[p].type);
         Native n = { c_name, fn->param_count, fn->return_type, false };

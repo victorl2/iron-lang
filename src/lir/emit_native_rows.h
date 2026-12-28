@@ -10,6 +10,19 @@
 
 #include "lir/emit_helpers.h"
 
+/* Finds the element types whose lists C may reach in a way that is not
+ * converted at the call, behind an address or as what a function value given
+ * to C takes or returns, and notes them in ctx->rows_only: no list of them
+ * is kept in columns (#3650). Call before the types are written. */
+void emit_find_rows_only(EmitCtx *ctx);
+
+/* Whether lists cross between this build and another one, a library or the
+ * program that links it. The other build may be the one that gives them to
+ * C, so each build tells the runtime what it found, before any list is made
+ * (emit_tell_rows_only), and a list asks it for its layout. */
+bool emit_shares_lists(const EmitCtx *ctx);
+void emit_tell_rows_only(EmitCtx *ctx);
+
 /* Writes, for every native function of the module that is given or gives
  * back a list that may be kept in columns, a function of the same signature
  * that hands it rows, and notes it in ctx->native_rows. Call once, after

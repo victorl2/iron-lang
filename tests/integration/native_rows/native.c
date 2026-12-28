@@ -85,6 +85,67 @@ Maybe rowMakeMaybe(int64_t n) {
     return m;
 }
 
+/* What C reaches without being given it by value (#3650). */
+typedef struct { int64_t x, z; } Q;
+LIST(Q, Qs);
+LIST(Qs, Qss);
+typedef struct { int64_t id; Qs qs; } Q1;
+typedef struct { int64_t id; Q1 *in; } Q2;
+typedef struct Tree Tree;
+struct Tree { int tag; union { struct { Qs _0; } leaf; struct { Tree *_0; int64_t _1; } node; } data; };
+typedef struct { int tag; union { void *source; Q1 one; } data; } Face;
+typedef struct { Qs *ptr; int64_t len; } QView;
+
+static int64_t qsum(Qs qs) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < qs.count; i++) s = s * 100 + qs.items[i].x;
+    return s;
+}
+static Qs qmade(void) {
+    Qs qs;
+    memset(&qs, 0xff, sizeof qs);        /* C need not know what is in the padding */
+    qs.items = iron_mem_alloc(2 * sizeof(Q));
+    qs.count = qs.capacity = 2;
+    qs.align = 0;
+    qs.items[0] = (Q){ 5, 50 };
+    qs.items[1] = (Q){ 6, 60 };
+    return qs;
+}
+int64_t behindPointer(Q1 *h) { h->qs.items[0].z = 77; return qsum(h->qs); }
+int64_t behindHandle(Q1 *h) { return qsum(h->qs); }
+int64_t behindMaybe(Q1 *h) { return h ? qsum(h->qs) : -1; }
+int64_t behindWeak(Q1 *h) { return qsum(h->qs); }
+int64_t behindTwo(Q2 h) { return qsum(h.in->qs); }
+int64_t behindBox(Iron_FatPtr h) { return qsum(((Q1 *)h.addr)->qs); }
+int64_t behindTree(Tree t) { return qsum(t.data.node._0->data.leaf._0); }
+int64_t behindFace(Face f) { return qsum(f.data.one.qs); }
+int64_t behindView(QView v) { return qsum(v.ptr[0]) * 10 + v.len; }
+int64_t behindMap(struct { int64_t *keys; Qs *vals; uint8_t *st; int64_t count, used, cap; } m) {
+    for (int64_t i = 0; i < m.cap; i++)
+        if (m.st[i] == 1) return qsum(m.vals[i]);
+    return -1;
+}
+int64_t behindVoid(void *p) { return qsum(*(Qs *)p); }
+int64_t behindList(struct { Q1 **items; int64_t count, capacity; uint16_t align; } l) { return qsum(l.items[0]->qs); }
+int64_t calledForList(Iron_Closure c) {
+    Qs qs = ((Qs (*)(void *))c.fn)(c.env);
+    int64_t s = qsum(qs);
+    iron_mem_free(qs.items);
+    return s;
+}
+int64_t calledWithList(Iron_Closure c) {
+    Qs qs = qmade();
+    int64_t s = ((int64_t (*)(void *, Qs))c.fn)(c.env, qs);
+    iron_mem_free(qs.items);
+    return s;
+}
+Q1 *madeBehind(void) {
+    static Q1 h;
+    h.id = 1;
+    h.qs = qmade();
+    return &h;
+}
+
 /* The natives of the stand-in module `Rows` (see native_rows.py). */
 typedef struct { float x, y; } V;
 LIST(V, Vs);

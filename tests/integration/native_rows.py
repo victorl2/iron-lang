@@ -8,7 +8,8 @@ and take lists back from it. Each is built as it is and with `layout: soa`
 taken out: both must run and print the same, clean under valgrind when that
 is installed. The C side is native_rows/native.c.
 
-Four programs: `extern func`s; functions of raylib, called and as function
+Five programs: `extern func`s; lists C reaches behind an address or through a
+function value, which stay in rows (#3650); functions of raylib, called and as function
 values; a library that calls C, with the list in columns on either side; and
 the natives of a module `Rows` this test adds to a copy of the standard
 library, which take a list as `var` (none of the real ones takes a list of
@@ -19,6 +20,7 @@ usage: native_rows.py IRONC IRON SOURCE_DIR
 """
 import concurrent.futures
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -127,6 +129,81 @@ func main() {
     if maybe != null { show(maybe) }
 }
 """
+
+# What C reaches in a way no call converts (#3650): behind an address, or
+# as what a function value it calls takes and gives back. Each way has an
+# element type of its own, so that one way does not hide another: the C type of
+# the parameter (`@` is an object with the list `qs` in it, `$` the element),
+# and the expression given for it, where `h` is such an object and `qs` the
+# list. All print 102 and the way. The C is `<way>` in native.c.
+BEHIND = {
+    "behindPointer": ("*unchecked @", "Ptr.of(h)"),
+    "behindHandle": ("shared @", "shared @(1, qs.copy())"),
+    "behindMaybe": ("?*unchecked @", "Ptr.of(h)"),
+    "behindWeak": ("weak @", "handle.weak()", "    val handle = shared @(1, qs.copy())\n"),
+    "behindTwo": ("Two", "Two(1, shared @(1, qs.copy()))", "", "object Two {\n    val id: Int\n    val inner: shared @\n}\n"),
+    "behindBox": ("Box[@]", "Box(@(1, qs.copy()))"),
+    "behindTree": ("Tree", "Tree.Node(Tree.Leaf(qs.copy()), 1)", "", "enum Tree {\n    Leaf([$]),\n    Node(Tree, Int),\n}\n"),
+    "behindFace": ("Face", "face", "    val face: Face = @(1, qs.copy())\n", "threadsafe interface Face {\n    readonly func id() -> Int\n}\n"),
+    "behindView": ("View[[$]]", "lists.view()", "    val lists: [[$]] = [qs.copy()]\n"),
+    "behindVoid": ("*unchecked Void", "Ptr.cast[Void](Ptr.of(qs))"),
+    "behindList": ("[shared @]", "[shared @(1, qs.copy())]"),
+    "behindMap": ("Map[Int, [$]]", "map", "    var map: Map[Int, [$]] = Map()\n    map.put(1, qs.copy())\n"),
+    "calledForList": ("threadsafe func() -> [$]", "give$", "", "func give$() -> [$] {\n    val qs: [$, layout: soa] = [$(1, 10), $(2, 20)]\n    return qs\n}\n"),
+    "calledWithList": ("threadsafe func([$]) -> Int", "take$", "", """func take$(given: [$]) -> Int {
+    var all: [$, layout: soa] = [$(1, 10)]
+    for q in given { all.push(q) }
+    val more = given.copy()
+    return all.len() * 1000 + more[1].z + given[0].x
+}
+"""),
+}
+
+
+def behind():
+    """The program of the table, and what it prints. A last element type is
+    given by value only, and keeps its columns."""
+    types, body, says = "", "func main() {\n", ""
+    for i, (name, way) in enumerate(BEHIND.items()):
+        param, given, before, decl = (*way, "", "")[:4]
+        face = " impl Face" if name == "behindFace" else ""
+        method = "    readonly func id() -> Int { return self.n }\n" if face else ""
+        text = (f"object $ {{\n    val x: Int\n    val z: Int\n}}\nobject @{face} {{\n    val n: Int\n    val qs: [$]\n{method}}}\n"
+                f"{decl}extern func {name}(p: {param}) -> Int\nfunc run$() {{\n"
+                f"    val qs: [$, layout: soa] = [$(1, 10), $(2, 20)]\n"
+                + ("    val h = @(1, qs.copy())\n" if "(h)" in given else "") +
+                f"{before}    println(\"{name} {{{name}({given})}} {{qs[1].z}}\")\n"
+                + ("    println(\"{h.qs[0].z}\")\n" if name == "behindPointer" else "") + "}\n")
+        types += text.replace("$", f"Q{i}").replace("@", f"Holder{i}")
+        body += f"    runQ{i}()\n"
+        says += f"{name} {SAYS.get(name, 102)} 20\n" + ("77\n" if name == "behindPointer" else "")
+    types += """object Made {
+    val x: Int
+    val z: Int
+}
+object MadeHolder {
+    val n: Int
+    val qs: [Made]
+}
+extern func madeBehind() -> *unchecked MadeHolder
+object P {
+    val x: Int
+    val y: Float32
+    val z: Int
+}
+extern func rowSum(ps: [P]) -> Int
+"""
+    body += """    val made = madeBehind()
+    val mine: [Made, layout: soa] = [Made(1, 10)]
+    println("{made.qs[0].x} {made.qs[1].z} {made.qs.copy().len()} {mine[0].z}")
+    val ps: [P, layout: soa] = [P(1, Float32(1.5), 10)]
+    println("{rowSum(ps)}")
+}
+"""
+    return types + body, says + "5 60 2 10\n113\n"
+
+
+SAYS = {"behindView": 1021, "calledWithList": 3065}
 
 RAYLIB = """import raylib
 func inside(p: Vector2, ps: [Vector2]) -> Bool { return p.inside_polygon(ps) }
@@ -266,6 +343,46 @@ func main() {
 }
 """
 
+# A type that a library and its program share, where one of them gives C a
+# list of it behind a pointer and the other one keeps the list in columns.
+SHARED = """-- A library that hands C a list of its object behind a pointer.
+pub object Q {
+    pub val x: Int
+    pub val z: Int
+}
+pub object Holder {
+    pub val id: Int
+    pub val qs: [Q]
+}
+pub object Own {
+    pub val x: Int
+    pub val z: Int
+}
+pub object OwnHolder {
+    pub val id: Int
+    pub val qs: [Own]
+}
+extern func behindPointer(h: *unchecked Holder) -> Int
+pub func ask(h: Holder) -> Int {
+    val mine = Holder(h.id, h.qs.copy())
+    return behindPointer(Ptr.of(mine))
+}
+val kept: [Own, layout: soa] = [Own(1, 10), Own(2, 20)]
+pub func fresh() -> [Own] {
+    val all: [Own, layout: soa] = [Own(1, 10), Own(2, 20)]
+    return all
+}
+pub func early() -> [Own] { return kept.copy() }
+"""
+SHARED_USER = """extern func behindHandle(h: shared OwnHolder) -> Int
+func main() {
+    val qs: [Q, layout: soa] = [Q(1, 10), Q(2, 20)]
+    println("library {ask(Holder(1, qs.copy()))} {qs[1].z}")
+    println("program {behindHandle(shared OwnHolder(1, fresh()))}")
+    println("early {behindHandle(shared OwnHolder(1, early()))}")
+}
+"""
+
 # What the program of the issue prints, so that two wrong builds do not pass.
 RAYLIB_SAYS = "true true true\nfalse false 20\ntrue false\nfalse\n"
 
@@ -322,11 +439,21 @@ def main():
                     return f"{name}: valgrind: {out[:3000]}"
             return None
 
-        def library(name, text):
+        def behind_an_address():
+            text, says = behind()
+            failed = twins("behind", text, says=says) or twins("behind-release", text, flags=("--release",), says=says)
+            if failed:
+                return failed
+            # Only the element type that is given by value alone has columns.
+            rc, out = sh([ironc, "build", "--emit-c", "p.iron"], work / "behind", env)
+            made = [c for f in (work / "behind").rglob("p.c") for c in re.findall(r"(\w+)_create_soa\(void\)", f.read_text())]
+            return None if made == ["Iron_List_Iron_P"] else f"behind: lists in columns: {made} {out[:500] if rc else ''}"
+
+        def library(name, text, source=LIBRARY):
             lib = work / f"{name}-lib"
             (lib / "src").mkdir(parents=True)
             (lib / "iron.toml").write_text('[package]\nname = "sums"\nversion = "0.1.0"\ntype = "lib"\n')
-            (lib / "src/lib.iron").write_text(LIBRARY)
+            (lib / "src/lib.iron").write_text(source)
             rc, out = sh([iron, "build"], lib, env)
             if rc:
                 return f"{name}: the library does not build\n{out[:3000]}"
@@ -334,8 +461,7 @@ def main():
             packed = '-- @file: "sums.iron-stub" @line: 1 @lines: %d\n%s-- @file: "app.iron" @line: 1\n%s' \
                 % (stub.count("\n"), stub, text)
             got = run(name, packed, env, (f"-L{lib / 'target'}", "-lsums"))
-            want = run(name + "-rows", (LIBRARY + text.replace("extern func rowNamed", "\nextern func rowNamed"))
-                       .replace(SOA, ""))
+            want = run(name + "-rows", (source + "\n" + text).replace(SOA, ""))
             return None if got == want and not want[0] else f"{name}: {got}\nas one program, in rows: {want}"
 
         def held():
@@ -349,6 +475,8 @@ def main():
             lambda: twins("raylib", RAYLIB, says=RAYLIB_SAYS),
             lambda: library("library", LIBRARY_USER),
             lambda: library("library-columns", LIBRARY_USER.replace("val mine: [P, layout: soa]", "val mine: [P]")),
+            lambda: library("shared", SHARED_USER, SHARED),
+            behind_an_address,
             lambda: twins("var", VAR, rows_env),
             held,
         ]

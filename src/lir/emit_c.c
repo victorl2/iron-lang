@@ -815,6 +815,9 @@ static void emit_new_list_layout(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
     emit_indent(sb, ind);
     emit_val(sb, result);
     if (src) iron_strbuf_appendf(sb, ".soa = (%s).soa;\n", src);
+    else if (emit_shares_lists(ctx))
+        iron_strbuf_appendf(sb, ".soa = iron_columns_kept(\"%s\");\n",
+                            emit_mangle_name(rt->array.elem->object.decl->name, ctx->arena));
     else     iron_strbuf_appendf(sb, ".soa = true;\n");
 }
 
@@ -23146,6 +23149,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * for the skip-list and hir_to_lir contract. */
     emit_foreign_method_prototypes(&ctx);
     emit_native_rows(&ctx);
+    emit_tell_rows_only(&ctx);
     emit_library_init_prototypes(&ctx);
 
     if (ctx.prototypes.len > 0) {
