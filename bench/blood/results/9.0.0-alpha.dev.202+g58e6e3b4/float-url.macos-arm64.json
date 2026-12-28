@@ -1,0 +1,252 @@
+{
+ "schema": "iron-bench.receipt.v1",
+ "suite": "float-url",
+ "title": "Parsing decimals",
+ "iron_version": "9.0.0-alpha.dev.202+g58e6e3b4",
+ "captured_at": "2026-12-28T03:23:14Z",
+ "measurement_tier": "exploratory",
+ "gates": [
+  {
+   "name": "parity",
+   "required": "every program prints the same bytes",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "order",
+   "required": "ABBA",
+   "observed": "ABBA",
+   "ok": true
+  },
+  {
+   "name": "runs",
+   "required": ">= 10",
+   "observed": 10,
+   "ok": true
+  },
+  {
+   "name": "lock",
+   "required": "one session at a time",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "load before each workload",
+   "required": "<= 0.5",
+   "observed": 5.3,
+   "ok": false
+  },
+  {
+   "name": "processors busy with other work",
+   "required": "<= 0.5",
+   "observed": 1.7,
+   "ok": false
+  },
+  {
+   "name": "mains power",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "cycles on performance cores",
+   "required": ">= 0.95",
+   "observed": 0.9991,
+   "ok": true
+  }
+ ],
+ "machine": {
+  "cpu": "Apple M5",
+  "architecture": "arm64",
+  "system": "macOS",
+  "system_version": "26.5.1",
+  "processors": 10,
+  "memory_bytes": 34359738368
+ },
+ "session": {
+  "runner": "sampler_macos",
+  "order": "ABBA",
+  "runs": 10,
+  "warmup": 3,
+  "locked": true,
+  "pinned_cpu": null,
+  "mains_power": true,
+  "counters": "user and kernel mode"
+ },
+ "programs": {
+  "fast_float": {
+   "name": "fast_float",
+   "role": "reference",
+   "language": "C++",
+   "binary": "bin/float_fast_float",
+   "flags": "-O3 -std=c++17 -mcpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.1",
+   "compiler": "clang 23.1.2",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 67992,
+   "sha256": "14bb3fee19e35f07d9de9f46845df3002ba3b4216350aa2916fef9df42a93f1f"
+  },
+  "blood": {
+   "name": "Blood",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/float_blood_thin",
+   "flags": "blood build --release --lto=thin",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 234648,
+   "sha256": "40cc01e6aaa5d184e873e0ef440cef2a3d8a9cd595abb07b0f2b05e799091d90"
+  },
+  "iron": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_floats",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "compiler": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 426216,
+   "sha256": "6e7d074820b6354968bfc757b755b5bda5d97071987182e5ef4f2fe6bb78578d"
+  }
+ },
+ "workloads": [
+  {
+   "id": "floats-canada",
+   "title": "111,126 decimals of canada.txt",
+   "repeat": 20,
+   "inputs": [
+    {
+     "name": "canada.txt",
+     "bytes": 2138804,
+     "sha256": "157834558e841b454a507d76f1744136afb192db4006a532205bb5defcbe93a0"
+    }
+   ],
+   "caveats": [
+    "Iron splits the file into Strings once and parses those; the others keep one buffer and views of it"
+   ],
+   "load_before": 5.3,
+   "other_cpu": 1.7,
+   "parity": {
+    "ok": true,
+    "sha256": "c346c28cb3eb87a7ea0b1b0f8897abc0789f2bbe5c337b1598ec1ab92051aa85",
+    "stdout_bytes": 56
+   },
+   "results": {
+    "fast_float": {
+     "command": "bin/float_fast_float --iters 20 data/canada.txt",
+     "hot_path": {
+      "written_in": "C++",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [24805875, 24773791, 24430875, 26349583, 24706792, 24373875, 24638208, 24517042, 25050291, 25143375],
+      "user_ns": [23843000, 23734000, 23471000, 25026000, 23627000, 23434000, 23626000, 23563000, 24017000, 24076000],
+      "sys_ns": [620000, 665000, 601000, 986000, 714000, 612000, 653000, 607000, 655000, 684000],
+      "peak_rss_bytes": [3620864, 3637248, 3637248, 3637248, 3637248, 3637248, 3637248, 3637248, 3637248, 3637248],
+      "instructions": [652894075, 652809646, 652673024, 653243909, 652843811, 652789710, 653009560, 652886327, 652991591, 653009490],
+      "cycles": [104021710, 103995726, 103842481, 105296758, 104102897, 103389214, 104157435, 103163499, 103252383, 103951788],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9991]
+     },
+     "wall_ns_median": 24740291.5,
+     "user_ns_median": 23680500.0,
+     "sys_ns_median": 654000.0,
+     "peak_rss_bytes_median": 3637248.0,
+     "instructions_median": 652890201.0,
+     "cycles_median": 103973757.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [24517042.0, 25050291.0]
+    },
+    "blood": {
+     "command": "bin/float_blood_thin --iters 20 data/canada.txt",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [20182334, 18763458, 18781750, 18799834, 19793000, 18385125, 19045834, 18754791, 18942167, 18925417],
+      "user_ns": [18915000, 17822000, 17714000, 17800000, 18741000, 17503000, 17924000, 17817000, 17869000, 17920000],
+      "sys_ns": [1101000, 633000, 720000, 626000, 665000, 569000, 770000, 596000, 691000, 641000],
+      "peak_rss_bytes": [3817472, 3817472, 3817472, 3817472, 3817472, 3817472, 3817472, 3817472, 3817472, 3817472],
+      "instructions": [403248957, 402760730, 402729266, 402744353, 402838068, 402689249, 402888572, 402825530, 402954206, 402888603],
+      "cycles": [79912442, 78747051, 79596465, 78356130, 78924584, 78095437, 79262133, 78154083, 78751101, 78478885],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 18862625.5,
+     "user_ns_median": 17845500.0,
+     "sys_ns_median": 653000.0,
+     "peak_rss_bytes_median": 3817472.0,
+     "instructions_median": 402831799.0,
+     "cycles_median": 78749076.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [18763458.0, 19287375.0]
+    },
+    "iron": {
+     "command": "bin/iron_floats data/canada.txt 20",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/runtime/iron_string.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [65355750, 62279416, 63668542, 61389375, 61262083, 63159000, 61076458, 62444250, 64000500, 67261334],
+      "user_ns": [64089000, 60716000, 62234000, 59973000, 59618000, 60362000, 59678000, 61075000, 61495000, 65068000],
+      "sys_ns": [878000, 1091000, 902000, 887000, 1353000, 2291000, 967000, 856000, 1130000, 1582000],
+      "peak_rss_bytes": [9715712, 9715712, 9715712, 9699328, 9699328, 9732096, 9715712, 9715712, 9715712, 9699328],
+      "instructions": [1738500551, 1739422626, 1738458050, 1738525702, 1739217788, 1740563125, 1738535666, 1738511923, 1739440302, 1740317024],
+      "cycles": [280735618, 264372828, 270799154, 259294253, 258977329, 262009000, 258762901, 263150378, 265958803, 281307643],
+      "performance_core_share": [1.0, 1.0, 1.0, 0.9999, 1.0, 1.0, 1.0, 1.0, 0.9994, 0.9998]
+     },
+     "wall_ns_median": 62801625.0,
+     "user_ns_median": 60895500.0,
+     "sys_ns_median": 1029000.0,
+     "peak_rss_bytes_median": 9715712.0,
+     "instructions_median": 1738876727.0,
+     "cycles_median": 263761603.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [61389375.0, 64257375.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "fast_float",
+     "ratio": 0.3939,
+     "ci95": [0.3837, 0.4033],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.3755
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.3004,
+     "ci95": [0.2935, 0.3088],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.2317
+    },
+    {
+     "of": "blood",
+     "against": "fast_float",
+     "ratio": 1.3116,
+     "ci95": [1.2936, 1.3257],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.6208
+    }
+   ]
+  }
+ ]
+}

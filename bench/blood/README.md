@@ -3,19 +3,20 @@
 [Blood](https://blood-lang.org) is a systems language that publishes
 benchmarks of its standard library and tools. These are the ones it features
 most, with an Iron program for each: the same input, the same work, one
-thread, and the same bytes printed. The figures are in
-[RESULTS.md](RESULTS.md).
+thread, and the same bytes printed. The figures are the receipts in
+`results/`, [METHOD.md](METHOD.md) says how they are taken, and
+[RESULTS.md](RESULTS.md) has the notes of earlier runs.
 
 ```sh
 IRONC=build/ironc BLOOD=/path/to/blood bench/blood/run.sh            # everything
-bench/blood/run.sh --only "log " --runs 31                           # some cases
+bench/blood/run.sh --only log- --runs 31                             # some cases
 ```
 
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
-`SHA256SUMS`, builds every program, and measures. It needs clang or gcc,
-Python 3, git, curl and unzip; `rg` and `jq` are measured too when they are
-on `PATH`. It is run by hand and is not a test.
+`SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
+run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
 installer takes `--version 0.0.25 --root DIR`. The archive for macOS arm64 has the
@@ -66,8 +67,8 @@ and the two web targets do not produce the same kind of module.
 
 ## Files
 
-`cases.py` lists the commands of every case; `measure.py` runs them in turn,
-so that a slow moment of the machine falls on all of them, stops when the
-outputs of a case differ, and prints the table. `gen_corpus.py` writes the
-log and the records of Blood's command-line suite (`cli-suite-corpus-v3`),
-byte for byte.
+`suites.py` lists the programs and the commands of every suite; `capture.py`
+runs them and prints the tables or writes the receipts; `stats.py` and
+`gates.py` hold what it computes, and `validate_receipts.py` checks it.
+`gen_corpus.py` writes the log and the records of Blood's command-line suite
+(`cli-suite-corpus-v3`), byte for byte.
