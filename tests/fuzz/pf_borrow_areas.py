@@ -56,6 +56,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            behind a `shared` handle or not, carried as it is or in an
            object; drawn only when PF_BORROW_AREAS names it.
 
+  paths     a condition tested more than once: a pointer carried into a
+            holder, its storage ended and the holder read, each under the
+            condition, its negation, another one or none, in a function or
+            in the turns of a loop (#3339); drawn only when PF_BORROW_AREAS
+            names it.
+
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
            through helpers that share them out, a chain of helpers or two
@@ -13616,6 +13622,110 @@ OWN['viewnames'] = area_viewnames
 OWN['vieworigin'] = area_vieworigin
 OWN['viewrepoint'] = area_viewrepoint
 OWN['viewglobal'] = area_viewglobal
+
+
+def area_paths(g):
+    """A condition that is tested more than once (#3339): a pointer is
+    carried into a holder, its storage ends and the holder is read, each
+    under a test of the same `val`, comparison or loop variable, of its
+    negation, of another one, or under none. A condition over a `var` that
+    is assigned on the way selects nothing. The reference model runs each
+    path by itself, so with one condition the verdict must be exact."""
+    g.family = 'life'
+    b = Body()
+    turns = g.chance(0.35)
+    two = g.chance(0.4)
+    names = ['go'] + (['other'] if two else [])
+    h = g.pick('q', 'hub_f', 'hub_m', 'box', 'box', 'list')
+    storage = g.pick('block', 'heap', 'arena')
+    g.tag('paths', storage, h, 'turns' if turns else 'once', 'two' if two else 'one')
+    outside = g.chance(0.5) if turns else True   # the conditions are the function's
+    changes = g.chance(0.15)        # a condition over a `var` that is assigned
+    changing = [None]
+    if changes:
+        g.tag('changes')
+
+    def conditions():
+        for n in names:
+            form = g.pick('call', 'compare', 'compare')
+            if form == 'call' or n == 'other':
+                b.line(f'{"var" if changes and n == "go" else "val"} {n} = cond({g.k()}{" + i" if turns and not outside else ""})')
+                tests[n] = n
+            elif turns and not outside:
+                changing.clear()
+                tests[n] = f'i {g.pick("==", "<")} {g.pick(1, 2)}'
+            else:
+                b.line(f'{"var" if changes else "val"} n = {g.k()}')
+                tests[n] = f'n < {g.k()}'
+        if changes and changing:
+            changing[0] = 'go = not go' if tests['go'] == 'go' else f'n = {g.k()}'
+
+    def test(name=None):
+        t = tests[name or g.pick(*names)]
+        kind = g.pick('is', 'not', 'not')
+        if two and g.chance(0.2):
+            t = f'{tests["go"]} and {tests["other"]}'
+        if kind == 'is':
+            return t
+        return f'not ({t})' if ' ' in t else f'not {t}'
+
+    def under(p, write):
+        if not g.chance(p):
+            write()
+            return
+        t = test()
+        b.open(f'if {t}')
+        write()
+        if g.chance(0.15):
+            b.close(' else {')
+            b.depth += 1
+            b.line('println("other way")')
+        b.close()
+
+    def read():
+        g.use(b, h, 'here')
+
+    tests = {}
+    if outside:
+        conditions()
+    g.holder_decl(b, h)
+    b.line(f'val live = Cell({g.rng.randrange(100, 199)})')
+    under(0.3 if outside else 0.0, lambda: g.store(b, h, 'live'))
+    if turns:
+        b.open(f'for i in range({g.pick(2, 3)})')
+        if not outside:
+            conditions()
+        if g.chance(0.5):
+            under(0.9, read)
+    if storage == 'block':
+        b.open('')
+        b.line(f'val c = Cell({g.rng.randrange(1, 99)})')
+    elif storage == 'heap':
+        b.line(f'val c = heap Cell({g.rng.randrange(1, 99)})')
+    else:
+        b.line('val a = Arena(4096)')
+        b.line(f'val c = heap(in: a) Cell({g.rng.randrange(1, 99)})')
+    under(0.85, lambda: g.store(b, h, 'c'))
+    if storage == 'block':
+        b.close()
+    elif storage == 'heap':
+        under(0.4, lambda: b.line('free c'))
+    else:
+        under(0.4, lambda: b.line('a.reset()'))
+    if changes and changing:
+        b.line(changing[0])
+    if g.chance(0.25):
+        under(0.8, lambda: g.store(b, h, 'live'))
+    for _ in range(g.pick(1, 1, 2)):
+        under(0.9, read)
+    if turns:
+        b.close()
+        if g.chance(0.3):
+            under(0.8 if outside else 0.0, read)
+    return b
+
+
+OWN['paths'] = area_paths
 
 
 def choose(g):

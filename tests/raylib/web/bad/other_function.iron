@@ -1,0 +1,15 @@
+-- error: E0703
+-- error: move the loop to `main`
+import raylib
+
+func play() {
+    while not Window.should_close() {
+        Draw.begin()
+        Draw.end()
+    }
+}
+
+func main() {
+    Window.init(64, 48, "play")
+    play()
+}
