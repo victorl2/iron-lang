@@ -774,7 +774,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* (One that left its array by value is known by its bytes, which are
      * gathered for the question, #3104.) */
     if (od->is_nocopy)
-        SOA("  if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) {\n"
+        SOA("  if (IRON_LENT_GUARDS()) {\n"
             "    $ v = @_read(self, i);\n"
             "    if (iron_lent_gone_changes((const void *)&v, sizeof v)) return true;\n  }\n");
     EACH iron_strbuf_appendf(sb,
@@ -873,7 +873,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     if (drop)
         SOA("static inline void @_drop_ref($ *p) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { $_drop(p); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
@@ -882,7 +882,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
              * for `to`, #2805) */
             "static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to, slot); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "*to = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, to); "
@@ -2569,7 +2569,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
          * of the place by its name (`$lent_changed_whole`, #2938). */
         if (emit_impl_lent_single(ctx, im)) {
             if (cols)
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
                                     cols, iface_mangled, member);
             else
