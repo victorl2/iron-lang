@@ -43,6 +43,53 @@ in Blood on both searches of the log, and is slower than Blood everywhere
 else: 1.4 to 4.7 times. It is faster than ripgrep on both searches and than jq
 on the filter, with programs that do only the one job.
 
+## After the work on JSON and floats
+
+Measured later on 2026-12-27 on the same Apple M5 (macOS 26.5) with a load of 8.8:
+Iron at 93308384 with #3287 (character count), #3288 and #3328
+(`String.to_float`), #3330 (calls of library natives) and #3331 (`JsonReader`
+reads the text). 21 runs after 2 warm-ups, the programs unchanged, the same
+output.
+
+| Case | Blood ms | Iron ms | Ratio | Faster | Blood M instr | Iron M instr | Blood M cycles | Iron M cycles | Iron peak MB |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| json filter | 15.09 (bjq) | 21.20 | 0.71 | Blood | 226.9 | 408.6 | 63.2 | 91.3 | 17.1 |
+| json filter, same program | 18.43 | 21.20 | 0.87 | Blood | 281.2 | 408.6 | 80.5 | 91.3 | 17.1 |
+| json stream gsoc-2018 | 59.36 | 74.79 | 0.79 | Blood | 493.9 | 775.7 | 250.8 | 314.3 | 5.6 |
+| json stream twitter | 33.22 | 50.31 | 0.66 | Blood | 490.7 | 812.0 | 137.4 | 206.4 | 2.7 |
+| json stream citm_catalog | 24.61 | 31.12 | 0.79 | Blood | 353.3 | 614.3 | 94.5 | 119.5 | 3.8 |
+| json stream canada | 30.00 | 48.76 | 0.62 | Blood | 660.2 | 1337.5 | 118.7 | 190.4 | 4.1 |
+| floats canada | 20.76 | 21.35 | 0.97 | tie | 404.3 | 477.0 | 80.1 | 81.4 | 9.7 |
+
+Each change alone and together, median ms of 9 runs in one session. "Before"
+is Iron with #3288:
+
+| Case | Before | #3328 | #3330 | #3331 | #3330 and #3331 | all |
+|---|---:|---:|---:|---:|---:|---:|
+| json filter | 65.8 | 66.3 | 65.9 | 26.9 | 24.8 | 21.2 |
+| json stream gsoc-2018 | 82.5 | 82.6 | 81.7 | 80.4 | 76.9 | 73.5 |
+| json stream twitter | 70.2 | 69.7 | 66.8 | 51.6 | 45.9 | 46.4 |
+| json stream citm_catalog | 37.5 | 37.2 | 35.7 | 34.2 | 28.7 | 29.1 |
+| json stream canada | 67.6 | 67.6 | 66.9 | 60.7 | 44.8 | 44.0 |
+| floats canada | 34.1 | 22.4 | 34.0 | 22.6 | 22.6 | 19.3 |
+
+#3331 is built on #3328, so its columns include it. "All" adds #3287 and comes
+from another session of 11 runs at a load of 3.3, which is why it differs from
+the first table. The last step of the floats row appears only with #3287;
+#3330 does not change that row.
+
+What is left:
+
+- The check of the whole document before the first read: 6 ms of gsoc-2018,
+  7.6 of twitter, 5.1 of citm_catalog and 18.2 of canada (timed on its own),
+  and about a fifth of the instructions of the filter (counted on x86-64). Blood checks as it reads. Whether Iron should offer that too is
+  #3332.
+- gsoc-2018 is mostly the FNV-1a hash of the driver, one byte after another in
+  both programs: 59 MB at 4 cycles a byte are about 236 M cycles, of Blood's
+  251 M.
+- A String of its own for every key and every string that is read, and the
+  steps of the reader: a call for each.
+
 ## All figures
 
 Instructions and cycles are the median of 3 runs of `/usr/bin/time -l`, whole
@@ -106,8 +153,8 @@ Sizes at level 6: Iron 68.22 MB, Blood 66.79 MB, libdeflate 67.51 MB, of
 |---|---|---|
 | log count, log regex | every chunk read from a file had its characters counted a byte at a time | #3276, fixed by #3287 |
 | log regex | `bgrep` looks for a rare literal of the pattern and reads lines only around a hit; the hand-written search reads every line. The same program in Blood takes as long as in Iron. Iron has no regular expressions | #3291 |
-| json filter, json stream | `JsonReader` scans the document and copies every key and string before the first read; list pins in `skip`; digits read one at a time | #3280 |
-| floats | the text was read twice, the second time by `strtod` | #3277, halved by #3288 |
+| json filter, json stream | `JsonReader` scans the document and copies every key and string before the first read; list pins in `skip`; digits read one at a time | #3280, fixed by #3331 |
+| floats | the text was read twice, the second time by `strtod` | #3277, halved by #3288, a tie with #3328 and #3287 |
 | inflate | the CRC-32 came from tables | #3278, fixed by #3289 |
 | inflate, deflate | zlib's streaming decoder and match finder against ones written for whole buffers | #3279 |
 
