@@ -15580,22 +15580,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
             if (pib && payload_count > 0 && adt_ev->payload_count > 0) {
                 for (int pi = 0; pi < payload_count && pi < adt_ev->payload_count; pi++) {
-                    if (pib[pi]) {
+                    if (pib[pi] && hmgeti(ctx->boxed_early, instr->construct.field_vals[1 + pi]) < 0) {
                         Iron_Type ***vpt_box = instr->construct.type->enu.variant_payload_types;
                         const char *field_type = (vpt_box && vpt_box[variant_idx] && vpt_box[variant_idx][pi])
                             ? emit_type_to_c(vpt_box[variant_idx][pi], ctx) : "void";
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "%s *__box_%u_%d = (%s *)iron_mem_alloc(sizeof(%s));\n",
-                            field_type, (unsigned)instr->id, pi, field_type, field_type);
-                        /* FIX-02 Phase 67-02: OOM guard on boxed ADT field */
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb,
-                            "if (!__box_%u_%d) iron_oom_abort(\"emit_c boxed ADT\");\n",
-                            (unsigned)instr->id, pi);
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "*__box_%u_%d = ", (unsigned)instr->id, pi);
+                        iron_strbuf_appendf(sb, "%s *__box_%u_%d = %s_cell(",
+                            field_type, (unsigned)instr->id, pi, field_type);
                         emit_expr_to_buf(sb, instr->construct.field_vals[1 + pi], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
+                        iron_strbuf_appendf(sb, ");\n");
                     }
                 }
             }
@@ -18211,6 +18204,50 @@ static bool emit_loop_conflicts_with_split(EmitStructuredLoop *loop,
     return false;
 }
 
+/* A child of a recursive value (`Tree.Node(build(d), build(d))`) moves into
+ * its cell as soon as the call has returned it, not when the parent is
+ * built: the cell then lies beside the child's own cells, allocated just
+ * before it, and a walk or a drop of a large tree reads memory in order.
+ * Only when the parent, later in the same block, is the one use of the
+ * child: nothing leaves the function between the two, so nothing else has
+ * the child to release. */
+static void emit_box_early(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                           IronLIR_Block *block, int ii) {
+    IronLIR_Instr *in = block->instrs[ii];
+    Iron_Type *t = in->type;
+    if (in->kind != IRON_LIR_CALL || in->id == IRON_LIR_VALUE_INVALID || !t ||
+        t->kind != IRON_TYPE_ENUM || !t->enu.payload_is_boxed || !ctx->opt_info ||
+        !ctx->opt_info->use_counts || hmgeti(ctx->inline_eligible, in->id) >= 0)
+        return;
+    ptrdiff_t ui = hmgeti(ctx->opt_info->use_counts, in->id);
+    if (ui < 0 || ctx->opt_info->use_counts[ui].value != 1) return;
+    for (int j = ii + 1; j < block->instr_count; j++) {
+        IronLIR_Instr *c = block->instrs[j];
+        if (c->kind != IRON_LIR_CONSTRUCT || !c->construct.type ||
+            c->construct.type->kind != IRON_TYPE_ENUM || !c->construct.type->enu.payload_is_boxed ||
+            c->construct.field_count < 2 || hmgeti(ctx->inline_eligible, c->id) >= 0)
+            continue;
+        IronLIR_Instr *tag = emit_def_instr(fn, c->construct.field_vals[0]);
+        Iron_EnumDecl *ed = c->construct.type->enu.decl;
+        if (!ed || !tag || tag->kind != IRON_LIR_CONST_INT || tag->const_int.value < 0 ||
+            tag->const_int.value >= ed->variant_count)
+            continue;
+        int vi = (int)tag->const_int.value;
+        bool *boxed = c->construct.type->enu.payload_is_boxed[vi];
+        Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[vi];
+        for (int k = 0; boxed && ev && k < ev->payload_count && k + 1 < c->construct.field_count; k++) {
+            if (c->construct.field_vals[k + 1] != in->id || !boxed[k]) continue;
+            const char *tc = emit_type_to_c(t, ctx);
+            emit_indent(sb, ctx->indent);
+            iron_strbuf_appendf(sb, "%s *__box_%u_%d = %s_cell(", tc, (unsigned)c->id, k, tc);
+            emit_val(sb, in->id);
+            iron_strbuf_appendf(sb, ");\n");
+            hmput(ctx->boxed_early, in->id, true);
+            return;
+        }
+    }
+}
+
 static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
                                  EmitCtx *ctx, EmitStructuredLoop *loops,
                                  EmitStructuredLoop *loop, bool *emitted);
@@ -18257,6 +18294,7 @@ static void emit_structured_member_block(Iron_StrBuf *sb, IronLIR_Func *fn,
             }
         } else {
             emit_instr(sb, in, fn, ctx);
+            emit_box_early(sb, fn, ctx, blk, ii);
         }
     }
 }
@@ -19571,6 +19609,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         /* Reset per-function inlining maps */
         hmfree(ctx->inline_eligible);
         ctx->inline_eligible = NULL;
+        hmfree(ctx->boxed_early);
+        ctx->boxed_early = NULL;
         hmfree(ctx->value_block);
         ctx->value_block = NULL;
 
@@ -21033,6 +21073,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         } else {
             for (int ii = 0; ii < block->instr_count; ii++) {
                 emit_instr(sb, block->instrs[ii], fn, ctx);
+                emit_box_early(sb, fn, ctx, block, ii);
             }
         }
     }

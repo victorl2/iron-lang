@@ -99,6 +99,24 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The cells of enum variants without payload. A payload that is the enum
+ * itself is kept in a cell of its own (`Node(Tree, Tree)`); the cell of a
+ * variant such as `Tree.Empty` holds nothing but its tag, so every value
+ * points at one constant cell for that tag instead of allocating. The table
+ * is the program's, whatever library built the value: a cell in it is
+ * recognised by its address, and is never written or freed. The tag is the
+ * first member of every enum with payloads (`enum`, four bytes). */
+#define IRON_UNIT_CELL_TAGS  32
+#define IRON_UNIT_CELL_BYTES 64
+typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
+extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
+#define IRON_UNIT_CELL_FITS(T, t) \
+    (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
+     (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
+static inline bool iron_is_unit_cell(const void *cell) {
+    return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);
+}
 
 /* ── List element borrows (#543) ─────────────────────────────────────────
  * A call that receives a pointer into a growable list's element (`f(&xs[i])`,

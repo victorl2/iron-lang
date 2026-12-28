@@ -3665,7 +3665,7 @@ static void emit_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                 snprintf(pb, cap + 256, "%s.data.%s._%d", b, variant_c, k);
                 if (boxed) {
                     iron_strbuf_appendf(&arm, "        if ((const void *)%s != (const void *)%s) "
-                                              "return false;\n        if (%s) *owns = true;\n", pa, pb, pb);
+                                              "return false;\n        if (%s && !iron_is_unit_cell(%s)) *owns = true;\n", pa, pb, pb, pb);
                     continue;
                 }
                 Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
@@ -5830,6 +5830,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
 
     /* Per-function residuals (may already be freed, but safe to call on NULL) */
     hmfree(ctx->adt_boxed_allocas);
+    hmfree(ctx->boxed_early);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */

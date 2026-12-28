@@ -56,6 +56,14 @@ target_link_libraries(test_value_range iron_compiler unity)
 add_test(NAME test_value_range COMMAND test_value_range)
 set_tests_properties(test_value_range PROPERTIES LABELS "lir;optimization")
 
+if(Python3_EXECUTABLE)
+    add_test(NAME test_lir_recursive_enum_cells
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_recursive_enum_cells.py
+                $<TARGET_FILE:ironc>
+                ${CMAKE_SOURCE_DIR}/tests/integration/v4/regressions/recursive_enum_unit_cells.iron)
+    set_tests_properties(test_lir_recursive_enum_cells PROPERTIES LABELS "lir")
+endif()
+
 # ── Phase 29 Atomic Refcount Elision — phase29-invariant Wave 0 RED anchors ──
 # These two harnesses fail to LINK against iron_compiler until Plans 02/03 add
 # func_summary.c (iron_lir_compute_func_summaries et al.) and the
