@@ -1,56 +1,49 @@
 import {useEffect, useRef} from 'react';
 import {usePrefersReducedMotion} from './usePrefersReducedMotion';
 
-const lifetime = 950;
+const lifetime = 540;
+const size = 240;
 const ignore = 'a, button, input, select, textarea, summary, label, pre, code, [contenteditable], [role="tab"]';
 
-function strike(x: number, y: number) {
-  // Hot filings cool quickly. Faster fragments leave longer trails.
-  const sparks = Array.from({length: 18}, () => {
-    const angle = Math.random() * Math.PI * 1.22 - 0.11 * Math.PI;
-    const speed = 65 + Math.random() * 370;
+function filings(count: number) {
+  return Array.from({length: count}, () => {
+    const angle = Math.random() * Math.PI * 1.13 - 0.065 * Math.PI;
+    const speed = 58 + Math.random() * 126;
     return {
       dx: Math.cos(angle) * speed,
       dy: -Math.sin(angle) * speed,
-      life: 220 + Math.random() * 510,
-      width: 0.6 + Math.random() * 1.45,
+      life: 230 + Math.random() * 300,
+      width: 0.6 + Math.random() * 0.8,
     };
   });
-  return {x, y, sparks, born: performance.now()};
 }
 
-function paint(ctx: CanvasRenderingContext2D, hit: ReturnType<typeof strike>, elapsed: number) {
+function paint(ctx: CanvasRenderingContext2D, sparks: ReturnType<typeof filings>, elapsed: number) {
   const t = elapsed / lifetime;
-  const radius = Math.hypot(ctx.canvas.width, ctx.canvas.height) * (1 - (1 - t) ** 2);
-  ctx.save();
-  ctx.translate(hit.x, hit.y);
-
-  // A broad pulse of heat crosses the page behind the type.
-  const heat = ctx.createRadialGradient(0, 0, 0, 0, 0, radius + 90);
-  heat.addColorStop(0, 'rgba(255,109,38,.08)');
-  heat.addColorStop(0.48, 'rgba(255,91,23,.045)');
-  heat.addColorStop(0.72, 'rgba(247,82,12,.14)');
+  const radius = 28 + 87 * (1 - (1 - t) ** 2);
+  const heat = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+  heat.addColorStop(0, 'rgba(255,109,38,.052)');
+  heat.addColorStop(0.62, 'rgba(247,82,12,.027)');
   heat.addColorStop(1, 'rgba(223,53,0,0)');
   ctx.globalAlpha = (1 - t) ** 2;
   ctx.fillStyle = heat;
-  ctx.fillRect(-hit.x, -hit.y, ctx.canvas.width, ctx.canvas.height);
+  ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
 
   const seconds = elapsed / 1000;
-  for (const spark of hit.sparks) {
+  for (const spark of sparks) {
     const age = elapsed / spark.life;
     if (age >= 1) continue;
     const x = spark.dx * seconds;
-    const y = spark.dy * seconds + 420 * seconds ** 2;
-    const trail = 0.025 * (1 - age);
+    const y = spark.dy * seconds + 155 * seconds ** 2;
+    const trail = 0.026 * (1 - age);
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x - spark.dx * trail, y - (spark.dy + 840 * seconds) * trail);
-    ctx.globalAlpha = 1 - age;
+    ctx.lineTo(x - spark.dx * trail, y - (spark.dy + 310 * seconds) * trail);
+    ctx.globalAlpha = 0.82 * (1 - age);
     ctx.lineWidth = spark.width;
-    ctx.strokeStyle = age < 0.12 ? '#fff2c6' : age < 0.34 ? '#ffae51' : '#ff5d15';
+    ctx.strokeStyle = age < 0.26 ? '#ffb56e' : '#ff6b2c';
     ctx.stroke();
   }
-  ctx.restore();
 }
 
 export function Forge() {
@@ -66,44 +59,45 @@ export function Forge() {
     if (!ctx) return;
     let frame = 0;
     let glow: Animation | undefined;
-    let hits: ReturnType<typeof strike>[] = [];
-
-    const draw = (now: number) => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      hits = hits.filter((hit) => now - hit.born < lifetime);
-      for (const hit of hits) paint(ctx, hit, Math.max(0, now - hit.born));
-      frame = hits.length ? requestAnimationFrame(draw) : 0;
-      if (!frame) canvas.width = canvas.height = 0;
-    };
 
     const onClick = (event: MouseEvent) => {
       const target = event.target;
       if (event.defaultPrevented || event.button || !(target instanceof Element)) return;
       const anvil = button.contains(target);
       if (!anvil && (!event.detail || target.closest(ignore) || !window.getSelection()?.isCollapsed)) return;
-      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-      }
-
-      const box = button.getBoundingClientRect();
-      const faceX = box.left + box.width * 0.17;
-      const faceY = box.top + box.height * 0.24;
-      const hit = anvil ? strike(faceX, faceY) : strike(event.clientX, event.clientY);
-      hits = [...hits.slice(-2), hit];
-      if (!frame) frame = requestAnimationFrame(draw);
-      if (box.bottom > 0 && box.top < canvas.height) {
-        const distance = Math.hypot(faceX - hit.x, faceY - hit.y);
+      let x = event.clientX,
+        y = event.clientY;
+      if (anvil) {
+        const box = button.getBoundingClientRect();
+        x = box.left + box.width * 0.17;
+        y = box.top + box.height * 0.24;
         glow?.cancel();
         glow = button.animate(
-          [
-            {filter: 'brightness(1)'},
-            {filter: 'brightness(1.46) drop-shadow(0 0 13px #ff671b66)', offset: 0.18},
-            {filter: 'brightness(1)'},
-          ],
-          {duration: 470, delay: Math.min(380, distance * 0.28)},
+          [{filter: 'brightness(1)'}, {filter: 'brightness(1.18)', offset: 0.2}, {filter: 'brightness(1)'}],
+          {duration: 380},
         );
       }
+
+      // Keep the response local even on large displays. A new tap replaces the last one.
+      cancelAnimationFrame(frame);
+      canvas.width = canvas.height = size;
+      canvas.style.left = x - size / 2 + 'px';
+      canvas.style.top = y - size / 2 + 'px';
+      ctx.translate(size / 2, size / 2);
+      ctx.lineCap = 'round';
+      const sparks = filings(anvil ? 9 : 6);
+      const start = performance.now();
+      const draw = (now: number) => {
+        const elapsed = Math.max(0, now - start);
+        if (elapsed >= lifetime) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
+        ctx.clearRect(-size / 2, -size / 2, size, size);
+        paint(ctx, sparks, elapsed);
+        frame = requestAnimationFrame(draw);
+      };
+      frame = requestAnimationFrame(draw);
     };
     window.addEventListener('click', onClick);
     return () => {

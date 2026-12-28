@@ -113,6 +113,7 @@ async function checkPage(dist, page) {
   if (page === 'index.html') {
     try {
       await checkInstaller(document, errors);
+      await checkBenchmarks(document, errors);
       await checkExamples(document, errors);
     } catch (error) {
       errors.push(String(error));
@@ -140,6 +141,42 @@ async function checkInstaller(document, errors) {
   }
   await selectTab('agent');
   if (command() !== prompt) errors.push('agent setup prompt changed');
+}
+
+// Check the selector against the recorded medians, including cases where Iron trails.
+async function checkBenchmarks(document, errors) {
+  const section = document.querySelector('#benchmarks');
+  const visible = selector => section.querySelector(selector)?.textContent;
+  const change = async (label, value) => {
+    const select = section.querySelector('select[aria-label="' + label + '"]');
+    select.value = value;
+    select.dispatchEvent(new document.defaultView.Event('change', {bubbles: true}));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const choose = async label => {
+    const button = [...section.querySelectorAll('button')].find(item => item.textContent === label);
+    button.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (button.getAttribute('aria-pressed') !== 'true') errors.push('inactive workload ' + label);
+  };
+  const speed = expected => {
+    if (visible('output') !== expected) errors.push('wrong relative throughput, expected ' + expected);
+  };
+  speed('1.09×');
+  await change('JSON document', 'twitter.json');
+  speed('1.86×');
+  await choose('Parse JSON');
+  speed('0.73×');
+  await choose('Walk JSON');
+  await change('Reference implementation', 'simdjson_od');
+  speed('0.54×');
+  await choose('Filter JSON');
+  await change('Reference implementation', 'jq');
+  speed('5.09×');
+  await choose('Search logs');
+  await change('Reference implementation', 'ripgrep');
+  speed('0.23×');
+
 }
 
 // Exercise the interactive examples against the programs' known results.

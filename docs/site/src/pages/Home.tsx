@@ -10,6 +10,7 @@ import httpService from '../../content/samples/http_service.iron?raw';
 import {ExampleTrace, traceLines, type ExampleId} from '../components/ExampleTrace';
 import {CodeSample} from '../components/CodeSample';
 import {StampingPress} from '../components/StampingPress';
+import {Benchmarks} from '../components/Benchmarks';
 import {LandingHero} from '../components/LandingHero';
 import {HeroProgram} from '../components/HeroProgram';
 import {SubsetExplorer} from '../components/SubsetExplorer';
@@ -180,30 +181,33 @@ export default function Home() {
   return (
     <VStack className="landing" gap={0}>
       <LandingHero />
-      <main className="wrap" id="examples" tabIndex={-1}>
-        <section className="chapter" id="loops">
-          <h2>loops</h2>
-          <StampingPress />
-        </section>
-        <section className="chapter" id="memory">
-          <h2>explicit memory</h2>
-          <FeaturePanel feature={memory} />
-        </section>
-        <section className="chapter" id="concurrency">
-          <h2>parallel loops</h2>
-          <FeaturePanel feature={concurrency} />
-        </section>
-        <section className="chapter" id="more">
-          <h2 id="use-cases">more examples</h2>
-          <MoreExamples />
-        </section>
-        <section className="chapter" id="compiler">
-          <h2>native code</h2>
-          <section className="compiler">
-            <SubsetExplorer />
-            <HeroProgram />
+      <main className="wrap">
+        <Benchmarks />
+        <div id="examples" tabIndex={-1}>
+          <section className="chapter" id="loops">
+            <h2>loops</h2>
+            <StampingPress />
           </section>
-        </section>
+          <section className="chapter" id="memory">
+            <h2>explicit memory</h2>
+            <FeaturePanel feature={memory} />
+          </section>
+          <section className="chapter" id="concurrency">
+            <h2>parallel loops</h2>
+            <FeaturePanel feature={concurrency} />
+          </section>
+          <section className="chapter" id="more">
+            <h2 id="use-cases">more examples</h2>
+            <MoreExamples />
+          </section>
+          <section className="chapter" id="compiler">
+            <h2>native code</h2>
+            <section className="compiler">
+              <SubsetExplorer />
+              <HeroProgram />
+            </section>
+          </section>
+        </div>
       </main>
       <footer className="wrap signoff">
         <nav className="end-links" aria-label="Next steps">
