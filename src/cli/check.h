@@ -16,9 +16,8 @@ typedef struct {
     int  report_caps;     /* --report-caps: 1 text, 2 json */
     int  report_allocs;   /* --report-allocs: the same */
     int  report_panics;   /* --report-panics: the same */
-    bool json;            /* --format=json: the diagnostics as JSON on stdout,
-                             with the loan path and the verified fixes of every
-                             borrow-check error (borrow_fix.h) */
+    bool json;            /* --format=json: the diagnostics as JSON lines on
+                             stdout (diag_report.h); with --why, its answer */
     /* --why <file>:<line>[:<col>]: the live loans after that line
      * (borrow_why.h); why_file NULL when not asked. */
     const char *why_file;
