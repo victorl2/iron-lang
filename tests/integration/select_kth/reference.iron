@@ -1,0 +1,131 @@
+-- Math.select_kth against a full sort (select_kth.sh, #3268): every index
+-- of every input, then the same on a part of a longer list.
+import io
+import math
+
+-- A made-up sequence that is the same on every run.
+object Draw {
+    var state: UInt64
+
+    init(state: UInt64) { self.state = state }
+
+    func next(below: Int) -> Int {
+        self.state = self.state * 6364136223846793005 + 1442695040888963407
+        return Int(self.state >> 33) % below
+    }
+}
+
+object Tally {
+    var checks: Int
+    var failed: Int
+
+    init() {
+        self.checks = 0
+        self.failed = 0
+    }
+
+    func check(ok: Bool, what: String) {
+        self.checks += 1
+        if ok { return }
+        self.failed += 1
+        if self.failed <= 20 { println("FAIL {what}") }
+    }
+}
+
+-- `input` with everything a selection must keep: the element, the two
+-- sides, the elements themselves, and what lies outside the range.
+func check_all(var tally: Tally, name: String, input: [Int]) {
+    var sorted = input.copy()
+    sorted.sort()
+    val n = input.len()
+    -- Every index of a short input, some of a long one.
+    var step = 1
+    if n > 400 { step = n / 97 }
+    var k = 0
+    while k < n {
+        var xs = input.copy()
+        val got = Math.select_kth(xs.view_mut(), k)
+        val what = "{name}, {n} elements, k = {k}"
+        tally.check(got == sorted[k], "{what}: got {got}, a sort has {sorted[k]}")
+        tally.check(xs[k] == got, "{what}: the element is not at k")
+        var sides = true
+        for i in range(n) {
+            if i < k and xs[i] > got { sides = false }
+            if i > k and xs[i] < got { sides = false }
+        }
+        tally.check(sides, "{what}: a side holds what belongs to the other")
+        xs.sort()
+        var same = xs.len() == n
+        for i in range(n) {
+            if xs[i] != sorted[i] { same = false }
+        }
+        tally.check(same, "{what}: the elements are not those of the input")
+
+        -- The same input between elements that must not be touched, or read.
+        var longer = [-9223372036854775807, 9223372036854775807]
+        for x in input { longer.push(x) }
+        longer.push(-9223372036854775807)
+        longer.push(9223372036854775807)
+        val part = Math.select_kth(longer.view_mut().slice(2, 2 + n), k)
+        tally.check(part == got, "{what}: another result in a part of a list")
+        tally.check(longer[0] == -9223372036854775807 and longer[1] == 9223372036854775807
+                    and longer[n + 2] == -9223372036854775807 and longer[n + 3] == 9223372036854775807,
+                    "{what}: an element outside the range moved")
+        k += step
+    }
+}
+
+func main(args: [String]) {
+    var tally = Tally()
+    var draw = Draw(3268)
+
+    check_all(tally, "one element", [7])
+    check_all(tally, "two elements", [2, 1])
+    check_all(tally, "the ends of Int", [9223372036854775807, -9223372036854775807 - 1, 0, -1, 9223372036854775807,
+                                         -9223372036854775807 - 1])
+    for n in [1, 2, 3, 4, 5, 8, 13, 64, 200, 5000] {
+        var ascending: [Int] = []
+        var descending: [Int] = []
+        var equal: [Int] = []
+        var pipe: [Int] = []
+        for i in range(n) {
+            ascending.push(i * 3 - n)
+            descending.push(n - i * 3)
+            equal.push(5)
+            pipe.push(min(i, n - i))
+        }
+        check_all(tally, "sorted", ascending)
+        check_all(tally, "reversed", descending)
+        check_all(tally, "all equal", equal)
+        check_all(tally, "up and down", pipe)
+        for values in [2, 3, 10, 1000000000] {
+            var ties: [Int] = []
+            for i in range(n) { ties.push(draw.next(values) - values / 2) }
+            check_all(tally, "random of {values} values", ties)
+        }
+    }
+
+    -- Inputs made to defeat the choice of the pivot (poor_pivots.py).
+    var poor = 0
+    val text: String = IO.read_file(args[0]).expect("the inputs of poor_pivots.py")
+    val lines: [String] = text.split("\n")
+    for line in lines {
+        if line == "" { continue }
+        var xs: [Int] = []
+        for word in line.split(" ") { xs.push(word.to_int().expect("a number")) }
+        val n = xs.len()
+        var last = xs.copy()
+        tally.check(Math.select_kth(last.view_mut(), n - 1) == n - 1, "poor pivots, {n} elements: the largest")
+        check_all(tally, "poor pivots", xs)
+        poor += 1
+    }
+    tally.check(poor == 3, "{poor} of 3 inputs with poor pivots")
+
+    -- The threshold of the proposal: index floor(0.9 n), no interpolation.
+    var scores = [3, 10, 1, 7, 5, 9, 2, 8, 6, 4]
+    val at = Int(Math.floor(0.9 * Float(scores.len())))
+    tally.check(at == 9, "floor(0.9 * 10) is {at}")
+    tally.check(Math.select_kth(scores.view_mut(), at) == 10, "the threshold of ten scores")
+
+    println("{tally.checks} checks, {tally.failed} failed")
+}
