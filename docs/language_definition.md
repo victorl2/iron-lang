@@ -9650,7 +9650,13 @@ patch, is `E0339` where `I` is an interface of the stub. Implement it in the
 library, or give the library a function that calls the method. An instance
 the program makes of a generic object of the library (`Wrap[String]`) is such
 a type too: it has the methods and satisfies a bound `[T: I]`, and it does
-not convert to `I`.<!-- /unreleased -->
+not convert to `I`.
+
+An object of the stub declares every method of the interfaces in its `impl`
+list: the ones the object writes, the ones a `patch object` of the library
+gives it, and its copies of the default methods. The archive defines them. An
+instance the program makes of a generic object gets its copies of the default
+methods from the program.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
