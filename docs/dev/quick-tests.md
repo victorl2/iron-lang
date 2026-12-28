@@ -472,7 +472,7 @@ How far the record itself moves with the machine that takes it is #2509.
 
 The job `quick` of `.github/workflows/quick.yml` runs `scripts/ci/quick.sh`
 on a GitHub-hosted Linux runner for every pull request, with a job limit of
-ten minutes. It does not use the self-hosted runners, whose queue can be an
+fifteen minutes. It does not use the self-hosted runners, whose queue can be an
 hour deep, and it has its own concurrency group, so only a newer push to
 the same pull request cancels it. It keeps the record of passes between runs in the Actions cache. It
 checks out the history of the pull request and of `origin/main`

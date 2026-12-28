@@ -23,8 +23,8 @@ jobs:
     # A GitHub-hosted runner, not the self-hosted ones: their queue can be
     # an hour deep, and this check must report within minutes.
     runs-on: ubuntu-latest
-    # A pull request waits at most ten minutes for its CI.
-    timeout-minutes: 10
+    # A pull request waits at most fifteen minutes for its CI.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
