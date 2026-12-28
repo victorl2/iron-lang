@@ -308,6 +308,53 @@ func main(args: [String]) {
 }
 """
 
+# Tasks that read JSON share the string pages of the OS thread they are on.
+READER = r"""
+import json
+import time
+
+func word(task: Int, doc: Int, k: Int) -> String {
+    return "a text of more than a few bytes {task * 1000003 + doc * 1009 + k} and its end"
+}
+
+func one(task: Int, docs: Int) -> Int {
+    var bad = 0
+    for doc in range(docs) {
+        var text = "["
+        for k in range(20) {
+            if k > 0 { text = text + "," }
+            text = text + "\"" + word(task, doc, k) + "\""
+        }
+        text = text + "]"
+        var kept: [String] = []
+        var r = JsonReader.parse(text).expect("the array is JSON")
+        if not r.begin_array() { bad += 1000 }
+        while r.next_item() {
+            val s = r.string_or("none")
+            if kept.len() % 7 == 3 { Time.sleep(0) }
+            kept.push(s)
+        }
+        if doc % 5 == 0 { Time.sleep(1) }
+        if kept.len() != 20 { bad += 1 }
+        for k in range(kept.len()) {
+            if kept[k] != word(task, doc, k) { bad += 1 }
+        }
+    }
+    return bad
+}
+
+func main() {
+    var tasks: [Task[Int]] = []
+    for i in range(24) {
+        val t = spawn("reads") { return one(i, 30) }
+        tasks.push(t.take())
+    }
+    var bad = 0
+    for i in range(24) { bad += await tasks[i] }
+    println("bad {bad}")
+}
+"""
+
 RACE = """
 var total = 0
 
@@ -372,6 +419,14 @@ def over_and_over():
         check(f"carriers come and go, {carriers} at first", got == (0, "16\n", ""), str(got))
 
 
+def reads(under, flags):
+    ok, log = build("reader", READER, "virtual", flags)
+    check(f"reader builds, {under}", ok, log)
+    for carriers in ("2", "8") if ok else ():
+        got = run(["./reader"], IRON_CARRIERS=carriers)
+        check(f"reader, {under}, {carriers} carriers", got == (0, "bad 0\n", ""), str(got))
+
+
 def switch():
     ok, log = build("odd", "func main() {}\n", "green")
     check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
@@ -406,10 +461,12 @@ def sanitized():
         for i in range(3):
             got = run(["./kept_tsan"], IRON_CARRIERS="4")
             check("kept has no race", got == (0, KEPT_OUT, ""), str(got))
+        reads("the thread sanitizer", tsan)
     ok, log = build("kept_asan", KEPT, "virtual", "-fsanitize=address -g -O1")
     if ok:
         got = run(["./kept_asan"], IRON_CARRIERS="4")
         check("kept under the address sanitizer", got == (0, KEPT_OUT, ""), str(got))
+        reads("the address sanitizer", "-fsanitize=address -g -O1")
     if shutil.which("valgrind"):
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
         check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
@@ -422,6 +479,7 @@ with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
     os.chdir(work)
     in_both_modes()
     over_and_over()
+    reads("as it is", "")
     switch()
     schedules()
     sanitized()

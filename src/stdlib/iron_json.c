@@ -28,6 +28,17 @@
 #include <pthread.h>
 #define IRON_JSON_THREAD_PAGES 1
 #endif
+/* The tasks of one OS thread use its pages one after the other, which the
+ * thread sanitizer cannot see: with virtual tasks it is given none. */
+#if defined(IRON_TASKS_VIRTUAL) && defined(IRON_JSON_THREAD_PAGES)
+#if defined(__SANITIZE_THREAD__)
+#undef IRON_JSON_THREAD_PAGES
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#undef IRON_JSON_THREAD_PAGES
+#endif
+#endif
+#endif
 
 #include <fenv.h>
 #include <float.h>
