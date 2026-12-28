@@ -1,0 +1,121 @@
+-- lz4_files.iron: Blood's lz4 benchmark (benches/lz4), with its arguments
+-- and its output: the files given are read first, then compressed or
+-- decompressed whole, one after the other, `iterations` times.
+--
+--   lz4_files bc|fc ITERATIONS DIR|- FILE...    compress to blocks or frames,
+--       and write those of the first pass to DIR/b<i>.lz4b or DIR/f<i>.lz4
+--   lz4_files bd_pre|fd_pre|verify_lnk ITERATIONS DIR FILE...    decompress
+--       DIR/cb<i>.lz4b, DIR/cf<i>.lz4 or DIR/lnk<i>.lz4, which liblz4 wrote,
+--       and print a digest of the data
+import compress
+import io
+import os
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func digest_of(start: UInt64, data: Bytes) -> UInt64 {
+    var h = start
+    for i in range(data.len()) { h = (h ^ UInt64(data[i])) * 1099511628211 }
+    return h
+}
+
+func read(path: String) -> [UInt8] {
+    val file = FileHandle.open(path, OpenMode.Read).expect(path)
+    val size = file.size().expect(path)
+    var data: [UInt8] = []
+    val count = file.read_into(data.spare(size)).expect(path)
+    data.commit(count)
+    return data
+}
+
+func write(path: String, data: Bytes) {
+    var out = StringBuilder.with_capacity(data.len())
+    out.spare(data.len()).copy_from(data)
+    out.commit(data.len())
+    IO.write_file(path, out.finish()).expect(path)
+}
+
+func main(args: [String]) {
+    if args.len() < 4 {
+        println("usage: lz4_files bc|fc|bd_pre|fd_pre|verify_lnk ITERATIONS DIR FILE...")
+        OS.exit(2)
+    }
+    val mode = args[0]
+    val iterations = args[1].to_int().expect("ITERATIONS is a number")
+    val dir = args[2]
+    var files: [[UInt8]] = []
+    var total = 0
+    var longest = 0
+    for i in range(args.len() - 3) {
+        var data = read(args[i + 3])
+        total += data.len()
+        longest = max(longest, data.len())
+        files.push(data.take())
+    }
+    if mode == "bc" or mode == "fc" {
+        val blocks = mode == "bc"
+        var bound = Lz4.frame_bound(longest)
+        if blocks { bound = Lz4.block_bound(longest) }
+        var buffer: [UInt8] = []
+        val out = buffer.spare(bound)
+        var written = 0
+        for round in range(iterations) {
+            written = 0
+            for i in range(files.len()) {
+                var size = 0
+                if blocks {
+                    size = Lz4.compress_block(files[i].view(), out).expect("compress")
+                } else {
+                    size = Lz4.compress_frame(files[i].view(), out).expect("compress")
+                }
+                written += size
+                if round == 0 and dir != "-" {
+                    var name = "{dir}/f{i}.lz4"
+                    if blocks { name = "{dir}/b{i}.lz4b" }
+                    write(name, out.as_view().slice(0, size))
+                }
+            }
+        }
+        IO.write_stderr("mode={mode} in={total} out={written}\n").expect("stderr is open")
+        println("ok in={total}")
+        return
+    }
+    val blocks = mode == "bd_pre"
+    var archives: [[UInt8]] = []
+    for i in range(files.len()) {
+        var name = "{dir}/cf{i}.lz4"
+        if blocks { name = "{dir}/cb{i}.lz4b" }
+        if mode == "verify_lnk" { name = "{dir}/lnk{i}.lz4" }
+        var data = read(name)
+        archives.push(data.take())
+    }
+    var buffer: [UInt8] = []
+    val out = buffer.spare(longest)
+    var digest: UInt64 = 14695981039346656037
+    var made = 0
+    for round in range(iterations) {
+        made = 0
+        for i in range(archives.len()) {
+            val part = out.slice(0, files[i].len())
+            var size = 0
+            if blocks {
+                size = Lz4.decompress_block(archives[i].view(), part).expect("decompress")
+            } else {
+                size = Lz4.decompress_frame(archives[i].view(), part).expect("decompress")
+            }
+            assert(size == files[i].len())
+            made += size
+            if round == 0 { digest = digest_of(digest, part.as_view()) }
+        }
+    }
+    println("ok in={total} out={made} fnv={hex(digest)}")
+}

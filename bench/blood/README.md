@@ -3,19 +3,20 @@
 [Blood](https://blood-lang.org) is a systems language that publishes
 benchmarks of its standard library and tools. These are the ones it features
 most, with an Iron program for each: the same input, the same work, one
-thread, and the same bytes printed. The figures are in
-[RESULTS.md](RESULTS.md).
+thread (eight for the scheduler), and the same bytes printed. The figures are the receipts in
+`results/`, [METHOD.md](METHOD.md) says how they are taken, and
+[RESULTS.md](RESULTS.md) has the notes of earlier runs.
 
 ```sh
 IRONC=build/ironc BLOOD=/path/to/blood bench/blood/run.sh            # everything
-bench/blood/run.sh --only "log " --runs 31                           # some cases
+bench/blood/run.sh --only log- --runs 31                             # some cases
 ```
 
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
-`SHA256SUMS`, builds every program, and measures. It needs clang or gcc,
-Python 3, git, curl and unzip; `rg` and `jq` are measured too when they are
-on `PATH`. It is run by hand and is not a test.
+`SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
+run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
 installer takes `--version 0.0.25 --root DIR`. The archive for macOS arm64 has the
@@ -34,6 +35,8 @@ for Linux x86-64
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
+| lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
+| scheduler | `benches/scheduler`, `s1` to `s6`, `r1` to `r4` and `steady`: tasks, trees of tasks, locks, channels, sockets and timers on eight threads, against Go, C with pthreads and Rust | `scheduler.iron`, `spawn`, `Pool`, `Channel`, `Mutex` |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
 own runs. Iron's are built with `ironc build --release` and written the plain
@@ -54,9 +57,22 @@ way, with the standard library where it has the piece.
   the gzip rows and libdeflate's (67.51 MB) for the zlib rows.
 - **The output buffer.** Blood's driver decompresses into one buffer that it
   keeps; `Gzip.decompress` returns a new String each time.
+- **lz4.** The three programs do the same work into one buffer that they
+  keep, and all of Iron's is Iron (`src/stdlib/compress.iron`). Iron's blocks
+  and frames are byte for byte those of `LZ4_compress_default` and of
+  `LZ4F_compressFrame` with blocks of 4 MiB; `build.sh` compares them. The
+  blocks of the C program, which goes through `LZ4_compress_fast_continue`,
+  and of Blood are 176 bytes longer in all.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
+- **Scheduler.** The tasks of Go and Blood are not threads of the system, and
+  Iron's are: a task that sleeps or waits for a socket or a channel has a
+  thread of its own (`spawn`), as in the C program, and tasks that compute run
+  on a `Pool` of eight workers. Iron has no way to wait for many sockets at
+  once, so `r1` has a thread for each of its 256 connections. The parts of
+  Blood's suite that limit a control group (`t1` to `t6`) are left out. The
+  suite runs on Linux and also needs Go and cargo.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 
@@ -66,8 +82,9 @@ and the two web targets do not produce the same kind of module.
 
 ## Files
 
-`cases.py` lists the commands of every case; `measure.py` runs them in turn,
-so that a slow moment of the machine falls on all of them, stops when the
-outputs of a case differ, and prints the table. `gen_corpus.py` writes the
-log and the records of Blood's command-line suite (`cli-suite-corpus-v3`),
-byte for byte.
+`suites.py` lists the programs and the commands of every suite; `capture.py`
+runs them and prints the tables or writes the receipts, with `threads.py` for
+the programs that use eight threads; `stats.py` and
+`gates.py` hold what it computes, and `validate_receipts.py` checks it.
+`gen_corpus.py` writes the log and the records of Blood's command-line suite
+(`cli-suite-corpus-v3`), byte for byte.
