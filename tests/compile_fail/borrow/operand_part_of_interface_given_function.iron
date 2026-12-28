@@ -1,6 +1,5 @@
 -- #3447: a method lends a part of an interface value to a call that runs the
 -- function the caller gives, and that function replaces the interface value.
-//iron:borrow
 object El {
     var n: Int
     var xs: [Int]
@@ -47,6 +46,7 @@ var gd: Desk = Desk()
 var gf: func() -> Void = func() {}
 func swap_it() { gd.shape = Other() }
 func change() {}
+//iron:borrow
 func main() {
     println("{gd.run(swap_it)}")
 }
