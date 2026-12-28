@@ -216,7 +216,7 @@ static void check_as_strtod(const char *text) {
     TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), text);
 }
 
-static void random_number(char *text) {
+static void random_number(char text[256]) {
     size_t n = 0, digits = 1 + rng() % (rng() % 8 ? 19 : 45), dot = rng() % (digits + 1);
     if (rng() % 2) text[n++] = rng() % 2 ? '-' : '+';
     for (size_t zeros = rng() % 4 ? 0 : rng() % 30; zeros; zeros--) text[n++] = '0';
@@ -225,7 +225,7 @@ static void random_number(char *text) {
         text[n++] = (char)('0' + (rng() % 16 ? rng() % 10 : 0));
     }
     int wide = rng() % 4 == 0;
-    if (rng() % 2) n += (size_t)sprintf(text + n, "%c%d", rng() % 2 ? 'e' : 'E', (int)(rng() % (wide ? 800 : 60)) - (wide ? 420 : 30));
+    if (rng() % 2) n += (size_t)snprintf(text + n, 256 - n, "%c%d", rng() % 2 ? 'e' : 'E', (int)(rng() % (wide ? 800 : 60)) - (wide ? 420 : 30));
     text[n] = 0;
 }
 
@@ -260,14 +260,14 @@ void test_parse_gives_the_bits_of_strtod(void) {
     for (int i = 0; i < 200000; i++) {
         double v = from_bits(rng() & UINT64_C(0x7fffffffffffffff));
         if (!isfinite(v)) continue;
-        sprintf(text, "%.*g", 15 + (int)(rng() % 6), v);
+        snprintf(text, sizeof text, "%.*g", 15 + (int)(rng() % 6), v);
         check_as_strtod(text);
         /* The middle of two neighbours below 2^63 is a short decimal. */
         double whole = ldexp((double)(rng() >> 11 | UINT64_C(1) << 52), (int)(rng() % 10));
-        sprintf(text, "%.0f", whole);
+        snprintf(text, sizeof text, "%.0f", whole);
         uint64_t middle = strtoull(text, NULL, 10) + (uint64_t)((nextafter(whole, INFINITY) - whole) / 2);
         for (int d = -1; d <= 1; d++) {
-            sprintf(text, "%llu", (unsigned long long)middle + (unsigned long long)(long long)d);
+            snprintf(text, sizeof text, "%llu", (unsigned long long)middle + (unsigned long long)(long long)d);
             check_as_strtod(text);
         }
     }
