@@ -279,8 +279,9 @@ func serve_one(st: Mutex[shared StubState], poller: HttpPoller, connection: Http
             Http.json_response(404, "\{\"error\":\"not found\"}"), keep, 5000).is_ok() and keep
     }
     if keep {
-        -- A connection the poller cannot take back is closed by park.
-        val parked = poller.park(connection)
+        -- A connection the poller cannot take back is closed by park, and
+        -- the client opens another.
+        val _ = poller.park(connection)
     } else {
         poller.discard(connection)
     }
