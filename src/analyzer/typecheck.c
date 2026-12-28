@@ -13192,6 +13192,20 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
+                /* The optional a pointer refers to is not narrowed by a null
+                 * check of the pointer, so its value is not reached through
+                 * it, as a field is not: the call was typed Void and the C
+                 * named an undeclared Iron_unknown_<method> (#2496). */
+                if (pte->kind == IRON_TYPE_NULLABLE) {
+                    emit_error(ctx, IRON_ERR_NULLABLE_ACCESS, mc->span,
+                               "cannot call a method on the optional a pointer refers to",
+                               "check the optional for null where it is kept and take the pointer of "
+                               "its value inside the check; a function that sets it takes it as a "
+                               "`var` parameter");
+                    result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    mc->resolved_type = result;
+                    break;
+                }
                 obj_type_mc = obj_type_mc->ptr.pointee;
                 mc->is_auto_deref = true;
             }
