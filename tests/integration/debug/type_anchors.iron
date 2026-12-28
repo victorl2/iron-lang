@@ -1,0 +1,74 @@
+-- The types a debug build names for the debugger, each before anything else
+-- in the program needs it (#2492).
+interface Shape {
+    readonly func area() -> Int
+}
+object Sq impl Shape {
+    val s: Int
+    init(s: Int) {
+        self.s = s
+    }
+    readonly func area() -> Int {
+        return self.s * self.s
+    }
+}
+enum Color { Red, Green }
+enum Move {
+    Stay,
+    Walk(Int, String),
+}
+object Holder {
+    val note: String
+}
+func plain_enum(p: *Color) -> Int { return 1 }
+func payload_enum(p: *Move) -> Int { return 2 }
+func a_map(p: *Map[String, Int]) -> Int { return 3 }
+func a_set(p: *Set[Int]) -> Int { return 4 }
+func optional_object(p: *Holder?) -> Int { return 5 }
+func optional_number(p: *Int?) -> Int { return 6 }
+func a_tuple(p: *(Int, [String])) -> Int { return 7 }
+func optional_interface(p: *Shape?) -> Int { return 8 }
+
+func pointers() {
+    val c = Color.Red
+    val w = Move.Walk(2, "north")
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    var s = Set[Int]()
+    s.add(4)
+    val h: Holder? = Holder("a")
+    val n: Int? = 6
+    val t = (1, ["x"])
+    val i: Shape? = Sq(2)
+    println("{plain_enum(c)} {payload_enum(w)} {a_map(m)} {a_set(s)}")
+    println("{optional_object(h)} {optional_number(n)} {a_tuple(t)} {optional_interface(i)}")
+}
+
+func locks() {
+    val m: Mutex[Shape?] = Mutex(Sq(3))
+    val g = m.lock()
+    val r: RWLock[Shape?] = RWLock(Sq(3))
+    val e: Mutex[Color] = Mutex(Color.Green)
+    val k = e.lock()
+    println("locked")
+}
+
+func heaps() {
+    var m = Map[String, Int]()
+    m.put("a", 1)
+    val k = heap m.take()
+    println("{k.len()}")
+    free k
+    val o: Holder? = Holder("b")
+    val p = heap o
+    free p
+    val t = (1, ["x"])
+    val q = heap t
+    free q
+}
+
+func main() {
+    pointers()
+    locks()
+    heaps()
+}
