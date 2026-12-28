@@ -4093,14 +4093,59 @@ static void check_function(ViewCtx *ctx, Iron_Node *root, const char *fname, Iro
 
 /* Expression and local types: a view inside a list literal, a tuple, a
  * nullable binding... */
-typedef struct { ViewCtx *ctx; } TypePosCtx;
+typedef struct {
+    ViewCtx *ctx;
+    const Iron_Node *said;   /* the initializer of a binding reported just before */
+} TypePosCtx;
+
+/* A call whose value is made by the language or a built-in type: a list
+ * stage, the constructor of a built-in. The result type of a function or
+ * method of the program is reported where it is declared. */
+static bool builtin_makes_value(ViewCtx *ctx, Iron_Node *n) {
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
+        if (!callee || callee->kind != IRON_NODE_IDENT) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)callee)->resolved_sym;
+        return !sym || sym->sym_kind == IRON_SYM_TYPE;
+    }
+    const Iron_Node *decl = method_of(ctx, (Iron_MethodCallExpr *)n);
+    if (!decl) return true;
+    return decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->type_name &&
+           strcmp(((const Iron_MethodDecl *)decl)->type_name, "__Array") == 0;
+}
+
 static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
-    ViewCtx *ctx = ((TypePosCtx *)v->ctx)->ctx;
+    TypePosCtx *tp = v->ctx;
+    ViewCtx *ctx = tp->ctx;
     switch ((int)n->kind) {
         case IRON_NODE_VAL_DECL:
         case IRON_NODE_VAR_DECL:
             check_type_pos(ctx, expr_type(n), n->span, "a variable of this type");
+            if (nested_view(expr_type(n), 0))
+                tp->said = n->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)n)->init
+                                                         : ((Iron_VarDecl *)n)->init;
             break;
+        /* A list of views a stage makes (`xss.map(f)` with a function that
+         * returns a view), or a Box of one nothing names: no literal is
+         * written that has the type (#2641). */
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+            if (n != tp->said && nested_view(expr_type(n), 0) && builtin_makes_value(ctx, n))
+                check_type_pos(ctx, expr_type(n), n->span, "this value");
+            break;
+        /* `heap` of a view has the type of the view, so no type shows that
+         * the object on the heap holds it (#2641). */
+        case IRON_NODE_HEAP: {
+            Iron_Type *it = expr_type(((Iron_HeapExpr *)n)->inner);
+            if (n == tp->said || !is_view(it)) break;
+            char msg[320];
+            snprintf(msg, sizeof(msg), "a view cannot be stored in a heap object ('%s')",
+                     iron_type_to_string(it, ctx->arena));
+            report(ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg,
+                   "a view only borrows its source for the block it lives in: bind the view "
+                   "itself (`val v = xs.view()`), or put a copy on the heap");
+            break;
+        }
         case IRON_NODE_ARRAY_LIT:
         case IRON_NODE_CONSTRUCT:
             check_type_pos(ctx, expr_type(n), n->span, "this value");
@@ -4321,7 +4366,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)d)->init
                                                                 : ((Iron_VarDecl *)d)->init;
                 bool lambda = false;
-                TypePosCtx tp = { &ctx };
+                TypePosCtx tp = { &ctx, is_view(t) || nested_view(t, 0) ? init : NULL };
                 Iron_Visitor lv = { .ctx = &lambda, .visit_node = has_lambda_visit, .post_visit = NULL };
                 if (init) iron_ast_walk(init, &lv);
                 if (init && !lambda) {
@@ -4351,7 +4396,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 check_function(&ctx, d, fd->name, fd->params, fd->param_count, 0,
                                fd->resolved_return_type, fd->return_type, fd->body, fd->span);
                 if (fd->body) {
-                    TypePosCtx tp = { &ctx };
+                    TypePosCtx tp = { &ctx, NULL };
                     Iron_Visitor tv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
                     iron_ast_walk(fd->body, &tv);
                 }
@@ -4364,7 +4409,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 check_function(&ctx, d, md->method_name, md->params, md->param_count, first,
                                md->resolved_return_type, md->return_type, md->body, md->span);
                 if (md->body) {
-                    TypePosCtx tp = { &ctx };
+                    TypePosCtx tp = { &ctx, NULL };
                     Iron_Visitor tv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
                     iron_ast_walk(md->body, &tv);
                 }
