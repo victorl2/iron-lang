@@ -75,17 +75,48 @@ static inline void iron__ensure_intern_lock(void) {
 
 /* ── UTF-8 helpers ───────────────────────────────────────────────────────── */
 
-static size_t count_codepoints(const char *data, size_t byte_len) {
-    size_t count = 0;
+/* How many of the bytes from `d`, in whole blocks, come before the first
+ * block that holds a byte which is not ASCII. The fixed inner loop compiles
+ * to vector instructions. */
+#define ASCII_BLOCK 64
+static size_t ascii_blocks(const char *d, size_t n) {
     size_t i = 0;
-    while (i < byte_len) {
-        unsigned char c = (unsigned char)data[i];
-        if      ((c & 0x80) == 0x00) { i += 1; }
-        else if ((c & 0xE0) == 0xC0) { i += 2; }
-        else if ((c & 0xF0) == 0xE0) { i += 3; }
-        else                          { i += 4; }
-        count++;
+    for (; n - i >= ASCII_BLOCK; i += ASCII_BLOCK) {
+        unsigned char any = 0;
+        for (size_t k = 0; k < ASCII_BLOCK; k++) any |= (unsigned char)d[i + k];
+        if (any & 0x80) break;
     }
+    return i;
+}
+
+/* Counts the characters of `d` from byte `start`. Each step goes over the
+ * whole sequence its lead byte announces, also when the text ends before
+ * the sequence does; `*over` is how far the last step went past the end. */
+static void walk_codepoints(const char *d, size_t n, size_t start,
+                            size_t *count, size_t *over) {
+    size_t c = 0, i = start;
+    while (i < n) {
+        /* A step of one byte per character, for as long as all are ASCII. */
+        size_t ascii = ascii_blocks(d + i, n - i);
+        c += ascii;
+        i += ascii;
+        size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
+        while (i < stop) {
+            unsigned char ch = (unsigned char)d[i];
+            if      ((ch & 0x80) == 0x00) i += 1;
+            else if ((ch & 0xE0) == 0xC0) i += 2;
+            else if ((ch & 0xF0) == 0xE0) i += 3;
+            else                          i += 4;
+            c++;
+        }
+    }
+    *count = c;
+    *over = i > n ? i - n : 0;
+}
+
+static size_t count_codepoints(const char *data, size_t byte_len) {
+    size_t count, over;
+    walk_codepoints(data, byte_len, 0, &count, &over);
     return count;
 }
 
@@ -310,26 +341,11 @@ Iron_String iron_string_concat(const Iron_String *a, const Iron_String *b) {
  * value's view is unchanged (its length did not change); nothing else can
  * see the buffer.
  *
- * The character count stays exact and incremental: count_codepoints steps
+ * The character count stays exact and incremental: walk_codepoints steps
  * over a whole sequence from each lead byte, so a string whose last
  * sequence is cut short makes the walk end past its last byte. The heap
  * string's spare byte _padding[0] records that overshoot (0x80 | bytes)
  * for strings made here; for any other string it is computed once. */
-static void walk_codepoints(const char *d, size_t n, size_t start,
-                            size_t *count, size_t *over) {
-    size_t c = 0, i = start;
-    while (i < n) {
-        unsigned char ch = (unsigned char)d[i];
-        if      ((ch & 0x80) == 0x00) i += 1;
-        else if ((ch & 0xE0) == 0xC0) i += 2;
-        else if ((ch & 0xF0) == 0xE0) i += 3;
-        else                          i += 4;
-        c++;
-    }
-    *count = c;
-    *over = i > n ? i - n : 0;
-}
-
 Iron_String iron_string_concat_append(const Iron_String *a, const Iron_String *b) {
     static const Iron_String empty_const;
     if (!a) a = &empty_const;
