@@ -19,11 +19,29 @@ exit 134
 == material_default
 iron: Material.default needs a window, and none is open
 exit 134
-== shader_location
-iron: Shader.get_location needs a window, and none is open
+== material_load
+iron: Material.load needs a window, and none is open
 exit 134
-== texture_draw
-iron: Texture.draw needs a window, and none is open
+== texture_load
+iron: Texture.load needs a window, and none is open
+exit 134
+== texture_missing
+iron: Texture.load needs a window, and none is open
+exit 134
+== image_to_texture
+iron: Image.to_texture needs a window, and none is open
+exit 134
+== texture_cubemap
+iron: Texture.load_cubemap needs a window, and none is open
+exit 134
+== render_texture
+iron: RenderTexture.load needs a window, and none is open
+exit 134
+== shader_load
+iron: Shader.load needs a window, and none is open
+exit 134
+== shader_from_memory
+iron: Shader.load_from_memory needs a window, and none is open
 exit 134
 == set_title
 iron: Window.set_title needs a window, and none is open
@@ -63,7 +81,7 @@ ready false should_close true
 size 0x0 fps 0 time 0 frame 0
 monitors 0 current 0 width 0 name '' rate 0
 clipboard '' dpi 1
-focused true fullscreen false cursor hidden false
+focused false fullscreen false cursor hidden false
 returned
 exit 0
 == input
@@ -72,17 +90,11 @@ mouse 0,0 button false wheel 0
 gamepad false '' touch 0 hold 0
 returned
 exit 0
-== loads
-texture from image false
-texture from file false
-render texture false
-shader false
-shader from memory false
+== fonts
 default font glyphs 0
-returned
-exit 0
-== unloads
-unloaded
+font true glyphs 2 texture false
+measured 11x8
+text 11x8 pixel 230 41 55
 returned
 exit 0
 == cpu_only
