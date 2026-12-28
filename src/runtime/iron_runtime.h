@@ -3218,8 +3218,11 @@ void Iron_pool_submit_wait(Iron_Pool *pool,
                            Iron_PoolWait *wait);
 
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
- * Created by spawn; awaited with Iron_handle_wait().
- * Panic in the spawned task is stored and re-raised on wait.
+ * Created by spawn; awaited with Iron_handle_wait(). A program holds it
+ * through a ticket (iron_task_ticket_create), whose end waits for a task
+ * nobody awaited (#3296). `abandoned`: the task has no handle any more
+ * (iron_handle_detach) and releases itself when it finishes. A panic in
+ * the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
@@ -3244,6 +3247,9 @@ typedef struct Iron_IronTaskTicket Iron_IronTaskTicket;
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle);
 Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket);
 void *iron_task_await(Iron_IronTaskTicket *ticket);
+/* Lets a task go on with no handle: it releases itself when it finishes.
+ * `handle` is not used again. */
+void iron_handle_detach(Iron_Handle *handle);
 
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
