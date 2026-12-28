@@ -259,6 +259,12 @@ typedef struct IronHIR_ViewUse {
     struct IronHIR_ViewUse *next;
 } IronHIR_ViewUse;
 
+/* For each capture of a lambda, a task or a parallel loop, the expression
+ * its value is read by when it is not a variable with storage of its own:
+ * the binding of a type match arm is a view of the subject. NULL for a
+ * capture that is such a variable, and as a whole when all of them are. */
+typedef struct IronHIR_Expr **IronHIR_CaptureReads;
+
 struct IronHIR_Stmt {
     IronHIR_StmtKind kind;
     Iron_Span        span;
@@ -375,6 +381,7 @@ struct IronHIR_Stmt {
             const char        *lifted_name;   /* assigned top-level name e.g. "__spawn_0" */
             IronHIR_VarId      handle_var;    /* var ID for the handle (0 = no binding) */
             IronHIR_VarId     *capture_var_ids; /* stb_ds array: outer-scope VarIds for each capture */
+            IronHIR_CaptureReads capture_reads;
             Iron_CaptureEntry *captures;        /* capture metadata (name, type, is_mutable) */
             int                capture_count;
             bool               surely_awaited;  /* Iron_SpawnStmt.surely_awaited */
@@ -491,6 +498,7 @@ struct IronHIR_Expr {
             Iron_CaptureEntry *captures;       /* from AST capture analysis */
             int               capture_count;
             IronHIR_VarId    *capture_var_ids; /* VarIds of captured vars in enclosing scope */
+            IronHIR_CaptureReads capture_reads;
         } closure;
 
         /* IRON_HIR_EXPR_HEAP */
@@ -569,6 +577,7 @@ struct IronHIR_Expr {
             IronHIR_Block     *body;
             const char        *lifted_name;       /* assigned top-level name e.g. "__pfor_0" */
             IronHIR_VarId     *capture_var_ids;   /* stb_ds array: outer-scope VarIds */
+            IronHIR_CaptureReads capture_reads;
             Iron_CaptureEntry *captures;           /* capture metadata */
             int                capture_count;
         } parallel_for;

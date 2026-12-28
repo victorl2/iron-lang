@@ -259,6 +259,49 @@ static void capture_keeps_optional(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap
     if (st && st->kind == IRON_TYPE_NULLABLE) cap->type = st;
 }
 
+/* A read of the binding `var_id` of a type match arm: the subject, seen as
+ * the type the arm names. */
+static IronHIR_Expr *type_view_read(IronHIR_LowerCtx *ctx, IronHIR_VarId var_id, Iron_Span span) {
+    IronHIR_Module *mod = ctx->module;
+    __typeof__(ctx->type_views[0].value) tv = hmget(ctx->type_views, var_id);
+    IronHIR_Expr *subj = iron_hir_expr_ident(mod, tv.subj, tv.subj_name, tv.subj_type, span);
+    if (tv.view) {
+        IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
+        if (!use) iron_oom_abort("hir_lower.c: type view use");
+        use->expr = subj;
+        use->next = tv.view->let.view_uses;
+        tv.view->let.view_uses = use;
+    }
+    return iron_hir_expr_cast(mod, subj, tv.target, span);
+}
+
+/* The bindings of the enclosing scope that a lambda, a task or a parallel
+ * loop captures. The binding of a type match arm has no storage: it is
+ * captured as a read of the subject (`*reads`), and the subject is the
+ * variable the capture names (#1930: the capture named the binding, which
+ * no code had given a value). */
+static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *captures,
+                                       int count, Iron_Span span, IronHIR_CaptureReads *reads) {
+    IronHIR_VarId *ids = NULL;
+    *reads = NULL;
+    for (int c = 0; captures && c < count; c++) {
+        IronHIR_VarId vid = lookup_var(ctx, captures[c].name);
+        capture_keeps_optional(ctx, &captures[c], vid);
+        if (vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0) {
+            if (!*reads) {
+                *reads = (IronHIR_Expr **)iron_arena_alloc(
+                    ctx->module->arena, (size_t)count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
+                if (!*reads) iron_oom_abort("hir_lower.c:resolve_captures");
+                memset(*reads, 0, (size_t)count * sizeof(IronHIR_Expr *));
+            }
+            (*reads)[c] = type_view_read(ctx, vid, span);
+            vid = hmget(ctx->type_views, vid).subj;
+        }
+        arrput(ids, vid);
+    }
+    return ids;
+}
+
 /* ── Defer management ────────────────────────────────────────────────────── */
 
 static void push_defer_scope_hir(IronHIR_LowerCtx *ctx) {
@@ -1647,13 +1690,8 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
 
     /* Resolve capture VarIds from current (outer) scope while it is live */
     if (ss->capture_count > 0 && ss->captures) {
-        IronHIR_VarId *cap_var_ids = NULL;
-        for (int c = 0; c < ss->capture_count; c++) {
-            IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-            capture_keeps_optional(ctx, &ss->captures[c], vid);
-            arrput(cap_var_ids, vid);
-        }
-        spawn_s->spawn.capture_var_ids = cap_var_ids;
+        spawn_s->spawn.capture_var_ids = resolve_captures(
+            ctx, ss->captures, ss->capture_count, span, &spawn_s->spawn.capture_reads);
         spawn_s->spawn.captures        = ss->captures;
         spawn_s->spawn.capture_count   = ss->capture_count;
     }
@@ -2033,13 +2071,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
             /* Resolve pfor capture VarIds from current (outer) scope while it is live */
             if (fs->pfor_capture_count > 0 && fs->pfor_captures) {
-                IronHIR_VarId *cap_var_ids = NULL;
-                for (int c = 0; c < fs->pfor_capture_count; c++) {
-                    IronHIR_VarId vid = lookup_var(ctx, fs->pfor_captures[c].name);
-                    capture_keeps_optional(ctx, &fs->pfor_captures[c], vid);
-                    arrput(cap_var_ids, vid);
-                }
-                pfor_expr->parallel_for.capture_var_ids = cap_var_ids;
+                pfor_expr->parallel_for.capture_var_ids = resolve_captures(
+                    ctx, fs->pfor_captures, fs->pfor_capture_count, span, &pfor_expr->parallel_for.capture_reads);
                 pfor_expr->parallel_for.captures        = fs->pfor_captures;
                 pfor_expr->parallel_for.capture_count   = fs->pfor_capture_count;
             }
@@ -2721,13 +2754,8 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * ss->captures[]. We resolve each capture name to its outer-scope VarId
          * while the outer scope is still live (Pass 2). */
         if (ss->capture_count > 0 && ss->captures) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < ss->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, ss->captures[c].name);
-                capture_keeps_optional(ctx, &ss->captures[c], vid);
-                arrput(cap_var_ids, vid);
-            }
-            s->spawn.capture_var_ids = cap_var_ids;
+            s->spawn.capture_var_ids = resolve_captures(
+                ctx, ss->captures, ss->capture_count, span, &s->spawn.capture_reads);
             s->spawn.captures        = ss->captures;
             s->spawn.capture_count   = ss->capture_count;
         }
@@ -3038,19 +3066,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         IronHIR_VarId var_id = lookup_var(ctx, id->name);
         if (var_id != IRON_HIR_VAR_INVALID && ctx->type_views &&
             hmgeti(ctx->type_views, var_id) >= 0) {
-            ptrdiff_t tvi = hmgeti(ctx->type_views, var_id);
-            IronHIR_Expr *subj = iron_hir_expr_ident(mod, ctx->type_views[tvi].value.subj,
-                                                     ctx->type_views[tvi].value.subj_name,
-                                                     ctx->type_views[tvi].value.subj_type, span);
-            if (ctx->type_views[tvi].value.view) {
-                IronHIR_Stmt *view = ctx->type_views[tvi].value.view;
-                IronHIR_ViewUse *use = iron_arena_alloc(mod->arena, sizeof(*use), _Alignof(IronHIR_ViewUse));
-                if (!use) iron_oom_abort("hir_lower.c: type view use");
-                use->expr = subj;
-                use->next = view->let.view_uses;
-                view->let.view_uses = use;
-            }
-            return iron_hir_expr_cast(mod, subj, ctx->type_views[tvi].value.target, span);
+            return type_view_read(ctx, var_id, span);
         }
         if (var_id != IRON_HIR_VAR_INVALID) {
             /* A T? binding narrowed to T by a null check reads its payload:
@@ -3715,13 +3731,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
 
         /* Resolve capture VarIds from the current (enclosing) scope */
         if (le->capture_count > 0) {
-            IronHIR_VarId *cap_var_ids = NULL;
-            for (int c = 0; c < le->capture_count; c++) {
-                IronHIR_VarId vid = lookup_var(ctx, le->captures[c].name);
-                arrput(cap_var_ids, vid);
-                capture_keeps_optional(ctx, &le->captures[c], vid);
-            }
-            result->closure.capture_var_ids = cap_var_ids;
+            result->closure.capture_var_ids = resolve_captures(
+                ctx, le->captures, le->capture_count, span, &result->closure.capture_reads);
         }
 
         /* Queue for lifting */
