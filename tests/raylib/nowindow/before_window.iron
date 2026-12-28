@@ -23,7 +23,7 @@ func main() -> Int32 {
     if c == "shader_location" { val s = Shader.load_from_memory("", "")  println("{s.get_location("x")}")  s.unload() }
     if c == "texture_draw" { val t = Texture.load("tests/assets/none.png")  t.draw(Int32(0), Int32(0), WHITE)  t.unload() }
     if c == "set_title" { Window.set_title("x") }
-    if c == "set_state" { Window.set_state(ConfigFlags.WINDOW_RESIZABLE) }
+    if c == "set_state" { Window.set_state([ConfigFlags.WINDOW_RESIZABLE]) }
     if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
     if c == "hide_cursor" { Window.hide_cursor() }
     if c == "set_clipboard" { Window.set_clipboard_text("x") }
