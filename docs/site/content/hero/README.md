@@ -1,7 +1,7 @@
 # Hero program stages
 
 `subset_sum.c.txt` and `subset_sum.asm.txt` are excerpts of what the compiler
-produces for `docs/examples/native_subset_sum.iron`, shown in the hero of the
+produces for `docs/examples/native_subset_sum.iron`, shown under “native code” on the
 landing page, and `marks.json` holds the lines each highlight marks in them.
 They are snapshots of what the latest release produces: regenerate them with
 the released compiler when the example changes and when a release is cut

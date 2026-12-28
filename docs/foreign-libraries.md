@@ -13,7 +13,7 @@ them. Copy from it.
 
 ## What you need
 
-| | |
+| Requirement | Details |
 |---|---|
 | `ironc` and `iron` | with the toolchain they pin (`ironc toolchain path`) |
 | the Windows runtime | downloaded by `ironc` on the first `--target=windows-x86_64` build of a released version |
@@ -543,7 +543,7 @@ from Wine:
 <!-- /unreleased -->
 ## What is checked and what is not
 
-| | Checked by the compiler | On you |
+| Condition | Checked by the compiler | On you |
 |---|---|---|
 | A handler's captures are safe on several threads | yes: a function type in a parameter of an `extern func`, and in a field or an enum payload of an object or enum the parameter hands over, must be `threadsafe` (`E0841`), and the handler is checked where it is made (`E0840`) | nothing |
 | A function inside an interface value passed to C is safe on several threads | yes: an interface type the parameter hands over must be a `threadsafe interface`, or the type of a field written `threadsafe` (`E0841`), and the object behind the value is checked where it is declared or stored (`E0840`) | nothing |
