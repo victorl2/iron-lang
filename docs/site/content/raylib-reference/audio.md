@@ -36,7 +36,7 @@ Audio.set_master_volume(Float32(0.5))
 
 Category: [Device](#device) · Iron's play registry (no raylib counterpart)
 
-Sounds and music that are playing hold one of 16 play slots. `active_slot_count` is how many are held; `detach_all` stops everything that is playing and frees every slot.
+Sounds and music that are playing hold one of 16 play slots. `active_slot_count` is how many are held; `detach_all` stops everything that is playing and frees every slot.<!-- unreleased --> A sound that ended by itself gives its slot to the next play that finds no free one, and is counted until then.<!-- /unreleased -->
 
 ```iron
 Audio.detach_all()

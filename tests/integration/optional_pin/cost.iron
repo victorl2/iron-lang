@@ -29,6 +29,16 @@ func add_to(var p: Pos, n: Int) { p.qty += n }
 func note_on(var p: Pos, t: String) { p.note = t }
 func quiet_var_argument(var p: Pos?, n: Int) { if p != null { add_to(p, n) } }
 func pinned_var_argument(var p: Pos?, t: String) { if p != null { note_on(p, t) } }
+-- a handle given with its place (#2109): the callee may leave the place
+-- it lies in null
+object Cell { var n: Int  init(n: Int) { self.n = n } }
+object Rack {
+    var h: shared Cell?
+    init() { self.h = shared Cell(1) }
+    func pinned_handle_place() { if self.h != null { renew_and_forget(self.h) } }
+}
+var rack: Rack = Rack()
+func renew_and_forget(var h: shared Cell) { h = shared Cell(2)  if h.n > 2 { rack.h = null } }
 func quiet_local(n: Int) -> Int {
     var p: Pos? = Pos(n)
     if p != null { p.tag("local")  return p.tags.len() }
@@ -40,6 +50,7 @@ func quiet_local_object(n: Int) -> Int {
     return n
 }
 func main() {
+    rack.pinned_handle_place()
     var b = Book()
     b.quiet_numbers(2)
     b.pinned_push("a")
