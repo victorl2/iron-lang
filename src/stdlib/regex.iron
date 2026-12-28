@@ -1,4 +1,4 @@
--- regex.iron -- regular expressions (manual 9.16).
+-- regex.iron -- regular expressions (manual 9.17).
 --
 -- The engine is src/stdlib/iron_regex.c, compiled into a program that
 -- imports regex. It never backtracks: one search takes time bounded by the

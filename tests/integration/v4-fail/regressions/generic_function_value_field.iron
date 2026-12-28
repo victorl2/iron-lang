@@ -1,0 +1,11 @@
+-- @expected-error: E0202
+-- Nor does the field of a generic object (#1936).
+func count[T](xs: [T]) -> Int { return xs.len() }
+func id[T](x: T) -> T { return x }
+object Step[T] {
+    val f: func(T) -> T
+}
+func main() {
+    val s = Step(id)
+    println("made")
+}

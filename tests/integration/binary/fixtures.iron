@@ -1,0 +1,75 @@
+-- One synthetic bar read and one synthetic trade read and written, whole
+-- and cut short at every byte (binary.sh, #3267).
+import binary
+import io
+
+func file(path: String) -> String {
+    return IO.read_file(path).expect("a file reference.py made")
+}
+
+-- A bar: a header of 16 bytes, then twelve 32-bit integers.
+func read_bar(bytes: Bytes) -> Result[[Int32], BinaryError] {
+    var fields: [Int32] = []
+    for i in range(12) {
+        fields.push(try Binary.read_i32_le(bytes, 16 + 4 * i))
+    }
+    return Result.Ok(fields.take())
+}
+
+object Trade {
+    val number: UInt32
+    val price: Float
+}
+
+-- The number and the price of a trade of 40 bytes.
+func read_trade(bytes: Bytes) -> Result[Trade, BinaryError] {
+    val number = try Binary.read_u32_le(bytes, 8)
+    val price = try Binary.read_f64_le(bytes, 16)
+    return Result.Ok(Trade(number, price))
+}
+
+func failure(e: BinaryError) -> String {
+    return match e {
+        BinaryError.Truncated(offset, required, remaining) -> "truncated {offset} {required} {remaining}"
+        BinaryError.NegativeOffset(offset, required) -> "negative {offset} {required}"
+    }
+}
+
+func main(args: [String]) {
+    val dir = args[0]
+    val bar = file("{dir}/bar.bin")
+    match read_bar(bar.bytes()) {
+        Result.Ok(fields) -> {
+            var line = "bar"
+            for n in fields { line = "{line} {n}" }
+            println(line)
+        }
+        Result.Err(e) -> println(failure(e))
+    }
+    for size in range(bar.byte_len()) {
+        match read_bar(bar.bytes().slice(0, size)) {
+            Result.Ok(_) -> println("bar cut to {size}: read")
+            Result.Err(e) -> println("bar cut to {size}: {failure(e)}")
+        }
+    }
+
+    val packed = file("{dir}/trade.bin")
+    match read_trade(packed.bytes()) {
+        Result.Ok(t) -> {
+            println("trade {t.number} {t.price.to_bits()}")
+            -- The price written where it was read gives the same record.
+            var out = StringBuilder.with_capacity(40)
+            out.push_bytes(packed.bytes().slice(0, 16))
+            Binary.write_f64_le(out, t.price)
+            out.push_bytes(packed.bytes().slice(24, 40))
+            IO.write_file("{dir}/trade_written.bin", out.finish()).expect("trade_written.bin")
+        }
+        Result.Err(e) -> println(failure(e))
+    }
+    for size in range(24) {
+        match read_trade(packed.bytes().slice(0, size)) {
+            Result.Ok(_) -> println("trade cut to {size}: read")
+            Result.Err(e) -> println("trade cut to {size}: {failure(e)}")
+        }
+    }
+}
