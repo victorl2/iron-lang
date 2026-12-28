@@ -1,0 +1,214 @@
+-- observe.iron -- everything the json module says about each document of a
+-- batch, for targets.py (#3343), which runs this program built with the
+-- scalar code, with SIMD and for WebAssembly and compares the lines.
+--
+-- It reads batch.hex in the current directory (a program for the web takes
+-- no arguments): one document per line, hex encoded ("-" is empty).
+--
+-- One line per document: its number in the batch, then, separated by tabs,
+--     tree      Json.parse, tape: JsonDoc.parse, vector: JsonDoc.vector,
+--     reader    a walk with JsonReader
+--               each `OK <canonical form>` or `ERR <variant> <offset>
+--               <line>:<column> <what it keeps> <Json.describe>`; a field
+--               that is the same as `tree` is `=`
+--     valid     Json.validate
+--     text      hex of to_string(), or its length and hash when it is long
+--     small     Json.parse_with and Json.validate_with under a depth of 2
+--               and a size of 100 bytes
+--
+-- Canonical form: null, true, false; i:<n>; f:<bits of the Float in hex>;
+-- s:<bytes in hex>; [a,b]; {k:v} with the members in document order.
+import io
+import json
+
+-- The bytes of s in hex. (Not the encoding module: its codecs are not linked
+-- for the web, #3415.)
+func hex(s: String) -> String {
+    val digits = "0123456789abcdef"
+    var out = StringBuilder.with_capacity(s.byte_len() * 2)
+    for b in s.bytes() {
+        out.push_byte(UInt8(digits.byte_at(Int(b) / 16)))
+        out.push_byte(UInt8(digits.byte_at(Int(b) % 16)))
+    }
+    return out.finish()
+}
+
+func digit(c: Int) -> Int {
+    if c >= 97 { return c - 87 }
+    return c - 48
+}
+
+func unhex(s: String) -> String {
+    var out = StringBuilder.with_capacity(s.byte_len() / 2)
+    for i in range(s.byte_len() / 2) {
+        out.push_byte(UInt8(digit(s.byte_at(2 * i)) * 16 + digit(s.byte_at(2 * i + 1))))
+    }
+    return out.finish()
+}
+
+func place(at: JsonPosition) -> String {
+    return "{at.offset} {at.line}:{at.column}"
+}
+
+func failure(e: JsonError) -> String {
+    var s = ""
+    match e {
+        JsonError.Expected(what, found, at) -> {
+            var byte = -1
+            if found != null { byte = found }
+            s = "Expected {place(at)} [{what}] {byte}"
+        }
+        JsonError.Syntax(what, at) -> s = "Syntax {place(at)} [{what}]"
+        JsonError.TooDeep(limit, at) -> s = "TooDeep {place(at)} {limit}"
+        JsonError.TooLarge(size, limit) -> s = "TooLarge {size} {limit}"
+        JsonError.BadUtf8(at) -> s = "BadUtf8 {place(at)}"
+        JsonError.BadString(what, at) -> s = "BadString {place(at)} [{what}]"
+        JsonError.BadNumber(what, at) -> s = "BadNumber {place(at)} [{what}]"
+    }
+    return "ERR " + s + " " + Json.describe(e)
+}
+
+func float_bits(f: Float) -> String {
+    return "f:{f.to_bits()}"
+}
+
+func canon(v: Json) -> String {
+    match v.node {
+        JsonNode.Null -> return "null"
+        JsonNode.Bool(b) -> return "{b}"
+        JsonNode.Int(i) -> return "i:{i}"
+        JsonNode.Float(f) -> return float_bits(f)
+        JsonNode.Str(s) -> return "s:" + hex(s)
+        JsonNode.Arr(xs) -> {
+            var parts: [String] = []
+            for x in xs { parts.push(canon(x)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonNode.Obj(o) -> {
+            var parts: [String] = []
+            for i in range(o.keys.len()) {
+                parts.push("s:" + hex(o.keys[i]) + ":" + canon(o.values[i]))
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+    return "?"
+}
+
+-- The next value of the reader, in the same form.
+func walk(var r: JsonReader) -> String {
+    match r.peek() {
+        JsonKind.Null -> {
+            if r.null() { return "null" }
+            return "?null"
+        }
+        JsonKind.Bool -> {
+            val b = r.bool()
+            if b != null { return "{b}" }
+            return "?bool"
+        }
+        JsonKind.Int -> {
+            val i = r.int()
+            if i != null { return "i:{i}" }
+            return "?int"
+        }
+        JsonKind.Float -> {
+            val f = r.float()
+            if f != null { return float_bits(f) }
+            return "?float"
+        }
+        JsonKind.String -> {
+            val s = r.string()
+            if s != null { return "s:" + hex(s) }
+            return "?string"
+        }
+        JsonKind.Array -> {
+            var parts: [String] = []
+            if not r.begin_array() { return "?array" }
+            while r.next_item() { parts.push(walk(r)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonKind.Object -> {
+            var parts: [String] = []
+            if not r.begin_object() { return "?object" }
+            var key = r.next_key()
+            while key != null {
+                parts.push("s:" + hex(key) + ":" + walk(r))
+                key = r.next_key()
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+    return "?"
+}
+
+func same(first: String, second: String) -> String {
+    if first == second { return "=" }
+    return second
+}
+
+func tape(r: Result[JsonDoc, JsonError]) -> String {
+    match r {
+        Result.Ok(doc) -> return "OK " + canon(doc.value())
+        Result.Err(e) -> return failure(e)
+    }
+    return "?"
+}
+
+func reader(doc: String) -> String {
+    match JsonReader.parse(doc) {
+        Result.Ok(first) -> {
+            var r = first
+            return "OK " + walk(r)
+        }
+        Result.Err(e) -> return failure(e)
+    }
+    return "?"
+}
+
+func written(s: String) -> String {
+    if s.byte_len() <= 400 { return hex(s) }
+    var hash = 7
+    for b in s.bytes() { hash = (hash * 31 + Int(b)) % 1000000007 }
+    return "{s.byte_len()}#{hash}"
+}
+
+func observe(doc: String) -> String {
+    var tree = ""
+    var text = "-"
+    match Json.parse(doc) {
+        Result.Ok(v) -> {
+            tree = "OK " + canon(v)
+            text = written(v.to_string())
+        }
+        Result.Err(e) -> tree = failure(e)
+    }
+    val limits = JsonLimits(2, 100)
+    var small = "OK"
+    match Json.parse_with(doc, limits) {
+        Result.Ok(v) -> small = "OK"
+        Result.Err(e) -> small = failure(e)
+    }
+    return "\t".join([tree, same(tree, tape(JsonDoc.parse(doc))), same(tree, tape(JsonDoc.vector(doc))),
+                      same(tree, reader(doc)), "{Json.validate(doc)}", text,
+                      "{small} {Json.validate_with(doc, limits)}"])
+}
+
+func main() {
+    var input = ""
+    match IO.read_file_max("batch.hex", 1073741824) {
+        Result.Ok(data) -> input = data
+        Result.Err(e) -> {
+            println("cannot read batch.hex: {e}")
+            return
+        }
+    }
+    var n = 0
+    for line in input.split("\n") {
+        if line == "" { continue }
+        var doc = ""
+        if line != "-" { doc = unhex(line) }
+        println("{n}\t{observe(doc)}")
+        n += 1
+    }
+}
