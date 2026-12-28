@@ -1,0 +1,1 @@
+'a' is a nocopy Arena; storing it in a field would copy it

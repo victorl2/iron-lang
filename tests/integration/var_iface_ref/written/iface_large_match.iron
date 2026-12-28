@@ -1,0 +1,39 @@
+interface Link {
+    readonly func id() -> Int
+}
+object Tcp impl Link {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func id() -> Int { return self.n }
+}
+object Big impl Link {
+    var n: Int
+    var p1: Int
+    var p2: Int
+    var p3: Int
+    var p4: Int
+    var p5: Int
+    var p6: Int
+    var p7: Int
+    var p8: Int
+    var p9: Int
+    var p10: Int
+    var p11: Int
+    var p12: Int
+    init(i: Int) { self.n = i  self.p1 = 0  self.p2 = 0  self.p3 = 0  self.p4 = 0  self.p5 = 0  self.p6 = 0  self.p7 = 0  self.p8 = 0  self.p9 = 0  self.p10 = 0  self.p11 = 0  self.p12 = 0 }
+    readonly func id() -> Int { return self.n }
+}
+func inner(var l: Link) -> Int {
+    match l {
+        Tcp(t) -> { return t.n }
+        Big(b) -> { return b.n }
+    }
+}
+func called(var l: Link) -> Int { return l.id() }
+func main() {
+    var xs: [Link] = [Tcp(1), Big(2)]
+    var bs: [Big, layout: soa] = [Big(3), Big(4)]
+    var b = Big(5)
+    println("{inner(xs[0])} {inner(xs[1])} {inner(bs[1])} {inner(b)}")
+    println("{called(xs[1])} {called(bs[1])} {called(b)}")
+}
