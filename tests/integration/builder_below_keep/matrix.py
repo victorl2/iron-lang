@@ -36,7 +36,9 @@ This writes one program for every combination of
 
 and holds a build of each, under valgrind, to this: no memory error;
 `under` stops with the panic of a held builder; the others run to their
-end and print what they read. `cells()` says what is not written and why.
+end and print what they read. A `field` that `rows` lends to a function is
+the loop's copy of an object declared `nocopy`: there `under` and `within`
+stop with the panic of a changed object. `cells()` says what is not written and why.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
 """
@@ -246,8 +248,11 @@ def run_cell(ironc, work, cell):
         os.remove(left)
     if 'Invalid' in r.stderr or 'uninitialised' in r.stderr or r.returncode == 77:
         return name + ': memory error: ' + r.stderr[:300]
-    if cell[3] == 'under':
-        if (GUARD if cell[1] == 'ifaces' else STOP) not in r.stderr or 'end' in r.stdout:
+    # The function has the loop's copy of an object declared nocopy: any change
+    # of the object in the list stops, also within the capacity (#3106).
+    copy = cell[:2] == ('rows', 'field') and cell[2] in ('call', 'lend')
+    if cell[3] == 'under' or copy and cell[3] == 'within':
+        if (GUARD if cell[1] == 'ifaces' or copy else STOP) not in r.stderr or 'end' in r.stdout:
             return '%s: did not stop (rc %d): %s' % (name, r.returncode, r.stderr[:200])
     elif r.returncode != 0 or r.stdout != ('true' if cell[3] == 'before' else
                                            'name number 1 long enough for the heap') + '\nend\n':
