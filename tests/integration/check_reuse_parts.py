@@ -173,7 +173,9 @@ def compiler(place):
     place.put(PLAIN)
     place.fill(ON)
     copy = os.path.join(place.cwd, "ironc")
-    shutil.copy(place.exe, copy)
+    # Written by another process: a program started here meanwhile would hold
+    # the file open for writing, and it could not be run ("Text file busy").
+    subprocess.run(["cp", place.exe, copy], check=True)
     place.exe = copy
     return place.wrong(ON, "under1")
 
