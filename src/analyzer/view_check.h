@@ -58,12 +58,15 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * `match` arm, and that arm had ended when the value was read. The arm holds
  * its subject for as long as it runs and no longer, so only such a read is
  * one of what a change of the subject gave back (#3089). For an arm inside
- * another one whose payload it matches, the outer one is meant. */
+ * another one whose payload it matches, the outer one is meant.
+ * `copied`: what reads the view is the return of such a call, for an operand
+ * `holds` says 1 of: it may have been read out of a copy where it was
+ * written, before the event (#3001). */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
     void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
-                 bool under, bool past);
+                 bool under, bool past, bool copied);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part,
                   bool past);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
@@ -88,6 +91,19 @@ typedef struct Iron_ViewLive {
      * once for each list a `var` view that is assigned may be a view of
      * (#2427). */
     void (*named)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
+    /* (may be NULL) Is the argument `operand` of the call `call` lent for a
+     * view the call hands out (a String, an array of fixed size or a
+     * bounded vector given to a function that returns a view)? The callee
+     * then takes its view of the caller's place, so the place is a view
+     * itself from where it is evaluated until the call returns: every later
+     * argument and the call are asked about it with `origin` the operand
+     * (#3081). `through`: the operand is an element reached through a view,
+     * and the values it may be are those of that view. */
+    bool (*lends)(void *ctx, Iron_Node *call, Iron_Node *operand, bool through);
+    /* (may be NULL) A call leaves a view of `origin` in a variable it was
+     * given for a `var` parameter. The argument may be one `lends` was asked
+     * about, and the view is read after the call. */
+    void (*left)(void *ctx, const Iron_Node *origin);
 } Iron_ViewLive;
 
 void iron_view_live_forget(void **memo);

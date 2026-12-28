@@ -129,7 +129,7 @@ the invalid internal state being reported.
 | E0294 | `IRON_ERR_PTR_ADDRESS_NOT_UNCHECKED` | Address-of cannot create an unchecked pointer. | Initialize `*unchecked Int` with `x`. | emitted |
 | E0295 | `IRON_ERR_PTR_ARITH_CHECKED` | Pointer arithmetic helper requires an unchecked pointer. | Pass `*Int` to `Ptr.offset`. | emitted |
 | E0383 | `IRON_ERR_OPAQUE_POINTER` | An access or arithmetic operation on an opaque unchecked pointer. | Read `p.field` through `*unchecked Void`, or call `Ptr.offset(p, 1)` on it. | emitted |
-| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
+| E0384 | `IRON_ERR_CAPS_EXCEEDED` | A function, or the initializer of a global, can use a capability that its `//iron:caps`, its object's or the package's `caps` does not allow; reported at the call that adds it. | `//iron:caps none` above a function that calls `println`. | emitted |
 | E0385 | `IRON_ERR_CAPS_HINT` | Malformed or misplaced `//iron:caps`, or a `caps` in `iron.toml` that is not a capability list. | `//iron:caps disk`; `//iron:caps none` above an `extern func`. | emitted |
 | E0386 | `IRON_ERR_GUARD_STORED` | A lock guard kept anywhere but a local, a parameter or a temporary: its lock would have no place to be released (manual 7.3). | `object Holder { val g: MutexGuard[Int] }`; `func take(m: Mutex[Int]) -> MutexGuard[Int]`; `[m.lock()]`. | emitted |
 | E0387 | `IRON_ERR_LOCK_HELD` | A lock taken while a guard of it, named and in scope or unnamed in the same full expression, is still held: locks are not reentrant (manual 7.3). | `println("{m.lock().get()} {m.lock().get()}")`; `val g = m.lock()` then `m.lock()` in the same block. | emitted |
@@ -168,6 +168,7 @@ the invalid internal state being reported.
 | E0336 | `IRON_ERR_RETURN_IN_DEFER` | `return` appears directly in deferred work. | `defer { return }` | emitted |
 | E0337 | `IRON_ERR_USE_AFTER_TAKE` | A local binding is used after `take()` moved its value out, on every path to the use or on some. | `val t = s.take()` then `s.area()`. | emitted |
 | E0338 | `IRON_ERR_TAKE_SOURCE` | `take()` names a value that cannot be moved from where it is, or an optional place that cannot be assigned there. | `p.take()` on an interface parameter. | emitted |
+| E0339 | `IRON_ERR_LIBRARY_INTERFACE` | A type of the program implements an interface that the stub of a library declares: the library's archive was built without the type. | `object Mine impl Counter` with `Counter` from a library used through its `.iron-stub`. | emitted |
 | E0340 | `IRON_ERR_TRY_NOT_RESULT` | `try` is applied to a value that is not a `Result`. | `try count()` for a `count` that returns `Int`. | emitted |
 | E0341 | `IRON_ERR_TRY_OPTIONAL` | `try` is applied to an optional: absence is not an error and is tested, not propagated. | `try xs.first()` for a `T?`. | emitted |
 | E0342 | `IRON_ERR_TRY_NO_RESULT_RETURN` | `try` where the `Err` has nowhere to go: the enclosing function (the innermost lambda) does not return a `Result`, or it is `main`, an `init`, `drop` or `copy` body, a `spawn` body, a `parallel for` body or the initializer of a global. | `func f() -> Int { return try g() }` | emitted |

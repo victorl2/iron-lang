@@ -1,0 +1,11 @@
+-- B3 (#3081): an insert into a bounded vector moves the elements behind it
+-- where they are.
+func s(i: Int) -> String { return "s{i}" }
+var g: [String; <=4] = [s(1), s(2)]
+func change() { g.insert(0, s(9)) }
+//iron:borrow
+func main() {
+    val v = g[0].bytes()
+    change()
+    println("{v[1]}")
+}

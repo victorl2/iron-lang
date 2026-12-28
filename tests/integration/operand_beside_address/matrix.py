@@ -281,16 +281,12 @@ def held(kind, place, change):
     bytes; what the method releases is still named by the list or the map
     (and by the argument, which is the element). Where the method grows
     or replaces the list of such a value the program stops since #2420:
-    the argument is lent as its bytes and the list it owns is pinned.
-    #2358: a list laid out in columns whose element has an interface
-    field does not compile."""
+    the argument is lent as its bytes and the list it owns is pinned."""
     if kind in ('nocopy_string', 'nocopy_part_list') and change != 'none':
         stops = kind == 'nocopy_part_list' and change in ('grow', 'replace')
         if (place in ('get_elem', 'get_get') and not stops) or \
                 (place == 'map_get' and change == 'string'):
             return '#1832', 'invalid'
-    if kind == 'part_interface' and place in ('soa_elem', 'soa_get'):
-        return '#2358', 'no-build'
     return None
 
 

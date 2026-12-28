@@ -689,6 +689,10 @@ static const char *const k_sl_compress_rel[IRON_COMPRESS_SRC_COUNT] = {
 };
 static char *s_sl_compress[IRON_COMPRESS_SRC_COUNT];
 static bool s_imports_compress = false;
+/* The generated input of tests (#3262), compiled only into programs that
+ * import testing. */
+static char *s_sl_testing = NULL;
+static bool s_imports_testing = false;
 /* stdlib/iron_ml.c and the backend package it links (ml_backend.h),
  * for programs that import ml (opts.use_ml). */
 static char *s_sl_ml = NULL;
@@ -888,6 +892,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     s_sl_mysql      = make_path(base_dir, "stdlib/iron_mysql.c");
     free(s_sl_ml);
     s_sl_ml         = make_path(base_dir, "stdlib/iron_ml.c");
+    free(s_sl_testing);
+    s_sl_testing = make_path(base_dir, "stdlib/iron_testing.c");
+    if (!s_sl_testing) return 1;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
         free(s_sl_compress[ci]);
         s_sl_compress[ci] = make_path(base_dir, k_sl_compress_rel[ci]);
@@ -985,6 +992,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_tls) {
@@ -1185,6 +1193,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.wants_tls) argv_buf[ai++] = s_sl_crypto;  /* only importers pay for it */
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
+    if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
@@ -1349,6 +1358,8 @@ static void free_src_list(char *base_dir,
     free(s_sl_json); s_sl_json = NULL;
     free(s_sl_mysql); s_sl_mysql = NULL;
     free(s_sl_ml); s_sl_ml = NULL;
+    free(s_sl_testing);
+    s_sl_testing = NULL;
     for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) {
         free(s_sl_compress[ci]);
         s_sl_compress[ci] = NULL;
@@ -2549,6 +2560,13 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
+    /* binary.iron is pure Iron (#3267), with no C module. */
+    if (iron_detect_import(source, source_path, "binary", &detect_arena)) {
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/binary.iron",
+                                line_markers);
+    }
+
     /* `import compress` prepends compress.iron and links iron_compress.c
      * with the vendored zstd, lz4 and zlib (#2694). The libraries build
      * with Emscripten, but the module has never been run there, so it is
@@ -2566,6 +2584,14 @@ int iron_build(const char *source_path, const char *output_path,
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
     }
+
+    /* `import testing` prepends testing.iron and links iron_testing.c
+     * (#3262). */
+    s_imports_testing = iron_detect_import(source, source_path, "testing", &detect_arena);
+    if (s_imports_testing)
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/testing.iron",
+                                line_markers);
 
     iron_arena_free(&detect_arena);
 
@@ -2979,6 +3005,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* --debug keeps every function and binding where the source has it. */
     bool no_optimize = opts.no_optimize || opts.debug_info;
     iron_lir_set_function_inlining(!(opts.debug_info && !opts.release));
+    iron_lir_set_lock_ranks(!opts.release);
     iron_lir_set_archive_abi(opts.emit_archive);
     if (!elide_off)
         iron_lir_set_verified_elision(true, analysis.borrow, opts.report_elided ? stderr : NULL);

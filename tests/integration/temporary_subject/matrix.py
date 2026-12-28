@@ -361,10 +361,6 @@ def held(kind, way, consumer):
     if consumer == 'statement' and way in GET_WAYS:
         return None     # the element is lent, and nothing reads it
     if way.startswith(MATCH_WAYS):
-        # An interface value that is an element of a view of an array is
-        # copied for the match, also when the view has a name.
-        if kind == 'interface_nocopy' and way == 'view_of_fixed_index':
-            return ('#3172', ('drops',))
         return None
     if way in GET_WAYS:
         if kind in ('enum_string', 'enum_object', 'enum_list'):
