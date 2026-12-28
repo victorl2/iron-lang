@@ -4455,6 +4455,8 @@ static Model LoadOBJ(const char *fileName)
     // Iron: a corner without a vertex is not a model. One without a normal or a
     // texture coordinate is, as when the file does not name them
     if ((ret == TINYOBJ_SUCCESS) && (objAttributes.num_faces == 0)) ret = TINYOBJ_ERROR_EMPTY;
+    // Iron: nor is one whose corners are more bytes than a mesh can count
+    if ((ret == TINYOBJ_SUCCESS) && (objAttributes.num_face_num_verts > 0x7fffffff/(3*sizeof(float)))) ret = TINYOBJ_ERROR_INVALID_PARAMETER;
     for (unsigned int i = 0; (ret == TINYOBJ_SUCCESS) && (i < objAttributes.num_face_num_verts); i++)
     {
         tinyobj_vertex_index_t *corner = &objAttributes.faces[i];
