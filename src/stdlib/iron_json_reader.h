@@ -202,15 +202,16 @@ static const uint8_t jr_ops[256] = {
 };
 #undef JR_INT_
 
-/* Makes the token at `i` the next one. */
+/* Makes the token at `i` the next one. An Int is read here, once: `number`
+ * and `end` hold what a read of it gives and where it goes on. */
 static inline void jr_go(const uint8_t *p, size_t n, size_t i, bool key, Iron_JsonReader *r) {
     int64_t next = IRON_JSON_OP_END;
     if (i < n) {
         next = key && p[i] == '"' ? IRON_JSON_OP_KEY : jr_ops[p[i]];
         if (next == IRON_JSON_OP_INT) {
-            int64_t value;
-            size_t end;
-            if (!jr_integer(p + i, n - i, &value, &end)) next = IRON_JSON_OP_FLOAT;
+            size_t length;
+            if (jr_integer(p + i, n - i, &r->number, &length)) r->end = (int64_t)(i + length);
+            else next = IRON_JSON_OP_FLOAT;
         }
     }
     r->next = next;
@@ -251,17 +252,18 @@ static inline void jr_after_key(const uint8_t *p, size_t n, size_t quote, Iron_J
     const size_t n = (size_t)jr_view.len;                                           \
     size_t i = (r)->pos < 0 || (size_t)(r)->pos > n ? n : (size_t)(r)->pos
 
-/* The number at `p`, whose end is not known, read the general way. */
+/* An Int as the nearest Float, whatever the rounding mode is. */
+static inline double jr_int_float(int64_t integer) {
+    if (integer >= -(INT64_C(1) << 53) && integer <= INT64_C(1) << 53) return (double)integer;
+    uint64_t magnitude = integer < 0 ? 0 - (uint64_t)integer : (uint64_t)integer;
+    uint64_t bits = iron_decimal_bits(magnitude, 0) | (uint64_t)(integer < 0) << 63;
+    double value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+/* The number at `p`, not an Int, read the general way. */
 static double jr_general_float(const uint8_t *p, size_t n, size_t *end) {
-    int64_t integer;
-    if (jr_integer(p, n, &integer, end)) {
-        if (integer >= -(INT64_C(1) << 53) && integer <= INT64_C(1) << 53) return (double)integer;
-        uint64_t magnitude = integer < 0 ? 0 - (uint64_t)integer : (uint64_t)integer;
-        uint64_t bits = iron_decimal_bits(magnitude, 0) | (uint64_t)(integer < 0) << 63;
-        double value;
-        memcpy(&value, &bits, sizeof value);
-        return value;
-    }
     Iron_View_uint8_t data = {(uint8_t *)p, (int64_t)n};
     Iron_JsonNumberToken token = Iron_json_number_token(data, 0);
     *end = (size_t)token.end;
@@ -417,15 +419,15 @@ void Iron_jsonnative_reader_skip(Iron_JsonReader *r) {
     JR_AT(r);
     if (i >= n) return;
     if (r->next == IRON_JSON_OP_KEY) {
-        jr_after_key(p, n, jr_string_end(p, i, n) - 1, r);
-        i = (size_t)r->pos;
+        i = jr_space(p, jr_string_end(p, i, n), n);
+        i = i < n ? jr_space(p, i + 1, n) : n;
         if (i >= n) return;
     }
     uint8_t c = p[i];
     if (c == '"') i = jr_string_end(p, i, n);
     else if ((c | 32) == '{') i = jr_container_end(p, i, n);
     else if ((c | 32) == '}') return;
-    else i = jr_atom_end(p, i, n);
+    else i = r->next == IRON_JSON_OP_INT ? (size_t)r->end : jr_atom_end(p, i, n);
     jr_after(p, n, i, r);
 }
 
@@ -494,15 +496,11 @@ Iron_String Iron_jsonnative_reader_string_or(Iron_JsonReader *r, Iron_String fal
     return fallback;
 }
 
-static inline bool jr_at_number(const uint8_t *p, size_t i, size_t n) {
-    return i < n && (p[i] == '-' || (uint8_t)(p[i] - '0') <= 9);
-}
-
 static inline bool jr_read_int(Iron_JsonReader *r, int64_t *value) {
     JR_AT(r);
-    size_t end;
-    if (jr_at_number(p, i, n) && jr_integer(p + i, n - i, value, &end)) {
-        jr_after(p, n, i + end, r);
+    if (r->next == IRON_JSON_OP_INT && i < n) {
+        *value = r->number;
+        jr_after(p, n, (size_t)r->end, r);
         return true;
     }
     Iron_jsonnative_reader_skip(r);
@@ -511,7 +509,12 @@ static inline bool jr_read_int(Iron_JsonReader *r, int64_t *value) {
 
 static inline bool jr_read_float(Iron_JsonReader *r, double *value) {
     JR_AT(r);
-    if (!jr_at_number(p, i, n)) {
+    if (r->next == IRON_JSON_OP_INT && i < n) {
+        *value = jr_int_float(r->number);
+        jr_after(p, n, (size_t)r->end, r);
+        return true;
+    }
+    if (r->next != IRON_JSON_OP_FLOAT || i >= n) {
         Iron_jsonnative_reader_skip(r);
         return false;
     }
@@ -569,4 +572,37 @@ double Iron_jsonnative_reader_float_or(Iron_JsonReader *r, double fallback) {
 bool Iron_jsonnative_reader_bool_or(Iron_JsonReader *r, bool fallback) {
     bool value;
     return jr_read_bool(r, &value) ? value : fallback;
+}
+
+/* The `len` bytes at `src` of a checked string, lent: where they are, or
+ * decoded into the reader. */
+static inline Iron_View_uint8_t jr_lend(Iron_JsonReader *r, const uint8_t *src, size_t len, bool escaped) {
+    if (__builtin_expect(escaped, 0)) {
+        iron_string_release(&r->decoded);
+        jr_escaped_string(&r->decoded, src, len);
+        return iron_string_bytes(&r->decoded);
+    }
+    return (Iron_View_uint8_t){(uint8_t *)src, (int64_t)len};
+}
+
+Iron_View_uint8_t Iron_jsonnative_reader_key_bytes(Iron_JsonReader *r) {
+    JR_AT(r);
+    if (__builtin_expect(r->next != IRON_JSON_OP_KEY || i >= n, 0))
+        jw_panic("JsonReader: key_bytes() where there is no key (ask next_item() first)");
+    bool escaped;
+    size_t quote = jr_quote(p, i + 1, n, &escaped);
+    Iron_View_uint8_t out = jr_lend(r, p + i + 1, quote - i - 1, escaped);
+    jr_after_key(p, n, quote, r);
+    return out;
+}
+
+Iron_View_uint8_t Iron_jsonnative_reader_string_bytes(Iron_JsonReader *r) {
+    JR_AT(r);
+    if (__builtin_expect(r->next != IRON_JSON_OP_STR || i >= n, 0))
+        jw_panic("JsonReader: string_bytes() where the next value is not a string (ask peek() first)");
+    bool escaped;
+    size_t quote = jr_quote(p, i + 1, n, &escaped);
+    Iron_View_uint8_t out = jr_lend(r, p + i + 1, quote - i - 1, escaped);
+    jr_after(p, n, quote + 1, r);
+    return out;
 }

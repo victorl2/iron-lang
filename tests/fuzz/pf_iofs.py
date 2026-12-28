@@ -110,6 +110,8 @@ func ioe(e: IOError, root: String) -> String {
         IOError.TooLarge(p, limit) -> return "TooLarge[" + rp(p, root) + "|{limit}]"
         IOError.DiskFull(p, written) -> return "DiskFull[" + rp(p, root) + "|{written}]"
         IOError.Closed(p) -> return "Closed[" + rp(p, root) + "]"
+        IOError.Changed(p) -> return "Changed[" + rp(p, root) + "]"
+        IOError.Unsupported(p) -> return "Unsupported[" + rp(p, root) + "]"
         IOError.Other(p, number, message) -> return "Other[" + rp(p, root) + "]"
     }
 }

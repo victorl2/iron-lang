@@ -1,0 +1,23 @@
+import io
+
+object Holder {
+    var file: shared MappedFile
+    init(file: shared MappedFile) { self.file = file }
+}
+
+-- The function value replaces the handle the view is of. The checker refuses
+-- it (E0377); without the checker the call holds the file until it returns.
+func first_after(held: Bytes, change: func() -> Void) -> UInt8 {
+    change()
+    return held[0]
+}
+
+func main() {
+    IO.write_file("mapped_o.txt", "some text").expect("written")
+    val holder = shared Holder(MappedFile.open("mapped_o.txt").expect("maps"))
+    val other = holder
+    val first = first_after(holder.file.bytes(), func() {
+        other.file = MappedFile.open("mapped_o.txt").expect("maps")
+    })
+    println("{first}")
+}

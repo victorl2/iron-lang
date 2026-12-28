@@ -1,0 +1,24 @@
+import io
+
+-- Tasks read one mapping, each through a reference of its own: the one that
+-- ends first unmaps nothing, and the file is unmapped with the last.
+func total(file: shared MappedFile, rounds: Int) -> Int {
+    val bytes = file.bytes()
+    var sum = 0
+    for i in range(rounds) { for b in bytes { sum += Int(b) } }
+    return sum
+}
+
+func main() {
+    IO.write_file("mapped_t.txt", "0123456789".repeat(1000)).expect("written")
+    var sums: [Int] = []
+    for round in range(20) {
+        val file = MappedFile.open("mapped_t.txt").expect("maps")
+        val a = spawn("long") { return total(file, 20) }
+        val b = spawn("short") { return total(file, 1) }
+        sums.push(await a)
+        sums.push(await b)
+    }
+    println("{sums[0]} {sums[39]}")
+    IO.delete_file("mapped_t.txt").expect("deleted")
+}

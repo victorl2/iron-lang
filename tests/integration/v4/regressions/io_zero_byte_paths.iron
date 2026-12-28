@@ -18,6 +18,8 @@ func describe(e: IOError) -> String {
         IOError.TooLarge(path, limit) -> { return "TooLarge {path.byte_len()} {limit}" }
         IOError.DiskFull(path, written) -> { return "DiskFull {path.byte_len()} {written}" }
         IOError.Closed(path) -> { return "Closed {path.byte_len()}" }
+        IOError.Changed(path) -> { return "Changed {path.byte_len()}" }
+        IOError.Unsupported(path) -> { return "Unsupported {path.byte_len()}" }
         IOError.Other(path, number, message) -> { return "Other {path.byte_len()} {number} {message}" }
     }
 }
