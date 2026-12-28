@@ -17263,12 +17263,23 @@ static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop
     st_effect(t, &e);
 }
 
+/* Is `item` one of the items of `out`, each with "; " after it? */
+static bool st_said(Iron_StrBuf *out, const char *item) {
+    const char *all = iron_strbuf_get(out);
+    size_t n = strlen(item);
+    for (const char *at = all; n > 0 && at && (at = strstr(at, item)) != NULL; at++)
+        if ((at == all || (at - all >= 2 && at[-1] == ' ' && at[-2] == ';')) && at[n] == ';')
+            return true;
+    return false;
+}
+
 /* The item that was just written into `t`: kept, or dropped when a part of
- * it could not be written. */
+ * it could not be written. Two effects of different causes may read the same,
+ * and are said once. */
 static void st_end(StubText *t, Iron_StrBuf *out, bool *unlisted) {
     if (t->fails) {
         *unlisted = true;
-    } else {
+    } else if (!st_said(out, iron_strbuf_get(&t->sb))) {
         const char *got = iron_strbuf_get(&t->sb);
         iron_strbuf_append(out, got, strlen(got));
         iron_strbuf_append(out, "; ", 2);
