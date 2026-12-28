@@ -1143,6 +1143,10 @@ struct IronLIR_Module {
     bool               implementor_parts_known;
     /* Some call carries IronLIR_Instr.call.hold_for. */
     bool               has_callee_holds;
+    /* An object declared `nocopy` can end with a function value: a closure
+     * of the module owns a share of a variable or a handle one can lie in
+     * (#3234, type_ends_nocopy in hir_to_lir.c). */
+    bool               closures_end_nocopy;
     /* The interfaces whose `[I, unordered]` loops hir_to_lir wrote by
      * position (#2286, iron_lir_ifaces_changed_by_position): such a loop
      * reads each element through the order of the list, and the emitter

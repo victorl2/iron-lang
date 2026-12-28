@@ -1855,6 +1855,43 @@ static char closure_handle_capture(const Iron_CaptureEntry *cap) {
     return k == 'm' || k == 'c' || k == 'w' || k == 'a' ? k : 0;
 }
 
+/* `<lambda>_env_ends`: the objects declared `nocopy` that end with the env
+ * of a closure (#3234): in a `var` it captured, with the last share of its
+ * cell, and in what it has a share or a copy of. False, and nothing
+ * written, when there can be none. */
+static bool emit_env_ends_fn(EmitCtx *ctx, const char *func_name, const char *env_type,
+                             const Iron_CaptureEntry *caps, int count) {
+    Iron_StrBuf body = iron_strbuf_create(64);
+    for (int ci = 0; ci < count; ci++) {
+        if (caps[ci].is_borrowed || caps[ci].is_heap_handle || !caps[ci].type) continue;
+        char lv[400];
+        const char *f = cap_c_name(caps[ci].name, ctx);
+        if (!caps[ci].is_mutable) {
+            snprintf(lv, sizeof(lv), "_env->%s", f);
+            emit_lent_ends_stmt(ctx, &body, caps[ci].type, lv, 0);
+            continue;
+        }
+        const char *fn = caps[ci].is_boxed ? emit_lent_ends_fn(ctx, caps[ci].type) : NULL;
+        if (fn)
+            iron_strbuf_appendf(&body, "        if (iron_lent_ends_last(_to, _env->%s, iron_cell_count(_env->%s))) "
+                                       "iron_lent_ends_behind(_to, _env->%s, 1, 0, %s);\n", f, f, f, fn);
+    }
+    bool any = body.len > 0;
+    Iron_StrBuf name = iron_strbuf_create(64);
+    iron_strbuf_appendf(&name, "%s_env_ends", func_name);
+    if (any && shgeti(ctx->mono_registry, iron_strbuf_get(&name)) < 0) {
+        shput(ctx->mono_registry, iron_arena_strdup(ctx->arena, iron_strbuf_get(&name), name.len), true);
+        iron_strbuf_appendf(&ctx->prototypes, "static void %s_env_ends(const void *_p, IronLentEnds *_to);\n", func_name);
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "static void %s_env_ends(const void *_p, IronLentEnds *_to) {\n"
+            "        const %s *_env = (const %s *)_p;\n%s}\n\n",
+            func_name, env_type, env_type, iron_strbuf_get(&body));
+    }
+    iron_strbuf_free(&name);
+    iron_strbuf_free(&body);
+    return any;
+}
+
 static void emit_closure_handle_retain(Iron_StrBuf *sb, EmitCtx *ctx, int ind, unsigned env_id,
                                        const Iron_CaptureEntry *cap) {
     char k = closure_handle_capture(cap);
@@ -11135,7 +11172,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 Iron_Type *et = instr->type;
                 IronLIR_Instr *ein = emit_def_instr(fn, ev);
                 if (!et || get_stack_array_origin(ctx, ev) != IRON_LIR_VALUE_INVALID) break;
-                const char *parts = emit_lent_objects_fn(ctx, et), *etc = emit_type_to_c(et, ctx);
+                const char *ends = emit_lent_ends_fn(ctx, et), *etc = emit_type_to_c(et, ctx);
+                if (!ends) break;
                 bool in_columns = emit_column_element(ctx, fn, ein, et);
                 emit_indent(sb, ind);
                 /* (the store has not checked the index yet) */
@@ -11155,12 +11193,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(sb, "Iron_List_%s_read_ref(", column_object(ctx, et));
                         emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
                     }
-                    iron_strbuf_appendf(sb, "); IRON_LENT_ENDS_CHECK(&_ended, %s, %s); }\n", parts,
+                    iron_strbuf_appendf(sb, "); IRON_LENT_ENDS_CHECK(&_ended, %s, %s); }\n", ends,
                                         gname[18] ? "true" : "false");
                 } else {
                     iron_strbuf_appendf(sb, "IRON_LENT_ENDS_CHECK(");
                     emit_receiver_addr(sb, fn, ctx, ev, ctx->current_block_id);
-                    iron_strbuf_appendf(sb, ", %s, %s);\n", parts, gname[18] ? "true" : "false");
+                    iron_strbuf_appendf(sb, ", %s, %s);\n", ends, gname[18] ? "true" : "false");
                 }
                 ctx->place_addr_checked--;
                 break;
@@ -16709,6 +16747,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(&ctx->struct_bodies, "    (void)_env;\n}\n\n");
                 }
             }
+            bool env_ends = emit_env_ends_fn(ctx, func_name, env_type, cap_meta, cap_count);
 
             /* Allocate env struct */
             emit_indent(sb, ind);
@@ -16725,6 +16764,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "iron_closure_env_set_holds(_env_%u, %s_env_holds, %s_env_cycle_break);\n",
                                         instr->id, func_name, func_name);
                 }
+            }
+            if (env_ends) {
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_closure_env_set_ends(_env_%u, %s_env_ends);\n", instr->id, func_name);
             }
 
             /* Populate env fields */
