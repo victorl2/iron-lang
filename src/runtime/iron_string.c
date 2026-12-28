@@ -1,4 +1,5 @@
 #define IRON_STRING_COUNT_FUNCTIONS   /* the two functions are defined here */
+#include "runtime/iron_sched.h"
 #include "iron_runtime.h"
 #include "runtime/iron_rc_page.h"
 #include <stdatomic.h>   /* string / list refcounts are C11 atomics on every platform */
@@ -708,6 +709,8 @@ void iron_runtime_init(int argc, char **argv) {
     iron_allocator_init();
     /* The thread whose Time.sleep a trapped signal ends (iron_os.c). */
     iron_os_note_main_thread();
+    /* Before the first lock is taken and the first thread starts. */
+    iron_sched_init_from_env();
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
     if (s_intern_table == NULL) {
