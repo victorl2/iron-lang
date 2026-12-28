@@ -6,8 +6,10 @@ What the compiler refuses because memory would be read after it is gone or chang
 
 ## The modes
 
-- The checker is on. It adds no syntax and no annotations, and it does not change what a program does.
+- <!-- unreleased -->The checker is on.<!-- /unreleased --><!-- released: The checker is off until you ask for it: `--borrow-check` turns it on for one build, `borrow_check = "on"` under `[package]` in `iron.toml` for a package. Turn it on. --> It adds no syntax and no annotations, and it does not change what a program does.
+<!-- unreleased -->
 - `--borrow-check=off` turns it off for one build; `borrow_check = "off"` under `[package]` in `iron.toml` for a package.
+<!-- /unreleased -->
 - `--borrow-check=strict` also refuses a call from checked code to Iron code that was not checked (`E0381`).
 - With the checker off a program is still safe: the same mistakes stop it at run time with a message. The checker reports them earlier.
 

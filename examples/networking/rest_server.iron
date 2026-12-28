@@ -33,11 +33,14 @@ func serve(server: HttpServer) {
     while true {
         match HttpServer.accept(server, 60000) {
             Result.Ok(connection) -> {
-                -- A standalone spawn is intentionally detached and uses the
-                -- runtime pool. Bind it to `val task = spawn(...)` when a caller
-                -- needs to await a result instead.
+                -- A standalone spawn is detached and uses the runtime pool:
+                -- nothing awaits it, so it reports its own failure. Bind it
+                -- to `val task = spawn(...)` when a caller awaits the result.
                 spawn("http-request") {
-                    return handle(connection)
+                    match handle(connection) {
+                        Result.Ok(_) -> {}
+                        Result.Err(e) -> println("request failed: {e}")
+                    }
                 }
             }
             -- Nobody connected within the minute, or the connection failed
