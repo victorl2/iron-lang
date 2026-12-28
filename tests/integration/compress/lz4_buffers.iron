@@ -11,8 +11,9 @@
 --   lz4_buffers fuzz COUNT SEED DIR
 --       COUNT blocks and frames changed at random (from generated data and
 --       the .lz4 files of DIR): Iron and liblz4 must both refuse one, or
---       both give the same data. The one difference that is allowed: Iron
---       refuses a match at distance 0, as the format says, liblz4 does not.
+--       both give the same data. Two differences are allowed, where Iron
+--       refuses what the format rules out and liblz4 may read it: a match
+--       at distance 0, and a last match less than 5 bytes from the end.
 --   lz4_buffers malformed
 --       Blocks and frames with one thing wrong each, and what is said of it.
 --   lz4_buffers write DIR
@@ -285,10 +286,11 @@ func byte_at(data: Bytes, at: Int) -> Int {
     return Int(data[at])
 }
 
--- Whether a block of the frames has a match at distance 0. The format
--- calls that invalid, and Iron refuses it; liblz4 lets it pass and gives
--- bytes of its own choice for it.
-func zero_distance(frames: Bytes) -> Bool {
+-- Whether a block of the frames has a match at distance 0 or a match that
+-- fewer than 5 bytes of data follow. The format calls both invalid, and Iron
+-- refuses them. liblz4 gives bytes of its own choice for the first, and
+-- reads the second when the buffer has room to spare.
+func breaks_format(frames: Bytes) -> Bool {
     var frame = frames
     while frame.len() >= 8 {
         var used = 8 + u32_at(frame, 4)
@@ -302,7 +304,7 @@ func zero_distance(frames: Bytes) -> Bool {
     return false
 }
 
--- Where the first frame ends; -1 when it has a match at distance 0.
+-- Where the first frame ends; -1 when it has a match as above.
 func blocks_end(frame: Bytes) -> Int {
     val flags = byte_at(frame, 4)
     var at = 7
@@ -327,6 +329,8 @@ func blocks_end(frame: Bytes) -> Int {
             }
             p += run
             if p >= end { break }
+            -- A distance, a token and 5 bytes.
+            if end - p < 8 { return -1 }
             if byte_at(frame, p) == 0 and byte_at(frame, p + 1) == 0 { return -1 }
             p += 2
             if (token & 15) == 15 {
@@ -407,7 +411,7 @@ func fuzz(count: Int, seed: Int, dir: String) {
             skipped = skipped + 1
             continue
         }
-        if ours == -1 and why == name_of(CompressError.Corrupt) and zero_distance(archive.view()) {
+        if ours == -1 and why == name_of(CompressError.Corrupt) and breaks_format(archive.view()) {
             skipped = skipped + 1
             continue
         }
@@ -494,6 +498,11 @@ func malformed() {
     says(1, "1f 61 01", 64, cut)
     says(1, "1f 61 01 00 ff ff ff ff ff ff ff", 8192, cut)
     says(1, "10 61 01 00", 64, cut)
+    -- 86 bytes of data with 3 bytes after the last match, where 5 have to
+    -- be: liblz4 refuses it into 97 bytes and reads it into 98.
+    val early = "f00d6162646262646264646264626164636164646363646263636163636311001062090011641f00" +
+    "52636461616330008063626162646463622900c164636462616361646162626217003061626400000000"
+    for room in [86, 97, 98, 200] { says(1, early.byte_slice(0, 156), room, cut) }
     -- Frames.
     says(3, "", 64, cut)
     says(3, "04 22 4d", 64, cut)
