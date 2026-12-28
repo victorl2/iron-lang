@@ -5595,15 +5595,17 @@ float Iron_text_to_float(Iron_String text) {
  * Thread safety: raylib invokes the callback from miniaudio's audio thread,
  * with AUDIO.System.lock held. Iron closure bodies MUST be audio-thread-safe
  * (no Iron heap allocation, no blocking, no audio controls, which take that
- * lock). The environment is never released: a call may still be running when
- * the callback is detached.
+ * lock). The compiler releases the closure when the registration returns, so
+ * the mixer has a share of its own (#1943): it is given back once the callback
+ * is detached or replaced, or its stream is unloaded, and no call is running.
  *
  * Lock order: play_lock, then raylib's AUDIO.System.lock. The count query is
  * atomic so it can run inside a callback.
  */
 typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
-void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context);
-void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context);
+typedef void (*AudioContextRelease)(void *context);
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context, AudioContextRelease release);
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context, AudioContextRelease release);
 
 static iron_mutex_t play_lock;
 static iron_once_t audio_locks_once = IRON_ONCE_INIT;
@@ -5624,6 +5626,15 @@ static AudioContextCallback audio_closure_code(Iron_Closure cb) {
     AudioContextCallback code;
     memcpy(&code, &cb.fn, sizeof(code));
     return code;
+}
+
+static void *audio_closure_share(Iron_Closure cb) {
+    iron_closure_retain(cb);
+    return cb.env;
+}
+
+static void audio_closure_release(void *env) {
+    iron_closure_release((Iron_Closure){.env = env});
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -6523,14 +6534,14 @@ void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Ir
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.set_callback");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    SetAudioStreamContextCallback(s, audio_closure_code(cb), cb.env);
+    SetAudioStreamContextCallback(s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.attach_processor");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    AttachAudioContextProcessor(&s, audio_closure_code(cb), cb.env);
+    AttachAudioContextProcessor(&s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
@@ -6540,7 +6551,7 @@ void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
 }
 
 void Iron_audio_attach_mixed_processor(Iron_Closure cb) {
-    AttachAudioContextProcessor(NULL, audio_closure_code(cb), cb.env);
+    AttachAudioContextProcessor(NULL, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audio_detach_mixed_processor(void) {
