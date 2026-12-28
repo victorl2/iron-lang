@@ -164,11 +164,12 @@ static void json_caps(FILE *out, uint8_t caps) {
 void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
     int count = result ? result->count : 0;
     int per_cap[IRON_CAP_COUNT] = { 0 };
-    int none = 0, bounded = 0;
+    int none = 0, bounded = 0, inits = 0;
     for (int i = 0; i < count; i++) {
         const Iron_CapsFunc *f = &result->funcs[i];
-        if (!f->caps) none++;
-        if (f->has_bound) bounded++;
+        if (f->is_initializer) inits++;
+        else if (!f->caps) none++;
+        if (f->has_bound && !f->is_initializer) bounded++;
         for (int c = 0; c < IRON_CAP_COUNT; c++)
             if (f->caps & (1u << c)) per_cap[c]++;
     }
@@ -180,6 +181,7 @@ void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
             fputs(i ? ",\n    {" : "\n    {", out);
             fputs("\"name\": ", out);
             json_str(out, f->name);
+            fprintf(out, ", \"kind\": \"%s\"", f->is_initializer ? "initializer" : "function");
             fputs(", \"file\": ", out);
             json_str(out, f->file);
             fprintf(out, ", \"line\": %u, \"caps\": ", f->line);
@@ -199,8 +201,8 @@ void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
             fputs("}}", out);
         }
         fputs(count ? "\n  ],\n" : "],\n", out);
-        fprintf(out, "  \"totals\": {\"functions\": %d, \"none\": %d, \"bounded\": %d", count,
-                none, bounded);
+        fprintf(out, "  \"totals\": {\"functions\": %d, \"none\": %d, \"bounded\": %d, "
+                "\"initializers\": %d", count - inits, none, bounded, inits);
         for (int c = 0; c < IRON_CAP_COUNT; c++) fprintf(out, ", \"%s\": %d", k_names[c], per_cap[c]);
         fputs("}\n}\n", out);
         return;
@@ -212,12 +214,14 @@ void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
     }
     for (int i = 0; i < count; i++) {
         const Iron_CapsFunc *f = &result->funcs[i];
-        fprintf(out, "%-*s  %s  %s:%u", width, iron_caps_text(f->caps, buf, sizeof(buf)),
-                f->name ? f->name : "?", f->file ? f->file : "", f->line);
+        fprintf(out, "%-*s  %s%s  %s:%u", width, iron_caps_text(f->caps, buf, sizeof(buf)),
+                f->name ? f->name : "?", f->is_initializer ? " (initializer)" : "",
+                f->file ? f->file : "", f->line);
         if (f->has_bound) fprintf(out, "  [caps %s]", iron_caps_text(f->bound, buf, sizeof(buf)));
         fputc('\n', out);
     }
-    fprintf(out, "functions: %d, %d with no capability, %d bounded\n", count, none, bounded);
+    fprintf(out, "functions: %d, %d with no capability, %d bounded\n", count - inits, none, bounded);
+    if (inits) fprintf(out, "initializers of globals with a capability: %d\n", inits);
     bool any = false;
     for (int c = 0; c < IRON_CAP_COUNT; c++) {
         if (!per_cap[c]) continue;
