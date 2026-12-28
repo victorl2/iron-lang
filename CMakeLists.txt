@@ -304,6 +304,7 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_ifaces.c
     src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c

@@ -18,6 +18,18 @@ typedef struct { char *file; int version; } StubVersion;
 static _Thread_local StubVersion *g_stubs;
 static _Thread_local int          g_stub_count, g_stub_cap;
 
+static _Thread_local bool g_slice;
+
+void iron_origin_set_slice(bool on) { g_slice = on; }
+bool iron_origin_in_slice(void) { return g_slice; }
+bool iron_origin_is_other_library(const char *filename) {
+    return !g_slice && iron_origin_is_library_stub(filename);
+}
+
+bool iron_origin_is_standard(const char *filename) {
+    return iron_stdlib_origin_classify(filename) == 1 && !iron_origin_is_library_stub(filename);
+}
+
 void iron_stdlib_origin_reset(void) {
     for (int i = 0; i < g_count; i++) free(g_paths[i]);
     g_count = 0;

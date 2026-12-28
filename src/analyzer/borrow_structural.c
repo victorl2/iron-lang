@@ -4568,7 +4568,9 @@ static void library_global_effects(const Iron_Node *decl, const Iron_BorrowSumma
     for (int i = 0; i < s->written_global_count; i++) {
         const Iron_Node *g = s->written_globals[i].decl;
         if (!g || (g->kind != IRON_NODE_VAL_DECL && g->kind != IRON_NODE_VAR_DECL)) continue;
-        if (!g->span.filename || !iron_borrow_is_library_stub(g->span.filename)) continue;
+        if (!g->span.filename || (!iron_origin_in_slice() &&
+                                  !iron_borrow_is_library_stub(g->span.filename)))
+            continue;
         library_global_effect(found, g, s->written_globals[i].name);
     }
     if (!s->writes_globals || !g_effect_program) return;
@@ -4623,7 +4625,8 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
             if (g && g->kind == IRON_NODE_VAR_DECL) name = ((const Iron_VarDecl *)g)->name;
             else if (g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->binding_count == 0)
                 name = ((const Iron_ValDecl *)g)->name;
-            if (name && g->span.filename && iron_borrow_is_library_stub(g->span.filename))
+            if (name && g->span.filename && (iron_origin_in_slice() ||
+                                             iron_borrow_is_library_stub(g->span.filename)))
                 e.global = library_global_symbol(g, name);
             /* A private global of the library: a function of the library
              * that the program calls or gives may hold a view of it. */
@@ -17089,7 +17092,7 @@ static void st_part(StubText *t, PartPath part) {
  * private one to read it from). */
 static void st_global(StubText *t, const Iron_Symbol *g) {
     const Iron_Node *d = g->decl_node;
-    bool other = d && d->span.filename && iron_borrow_is_library_stub(d->span.filename);
+    bool other = d && d->span.filename && iron_origin_is_other_library(d->span.filename);
     st_put(t, other ? "extern(" : "global(");
     st_word(t, g->name);
     st_put(t, ")");
@@ -17698,7 +17701,7 @@ static const Iron_Node *sr_fn(StubRead *r) {
         const char *name = ((const Iron_FuncDecl *)d)->name;
         if (!name || strlen(name) != n || memcmp(name, w, n) != 0 || !d->span.filename) continue;
         if (strcmp(d->span.filename, r->file) == 0) return d;
-        if (iron_borrow_is_library_stub(d->span.filename) ||
+        if (iron_borrow_is_library_stub(d->span.filename) || iron_origin_in_slice() ||
             iron_stdlib_origin_classify(d->span.filename) == 1)
             other = d;
     }
