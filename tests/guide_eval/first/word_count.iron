@@ -1,0 +1,66 @@
+import io
+import os
+
+object Entry {
+    val word: String
+    val count: Int
+}
+
+// A letter is a character that has an upper and a lower case form.
+func is_letter(c: String) -> Bool {
+    return c.upper() != c.lower()
+}
+
+func count_words(text: String) -> Map[String, Int] {
+    var counts = Map[String, Int]()
+    var word = ""
+    for c in text {
+        if is_letter(c) {
+            word += c.lower()
+        } elif word.len() > 0 {
+            counts.put(word, counts.get_or(word, 0) + 1)
+            word = ""
+        }
+    }
+    if word.len() > 0 {
+        counts.put(word, counts.get_or(word, 0) + 1)
+    }
+    return counts
+}
+
+// More frequent first; the same count in alphabetical order.
+func comes_before(a: Entry, b: Entry) -> Bool {
+    if a.count != b.count { return a.count > b.count }
+    return a.word < b.word
+}
+
+func insert_ranked(var ranked: [Entry], e: Entry) {
+    var at = ranked.len()
+    while at > 0 and comes_before(e, ranked[at - 1]) { at -= 1 }
+    ranked.insert(at, e)
+}
+
+func main(args: [String]) {
+    if args.len() != 1 {
+        val _ = IO.write_stderr("usage: word_count <path>\n")
+        OS.exit(2)
+    }
+    val path = args[0]
+    val read = IO.read_file(path)
+    if read.is_err() {
+        val _ = IO.write_stderr("cannot read {path}\n")
+        OS.exit(1)
+    }
+    val text = read.value_or("")
+    val counts = count_words(text)
+    var ranked: [Entry] = []
+    for (word, n) in counts {
+        insert_ranked(ranked, Entry(word, n))
+    }
+    var shown = 0
+    for e in ranked {
+        if shown == 3 { break }
+        println("{e.word} {e.count}")
+        shown += 1
+    }
+}

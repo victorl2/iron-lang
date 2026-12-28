@@ -1,0 +1,49 @@
+import json
+
+val ORDERS = "[\{\"customer\":\"bo\",\"items\":[\{\"price\":2.5,\"count\":2}]},\{\"customer\":\"al\",\"items\":[\{\"price\":1.25,\"count\":4},\{\"price\":10,\"count\":1}]},\{\"customer\":\"bo\",\"items\":[]}]"
+
+// The value of one order: price times count over its items.
+func order_total(items: Json) -> Float {
+    var sum = 0.0
+    for j in range(items.len()) {
+        val item = items.at(j)
+        if item != null {
+            val price = item.get_float("price")
+            val count = item.get_int("count")
+            if price != null and count != null {
+                sum += price * Float(count)
+            }
+        }
+    }
+    return sum
+}
+
+func print_totals(orders: Json) {
+    var totals = Map[String, Float]()
+    for i in range(orders.len()) {
+        val order = orders.at(i)
+        if order != null {
+            val customer = order.get_string("customer")
+            val items = order.find("items")
+            if customer != null and items != null {
+                totals.put(customer, totals.get_or(customer, 0.0) + order_total(items))
+            }
+        }
+    }
+    var names = totals.keys()
+    names.sort()
+    for name in names {
+        println("{name} {totals.get(name).to_fixed(2)}")
+    }
+}
+
+func main() {
+    match Json.parse(ORDERS) {
+        Result.Ok(doc) -> print_totals(doc)
+        Result.Err(_) -> println("bad json")
+    }
+    match Json.parse("[1, 2") {
+        Result.Ok(_) -> println("parsed")
+        Result.Err(_) -> println("bad json")
+    }
+}

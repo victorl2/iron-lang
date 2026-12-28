@@ -1,0 +1,9 @@
+-- free() changes a list, as clear() does: through a parameter that is not
+-- `var` it freed the storage of the caller's list, which was freed again
+-- where the caller's list ended (#2345).
+func wipe(ys: [Int]) { ys.free() } // E0266
+func main() {
+    val zs = [1]
+    wipe(zs)
+    println("{zs.len()}")
+}

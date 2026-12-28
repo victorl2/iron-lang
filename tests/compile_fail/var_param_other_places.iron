@@ -1,0 +1,75 @@
+-- A `var` parameter writes a value of its own type into the caller's place,
+-- so nothing converts on the way (#3401): every marked line is E0217, and no
+-- other line is an error (keep_nocopy_positions.sh). Optional places are in
+-- var_param_optional_place.iron, functions in var_param_function_place.iron.
+interface Shape {
+    readonly func area() -> Int
+}
+interface Named {
+    readonly func area() -> Int
+}
+object Sq impl Shape, Named {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+}
+func number(var x: Int) { x = 5000000000 }
+func real(var x: Float) { x = 0.5 }
+func whole(var x: Sq) { x = Sq(9) }
+func handle(var x: shared Sq) { x = shared Sq(9) }
+func weakly(var x: weak Sq) { x = weak null }
+func shape(var x: Shape) { println("{x.area()}") }
+func shape_handle(var x: shared Shape) { println("{x.area()}") }
+func shapes(var x: [Shape]) { x = [] }
+func list(var x: [Int]) { x = [] }
+func bounded(var x: [Int; <=9]) { x.push(1) }
+func jobs(var x: [func() -> Int]) { x = [] }
+func pair(var x: (func() -> Int, Int)) { x = (func() -> Int { return 1 }, 1) }
+func table(var x: Map[Int, func() -> Int]) { println("{x.len()}") }
+
+func main() {
+    var i32: Int32 = 1
+    number(i32) // E0217
+    var i64: Int64 = 1
+    number(i64) // E0217
+    var u: UInt = 1
+    number(u) // E0217
+    var f32: Float32 = 1.0
+    real(f32) // E0217
+    var n = 1
+    real(n) // E0217
+
+    var s = Sq(1)
+    var h = shared Sq(2)
+    var w: weak Sq = weak null
+    whole(h) // E0217
+    handle(s) // E0217
+    handle(w) // E0217
+    weakly(h) // E0217
+    shape_handle(h) // E0217
+    var named: Named = Sq(3)
+    shape(named) // E0217
+    var squares = [Sq(1)]
+    shapes(squares) // E0217
+
+    var three: [Int; 3] = [1, 2, 3]
+    list(three) // E0217
+    var few: [Int; <=3] = [1]
+    list(few) // E0217
+    bounded(few) // E0217
+
+    var safe: [threadsafe func() -> Int] = []
+    jobs(safe) // E0217
+    var both: (threadsafe func() -> Int, Int) = (func() -> Int { return 1 }, 2)
+    pair(both) // E0217
+    var named_jobs: Map[Int, threadsafe func() -> Int] = Map()
+    table(named_jobs) // E0217
+
+    -- The same type is accepted, and an object as its interface, which stops
+    -- the program at an assignment of another implementor.
+    number(n)
+    whole(s)
+    handle(h)
+    weakly(w)
+    shape(s)
+}

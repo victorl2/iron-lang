@@ -198,7 +198,7 @@ Audio.init()
 val bounce: Sound = Sound.load("tests/assets/bounce.wav")
 
 if Sound.is_valid(bounce) {
-    val played = Sound.play(bounce)
+    val _ = Sound.play(bounce)
 }
 
 Sound.unload(bounce)
@@ -410,7 +410,7 @@ iron: Draw.rectangle needs a window, and none is open
 
 That covers everything under `Draw`, drawing a texture, a font or a model,
 `Text.measure` (it uses the built-in font), generating a mesh, loading a
-model or a material, reading and writing shader uniforms, reading the
+model or a material,<!-- unreleased --> loading a texture, a render texture or a shader,<!-- /unreleased --> reading and writing shader uniforms, reading the
 screen back, and the calls that change the window or the pointer
 (`Window.set_title`, `Window.set_size`, `Mouse.set_position`,
 `Window.wait_time`, ...).
@@ -422,9 +422,12 @@ are left to raylib, which answers without touching what is gone:
 
 - queries: `Window.is_ready()` is false, `Window.should_close()` is true
   (so the usual main loop does not run), sizes, monitors, keys and the
-  pointer read as zero;
-- loading a texture, a render texture, a shader or a font: the handle is
-  invalid, as it is for a missing file (`is_valid()`);
+  pointer read as zero<!-- unreleased -->, `Window.is_focused()` is false<!-- /unreleased -->;
+- loading a <!-- unreleased -->font: its glyphs are there (`is_valid()`), so it can draw
+  text into an `Image` (`Image.text_ex`, `Image.draw_text_ex`), but it has
+  no texture: drawn to the screen once a window is open, the text comes in
+  the built-in font. Load a font that is drawn after `Window.init`<!-- /unreleased --><!-- released: texture, a render texture, a shader or a font: the handle is
+  invalid, as it is for a missing file (`is_valid()`) -->;
 - `unload()`, and `Window.close()` itself: unloading after the window
   closed releases what is left, and closing twice does nothing.
 

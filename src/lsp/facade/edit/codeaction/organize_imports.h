@@ -30,7 +30,7 @@
  *   ILSP_ORGANIZE_IMPORTS_SENTINEL = -1 sits outside the Iron_Diagnostic
  *   code namespace (see src/diagnostics/diagnostics.h -- lexer 1..99,
  *   parser 101..199, semantic 200..299, LIR 300..399, lowering 400..499,
- *   HIR 500..599, warnings 600+). ilsp_quickfix_lookup(-1) returns NULL
+ *   HIR 500..599, warnings 600+). iron_diag_fix_known(-1) is false
  *   so the codeAction/resolve path takes a dedicated organize-imports
  *   branch rather than the quickfix dispatch.
  */
