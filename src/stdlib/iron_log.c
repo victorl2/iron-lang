@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <stdatomic.h>
+#include "runtime/iron_sched.h"
 #include "util/os.h"
 
 /* ── Internal state ──────────────────────────────────────────────────────── */
@@ -30,6 +31,8 @@ static void iron_log_emit(Iron_LogLevel level, const char *level_str,
 
     /* Format timestamp from wall-clock time */
     time_t now = time(NULL);
+    uint64_t ns;
+    if (iron_sched_clock(true, &ns)) now = (time_t)(ns / 1000000000u);
     struct tm tm_buf;
     localtime_r(&now, &tm_buf);
     char ts[32];

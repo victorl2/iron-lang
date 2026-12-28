@@ -1,0 +1,4 @@
+val kept = rows(1)
+func main() {
+    println("{kept.len()}")
+}

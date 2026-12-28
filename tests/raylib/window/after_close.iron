@@ -4,9 +4,9 @@
 -- with a message; before the guards they wrote through freed memory
 -- (Draw.rectangle into the freed render batch), crashed (Text.measure) or
 -- corrupted the heap (a second Window.close). Unloading what is still
--- loaded is allowed, loading fails as raylib has it, and a window can be
--- opened again.
--- cases: draw_rectangle draw_text text_measure texture_draw shader_set model_draw set_title close_twice unloads loads queries reopen
+-- loaded is allowed, loading into the GPU stops the program too (#1938;
+-- before_window.iron has every loader), and a window can be opened again.
+-- cases: draw_rectangle draw_text text_measure texture_draw texture_mipmaps shader_set model_draw set_title close_twice unloads texture_load queries reopen
 
 import raylib
 import os
@@ -27,6 +27,7 @@ func main() -> Int32 {
     if c == "draw_text" { Draw.text("x", Int32(1), Int32(1), Int32(10), WHITE) }
     if c == "text_measure" { println("{Text.measure("abc", Int32(20))}") }
     if c == "texture_draw" { tex.draw(Int32(0), Int32(0), WHITE) }
+    if c == "texture_mipmaps" { val m = tex.gen_mipmaps()  println("{m.mipmaps}")  return Int32(1) }
     if c == "shader_set" { sh.set_value_matrix(Int32(0), Matrix.identity()) }
     if c == "model_draw" { model.draw(Vector3.zero(), Float32(1.0), WHITE) }
     if c == "set_title" { Window.set_title("x") }
@@ -35,19 +36,9 @@ func main() -> Int32 {
         Window.close()
         println("closed again")
     }
-    if c == "loads" {
-        val t = Image.to_texture(img)
-        println("texture {t.is_valid()}")
-        t.unload()
-        val r = RenderTexture.load(Int32(8), Int32(8))
-        println("render texture {r.is_valid()}")
-        r.unload()
-        val s = Shader.load("", "tests/assets/shaders/grayscale.fs")
-        println("shader {s.is_valid()}")
-        s.unload()
-    }
+    if c == "texture_load" { val t = Texture.load("docs/site/public/raylib/examples/screenshots/pong.png")  t.unload() }
     if c == "queries" {
-        println("ready {Window.is_ready()} should_close {Window.should_close()} size {Window.get_screen_width()}x{Window.get_screen_height()}")
+        println("ready {Window.is_ready()} should_close {Window.should_close()} size {Window.get_screen_width()}x{Window.get_screen_height()} focused {Window.is_focused()}")
         println("monitors {Window.get_monitor_count()} key {Keyboard.is_down(KeyboardKey.A)} mouse {Mouse.get_x()}")
     }
     if c == "reopen" {

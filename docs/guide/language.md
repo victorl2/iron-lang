@@ -7,7 +7,8 @@ Syntax, types and statements of Iron: enough to read any program and to write a 
 ## A program
 
 - A file ends in `.iron`. Run one with `iron run hello.iron`. A program has one `func main()`; `func main(args: [String])` receives the command line.
-- A statement ends at the end of its line. There are no semicolons. Braces are required.
+- There are no semicolons, and a line break ends nothing: a line that begins with an operator, `(`, `[` or `.` continues the one above it. Lists and calls may run over several lines. Braces are required.
+- A `return` without a value is the last statement of its block. As a match arm it is written `{ return }`: the arm below would be read as its value.
 - Comments start with `//`. There are no block comments.
 - `println` and `print` take exactly one `String`. Put values in with `"{expression}"`; write a literal brace as `\{`.
 
@@ -122,7 +123,7 @@ func main() {
 ## Objects
 
 - `object` has fields (`val` or `var`, always with a type, never with a default) and methods. A method uses `self.field`; the bare name of a field is not in scope.
-- With only `val` fields the constructor takes them in order: `Point(1, 2)`. With a `var` field you write an `init`, which assigns every field.
+- With only `val` fields the constructor takes them in order: `Point(1, 2)`. With a `var` field you write an `init`, which assigns every field; an object with only `val` fields may have one too.
 - `init name(...)` is a second constructor, `Type.name(...)`. `static func` belongs to the type.
 - `func` may change `self` and needs a `var` receiver. `readonly func` may not change it and does no I/O. `pure func` also reads no global `var`.
 - An object prints in a string when it has `readonly func to_string() -> String`. Objects have no `==`.
@@ -223,4 +224,4 @@ func main() {
 
 ## More
 
-Next: [values and copies](values-and-copies.md), [failure](failure.md), [collections](collections.md). In the [manual](../language_definition.md): sections 1 to 5, and the grammar in section 13.
+Next: [values and copies](values-and-copies.md), [failure](failure.md), [collections](collections.md), [traps](traps.md). In the [manual](../language_definition.md): sections 1 to 5, and the grammar in section 13.
