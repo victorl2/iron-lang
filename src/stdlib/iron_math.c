@@ -1,3 +1,4 @@
+#define IRON_MATH_NO_INLINE   /* the functions themselves are defined here */
 #include "iron_math.h"
 #include "runtime/iron_panic.h"
 #include <math.h>
