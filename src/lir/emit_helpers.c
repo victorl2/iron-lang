@@ -58,11 +58,28 @@ static bool emit_c_name_is_reserved(const char *name) {
         "isinf", "isnan", "isnormal", "signbit", "fpclassify",
         "APIENTRY", "CALLBACK", "DELETE", "ERROR", "IN", "OUT", "OPTIONAL",
         "RGB", "STRICT", "TRUE", "FALSE", "interface", "small", "near",
-        "far", "min", "max", NULL
+        "far", "min", "max",
+        /* What clang predefines as gnu17 without an underscore, for every
+         * target alike so that the names do not depend on it (#2523). */
+        "linux", "unix", "i386", "WIN32", "WIN64", "WINNT",
+        /* Object macros of <stdint.h> and <stdatomic.h>, which every
+         * generated unit includes. */
+        "INT8_MIN", "INT8_MAX", "INT16_MIN", "INT16_MAX", "INT32_MIN",
+        "INT32_MAX", "INT64_MIN", "INT64_MAX", "UINT8_MAX", "UINT16_MAX",
+        "UINT32_MAX", "UINT64_MAX", "INTMAX_MIN", "INTMAX_MAX", "UINTMAX_MAX",
+        "INTPTR_MIN", "INTPTR_MAX", "UINTPTR_MAX", "PTRDIFF_MIN",
+        "PTRDIFF_MAX", "SIZE_MAX", "WINT_MIN", "WINT_MAX", "atomic_init",
+        "atomic_load_explicit", "atomic_store_explicit",
+        "atomic_exchange_explicit", "atomic_compare_exchange_strong_explicit",
+        "atomic_compare_exchange_weak_explicit", "atomic_fetch_add_explicit",
+        "atomic_fetch_and_explicit", "atomic_fetch_or_explicit",
+        "atomic_fetch_sub_explicit", "atomic_fetch_xor_explicit", NULL
     };
     static const char *const prefixes[] = {
         "Iron_", "iron_", "IRON_", "__", "_v", "_ref_", "_sb", "_Hof",
-        "_Sp", "_iron_", "lambda_", "spawn_", "parallel_", NULL
+        "_Sp", "_iron_", "lambda_", "spawn_", "parallel_",
+        "TARGET_OS_", "ATOMIC_", "INT_FAST", "INT_LEAST", "UINT_FAST",
+        "UINT_LEAST", NULL
     };
     if (!name || !*name) return true;
     /* C reserves every identifier beginning with an underscore followed by
