@@ -64,9 +64,9 @@ def test(work):
             # binary.iron have helpers that only a program importing them holds)
             excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary"}
             # (so have time.iron and its zone table, which comes with time,
-            # and the engine of regex)
+            # math.iron, and the engine of regex)
             if file != "all_modules.iron":
-                excluded = excluded | {"time", "time_zones"} | {k for k in helpers if k.startswith("regex")}
+                excluded = excluded | {"time", "time_zones", "math"} | {k for k in helpers if k.startswith("regex")}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):
@@ -92,9 +92,9 @@ func main() {
     if baseline != "7\nok\n":
         raise SystemExit(f"unexpected baseline {baseline!r}")
     for form in FORMS:
-        # (the top-level names of json and of the prelude files that
+        # (the top-level names of json, of math and of the prelude files that
         # declare any: a second definition is E0201, as checked above)
-        usable = (words - helpers["json"] - helpers["list"] - helpers["concurrency"]
+        usable = (words - helpers["json"] - helpers["math"] - helpers["list"] - helpers["concurrency"]
                   - helpers["result"] - helpers["string"] - helpers["filehandle"]
                   - helpers["int"] - helpers["builtins"])
         decls = "".join(form % n + "\n" for n in sorted(usable))
