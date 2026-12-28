@@ -775,9 +775,9 @@ static bool box_lacks_element(const Iron_Type *t, int depth) {
                 if (box_lacks_element(t->enu.type_args[i], depth + 1)) return true;
             return false;
         case IRON_TYPE_OBJECT:
-            if (!t->object.elem)   /* (the library's: a program may name its own `Box`) */
-                return t->object.decl && t->object.decl->generic_param_count > 0 &&
-                       t->object.decl->name && strcmp(t->object.decl->name, "Box") == 0;
+            if (!t->object.elem)
+                return t->object.decl && t->object.decl->name &&
+                       strcmp(t->object.decl->name, "Box") == 0;
             return box_lacks_element(t->object.elem, depth + 1) ||
                    (t->object.elem2 && box_lacks_element(t->object.elem2, depth + 1));
         default:
