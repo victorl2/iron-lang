@@ -102,11 +102,13 @@ func operations(path: String) -> Result[Void, IOError] {
     try w.sync()
     println("read on a write handle {show(w.read(4))}")
     println("read_at on a write handle {show(w.read_at(0, 4))}")
+    println("read_into on a write handle {into(w, 4, 9)}")
     w.close()
     w.close()
     println("closed, fd as it was {w.fd >= 0}")
     println("write after close {done(w.write("x"))}")
     println("read after close {show(w.read(1))}")
+    println("read_into after close {into(w, 4, 9)}")
     println("size after close {count(w.size())}")
     println("seek after close {done(w.seek(0))}")
     println("sync after close {done(w.sync())}")
@@ -118,6 +120,13 @@ func operations(path: String) -> Result[Void, IOError] {
     println("none {show(r.read(0))} position {count(r.position())}")
     println("read_at {show(r.read_at(8, 6))} position {count(r.position())}")
     println("next {show(r.read(5))}")
+    -- read_into: only the part of the buffer it is given changes.
+    try r.seek(1)
+    println("read_into {into(r, 5, 9)} position {count(r.position())}")
+    println("read_into nothing {into(r, 0, 3)} position {count(r.position())}")
+    try r.seek(25)
+    println("read_into the rest {into(r, 5, 9)}")
+    println("read_into the end {into(r, 5, 9)}")
     try r.seek(18)
     val tail = try r.read(1000)
     println("tail {tail.byte_len()} {tail.byte_at(0)} {tail.byte_at(2)} {tail.byte_at(7)} {tail.byte_slice(7, 10)}")
@@ -167,6 +176,16 @@ func operations(path: String) -> Result[Void, IOError] {
     return Result.Ok()
 }
 
+-- `room` bytes of a buffer of `length` dots, from its second on, read from
+-- `h`: the count, and the buffer after it.
+func into(h: shared FileHandle, room: Int, length: Int) -> String {
+    var buffer = fill(length, UInt8(46))
+    match h.read_into(buffer.view_mut().slice(1, 1 + room)) {
+        Result.Ok(n) -> { return "ok {n} [{buffer.view().to_string()}]" }
+        Result.Err(e) -> { return "{describe(e)} [{buffer.view().to_string()}]" }
+    }
+}
+
 -- A handle is lent to a function, which reads through it.
 func first_bytes(h: shared FileHandle, n: Int) -> Result[String, IOError] {
     try h.seek(0)
@@ -206,9 +225,11 @@ write_at keeps position ok 20
 write_at past the end size ok 28
 read on a write handle Other(small.txt, 9, Bad file descriptor)
 read_at on a write handle Other(small.txt, 9, Bad file descriptor)
+read_into on a write handle Other(small.txt, 9, Bad file descriptor) [.........]
 closed, fd as it was true
 write after close Closed(small.txt)
 read after close Closed(small.txt)
+read_into after close Closed(small.txt) [.........]
 size after close Closed(small.txt)
 seek after close Closed(small.txt)
 sync after close Closed(small.txt)
@@ -217,6 +238,10 @@ first ok [012XY] position ok 5
 none ok [] position ok 5
 read_at ok [89abcd] position ok 5
 next ok [Z6789]
+read_into ok 5 [.12XYZ...] position ok 6
+read_into nothing ok 0 [...] position ok 6
+read_into the rest ok 3 [.far.....]
+read_into the end ok 0 [.........]
 tail 10 105 0 102 far
 at the end ok [] ok []
 read_at the end ok [] past ok []
@@ -779,7 +804,8 @@ func grown() -> Result[Void, IOError] {
 func pipe(path: String) -> Result[Void, IOError] {
     val h = try FileHandle.open(path, OpenMode.ReadWrite)
     println("pipe {show(h.read(4))}")
-    println("pipe what is there {show(h.read(100))}")
+    var buffer = fill(100, UInt8(0))
+    println("pipe what is there {count(h.read_into(buffer.view_mut()))} {buffer[0]} {buffer[1]} {buffer[2]}")
     println("pipe position {count(h.position())}")
     println("pipe seek {done(h.seek(1))}")
     println("pipe read_at {show(h.read_at(0, 2))}")
@@ -828,7 +854,7 @@ grown past the guess by one 4097
 grown pieces true
 grown ok
 pipe ok [abcd]
-pipe what is there ok [ef]
+pipe what is there ok 2 101 102 0
 pipe position Other(pipe, 29, Illegal seek)
 pipe seek Other(pipe, 29, Illegal seek)
 pipe read_at Other(pipe, 29, Illegal seek)
