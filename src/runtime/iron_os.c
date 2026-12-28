@@ -121,9 +121,19 @@ void  *iron_mem_realloc(void *ptr, size_t size) {
     IRON_VIEW_FREE_CHECK(ptr);
     return realloc(ptr, size ? size : 1);
 }
-void   iron_mem_free(void *ptr) {
+/* (Out of line, and ends in the free, so that a free with nothing pinned
+ * is two loads and a jump: it saves no register for the checks.) */
+static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    free(ptr);
+}
+void   iron_mem_free(void *ptr) {
+    if (__builtin_expect((atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) |
+                          atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) != 0, 0)) {
+        mem_free_checked(ptr);
+        return;
+    }
     free(ptr);
 }
 
