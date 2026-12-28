@@ -592,7 +592,7 @@ void test_codepoint_count_of_long_text_matches_steps(void) {
         }
         for (size_t round = 0; round < 60; round++) {
             r = r * 1664525u + 1013904223u;
-            size_t n = round < 40 ? 12288 * (1 + round % 4) + round - 20 : (r >> 8) % SIZE;
+            size_t n = round < 40 ? 16384 * (1 + round % 3) + round - 20 : (r >> 8) % SIZE;
             size_t from = (r >> 4) % 5;
             if (from + n > SIZE) from = 0;
             Iron_String whole = iron_string_from_cstr(text + from, n);
