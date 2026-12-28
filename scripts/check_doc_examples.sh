@@ -18,7 +18,7 @@ IRON_BIN="$(cd "$(dirname "${IRON_BIN_ARG}")" && pwd)/$(basename "${IRON_BIN_ARG
 
 cd "${ROOT}"
 
-files=(README.md docs/*.md docs/llms/*.md)
+files=(README.md docs/*.md docs/guide/*.md docs/diagnostics/*.md docs/llms/*.md)
 checked_files=0
 checked_blocks=0
 
