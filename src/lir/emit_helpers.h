@@ -17,6 +17,7 @@
 #include "util/strbuf.h"
 #include "util/arena.h"
 #include "analyzer/iface_collect.h"
+#include "lir/self_calls.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
@@ -420,6 +421,9 @@ typedef struct {
      * a pointer it is given, #2848), made on first use. */
     void            *call_summaries;
     bool             call_summaries_made;
+    /* Which functions may become a loop (#3453), made on first use. */
+    IronSelfCallsEntry *self_calls;
+    bool             self_calls_made;
 } EmitCtx;
 
 /* ── Name mangling ───────────────────────────────────────────────────────── */
@@ -861,6 +865,14 @@ static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+
+/* Looks for a pinned view of bytes that lie in the `count` rows at `base`
+ * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */
+bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *base,
+                          const char *count, const Iron_Type *t, const char *lv, int how, int depth);
+/* May a view be pinned while code of this program, or of a program that uses
+ * this library, runs? Without one the checks of a view are not written. */
+bool emit_may_run_under_view_pin(const EmitCtx *ctx);
 const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name);
 void emit_prescan_object_soa(EmitCtx *ctx);
 bool ir_is_runtime_provided_type(const char *name);
