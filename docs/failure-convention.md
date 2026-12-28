@@ -338,7 +338,7 @@ A panic inside a task stops the whole program where it happens; `await` never yi
 
 ### Net (`src/stdlib/net.iron`, bodies in `src/stdlib/iron_net.c`, init in `src/runtime/iron_net_init.c`): converted
 
-Fallible operations: 25. Follow the rule: 22. Do not: 3.
+Fallible operations: 29. Follow the rule: 26. Do not: 3.
 
 The 3 are borderline (the three `close` functions). The module is converted (#1879): every row with `Result` returns it now, and the rows are covered by `tests/integration/v4/regressions/net_failure_causes.iron`.
 
