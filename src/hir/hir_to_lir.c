@@ -124,6 +124,13 @@ static bool enum_has_boxed_payload(Iron_Type *t) {
 static bool type_is_owned_list(const Iron_Type *t);
 static bool type_is_counted_string(const Iron_Type *t);
 
+/* A lock, a channel or an arena is a counted handle. One that a value holds
+ * directly (an optional, an array, a tuple, an enum payload) is given back
+ * when the value is dropped, and a copy of the value takes a count of its
+ * own (#1871). One in the field of an object is destroyed with the object,
+ * which has one owner. */
+static bool type_is_counted_lock(const Iron_Type *t) { return iron_type_is_shared_handle(t); }
+
 /* A bounded vector (or fixed-size array, #245) holds its elements inline:
  * it needs glue when its elements do. */
 static bool bvec_lifecycle(Iron_Type *t, Iron_Program *program, bool want_copy,
@@ -131,7 +138,7 @@ static bool bvec_lifecycle(Iron_Type *t, Iron_Program *program, bool want_copy,
     Iron_Type *et = t->array.elem;
     if (!et) return false;
     if (type_is_rc_like(et) || type_is_owned_list(et) || type_is_counted_string(et)) return true;
-    if (et->kind == IRON_TYPE_FUNC) return true;
+    if (et->kind == IRON_TYPE_FUNC || type_is_counted_lock(et)) return true;
     return type_lifecycle_rec(et, program, want_copy, true, seen);
 }
 
@@ -147,7 +154,7 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
             Iron_Type *et = t->tuple.elem_types ? t->tuple.elem_types[i] : NULL;
             if (!et) continue;
             if (type_is_rc_like(et) || type_is_owned_list(et) || type_is_counted_string(et) ||
-                et->kind == IRON_TYPE_FUNC)
+                et->kind == IRON_TYPE_FUNC || type_is_counted_lock(et))
                 return true;
             if (type_lifecycle_rec(et, program, want_copy, true, seen)) return true;
         }
@@ -157,7 +164,7 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
      * needs T's glue on its value; String? and rc T? have their own paths. */
     if (t && t->kind == IRON_TYPE_NULLABLE && t->nullable.inner) {
         Iron_Type *in = t->nullable.inner;
-        if (in->kind == IRON_TYPE_FUNC || type_is_owned_list(in)) return true;
+        if (in->kind == IRON_TYPE_FUNC || type_is_owned_list(in) || type_is_counted_lock(in)) return true;
         if (in->kind == IRON_TYPE_OBJECT || in->kind == IRON_TYPE_INTERFACE ||
             in->kind == IRON_TYPE_ENUM || in->kind == IRON_TYPE_TUPLE ||
             (in->kind == IRON_TYPE_ARRAY && in->array.is_bounded))
@@ -185,7 +192,8 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
                       (pt->enu.mangled_name && t->enu.mangled_name &&
                        strcmp(pt->enu.mangled_name, t->enu.mangled_name) == 0))))
                     continue;
-                if (type_is_rc_like(pt) || type_is_counted_string(pt) || pt->kind == IRON_TYPE_FUNC)
+                if (type_is_rc_like(pt) || type_is_counted_string(pt) || pt->kind == IRON_TYPE_FUNC ||
+                    type_is_counted_lock(pt))
                     return true;
                 if (!want_copy && type_is_owned_list(pt)) return true;
                 if (want_copy && type_is_owned_list(pt)) return true;
@@ -208,8 +216,10 @@ static bool type_lifecycle_rec(Iron_Type *t, Iron_Program *program,
         (strcmp(t->object.decl->name, "Map") == 0 || strcmp(t->object.decl->name, "Set") == 0))
         return true;
     /* An Arena value owns its memory: destroyed when the binding ends
-     * (#231). It is never copied, so there is no copy glue. */
-    if (!want_copy && t->object.decl->name && strcmp(t->object.decl->name, "Arena") == 0)
+     * (#231). A binding that is given one a value still holds (the
+     * payload of an enum in a `match` arm) takes a count of its own; the
+     * object with an Arena in a field is never copied. */
+    if ((!want_copy || !inside) && t->object.decl->name && strcmp(t->object.decl->name, "Arena") == 0)
         return true;
     if (want_copy ? type_has_copy_block(t, program)
                   : type_has_drop_block(t, program))
@@ -16102,7 +16112,10 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
                     !ctx->current_func->value_table[dv]->alloca.global_name;
             }
             bool deferred_list = deferred_local && type_is_owned_list(rv0->type);
+            /* (an optional lock or channel can: the copy takes a count) */
             if (deferred_local && !deferred_list &&
+                !(rv0->type->kind == IRON_TYPE_NULLABLE &&
+                  iron_type_is_shared_handle(rv0->type->nullable.inner)) &&
                 (iron_type_nocopy_part(rv0->type) || iron_type_kept_nocopy_part(rv0->type)))
                 deferred_local = false;
             if (cell_list_moves || deferred_list) {

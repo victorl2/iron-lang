@@ -2211,7 +2211,8 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         const char *pc = emit_type_to_c(pt, ctx);
                         if (drop)
                             iron_strbuf_appendf(&protos, "static void %s_free(%s *box);\n", pc, pc);
-                    } else if (arm.len > before &&
+                    } else if (arm.len > before && !iron_type_is_shared_handle(pt) &&
+                        /* (a lock's helpers are declared with its type) */
                         (pt->kind == IRON_TYPE_OBJECT || pt->kind == IRON_TYPE_INTERFACE ||
                          pt->kind == IRON_TYPE_TUPLE ||
                          pt->kind == IRON_TYPE_NULLABLE ||

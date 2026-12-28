@@ -862,12 +862,6 @@ PARTS = {
     ('sink', 'grow'): lambda v, base: (name_len(base) + 40 * name_len(v)) * 1000 + base,
 }
 
-# A lock kept in an optional, in the payload of an enum or in a vector is
-# never destroyed, with or without a loop (#1871): these kinds are run
-# for memory errors and for what they print, and their lost memory is not
-# counted until that is fixed.
-LOCK_NEVER_DESTROYED = ('optlock', 'lockslot', 'vault')
-
 PLACES = ('self', 'handle', 'param', 'byvalue', 'local', 'localview')
 ROUTES = ('fnvalue', 'iface', 'callee')
 TARGETS = ('own', 'next')
@@ -1101,15 +1095,13 @@ def run_one(ironc, work, case, expect_unkept):
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
-    leaks = 'none' if kind in LOCK_NEVER_DESTROYED else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
-                        f'--errors-for-leak-kinds={leaks}', exe],
+                        '--errors-for-leak-kinds=definite,indirect', exe],
                        capture_output=True, text=True, timeout=600, cwd=work)
     os.remove(exe)
     want = expected(kind, change, target, exit_, place, container)
     bad = None
-    if ('Invalid ' in p.stderr or p.returncode == 77 or
-            ('definitely lost' in p.stderr and leaks != 'none')):
+    if 'Invalid ' in p.stderr or p.returncode == 77 or 'definitely lost' in p.stderr:
         bad = 'memory error:\n' + p.stderr[:900]
     elif want is None:
         if not (p.returncode in (134, -6) and (TAKEN if change == 'take' else PIN) in p.stderr):

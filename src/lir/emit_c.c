@@ -659,7 +659,9 @@ static const char *emit_ensure_iface_view(EmitCtx *ctx, Iron_IfaceEntry *from,
 void emit_copy_fixup_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
                             Iron_Type *t, const char *lv) {
     if (!t) return;
-    if (t->kind == IRON_TYPE_STRING) {
+    if (iron_type_is_shared_handle(t)) {
+        emit_resource_stmt(ctx, sb, t, lv, false);
+    } else if (t->kind == IRON_TYPE_STRING) {
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "iron_string_retain(&%s);\n", lv);
     } else if (t->kind == IRON_TYPE_FUNC) {
@@ -723,7 +725,9 @@ void emit_copy_fixup_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx,
  * emit_copy_fixup_lvalue). Emits nothing for types without glue. */
 void emit_drop_lvalue(Iron_StrBuf *sb, int ind, EmitCtx *ctx, Iron_Type *t, const char *lv) {
     if (!t) return;
-    if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
+    if (iron_type_is_shared_handle(t)) {
+        emit_resource_stmt(ctx, sb, t, lv, true);
+    } else if (t->kind == IRON_TYPE_NULLABLE && t->nullable.inner &&
         (t->nullable.inner->kind == IRON_TYPE_STRING ||
          t->nullable.inner->kind == IRON_TYPE_RC ||
          t->nullable.inner->kind == IRON_TYPE_WEAK_RC)) {
@@ -1803,7 +1807,9 @@ static bool emit_call_param_is_arena(EmitCtx *ctx, IronLIR_Func *fn,
  * function released at its end, and the closure or the task then read and
  * released freed memory. */
 static bool capture_env_owns_copy(const Iron_Type *t) {
-    if (!t) return false;
+    /* (a lock, a channel or an arena that is itself the binding is counted
+     * by closure_handle_capture and spawn_shared_capture) */
+    if (!t || iron_type_is_shared_handle(t)) return false;
     return t->kind == IRON_TYPE_OBJECT || t->kind == IRON_TYPE_INTERFACE ||
            t->kind == IRON_TYPE_NULLABLE || t->kind == IRON_TYPE_ENUM ||
            t->kind == IRON_TYPE_TUPLE ||
@@ -5446,11 +5452,37 @@ static bool emit_inline_list_len(Iron_StrBuf *sb, IronLIR_Instr *instr,
  * If vid is inline-eligible (single-use pure, same block), reconstructs the
  * producing instruction as a sub-expression. Otherwise emits `_vN`.
  * Always parenthesizes compound expressions for safety. */
+/* The thunk that destroys a lock, a channel or an arena: in the cell of a
+ * captured `var`, which is its only owner (#2610), in the table of a map
+ * and in the result of a task nobody awaits (#1871). */
+static const char *emit_handle_drop_fn(EmitCtx *ctx, Iron_Type *t) {
+    const char *n = t->object.decl->name;
+    bool arena = strcmp(n, "Arena") == 0;
+    if (!arena && !t->object.elem) return "NULL";
+    const char *tc = emit_type_to_c(t, ctx);   /* seats and declares the helper */
+    const char *esc = arena ? "" : emit_elem_c_escaped(ctx, t->object.elem);
+    char name[300];
+    snprintf(name, sizeof(name), "__cell_drop_handle_%s%s%s", n, arena ? "" : "_", esc);
+    if (shgeti(ctx->cell_drop_fns, name) < 0) {
+        char *key = iron_arena_strdup(ctx->arena, name, strlen(name));
+        if (!key) iron_oom_abort("emit_c.c:emit_handle_drop_fn");
+        shput(ctx->cell_drop_fns, key, 1);
+        if (arena)
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static void %s(void *p) { iron_arena_rt_destroy(*(%s *)p); }\n\n", name, tc);
+        else
+            iron_strbuf_appendf(&ctx->struct_bodies,
+                "static void %s(void *p) { Iron_%s_%s_destroy((%s *)p); }\n\n", name, n, esc, tc);
+    }
+    return iron_arena_strdup(ctx->arena, name, strlen(name));
+}
+
 /* The drop of the value inside a mutable capture cell (#210): a thunk
  * `static void __cell_drop_<TypeC>(void *p)` in struct_bodies, or "NULL"
  * when the value needs no destruction. */
 const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
     if (!t) return "NULL";
+    if (iron_type_is_shared_handle(t)) return emit_handle_drop_fn(ctx, t);
     const char *tc = emit_type_to_c(t, ctx);
     char body[512];
     body[0] = '\0';
@@ -5521,45 +5553,6 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         shput(ctx->cell_drop_fns, key, 1);
         iron_strbuf_appendf(&ctx->struct_bodies,
                             "%sstatic void %s(void *p) { %s }\n\n", proto, name, body);
-    }
-    return iron_arena_strdup(ctx->arena, name, strlen(name));
-}
-
-/* The drop of the cell of a captured `var` (#210). A `var` that is a
- * Mutex, a Channel, an RWLock or an Arena lives in the cell, which is its
- * only owner (a move out of it is E0286): the last holder of the cell
- * destroys it. No thunk was written for these and the lock was never
- * destroyed (#2610). Only this cell: a map, a Box or a task result that
- * holds a lock has its own glue, and emit_cell_drop_fn serves those too. */
-static const char *emit_capture_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
-    if (!iron_type_is_shared_handle(t)) return emit_cell_drop_fn(ctx, t);
-    const char *n = t->object.decl->name;
-    bool arena = strcmp(n, "Arena") == 0;
-    if (!arena && !t->object.elem) return "NULL";
-    const char *tc = emit_type_to_c(t, ctx);
-    const char *esc = arena ? "" : emit_elem_c_escaped(ctx, t->object.elem);
-    char name[300];
-    snprintf(name, sizeof(name), "__cell_drop_handle_%s%s%s", n, arena ? "" : "_", esc);
-    if (shgeti(ctx->cell_drop_fns, name) < 0) {
-        char *key = iron_arena_strdup(ctx->arena, name, strlen(name));
-        if (!key) iron_oom_abort("emit_c.c:emit_capture_cell_drop_fn");
-        shput(ctx->cell_drop_fns, key, 1);
-        if (arena) {
-            iron_strbuf_appendf(&ctx->struct_bodies,
-                "static void %s(void *p) { iron_arena_rt_destroy(*(%s *)p); }\n\n", name, tc);
-        } else {
-            /* (the helper is written to lifted_funcs, after this thunk) */
-            const char *arg = strcmp(n, "Mutex") == 0 ? "Iron_Mutex **m"
-                            : strcmp(n, "Channel") == 0 ? "Iron_Channel **ch" : NULL;
-            if (arg)
-                iron_strbuf_appendf(&ctx->struct_bodies,
-                    "static void Iron_%s_%s_destroy(%s);\n", n, esc, arg);
-            else
-                iron_strbuf_appendf(&ctx->struct_bodies,
-                    "static void Iron_RWLock_%s_destroy(Iron_RWLock_%s **l);\n", esc, esc);
-            iron_strbuf_appendf(&ctx->struct_bodies,
-                "static void %s(void *p) { Iron_%s_%s_destroy((%s *)p); }\n\n", name, n, esc, tc);
-        }
     }
     return iron_arena_strdup(ctx->arena, name, strlen(name));
 }
@@ -12329,7 +12322,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (cin && cin->kind == IRON_LIR_ALLOCA && cin->alloca.is_boxed) {
                     const char *c_type = emit_local_decl_type(
                         fn, cin, cin->alloca.alloc_type, ctx);
-                    const char *dropfn = emit_capture_cell_drop_fn(ctx, cin->alloca.alloc_type);
+                    const char *dropfn = emit_cell_drop_fn(ctx, cin->alloca.alloc_type);
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s_box = (%s *)iron_cell_alloc(sizeof(%s), %s);\n",
                                         emit_vname(ca), c_type, c_type, dropfn);
@@ -12525,6 +12518,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, "%s_free(", emit_type_to_c(gt, ctx));
                     emit_receiver_addr(sb, fn, ctx, ga, ctx->current_block_id);
                     iron_strbuf_appendf(sb, ");\n");
+                    break;
+                }
+                if (iron_type_is_shared_handle(gt)) {
+                    Iron_StrBuf at = iron_strbuf_create(64);
+                    iron_strbuf_appendf(&at, "(*");
+                    emit_receiver_addr(&at, fn, ctx, ga, ctx->current_block_id);
+                    iron_strbuf_appendf(&at, ")");
+                    emit_resource_stmt(ctx, sb, gt, iron_strbuf_get(&at), is_drop);
+                    iron_strbuf_free(&at);
                     break;
                 }
                 if (gt && gt->kind == IRON_TYPE_OBJECT && gt->object.decl) {
@@ -15407,7 +15409,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         struct Iron_ObjectDecl *od = (vt && vt->kind == IRON_TYPE_OBJECT) ? vt->object.decl : NULL;
         /* The cell is checked before its value is dropped: a second `free`
          * ran the drop on the cell the first one gave back (#2978). */
-        if (od && ((od->name && strcmp(od->name, "Arena") == 0) || od_needs_drop(ctx, od))) {
+        if (od && (iron_type_is_shared_handle(vt) || od_needs_drop(ctx, od))) {
             emit_indent(sb, ind);
             iron_strbuf_appendf(sb, "iron_heap_free_check(");
             emit_expr_to_buf(sb, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
@@ -15437,7 +15439,15 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             (void)arena_c;
             break;
         }
-        if (od) {
+        if (od && iron_type_is_shared_handle(vt)) {
+            /* `heap Mutex(v)`: the cell holds the only handle (#1871). */
+            Iron_StrBuf at = iron_strbuf_create(64);
+            iron_strbuf_appendf(&at, "(*(%s *)(", emit_type_to_c(vt, ctx));
+            emit_expr_to_buf(&at, instr->free_instr.value, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(&at, ").addr)");
+            emit_resource_stmt(ctx, sb, vt, iron_strbuf_get(&at), true);
+            iron_strbuf_free(&at);
+        } else if (od) {
             /* Check that this object type has a drop block via od_has_drop_lir.
              * Methods are LIR top-level functions (Plan 86), NOT od->methods. */
             if (od_needs_drop(ctx, od)) {
@@ -16328,24 +16338,6 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         iron_strbuf_appendf(&obj_drops, "%s", iron_strbuf_get(&stmt));
                     }
                     iron_strbuf_free(&stmt);
-                }
-
-                /* The helpers that drop the env's reference to a lock or
-                 * a channel (#2610) are written to lifted_funcs, after this
-                 * function: declare them. */
-                for (int ci = 0; ci < cap_count; ci++) {
-                    char hk = closure_handle_capture(&cap_meta[ci]);
-                    if (!hk || hk == 'a') continue;
-                    const char *esc = emit_elem_c_escaped(ctx, cap_meta[ci].type->object.elem);
-                    if (hk == 'm')
-                        iron_strbuf_appendf(&ctx->struct_bodies,
-                            "static void Iron_Mutex_%s_destroy(Iron_Mutex **m);\n", esc);
-                    else if (hk == 'c')
-                        iron_strbuf_appendf(&ctx->struct_bodies,
-                            "static void Iron_Channel_%s_destroy(Iron_Channel **ch);\n", esc);
-                    else
-                        iron_strbuf_appendf(&ctx->struct_bodies,
-                            "static void Iron_RWLock_%s_destroy(Iron_RWLock_%s **l);\n", esc, esc);
                 }
 
                 iron_strbuf_appendf(&ctx->struct_bodies,

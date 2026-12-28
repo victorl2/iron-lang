@@ -608,6 +608,9 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
 void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
+/* Take one more count of the lock, channel or arena at `lv`, or give one
+ * back (`drop`). Emits nothing for any other type. */
+void emit_resource_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, bool drop);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 

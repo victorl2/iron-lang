@@ -71,14 +71,11 @@ PIN = 'list changed while a pointer to one of its elements is in use'
 GUARD = 'a part of a value that is in use was released'
 N = 3
 
-# A lock kept in an optional, in the payload of an enum or in a vector is
-# never destroyed, with or without a loop (#1871), and a lock that is
-# replaced by an assignment to its field is not either (#2317): these
-# programs are run for memory errors and for what they print, and their
-# lost memory is not counted until that is fixed. (A list of locks,
+# A lock that is replaced by an assignment to its field is not destroyed
+# (#2317): these programs are run for memory errors and for what they
+# print, and their lost memory is not counted until that is fixed. (A list of locks,
 # `[Mutex[Int]]`, has no kind here: its C does not compile. Nor has an
 # element of a tuple, which is no place: a tuple is taken apart.)
-LOCK_NEVER_DESTROYED = ('optlock', 'slot', 'wslot', 'vault')
 LOCK_ASSIGNED_LEAKS = ('mutex', 'rwlock')
 
 HEAD = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
@@ -415,8 +412,7 @@ def cases():
 
 
 # What the guard of the call does not stop: an interface value is held by
-# its place, and a lock that is assigned leaks the one it replaces (#2317),
-# as does the element of a vector of locks and an optional one (#1871); a
+# its place, and a lock that is assigned leaks the one it replaces (#2317); a
 # `nocopy` object and an enum are released where they are assigned only
 # with the object they lie in. An element that owns nothing releases
 # nothing: the callee reads the variable's bytes and nothing stops.
@@ -470,8 +466,7 @@ def run_one(ironc, work, case, expect_element):
     except subprocess.TimeoutExpired:
         q = None
     os.remove(plain)
-    leaks = ('none' if case[0] in LOCK_NEVER_DESTROYED or
-             (case[4] == 'part' and case[0] in LOCK_ASSIGNED_LEAKS) else 'definite,indirect')
+    leaks = 'none' if case[4] == 'part' and case[0] in LOCK_ASSIGNED_LEAKS else 'definite,indirect'
     try:
         p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                             f'--errors-for-leak-kinds={leaks}', exe],

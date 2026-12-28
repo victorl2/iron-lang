@@ -59,7 +59,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len, LOCK_NEVER_DESTROYED  # noqa: E402
+from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len  # noqa: E402
 from matrix import GUARD as LOOP_GUARD  # noqa: E402
 
 # The element is itself an interface value, which a list keeps in another
@@ -404,7 +404,7 @@ def run_one(ironc, work, case, expect_unkept):
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
     said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,), 'drops': DROPS}.get(effect_of(kind, change, place, container), (PIN,))
-    leaks = 'none' if kind in LOCK_NEVER_DESTROYED or stops else 'definite,indirect'
+    leaks = 'none' if stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],
                        capture_output=True, text=True, timeout=600, cwd=work)
