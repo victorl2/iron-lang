@@ -2396,7 +2396,7 @@ void emit_ensure_tuple_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
         for (int j = i + 1; drop && j < t->tuple.elem_count && !later; j++)
             later = iron_lir_drop_runs_code(ctx->module, t->tuple.elem_types[j]);
         if (later && body.len > before)
-            emit_value_left(ctx, &body, t->tuple.elem_types[i], lv);
+            emit_part_left(ctx, &body, t->tuple.elem_types[i], lv);
     }
     bool noted = drop && iron_lir_drop_runs_code(ctx->module, t);
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -2545,6 +2545,17 @@ void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
         iron_strbuf_appendf(sb, "        }\n");
     }
     free(part);
+}
+
+/* The same for a part of a value whose glue is running and noted it
+ * (IRON_ENDING_ENTER), where code that a later part runs can still name the
+ * part. An assignment of it is asked whether it has ended when its release
+ * runs code: that is noted here, since a list, a map or a handle does not
+ * note itself, and the new value was lost where nothing releases it (#3213). */
+void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv) {
+    emit_value_left(ctx, sb, t, lv);
+    if (iron_lir_drop_runs_code(ctx->module, t))
+        iron_strbuf_appendf(sb, "        IRON_ENDING_PART(%s);\n", lv);
 }
 
 /* The drop / copy statement for one element `lv` (a C lvalue of type `et`),
@@ -2724,7 +2735,7 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
          * size keeps its length, and each element that ended is left as
          * zero bytes. */
         bool fixed = t->array.was_fixed;
-        if (fixed) emit_value_left(ctx, &body, t->array.elem, "self->data[_i]");
+        if (fixed) emit_part_left(ctx, &body, t->array.elem, "self->data[_i]");
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_drop(%s *self) {\n"
             "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc, bc);
@@ -5729,7 +5740,7 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
             char *lv = (char *)malloc(cap);
             if (!lv) iron_oom_abort("emit_helpers.c:emit_drop_body");
             snprintf(lv, cap, "self->%s", field_name_c);
-            emit_value_left(ctx, &ctx->lifted_funcs, ft, lv);
+            emit_part_left(ctx, &ctx->lifted_funcs, ft, lv);
             free(lv);
         }
     }
