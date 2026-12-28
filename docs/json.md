@@ -469,7 +469,10 @@ With the `http` module, `Http.json_response(200, w.finish())` sends it.
 the text and returns a `Result[JsonReader, JsonError]`, with the same
 error as `Json.parse` for the same text. A reader lets you walk the
 document value by value, copying what you need into your own objects
-without building a tree. Reading moves the reader, so it is a `var`; a
+without building a tree.<!-- unreleased --> The document is checked once, as a whole; after
+that the reader goes through the text itself, so a string is only made
+when it is asked for, and what is skipped costs next to nothing. At a
+key, `skip()` and `value()` take the member whole, key and value.<!-- /unreleased --> Reading moves the reader, so it is a `var`; a
 copy of a reader reads the same document from where the original stood,
 with a position of its own.
 
