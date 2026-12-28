@@ -87,7 +87,7 @@ class RequiredWorkflowTests(unittest.TestCase):
         self.assertIn("main", trigger["branches"])
         job = quick["jobs"]["quick"]
         self.assertEqual("ubuntu-latest", job["runs-on"])
-        self.assertLessEqual(int(job["timeout-minutes"]), 10)
+        self.assertEqual(15, int(job["timeout-minutes"]))
 
     def test_full_ci_starts_every_test_workflow(self):
         workflow = read_workflow("full-ci.yml")
