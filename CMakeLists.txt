@@ -3750,6 +3750,14 @@ if(Python3_FOUND)
     set_tests_properties(test_blocks_generated PROPERTIES
         LABELS "integration;test-blocks" TIMEOUT 3600
         PASS_REGULAR_EXPRESSION "generated_test OK")
+    # Testing.check_hashable: the laws of a key type on samples (#3340).
+    add_test(NAME test_blocks_hashable_laws
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/test_blocks/hashable_laws_test.py
+                     $<TARGET_FILE:ironc>)
+    set_tests_properties(test_blocks_hashable_laws PROPERTIES
+        LABELS "integration;test-blocks" TIMEOUT 1800
+        PASS_REGULAR_EXPRESSION "hashable_laws_test OK")
     # The C of a program is .iron-build/<name>.c, also where the program
     # is <name>.exe (#2025).
     add_test(NAME test_emit_c_name

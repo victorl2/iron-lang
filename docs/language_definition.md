@@ -13066,6 +13066,11 @@ func main() {
 false 2
 ```
 
+<!-- unreleased -->
+The compiler does not check that `hash` and `equals` agree. In a `test`,
+`Testing.check_hashable` tries a list of sample keys (section 9.16).
+<!-- /unreleased -->
+
 | Method | Meaning |
 |---|---|
 | `m.put(k, v)` | insert or overwrite; the old value is dropped; takes ownership of `k` and `v` |
@@ -13922,8 +13927,11 @@ is not available for the web target: `import compress` is an error there.
 
 ### 9.16 `testing` (import)
 
-`import testing` gives `Gen`, a source of generated values for the `test`
-blocks of section 10.2.1. A test makes one with `Gen()` and draws the values
+`import testing` gives what the `test` blocks of section 10.2.1 use beside
+`assert`: `Gen`, a source of generated values, and `Testing.check_hashable`,
+which checks a key type.
+
+**Generated values.** A test makes one with `Gen()` and draws the values
 it needs; `iron test` runs it on many inputs, and makes a failing input
 smaller. Every method draws the next value of the case the test is run on:
 
@@ -13990,6 +13998,78 @@ take values from: `Gen` is not a source of random numbers for a program
 thread, before it hands them to tasks; a draw in a task panics, since the
 order of the draws is what makes a case the same each time. One case draws at
 most 1048576 values, each character and each item of a list counted.
+
+**The laws of `Hashable`.** `Map` and `Set` find a key by its `hash` and then
+by its `equals` (section 9.10). The compiler checks the signatures of the two
+methods and that they are `pure`, not that they agree: with a key type whose
+equal keys have different hashes, a set does not find a key that is equal to
+one it holds. `Testing.check_hashable(samples)` takes a list of keys and fails
+the test when they show that one of these laws is broken:
+
+1. reflexivity: a key equals itself;
+2. symmetry: `a.equals(b)` and `b.equals(a)` give the same answer;
+3. equal keys have equal hashes;
+4. transitivity: when `a` equals `b` and `b` equals `c`, `a` equals `c`.
+
+<!-- doctest-test -->
+```iron
+import testing
+
+object Key impl Hashable {
+    val id: Int
+    val revision: Int
+    pure func hash() -> Int {
+        return self.id
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key {
+            return self.id == other.id
+        }
+        return false
+    }
+}
+
+test "Key keeps the laws of Hashable" {
+    Testing.check_hashable([Key(1, 0), Key(1, 1), Key(2, 0)])
+}
+
+test "a set finds an equal key of another revision" {
+    var seen = Set[Key]()
+    seen.add(Key(1, 0))
+    assert(seen.has(Key(1, 1)))
+}
+```
+
+If `hash` returned `self.id * 31 + self.revision`, which reads a field
+`equals` ignores, the first test would fail with the law and the indices of
+the samples, counted from 0:
+
+```text
+test Key keeps the laws of Hashable ... FAILED
+    assertion failed: Hashable law broken: equal keys have equal hashes: samples[0] equals samples[1], their hashes are 31 and 32
+```
+
+- **It is evidence from the samples, not a proof.** A law that only other
+  keys break is not noticed. Choose keys that are equal but differ in a
+  field, keys that differ in one field only, and unequal keys with the same
+  hash, which are allowed: `equals` tells them apart. A list without two
+  equal keys says nothing about hashes. The samples may come from a `Gen`.
+- **Keep the list small,** a few keys to a few dozen: every group of three is
+  looked at, so the time grows with the cube of their number. An empty list
+  fails the test, since it checks nothing.
+- **Keys of several types.** The samples have one type, an object that
+  declares `impl Hashable`, or `Hashable` itself for keys of several types
+  (`val keys: [Hashable] = [Key(1, 0), Tag("a")]`). Then `equals` is called
+  on keys of different types as well. A table does not do that: two keys of
+  different concrete types are never the same entry, whatever `equals` says
+  (section 9.10). So write an `equals` that is false for a key of another
+  type, as `if other is Key` does above. The check reports one that is true
+  in one direction only, or for keys whose hashes differ; one that is true
+  both ways with equal hashes breaks no law here, and a table still keeps the
+  two keys apart. The integer types, `Bool` and `String` are keys without
+  methods to check, and are an error here.
+- **Only for tests.** A program that does not call it has nothing of it, and a
+  build leaves out the `test` blocks that do.
 <!-- /unreleased -->
 
 <!-- unreleased -->
