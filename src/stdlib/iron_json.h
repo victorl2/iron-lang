@@ -63,6 +63,8 @@ typedef struct Iron_JsonReader {
     uint64_t containers; /* a bit per open container, the innermost lowest: 1 is an object */
     int64_t known;       /* how many of those bits are true, up to 64 */
     int64_t next;        /* what the next token is, as a tape opcode */
+    int64_t number;      /* the next token when it is an Int, */
+    int64_t end;         /* and where its text ends */
 } Iron_JsonReader;
 
 /* `String?`, `Int?`, `Float?` and `Bool?` as the compiler lays them out. */
