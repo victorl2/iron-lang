@@ -69,6 +69,9 @@ typedef struct {
     char        **emitted_optionals;             /* stb_ds string array */
     /* Interned literal cache (#202): literal text -> index of its static. */
     struct { char *key; int value; } *literal_cache;
+    /* The string constants of this function that an assert keeps to itself
+     * (emit_assert_text). */
+    struct { IronLIR_ValueId key; bool value; } *assert_texts;
     int           literal_cache_count;
     /* Boxed allocas of the function being emitted (#210): each got a
      * `#define _vN (*_vN_box)` that is undefined after the body. */

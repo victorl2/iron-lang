@@ -8083,6 +8083,70 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
     }
 }
 
+/* Escapes a literal for C source embedding: the value holds raw bytes
+ * (newlines, quotes, control bytes, zero bytes), each control byte written
+ * through a C escape. Octal escapes are always three digits, so a following
+ * digit cannot extend them. */
+static void emit_c_escape(Iron_StrBuf *out, const char *sv, size_t slen) {
+    for (size_t i = 0; i < slen; i++) {
+        unsigned char ch = (unsigned char)sv[i];
+        switch (ch) {
+            case '\n': iron_strbuf_appendf(out, "\\n");  break;
+            case '\r': iron_strbuf_appendf(out, "\\r");  break;
+            case '\t': iron_strbuf_appendf(out, "\\t");  break;
+            case '\\': iron_strbuf_appendf(out, "\\\\"); break;
+            case '"':  iron_strbuf_appendf(out, "\\\""); break;
+            default:
+                if (ch < 0x20 || ch == 0x7f) {
+                    iron_strbuf_appendf(out, "\\%03o", ch);
+                } else if (ch >= 0x80) {
+                    /* A valid UTF-8 sequence is copied as is; a byte
+                     * that does not start one (`\xFF`) is escaped, so
+                     * the C file stays valid UTF-8. */
+                    size_t n = utf8_seq_len((const unsigned char *)sv + i, slen - i);
+                    if (n == 0) {
+                        iron_strbuf_appendf(out, "\\%03o", ch);
+                    } else {
+                        iron_strbuf_append(out, sv + i, n);
+                        i += n - 1;
+                    }
+                } else {
+                    iron_strbuf_append_char(out, (char)ch);
+                }
+                break;
+        }
+    }
+}
+
+/* The length of a string constant: it may hold zero bytes (`\0`, `\x00`,
+ * #453), so strlen is only the fallback for constants built without one. */
+static size_t emit_const_string_len(const IronLIR_Instr *instr, const char *sv) {
+    return instr->const_str.len ? instr->const_str.len : strlen(sv);
+}
+
+/* The text of `assert(condition, "text")` when nothing else reads it: the
+ * test is made where the call stands and the String only where it failed
+ * (iron_assert_text). NULL for every other call. */
+static IronLIR_Instr *emit_assert_text(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 2 ||
+        !ctx->opt_info || !ctx->opt_info->use_counts) return NULL;
+    IronLIR_Instr *ref = emit_def_instr(fn, call->call.func_ptr);
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || strcmp(ref->func_ref.func_name, "assert") != 0) return NULL;
+    IronLIR_Instr *text = emit_def_instr(fn, call->call.args[1]);
+    if (!text || text->kind != IRON_LIR_CONST_STRING) return NULL;
+    ptrdiff_t uses = hmgeti(ctx->opt_info->use_counts, text->id);
+    return uses >= 0 && ctx->opt_info->use_counts[uses].value == 1 ? text : NULL;
+}
+
+/* Finds the texts emit_assert_text gives, which are not made by themselves. */
+static void emit_find_assert_texts(IronLIR_Func *fn, EmitCtx *ctx) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *text = emit_assert_text(fn, ctx, fn->blocks[bi]->instrs[ii]);
+            if (text) hmput(ctx->assert_texts, text->id, true);
+        }
+}
+
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *fn, EmitCtx *ctx) {
     int ind = ctx->indent;
@@ -8217,45 +8281,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         break;
 
     case IRON_LIR_CONST_STRING: {
+        if (hmgeti(ctx->assert_texts, instr->id) >= 0) break;
         const char *sv = instr->const_str.value ? instr->const_str.value : "";
-        /* The literal's byte length: it may hold zero bytes (`\0`, `\x00`,
-         * #453), so strlen is only the fallback for constants built
-         * without one. */
-        size_t slen = instr->const_str.len ? instr->const_str.len : strlen(sv);
-        /* Escape the literal for C source embedding: the value holds raw
-         * bytes (newlines, quotes, control bytes, zero bytes), each
-         * control byte written through a C escape. Octal escapes are always three digits, so a
-         * following digit cannot extend them. The escaped text is also
-         * the interning key, so literals with zero bytes stay distinct. */
+        size_t slen = emit_const_string_len(instr, sv);
+        /* Each control byte is written through a C escape, so literals
+         * with zero bytes stay distinct: the escaped text is also the
+         * interning key. */
         Iron_StrBuf esc = iron_strbuf_create(slen * 2 + 8);
-        for (size_t i = 0; i < slen; i++) {
-            unsigned char ch = (unsigned char)sv[i];
-            switch (ch) {
-                case '\n': iron_strbuf_appendf(&esc, "\\n");  break;
-                case '\r': iron_strbuf_appendf(&esc, "\\r");  break;
-                case '\t': iron_strbuf_appendf(&esc, "\\t");  break;
-                case '\\': iron_strbuf_appendf(&esc, "\\\\"); break;
-                case '"':  iron_strbuf_appendf(&esc, "\\\""); break;
-                default:
-                    if (ch < 0x20 || ch == 0x7f) {
-                        iron_strbuf_appendf(&esc, "\\%03o", ch);
-                    } else if (ch >= 0x80) {
-                        /* A valid UTF-8 sequence is copied as is; a byte
-                         * that does not start one (`\xFF`) is escaped, so
-                         * the C file stays valid UTF-8. */
-                        size_t n = utf8_seq_len((const unsigned char *)sv + i, slen - i);
-                        if (n == 0) {
-                            iron_strbuf_appendf(&esc, "\\%03o", ch);
-                        } else {
-                            iron_strbuf_append(&esc, sv + i, n);
-                            i += n - 1;
-                        }
-                    } else {
-                        iron_strbuf_append_char(&esc, (char)ch);
-                    }
-                    break;
-            }
-        }
+        emit_c_escape(&esc, sv, slen);
         const char *esc_text = iron_strbuf_get(&esc);
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_String ");
@@ -10275,6 +10308,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     hmput(ctx->fusion_dead, (const void *)dr, true);
                 }
                 break;  /* skip normal CALL emission */
+            }
+        }
+
+        {
+            IronLIR_Instr *text = emit_assert_text(fn, ctx, instr);
+            if (text) {
+                const char *sv = text->const_str.value ? text->const_str.value : "";
+                size_t slen = emit_const_string_len(text, sv);
+                Iron_StrBuf esc = iron_strbuf_create(slen * 2 + 8);
+                emit_c_escape(&esc, sv, slen);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_assert_text(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", \"");
+                iron_strbuf_append(sb, iron_strbuf_get(&esc), esc.len);
+                iron_strbuf_appendf(sb, "\", %zu);\n", slen);
+                iron_strbuf_free(&esc);
+                break;
             }
         }
 
@@ -19501,6 +19552,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->inline_eligible = NULL;
         hmfree(ctx->value_block);
         ctx->value_block = NULL;
+        hmfree(ctx->assert_texts);
+        ctx->assert_texts = NULL;
 
         if (ctx->opt_info) {
             /* Block ownership is also required by structured-loop lexical
@@ -19518,6 +19571,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             hmfree(ctx->opt_info->use_counts);
             ctx->opt_info->use_counts = NULL;
             iron_lir_compute_use_counts(fn, ctx->opt_info);
+            emit_find_assert_texts(fn, ctx);
 
             hmfree(ctx->opt_info->inline_eligible);
             ctx->opt_info->inline_eligible = NULL;
@@ -21478,6 +21532,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
 
     ctx.emitted_optionals = NULL;
     ctx.literal_cache = NULL;
+    ctx.assert_texts = NULL;
     ctx.literal_cache_count = 0;
     ctx.boxed_vids = NULL;
     ctx.cell_drop_fns = NULL;
