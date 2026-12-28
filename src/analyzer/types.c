@@ -287,12 +287,19 @@ static bool        g_spell_fixed = false;
 static Iron_Type **g_fixed_types = NULL;
 static size_t      g_fixed_count = 0, g_fixed_cap = 0;
 
+/* The bounded vectors [T; <=N] of numbers and Bools a compilation has made,
+ * by element kind and N (iron_type_fixed_len). */
+typedef struct { Iron_TypeKind elem; int size; } PlainBounded;
+static PlainBounded *g_plain_bounded = NULL;
+static size_t g_plain_bounded_count = 0, g_plain_bounded_cap = 0;
+
 void iron_type_track_fixed_arrays(void) {
     /* A previous build in this process (iron test) may have stopped before
      * its rewrite; its types are gone with its arena. */
     free(g_fixed_types);
     g_fixed_types = NULL;
     g_fixed_count = g_fixed_cap = 0;
+    g_plain_bounded_count = 0;
     g_fixed_mode = 1;
 }
 
@@ -310,11 +317,38 @@ void iron_type_fixed_arrays_as_bounded(void) {
     g_fixed_mode = 2;
 }
 
+static bool plain_bounded_seen(Iron_TypeKind elem, int size) {
+    for (size_t i = 0; i < g_plain_bounded_count; i++)
+        if (g_plain_bounded[i].elem == elem && g_plain_bounded[i].size == size) return true;
+    return false;
+}
+
+static void plain_bounded_add(const Iron_Type *elem, int size) {
+    if (!elem || !(iron_type_is_numeric(elem) || elem->kind == IRON_TYPE_BOOL) ||
+        plain_bounded_seen(elem->kind, size)) return;
+    if (g_plain_bounded_count == g_plain_bounded_cap) {
+        size_t ncap = g_plain_bounded_cap ? g_plain_bounded_cap * 2 : 16;
+        PlainBounded *nb = (PlainBounded *)realloc(g_plain_bounded, ncap * sizeof(*nb));
+        if (!nb) iron_oom_abort("types.c:plain_bounded_add");
+        g_plain_bounded = nb;
+        g_plain_bounded_cap = ncap;
+    }
+    g_plain_bounded[g_plain_bounded_count++] = (PlainBounded){ elem->kind, size };
+}
+
+int iron_type_fixed_len(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_ARRAY || !t->array.was_fixed || t->array.size <= 0) return -1;
+    const Iron_Type *elem = t->array.elem;
+    if (!elem || !(iron_type_is_numeric(elem) || elem->kind == IRON_TYPE_BOOL)) return -1;
+    return plain_bounded_seen(elem->kind, t->array.size) ? -1 : t->array.size;
+}
+
 Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool is_bounded) {
     Iron_Type *t = ARENA_ALLOC(a, Iron_Type);
     /* HARD-09 REPLACE (CR-02, types.c:iron_type_make_array). */
     if (!t) return NULL;
     memset(t, 0, sizeof(*t));
+    if (size >= 0 && is_bounded && g_fixed_mode) plain_bounded_add(elem, size);
     if (size >= 0 && !is_bounded) {
         if (g_fixed_mode == 2) {
             is_bounded = true;
@@ -1652,6 +1686,12 @@ bool iron_type_list_in_columns(const Iron_Type *t) {
  * Their separate closure-capture convention retains a handle instead. */
 const Iron_Type *iron_type_lent_part(const Iron_Type *t) {
     return nocopy_part(t, NULL, true, 0);
+}
+
+bool iron_type_lends_plain(const Iron_Type *t) {
+    if (!t || t->kind != IRON_TYPE_NULLABLE) return false;
+    const Iron_Type *v = t->nullable.inner;
+    return v && v->kind == IRON_TYPE_OBJECT && v->object.decl && v->object.decl->is_nocopy;
 }
 
 bool iron_type_keeps_bytes_inline(const Iron_Type *t) {

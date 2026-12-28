@@ -209,6 +209,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: results already moved into the cell of the recursive
+     * value they are a payload of (emit_box_early) */
+    struct { IronLIR_ValueId key; bool value; } *boxed_early;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -607,6 +610,7 @@ bool enum_needs_glue(EmitCtx *ctx, const Iron_Type *t, bool want_copy);
  * loop over the list. */
 #define IRON_EMIT_COPY_PIN   "        iron_list_iter_pin(_from);\n"
 #define IRON_EMIT_COPY_UNPIN "        iron_list_iter_unpin(_from);\n"
+void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv);
 void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et,
                               const char *lv, bool drop);
 
@@ -732,7 +736,7 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 /* ── Emit utilities ──────────────────────────────────────────────────────── */
 
 void emit_indent(Iron_StrBuf *sb, int level);
-void emit_set_lent_parameters(const IronLIR_Func *fn);
+void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
 /* The C name of a value: `_v12`, or while a function body is emitted for

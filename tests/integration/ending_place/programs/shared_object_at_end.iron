@@ -1,0 +1,17 @@
+-- The elements of the collections of an object behind a global handle use
+-- the handle when the program ends (#2831).
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n} {o.xs.len()} {o.m.len()}") }
+}
+object Bag { var xs: [D]
+    var m: Map[String, D]
+    init() { self.xs = []
+        self.m = Map[String, D]() } }
+var o = shared Bag()
+func main() {
+    o.xs.push(D(5))
+    o.m.put("seven", D(7))
+    println("end")
+}
