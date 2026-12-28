@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""A check that leaves out the functions it knows about reports what a full
+one does, after any edit (#3515, src/analyzer/check_reuse.h).
+
+    check_reuse_edits.py IRONC SRC_DIR [-j N] [--programs N] [--edits N]
+                         [--seed N] [--project DIR --iron IRON]
+
+Programs of the corpus (tests/, examples/, apps/ of SRC_DIR), drawn at
+random, are edited at random, one edit on top of another: a line of a body, a
+constant, a name, a signature, a field, a `drop` block, an `impl`, a global,
+an import, a directive, a whole declaration taken out, doubled, moved or
+brought from another program, the file's name, the command line. After every
+edit the program is checked by a full check and by one with the table of all
+the states before. Exit status, standard output and standard error have to be
+the same, byte for byte. Every fourth edit it is also checked with
+IRON_CHECK_REUSE=verify, which looks at every function and fails if one it
+would have left out has something to say. An edit that breaks the program is
+mostly undone, and some of the others: only a program without errors adds to
+the table, and it meets states it has seen.
+
+A package of two files and a vendored library goes through the same with
+`iron check`, and with edits of its manifest, new files and files renamed;
+--project does it with a copy of another package.
+
+At the end the table is damaged (cut short, a byte changed, emptied): the
+check is then a full one. The test fails if it left out no function.
+"""
+import argparse
+import concurrent.futures
+import os
+import random
+import re
+import shutil
+import subprocess
+import tempfile
+
+from stdlib_elide_parity import corpus
+
+TIMEOUT = 600
+TRACE = re.compile(rb"^check-reuse: (\d+) functions, (\d+) left out\n", re.M)
+OURS = re.compile(rb"^check-reuse: (?!WRONG).*\n", re.M)
+FLAGS = [[], ["--borrow-check=on"], ["--borrow-check=off"], ["--borrow-check=strict"],
+         ["--target=web"], ["--format=json"], ["--warnings-as-errors"]]
+TYPES = ["Int", "String", "Bool", "Float", "Int32", "UInt64", "[Int]", "Int?", "func(Int) -> Int"]
+HEAD = re.compile(r"^(?:pub )?(?:nocopy )?(?:threadsafe )?(?:func|object|patch|interface|enum|val|var|test)\b")
+
+
+def run(cmd, cwd, **extra):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("IRON_CHECK_REUSE")}
+    env.update(extra, IRON_BORROW_CACHE_MIN_FUNCS="0")
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, b"", b"timeout"
+    return p.returncode, p.stdout, p.stderr
+
+
+# ── Edits of a text ────────────────────────────────────────────────────────
+
+def blocks(lines):
+    """The top-level declarations, each (first line, line after the last)."""
+    starts = [i for i, l in enumerate(lines) if HEAD.match(l)]
+    return [(s, starts[k + 1] if k + 1 < len(starts) else len(lines)) for k, s in enumerate(starts)]
+
+
+def pick(rng, lines, pattern):
+    found = [i for i, l in enumerate(lines) if re.search(pattern, l)]
+    return rng.choice(found) if found else None
+
+
+def swap_word(rng, line, pattern, new):
+    found = list(re.finditer(pattern, line))
+    if not found:
+        return line
+    m = rng.choice(found)
+    return line[:m.start()] + new + line[m.end():]
+
+
+def e_constant(rng, lines, others):
+    i = pick(rng, lines, r"\b\d+\b")
+    if i is not None:
+        lines[i] = swap_word(rng, lines[i], r"\b\d+\b", str(rng.choice([0, 1, 7, 64, 100000])))
+
+
+def e_drop_line(rng, lines, others):
+    i = pick(rng, lines, r"^\s+\S")
+    if i is not None:
+        del lines[i]
+
+
+def e_double_line(rng, lines, others):
+    i = pick(rng, lines, r"^\s+[^{}]*$")
+    if i is not None:
+        lines.insert(i, lines[i])
+
+
+def e_swap_lines(rng, lines, others):
+    i = pick(rng, lines, r"^\s+[^{}]*$")
+    if i is not None and i + 1 < len(lines):
+        lines[i], lines[i + 1] = lines[i + 1], lines[i]
+
+
+def e_name(rng, lines, others):
+    names = re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(lines))
+    i = pick(rng, lines, r"\b[A-Za-z_]\w*\b")
+    if i is not None:
+        lines[i] = swap_word(rng, lines[i], r"\b[A-Za-z_]\w*\b", rng.choice(names))
+
+
+def e_type(rng, lines, others):
+    i = pick(rng, lines, r"(: |-> )[A-Z]\w*")
+    if i is not None:
+        lines[i] = swap_word(rng, lines[i], r"(?<=: )[A-Z]\w*|(?<=-> )[A-Z]\w*", rng.choice(TYPES))
+
+
+def e_parameter(rng, lines, others):
+    i = pick(rng, lines, r"\bfunc \w+\(")
+    if i is not None:
+        extra = rng.choice(["extra: Int", "var extra: Int", "extra: String"])
+        lines[i] = re.sub(r"(\bfunc \w+\()(\)?)",
+                          lambda m: m[1] + extra + (")" if m[2] else ", "), lines[i], count=1)
+
+
+def e_modifier(rng, lines, others):
+    i = pick(rng, lines, r"\b(pub|var|val|readonly|pure|nocopy|shared|copy)\b")
+    if i is not None:
+        lines[i] = swap_word(rng, lines[i], r"\b(pub |var |val |readonly |pure |nocopy |shared )",
+                             rng.choice(["", "var ", "val ", "readonly "]))
+
+
+def e_member(rng, lines, others):
+    i = pick(rng, lines, r"^(pub )?(nocopy )?object \w+.*\{\s*$")
+    if i is not None:
+        lines.insert(i + 1, rng.choice([
+            "    var added_field: Int = 1", "    val added_list: [Int] = []",
+            '    drop { println("gone") }', "    func added() -> Int { return 3 }",
+            "    pub func len() -> Int { return 0 }"]))
+
+
+def e_impl(rng, lines, others):
+    names = re.findall(r"^(?:pub )?interface (\w+)", "\n".join(lines), re.M)
+    i = pick(rng, lines, r"^(pub )?object \w+ \{")
+    if names and i is not None:
+        lines[i] = re.sub(r"(object \w+) \{", r"\1 impl %s {" % rng.choice(names), lines[i])
+
+
+def e_global(rng, lines, others):
+    at = rng.choice([b[0] for b in blocks(lines)] or [0])
+    names = re.findall(r"\b[a-z_]\w*\b", "\n".join(lines)) or ["x"]
+    lines.insert(at, rng.choice(["var %s: Int = 5", "val %s: [Int] = [1, 2]", 'val %s = "text"',
+                                 "func %s(a: Int) -> Int { return a }"]) % rng.choice(names))
+
+
+def e_import(rng, lines, others):
+    i = pick(rng, lines, r"^import \w+")
+    if i is not None and rng.random() < 0.5:
+        del lines[i]
+    else:
+        lines.insert(0, "import " + rng.choice(["math", "json", "time", "io", "log", "sync", "nowhere"]))
+
+
+def e_directive(rng, lines, others):
+    at = blocks(lines)
+    if at:
+        lines.insert(rng.choice(at)[0], rng.choice(["//iron:noborrow", "//iron:borrow",
+                                                    "//iron:inline", "// only a comment", ""]))
+
+
+def e_remove(rng, lines, others):
+    at = blocks(lines)
+    if len(at) > 1:
+        a, b = rng.choice(at)
+        del lines[a:b]
+
+
+def e_double(rng, lines, others):
+    at = blocks(lines)
+    if at:
+        a, b = rng.choice(at)
+        copy = lines[a:b]
+        m = re.search(r"\b(func|object|interface|enum) (\w+)", copy[0])
+        if m and rng.random() < 0.7:
+            copy = [re.sub(r"\b%s\b" % m[2], m[2] + "_2", l) for l in copy]
+        lines[b:b] = copy
+
+
+def e_move(rng, lines, others):
+    at = blocks(lines)
+    if len(at) > 1:
+        a, b = rng.choice(at)
+        moved = lines[a:b]
+        del lines[a:b]
+        to = rng.choice([x for x, _ in blocks(lines)] or [0])
+        lines[to:to] = moved
+
+
+def e_bring(rng, lines, others):
+    other = rng.choice(others)
+    at = blocks(other)
+    if at:
+        a, b = rng.choice(at)
+        lines += other[a:b]
+
+
+def e_task(rng, lines, others):
+    i = pick(rng, lines, r"^\s+\w+\(.*\)\s*$")
+    if i is not None:
+        body = lines[i].strip()
+        lines[i] = rng.choice(['    spawn("t") { %s }', "    parallel for t in 0..4 { %s }"]) % body
+
+
+EDITS = [e_constant, e_constant, e_drop_line, e_drop_line, e_double_line, e_swap_lines, e_name,
+         e_name, e_type, e_type, e_parameter, e_modifier, e_member, e_member, e_impl, e_global,
+         e_global, e_import, e_directive, e_remove, e_double, e_move, e_bring, e_bring, e_task]
+
+
+# ── One program ────────────────────────────────────────────────────────────
+
+class Result:
+    def __init__(self):
+        self.problems, self.checks, self.left_out, self.reused, self.broken = [], 0, 0, 0, 0
+        self.last_failed = False
+
+
+def compare(res, what, full_cmd, cmd, cwd, verify, forget=None):
+    full = run(full_cmd, cwd, IRON_CHECK_REUSE="off")
+    if forget:
+        forget()
+    kept = run(cmd, cwd, IRON_CHECK_REUSE_TRACE="1")
+    res.checks += 1
+    res.last_failed = full[0] != 0
+    res.broken += full[0] != 0
+    # An analysis done again says so twice: the last one counts.
+    left = [int(m[1]) for m in TRACE.findall(kept[2])]
+    if left and left[-1]:
+        res.left_out += left[-1]
+        res.reused += 1
+    kept = (kept[0], kept[1], OURS.sub(b"", kept[2]))
+    if full != kept or full[0] is None or full[0] < 0:
+        res.problems.append("%s\n--- full: exit %s\n%s\n--- with the table: exit %s\n%s" % (
+            what, full[0], b"".join(full[1:])[-1500:].decode(errors="replace"),
+            kept[0], b"".join(kept[1:])[-1500:].decode(errors="replace")))
+    if verify:
+        if forget:
+            forget()
+        held = run(cmd, cwd, IRON_CHECK_REUSE="verify")
+        if held != full:
+            res.problems.append("%s\n--- verify: exit %s\n%s" % (
+                what, held[0], held[2][-1500:].decode(errors="replace")))
+
+
+def one_program(ironc, texts, seed, edits):
+    rng, res = random.Random(seed), Result()
+    lines, flags, name = [], FLAGS[1], "prog.iron"
+    done, history = [], []
+    with tempfile.TemporaryDirectory(prefix="iron-reuse-") as cwd:
+        table = os.path.join(cwd, "table")
+        for _ in range(40):   # a program without errors to start from
+            lines = list(rng.choice(texts))
+            with open(os.path.join(cwd, name), "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            if run([ironc, "check", "--borrow-check=on", name], cwd)[0] == 0:
+                break
+        for step in range(edits + 1):
+            if step:
+                history.append((list(lines), flags, name))
+                roll = rng.random()
+                if roll < 0.06:
+                    flags = rng.choice(FLAGS)
+                    done.append("flags %s" % flags)
+                elif roll < 0.10:
+                    name = rng.choice(["prog.iron", "other.iron"])
+                    done.append("name %s" % name)
+                else:
+                    edit = rng.choice(EDITS)
+                    edit(rng, lines, texts)
+                    done.append(edit.__name__)
+            with open(os.path.join(cwd, name), "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            cmd = [ironc, "check"] + flags + ["--borrow-cache-dir=" + table, name]
+            full = [ironc, "check"] + flags + ["--no-borrow-cache", name]
+            before = len(res.problems)
+            compare(res, "seed %d, after %s" % (seed, ", ".join(done) or "nothing"), full, cmd, cwd,
+                    step % 4 == 3)
+            if len(res.problems) > before:
+                res.problems[before] += "\n--- the program\n" + "\n".join(lines)
+                break
+            if history and rng.random() < (0.85 if res.last_failed else 0.2):
+                lines, flags, name = history.pop()
+                lines = list(lines)
+                done.append("undone")
+        file = os.path.join(table, "check-v1.bin")
+        if not res.problems and os.path.exists(file):
+            data = open(file, "rb").read()
+            at = rng.randrange(len(data))
+            for damage, bad in (("cut short", data[:at]), ("emptied", b""), ("longer", data + b"x"),
+                                ("changed", data[:at] + bytes([data[at] ^ 16]) + data[at + 1:])):
+                with open(file, "wb") as f:
+                    f.write(bad)
+                kept = Result()
+                compare(kept, "seed %d, table %s" % (seed, damage), full, cmd, cwd, False)
+                res.problems += kept.problems
+                if kept.left_out:
+                    res.problems.append("seed %d: a table %s was used" % (seed, damage))
+    return res
+
+
+# ── A package ──────────────────────────────────────────────────────────────
+
+PACKAGE = {
+    "iron.toml": '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nlib = "vendor/lib"\n',
+    "src/main.iron": """\
+import shapes
+func main() {
+    val b = make_box(3)
+    println("{b.area()} {lib_twice(b.w)} {total([b, make_box(4)])}")
+}
+""",
+    "src/shapes.iron": """\
+pub interface Shape { func area() -> Int }
+pub object Box impl Shape {
+    pub val w: Int
+    func area() -> Int { return self.w * self.w }
+}
+pub func make_box(w: Int) -> Box { return Box(w) }
+pub func total(list: [Box]) -> Int {
+    var sum = 0
+    for b in list { sum += b.area() }
+    return sum
+}
+""",
+    "vendor/lib/iron.toml": '[package]\nname = "lib"\nversion = "0.1.0"\ntype = "lib"\n',
+    "vendor/lib/src/lib.iron": """\
+val factor: Int = 2
+pub func lib_twice(x: Int) -> Int { return x * factor }
+""",
+}
+
+
+def one_package(iron, texts, seed, edits, project):
+    rng, res = random.Random(seed), Result()
+    done, history = [], []
+    with tempfile.TemporaryDirectory(prefix="iron-reuse-") as top:
+        root = os.path.join(top, "app")
+        if project:
+            shutil.copytree(project, root, ignore=shutil.ignore_patterns("target", ".git"))
+        else:
+            for rel, text in PACKAGE.items():
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+
+        def forget():
+            """The kept results of whole commands (cli/result_cache.h)."""
+            cache = os.path.join(root, "target", ".iron-cache")
+            for entry in os.listdir(cache) if os.path.isdir(cache) else []:
+                if entry != "borrow":
+                    shutil.rmtree(os.path.join(cache, entry), ignore_errors=True)
+
+        def sources():
+            return sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs
+                          if f.endswith(".iron") and "/target" not in d[len(root):])
+
+        def undo():
+            for path, text in reversed(history.pop()):
+                if text is None:
+                    os.unlink(path)
+                else:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(text)
+
+        def write(change, path, text):
+            old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+            change.append((path, old))
+            if text is None:
+                os.unlink(path)
+            else:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+        flags = []
+        for step in range(edits + 1):
+            if step:
+                change, roll, files = [], rng.random(), sources()
+                path = rng.choice(files)
+                if roll < 0.06:
+                    flags = rng.choice(FLAGS[:4])
+                    done.append("flags %s" % flags)
+                elif roll < 0.14:
+                    toml = os.path.join(root, "iron.toml")
+                    extra = rng.choice(['\n[borrow]\ncheck = "strict"\n', '\n[borrow]\ncheck = "off"\n',
+                                        "\n# a comment\n"])
+                    write(change, toml, open(toml, encoding="utf-8").read() + extra)
+                    done.append("iron.toml")
+                elif roll < 0.22:
+                    text = open(path, encoding="utf-8").read()
+                    write(change, path, None)
+                    write(change, path[:-5] + "_moved.iron", text)
+                    done.append("renamed " + os.path.basename(path))
+                elif roll < 0.28:
+                    write(change, os.path.join(root, "src", "added_%d.iron" % step),
+                          "pub func make_box(w: Int) -> Int { return w }\n")
+                    done.append("a new file")
+                else:
+                    edit = rng.choice(EDITS)
+                    lines = open(path, encoding="utf-8").read().split("\n")
+                    edit(rng, lines, texts)
+                    write(change, path, "\n".join(lines))
+                    done.append("%s in %s" % (edit.__name__, os.path.basename(path)))
+                history.append(change)
+            before = len(res.problems)
+            compare(res, "seed %d, package, after %s" % (seed, ", ".join(done) or "nothing"),
+                    [iron, "check", "--no-cache"] + flags, [iron, "check"] + flags, root,
+                    step % 4 == 3, forget)
+            if len(res.problems) > before:
+                break
+            while history and rng.random() < (0.85 if res.last_failed else 0.2):
+                undo()
+                done.append("undone")
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ironc")
+    ap.add_argument("src")
+    ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--programs", type=int, default=60)
+    ap.add_argument("--packages", type=int, default=6)
+    ap.add_argument("--edits", type=int, default=12)
+    ap.add_argument("--seed", type=int, default=3515)
+    ap.add_argument("--iron", default="")
+    ap.add_argument("--project", default="")
+    a = ap.parse_args()
+    ironc = os.path.abspath(a.ironc)
+    iron = os.path.abspath(a.iron or os.path.join(os.path.dirname(ironc), "iron"))
+    texts = []
+    for rel in corpus(a.src):
+        with open(os.path.join(a.src, rel), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if 3 <= text.count("func ") and len(text) < 60000:
+            texts.append(text.split("\n"))
+    total = Result()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
+        work = [ex.submit(one_program, ironc, texts, a.seed + i, a.edits) for i in range(a.programs)]
+        work += [ex.submit(one_package, iron, texts, a.seed + i, a.edits, a.project)
+                 for i in range(a.packages)]
+        for f in concurrent.futures.as_completed(work):
+            r = f.result()
+            for p in r.problems:
+                print("FAIL " + p, flush=True)
+            total.problems += r.problems
+            for k in ("checks", "left_out", "reused", "broken"):
+                setattr(total, k, getattr(total, k) + getattr(r, k))
+    if not total.reused:
+        print("FAIL no function was ever left out: the test shows nothing")
+    if total.problems or not total.reused:
+        raise SystemExit(1)
+    print("check_reuse_edits OK: %d states checked (%d with errors), %d of them with functions left "
+          "out, %d functions in all" % (total.checks, total.broken, total.reused, total.left_out))
+
+
+if __name__ == "__main__":
+    main()

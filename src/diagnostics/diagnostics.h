@@ -81,6 +81,9 @@ typedef struct {
     int              count;
     int              error_count;
     int              warning_count;
+    /* How often something was reported, the same error at the same place
+     * again included (which is not kept): never goes down. */
+    int              attempts;
 } Iron_DiagList;
 
 Iron_DiagList iron_diaglist_create(void);

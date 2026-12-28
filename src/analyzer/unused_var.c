@@ -1,6 +1,7 @@
 /* Phase 17 VAL-05/VAL-06: unused-var warning pass.
  * See unused_var.h for semantics. */
 #include "analyzer/unused_var.h"
+#include "analyzer/check_reuse.h"
 #include "diagnostics/diagnostics.h"
 #include "parser/ast.h"
 #include "hir/stdlib_origin.h"
@@ -500,7 +501,7 @@ void iron_unused_var_check(Iron_Program *program,
             break;
         }
         Iron_Node *d = program->decls[i];
-        if (!d) continue;
+        if (!d || iron_check_reuse_skip(d, diags)) continue;
         if (d->kind == IRON_NODE_FUNC_DECL) {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
             check_function_body(&ctx, fd->params, fd->param_count, fd->body);
@@ -514,5 +515,6 @@ void iron_unused_var_check(Iron_Program *program,
          * into IRON_NODE_OBJECT_DECL here. */
     }
 
+    (void)iron_check_reuse_skip(NULL, diags);
     if (ctx.trackers) arrfree(ctx.trackers);
 }

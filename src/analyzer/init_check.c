@@ -15,6 +15,7 @@
  */
 
 #include "analyzer/init_check.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 #include <string.h>
@@ -572,7 +573,7 @@ void iron_init_check(Iron_Program *program, Iron_Scope *global_scope,
         /* HARD-05: cancel poll inside top-level decl loop. */
         if (iron_cancel_requested(cancel_flag)) return;
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip(decl, diags)) continue;
 
         if (decl->kind == IRON_NODE_FUNC_DECL) {
             InitCheckCtx ctx;
@@ -600,4 +601,5 @@ void iron_init_check(Iron_Program *program, Iron_Scope *global_scope,
             }
         }
     }
+    (void)iron_check_reuse_skip(NULL, diags);
 }

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <errno.h>
 
+#include "analyzer/check_reuse.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_fix.h"
@@ -567,6 +568,12 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     const char *every_pass = getenv("IRON_CHECK_EVERY_PASS");
     iron_analysis_set_diagnostics_only(!report_borrow && !witness && !why &&
                                        !(every_pass && strcmp(every_pass, "1") == 0));
+    if (iron_analysis_diagnostics_only()) {
+        size_t library = 0;
+        for (int line = 0; line < stdlib_prepended_lines && source[library]; library++)
+            if (source[library] == '\n') line++;
+        iron_check_reuse_open(source_path, source, library);
+    }
     Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
         source, strlen(source), source_path,
         analysis_mode,
@@ -663,6 +670,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;
     iron_stdlib_elide_request(false);
     iron_analysis_set_diagnostics_only(false);
+    if (!iron_check_reuse_close(&diags)) exit_code = 1;
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

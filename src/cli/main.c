@@ -12,6 +12,7 @@
 /* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
@@ -845,6 +846,7 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
+        iron_check_reuse_command(argc, argv);
         IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,

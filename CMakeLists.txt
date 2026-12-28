@@ -292,6 +292,7 @@ add_library(iron_compiler STATIC
     src/lexer/lexer.c
     src/parser/ast.c
     src/parser/parser.c
+    src/parser/decl_text.c
     src/parser/printer.c
     src/analyzer/types.c
     src/analyzer/scope.c
@@ -303,6 +304,7 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
     src/analyzer/capture.c
@@ -3845,6 +3847,16 @@ if(Python3_FOUND)
                      $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
     set_tests_properties(test_check_passes_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # A check that leaves out the functions it knows to have nothing to report
+    # prints what a full one does, after random edits (#3515).
+    add_test(NAME test_check_reuse_edits
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_reuse_edits.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4
+                     --iron $<TARGET_FILE:iron>)
+    set_tests_properties(test_check_reuse_edits PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):

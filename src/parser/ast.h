@@ -278,6 +278,10 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* The text of each top-level declaration, those of generic instances
+     * after the others (parser/decl_text.h). NULL unless the parser was
+     * asked (Iron_Parser.want_text). */
+    struct Iron_DeclText *texts, *last_text;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -465,6 +469,11 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* What its text says, and which of the declarations of that text it is
+     * (parser/decl_text.h). NULL unless the parser was asked. */
+    struct Iron_DeclText *text;
+    int                text_part;
+    uint8_t            reuse;     /* for analyzer/check_reuse.c */
     /* A standard library function the program cannot reach: its body was
      * set aside for this analysis and `body` is an empty block
      * (analyzer/stdlib_reach.h). Its facts must never be read. */
@@ -572,6 +581,9 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    struct Iron_DeclText *text;      /* as Iron_FuncDecl.text */
+    int                text_part;
+    uint8_t            reuse;
     bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
