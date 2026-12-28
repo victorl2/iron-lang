@@ -2096,6 +2096,17 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
     )
+    # [vendor.NAME] caps in iron.toml: the program's limit on a vendored
+    # library, and the ways a library might get past it (#3275).
+    add_test(
+        NAME test_vendor_caps
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/vendor_caps.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_vendor_caps PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "vendor_caps OK"
+        TIMEOUT 900
+    )
     # Capability bounds that hold build and run.
     add_test(
         NAME test_caps_accept
