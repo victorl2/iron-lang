@@ -5897,7 +5897,12 @@ static bool bce_checked_shape(IronLIR_Func *fn, IronLIR_Instr *in) {
 static bool bce_values_equiv(IronLIR_Func *fn,
                              IronLIR_ValueId a, IronLIR_ValueId b,
                              IronLIR_ValueId *watched, int *watched_count) {
-    if (a == b) return a != IRON_LIR_VALUE_INVALID;
+    if (a == b) {
+        /* A variable used directly as the operand is its current value: the
+         * two uses are equal only while nothing is stored to it. */
+        if (*watched_count < 4) watched[(*watched_count)++] = a;
+        return a != IRON_LIR_VALUE_INVALID;
+    }
     IronLIR_Instr *pa = bce_find_def(fn, a, NULL);
     IronLIR_Instr *pb = bce_find_def(fn, b, NULL);
     if (pa && pb && pa->kind == IRON_LIR_LOAD && pb->kind == IRON_LIR_LOAD &&
@@ -6031,7 +6036,8 @@ static bool bce_region_has_barrier(IronLIR_Func *fn,
 
 /* Tier-3 operand availability at the preheader.
  *   BCE_AVAIL_OUTSIDE — defined outside loop L (or a param / synthetic id):
- *     referenced from the preheader as-is.
+ *     referenced from the preheader as-is. A variable (alloca) used directly
+ *     counts only when no block of L stores to it.
  *   BCE_AVAIL_CLONE_LOAD — a LOAD (inside L) from an alloca with no STORE to
  *     that alloca anywhere in L's body: value is loop-invariant because the
  *     Tier-3 loop precondition already rejected every other writer (CALL /
@@ -6057,6 +6063,9 @@ static bool bce_loop_stores_to_alloca(IronLIR_Func *fn, IronLIR_LoopInfo *L,
 static BceAvail bce_operand_avail(IronLIR_Func *fn, IronLIR_LoopInfo *L,
                                   IronLIR_ValueId vid) {
     if (vid == IRON_LIR_VALUE_INVALID) return BCE_AVAIL_NO;
+    /* A variable declared outside the loop and used directly as the operand
+     * is its current value, which a store in the loop changes. */
+    if (bce_loop_stores_to_alloca(fn, L, vid)) return BCE_AVAIL_NO;
     IronLIR_Block *db = NULL;
     IronLIR_Instr *def = bce_find_def(fn, vid, &db);
     if (!def) {
@@ -6242,16 +6251,20 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
     if (!body || (int)arrlen(body->preds) != 1 || body->preds[0] != hdr->id) return 0;
 
     /* The guard: i < n, or i + K <= n. */
-    IronLIR_Instr *cmp = t2_def(fn, br->branch.cond);
-    if (!cmp) return 0;
+    /* Every value of it is computed in the header, so that it is about the i
+     * of this round: `val go = i < n` before the loop says nothing of a later
+     * i. */
+    IronLIR_Block *in = NULL;
+    IronLIR_Instr *cmp = bce_find_def(fn, br->branch.cond, &in);
+    if (!cmp || in != hdr) return 0;
     IronLIR_ValueId ivar = IRON_LIR_VALUE_INVALID, nval = IRON_LIR_VALUE_INVALID;
     int64_t K = 0;
     if (cmp->kind == IRON_LIR_LT) {
         ivar = cmp->binop.left; nval = cmp->binop.right; K = 1;
     } else if (cmp->kind == IRON_LIR_LTE) {
-        IronLIR_Instr *a = t2_def(fn, cmp->binop.left);
+        IronLIR_Instr *a = bce_find_def(fn, cmp->binop.left, &in);
         int64_t k;
-        if (!a || a->kind != IRON_LIR_ADD) return 0;
+        if (!a || in != hdr || a->kind != IRON_LIR_ADD) return 0;
         if (t2_const(fn, a->binop.right, &k)) ivar = a->binop.left;
         else if (t2_const(fn, a->binop.left, &k)) ivar = a->binop.right;
         else return 0;
@@ -6261,6 +6274,8 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
         return 0;
     }
     if (!t2_is_var(fn, ivar) || !t2_var_induction(fn, L, ivar, K)) return 0;
+    for (int ii = 0; ii < hdr->instr_count; ii++)
+        if (hdr->instrs[ii]->kind == IRON_LIR_STORE && hdr->instrs[ii]->store.ptr == ivar) return 0;
 
     /* n: the length of an array value. */
     IronLIR_Instr *nd = t2_def(fn, nval);
@@ -6308,6 +6323,11 @@ static int t2_elide_loop(IronLIR_Func *fn, IronLIR_DomEntry *idom, IronLIR_LoopI
             if (g->index.array != arr) continue;
             int64_t off;
             if (!t2_index_offset(fn, g->index.index, ivar, &off) || off < 0 || off >= K) continue;
+            /* `i + c` computed before the loop is of an earlier i. */
+            if (g->index.index != ivar) {
+                IronLIR_Block *ib = NULL;
+                if (!bce_find_def(fn, g->index.index, &ib) || hmgeti(L->body_blocks, ib->id) < 0) continue;
+            }
             /* No write to i between the header and the access. */
             bool written = false;
             for (int k = 0; k < ii && !written; k++)
