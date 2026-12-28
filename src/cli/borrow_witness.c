@@ -33,6 +33,7 @@
 extern char **environ;
 #define WITNESS_EXE ""
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096

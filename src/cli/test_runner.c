@@ -17,6 +17,8 @@
   #include <sys/wait.h>
   #include <spawn.h>
 #endif
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -363,7 +365,7 @@ int iron_test_file(const char *source, const char *filter) {
     if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
     const char *exe_ext = "";
 #endif
-    char bin[1024], list_out[1024];
+    char bin[4600], list_out[1024];
     snprintf(bin, sizeof(bin), "%s/iron_tests_%d%s", tmpdir, (int)getpid(), exe_ext);
     snprintf(list_out, sizeof(list_out), "%s/iron_tests_%d.list", tmpdir, (int)getpid());
 
@@ -372,9 +374,16 @@ int iron_test_file(const char *source, const char *filter) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
-    if (iron_build(source, bin, opts) != 0) {
+    /* The program an unchanged package built the last time is run again;
+     * the tests always run. */
+    const char *kept = iron_result_cache_test_program();
+    if (kept) {
+        snprintf(bin, sizeof(bin), "%s", kept);
+    } else if (iron_build(source, bin, opts) != 0) {
         printf("%s[FAIL]%s %s (compilation error)\n", color(COL_RED), color(COL_RESET), source);
         return 1;
+    } else {
+        iron_result_cache_keep_test_program(bin);
     }
 
     /* The test names, one per line. */

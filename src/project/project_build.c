@@ -884,6 +884,10 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     snprintf(cache_dir, sizeof(cache_dir), "--borrow-cache-dir=%s/target/.iron-cache/borrow",
              proj_dir);
     path_list_add(args, cache_dir);
+    /* And the results of whole commands (cli/result_cache.h). */
+    snprintf(cache_dir, sizeof(cache_dir), "--result-cache-dir=%s/target/.iron-cache/results",
+             proj_dir);
+    path_list_add(args, cache_dir);
     /* The package's borrow-check contracts (manual 6.9.17): read when the
      * file exists, written by `iron check --update-contracts`. */
     char contract[4200];
@@ -1526,7 +1530,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
         "--borrow-audit", NULL };
     static const char *const allowed_run[] = {
@@ -1535,7 +1539,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
         "--offline", "--ml-backend=", "--ml-backend", "--borrow-audit", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
@@ -1933,7 +1937,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache",
         "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
@@ -2069,7 +2073,7 @@ static bool defines_main(const char *path) {
  */
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
@@ -2250,14 +2254,17 @@ void iron_project_ml_env(void) {
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
 int cmd_project(const char *cmd, int argc, char **argv) {
-    /* --no-c-cache reaches every ironc this command starts through the
-     * environment (cc_cache.h); build and run also forward the flag. */
+    /* --no-c-cache and --no-cache reach every ironc this command starts
+     * through the environment (cc_cache.h, result_cache.h); build and run
+     * also forward the flag. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
-        if (strcmp(argv[i], "--no-c-cache") != 0) continue;
+        const char *name = strcmp(argv[i], "--no-c-cache") == 0 ? "IRON_NO_C_CACHE"
+                         : strcmp(argv[i], "--no-cache") == 0   ? "IRON_NO_CACHE" : NULL;
+        if (!name) continue;
 #ifdef _WIN32
-        _putenv_s("IRON_NO_C_CACHE", "1");
+        _putenv_s(name, "1");
 #else
-        setenv("IRON_NO_C_CACHE", "1", 1);
+        setenv(name, "1", 1);
 #endif
     }
     /* --offline and --ml-backend likewise (toolchain.h, ml_backend.h):

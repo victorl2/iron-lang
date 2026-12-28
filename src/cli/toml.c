@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Minimal iron.toml parser ────────────────────────────────────────────── */
 /*
