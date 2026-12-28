@@ -628,6 +628,7 @@ static bool is_borrow_flag(const char *arg) {
     return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
            strncmp(arg, "--borrow-check=", 15) == 0 ||
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
+           strncmp(arg, "--borrow-entry=", 15) == 0 ||
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
@@ -812,6 +813,42 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
     return ok;
 }
 
+/* The program's limits on vendored libraries (manual 5.11): one
+ * `--caps-limit=vendor/<name>/=<list>` for each [vendor.NAME] table. A name
+ * is looked up among the entries of vendor/ and not opened as a path: on a
+ * file system that ignores case, `[vendor.CSV]` would otherwise be accepted
+ * and limit nothing, since the files are called vendor/csv/. */
+static bool vendor_limits(const IronProject *proj, const char *vendor_dir, PathList *args,
+                          bool colors) {
+    PathList names = {0};
+    if (proj->vendor_count > 0 && is_dir(vendor_dir)) list_dir_sorted(vendor_dir, &names);
+    bool ok = true;
+    for (int i = 0; i < proj->vendor_count; i++) {
+        const char *name = proj->vendor[i].name;
+        bool found = false;
+        for (int k = 0; !found && k < names.count; k++) {
+            if (strcmp(names.items[k], name) != 0 || vendor_skip_dir(name)) continue;
+            char path[4400];
+            snprintf(path, sizeof(path), "%s/%s", vendor_dir, name);
+            found = is_dir(path);
+        }
+        if (!found) {
+            char msg[1200];
+            snprintf(msg, sizeof(msg), "invalid iron.toml: line %d: [vendor.%.200s] limits a library "
+                     "that is not there: no directory vendor/%.200s is compiled with the package",
+                     proj->vendor[i].line, name, name);
+            iron_print_error(colors, msg);
+            ok = false;
+            continue;
+        }
+        char arg[4400];
+        snprintf(arg, sizeof(arg), "--caps-limit=vendor/%s/=%s", name, proj->vendor[i].caps);
+        path_list_add(args, arg);
+    }
+    path_list_free(&names);
+    return ok;
+}
+
 /* The borrow-check arguments of an ironc invocation on a package. The
  * package default is the manifest's borrow_check, replaced by a flag given
  * on the command line (the last one wins, as in ironc). Vendored code never
@@ -911,6 +948,7 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
         if (is_borrow_flag(argv[i])) path_list_add(args, argv[i]);
     char vendor_dir[4096];
     snprintf(vendor_dir, sizeof(vendor_dir), "%s/vendor", proj_dir);
+    if (!vendor_limits(proj, vendor_dir, args, colors)) return false;
     if (!is_dir(vendor_dir)) return true;
     path_list_add(args, "--borrow-check-path=vendor/=off");
     if (proj->caps) path_list_add(args, "--caps-path=vendor/=all");
@@ -1958,7 +1996,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache",
-        "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
+        "--report-borrow", "--report-borrow=", "--borrow-entry", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
@@ -1966,6 +2004,11 @@ static int cmd_check(int argc, char **argv) {
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--extern-header") == 0 || strcmp(argv[i], "--extern-header=") == 0) {
             fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+            return 1;
+        }
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
             return 1;
         }
     for (int i = 2; i < argc; i++)

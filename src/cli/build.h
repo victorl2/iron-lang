@@ -51,7 +51,7 @@ typedef struct {
     const char *simd_mode;       /* dispatch, baseline, off (default dispatch). */
     IronBuildTarget target;   /* --target=native|web|<os>-<arch>. Default IRON_TARGET_NATIVE. */
     const struct IronCrossTarget *cross_target; /* when target == IRON_TARGET_CROSS */
-    bool            release;  /* --release flag. Native: clang -O2. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
+    bool            release;  /* --release flag. Native: clang -O3. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
     /* --dev: the C is compiled at -O0 and everything else is as in a
      * default build, so the program does the same and compiles faster. The
      * web target and libraries are compiled so without it. */

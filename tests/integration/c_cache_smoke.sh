@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The C object cache of native builds (src/cli/cc_cache.h), through the
-# real CLI: a second build reuses every object; --release, --debug and
-# IRON_CFLAGS key their own entries; a changed runtime source or header is
+# real CLI: a second build reuses every object; --release, whose C flags are
+# those of a default build, reuses them too; --debug and IRON_CFLAGS key
+# their own entries; a changed runtime source or header is
 # recompiled; IRON_NO_C_CACHE=1 and --no-c-cache compile everything from
 # source and leave the cache alone; an unusable cache directory falls back
 # to compiling; parallel builds on a cold cache all succeed. Every build
@@ -59,17 +60,15 @@ build warm --
 [ "$(dirs)" = 1 ] || fail "expected one cache directory, found $(dirs)"
 
 build release -- --release
-[ "${NOTE}" = "0 ${units}" ] || fail "--release must not reuse default objects: ${NOTE}"
-build release-warm -- --release
-[ "${NOTE}" = "${units} 0" ] || fail "--release warm: ${NOTE}"
+[ "${NOTE}" = "${units} 0" ] || fail "--release should reuse the default objects: ${NOTE}"
 # --debug compiles the program in the link command; the rest is cached.
 build debug -- --debug
-[ "${NOTE}" = "0 $((units - 1))" ] || fail "--debug must not reuse release or default objects: ${NOTE}"
+[ "${NOTE}" = "0 $((units - 1))" ] || fail "--debug must not reuse default objects: ${NOTE}"
 build debug-warm -- --debug
 [ "${NOTE}" = "$((units - 1)) 0" ] || fail "--debug warm: ${NOTE}"
 build cflags IRON_CFLAGS=-DIRON_C_CACHE_SMOKE=1 --
 [ "${NOTE}" = "0 ${units}" ] || fail "IRON_CFLAGS must key its own objects: ${NOTE}"
-[ "$(dirs)" = 4 ] || fail "expected four cache directories, found $(dirs)"
+[ "$(dirs)" = 3 ] || fail "expected three cache directories, found $(dirs)"
 
 # Opting out: nothing read or written.
 before=$(find "${IRON_CACHE_DIR}" -type f | wc -l)
