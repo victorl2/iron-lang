@@ -41,7 +41,14 @@ functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
 view or a function on the default summary is marked `assumed`
-(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing. The checker never
+(`is_assumed` in `borrow_reach.c`): report data only, it rejects nothing.
+The view of one entry point (`borrow_entry.c`, #3338) is report data too,
+built only when `iron_borrow_entry_request` asked for it. It walks the same
+sites with one difference: a call through a function value has no targets, and
+a function is reached where its value is taken in reached code. That covers a
+callback given to code without a body, which the sites do not show, and leaves
+out one that only unreached code takes; `fully_verified` still goes by every
+value taken in the program. The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a
 stamp says. The one way a stamp can drop a check is `elide_checks` in a
 release build, for rules marked eligible, and none is (see "Dropping
@@ -899,6 +906,7 @@ more specific one does, and the other stays silent:
 | a view of a list or a String inside a value made with `heap`, or of a `heap` list, kept in a name (#3012) | `E0370`, on every build, where the view is taken or the list is given. The type of a `heap` binding is the type of its value, so `place_root` in `view_check.c` knows it by the initializer (`heap_value`) and answers `ROOT_HEAP`, which `check_borrowable` and `check_out_sources` treat as a handle. A `for` loop over such a view may run (`heap_loop`): only a `free` in the function can end the value, and `IRON_NODE_FREE` is a change of its operand (`collect_changes`), so one that a later round or a view of the loop variable meets is `E0370`. A value in an arena (`heap(in: a)`, or made inside `in a { }`) may be ended by a reset in any function, so the loop may run only over a growable list, whose elements are in no cell of the arena. A name binding of a loop or a match over a part of a `heap` value has both values in its slot (`name_value`): the place, which a `free` marks, and the binding itself, which ends with the round or the arm (`E0369`). A `free` of a value a view was already refused of is not reported again (`ViewCtx.heap_refused`) | `E0376`, `E0375` at the read or the second `free`, when the body has one; the loan of B1 does not follow a view out of a call, which no longer matters for `heap` since no such view is kept | `tests/integration/view_outlives_block/{reject_heap,accept_heap}.iron` (`test_view_outlives_block`), `compile_fail/view_heap_loop_*`, `compile_fail/borrow/loan_view_heap_freed` |
 | a view kept in a field, a global or a `shared` object | `E0369`, on every build | `E0378` (`report_long` returns for a view and for an object with a view field) | `longlived_stored_view`, and every `E0369` fixture in `borrow_corpus.sh` |
 | a view kept as the payload of an enum (#2615): the declaration of the enum, and a value of a generic enum whose type argument is a view | `E0369`, on every build (`check_enum_payloads` and `typepos_visit` in `view_check.c`) | `E0377` at the change of the list: the hold of a view (#2228) ends where the view is wrapped, so no rule followed it through the enum | `view_enum_shapes*` (`test_view_enum_positions`), `conventional/reject/enums/view_kept_in_enum` |
+| a view under `heap`, whose type is the type of the view, and a list or a `Box` of views that only a call makes (`rows.map(f)`, #2641) | `E0369`, on every build (`typepos_visit` in `view_check.c`: the operand of `heap`, and the type of a call that no function of the program declares) | none: the C did not compile | `view_made_shapes` (`test_view_made_positions`) |
 | a view inside a parameter or a result type of a lambda, a view a lambda returns with no single view, String or list parameter or not from that parameter (#2640) | `E0369`, on every build (`check_signature` and the per-lambda `result_source` of `check_flow` in `view_check.c`), as for a named function; a view the lambda borrows from the function around it (a lambda written as an argument may) starts the lambda's run with a value of its own (`seed_outside`), so that a `var` joining it with the parameter does not pass for the parameter; a lambda in the initializer of a global is a root of `iron_view_check` of its own, for `E0370` and the type positions too | `E0377`: a call through a function value names its result by its one view, String or list argument (`view_origin`), which only holds when every function behind a value keeps to the signature rule | `view_lambda_shapes*` (`test_view_lambda_positions`), `conventional/reject/closures/window_picker_returns_other_list`, `conventional/accept/closures/view_windows` |
 | a pointer to a local sent on a channel, also when the channel is a global or outlives the local | `E0379` (B7) | `E0378`, `E0376` | `longlived_channel_send`, `thread_send_pointer`, `longlived_global_channel_send`, `longlived_channel_outlives_local` |
 | a pointer to a local captured by a task that is not awaited | `E0379` (B7) | `E0378` | `longlived_unawaited_task`, `thread_capture_pointer` |
@@ -10887,15 +10895,89 @@ list (`xs[0].c.take()`).
 
 Left: two objects that own no memory and are equal in every field are taken
 for one another, and a changed one without a `val` field for any other of its
-type; both stop, and neither shows a wrong value. An object that is replaced
-or released under the call, not changed, is not found when it owns no memory,
-was changed since it left, or lies in a variable of its own: the callee reads
-it as it ended.
+type; both stop, and neither shows a wrong value.
+
+**An assignment that replaces such an object (#3233).** A release gives
+`gone_released` an address and a size, so only an object that owns memory and
+is as it left is found there: the bytes of a few numbers can be anything's. An
+assignment knows the type of what it replaces. `replace_ends_nocopy` in
+`hir_to_lir.c` says for which targets, and `$lent_changed_ends(place)` asks
+before anything of the old value is released or overwritten, with the value
+and the indexes evaluated (`$lent_changed_whole`, which goes by the address,
+stays behind the store). Where the store reads the old value to release it,
+the question names that read; elsewhere it names the target by a read of its
+own (`ask_replace_ends`), with the indexes that run code as the store
+evaluated them. That read and what is below it is never written as a
+statement, and does not keep the store's own read from being folded into it
+(`asked_reads` in `iron_lir_compute_inline_eligible`). The index is checked in
+the question (`place_addr_checked`): the store has not checked it yet. The emitter
+writes `IRON_LENT_ENDS_CHECK` with `<T>_lent_ends`, the walk of what ends with
+the value (below), and gathers a row of a list in columns first.
+`iron_lent_gone_replaced` compares each object with the entries of its own type
+by the rule of a change
+(`gone_changes`): equal, or changed since and not told apart by a `val` field.
+`clear` of a bounded vector asks too.
+A variable that some `take()` moves, or that has no initializer, may hold no
+object but zeroes (`$lent_changed_ends_var`): there zeroes are not taken for an
+object that was changed. One without an initializer whose type holds such an
+object starts as zeroes for that reason.
+The first store of a field of `self` in an `init` replaces nothing and is not
+asked; a later one is, and one where only the run tells is asked under the flag
+of the field (`scan_init_stores`, #1758).
+
+Not stopped: an object that is moved on, or that ends with no assignment (an
+element that is removed and dropped, a list that is cleared, a variable that
+goes out of scope). An assignment of `null` replaces it, as where the object
+has not left. Nothing the program can read differs from what the callee
+has. An object with a `drop` block, which would run there, never gets that
+far: such an element does not leave its array during the round (#2382).
+
+**What ends with a value (#3234).** The object need not lie in the bytes that
+are replaced: the value may be an interface value, or own it through a list, a
+map, a `Box`, a handle, a lock, a channel or a function value
+(`kk[0] = [R(99)]`, `m.put(1, R(99))`). `type_ends_nocopy` in `hir_to_lir.c`
+says whether a type can, `lent_ends_rec` in `emit_helpers.c` says the same for
+the emitter, and `<T>_lent_ends(value, to)` names every such object to the
+runtime:
+
+- What lies in the value is walked by calls. A block it owns is handed over
+  (`iron_lent_ends_behind`) and walked by `iron_lent_gone_replaced` from a list
+  of its own, so a chain of a million links takes no stack.
+- An allocation that several handles share ends with the last of them. The
+  shares that end with the value are counted (`iron_lent_ends_last`), and the
+  content is walked when they are all there are: `[a, a]` ends it, and one
+  handle of two does not. The same for a lock, a channel, the cell of a
+  captured variable and the environment of a function value. A weak handle ends
+  nothing.
+- An interface value is walked by its implementor, large ones behind their
+  pointer. An element of a list of interface values is replaced by the `_set`
+  of that list, which knows the implementor and the row and asks there. An
+  implementor that can end such an object is stored whole in that list and is
+  not split into columns or reduced to the fields that are read, since the
+  object has to be compared with the whole of the one that left.
+- `put` of a map asks before it replaces a value (`IRON_HMAP_FUNCS_ENDS`), and
+  `set` of a guard of a `Mutex` or an `RWLock` before it replaces what is
+  locked.
+- A function value does not name what it captured. Its environment holds the
+  walk (`iron_closure_env_set_ends`), written where the function value is made.
+  Function values are asked at all only in a program that declares an object
+  `nocopy`, itself or in a module it imports, or that makes a closure that
+  captured one of the prelude (`closures_end_nocopy`). It does not go by the
+  closures alone: one made in a library is not seen, and the C of an ml program
+  would depend on the operators that are pruned.
+- Nothing is walked while no call reads an object that left: the check looks at
+  that count first.
+
 Fixtures: `operand_kept/changed_*_loop_variable_stored_again`,
-`kept_lent_array_loop_variable_stored_again`, `test_track_finds_*` and
+`changed_array_loop_variable_replaced_*`,
+`kept_lent_array_loop_variable_stored_again`,
+`kept_lent_array_loop_variable_others_replaced`,
+`kept_lent_array_loop_variable_other_owners_replaced`, `test_track_finds_*` and
 `test_track_hands_*` in `tests/unit/test_runtime_match_hold.c`, and
 `tests/integration/for_round/lent_stored_again_matrix.py` (288 programs, each
-run 15 times; the suite runs every 29th).
+run 18 times; the suite runs every 29th) and
+`lent_replaced_owner_matrix.py` (what is replaced only owns the object: 166
+programs, each run three times; the suite runs every 7th).
 
 The guard of such a call is taken on a copy of the bytes the round read
 (`_rv`), not on the slot of the array the loop reads them from: the read of
@@ -12027,8 +12109,9 @@ callers can name.
 | a growable list | the list added to, removed from or replaced; what it is stored in replaced; a list it is inside of losing an element. As a pointer to an element (`HOLD_ELEMENT`) |
 | the bytes of a String | the String, or what it is stored in, assigned (`s = t`, `s += t`): the text is given back. An element it lies in changing places (#3081, below) |
 | an array of fixed size, a bounded vector or a String stored in an element of a growable list (`Place.stored`) | that list added to, removed from or replaced, as a pointer to an element of it: the view points into its buffer. A String of 23 bytes or less is stored where it sits |
-| a bounded vector whose elements own memory | the vector losing elements (`pop`, `remove`, `clear`) or replaced: the view is longer than the vector |
-| any of them whose elements own memory, or a String | a list or a bounded vector on the way losing the element it is in |
+| a bounded vector, whatever its elements are (#3167, below) | the vector losing elements (`pop`, `remove`, `clear`), or it or what it is stored in replaced: the view may be longer than the vector |
+| an array of fixed size in an element of a bounded vector (#3167) | that vector losing elements or replaced |
+| any of them | a list or a bounded vector on the way losing the element it is in |
 
 Not ended: an element given another value where it sits (the view reads
 the element that is there; the variable of a `for` loop over the view is
@@ -17386,8 +17469,8 @@ The message is `iron: value changed while a view of it is in use`
 
 **What the pin does not stop,** and none of it reads freed memory: an
 element assigned where it sits (the view reads the new one, as the manual
-says), and elements of a bounded vector that own nothing, whose slots keep
-their numbers after a `pop` (#3167). A short text that is assigned stops the
+says). Elements that own nothing and that a bounded vector no longer has stop
+the program since #3167. A short text that is assigned stops the
 program since #3004, and one that is moved in place since #3081.
 Memory that comes from an allocator of its own (an aligned block on
 Windows) is matched by its start alone, so a slice of such a list is not
@@ -18240,9 +18323,9 @@ change when the function that makes the call is itself run as a function value
 apart (the middle of an odd number, an `insert` behind the element), and a
 text of more than 23 bytes is in a buffer of its own, which is not known.
 
-*Accepted, by the manual:* a bounded vector of values that own nothing, whose
-view reads the elements that are there; and a view of an array of fixed size
-in an element, which reads what its slots hold, as after an assignment.
+*Accepted, by the manual:* a view of an array of fixed size in an element,
+which reads what its slots hold, as after an assignment. A bounded vector of
+values that own nothing was accepted here too until #3167.
 
 **At run time.** A view under a function value or a task is pinned (#2963,
 #3004), and the operation asks for the pin before it moves anything:
@@ -18285,6 +18368,70 @@ an element of its view is given to a call),
 (`tests/integration/view_reorder/matrix.py`): what the view is of by what is
 done to it, by a function that is called, a function value and a task, under
 valgrind; `library.py` beside it makes the change in a library.
+
+### A bounded vector that gets shorter under a view (#3167)
+
+`val v = g.view()`, `change()`, a read of `v[2]`, with `g` a `[Int; <=4]` of
+three numbers and a `change` that runs `g = [9]` or `g.pop()`: accepted in
+every mode, and the view read elements the vector no longer had. Nothing is
+freed, so no tool saw it. The rule asked whether the elements own memory.
+The owner decided that a bounded vector that gets shorter ends a view of it,
+whatever its elements are: `pop`, `remove`, `clear` and an assignment. A
+`push`, an `insert`, a `reverse()`, a `sort()` and the assignment of an
+element leave every index of the view with an element and stay accepted.
+
+**In the rule.** `loses_elements` gives the effect of the three methods for
+every bounded vector. When its elements own nothing the effect is marked
+`counted` (`Effect.counted`, the mark `c` in a stub), and only a view minds a
+counted effect: a loop over the vector reads a copy, and a pointer to an
+element or an element that is lent reads bytes that stay, or stops by the
+note of #3000. `view_hit_at` no longer asks what the elements own for a view
+of a bounded vector: replaced, shorter, or in a row that changes places
+(`holds_viewed_bytes` counts every bounded vector). `Hold.owns` is
+`parts_end`: a view of a part of an element may end when the element owns
+memory or has a bounded vector in it, which covers the view a call returned.
+
+*An array of fixed size* has all its elements as long as it is there. One in
+an element of a bounded vector is not when that element is taken out, or the
+vector around it is replaced (`in_bounded_under`). This was missed for
+Strings as well: `g[1].two.view()` and `g.pop()`.
+
+**At run time.** What a pinned view reads is asked for:
+
+- `pop`, `remove` and `clear` ask for the range that leaves or shifts, for
+  every type of element (`IRON_VIEW_RANGE_CHECK`);
+- `IRON_VIEW_LEFT_CHECK(bv)` is asked after a write, of each bounded vector in
+  what was written: it stops the program when a pinned view starts in the
+  data of the vector and ends past its length. After the write, since the
+  length of the new vector is known then, and nothing that lies there has been
+  read yet. It stands at an assignment, at the `reverse()` of a list and the
+  `insert()` and `reverse()` of a bounded vector whose elements have a bounded
+  vector in them, at a column of a list kept in columns, and at the row of a
+  list of interface values that gets a value of the same type;
+- `iron_view_inside_check` is asked instead for a value whose bounded vectors
+  are not known by its type (an enum, an interface value): a view that starts
+  in it stops the program. The value an interface value held is released by
+  the assignment, so such a view has ended in any case.
+
+So an assignment of as many elements as the view reads, or more, is E0377
+where the function that makes it has a name and runs under a function value.
+The length is not known to the rule.
+
+Each check is one relaxed load where nothing is pinned, and none is written in
+a program that takes no pin.
+
+*Rejected and right to run,* as before for elements that own memory: a vector
+that is given a value as long as the old one, an element taken out behind what
+the view reads (`g.view().slice(0, 1)` and `g.pop()`), a vector that is filled
+again before the view is read.
+
+Tests: `compile_fail/borrow/view_bounded_numbers_*` (four) and
+`view_fixed_in_bounded_popped`,
+`borrow_accept/view_bounded_shorter_near_misses`, and
+`test_bounded_shorter_matrix_*` (`tests/integration/bounded_shorter/matrix.py`):
+where the vector is kept by what is done to it, by a function that is called,
+in a loop over the view, by a function value and by a task, under valgrind.
+`library.py` in `tests/integration/view_reorder` makes the change in a library.
 
 ### A view in a list of a value given by value (#2966)
 
