@@ -1,0 +1,47 @@
+-- #2378: `map` to a list of interface values, from a list of them and
+-- from a list of numbers, on a place, a temporary and inside a loop.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+object Tag impl Shape {
+    val s: String
+    readonly func area() -> Int { return self.s.len() }
+}
+object Res impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    copy { }
+    drop { println("drop {self.n}") }
+}
+func up(s: Shape) -> Shape { return Dot(s.area() + 1) }
+func show(s: Shape) { print("{s.area()} ") }
+func big(s: Shape) -> Bool { return s.area() > 1 }
+func make() -> [Shape] { return [Dot(1), Tag("ab{1}"), Res(5)] }
+func main() {
+    val xs: [Shape] = [Dot(1), Tag("abc{1}"), Res(7)]
+    val c = xs.map(func(s: Shape) -> Shape { return s.copy() })
+    c.forEach(show)
+    println("| {c.len()} {c[1].area()}")
+    val d = [3, 4].map(func(n: Int) -> Shape {
+        if n == 3 { return Tag("t{n}") }
+        return Res(n)
+    })
+    d.forEach(show)
+    println("|")
+    val e = xs.map(up).filter(big).map(up)
+    e.forEach(show)
+    println("| {e.len()}")
+    println("temp {make().map(up).len()}")
+    make().map(func(s: Shape) -> Shape { return s.copy() }).forEach(show)
+    println("|")
+    println("{["a", "bcd"].map(func(s: String) -> Shape { return Tag(s) }).map(func(s: Shape) -> Int { return s.area() }).sum()}")
+    for i in range(2) {
+        val q = xs.map(up)
+        println("q {q.len()} {q[i].area()}")
+    }
+}
