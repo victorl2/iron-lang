@@ -365,6 +365,8 @@ static int run_command(int argc, char **argv) {
             release = true;
         } else if (strcmp(argv[i], "--dev") == 0) {
             dev = true;
+        } else if (strcmp(argv[i], "--no-dev") == 0) {
+            dev = false;
         } else if (strcmp(argv[i], "--offline") == 0) {
             /* No automatic downloads (toolchain.h). */
             iron_downloads_set_offline();
