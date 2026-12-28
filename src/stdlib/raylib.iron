@@ -2945,7 +2945,8 @@ patch object Audio {
 --
 -- detach_all() stops every playing Sound/Music and empties the
 -- 16-slot registry. active_slot_count() reports current occupancy
--- (primarily for tests + diagnostics).
+-- (primarily for tests + diagnostics). A play that ended by itself is
+-- counted until another play needs its slot.
 
 -- ── AUDIO-02 Wave load/unload + AUDIO-04 export (6 methods) ─────────
 -- `_device` suffix dropped — namespace implies device scope.
@@ -3175,17 +3176,10 @@ patch object AudioStream {
 -- AUDIO-12 CALLBACK ENTRIES (Phase 73-01 — AUDIO-12 closes at 19/19)
 -- ══════════════════════════════════════════════════════════════════════
 --
--- Wired through the 16-slot Iron_Closure → AudioCallback trampoline
--- registry built in Plan 68-01 Task 3 (iron_raylib.c:4518-4591).
--- Phase 73-01 probe confirmed Iron `cb: threadsafe func(Int, UInt32) -> Void` lowers to
--- `Iron_Closure cb` at the foreign-method boundary.
---
--- Detach semantics: DetachAudioStreamProcessor / DetachAudioMixedProcessor
--- match by function pointer (raudio.c:2264). Iron's detach iterates
--- registry slots and calls Detach for each used slot — raylib silently
--- no-ops non-matching pointers. Slots are NOT freed (registry is global;
--- no per-stream tracking). Slot-exhaustion is a post-alpha refinement
--- target (16 slots, detach rare in typical game loops).
+-- `cb: threadsafe func(Int, UInt32) -> Void` arrives as an Iron_Closure,
+-- which raudio.c keeps with the stream or the mixer. Any number may be
+-- registered; a detach removes every processor of the stream, or of the
+-- mixer.
 --
 -- Thread safety: raylib invokes callbacks from miniaudio's audio thread.
 -- Iron closure bodies MUST be audio-thread-safe (no Iron heap allocation,

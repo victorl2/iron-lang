@@ -487,6 +487,15 @@ struct IronLIR_Instr {
              * the call is made (#3027): the read its bytes come from was
              * made for it alone and goes with it (prune_iter_pins). */
             bool            own_read;
+            /* On a `$lent_guard` (#3106): the operand is the variable of a
+             * `for` loop or a part of it in its bytes, so a value that is
+             * lent where it lies (an object declared `nocopy`) is lent as
+             * the loop's copy, and what a copy records is recorded where
+             * the element is. False on every other call. */
+            bool            of_loop_copy;
+            /* With `of_loop_copy`: only that record is made, and releasing
+             * the object where the element is stops nothing. */
+            bool            records_only;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
@@ -574,6 +583,12 @@ struct IronLIR_Instr {
              * the place is no optional (IRON_LENT_PLAIN_BIT, #3180). NULL
              * when there is none. */
             bool           *args_plain;
+            /* Which of them are given to a `var` parameter whose type is a
+             * handle (`shared T`, `weak T`): args[i] is or reads the
+             * handle, and the callee is given the address of the place
+             * that keeps it, not the handle, which is the address of the
+             * object (#2109). NULL when none is. */
+            bool           *args_handle_place;
             /* The callee may take a view of an argument it is given by
              * address (IronLIR_Func.param_lends_source, #2781): the view
              * outlives the call, so each such address is of a place or of
@@ -1144,6 +1159,9 @@ struct IronLIR_Module {
     /* Test build (`ironc build --test`): the test names and their functions,
      * in declaration order; the emitted main dispatches to them. */
     bool          test_mode;
+    /* Some function pins a view (`$view_pin`): a write over a short text a
+     * view may read is looked at (IRON_VIEW_TEXT_CHECK). */
+    bool          pins_views;
     const char  **test_names;
     const char  **test_funcs;
     int           test_count;
@@ -1416,6 +1434,11 @@ void iron_lir_module_add_extern(IronLIR_Module *mod,
  * Call it again with the result for the next one the first lies in. */
 IronLIR_ValueId iron_lir_pinned_place_below(IronLIR_Func *fn, IronLIR_ValueId v,
                                             IronLIR_ValueId *element);
+/* The same for the place argument `i` of `call` is given by address. The
+ * place of a handle that a null check narrowed is the value of the
+ * optional, where a receiver is the object behind the handle (#2109). */
+IronLIR_ValueId iron_lir_argument_pinned_below(IronLIR_Func *fn, IronLIR_Instr *call, int i,
+                                               IronLIR_ValueId *element);
 /* Whether `in` writes a value whose bytes may hold the flag of an
  * optional (iron_type_stores_optional) to a place a call could have
  * pinned: not a field of the object an `init` is making, and not a local
