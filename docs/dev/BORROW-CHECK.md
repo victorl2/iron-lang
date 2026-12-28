@@ -1736,8 +1736,10 @@ like a disagreement with the run time, and the counts are in
   joined paths, or that a closure of the function mentions anywhere, is no
   longer followed (6.9.12): its later release ends nothing. An object
   released on one of two joined paths stays ended, so what borrowed from it
-  "may be used after" the release (6.9.5). The conditions of a path are
-  not stated in the model: no generated program tests one twice. A
+  "may be used after" the release (6.9.5). A function whose conditions
+  cannot change between two tests is run once for each way they can come
+  out, and a loop turn once for each way the conditions it declares can
+  (`Model.paths`, #3339). A
   handle that a closure mentions is not followed, unless every closure
   that mentions it is an argument of a function that calls it and keeps it
   nowhere: its body then runs at the call.
@@ -1766,7 +1768,8 @@ the only difference:
 
 | Name | What the checker does | Where it is tracked |
 |---|---|---|
-| – | none: since rules version 113, a list that keeps a pointer into a `shared` object is followed when a weak handle was taken from it (`rc_list`), and its `len()` is a use after the release (`shared_len`), as after any other storage ended | #1110 |
+| `paths` | in a function that tests several conditions, refuses a read that no single path makes wrong: a borrow keeps the conditions that held on every path that made it, and the model runs each combination ("Conditions of a path") | #3387 |
+| – | since rules version 113, a list that keeps a pointer into a `shared` object is followed when a weak handle was taken from it (`rc_list`), and its `len()` is a use after the release (`shared_len`), as after any other storage ended | #1110 |
 
 **What it found.** Two summaries were incomplete and are fixed with this
 model (rules version 95): a list of a global or behind a handle passed to a
@@ -1785,6 +1788,98 @@ well: no `disagree` and no `missed` among the 11,097.
 infer `detaches` only for a task that may still run at a way out (6.9.9).
 Seeds 1 to 1,500 then gave 411 `agree`, 0 `known`, 0 `outside` and 0
 `disagree`.
+
+### Conditions of a path (B1, #3339)
+
+A borrow that is made, or whose origin ends, under a condition is a fact of
+the paths where the condition held. The state joined those paths with the
+others, so this correct program was refused:
+
+```iron
+object P {
+    var hp: Int
+    init(hp: Int) { self.hp = hp }
+}
+object V {
+    val p: *P
+}
+func read(first: Bool) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if first { v = V(a) }
+    free a
+    if not first { println("{v.p.hp}") }
+    free b
+}
+func main() {
+    read(false)
+    read(true)
+}
+```
+
+**The rule.** For a condition the flow follows, the state says of a borrow
+(a row and a column) and of a row that dangles: *this fact exists only on
+paths where the condition was true*, or *only where it was false*. On the
+branch of an `if` where the opposite holds, the fact is dropped
+(`cond_hold` in `borrow_loans.c`). It is sound because the statement is
+about one value: the condition has the same value at every test between two
+declarations of its bindings, so a path that made the borrow where it was
+true never enters a branch where it is false.
+
+- *Which conditions* (`cond_fixed`): literals and number, `Bool` or enum
+  values of a local `val`, a parameter that is not `var` or a loop
+  variable, under `not`, `-`, comparisons, arithmetic, `and` and `or`. No
+  such binding can be assigned, lent to a `var` parameter or written
+  through a pointer (E0203, E0266, E0270), so no alias can change the
+  condition. A `var` (assigned or not), a field, an element and a call are
+  not followed, and a test of one selects nothing.
+- *When it is forgotten* (`cond_declare`): when one of its bindings is
+  declared again, which is what the next turn of a loop does. A condition
+  over bindings from outside the loop keeps its value across the back edge.
+- *How it is made* (`cond_join`): in a branch where the condition is known,
+  every fact exists only where it holds. Nothing is written down there; at
+  the join, a fact keeps a condition when each side that has the fact has
+  the condition, known or written down. A fact on both sides of an `if`
+  therefore keeps neither value of its condition.
+- *When it is lost:* `row_loans()` gives a state that cannot be written;
+  every change that may add a borrow to a row goes through
+  `row_loans_mut()`, which forgets what was known of the paths of the row.
+  A new rule that adds a borrow cannot keep a condition by mistake.
+- *An origin that ends* gives its condition to the row that dangles: where
+  the end happened, or where the borrow it ended was made. A row that
+  dangles for two reasons keeps what both have. The two ends that are not
+  the end of an origin (an element after its call, a stale pointer a callee
+  left) are never qualified.
+
+**The bound.** At most 8 conditions of a function are followed, of the
+first 64 different ones its `if`s test, and only those that are tested
+again: by a second `if`, or by the same one in a later turn of a loop that
+declares none of its bindings. Per condition the state gains two sets of
+rows, and two sets of columns for each `var`, `var` parameter or field of
+one that can hold a borrow. When the columns take more than 1,024 words
+(8 KB) of a state, borrows are not qualified in that function, and the
+answer is the one of a plain join. A function with no repeated condition, or without
+anything to borrow from, pays for one walk of its body.
+Instructions of `ironc check` (callgrind, Debug, Linux), before and after:
+`trading_ui.iron` 540.8 to 541.6 million (+0.15 %),
+`json/conformance/semantics.iron` 1,778.7 to 1,784.7 (+0.33 %),
+`ml/parity/parity.iron` 9,571.4, unchanged, every standard-library module 654.3 to 654.6; twenty
+functions of 16 borrowing `var`s and 8 conditions each tested twice 241.4 to
+270.6 (+12 %), of 200 `var`s 2,193 to 2,233. One edit in the language
+server: 531 million on a file of 5,000 lines, before and after.
+
+**Left (#3387), each a refusal of a correct program:** a `var` that nothing changes
+between the tests; `==` against `!=`, `<` against `>=`; the condition of a
+`while`; a `match` or an `is`; a borrow copied out of a `var` before the
+second test (`w = v`); facts that depend on two conditions at once (`v`
+borrows one origin where `x` and not `y`, another where `y`); an object
+freed under `if c` and again under `if not c` (B2, E0375, #3386).
+
+Tests: `cond_*` in `tests/compile_fail/borrow` (each stops at run time when
+built with the checker off), `borrow_accept/cond_paths.iron`, the area
+`paths` of `pf_borrow_areas.py` with the reference model
+(`prog_fuzz_borrow_paths`), and `test_borrow_loans`.
 
 ## The reference model of the thread rule
 
@@ -18122,7 +18217,7 @@ The table includes missed diagnostics and rejections of correct programs.
 
 | Rule | Not followed |
 |---|---|
-| Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch. Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
+| Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch, except that B1 follows a condition whose value cannot change to its next test ("Conditions of a path"). Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
 | Heap ownership before B2 | After freeing a heap binding, assigning it a new allocation in each of two exhaustive match arms can still raise E0207 on the second arm. The separate heap checker in `escape.c` tracks releases in lexical order. It would need the release state at each branch entry and a join over its exits. Its W0607 warning also counts a `free` in an unreachable conditional. |
 | Linking a checked stub consumer | The `shapes` library in `borrow_stub.sh` and a packed consumer that only calls `stronger` both emit `Iron_slot_init`. Strict checking succeeds, then linking the consumer with `libshapes.a` reports a duplicate definition. Constructor emission for public stub types needs to agree with the library archive on which side supplies the definition. |
 | B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, a guard parameter (what the body stores through it is summarized as `p>g`), or the `lock()` call itself (`lent_from`) (a guard is held only by a local, a parameter or a temporary since E0386); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, handles in places of a confined local aggregate as holders, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), an element of a local list that has places (see "Places of a local aggregate") read at a constant index and called, when the value stored there is written as a lambda (`list_element_lambda`, the same effects), a known callback installed on a local keeper and invoked by a forwarding method or called through its field (`h.cb()`); unknown keepers, a closure read from a parameter, and an element at a computed index or of a list that has no places are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`) or whose length is taken, and an element of a confined local list (places); a call-scoped pointer into a narrowed variable stored by a call (an unknown setter, an alias, a `var` parameter, a keeper or a map), read after the variable is given another value: a pointer to the whole payload is then stale at run time while a pointer to one of its fields is not, and B1 does not tell them apart (`narrow_setter` in the generated test); a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block, and one whose closure is a part of a local list or object that is only called ends with that local's block: `find_dying_cells`, `aggregate_scope`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value), except an entry of a confined local `Map[Int, V]`; a pointer into the value of an interface place that another function made: the result of a getter of a concrete object or of a function that returns into a global, a pointer one method keeps in a field of `self`, an interface value inside the value, an element a callee assigns through a view parameter, a place in a `shared` object whose type holds an interface value when its last handle goes (#2278; see "A pointer into the value of an interface place") |
@@ -18337,7 +18432,7 @@ library of `borrow_stub.sh`, `caps/pointer_to_block` and
 | B2, a take selected by a later test of the binding given for the callee's entry test | `task_take_param_test`: after `finish(jobs, run)`, which awaits `jobs[0]` when `run` is true, `if run { await jobs[0] }` is rejected (it panics when `run` is true). Accepted siblings: the `not run` branch and the `else` branch, a callee that ends the handle when its parameter is false, a refill before the test, and the binding declared again in a loop. The generated test's `tparam` case pairs the two branches. |
 | B2, a take selected by a literal Bool argument and a repeatable index with an early return | `task_take_bool_argument` and `task_index_early_return` pair a rejected use with live sibling elements, correlated branches and an index that reads changing global state. The index proof permits an early return whose guard compares two integer formulas and whose result is another formula. |
 | B2, a task handle ended by a callee in what it is given | A summary lists the places in its parameters whose task handle the body ends on every way out, by `await` or by `take()`: a parameter, fields of it or of the receiver, and at most one element at a literal or value-parameter index (`takes`, `borrow_takes.c`). A flow over the body keeps a place while nothing after the take uses its parameter; an assignment under it, a list change or a call that is given it drops the place (it may hold a new task), and a parameter a closure mentions or whose value goes anywhere but into a call that keeps nothing of it is not followed. A call to a function with takes becomes takes of the caller when the arguments are again such places, so the fact passes through wrappers. In the caller the call consumes the place like an `await` or a `take()` written there, and it stays consumed across other calls (a call that does more to the argument than take from it first forgets what was known under it). The older form, which only followed `return list[i].take()` in a two-parameter function and forgot the element at the caller's next call, is replaced. `consume_call_field`, `consume_call_awaited`, `consume_call_through`, `consume_call_method` (rejected; each panics at run time), `consume_call_live` (accepted: the place is given a new task, the take is on one path only, the index changes, another element is used). |
-| B1, the last handle of a `shared` object released under a condition | The release of a local handle's object now marks what borrowed from it as dangling on some paths as well as on this one (`end_named_origin` used to keep only the definite fact for these columns, which the next join dropped). So that the correct `conditional` of `rc_local_handles.iron` stays accepted, the flow follows the conditions of a path (`cond_*` in `borrow_loans.c`, `iron_flow_run_assuming`): up to 8 conditions per function whose value cannot change between two tests (literals and plain values of a `val`, a non-`var` parameter or a loop variable under `not`, `-`, comparisons, arithmetic, `and`, `or`), each with two literals in the state. A row that dangles only by releases made where a literal held is qualified by it; entering a branch where the opposite literal holds clears it; a join keeps the qualification when each side that dangles has it; declaring a binding of the condition again forgets it. Other ends (scope, free, reset) are not qualified. `two_iterations` needed nothing: a new allocation at a site already forgets the loans of the older object (`forget_column`). `ptr_shared` traps: `shared_cond_release`, `shared_cond_other_test` (rejected; each stops with a stale pointer at run time on main), `shared_cond_paths` (accepted: the same test twice, a `val` test, a negation, `and`, the pointer taken again, a loop variable), `rc_local_handles`. The generated test's `rc_cond` is no longer a known gap. |
+| B1, the last handle of a `shared` object released under a condition | The release of a local handle's object now marks what borrowed from it as dangling on some paths as well as on this one (`end_named_origin` used to keep only the definite fact for these columns, which the next join dropped). So that the correct `conditional` of `rc_local_handles.iron` stays accepted, the flow follows the conditions of a path (`cond_*` in `borrow_loans.c`, `iron_flow_run_assuming`): up to 8 conditions per function whose value cannot change between two tests (literals and plain values of a `val`, a non-`var` parameter or a loop variable under `not`, `-`, comparisons, arithmetic, `and`, `or`), each with two literals in the state. A row that dangles only by releases made where a literal held is qualified by it; entering a branch where the opposite literal holds clears it; a join keeps the qualification when each side that dangles has it; declaring a binding of the condition again forgets it. (Every end of an origin, and the borrow itself, are qualified since #3339: "Conditions of a path".) `two_iterations` needed nothing: a new allocation at a site already forgets the loans of the older object (`forget_column`). `ptr_shared` traps: `shared_cond_release`, `shared_cond_other_test` (rejected; each stops with a stale pointer at run time on main), `shared_cond_paths` (accepted: the same test twice, a `val` test, a negation, `and`, the pointer taken again, a loop variable), `rc_local_handles`. The generated test's `rc_cond` is no longer a known gap. |
 | B1, the last handle of a `shared` object released by a closure written at a call | A handle that a closure mentions was hidden: the closure could hold or release it at any time (`captured` in `borrow_rc.c`). A lambda written as an argument of a function whose summary says `calls` for that parameter and neither `to_result`, `to_param` nor `escapes` runs during the call only (`runs_during_call`), and the flow already runs its body at the call, zero or more times (`iron_flow_invoke_lambda`). A handle reached only through such lambdas stays followed, so the assignment in the body is a release at the call, a "may" fact like one under a condition. A closure bound to a name, kept by the callee or started as a task hides the handle as before. `shared_closure_release` (rejected; stops with a stale pointer at run time on main), `shared_closure_paths` (accepted: a closure that writes inside the object, a pointer taken after the call, a second handle, a kept closure). The generated test's `rc_closure` is no longer a known gap. |
 | B3, a global interface variable replaced by a function that the method's closure calls | A written global of an inferred summary is marked when the function, or something it calls, assigns it as a whole (`g = v`), not only a field or an element. A call in the closure of a function so marked is reported like an assignment written in the closure, the same "may" fact: a conditional assignment counts. A function that reads the variable, calls one of its methods or assigns another global is not marked. `interface_replaced_by_callee` (trap), `structural_global_interface_replaced_by_callee` (rejected, through two functions and a condition), `interface_replaced_by_callee` (accepted). |
 | B1, a borrowed guard passed to a helper that does more than forward it | A `MutexGuard` or `RWWriteGuard` parameter is lent, not copied, so what the body stores through it is a fact about that parameter (`p>g`), and the caller adds it to the guard's lock. When the body's last statement is the store (a `set`, or a call with `replaces(p>g)`) and nothing before it returns, defers, spawns or makes a lambda, every way out passes the store, and the helper keeps the exact `replaces(p>g)`. Any other body only adds. `guard_helper_store` (trap, rejected with a helper that returns early before its repair, and an accepted sibling that repairs the lock through a helper that logs first). |

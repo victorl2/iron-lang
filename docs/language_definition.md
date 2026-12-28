@@ -5789,6 +5789,48 @@ since its final value is the caller's. And a value whose type has a `drop`
 block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
 
+<!-- unreleased -->
+A condition that is tested twice selects the same paths both times when
+nothing can change its value in between: a comparison or a `Bool` made of
+literals, local `val`s, parameters that are not `var` and loop variables. A
+value that takes a borrow under `if first` may be read under `if not first`
+after the storage is gone. A condition over a `var`, a field or a call says
+nothing about its next test.
+
+```iron
+object Item {
+    val value: Int
+}
+object Slot {
+    val item: *Item
+}
+
+//iron:borrow
+func show(first: Bool) {
+    val kept = Item(2)
+    var slot = Slot(kept)
+    if true {
+        val inner = Item(1)
+        if first {
+            slot = Slot(inner)
+        }
+    }
+    if not first {
+        println("{slot.item.value}")
+    }
+}
+
+func main() {
+    show(false)
+    show(true)
+}
+```
+
+```output
+2
+```
+<!-- /unreleased -->
+
 A save point belongs to the arena that took it: `b.restore(m)` with `m`
 taken from another arena is `E0376` when both arenas are locals declared
 with `Arena(...)`.
