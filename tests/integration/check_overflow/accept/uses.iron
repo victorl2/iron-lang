@@ -1,0 +1,61 @@
+-- Arithmetic that fits, up to the last value of its type, and wrapping by
+-- name: the same output with overflow checked and not.
+object Meter {
+    var level: UInt8
+    var samples: [Int16]
+
+    init(level: UInt8) {
+        self.level = level
+        val samples: [Int16] = [32767, -32768]
+        self.samples = samples.copy()
+    }
+
+    func raise(by: UInt8) {
+        self.level += by
+        self.samples[1] += 1
+    }
+}
+
+func fnv1a(text: String) -> UInt64 {
+    var h: UInt64 = 14695981039346656037
+    for b in text.bytes() {
+        h = (h ^ UInt64(b)).wrapping_mul(1099511628211)
+    }
+    return h
+}
+
+func last(start: Int) -> Int {
+    var at = start
+    while at < 9223372036854775807 { at += 1 }
+    return at
+}
+
+func same[T](x: T) -> T { return x }
+
+val LIMIT: Int8 = 100 + 100 - 73
+val TABLE: Int = comptime spread(3)
+val LOWEST: Int = comptime -9223372036854775808
+
+func spread(n: Int) -> Int {
+    var x = n
+    x = x.wrapping_mul(9223372036854775807).wrapping_add(9223372036854775807)
+    return x.wrapping_neg().wrapping_sub(1)
+}
+
+func main() {
+    var m = Meter(250)
+    m.raise(5)
+    println("{m.level} {m.samples[0]} {m.samples[1]}")
+    println("{fnv1a("overflow")}")
+    println("{last(9223372036854775800)}")
+    println("{LIMIT} {TABLE} {spread(3)} {LOWEST}")
+    println("{-9223372036854775808} {-(-128)} {-128}")
+    println("{[9223372036854775806, 1].sum()} {[1, 2, 3].map(func(x: Int) -> Int { return x * 2 }).sum()}")
+    println("{same(Int32(7)).wrapping_mul(613566757)} {same(UInt16(0)).wrapping_neg()} {same(UInt(1)).wrapping_sub(2)}")
+    -- Shifts and conversions keep their meaning in a checked build.
+    println("{1 << 63} {1 << 64} {same(-1) >> 70} {UInt8(same(300) & 255)}")
+    -- So do floats.
+    var f = 2.0
+    for i in range(11) { f = f * f }
+    println("{f}")
+}

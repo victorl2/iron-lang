@@ -36,6 +36,8 @@ static void append_type(Iron_StrBuf *sb, const Iron_Type *type, Iron_Arena *tmp)
 static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
                          const IronLIR_Func *fn, bool show_annotations,
                          Iron_Arena *tmp) {
+    /* Integer arithmetic whose overflow stops the program (#3613). */
+    const char *checked = instr->overflow_checked ? ".checked" : "";
     switch (instr->kind) {
 
     /* ── Constants ──────────────────────────────────────────────────────── */
@@ -78,29 +80,29 @@ static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
     /* ── Binary ops ─────────────────────────────────────────────────────── */
 
     case IRON_LIR_ADD:
-        iron_strbuf_appendf(sb, "  %%%u = add %%%u, %%%u : ",
-                            instr->id, instr->binop.left, instr->binop.right);
+        iron_strbuf_appendf(sb, "  %%%u = add%s %%%u, %%%u : ",
+                            instr->id, checked, instr->binop.left, instr->binop.right);
         append_type(sb, instr->type, tmp);
         iron_strbuf_appendf(sb, "\n");
         break;
 
     case IRON_LIR_SUB:
-        iron_strbuf_appendf(sb, "  %%%u = sub %%%u, %%%u : ",
-                            instr->id, instr->binop.left, instr->binop.right);
+        iron_strbuf_appendf(sb, "  %%%u = sub%s %%%u, %%%u : ",
+                            instr->id, checked, instr->binop.left, instr->binop.right);
         append_type(sb, instr->type, tmp);
         iron_strbuf_appendf(sb, "\n");
         break;
 
     case IRON_LIR_MUL:
-        iron_strbuf_appendf(sb, "  %%%u = mul %%%u, %%%u : ",
-                            instr->id, instr->binop.left, instr->binop.right);
+        iron_strbuf_appendf(sb, "  %%%u = mul%s %%%u, %%%u : ",
+                            instr->id, checked, instr->binop.left, instr->binop.right);
         append_type(sb, instr->type, tmp);
         iron_strbuf_appendf(sb, "\n");
         break;
 
     case IRON_LIR_DIV:
-        iron_strbuf_appendf(sb, "  %%%u = div %%%u, %%%u : ",
-                            instr->id, instr->binop.left, instr->binop.right);
+        iron_strbuf_appendf(sb, "  %%%u = div%s %%%u, %%%u : ",
+                            instr->id, checked, instr->binop.left, instr->binop.right);
         append_type(sb, instr->type, tmp);
         iron_strbuf_appendf(sb, "\n");
         break;
@@ -208,8 +210,8 @@ static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
     /* ── Unary ops ──────────────────────────────────────────────────────── */
 
     case IRON_LIR_NEG:
-        iron_strbuf_appendf(sb, "  %%%u = neg %%%u : ",
-                            instr->id, instr->unop.operand);
+        iron_strbuf_appendf(sb, "  %%%u = neg%s %%%u : ",
+                            instr->id, checked, instr->unop.operand);
         append_type(sb, instr->type, tmp);
         iron_strbuf_appendf(sb, "\n");
         break;

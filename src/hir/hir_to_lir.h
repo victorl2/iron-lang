@@ -22,6 +22,10 @@
  * left as it is, with the reason. */
 void iron_hir_to_lir_set_keep_move(bool on, FILE *report, bool explain);
 
+/* --check-overflow (#3613): integer operators written in the program are
+ * marked overflow_checked. Off by default. */
+void iron_hir_to_lir_set_check_overflow(bool on);
+
 IronLIR_Module *iron_hir_to_lir(IronHIR_Module *hir, Iron_Program *program,
                                 Iron_Scope *global_scope,
                                 Iron_Arena *lir_arena, Iron_DiagList *diags);

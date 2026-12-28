@@ -1,0 +1,7 @@
+-- stops: 5 -32768 - 1 does not fit in Int16
+func main() {
+    var xs: [Int16] = [5, -32768]
+    val at = xs.len() - 1
+    xs[at] -= 1
+    println("not reached {xs[at]}")
+}

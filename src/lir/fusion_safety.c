@@ -17,6 +17,7 @@ struct IronLIR_FusionSafety {
     IronLIR_Module *module;
     FsEntry        *funcs;    /* stb_ds hash: function -> verdict */
     FsName         *by_name;  /* stb_ds string hash: name -> function */
+    bool            as_unchecked; /* judge as a build without --check-overflow does */
 };
 
 IronLIR_FusionSafety *iron_lir_fusion_safety_new(IronLIR_Module *module) {
@@ -148,7 +149,7 @@ static bool fs_receiver_is_new(IronLIR_Func *fn, IronLIR_Instr *call) {
     return self && self->kind == IRON_LIR_CONST_NULL && self->const_null.synthetic_receiver;
 }
 
-bool iron_lir_fusion_instr_is_value_only(IronLIR_Func *fn, IronLIR_Instr *in) {
+static bool fs_value_only(IronLIR_Func *fn, IronLIR_Instr *in) {
     if (!fn || !in) return false;
     switch ((int)in->kind) {
     case IRON_LIR_CONST_INT: case IRON_LIR_CONST_FLOAT: case IRON_LIR_CONST_BOOL:
@@ -175,6 +176,11 @@ bool iron_lir_fusion_instr_is_value_only(IronLIR_Func *fn, IronLIR_Instr *in) {
     default:
         return false;
     }
+}
+
+bool iron_lir_fusion_instr_is_value_only(IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (in && in->overflow_checked) return false;
+    return fs_value_only(fn, in);
 }
 
 static void fs_set(IronLIR_FusionSafety *s, IronLIR_Func *fn, int state, const char *reason) {
@@ -239,7 +245,8 @@ const char *iron_lir_fusion_unsafe_reason(IronLIR_FusionSafety *s, IronLIR_Func 
                               in->kind == IRON_LIR_PTR_STORE;
                 bool trap = in->kind == IRON_LIR_DIV || in->kind == IRON_LIR_MOD ||
                             in->kind == IRON_LIR_SHL || in->kind == IRON_LIR_SHR ||
-                            in->kind == IRON_LIR_GET_INDEX;
+                            in->kind == IRON_LIR_GET_INDEX ||
+                            (in->overflow_checked && !s->as_unchecked);
                 if ((pass == 0 && !effect) || (pass == 1 && !trap)) continue;
                 why = fs_instr_reason(s, fn, in, buf, sizeof(buf));
             }
@@ -253,7 +260,8 @@ const char *iron_lir_fusion_unsafe_reason(IronLIR_FusionSafety *s, IronLIR_Func 
 static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
                                    IronLIR_Instr *in, char *buf, size_t n) {
     if (!in) return NULL;
-    if (iron_lir_fusion_instr_is_value_only(fn, in)) return NULL;
+    if (in->overflow_checked && !s->as_unchecked) return "has arithmetic that stops on overflow";
+    if (fs_value_only(fn, in)) return NULL;
     switch ((int)in->kind) {
     case IRON_LIR_CONST_INT: case IRON_LIR_CONST_FLOAT: case IRON_LIR_CONST_BOOL:
     case IRON_LIR_CONST_NULL: case IRON_LIR_IS_NULL: case IRON_LIR_IS_NOT_NULL:
@@ -363,7 +371,12 @@ void iron_lir_check_fusible_hints(IronLIR_Module *module, Iron_DiagList *diags,
         uint64_t where = ((uint64_t)fn->fusible_hint_span.line << 20) ^
                          (uint64_t)(uintptr_t)fn->fusible_hint_span.filename;
         if (hmgeti(seen, where) >= 0) continue;
-        if (!s) s = iron_lir_fusion_safety_new(module);
+        if (!s) {
+            s = iron_lir_fusion_safety_new(module);
+            /* The same answer in every build mode: with --check-overflow a
+             * function that adds two numbers would not be fusible. */
+            if (s) s->as_unchecked = true;
+        }
         const char *why = iron_lir_fusion_unsafe_reason(s, fn);
         if (!why) continue;
         hmput(seen, where, true);

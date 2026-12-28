@@ -1,0 +1,23 @@
+-- The parts of the standard library written in Iron that wrap on purpose
+-- (hashes, masks of eight bytes, drawn positions) do so by name.
+import decimal
+import json
+import math
+
+func main() {
+    var xs: [Int] = []
+    for i in range(1000) { xs.push((i * 7919) % 1000) }
+    println("{Math.select_kth(xs.view_mut(), 500)}")
+
+    val text = "\{\"name\": \"a longer text with \\\"quotes\\\"\", \"low\": -9223372036854775808, \"xs\": [1, -2, 3.5, 1234567890123456789]\}"
+    match Json.parse(text) {
+        Ok(v) -> { println(v.to_string()) }
+        Err(e) -> { println("refused") }
+    }
+
+    var prices = Map[Decimal, Int]()
+    prices.put(Decimal.parse("-1.50").expect("a price"), 1)
+    prices.put(Decimal.parse("922337203685.4775807").expect("a price"), 2)
+    println("{prices.get_or(Decimal.parse("-1.5").expect("a price"), 0)} {prices.len()}")
+    println("{Decimal.parse("99999999999999999999").is_ok()}")
+}

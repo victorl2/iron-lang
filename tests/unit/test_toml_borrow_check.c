@@ -160,6 +160,41 @@ void test_warnings_as_errors_values(void) {
     }
 }
 
+/* [build] check_overflow (#3613): "off" or "on", nothing else; absent
+ * leaves it to the kind of build. */
+void test_check_overflow_values(void) {
+    IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[build]\n");
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_NULL(p->error);
+    TEST_ASSERT_NULL(p->check_overflow);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    const char *ok[] = { "off", "on" };
+    for (int i = 0; i < 2; i++) {
+        char text[256];
+        snprintf(text, sizeof(text),
+                 "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[build]\ncheck_overflow = \"%s\"\n", ok[i]);
+        p = parse_manifest(text);
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_NULL(p->error);
+        TEST_ASSERT_EQUAL_STRING(ok[i], p->check_overflow);
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+    const char *bad[] = { "yes", "true", "ON", "" };
+    for (int i = 0; i < 4; i++) {
+        char text[256];
+        snprintf(text, sizeof(text),
+                 "[package]\nname = \"x\"\nversion = \"0.1.0\"\n[build]\ncheck_overflow = \"%s\"\n", bad[i]);
+        p = parse_manifest(text);
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_NOT_NULL(p->error);
+        TEST_ASSERT_NOT_NULL(strstr(p->error, "check_overflow must be \"off\" or \"on\""));
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+}
+
 /* elide_checks: "off" or "on", nothing else; absent is off. */
 void test_elide_checks_values(void) {
     IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
@@ -277,6 +312,7 @@ int main(void) {
     RUN_TEST(test_key_outside_package_is_an_error);
     RUN_TEST(test_unknown_names_are_errors);
     RUN_TEST(test_known_names_are_accepted);
+    RUN_TEST(test_check_overflow_values);
     RUN_TEST(test_the_vendor_tables);
     RUN_TEST(test_elide_checks_values);
     RUN_TEST(test_warnings_as_errors_values);
