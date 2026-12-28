@@ -10,6 +10,7 @@
  *      flagged as potential data races (W0604).
  */
 
+#include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/borrow_config.h"
@@ -2749,11 +2750,7 @@ static void aw_arg_may_change(ConcurrencyCtx *ctx, Iron_Node *arg, AwaitState *s
 
 /* `g.await_within(ms, task)` of a TaskGroup awaits `task` (#3348). */
 static bool group_awaits_argument(const Iron_MethodCallExpr *mc) {
-    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
-    return mc->method && strcmp(mc->method, "await_within") == 0 && mc->arg_count == 2 && t &&
-           t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
-           strcmp(t->object.decl->name, "TaskGroup") == 0;
+    return mc->arg_count == 2 && iron_is_task_group_call((const Iron_Node *)mc, "await_within");
 }
 
 /* Code this body does not see runs: a list that belongs to the caller may

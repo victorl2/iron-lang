@@ -1,0 +1,21 @@
+-- `send_or_stop` hands its value to another thread as `send` does (#3348,
+-- B7, E0379): the sender keeps a handle and writes through it.
+object Order {
+    var qty: Int
+    init(qty: Int) { self.qty = qty }
+}
+
+//iron:borrow
+func main() {
+    val ch = Channel[shared Order](2)
+    val kept = shared Order(1)
+    val g = TaskGroup()
+    val t = spawn("t", g) {
+        val m = ch.recv_or_stop()
+        if m == null { return 0 }
+        return m.qty
+    }
+    val ok = ch.send_or_stop(kept)
+    kept.qty = 9
+    println("{await t} {ok}")
+}

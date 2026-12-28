@@ -26,6 +26,9 @@ MESSAGES = [
     "nothing can await this task, so the 'Result[Int, Fault]' it returns is not used",
     "nothing awaits this task, so the 'Result[Int, Fault]' it returns is not used",
     "the task 'h' is never awaited, so the 'Result[Int, Fault]' it returns is not used",
+    "the answers of these tasks are not used, and each is a 'Result[Int, Fault]'",
+    "'first' is never read, so the answers it holds are not used, and each is a "
+    "'Result[Int, Fault]'",
 ]
 
 UNFINISHED = """enum Fault { Lost }

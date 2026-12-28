@@ -9719,6 +9719,26 @@ bool iron_type_carries_result(const Iron_Type *t) {
     return is_prelude_result(t);
 }
 
+bool iron_is_task_group_call(const Iron_Node *n, const char *method) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!mc->method || !t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
+        !t->object.decl->name || strcmp(t->object.decl->name, "TaskGroup") != 0)
+        return false;
+    /* (`race__Int`: an instance of the generic method) */
+    size_t len = strlen(method);
+    return strncmp(mc->method, method, len) == 0 &&
+           (mc->method[len] == '\0' || strncmp(mc->method + len, "__", 2) == 0);
+}
+
+const Iron_Type *iron_task_group_answer(const Iron_Node *n) {
+    if (!iron_is_task_group_call(n, "all") && !iron_is_task_group_call(n, "race")) return NULL;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    return t && t->kind == IRON_TYPE_ARRAY && is_prelude_result(t->array.elem) ? t->array.elem : NULL;
+}
+
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 
 /* The error type of a function result that is a Result, else NULL. */
@@ -19421,6 +19441,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                      call ? "the '%s' this call returns is not used"
                                           : "this '%s' value is not used",
                                      st, IRON_HELP_RESULT_LOST);
+                } else if (iron_task_group_answer(node)) {
+                    warn_result_lost(ctx, node->span,
+                                     "the answers of these tasks are not used, and each is a '%s'",
+                                     iron_task_group_answer(node), IRON_HELP_RESULT_LOST);
                 } else if (iron_type_carries_result(st) && node->kind != IRON_NODE_IDENT &&
                            node->kind != IRON_NODE_FIELD_ACCESS && node->kind != IRON_NODE_INDEX) {
                     /* A call that starts a task and gives its handle. */

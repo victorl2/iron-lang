@@ -36,6 +36,7 @@ nocopy object IronTaskHandle {
 -- of `race`. The task sees it in `Tasks.cancelled()` and in the waits that
 -- end early; it is never stopped in the middle. Each of these three waits
 -- for the tasks it was given, and gives every answer.
+-- (the handles are the runtime's own pointers, as in Pool)
 //iron:noborrow
 nocopy object TaskGroup {
     val handle: *unchecked UInt8
@@ -47,9 +48,7 @@ nocopy object TaskGroup {
     drop {
         iron_task_group_close(self.handle)
     }
-}
 
-patch object TaskGroup {
     -- Asks every task of the group to stop, and the groups those tasks
     -- started. Does not wait: `await`, or the end of the group, does. A task
     -- started in the group from now on starts as asked.
@@ -58,6 +57,7 @@ patch object TaskGroup {
     -- The answer of `task`. After `ms` milliseconds the task is asked to
     -- stop, and still waited for: the answer is its own, `Ok` when it was
     -- done after all. This is the one `await` of the handle.
+    //iron:noborrow
     readonly func await_within[T](ms: Int, task: Task[T]) -> T {
         val watch = iron_task_watch_open(self.handle, 1, "await_within")
         iron_task_watch_add(watch, task.ticket)
@@ -67,6 +67,7 @@ patch object TaskGroup {
 
     -- Every answer, in the order of `tasks`. The first Result.Err asks the
     -- other tasks of the list to stop.
+    //iron:noborrow
     readonly func all[T](tasks: [Task[T]]) -> [T] {
         val watch = iron_task_watch_open(self.handle, tasks.len(), "all")
         var i = 0
@@ -87,6 +88,7 @@ patch object TaskGroup {
     -- Every answer: first that of the task that finished first, then the
     -- others in the order of `tasks`. The first to finish wins, also with a
     -- Result.Err, and the others are asked to stop.
+    //iron:noborrow
     readonly func race[T](tasks: [Task[T]]) -> [T] {
         val watch = iron_task_watch_open(self.handle, tasks.len(), "race")
         var i = 0
@@ -106,9 +108,8 @@ patch object TaskGroup {
     }
 }
 
-object Tasks {}
-
-patch object Tasks {
+//iron:noborrow
+object Tasks {
     -- Was the task that runs this asked to stop? False in `main` and in a
     -- task of no group. A turn of a parallel `for` answers for the task the
     -- loop is in.

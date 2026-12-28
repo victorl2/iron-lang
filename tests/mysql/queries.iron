@@ -14,6 +14,7 @@ func kind(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(code, state, _) -> "Server {code} {state}"
         MysqlError.Network(class, _, _, _) -> "Network {class}"
+        MysqlError.Cancelled(_) -> "Cancelled"
         MysqlError.Tls(_, _) -> "Tls"
         MysqlError.Protocol(_) -> "Protocol"
         MysqlError.PacketTooLarge(_, _) -> "PacketTooLarge"

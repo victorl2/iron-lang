@@ -133,6 +133,7 @@ func show(e: WebSocketError) -> String {
             return "Transport(errno, {text != ""}, {inside})"
         }
         WebSocketError.TimedOut(usable) -> return "TimedOut({usable})"
+        WebSocketError.Cancelled(usable) -> return "Cancelled({usable})"
         WebSocketError.Failed -> return "Failed"
         WebSocketError.OutOfMemory -> return "OutOfMemory"
     }

@@ -1,0 +1,16 @@
+sleep: true true
+received 42
+nothing taken: true, still there: left
+main: main
+sent: true false, dropped: 1
+got first
+with room: true, dropped: 2
+got third
+dropped: 3
+main: true
+recv: 1
+send: 2 true 3
+lock: 6
+await: 7
+the end of a Pool: 10
+dropped: 4

@@ -49,7 +49,8 @@
 #define IRON_ERR_NET_NOT_CONNECTED     1022   /* ENOTCONN */
 #define IRON_ERR_NET_IN_PROGRESS       1023   /* should never leak to user — internal use */
 #define IRON_ERR_NET_INVALID_ARGUMENT  1024   /* negative/unsupported size or option */
-/* 1025..1099 reserved for future net additions */
+#define IRON_ERR_NET_CANCELLED         1025   /* the task was asked to stop (TaskGroup) */
+/* 1026..1099 reserved for future net additions */
 
 /* 2000..2999 was URL. The module is pure Iron and reports a UrlError
  * (src/stdlib/url.iron) that has no codes; the range is not reused. */

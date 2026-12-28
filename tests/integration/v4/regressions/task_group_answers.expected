@@ -1,0 +1,29 @@
+in time: Ok(1), 0 running
+too late: Cancelled, 0 running
+sent, answered late: Ok(3), 0 running
+no time at all: Cancelled
+a negative time: Cancelled
+a list: a, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+finished before: Ok(6)
+started after: Cancelled
+all: Ok(1) Ok(2), 0 running
+all, one fails: Cancelled Rejected(no margin) Ok(5), 0 running
+after: Ok(6)
+all of none: 0
+all, no Result: 7 8
+race: Ok(2) Cancelled Cancelled, 0 running
+race, two filled: Ok(5) Ok(4), 0 running
+race, a failure is first: Rejected(closed) Cancelled, 0 running
+both over: 2
+race of none: 0
+asked at the end of the group: false
+after the group: 0 running
+early return: Ok(1), 0 running
+try: Rejected(try), 0 running
+nested: Cancelled Cancelled true, 0 running
+limit: Cancelled, the other: Ok(1)
+from inside: true Cancelled
+parallel for: 50 of 50 turns asked
+main: false
+a task of no group: false
+orders sent: 12

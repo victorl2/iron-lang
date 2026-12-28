@@ -209,6 +209,28 @@ static int64_t ws_fail_timeout(bool usable) {
     return ws_fail_full(IRON_WS_ERROR_TIMED_OUT, 0, 0, usable, NULL, 0);
 }
 
+/* The task was asked to stop (#3348); `usable` as for a timeout. */
+static int64_t ws_fail_cancelled(bool usable) {
+    return ws_fail_full(IRON_WS_ERROR_CANCELLED, 0, 0, usable, NULL, 0);
+}
+
+/* The call ended before its work was done, by its deadline or because the
+ * task was asked to stop: the flag of the error says whether a frame was
+ * cut. */
+static bool ws_cut_short(int64_t error) {
+    return error == IRON_WS_ERROR_TIMED_OUT || error == IRON_WS_ERROR_CANCELLED;
+}
+
+/* Begins a call that may wait. True when the task was asked to stop before
+ * it: the call then ends as Cancelled without having touched the
+ * connection. One under way ends at its next wait. */
+static bool ws_begin_wait(bool usable) {
+    ws_last_clear();
+    if (!iron_task_cancelled()) return false;
+    ws_fail_cancelled(usable);
+    return true;
+}
+
 /* The system gave no random bytes for the key of a handshake or the mask
  * of a frame. Nothing was sent. */
 static int64_t ws_fail_random(void) {
@@ -222,6 +244,7 @@ static int64_t ws_fail_random(void) {
 static int64_t ws_fail_io(int64_t code, int64_t system, bool tls,
                           bool inside) {
     if (code == IRON_ERR_NET_TIMEOUT) return ws_fail_timeout(!inside);
+    if (code == IRON_ERR_NET_CANCELLED) return ws_fail_cancelled(!inside);
     if (code == IRON_ERR_NET_NO_MEMORY) return ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
     /* The descriptor was closed under the call: this program closed or
      * aborted the socket from another task. */
@@ -983,6 +1006,8 @@ static bool ws_wait_idle(WsSession *session, int wake, Iron_Deadline deadline) {
     while (session->users > 0) {
         int remaining = Iron_deadline_remaining_ms(deadline);
         int least = Iron_deadline_remaining_ms(floor);
+        /* (a task asked to stop gives them the two slices, no more) */
+        if (iron_task_cancelled()) remaining = 0;
         if (least > remaining) remaining = least;
         if ((wake || remaining <= 0) && !cut) {
             int64_t fd = session->transport.socket.fd;
@@ -1021,10 +1046,12 @@ static int64_t ws_receive_enter(WsSession *session, Iron_Deadline deadline) {
             error = ws_fail(IRON_WS_ERROR_CLOSED);
         } else if (remaining <= 0) {
             error = ws_fail_timeout(true);
+        } else if (iron_task_cancelled()) {
+            error = ws_fail_cancelled(true);
         } else {
             (void)iron_cond_timedwait_ms(
                 &ws_slots_changed, &ws_slots_lock,
-                remaining > WS_WAIT_SLICE_MS ? WS_WAIT_SLICE_MS : remaining);
+                iron_task_wait_slice(remaining > WS_WAIT_SLICE_MS ? WS_WAIT_SLICE_MS : remaining));
         }
     }
     if (!error) session->receiving = 1;
@@ -1153,7 +1180,7 @@ static int64_t send_frame(WsSession *session, uint8_t opcode,
         /* Only a deadline that cut nothing leaves the socket as it was,
          * and a close in another task that stopped this send before any
          * byte of the frame went out (write_all). */
-        if (!((error == IRON_WS_ERROR_TIMED_OUT ||
+        if (!((ws_cut_short(error) ||
                error == IRON_WS_ERROR_CLOSED) && ws_last.flag))
             session_fail(session, written > 0 || session->transport.tls != NULL);
     } else if (opcode == 8) {
@@ -1251,7 +1278,7 @@ static int64_t session_receive(WsSession *session, int64_t timeout,
          * it usable, and so does a close in another task that stopped
          * this receive between two frames (read_exact). */
         if (error != 0 &&
-            !((error == IRON_WS_ERROR_TIMED_OUT ||
+            !((ws_cut_short(error) ||
                error == IRON_WS_ERROR_CLOSED) && ws_last.flag))
             session_fail(session, 0);
     }
@@ -1260,7 +1287,7 @@ static int64_t session_receive(WsSession *session, int64_t timeout,
 }
 
 Iron_String Iron_websocket__receive(Iron_WebSocket socket, int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_cstr("");
     Iron_String data = ws_cstr("");
     WsSession *session = ws_pin(socket.handle);
     if (!session) {
@@ -1656,7 +1683,7 @@ Iron_WebSocket Iron_websocket__connect(
     Iron_String url, Iron_String headers, Iron_String ca_file, int64_t verify,
     Iron_List_Iron_String protocols, int64_t max_message_bytes,
     int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(false)) return ws_none();
     char protocol_header[WS_MAX_HEADER + 1];
     size_t protocol_header_length = 0;
     if (max_message_bytes <= 0 || max_message_bytes > UINT32_MAX) {
@@ -1684,7 +1711,8 @@ Iron_WebSocket Iron_websocket__connect(
         host, parsed.port, Iron_deadline_remaining_ms(deadline));
     if (dial.v1.code != 0) {
         iron_string_release(&host);
-        ws_fail_full(IRON_WS_ERROR_CONNECT, 0, parsed.port, false,
+        if (dial.v1.code == IRON_ERR_NET_CANCELLED) ws_fail_cancelled(false);
+        else ws_fail_full(IRON_WS_ERROR_CONNECT, 0, parsed.port, false,
                      parsed.host, strlen(parsed.host));
         return ws_none();
     }
@@ -1698,6 +1726,7 @@ Iron_WebSocket Iron_websocket__connect(
             /* The budget is the connect's: a handshake that runs out of
              * it is this module's TimedOut, like every other deadline. */
             if (tls.error.kind == IRON_TLS_TIMED_OUT) ws_fail_timeout(false);
+            else if (tls.error.kind == IRON_TLS_CANCELLED) ws_fail_cancelled(false);
             else if (tls.error.kind == IRON_TLS_OUT_OF_MEMORY) ws_fail(IRON_WS_ERROR_OUT_OF_MEMORY);
             else ws_fail_tls(false);
             return ws_none();
@@ -1758,7 +1787,7 @@ Iron_WebSocket Iron_websocket__connect(
     free(request);
     if (error) {
         /* Nothing of the connection is left to use, whatever was sent. */
-        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+        if (ws_cut_short(error)) ws_last.flag = false;
         transport_close(transport);
         return ws_none();
     }
@@ -1958,7 +1987,7 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
     if (error) {
         /* The connection goes back to the caller, with part of an answer
          * on it when the deadline cut the write. */
-        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = written == 0 && !transport.tls;
+        if (ws_cut_short(error)) ws_last.flag = written == 0 && !transport.tls;
         /* Nobody was given the handle, so no call is in progress. */
         WsSession *taken = ws_begin_close(socket.handle);
         session_free(taken);
@@ -1989,7 +2018,7 @@ static Iron_WebSocket upgrade_server(WsTransport transport,
 Iron_WebSocket Iron_httpsconnection__upgrade_websocket(
     Iron_HttpsConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_none();
     Iron_TlsStream *tls = NULL;
     int64_t fd = -1;
     if (!iron_http_tls_connection_take(connection, &fd, &tls)) {
@@ -2019,7 +2048,7 @@ Iron_WebSocket Iron_httpsconnection__upgrade_websocket(
 Iron_WebSocket Iron_httpconnection__upgrade_websocket(
     Iron_HttpConnection connection, Iron_HttpRequest request,
     Iron_String protocol, int64_t max_message_bytes, int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_none();
     void *hold = NULL;
     if (iron_net_hold(connection.fd, connection.stamp, &hold) != 0) {
         ws_fail(IRON_WS_ERROR_CLOSED);
@@ -2035,7 +2064,7 @@ Iron_WebSocket Iron_httpconnection__upgrade_websocket(
 
 int64_t Iron_websocket__send_text(Iron_WebSocket socket, Iron_String data,
                                   int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_last.kind;
     WsSession *session = ws_pin(socket.handle);
     const uint8_t *bytes = (const uint8_t *)iron_string_cstr(&data);
     size_t length = iron_string_byte_len(&data);
@@ -2050,7 +2079,7 @@ int64_t Iron_websocket__send_text(Iron_WebSocket socket, Iron_String data,
 
 int64_t Iron_websocket__send_bytes(Iron_WebSocket socket, Iron_String data,
                                    int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_last.kind;
     WsSession *session = ws_pin(socket.handle);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
     int64_t error;
@@ -2063,7 +2092,7 @@ int64_t Iron_websocket__send_bytes(Iron_WebSocket socket, Iron_String data,
 
 int64_t Iron_websocket__ping(Iron_WebSocket socket, Iron_String data,
                              int64_t timeout) {
-    ws_last_clear();
+    if (ws_begin_wait(true)) return ws_last.kind;
     WsSession *session = ws_pin(socket.handle);
     size_t length = iron_string_byte_len(&data);
     if (!session) return ws_fail(IRON_WS_ERROR_CLOSED);
@@ -2152,7 +2181,7 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
         if (reason_length) memcpy(payload + 2, reason_bytes, reason_length);
         error = send_frame(session, 8, payload, reason_length + 2, deadline);
         /* The transport is closed next either way. */
-        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+        if (ws_cut_short(error)) ws_last.flag = false;
     }
     /* Wait for the peer's close frame; what else arrives is dropped. */
     while (!error && !session_close_received(session) &&
@@ -2160,7 +2189,7 @@ int64_t Iron_websocket__close(Iron_WebSocket socket, int64_t code,
         Iron_String data = ws_cstr("");
         error = session_receive(session, Iron_deadline_remaining_ms(deadline), &data);
         iron_string_release(&data);
-        if (error == IRON_WS_ERROR_TIMED_OUT) ws_last.flag = false;
+        if (ws_cut_short(error)) ws_last.flag = false;
     }
     WsLast verdict = ws_last;
     session_end(session, deadline, session_close_sent(session));

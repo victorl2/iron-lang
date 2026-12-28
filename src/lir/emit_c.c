@@ -16606,9 +16606,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                        strcmp(pool_type->object.decl->name, "TaskGroup") == 0;
             snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, in_group ? "IronTaskGroup *%s = (IronTaskGroup *)(%s.handle);\n"
-                                             : "Iron_Pool *%s = (Iron_Pool *)(%s.handle);\n",
-                                pool_name, emit_vname(instr->spawn.pool_val));
+            iron_strbuf_appendf(sb, in_group ? "IronTaskGroup *%s = (IronTaskGroup *)("
+                                             : "Iron_Pool *%s = (Iron_Pool *)(", pool_name);
+            emit_val(sb, instr->spawn.pool_val);   /* (a parameter is lent: a pointer) */
+            iron_strbuf_appendf(sb, ".handle);\n");
             /* A task of a group runs on a thread of its own. The start
              * takes the group from the thread, like `awaited` below. */
             if (in_group) snprintf(group_set, sizeof(group_set), "iron_task_group_next = %s;\n", pool_name);

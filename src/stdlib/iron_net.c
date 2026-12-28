@@ -258,6 +258,11 @@ static Iron_NetError iron_net_err_timeout(void) {
     return iron_net_err_code(IRON_ERR_NET_TIMEOUT);
 }
 
+/* The task was asked to stop (#3348). */
+static Iron_NetError iron_net_err_cancelled(void) {
+    return iron_net_err_code(IRON_ERR_NET_CANCELLED);
+}
+
 /* ── Non-blocking mode toggle ───────────────────────────────────────── */
 
 static int iron_net_set_nonblocking(int64_t fd) {
@@ -341,6 +346,7 @@ static int iron_net_poll(int64_t fd, short events, int timeout_ms) {
 #define IRON_NET_SLOT_BITS   24
 #define IRON_NET_SLOT_MASK   (((int64_t)1 << IRON_NET_SLOT_BITS) - 1)
 #define IRON_NET_WAIT_CLOSED (-2)
+#define IRON_NET_WAIT_CANCELLED (-3)
 #define IRON_NET_WAIT_SLICE_MS 100
 
 typedef struct IronNetOwned {
@@ -530,20 +536,30 @@ static void iron_net_close_value(int64_t fd, int64_t stamp, bool wake) {
 
 /* iron_net_poll for an operation on a pinned socket: waits in slices and
  * returns IRON_NET_WAIT_CLOSED once another holder of the value closed
- * it. Closing a descriptor does not wake a poll on it, and the shutdown
+ * it, and IRON_NET_WAIT_CANCELLED once the task was asked to stop
+ * (#3348). Closing a descriptor does not wake a poll on it, and the shutdown
  * does not wake every kind of socket on every system. */
 static int iron_net_wait(int64_t fd, short events, int timeout_ms,
                          const IronNetOwned *own) {
-    if (!own) return iron_net_poll(fd, events, timeout_ms);
     for (;;) {
         if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
-        int slice = timeout_ms > IRON_NET_WAIT_SLICE_MS ? IRON_NET_WAIT_SLICE_MS : timeout_ms;
+        if (iron_task_cancelled()) return IRON_NET_WAIT_CANCELLED;
+        int slice = own && timeout_ms > IRON_NET_WAIT_SLICE_MS ? IRON_NET_WAIT_SLICE_MS : timeout_ms;
+        slice = iron_task_wait_slice(slice);
         int rc = iron_net_poll(fd, events, slice);
         if (iron_net_closing(own)) return IRON_NET_WAIT_CLOSED;
         if (rc != 0) return rc;
         timeout_ms -= slice;
         if (timeout_ms <= 0) return 0;
     }
+}
+
+/* The error of an iron_net_wait that did not find the socket ready. */
+static Iron_NetError iron_net_wait_error(int rc) {
+    if (rc == 0) return iron_net_err_timeout();
+    if (rc == IRON_NET_WAIT_CLOSED) return iron_net_err_code(IRON_ERR_NET_CLOSED);
+    if (rc == IRON_NET_WAIT_CANCELLED) return iron_net_err_cancelled();
+    return iron_net_err_from_last();
 }
 
 /* ── Iron_Net_tcp_listen_result equivalent ───────────────────────────── */
@@ -783,7 +799,13 @@ Iron_Result_TcpSocket_Error iron_net_tcp_dial_raw(Iron_String host, int64_t port
             fail_timeout = true;
             continue;
         }
-        int pr = iron_net_poll((int64_t)s, POLLOUT, rem);
+        int pr = iron_net_wait((int64_t)s, POLLOUT, rem, NULL);
+        if (pr == IRON_NET_WAIT_CANCELLED) {
+            IRON_NET_CLOSE((int64_t)s);
+            freeaddrinfo(res);
+            out.v1 = iron_net_err_cancelled();
+            return out;
+        }
         if (pr == 0) {
             IRON_NET_CLOSE((int64_t)s);
             any_timeout = true;
@@ -899,12 +921,8 @@ static Iron_Result_TcpSocket_Error iron_net_accept_engine(int64_t lfd,
          * closing it does not wake the poll (macOS). */
         int rc = iron_net_wait(lfd, POLLIN, rem > 100 ? 100 : rem, own);
         if (rc == 0) continue;
-        if (rc == IRON_NET_WAIT_CLOSED) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
-            return out;
-        }
         if (rc < 0) {
-            out.v1 = iron_net_err_from_last();
+            out.v1 = iron_net_wait_error(rc);
             return out;
         }
         /* Ready — loop to retry accept. */
@@ -1004,16 +1022,8 @@ static Iron_Result_Int_Error iron_net_recv_engine(int64_t fd,
             return out;
         }
         int rc = iron_net_wait(fd, POLLIN, rem, own);
-        if (rc == 0) {
-            out.v1 = iron_net_err_timeout();
-            return out;
-        }
-        if (rc == IRON_NET_WAIT_CLOSED) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
-            return out;
-        }
-        if (rc < 0) {
-            out.v1 = iron_net_err_from_last();
+        if (rc <= 0) {
+            out.v1 = iron_net_wait_error(rc);
             return out;
         }
     }
@@ -1100,16 +1110,8 @@ static Iron_Result_Int_Error iron_net_send_engine(int64_t fd,
             return out;
         }
         int rc = iron_net_wait(fd, POLLOUT, rem, own);
-        if (rc == 0) {
-            out.v1 = iron_net_err_timeout();
-            return out;
-        }
-        if (rc == IRON_NET_WAIT_CLOSED) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
-            return out;
-        }
-        if (rc < 0) {
-            out.v1 = iron_net_err_from_last();
+        if (rc <= 0) {
+            out.v1 = iron_net_wait_error(rc);
             return out;
         }
     }
@@ -1710,16 +1712,9 @@ static Iron_Result_Int_NetError iron_udp_sendto_flat(Iron_UdpSocket s,
             break;
         }
         int rc = iron_net_wait(s.fd, POLLOUT, rem, own);
-        if (rc == 0) {
-            out.v1 = iron_net_err_timeout();
-            break;
-        }
-        if (rc == IRON_NET_WAIT_CLOSED) {
-            out.v1 = iron_net_err_code(IRON_ERR_NET_CLOSED);
-            break;
-        }
-        if (rc < 0) {
-            out.v1 = iron_net_err_from_last();
+        if (rc <= 0) {
+            if (rc == IRON_NET_WAIT_CANCELLED) net_last.count = 0;   /* (bytes sent) */
+            out.v1 = iron_net_wait_error(rc);
             break;
         }
     }
@@ -1906,16 +1901,8 @@ static Iron_UdpRecvResult iron_net_udp_recv_engine(Iron_UdpSocket s,
             return out;
         }
         int rc = iron_net_wait(s.fd, POLLIN, rem, own);
-        if (rc == 0) {
-            out.err = iron_net_err_timeout();
-            return out;
-        }
-        if (rc == IRON_NET_WAIT_CLOSED) {
-            out.err = iron_net_err_code(IRON_ERR_NET_CLOSED);
-            return out;
-        }
-        if (rc < 0) {
-            out.err = iron_net_err_from_last();
+        if (rc <= 0) {
+            out.err = iron_net_wait_error(rc);
             return out;
         }
     }
@@ -2266,7 +2253,12 @@ Iron_Result_AddressList_NetError Iron_Net_lookup_host_result(Iron_String name,
             out.v1 = iron_net_err_timeout();
             return out;
         }
-        int wrc = Iron_poolwait_wait_ms(job->wait, rem);
+        if (iron_task_cancelled()) {
+            dns_give_up(job);
+            out.v1 = iron_net_err_cancelled();
+            return out;
+        }
+        int wrc = Iron_poolwait_wait_ms(job->wait, iron_task_wait_slice(rem));
         if (wrc == 1) {
             completed = true;
         } else if (wrc == 0) {
@@ -2333,8 +2325,18 @@ static void net_last_end_socket(int64_t code, int64_t fd, int64_t stamp, bool pe
     }
 }
 
-Iron_TcpSocket Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+/* Begins an operation that may wait. True when the task was asked to stop
+ * before it: the operation then ends as Cancelled without having touched
+ * the network (#3348). One under way ends at its next wait. */
+static bool net_last_begin_wait(void) {
     net_last_begin();
+    if (!iron_task_cancelled()) return false;
+    net_last.code = IRON_ERR_NET_CANCELLED;
+    return true;
+}
+
+Iron_TcpSocket Iron_net__tcp_dial(Iron_String host, int64_t port, int64_t timeout) {
+    if (net_last_begin_wait()) return (Iron_TcpSocket){ .fd = -1 };
     Iron_Result_TcpSocket_Error r = Iron_Net_tcp_dial_result(host, port, timeout);
     net_last.code = r.v1.code != 0 && net_last.iron_code != 0 ? net_last.iron_code : r.v1.code;
     return r.v0;
@@ -2355,14 +2357,20 @@ Iron_TcpListener Iron_net__tcp_listen(Iron_String host, int64_t port) {
 }
 
 Iron_TcpSocket Iron_tcplistener__accept(Iron_TcpListener l, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, l.fd, l.stamp, false);
+        return (Iron_TcpSocket){ .fd = -1 };
+    }
     Iron_Result_TcpSocket_Error r = Iron_TcpListener_accept_result(l, timeout);
     net_last_end_socket(r.v1.code, l.fd, l.stamp, false);
     return r.v0;
 }
 
 Iron_String Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, s.fd, s.stamp, true);
+        return iron_string_from_literal("", 0);
+    }
     bool ended = false;
     Iron_Result_String_NetError r = iron_net_read_string(s, max_bytes, timeout, &ended);
     net_last_end_socket(r.v1.code, s.fd, s.stamp, true);
@@ -2373,7 +2381,10 @@ Iron_String Iron_tcpsocket__read(Iron_TcpSocket s, int64_t max_bytes, int64_t ti
 /* 0 when the whole buffer was written; otherwise the count of the last
  * error is what was written before the failure. */
 int64_t Iron_tcpsocket__write(Iron_TcpSocket s, Iron_String buf, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, s.fd, s.stamp, true);
+        return net_last.code;
+    }
     Iron_Result_Int_Error r = Iron_TcpSocket_write_string_result(s, buf, timeout);
     net_last_end_socket(r.v1.code, s.fd, s.stamp, true);
     net_last.count = r.v0;
@@ -2389,7 +2400,10 @@ Iron_UdpSocket Iron_net__udp_bind(Iron_String host, int64_t port) {
 
 int64_t Iron_net__udp_sendto_v4(Iron_UdpSocket s, Iron_String buf, Iron_IPv4Addr addr,
                                 int64_t port, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, s.fd, s.stamp, false);
+        return net_last.code;
+    }
     Iron_Result_Int_NetError r = Iron_Net_udp_sendto_v4_result(s, buf, addr, port, timeout);
     net_last.code = r.v1.code;
     return r.v1.code;
@@ -2397,14 +2411,24 @@ int64_t Iron_net__udp_sendto_v4(Iron_UdpSocket s, Iron_String buf, Iron_IPv4Addr
 
 int64_t Iron_net__udp_sendto_v6(Iron_UdpSocket s, Iron_String buf, Iron_IPv6Addr addr,
                                 int64_t port, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, s.fd, s.stamp, false);
+        return net_last.code;
+    }
     Iron_Result_Int_NetError r = Iron_Net_udp_sendto_v6_result(s, buf, addr, port, timeout);
     net_last.code = r.v1.code;
     return r.v1.code;
 }
 
 Iron_UdpPacket Iron_udpsocket__recvfrom(Iron_UdpSocket s, int64_t max_bytes, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        net_last_end_socket(net_last.code, s.fd, s.stamp, false);
+        Iron_UdpPacket none;
+        memset(&none, 0, sizeof(none));
+        none.data = iron_string_from_literal("", 0);
+        none.address = iron_string_from_literal("", 0);
+        return none;
+    }
     int64_t code = 0;
     Iron_UdpPacket packet = Iron_UdpSocket_recvfrom_packet_result(s, max_bytes, timeout, &code);
     net_last_end_socket(code, s.fd, s.stamp, false);
@@ -2451,7 +2475,11 @@ Iron_String Iron_ipv6addr_format(Iron_IPv6Addr a) {
 }
 
 Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout) {
-    net_last_begin();
+    if (net_last_begin_wait()) {
+        Iron_List_Iron_Address none;
+        memset(&none, 0, sizeof(none));
+        return none;
+    }
     Iron_Result_AddressList_NetError r = Iron_Net_lookup_host_result(name, timeout);
     net_last.code = r.v1.code;
     return r.v0;
@@ -2476,6 +2504,7 @@ int64_t Iron_net__error_kind(void) {
         case IRON_ERR_NET_CONN_RESET:
         case IRON_ERR_NET_CONN_ABORTED:     return 9; /* Reset */
         case IRON_ERR_NET_TIMEOUT:          return 10; /* TimedOut */
+        case IRON_ERR_NET_CANCELLED:        return 15; /* Cancelled */
         case IRON_ERR_NET_MSG_TOO_LARGE:    return 11; /* MessageTooLarge */
         case IRON_ERR_NET_NO_MEMORY:        return 12; /* OutOfMemory */
         /* The program closed the socket, or the value never held one.
