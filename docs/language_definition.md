@@ -1069,7 +1069,9 @@ function of a program that starts a task, for a view in the task itself,
 and for the block of a parallel loop. A task that has ended before the
 view is taken, that waits (for a message or a lock) until the view has
 been read, or that changes something else, runs. So does one that gives an
-element another value where it sits: the view reads the new one. The pin
+element another value where it sits: the view reads the new one. A view
+of the payload of a `match` is checked in the same way once its arm has
+ended; while the arm runs it reads the value that was matched. The pin
 is not a lock: a view taken at the very moment the task makes the change
 is a data race, as any other read at that moment is, and taking the view
 under the lock or after the message that orders the two is what avoids
@@ -2891,7 +2893,11 @@ body assigns every field through `self` exactly once for `val` fields
 (`E0248`) and at least once for `var` fields on every path (`E0247`); it
 may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
-another `init` (`E0251`) or return a value (`E0252`). An object has at
+another `init` (`E0251`) or return a value (`E0252`).<!-- unreleased --> The first
+store of a field of `self` ends nothing. Every other assignment in an `init`,
+to a field that holds a value already or to a field of another object, ends
+the old value as an assignment anywhere else does: its `drop` block runs and
+what it owns is released.<!-- /unreleased --> An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
 spelling of `Name(args)`. An `init` makes a new object and is called
 only through the name of its type: on a value that exists (`x.init(args)`,
@@ -3889,6 +3895,17 @@ the enclosing function the capabilities of that function or lambda body,
 and a call through a function value adds none. So a function that only
 calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
+<!-- unreleased -->
+An interface value has the blocks of every object that implements the
+interface, and a function value those of what it may have captured: of the
+values that the program's closures with as many parameters own. Both end
+with the value's owner, so a function that is only lent one, as a parameter
+that is not `var`, runs none of them by calling it or handing it on; it runs
+them when it copies the value, replaces one, or ends a list, an object or an
+optional that holds one. The stub of a library does not say what such a
+value from the library holds: with a library linked, ending a function value
+or a value of an interface the library declares counts as every capability.
+<!-- /unreleased -->
 
 Allocation is not a capability: nearly every function allocates.
 <!-- unreleased -->
@@ -6889,6 +6906,45 @@ other, each given the handles of the one around it) is not accepted:
 A method called through an interface counts for what any type that
 implements it changes.
 
+The `drop` block of a value counts where the value ends, also where no
+expression says so: a local at the end of its block, a payload that a
+match arm copied (or the value a round of a loop over a map copied) at
+the end of the arm or the round, what a `for` or a `match` was entered
+with when it is left, and a value that is made in an expression and not
+kept when the call it was made for returns, or at the end of the
+statement. A view that was taken before that end and is read after it is
+`E0377` when the block changes what the view is of:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var orders: [String] = ["carry the overnight position"]
+var archive: [String] = ["yesterday"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { orders.push("close every position of {self.name}") }
+}
+
+func main() {
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning")
+        shown = orders.view()
+    }
+    println(shown[0])
+}
+```
+
+Take the view after the block, or declare the value around everything
+that reads the view. A local that was moved out by `take()`, that was
+returned or that is `null` on every path runs nothing at its end. A
+second name of a `shared` value (`val d = h`) counts once a call or an
+assignment may have ended the other holder. The type of the value says
+which blocks may run: an interface value may be any object that
+implements the interface, but for a `val` that is bound to a value of an
+object type.
+
 A function value whose function the code cannot see where it runs (one
 read from a field, a list element, a `var` or a global, the result of a
 call, a parameter of a lambda, or a parameter that a closure kept for
@@ -8045,11 +8101,11 @@ keeps an operand that is in use by value, in every mode:
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
   while one of its elements is lent by value`. The variable of a `for`
-  loop over an array of fixed size or a bounded vector, and the element a
-  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
-  for the element where it lies when the call starts: the array may have
-  been reversed, or have gained and lost other elements, since the loop
-  began. Where the element was replaced before the call, the object that
+  loop, and the element a `forEach`, `map`, `filter` or `reduce` of an
+  array of fixed size or a bounded vector gives its function, stand
+  for the element where it lies when the call starts: the list or the
+  array may have been reversed, or a bounded vector may have gained and
+  lost other elements, since the loop began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
   nothing. An element that `pop`, `remove` or `take` handed out during the
   loop is followed to where it was stored: changing the object there while
@@ -8063,10 +8119,20 @@ keeps an operand that is in use by value, in every mode:
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7): the operation reads it where it is kept and sees a change
-  made there. An object behind a `heap` or an arena binding is lent as the
+  (section 6.7): the operation reads it where it is kept and sees a change made there. An object behind a `heap` or an arena binding is lent as the
   same object in a variable is: given by value, it is read when the operand
-  is evaluated, before the later operands run.<!-- /unreleased -->
+  is evaluated, before the later operands run. The variable of
+  a `for` loop is not where the object is kept: an object declared
+  `nocopy` in it, or that is the element, is the loop's copy when it is
+  given to a parameter of its own type or is the receiver of a method, so
+  changing it where the list or the array has it stops the program with
+  `an object that is in use was changed`, as for a value that holds one.
+  Replacing the object there is no such change: the loop keeps what its
+  copy owns, and where nothing else stops the program (`a part of a value
+  that is in use was released`) the call goes on with the object it was
+  given.
+  A `forEach` over a growable list gives its function the element where
+  the list has it, and the function sees the change.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a
@@ -10000,11 +10066,19 @@ it; a `--release` build never carries it.
 
 #### 6.9.14 Diagnostics for tools: `--format=json`
 
+<!-- unreleased -->
+`--format=json`, accepted by `iron check`, `iron build` and `iron test`,
+prints each diagnostic as a JSON object on a line of its own, for editors
+and coding agents. Section 10.7 has the format. A borrow-check error also
+has:
+<!-- /unreleased -->
+<!-- released:
 `iron check --format=json` prints the diagnostics on standard output as one
 JSON document instead of the text form, for editors and coding agents. Each
 diagnostic has its `severity`, its `code`, its `message` and `span`, and the
 `label`, `related` location, `note` and `help` of the text form. A
 borrow-check error also has:
+-->
 
 - `rule`, the rule it breaks (`B1` to `B5`, `B7`), and `function`, the
   function it is in;
@@ -10015,7 +10089,8 @@ borrow-check error also has:
   (`end`), and the later use (`use`), as far as they apply. For a list
   changed while it is iterated (6.9.7) the loan is the loop or the call that
   holds the list, and the change is the event that ends it;
-- `fixes`, the edits known to make the error go away. Every fix is applied
+- <!-- unreleased -->`fix` and `other_fixes`, the best edit known to make the error go away and the
+  others<!-- /unreleased --><!-- released: `fixes`, the edits known to make the error go away-->. Every fix is applied
   to the file in memory and the whole program is checked again, types
   included, so the functions whose results depend on the edited one's
   summary are checked too. A fix is listed only when the error is gone, no
@@ -10086,8 +10161,9 @@ check analyzes the whole program again. Only `--format=json`, `--emit-witness`
 and the language server look for fixes; a plain `iron check` does not.
 
 Lines and columns are 1-based and count bytes; the end of a span or an edit
-is exclusive, and an insertion has its end equal to its start. The document
-ends with the error and warning counts and `fixes`, how many candidate
+is exclusive, and an insertion has its end equal to its start. The <!-- unreleased -->last line
+has<!-- /unreleased --><!-- released: document
+ends with--> the error and warning counts and `fixes`, how many candidate
 fixes were tried, how many passed, and how many of those keep the
 program's behaviour (`keeps_behaviour`).
 
@@ -12498,6 +12574,45 @@ true 2 1024 -1
 true 3 5
 ```
 
+<!-- unreleased -->
+`Math.select_kth(xs: ViewMut[Int], k: Int) -> Int` finds the element that a
+full sort would put at index `k`, 0 for the smallest, without sorting. It
+works in place on a writable view: `scores.view_mut()` for a whole list,
+`scores.view_mut().slice(a, b)` for a part of one, with `k` counted from
+the start of the part. Afterwards `xs[k]` is the element it returns, no
+element before it is larger and no element after it is smaller. Any
+element of the view may move, and the order on each side of `k` is not
+specified; elements outside the view stay where they are. The same input
+always gives the same result and the same arrangement. To keep the
+original order, select from a copy.
+
+The result is an element of the data and never a value between two of
+them, as an interpolated percentile is. `k` outside `0 ..< xs.len()` is an
+index out of bounds panic, as for `xs[k]`, and so is every `k` of an empty
+view; nothing has moved then. The work grows with the length of the view on
+ordinary input, and with `n log n` at worst.
+
+```iron
+import math
+
+func main() {
+    var scores = [3, 10, 1, 7, 5, 9, 2, 8, 6, 4]
+    -- The score at index floor(0.9 n) of the sorted scores.
+    val k = Int(Math.floor(0.9 * Float(scores.len())))
+    val threshold = Math.select_kth(scores.view_mut(), k)
+    println("index {k}: {threshold}")
+    -- The second smallest of the first four; the last two do not move.
+    var part = [9, 1, 5, 3, 0, 7]
+    println("{Math.select_kth(part.view_mut().slice(0, 4), 1)} {part[4]} {part[5]}")
+}
+```
+
+```output
+index 9: 10
+3 0 7
+```
+<!-- /unreleased -->
+
 ### 9.5 `io` (import)
 
 Files, directories, paths and the standard streams, as functions on `IO`.
@@ -14471,7 +14586,9 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16). `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
+build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--format=json`,
+accepted by `iron check`, `build` and `test`, prints the diagnostics as
+JSON (section 10.7).<!-- /unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
 `warnings_as_errors` (section 10.2). `iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
@@ -14648,6 +14765,91 @@ frameworks it uses (AppKit, Foundation, CoreFoundation, CoreGraphics,
 IOKit, `libobjc`). A Linux cross build cannot use raylib, because a
 static executable cannot load the system's OpenGL; such a program is
 built on the target, natively.
+
+<!-- unreleased -->
+### 10.7 Diagnostics as JSON
+
+`--format=json` makes `iron check`, `iron build` and `iron test`, and the
+same commands of `ironc`, print their diagnostics for a program to read
+instead of as text (`--format=text`, the default): one JSON object per line
+on standard output, in the order of the text form. The last line gives the
+totals and whether the command succeeded. Everything else goes to standard
+error: the status lines of `iron`, what the tests print, and the messages
+that are not about a place in the source and have no code (a file that
+cannot be read, a flag that does not exist, a program without `main`, an
+error of the C compiler or the linker).
+
+```text
+$ iron check --format=json
+{"schema_version": 1, "type": "diagnostic", "code": "E0200", "severity": "error", "message": "undefined identifier 'totl'", "file": "src/main.iron", "span": {"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19}, "label": null, "notes": [{"kind": "help", "message": "did you mean 'total'?", "span": null}], "fix": {"kind": "replace", "title": "Replace with 'total'", "preferred": true, "effect": null, "behaviour": null, "order": null, "cost": 0, "edits": [{"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19, "new_text": "total"}]}, "other_fixes": [], "explain": "iron explain E0200"}
+{"schema_version": 1, "type": "summary", "success": false, "errors": 1, "warnings": 0, "fixes": {"tried": 0, "verified": 0, "keeps_behaviour": 0}, "tests": null}
+```
+
+Every line has:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | the version of the format, `1`. It goes up when a field is taken away or changes its meaning; a new field does not raise it, so ignore the fields you do not know |
+| `type` | `"diagnostic"`, or `"summary"` for the last line |
+
+A diagnostic has:
+
+| Field | Meaning |
+|---|---|
+| `code` | the code as section 11 lists it: `"E0377"`, `"W0613"` |
+| `severity` | `"error"`, `"warning"` or `"note"` |
+| `message` | the first line of the text form, without the code |
+| `file` | the file, as the text form names it; in a package, relative to its root |
+| `span` | the place, or `null` when the diagnostic is about a file as a whole |
+| `label` | what the text form writes under the place, or `null` |
+| `notes` | the secondary lines, in order: each has a `kind` (`"related"` for another place the message refers to, `"note"`, `"help"`), a `message`, and a `span`, `null` when the line is not about a place of its own |
+| `fix` | the best edit the compiler knows for this diagnostic, or `null` |
+| `other_fixes` | the other edits it knows, best first; one of them replaces `fix`, they are not applied together |
+| `explain` | the command that prints the entry of the code |
+| `rule`, `function`, `path` | of a borrow-check error only (section 6.9.14) |
+| `witness` | with `--emit-witness` only, of a borrow-check error (section 6.9.17) |
+
+A span has `file`, `line`, `col`, `end_line` and `end_col`. Lines and
+columns start at 1, columns count bytes, and the end is exclusive.
+`char_col` and `end_char_col` are the same two columns counted in characters
+(Unicode code points); they are `null` when the line is not in the source
+that was compiled.
+
+A fix has:
+
+| Field | Meaning |
+|---|---|
+| `kind` | what sort of edit it is: `"replace"`, `"insert"`, `"remove"`, or a kind of section 6.9.14 |
+| `title` | the edit in a few words |
+| `preferred` | whether it can be applied without choosing: the obvious one, and one that keeps the program's behaviour |
+| `edits` | the edits to apply together: each has the fields of a span, the text it replaces, and `new_text`, the text to put there. An insertion has its end equal to its start |
+| `effect`, `behaviour`, `order`, `cost` | what a verified fix of a borrow-check error changes (section 6.9.14); `null`, and `0` for `cost`, for the other fixes |
+
+These are the quick fixes the language server offers for the same
+diagnostic. A fix of a borrow-check error was checked by analyzing the
+edited program; the others are made from the diagnostic and its line, so
+check the program again after applying one.
+
+The last line has:
+
+| Field | Meaning |
+|---|---|
+| `success` | whether the command succeeded: `true` when the exit status is 0 |
+| `errors`, `warnings` | how many diagnostics of each severity were printed. A command can fail with `errors` at 0: a warning under `--warnings-as-errors`, a failed test, or a message on standard error |
+| `fixes` | the borrow checker's candidate fixes: how many were `tried`, how many were `verified`, how many of those `keeps_behaviour` |
+| `tests` | `null`, or for `iron test` that ran its tests, how many `passed`, `failed` and were `filtered_out` |
+
+The last line is printed also when the command fails before it reads the
+program. When it is missing, the compiler itself was stopped: do not take
+the lines before it as the whole answer.
+
+A run-time stop is not a diagnostic of the compiler and is not part of this
+format: a program that panics, or a test that fails, reports it on standard
+error (with `IRON_PANIC_FORMAT=json`, as JSON of its own, section 6.9.13).
+`iron run` does not accept `--format=json`, since its standard output is the
+program's. `--why` and `--why-summary` (section 6.9.15) with `--format=json`
+print one JSON object of their own.
+<!-- /unreleased -->
 
 ---
 
