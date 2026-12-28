@@ -14961,6 +14961,28 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 he->resolved_type = result;
                 break;
             }
+            /* A `shared` or a `weak` handle names a cell that is freed with
+             * its last handle, and a pointer names a value something else
+             * keeps: neither is an object or a collection to allocate
+             * (manual 3.8). The C used the address of the cell as the
+             * handle. */
+            const Iron_Type *held = result && result->kind == IRON_TYPE_NULLABLE
+                                    ? result->nullable.inner : result;
+            if (held && (held->kind == IRON_TYPE_RC || held->kind == IRON_TYPE_WEAK_RC ||
+                         held->kind == IRON_TYPE_PTR)) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "'heap' cannot allocate a value of type '%s'",
+                         iron_type_to_string(result, ctx->arena));
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, he->span, msg,
+                           held->kind == IRON_TYPE_PTR
+                           ? "a pointer names a value that is kept elsewhere: write the binding "
+                             "without `heap`"
+                           : "the value is on the heap already, and is freed when its last handle "
+                             "ends: write the binding without `heap`");
+                result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                he->resolved_type = result;
+                break;
+            }
             /* Phase 22 READ-05: readonly method allocating heap memory.
              * Guard: Pitfall 1 — !ctx->in_pure_method prevents double-emit.
              * (Pure-tier heap-escape is a separate future check; readonly-tier
