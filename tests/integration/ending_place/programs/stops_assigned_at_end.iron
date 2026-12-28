@@ -1,0 +1,9 @@
+-- A block assigns the global that is ending.
+object D { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}")
+        if self.n == 1 { g.d = D(2) } } }
+object Owner { var d: D
+    init(i: Int) { self.d = D(i) } }
+var g = Owner(1)
+func main() { println("end") }

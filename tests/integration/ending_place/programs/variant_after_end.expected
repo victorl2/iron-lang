@@ -1,0 +1,6 @@
+start
+part: both 0 ''
+call: call 2
+words: text ''
+on
+areas 2 30

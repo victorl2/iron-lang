@@ -496,6 +496,25 @@ def failures_are_values(tool, tools, work, sets, paths):
             check(got.startswith("err Io(DiskFull)"), "%s writer on a full device: %s" % (fmt, got))
 
 
+def checksum_kernels(tool, work):
+    """The CRC-32 of gzip has a path for processors with carry-less
+    multiplication (#3278). Python's archives carry the right sum: every
+    length around the 16 and 64 byte steps, and one across several reads,
+    must pass, and fail once the sum is changed, on that path and on the
+    tables (IRON_CPU=baseline)."""
+    rng = random.Random(3278)
+    for chunk, lengths in ((13, list(range(0, 330))), (4096, [4095, 4096, 4097, 70001, 1 << 20])):
+        data = [rng.randbytes(n) for n in lengths]
+        good = [gzip.compress(d, 1, mtime=0) for d in data]
+        bad = [g[:-8] + bytes([g[-8] ^ 1]) + g[-7:] for g in good]
+        for cpu in ({}, {"IRON_CPU": "baseline"}):
+            there = Tool(tool.binary, tool.wrapper, dict(tool.extra_env, **cpu), tool.launcher)
+            for n, (a, b) in enumerate(sweep(there, "gzip", work, good + bad, chunk=chunk) or []):
+                want = expect_ok(data[n]) if n < len(data) else "err BadChecksum"
+                check(a == want and b.startswith(want),
+                      "gzip checksum of %d bytes %s: %s / %s" % (lengths[n % len(data)], cpu, a, b))
+
+
 def random_changes(tool, work, sets, paths, rounds):
     """Random edits of valid archives: the program survives all of them and
     its two ways of decoding agree; Python's zlib agrees on gzip."""
@@ -641,6 +660,29 @@ def web_refusal(ironc, work):
           "web target: exit %d, %s" % (done.returncode, err[-300:]))
 
 
+def lz4_buffers(ironc, work, env, extra_env, quick):
+    """Lz4 on the program's own buffers, written in Iron, beside liblz4
+    (lz4_buffers.iron). The digests are those of the blocks and frames that
+    liblz4 1.10.0 writes for the same data (LZ4_compress_default and
+    LZ4F_compressFrame)."""
+    binary = os.path.join(work, "lz4_buffers")
+    built = subprocess.run([ironc, "build", os.path.join(HERE, "lz4_buffers.iron"), "-o", binary],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+    if built.returncode != 0 or not os.path.exists(binary):
+        check(False, "lz4_buffers builds: " + built.stdout.decode("utf-8", "replace"))
+        return
+    rounds = "3000" if quick else "30000"
+    for args, expected in (
+            (["edges"], "edges OK 5082 d4b2b43578c37878 c74576fb6e7bec68"),
+            (["malformed"], "malformed OK"),
+            (["fuzz", rounds, "1", os.path.join(HERE, "fixtures")], "fuzz OK " + rounds)):
+        run = subprocess.run([binary, *args], env=dict(os.environ, **extra_env), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=3000)
+        said = run.stdout.decode("utf-8", "replace")
+        check(run.returncode == 0 and said.startswith(expected),
+              "lz4_buffers %s: status %d, %s" % (args[0], run.returncode, said[-2000:]))
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
@@ -709,9 +751,11 @@ def main():
             ("round trips", lambda: round_trips(tool, tools, work, sets, paths, quick)),
             ("pipe", lambda: pipe_reader(tool, work, sets, paths)),
             ("failures", lambda: failures_are_values(tool, tools, work, sets, paths)),
+            ("checksum kernels", lambda: checksum_kernels(tool, work)),
             ("random changes", lambda: random_changes(tool, work, sets, paths, 300 if quick else 3000)),
             ("closed and panics", lambda: closed_and_panics(tool, work, paths)),
             ("tasks and embedded", lambda: tasks_and_embedded(tool, work, sets, paths)),
+            ("lz4 buffers", lambda: windows or lz4_buffers(ironc, work, env, extra_env, quick)),
             ("web target", lambda: web_refusal(ironc, work)),
         ]
         for label, stage in stages:
