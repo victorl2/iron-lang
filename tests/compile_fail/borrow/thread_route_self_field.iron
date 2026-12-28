@@ -1,0 +1,34 @@
+-- A method leaves a task running that holds what a field of `self` shares
+-- (#2555).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+object Sys {
+    val c: shared Cell
+    init(c: shared Cell) {
+        self.c = c
+    }
+    func go() {
+        val cell = self.c
+        spawn("t") {
+            println("task {cell.v}")
+            return 0
+        }
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    var s = Sys(cell)
+    s.go()
+    cell.bump()
+    println("{cell.v}")
+}

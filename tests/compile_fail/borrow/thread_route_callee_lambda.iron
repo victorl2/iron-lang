@@ -1,0 +1,29 @@
+-- `go` hands its parameter to a lambda of its own, which gives it to a task
+-- (#2557).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func go(c: shared Cell) {
+    val f = func(d: shared Cell) {
+        spawn("t") {
+            println("task {d.v}")
+            return 0
+        }
+    }
+    f(c)
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    go(cell)
+    cell.bump()
+    println("{cell.v}")
+}

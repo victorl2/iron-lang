@@ -64,6 +64,13 @@ and run it on the audio thread, so each has `escapes(cb), task(cb)` and a
 facts for the borrow report. A class-wide fact alone cannot distinguish
 instances shared with tasks from other instances.
 
+Format 14 adds the objects a task left running reaches (#2555):
+`task-reads(T)`, `task-writes(T)`, `task-locked(T)`, and the same with
+`result-` for the task whose handle the function returns. A call of such
+a function is checked as a `spawn` (manual 6.9.8).
+`tests/integration/stub_task_objects.sh` compares the verdicts through a
+stub with those from source.
+
 ## Built-ins
 
 The methods of lists, maps, sets, views, `String` and `StringBuilder` have

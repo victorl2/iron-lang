@@ -1,0 +1,26 @@
+-- The task captures what a call returned, which is the object of `cell` (#2553).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+func same(c: shared Cell) -> shared Cell {
+    return c
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val d = same(cell)
+    spawn("t") {
+        println("task {d.v}")
+        return 0
+    }
+    cell.bump()
+    println("{cell.v}")
+}

@@ -328,6 +328,8 @@ Iron_RcLocals *iron_rc_locals(Iron_Node *root, const Iron_Node *task,
     return rc;
 }
 
+int iron_rc_rows(const Iron_RcLocals *rc) { return rc ? (int)hmlen(rc->row) : 0; }
+const Iron_Node *iron_rc_row_decl(const Iron_RcLocals *rc, int row) { return rc->row[row].key; }
 int iron_rc_sites(const Iron_RcLocals *rc) { return rc ? (int)arrlen(rc->owners) : 0; }
 const Iron_Node *iron_rc_owner(const Iron_RcLocals *rc, int i) { return rc->owners[i]; }
 size_t iron_rc_bytes(const Iron_RcLocals *rc) {
@@ -353,6 +355,8 @@ static int index_of(Index *map, const Iron_Node *key) {
     ptrdiff_t at = hmgeti(map, key);
     return at < 0 ? -1 : map[at].value;
 }
+
+int iron_rc_row(Iron_RcLocals *rc, const Iron_Node *d) { return rc ? index_of(rc->row, d) : -1; }
 
 bool iron_rc_single(Iron_RcLocals *rc, int site) {
     /* Every local the handle is copied into, the owner's copies included,

@@ -1,0 +1,26 @@
+-- A `var` of a nested block is assigned the handle: the task still holds the
+-- object when the block, and the `var`, are gone (#2554).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    if cell.v == 0 {
+        var d = shared Cell(9)
+        d = cell
+        spawn("t") {
+            println("task {d.v}")
+            return 0
+        }
+    }
+    cell.bump()
+    println("{cell.v}")
+}
