@@ -84,5 +84,6 @@ int64_t     Iron_compressnative_writer_finish(int64_t handle);
  * already gone. */
 void        Iron_compressnative_close(int64_t handle);
 void        Iron_compressnative_free(int64_t handle);
+void Iron_compressnative_check_level(int64_t format, int64_t level);
 
 #endif /* IRON_COMPRESS_H */

@@ -729,6 +729,10 @@ static void enc_report(const Enc *e) {
 
 /* ── Whole buffers ───────────────────────────────────────────────────── */
 
+void Iron_compressnative_check_level(int64_t format, int64_t level) {
+    if (cz_format_ok(format)) cz_check_level(format, "compress_into", level);
+}
+
 #ifdef CZ_FAST_DEFLATE
 /* The whole of `in` as one gzip member or zlib stream. False without memory:
  * Enc then tries with less, and reports it if there is not enough either. */
