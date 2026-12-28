@@ -1,0 +1,71 @@
+-- Reads every number of a record at every offset, and writes the values of
+-- a file, for the comparison with Python's struct (binary.sh, #3267).
+import binary
+import io
+
+func file(path: String) -> String {
+    return IO.read_file(path).expect("a file reference.py made")
+}
+
+func failure(e: BinaryError) -> String {
+    return match e {
+        BinaryError.Truncated(offset, required, remaining) -> "truncated {offset} {required} {remaining}"
+        BinaryError.NegativeOffset(offset, required) -> "negative {offset} {required}"
+    }
+}
+
+func read(kind: String, record: Bytes, at: Int) -> String {
+    if kind == "i32_le" {
+        return match Binary.read_i32_le(record, at) {
+            Result.Ok(n) -> "ok {n}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    if kind == "u32_le" {
+        return match Binary.read_u32_le(record, at) {
+            Result.Ok(n) -> "ok {n}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    if kind == "f64_le" {
+        return match Binary.read_f64_le(record, at) {
+            Result.Ok(x) -> "ok {x.to_bits()}"
+            Result.Err(e) -> failure(e)
+        }
+    }
+    return "unknown kind"
+}
+
+-- The bits of a value, written in decimal as an unsigned number.
+func bits_of(text: String) -> UInt64 {
+    var bits = UInt64(0)
+    for i in range(text.byte_len()) {
+        bits = bits * 10 + UInt64(text.byte_at(i) - 48)
+    }
+    return bits
+}
+
+func write(var out: StringBuilder, kind: String, bits: UInt64) {
+    if kind == "f64_le" { Binary.write_f64_le(out, Float.from_bits(bits)) }
+}
+
+func main(args: [String]) {
+    val dir = args[0]
+    val record = file("{dir}/record.bin")
+    var lines = StringBuilder()
+    for line in file("{dir}/reads.expected").split("\n") {
+        if line == "" { continue }
+        val f = line.split(" ")
+        val at = f[1].to_int().expect("an offset")
+        lines.push_str("{f[0]} {at} {read(f[0], record.bytes(), at)}\n")
+    }
+    IO.write_file("{dir}/reads.txt", lines.finish()).expect("reads.txt")
+
+    var out = StringBuilder()
+    for line in file("{dir}/values.txt").split("\n") {
+        if line == "" { continue }
+        val f = line.split(" ")
+        write(out, f[0], bits_of(f[1]))
+    }
+    IO.write_file("{dir}/written.bin", out.finish()).expect("written.bin")
+}
