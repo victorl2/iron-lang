@@ -17667,11 +17667,11 @@ typedef struct {
 } SimdTarget;
 
 static const SimdTarget simd_targets[] = {
-    {IRON_CPU_X86_V2, "defined(__x86_64__)", "arch=x86-64-v2", 3},
-    {IRON_CPU_X86_V3, "defined(__x86_64__)", "arch=x86-64-v3", 7},
-    {IRON_CPU_X86_V3_PCLMUL, "defined(__x86_64__)", "arch=x86-64-v3,pclmul", 135},
-    {IRON_CPU_X86_V4, "defined(__x86_64__)", "arch=x86-64-v4", 15},
-    {IRON_CPU_ARM_AES, "defined(__aarch64__)", "aes", 48},
+    {IRON_CPU_X86_V2, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V2", 3},
+    {IRON_CPU_X86_V3, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V3", 7},
+    {IRON_CPU_X86_V3_PCLMUL, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V3_PCLMUL", 135},
+    {IRON_CPU_X86_V4, "defined(__x86_64__)", "IRON_SIMD_TARGET_X86_V4", 15},
+    {IRON_CPU_ARM_AES, "defined(__aarch64__)", "target(\"aes\")", 48},
 };
 
 enum { SIMD_TARGET_COUNT = sizeof(simd_targets) / sizeof(simd_targets[0]) };
@@ -17698,7 +17698,7 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     for (size_t i = 0; fn->target_features && i < SIMD_TARGET_COUNT; i++) {
         if (fn->target_features != simd_targets[i].feature) continue;
         iron_strbuf_appendf(sb, "\n#if %s && !defined(IRON_SIMD_SCALAR)\n"
-                            "__attribute__((target(\"%s\")))\n#endif\n",
+                            "__attribute__((%s))\n#endif\n",
                             simd_targets[i].arch, simd_targets[i].attr);
     }
     /* Each archive and its consumer synthesize independent closure/worker
@@ -18862,7 +18862,7 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
-                                 "#define IRON_SIMD_CLONE static __attribute__((target(\"%s\")))\n",
+                                 "#define IRON_SIMD_CLONE static __attribute__((%s))\n",
                                  t->arch, name, name, t->feature, t->attr);
         iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
         char suffix[12];
