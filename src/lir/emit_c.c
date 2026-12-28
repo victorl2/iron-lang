@@ -12,6 +12,7 @@
  *  10. main() wrapper
  */
 
+#include "lir/emit_native_rows.h"
 #include "lir/emit_c.h"
 #include "lir/emit_helpers.h"
 #include "lir/shared_change.h"
@@ -7114,6 +7115,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             } else {
                 callee_c = emit_mangle_func_name(instr->call.func_decl->name, ctx->arena);
             }
+            callee_c = emit_native_c_name(ctx, callee_c);
             callee_short = instr->call.func_decl->name;
         } else {
             IronLIR_ValueId fptr = instr->call.func_ptr;
@@ -14920,7 +14922,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         if (instr->call.func_decl) {
             /* Direct call: use the mangled function name */
             Iron_FuncDecl *fd = instr->call.func_decl;
-            if (fd->is_extern && fd->extern_c_name) {
+            const char *in_rows = emit_native_in_rows(ctx, fd->is_extern && fd->extern_c_name
+                ? fd->extern_c_name : emit_mangle_func_name(fd->name, ctx->arena));
+            if (in_rows) {
+                iron_strbuf_appendf(sb, "%s(", in_rows);
+            } else if (fd->is_extern && fd->extern_c_name) {
                 iron_strbuf_appendf(sb, "%s(", fd->extern_c_name);
             } else {
                 iron_strbuf_appendf(sb, "%s%s(", emit_mangle_func_name(fd->name, ctx->arena),
@@ -23139,6 +23145,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
      * lives in emit_structs.c so emit_web.c can share it; see the header
      * for the skip-list and hir_to_lir contract. */
     emit_foreign_method_prototypes(&ctx);
+    emit_native_rows(&ctx);
     emit_library_init_prototypes(&ctx);
 
     if (ctx.prototypes.len > 0) {
