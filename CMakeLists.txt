@@ -463,14 +463,6 @@ set_source_files_properties(
     src/stdlib/iron_compress_inffast.c
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
-# ── iron_regex static library ──────────────────────────────────────────────
-# The engine in C of the regex module (#3291), which `ironc build` compiles into
-# a program that imports regex. Built here as well so that every platform
-# and every sanitizer build compiles it, and for tests/fuzz/regex.
-add_library(iron_regex STATIC src/stdlib/iron_regex.c)
-target_include_directories(iron_regex PUBLIC src PRIVATE src/vendor)
-target_link_libraries(iron_regex iron_runtime Threads::Threads)
-
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
 # hermetic. Not part of ctest — fuzz binaries are invoked directly from
@@ -4663,7 +4655,8 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
-        # The engine written in Iron beside the one in C (#3396).
+        # The automaton of the regex engine beside its simulation, on
+        # patterns made at random (#3396).
         add_test(NAME test_regex_engines
             COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
                 $<TARGET_FILE:ironc> 20000 1)
