@@ -32,6 +32,24 @@ double Iron_math_floor(double x);
 double Iron_math_ceil(double x);
 double Iron_math_round(double x);
 
+/* The definitions of the operations a processor has an instruction for, or
+ * that are plain arithmetic: a call in an inner loop kept every number of
+ * the loop in memory and the loop from being unrolled or vectorized. The
+ * library keeps the functions (a program that takes the address of one, or
+ * a build that does not inline, calls them); the results are the same bits.
+ * __builtin_elementwise_sqrt is the IEEE square root without errno, which
+ * Iron has no name for: sqrt() keeps a second call for a negative operand. */
+#ifndef IRON_MATH_NO_INLINE
+#define IRON_MATH_INLINE extern inline __attribute__((gnu_inline))
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_elementwise_sqrt)
+IRON_MATH_INLINE double Iron_math_sqrt(double x)  { return __builtin_elementwise_sqrt(x); }
+#endif
+#endif
+IRON_MATH_INLINE double Iron_math_floor(double x) { return __builtin_floor(x); }
+IRON_MATH_INLINE double Iron_math_ceil(double x)  { return __builtin_ceil(x); }
+#endif
+
 /* ── Lerp ────────────────────────────────────────────────────────────────── */
 double Iron_math_lerp(double a, double b, double t);
 

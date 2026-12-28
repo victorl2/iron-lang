@@ -1,0 +1,2 @@
+drop 1
+stops: list changed while a pointer to one of its elements is in use

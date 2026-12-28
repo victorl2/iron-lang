@@ -256,6 +256,21 @@ Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool i
 void iron_type_track_fixed_arrays(void);
 void iron_type_fixed_arrays_as_bounded(void);
 
+/* The length of a value of type `t` where the backend may write it as a
+ * constant in an index check: N for a [T; N] of numbers or Bools, else -1.
+ *
+ * The representation has a length field that always holds N, but the C
+ * compiler sees only a field that was loaded from somewhere, so the check
+ * stayed in every loop. Numbers and Bools only: their storage is N plain
+ * values from the start, so an index below N reads the array whatever the
+ * field says, and there is no empty state to notice (an array whose elements
+ * own something can be left without them).
+ *
+ * -1 as well when the program also has a [T; <=N] of the same T and N: the
+ * two have one representation and one C name, and an instance of a generic
+ * type made for one may serve the other. */
+int iron_type_fixed_len(const Iron_Type *t);
+
 /* iron_type_to_string as the checker saw the type: a [T; N] that the backend
  * turned into [T; <=N] is spelled `[T; N]` again, at any depth. A library stub
  * names types for a consumer's checker, to which the two are different types. */
@@ -404,6 +419,9 @@ bool iron_type_enum_has_boxed_payload(const Iron_Type *t);
  * (iron_type_enum_has_boxed_payload). */
 bool iron_type_pattern_views_payload(const Iron_Type *t);
 const Iron_Type *iron_type_lent_part(const Iron_Type *t);
+/* The optional of an object declared `nocopy`: a by-value parameter of
+ * this type is also lent a place of the object itself (#3180). */
+bool iron_type_lends_plain(const Iron_Type *t);
 /* A value whose bytes, or whose elements, lie in the value itself: a
  * String (23 bytes or less are kept in it), an array of fixed size and a
  * bounded vector. A view of a parameter of such a type taken in the
@@ -432,6 +450,11 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The type `Arena` when `t` is an arena or an optional of one, or NULL. The
+ * object that holds one in a field owns it (#1872): the object counts as
+ * one with a nocopy part, and the arena is not copied into or out of the
+ * field (list_ownership.c). */
+const Iron_Type *iron_type_arena(const Iron_Type *t);
 /* The name of a library type whose C type the runtime declares. */
 bool iron_type_name_is_runtime_provided(const char *name);
 /* A growable list whose type says that it keeps its elements in columns:
