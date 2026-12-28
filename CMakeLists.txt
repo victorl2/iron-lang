@@ -343,6 +343,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_fix.c
     src/analyzer/borrow_why.c
     src/analyzer/unused_var.c
+    src/analyzer/unread_result.c
     src/analyzer/unseen_code.c
     src/analyzer/caps.c
     src/analyzer/effects.c
@@ -1341,6 +1342,18 @@ add_test(NAME diag_result_discarded
         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.expected_help
         -DFORBIDDEN=${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_discarded.forbidden
         -P ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/check_help.cmake)
+
+# W0620 where the failure is held and never looked at (#3274): a task that
+# nothing awaits, a name that is never read. result_unread.iron marks each
+# line that must warn; no other line may. The language server agrees.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME diag_result_unread
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_unread.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(diag_result_unread PROPERTIES
+        PASS_REGULAR_EXPRESSION "result_unread OK" TIMEOUT 600)
+endif()
 
 # A call or field read on a receiver that already failed adds no error.
 add_test(NAME diag_error_receiver

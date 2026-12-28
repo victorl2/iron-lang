@@ -501,6 +501,11 @@ error: 70000 is not a port
 no such file: /nonexistent/iron_llms.txt
 ```
 
+A `Result` that nothing reads warns (`W0620`): a call that returns one as a
+statement<!-- unreleased -->, a `val r = f()` whose `r` is never used, and a task that returns
+one and is never awaited (`spawn("x") { return f() }`): use `match` inside
+a detached task<!-- /unreleased -->. `val _ = f()` drops it on purpose.
+
 `net` and `http` return a `Result` as well, with the error enums `NetError`
 and `HttpError` (`match Http.get(url, 5000) { Result.Ok(response) -> ...
 Result.Err(e) -> ... }`; a status outside 2xx is `Ok`), and
