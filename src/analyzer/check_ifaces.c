@@ -1034,9 +1034,45 @@ static const char *past_types(const char *s, const char *stop) {
     return s;
 }
 
+/* The item of a line of clashes that starts at *s, without its ";", and
+ * *s past it. */
+static size_t clash_item(const char **s, const char *stop, const char **item) {
+    while (*s < stop && **s == ' ') (*s)++;
+    *item = *s;
+    const char *end = memchr(*s, ';', (size_t)(stop - *s));
+    if (!end) end = stop;
+    *s = end < stop ? end + 1 : stop;
+    return (size_t)(end - *item);
+}
+
+/* Does the line of clashes x say what y does? An empty one is not there. What
+ * is changed (`does`, `may`) counts when the line is `exact` only: a reader
+ * goes by the line of changes for any other. */
+static bool clashes_say(const char *x, const char *x_stop, const char *y, const char *y_stop) {
+    static const char k_none[] = "//iron:clashes exact;";
+    size_t xn = (size_t)(x_stop - x), yn = (size_t)(y_stop - y), k = 14, n;
+    if (xn == yn && memcmp(x, y, xn) == 0) return true;
+    if (yn == 0 && xn == sizeof(k_none) - 1 && memcmp(x, k_none, xn) == 0) return true;
+    const char *item;
+    for (const char *s = xn ? x + k : x; (n = clash_item(&s, x_stop, &item)) > 0;)
+        if (n == 5 && memcmp(item, "exact", n) == 0) return false;
+    for (const char *s = yn ? y + k : y; (n = clash_item(&s, y_stop, &item)) > 0;) {
+        if ((n == 5 && memcmp(item, "exact", 5) == 0) ||
+            (n > 5 && memcmp(item, "does ", 5) == 0) || (n > 4 && memcmp(item, "may ", 4) == 0))
+            continue;
+        bool said = false;
+        const char *other;
+        size_t on;
+        for (const char *t = xn ? x + k : x; !said && (on = clash_item(&t, x_stop, &other)) > 0;)
+            said = on == n && memcmp(other, item, n) == 0;
+        if (!said) return false;
+    }
+    return true;
+}
+
 /* Does the interface x of a slice say what y does? It may say more: that a
  * function changes anything (`all unlisted`) where the program knows what, or
- * that nothing (then y has no such line). The first names no types, so the
+ * list no change as `exact` where the program does. The first names no types, so the
  * two then differ in the declaration that spells those of the line too. */
 static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
     static const char k_changes[] = "//iron:changes ";
@@ -1052,10 +1088,13 @@ static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
         const char *yl = memchr(y, '\n', (size_t)(y_stop - y));
         if (!xl) xl = x_stop;
         if (!yl) yl = y_stop;
-        static const char k_none[] = "//iron:clashes exact;";
-        if ((size_t)(xl - x) == sizeof(k_none) - 1 && memcmp(x, k_none, sizeof(k_none) - 1) == 0 &&
-            (yl - y < 14 || memcmp(y, k_none, 14) != 0)) {
-            x = xl < x_stop ? xl + 1 : x_stop;
+        static const char k_clashes[] = "//iron:clashes";
+        bool xc = xl - x > 14 && memcmp(x, k_clashes, 14) == 0;
+        bool yc = yl - y > 14 && memcmp(y, k_clashes, 14) == 0;
+        if (xc || yc) {
+            if (!clashes_say(x, xc ? xl : x, y, yc ? yl : y)) return false;
+            if (xc) x = xl < x_stop ? xl + 1 : x_stop;
+            if (yc) y = yl < y_stop ? yl + 1 : y_stop;
             continue;
         }
         const char *xs = x, *ys = y;
