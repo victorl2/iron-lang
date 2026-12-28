@@ -17,6 +17,7 @@
 #include "util/strbuf.h"
 #include "util/arena.h"
 #include "analyzer/iface_collect.h"
+#include "lir/self_calls.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
@@ -156,6 +157,13 @@ typedef struct {
      * the table functions waiting for a union (the table's struct, which
      * only points to its keys and values, is declared with its holder). */
     struct { char *key; bool value; } *emitted_unions;
+    /* The object and enum structs written so far, by C name, and whether
+     * every type is out (nothing waits from there on, #1668). A holder of
+     * its own type (`Map[K, Node]`, `[Node?]` or `RWLock[Node]` in Node)
+     * names the type ahead of its struct; what takes it by size waits for
+     * the struct as it waits for a union. */
+    struct { char *key; bool value; } *emitted_structs;
+    bool          types_complete;
     struct { char *key; bool value; } *emitted_split_structs;
     struct EmitPendingTable {
         const Iron_Type *t; const char *name; const char **ifaces;
@@ -209,6 +217,9 @@ typedef struct {
      * value_block: ValueId -> BlockId (for block-boundary enforcement).
      * current_block_id: set before each emit_instr call. */
     IronLIR_InlineEligEntry *inline_eligible;  /* per-function inline eligibility map */
+    /* per function: results already moved into the cell of the recursive
+     * value they are a payload of (emit_box_early) */
+    struct { IronLIR_ValueId key; bool value; } *boxed_early;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -386,6 +397,9 @@ typedef struct {
      * a pointer it is given, #2848), made on first use. */
     void            *call_summaries;
     bool             call_summaries_made;
+    /* Which functions may become a loop (#3453), made on first use. */
+    IronSelfCallsEntry *self_calls;
+    bool             self_calls_made;
 } EmitCtx;
 
 /* ── Name mangling ───────────────────────────────────────────────────────── */
@@ -681,8 +695,11 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force);
 /* Emits the pending bodies whose unions are all out, counting `ready` (an
  * interface whose union struct was just written) as out; all with force. */
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready);
-/* Whether t holds inline an interface whose union is not emitted yet; and
- * `text` appended to the struct bodies once those unions are out. */
+/* The struct of object or enum `c_name` is written, with the glue that a
+ * table of it calls: writes what waited for it. */
+void emit_struct_written(EmitCtx *ctx, const char *c_name);
+/* Whether t holds inline a union or a struct that is not written yet; and
+ * `text` appended to the struct bodies once they are all out. */
 bool emit_type_waits_for_union(EmitCtx *ctx, const Iron_Type *t);
 void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *t);
 /* Resolve the symbolic `__hash.<method>` callee names hir_to_lir emits for
@@ -822,6 +839,14 @@ static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
 #endif /* IRON_EMIT_HELPERS_H */
 
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t);
+
+/* Looks for a pinned view of bytes that lie in the `count` rows at `base`
+ * themselves (IRON_VIEW_ROWS_CHECK, #3081); defined in emit_c.c. */
+bool emit_view_rows_check(Iron_StrBuf *sb, int ind, EmitCtx *ctx, const char *base,
+                          const char *count, const Iron_Type *t, const char *lv, int how, int depth);
+/* May a view be pinned while code of this program, or of a program that uses
+ * this library, runs? Without one the checks of a view are not written. */
+bool emit_may_run_under_view_pin(const EmitCtx *ctx);
 const char *emit_object_in_columns(EmitCtx *ctx, const char *type_name);
 void emit_prescan_object_soa(EmitCtx *ctx);
 bool ir_is_runtime_provided_type(const char *name);

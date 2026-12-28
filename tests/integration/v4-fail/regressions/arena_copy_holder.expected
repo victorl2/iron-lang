@@ -1,0 +1,1 @@
+'p' holds a nocopy Arena; assignment would copy it

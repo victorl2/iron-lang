@@ -22,7 +22,7 @@ val font = Font.default()
 
 Category: [Loading](#font-load) · raylib: `LoadFont`
 
-Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.
+Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- unreleased --> `is_valid` is false for a file that is not there and for one that is not a font.<!-- /unreleased -->
 
 ```iron
 val font = Font.load("tests/assets/fonts/roboto.ttf")
