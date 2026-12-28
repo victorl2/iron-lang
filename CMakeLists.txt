@@ -3184,6 +3184,16 @@ if(NOT WIN32)
         set_tests_properties(test_schedule_seed PROPERTIES
             LABELS "integration" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # The jobs of a pool that several threads submit, in 100 interleavings
+        # (#3580).
+        add_test(
+            NAME test_pool_lanes_schedules
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/pool_lanes_schedules.sh
+                $<TARGET_FILE:test_runtime_pool_lanes> 1 100
+        )
+        set_tests_properties(test_pool_lanes_schedules PROPERTIES
+            LABELS "integration;ordering" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "pool_lanes_schedules OK")
     endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
