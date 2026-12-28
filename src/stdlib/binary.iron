@@ -1,4 +1,4 @@
--- binary.iron -- Binary: numbers in the bytes of a record (manual 9.16).
+-- binary.iron -- Binary: numbers in the bytes of a record (manual 9.17).
 --
 -- A read takes the bytes of the record and the offset of the number, and
 -- checks both before it looks at a byte: a record that ends too early is

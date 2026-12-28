@@ -13783,7 +13783,7 @@ most 1048576 values, each character and each item of a list counted.
 <!-- /unreleased -->
 
 <!-- unreleased -->
-### 9.16 `binary` (import)
+### 9.17 `binary` (import)
 
 `import binary` gives `Binary`, which reads the numbers of a binary record
 and writes them: a file of fixed-size records, a message of an exchange
