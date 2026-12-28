@@ -511,7 +511,11 @@ static void stack_give(Carrier *c, IronVt *v) {
          * hole there. */
         uintptr_t keep = ((uintptr_t)f - VT_KEEP) & ~(uintptr_t)(vt_page() - 1);
         const uint64_t *w = (const uint64_t *)keep;
-        bool deep = (++c->random & 63) == 0;
+        static _Atomic int valgrind;    /* to it, what lies below a stack is not to be read */
+        if (atomic_load_explicit(&valgrind, memory_order_relaxed) == 0)
+            atomic_store_explicit(&valgrind, vt_valgrind(0x1001 /* VG_USERREQ__RUNNING_ON_VALGRIND */, 0, 0) ? 1 : 2,
+                                  memory_order_relaxed);
+        bool deep = atomic_load_explicit(&valgrind, memory_order_relaxed) == 1 || (++c->random & 63) == 0;
         for (size_t i = 0; !deep && i < vt_page() / sizeof(*w); i++) deep = w[i] != 0;
         if (deep) (void)madvise(map + VT_GUARD, keep + vt_page() - (uintptr_t)(map + VT_GUARD), MADV_DONTNEED);
         f->next = c->stacks;
