@@ -522,6 +522,9 @@ IRON_INTR_FN int64_t iron_sb_len(const void *p) { return ((const Iron_SBRT *)p)-
 IRON_INTR_FN void iron_sb_clear(void *p) {
     Iron_SBRT *sb = (Iron_SBRT *)p;
     if (sb->capacity < 0) sb->capacity = sb->length;
+    /* The buffer stays, and what is added next is written over the bytes a
+     * view of it reads (#3081). */
+    IRON_VIEW_RANGE_CHECK((const void *)(uintptr_t)sb->data, (size_t)sb->length);
     sb->length = 0;
 }
 IRON_INTR_FN Iron_View_uint8_t iron_sb_bytes(const void *p) {

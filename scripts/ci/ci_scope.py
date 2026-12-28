@@ -93,7 +93,7 @@ def suites_for_path(path):
     if path.startswith(("src/analyzer/", "src/comptime/", "src/fmt/", "src/hir/",
                         "src/lir/", "src/diagnostics/", "src/project/", "src/util/")):
         return NATIVE
-    if path == "scripts/rt/build_windows_bundle.sh":
+    if path in {"scripts/rt/build_windows_bundle.sh", "scripts/rt/assign_imports.sh"}:
         # The Linux job builds the bundle too, for the Wine tests (#1797).
         return {"bundle_windows", "core"}
     if path in {"scripts/rt/winsdk.py", "scripts/toolchain/install_winsdk.sh",
