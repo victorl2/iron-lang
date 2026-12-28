@@ -32,9 +32,12 @@
 /* A recorded run writes to standard output and error through streams that
  * keep a copy, which needs a C library that can make one and lets `stdout`
  * be assigned. A sanitizer build of the compiler keeps nothing: its reports
- * are not made through them. */
+ * are not made through them. To run this file under a sanitizer, build with
+ * -DIRON_RESULT_CACHE_SANITIZED and run
+ * tests/integration/command_cache/edits.py with --sanitized. */
 #include "runtime/iron_runtime.h"   /* IRON_SANITIZED_BUILD */
-#if (defined(__GLIBC__) || defined(__APPLE__)) && !defined(IRON_SANITIZED_BUILD)
+#if (defined(__GLIBC__) || defined(__APPLE__)) && \
+    (!defined(IRON_SANITIZED_BUILD) || defined(IRON_RESULT_CACHE_SANITIZED))
 #define RESULT_CACHE 1
 #endif
 
