@@ -3857,6 +3857,24 @@ if(Python3_FOUND)
         TIMEOUT 300
     )
 endif()
+# The DLL the Windows runtime imports each function from (#1813): the
+# choice itself, and every import of the runtime bundle against the DLLs
+# of the installed Wine. RUN_SERIAL: it shares the runtime bundle that
+# test_windows_broker_standin builds.
+if(Python3_FOUND)
+    add_test(
+        NAME test_windows_import_homes
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows/import_homes.py
+                $<TARGET_FILE:ironc> --cache ${CMAKE_BINARY_DIR}/windows-runtime
+    )
+    set_tests_properties(test_windows_import_homes PROPERTIES
+        PASS_REGULAR_EXPRESSION "import_homes OK"
+        SKIP_RETURN_CODE 77
+        LABELS "integration"
+        RUN_SERIAL TRUE
+        TIMEOUT 3600
+    )
+endif()
 # Where a witness run starts (#1156): `main`, a test, a harness; a
 # package and a single file, Windows included.
 if(Python3_FOUND)
