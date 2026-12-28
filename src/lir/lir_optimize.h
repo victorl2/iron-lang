@@ -231,6 +231,11 @@ ArrayParamMode iron_lir_get_array_param_mode(IronLIR_OptimizeInfo *info,
                                              int param_index,
                                              Iron_Arena *arena);
 
+/* Whether the locks of the program check their ranks (#3344): every build
+ * but a --release one. Off by default. */
+void iron_lir_set_lock_ranks(bool on);
+bool iron_lir_lock_ranks(void);
+
 /* Function inlining is on by default; `ironc build --debug` turns it off. */
 void iron_lir_set_function_inlining(bool on);
 
