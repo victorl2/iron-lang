@@ -119,9 +119,9 @@ out="$("${IRON}" build --verbose --borrow-check=strict 2>&1)" || { echo "${out}"
 vendored 'borrow_check = "strict"'
 expect_ok "${IRON}" check
 vendored 'borrow_check = "nope"'
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" check
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" build
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" test
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" check
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" build
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" test
 
 # ── --report-borrow (#956) ────────────────────────────────────────────────
 vendored 'borrow_check = "on"'
