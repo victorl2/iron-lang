@@ -17,7 +17,9 @@
 #include <string.h>
 #include <math.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/resource.h>
 
@@ -816,6 +818,400 @@ static bool same_image(struct Iron_Image a, struct Iron_Image b) {
     return memcmp(&a, &b, sizeof(a)) == 0;
 }
 
+/* An image of w by h whose pixel (x, y) is {x, y, 7, 255}, in `format`. */
+static struct Iron_Image numbered(int32_t w, int32_t h, int32_t format) {
+    struct Iron_Image image = Iron_image_color((struct Iron_Image){0}, w, h, white);
+    uint8_t *at = (uint8_t *)image._data;
+    for (int32_t i = 0; i < w * h; i++) {
+        at[i * 4] = (uint8_t)(i % w);
+        at[i * 4 + 1] = (uint8_t)(i / w);
+        at[i * 4 + 2] = 7;
+    }
+    return format == image.format ? image : Iron_image_format(image, format);
+}
+
+static void pixel_is(struct Iron_Image image, int32_t x, int32_t y, int r, int g) {
+    struct Iron_Color c = Iron_image_get_color(image, x, y);
+    if (c.r != r || c.g != g) {
+        fprintf(stderr, "pixel (%d, %d): expected (%d, %d), got (%d, %d)\n", x, y, r, g, c.r, c.g);
+        abort();
+    }
+}
+
+/* Every byte of the image, all levels, is the image's to read. */
+static void whole(struct Iron_Image image) {
+    struct Iron_Image copy = Iron_image_copy(image);
+    assert(copy.width == image.width && copy.height == image.height);
+    assert(copy.mipmaps == image.mipmaps && copy.format == image.format);
+    Iron_image_unload(copy);
+}
+
+static struct Iron_Rectangle rect(float x, float y, float w, float h) {
+    return (struct Iron_Rectangle){x, y, w, h};
+}
+
+/* Rectangles and points that are not on the image, and the values a float
+ * can have that are no position (#1971). */
+static const float odd[] = {
+    0.0f, 0.4f, 0.9f, 1.0f, 2.2f, 3.0f, 7.9f, 8.0f, 9.0f, 100.0f, 70000.0f, 2.0e9f, 2147483648.0f, 1.0e30f,
+    -0.4f, -1.0f, -3.0f, -100.0f, -2.0e9f, -2147483648.0f, -1.0e30f, INFINITY, -INFINITY, NAN,
+};
+#define ODDS (sizeof(odd) / sizeof(odd[0]))
+
+static void image_rectangles(void) {
+    struct Iron_Color red = {255, 0, 0, 255};
+    struct Iron_Image image = numbered(8, 6, 7);
+    struct Iron_Image none = {0};
+
+    /* The part on the image. */
+    struct Iron_Image part = Iron_image_from_rectangle(image, rect(0, 0, 1000, 1000));
+    assert(part.width == 8 && part.height == 6);
+    pixel_is(part, 7, 5, 7, 5);
+    Iron_image_unload(part);
+    part = Iron_image_from_rectangle(image, rect(-2, 4, 5, 100));
+    assert(part.width == 3 && part.height == 2);
+    pixel_is(part, 2, 1, 2, 5);
+    Iron_image_unload(part);
+    part = Iron_image_from_rectangle(image, rect(6, 1, 2, 3));
+    assert(part.width == 2 && part.height == 3);
+    pixel_is(part, 0, 0, 6, 1);
+    pixel_is(part, 1, 2, 7, 3);
+    Iron_image_unload(part);
+    assert(image_is_empty(Iron_image_from_rectangle(image, rect(8, 0, 1, 1))));
+    assert(image_is_empty(Iron_image_from_rectangle(image, rect(5, 0, -10, 4))));
+    assert(image_is_empty(Iron_image_from_rectangle(image, rect(NAN, 0, 4, 4))));
+    assert(image_is_empty(Iron_image_from_rectangle(none, rect(0, 0, 4, 4))));
+
+    struct Iron_Image cut = Iron_image_crop(Iron_image_copy(image), rect(0, 0.9f, 8, 2.2f));
+    assert(cut.width == 8 && cut.height == 2);
+    whole(cut);
+    Iron_image_unload(cut);
+    cut = Iron_image_crop(Iron_image_copy(image), rect(5, 0, -10, 4));
+    assert(cut.width == 8 && cut.height == 6);
+    cut = Iron_image_crop(cut, rect(2, 3, 100, 100));
+    assert(cut.width == 6 && cut.height == 3);
+    pixel_is(cut, 5, 2, 7, 5);
+    Iron_image_unload(cut);
+
+    /* What is left of a width is rounded as a float: 33, where a double has
+     * 32.9999998. */
+    struct Iron_Image strip = Iron_image_color(none, 40, 2, white);
+    part = Iron_image_from_rectangle(strip, rect(-7.8f, 0, 40.8f, 2));
+    assert(part.width == 33);
+    Iron_image_unload(part);
+    strip = Iron_image_draw_rectangle_rec(strip, rect(-7.8f, 0, 40.8f, 2), red);
+    pixel_is(strip, 32, 1, 255, 0);
+    pixel_is(strip, 33, 1, 255, 255);
+    Iron_image_unload(strip);
+
+    /* A size a float does not hold. */
+    struct Iron_Image wide = Iron_image_color(none, 16777219, 1, white);
+    part = Iron_image_from_rectangle(wide, rect(0, 0, 1.0e9f, 1));
+    assert(part.width == 16777219);
+    Iron_image_unload(part);
+    wide = Iron_image_resize_canvas(wide, 16777221, 1, 1, 0, red);
+    assert(wide.width == 16777221);
+    pixel_is(wide, 16777219, 0, 255, 255);
+    pixel_is(wide, 16777220, 0, 255, 0);
+    wide = Iron_image_draw_rectangle_rec(wide, rect(0, 0, 1.0e9f, 1), red);
+    Iron_image_unload(wide);
+
+    /* A picture in a picture: scaled, over an edge, into itself. */
+    struct Iron_Image canvas = Iron_image_color(none, 8, 6, white);
+    canvas = Iron_image_draw(canvas, &image, rect(1, 2, 3, 2), rect(-1, 5, 3, 2), white);
+    pixel_is(canvas, 0, 5, 2, 2);
+    pixel_is(canvas, 1, 5, 3, 2);
+    pixel_is(canvas, 2, 5, 255, 255);
+    pixel_is(canvas, 0, 4, 255, 255);
+    canvas = Iron_image_draw(canvas, &image, rect(4, 4, 100, 100), rect(6, 0, 4, 2), white);
+    pixel_is(canvas, 6, 0, 4, 4);
+    pixel_is(canvas, 7, 1, 5, 5);
+    canvas = Iron_image_draw(canvas, &image, rect(0, 0, 1, 1), rect(0, 0, 4, 3), white);
+    pixel_is(canvas, 3, 2, 0, 0);
+    pixel_is(canvas, 4, 2, 255, 255);
+    canvas = Iron_image_draw(canvas, &canvas, rect(0, 0, 8, 6), rect(1, 0, 8, 6), white);
+    Iron_image_unload(canvas);
+
+    for (int32_t format = 1; format <= 13; format++) {
+        struct Iron_Image from = numbered(8, 6, format), to = numbered(8, 6, 14 - format);
+        from = Iron_image_mipmaps(from);
+        to = Iron_image_mipmaps(to);
+        for (size_t i = 0; i < ODDS; i++) {
+            for (size_t j = 0; j < ODDS; j++) {
+                struct Iron_Rectangle across = rect(odd[i], 1, odd[j], 2), down = rect(1, odd[i], 2, odd[j]);
+                part = Iron_image_from_rectangle(from, across);
+                whole(part);
+                Iron_image_unload(part);
+                part = Iron_image_crop(Iron_image_copy(from), down);
+                whole(part);
+                Iron_image_unload(part);
+                to = Iron_image_draw_rectangle_rec(to, across, red);
+                to = Iron_image_draw_rectangle_rec(to, down, red);
+                to = Iron_image_draw_rectangle_lines(to, across, 1 << (i + 7), red);
+                to = Iron_image_draw_rectangle_v(to, (struct Iron_Vector2){odd[i], odd[j]},
+                                                 (struct Iron_Vector2){odd[j], odd[i]}, red);
+                /* Destination sizes that are no reason to make a large image. */
+                float size = fabsf(odd[j]) < 1000 || fabsf(odd[j]) > 1.0e10f ? odd[j] : 5;
+                to = Iron_image_draw(to, &from, across, rect(odd[i], 1, size, 2), white);
+                to = Iron_image_draw(to, &from, down, rect(1, odd[i], 2, size), white);
+            }
+        }
+        whole(to);
+        Iron_image_unload(from);
+        Iron_image_unload(to);
+    }
+    Iron_image_unload(image);
+}
+
+static void image_points(void) {
+    struct Iron_Color red = {255, 0, 0, 255};
+    struct Iron_Image none = {0};
+    /* INT_MIN over -1 was the slope of this line. */
+    struct Iron_Image image = Iron_image_color(none, 8, 6, white);
+    image = Iron_image_draw_line_ex(image, (struct Iron_Vector2){1, 1073741824.0f},
+                                    (struct Iron_Vector2){0, -1073741824.0f}, 1, red);
+    Iron_image_unload(image);
+    /* Lines as raylib draws them, and one that comes from far away. */
+    image = Iron_image_color(none, 8, 6, white);
+    image = Iron_image_draw_line(image, 0, 0, 4, 2, red);
+    pixel_is(image, 0, 0, 255, 0);
+    pixel_is(image, 2, 1, 255, 0);
+    pixel_is(image, 3, 1, 255, 0);
+    pixel_is(image, 4, 2, 255, 255);
+    image = Iron_image_draw_line(image, INT32_MIN, 5, INT32_MAX, 5, red);
+    for (int32_t x = 0; x < 8; x++) pixel_is(image, x, 5, 255, 0);
+    pixel_is(image, 0, 4, 255, 255);
+    Iron_image_unload(image);
+    image = Iron_image_color(none, 9, 9, white);
+    image = Iron_image_draw_line_ex(image, (struct Iron_Vector2){0, 4}, (struct Iron_Vector2){9, 4}, 3, red);
+    pixel_is(image, 4, 2, 255, 255);
+    pixel_is(image, 4, 3, 255, 0);
+    pixel_is(image, 4, 5, 255, 0);
+    pixel_is(image, 4, 6, 255, 255);
+    Iron_image_unload(image);
+    image = Iron_image_color(none, 9, 9, white);
+    image = Iron_image_draw_circle_lines(image, 4, 4, 4, red);
+    pixel_is(image, 4, 0, 255, 0);
+    pixel_is(image, 0, 4, 255, 0);
+    pixel_is(image, 4, 4, 255, 255);
+    image = Iron_image_draw_circle(image, 4, 4, 3, red);
+    pixel_is(image, 4, 4, 255, 0);
+    image = Iron_image_draw_triangle(image, (struct Iron_Vector2){-4.0e8f, -4.0e8f},
+                                     (struct Iron_Vector2){-4.0e8f, 9.0e8f}, (struct Iron_Vector2){9.0e8f, -4.0e8f}, red);
+    pixel_is(image, 8, 8, 255, 0);
+    Iron_image_unload(image);
+
+    image = Iron_image_color(none, 8, 6, white);
+    int32_t far[] = {0, 3, -3, 40000, -40000, INT32_MAX, INT32_MIN};
+    for (size_t i = 0; i < ODDS; i++) {
+        for (size_t j = 0; j < ODDS; j++) {
+            struct Iron_Vector2 a = {odd[i], odd[j]}, b = {odd[j], 2}, c = {3, odd[i]};
+            image = Iron_image_draw_pixel_v(image, a, red);
+            image = Iron_image_draw_line_v(image, a, b, red);
+            for (size_t k = 0; k < sizeof(far) / sizeof(far[0]); k++) {
+                image = Iron_image_draw_line_ex(image, a, c, far[k], red);
+            }
+            image = Iron_image_draw_circle_v(image, a, 5, red);
+            image = Iron_image_draw_circle_lines_v(image, a, 5, red);
+            image = Iron_image_draw_triangle(image, a, b, c, red);
+            image = Iron_image_draw_triangle_ex(image, a, b, c, red, white, red);
+            image = Iron_image_draw_triangle_lines(image, a, b, c, red);
+        }
+    }
+    for (size_t i = 0; i < 7 * 7; i++) {
+        int32_t a = far[i / 7], b = far[i % 7];
+        image = Iron_image_draw_pixel(image, a, b, red);
+        image = Iron_image_draw_line(image, a, b, b, a, red);
+        image = Iron_image_draw_line(image, a, b, 2, b, red);
+        image = Iron_image_draw_circle(image, a, b, 40000, red);
+        image = Iron_image_draw_circle_lines(image, a, b, 40000, red);
+        image = Iron_image_draw_rectangle(image, a, b, b, a, red);
+    }
+    whole(image);
+    Iron_image_unload(image);
+}
+
+/* An operation that replaces the pixels makes the first level only: the
+ * image it gives has one level, and a copy of it reads no more. */
+static void image_levels(void) {
+    struct Iron_Color red = {255, 0, 0, 255};
+    Iron_List_float kernel = floats_of(9);
+    kernel.items[4] = 1.0f;
+    for (int32_t format = 1; format <= 13; format++) {
+        for (int operation = 0; operation < 20; operation++) {
+            struct Iron_Image image = Iron_image_mipmaps(numbered(20, 13, format));
+            assert(image.mipmaps == 5);
+            whole(image);
+            struct Iron_Image mask = Iron_image_mipmaps(numbered(20, 13, 7));
+            switch (operation) {
+                case 0: image = Iron_image_crop(image, rect(1, 1, 9, 9)); break;
+                case 1: image = Iron_image_alpha_crop(image, 0.5f); break;
+                case 2: image = Iron_image_resize(image, 5, 40); break;
+                case 3: image = Iron_image_resize_nn(image, 40, 5); break;
+                case 4: image = Iron_image_resize_canvas(image, 30, 30, 3, 3, red); break;
+                case 5: image = Iron_image_to_pot(image, red); assert(image.width == 32 && image.height == 16); break;
+                case 6: image = Iron_image_rotate(image, 45); break;
+                case 7: image = Iron_image_rotate_cw(image); break;
+                case 8: image = Iron_image_rotate_ccw(image); break;
+                case 9: image = Iron_image_flip_vertical(image); break;
+                case 10: image = Iron_image_flip_horizontal(image); break;
+                case 11: image = Iron_image_dither(image, 5, 6, 5, 0); break;
+                case 12: image = Iron_image_alpha_mask(image, &mask); break;
+                case 13: image = Iron_image_alpha_premultiply(image); break;
+                case 14: image = Iron_image_blur_gaussian(image, 2); break;
+                case 15: image = Iron_image_color_tint(image, red); break;
+                case 16: image = Iron_image_color_contrast(image, 10); break;
+                case 17: image = Iron_image_color_brightness(image, 10); break;
+                case 18: image = Iron_image_color_replace(Iron_image_color_invert(image), white, red); break;
+                case 19: image = Iron_image_kernel_convolution(image, kernel, 9); break;
+            }
+            assert(image.mipmaps == 1);
+            whole(image);
+            image = Iron_image_mipmaps(image);
+            whole(image);
+            Iron_image_unload(image);
+            Iron_image_unload(mask);
+        }
+        /* A change of format makes the levels again. */
+        struct Iron_Image image = Iron_image_format(Iron_image_mipmaps(numbered(20, 13, 7)), format);
+        assert(image.mipmaps == 5 && image.format == format);
+        whole(image);
+        image = Iron_image_color_grayscale(image);
+        assert(image.mipmaps == 5 && image.format == 1);
+        whole(image);
+        Iron_image_unload(image);
+    }
+    free(kernel.items);
+    /* Levels of one pixel in one direction. */
+    struct Iron_Image thin = Iron_image_mipmaps(numbered(2, 16, 7)), other = Iron_image_mipmaps(numbered(2, 16, 7));
+    thin = Iron_image_draw(thin, &other, rect(0, 0, 2, 16), rect(0, 0, 2, 16), white);
+    whole(thin);
+    Iron_image_unload(thin);
+    Iron_image_unload(other);
+}
+
+/* Formats: PNG from each, and the compressed ones, whose bytes are blocks. */
+static void image_formats(const char *scratch_dir) {
+    struct Iron_Image none = {0};
+    struct Iron_Color red = {255, 0, 0, 255};
+    Iron_String png = str(".png");
+    for (int32_t format = 1; format <= 13; format++) {
+        struct Iron_Image image = Iron_image_format(Iron_image_color(none, 8, 8, white), format);
+        Iron_List_uint8_t file = Iron_image_export_to_memory(image, png);
+        struct Iron_Image back = Iron_image_load_from_memory(none, png, file, (int32_t)file.count);
+        assert(back.width == 8 && back.height == 8);
+        assert(Iron_image_get_color(back, 7, 7).r >= 248);
+        Iron_image_unload(back);
+        free(file.items);
+        int32_t unknown[] = {0, -1, 14, 24, 25, INT32_MIN, INT32_MAX};
+        for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); i++) {
+            assert(same_image(Iron_image_format(image, unknown[i]), image));
+        }
+        Iron_image_unload(image);
+    }
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/iron-1971.raw", scratch_dir);
+    Iron_String raw_path = str(path);
+    uint8_t zeros[1024] = {0};
+    Iron_List_uint8_t bytes = bytes_of(zeros, sizeof(zeros));
+    assert(Iron_files_save_data(raw_path, bytes));
+    free(bytes.items);
+    snprintf(path, sizeof(path), "%s/iron-1971.png", scratch_dir);
+    Iron_String png_path = str(path);
+    Iron_List_float kernel = floats_of(1);
+    for (int32_t format = 14; format <= 24; format++) {
+        /* 5 by 5 pixels are four blocks. */
+        assert(Iron_color_pixel_data_size(5, 5, format) == 4 * Iron_color_pixel_data_size(4, 4, format));
+        struct Iron_Image image = Iron_image_load_raw(none, raw_path, 5, 5, format, 0);
+        assert(!image_is_empty(image));
+        whole(image);
+        struct Iron_Image canvas = numbered(5, 5, 7);
+        assert(same_image(Iron_image_format(image, 7), image));
+        assert(same_image(Iron_image_color_grayscale(image), image));
+        assert(same_image(Iron_image_mipmaps(image), image));
+        assert(same_image(Iron_image_crop(image, rect(1, 1, 2, 2)), image));
+        assert(same_image(Iron_image_alpha_crop(image, 0.5f), image));
+        assert(same_image(Iron_image_alpha_clear(image, red, 0.5f), image));
+        assert(same_image(Iron_image_alpha_mask(image, &canvas), image));
+        assert(same_image(Iron_image_alpha_mask(canvas, &image), canvas));
+        assert(same_image(Iron_image_alpha_premultiply(image), image));
+        assert(same_image(Iron_image_blur_gaussian(image, 2), image));
+        assert(same_image(Iron_image_kernel_convolution(image, kernel, 1), image));
+        assert(same_image(Iron_image_resize(image, 9, 9), image));
+        assert(same_image(Iron_image_resize_nn(image, 9, 9), image));
+        assert(same_image(Iron_image_resize_canvas(image, 9, 9, 0, 0, red), image));
+        assert(same_image(Iron_image_to_pot(image, red), image));
+        assert(same_image(Iron_image_dither(image, 5, 6, 5, 0), image));
+        assert(same_image(Iron_image_rotate(image, 45), image));
+        assert(same_image(Iron_image_rotate_cw(image), image));
+        assert(same_image(Iron_image_rotate_ccw(image), image));
+        assert(same_image(Iron_image_flip_vertical(image), image));
+        assert(same_image(Iron_image_flip_horizontal(image), image));
+        assert(same_image(Iron_image_color_tint(image, red), image));
+        assert(same_image(Iron_image_color_invert(image), image));
+        assert(same_image(Iron_image_color_contrast(image, 1), image));
+        assert(same_image(Iron_image_color_brightness(image, 1), image));
+        assert(same_image(Iron_image_color_replace(image, red, white), image));
+        assert(same_image(Iron_image_clear_background(image, red), image));
+        assert(same_image(Iron_image_draw_rectangle(image, 0, 0, 5, 5, red), image));
+        assert(same_image(Iron_image_draw_circle(image, 2, 2, 2, red), image));
+        assert(same_image(Iron_image_draw(image, &canvas, rect(0, 0, 5, 5), rect(0, 0, 5, 5), white), image));
+        assert(same_image(Iron_image_draw(canvas, &image, rect(0, 0, 5, 5), rect(0, 0, 3, 3), white), canvas));
+        assert(image_is_empty(Iron_image_from_rectangle(image, rect(0, 0, 4, 4))));
+        assert(image_is_empty(Iron_image_from_channel(image, 0)));
+        assert(Iron_image_load_colors(image).count == 0);
+        assert(Iron_image_load_palette(image, 4).count == 0);
+        assert(Iron_image_get_alpha_border(image, 0.5f).width == 0);
+        assert(Iron_image_export_to_memory(image, png).count == 0);
+        assert(!Iron_image_export(image, png_path));
+        assert(Iron_image_export(image, raw_path));
+        bytes = bytes_of(zeros, sizeof(zeros));
+        assert(Iron_files_save_data(raw_path, bytes));
+        free(bytes.items);
+        Iron_image_unload(image);
+        Iron_image_unload(canvas);
+    }
+    free(kernel.items);
+
+    /* The empty image, what a load that failed gives. */
+    struct Iron_Image image = numbered(4, 4, 7);
+    assert(image_is_empty(Iron_image_copy(none)));
+    assert(image_is_empty(Iron_image_crop(none, rect(0, 0, 1, 1))));
+    assert(image_is_empty(Iron_image_mipmaps(none)));
+    assert(image_is_empty(Iron_image_clear_background(none, red)));
+    assert(image_is_empty(Iron_image_alpha_mask(none, &none)));
+    assert(same_image(Iron_image_alpha_mask(image, &none), image));
+    assert(same_image(Iron_image_draw(image, &none, rect(0, 0, 1, 1), rect(0, 0, 1, 1), red), image));
+    assert(Iron_image_load_colors(none).count == 0);
+    float shares[] = {-1, 2, 1.0e30f, INFINITY, -INFINITY, NAN};
+    for (size_t i = 0; i < sizeof(shares) / sizeof(shares[0]); i++) {
+        (void)Iron_image_get_alpha_border(image, shares[i]);
+        image = Iron_image_alpha_clear(image, red, shares[i]);
+    }
+    Iron_image_unload(image);
+
+    /* A size computed from the image's own that no image has. */
+    struct Iron_Image wide = Iron_image_color(none, 70000, 1, white);
+    int32_t turns[] = {45, -45, 135, INT32_MIN};
+    for (size_t i = 0; i < 3; i++) {
+        wide = Iron_image_rotate(wide, turns[i]);
+        assert(wide.width == 70000 && wide.height == 1);
+        whole(wide);
+    }
+    wide = Iron_image_rotate(wide, 90);
+    assert(wide.width == 1 && wide.height == 70000);
+    Iron_image_unload(wide);
+    struct Iron_Image dot = Iron_image_color(none, 1, 1, white);
+    for (int32_t turn = -360; turn <= 360; turn++) {
+        dot = Iron_image_rotate(dot, turn);
+        assert(dot.width >= 1 && dot.height >= 1);
+        whole(dot);
+        dot = Iron_image_crop(dot, rect(0, 0, 1, 1));
+    }
+    Iron_image_unload(dot);
+}
+
 /* The sizes, counts and offsets of the image functions (#1944). */
 static void images(const char *scratch_dir) {
     struct Iron_Image none = {0};
@@ -1412,6 +1808,187 @@ static void freed_sounds(const char *wav_path) {
     iron_string_release(&code);
 }
 
+/* What lies under a sound or a music is freed with the last of them (#1973). */
+
+/* The level of the last buffer the mixer gave the null device that was one
+ * level from end to end, and not silence. */
+static _Atomic float heard;
+
+static void listen(void *env, void *buffer, unsigned frames) {
+    (void)env;
+    const float *samples = buffer;
+    float first = samples[0], last = samples[frames * 2 - 1];
+    if (first != 0.0f && first == last) atomic_store(&heard, first);
+}
+
+/* Paces a loop that polls: nothing is decided by how long it takes. */
+static void pause_ms(void) { nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL); }
+
+/* Plays the sound until the mixer gives `want` (0: any level), and stops it.
+ * The bound is for a level that never comes. */
+static float play_until(struct Iron_Sound sound, float want) {
+    atomic_store(&heard, 0.0f);
+    float now = 0.0f;
+    for (int i = 0; i < 10000 && (now == 0.0f || (want != 0.0f && fabsf(now - want) > 0.001f)); i++) {
+        if (!Iron_sound_is_playing(sound)) {
+            Iron_sound_stop(sound);  /* gives the slot of a play that ended back */
+            assert(Iron_sound_play(sound).tag == Iron_Result_void_AudioError_TAG_Ok);
+        }
+        pause_ms();
+        now = atomic_load(&heard);
+    }
+    Iron_sound_stop(sound);
+    return now;
+}
+
+static void unload_by(struct Iron_Sound sound, int way) {
+    if (way == 0) Iron_sound_unload(sound);
+    else if (way == 1) Iron_sound_unload_alias(sound);
+    else Iron_audiostream_unload(sound.stream);
+}
+
+/* A sound, an alias and an alias of the alias, unloaded in every order and
+ * by every call: the ones that are left play the samples as they were. */
+static void shared_samples(void) {
+    struct Iron_Sound none = {0};
+    enum { length = 8000 };
+    static float level[length];
+    for (int i = 0; i < length; i++) level[i] = 0.5f;
+    struct Iron_Wave wave = {.frameCount = length, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
+    Iron_audio_init();
+    void (*fn)(void *, void *, unsigned) = listen;
+    Iron_Closure hear = {0};
+    memcpy(&hear.fn, &fn, sizeof(fn));
+    Iron_audio_attach_mixed_processor(hear);
+    struct Iron_Sound alone = Iron_sound_from_wave(none, &wave);
+    float want = play_until(alone, 0.0f);
+    assert(want > 0.1f && want < 1.0f);
+    size_t size = (size_t)alone.frameCount * 2 * sizeof(float);
+    Iron_sound_unload(alone);
+
+    static const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (int order = 0; order < 6; order++) {
+        for (int way = 0; way < 6; way++) {
+            struct Iron_Sound all[3];
+            all[0] = Iron_sound_from_wave(none, &wave);
+            all[1] = Iron_sound_alias(all[0]);
+            all[2] = Iron_sound_alias(all[1]);
+            for (int step = 0; step < 3; step++) {
+                struct Iron_Sound gone = all[orders[order][step]];
+                unload_by(gone, way < 3 ? way : (way + step) % 3);
+                assert(!Iron_sound_is_valid(gone));
+                /* Takes the place of the samples if they were freed. */
+                void *other = malloc(size);
+                memset(other, 0xc1, size);
+                if (step < 2) {
+                    struct Iron_Sound left = all[orders[order][2]];
+                    assert(Iron_sound_is_valid(left));
+                    assert(fabsf(play_until(left, want) - want) <= 0.001f);
+                }
+                free(other);
+            }
+            STOPS(Iron_sound_play(all[order % 3]), "Sound.play uses a Sound");
+            STOPS(Iron_sound_alias(all[0]), "Sound.alias uses a Sound");
+            STOPS(Iron_sound_unload_alias(all[1]), "Sound.unload_alias uses a Sound");
+        }
+    }
+    /* An alias made after the sound it came from has lost another. */
+    struct Iron_Sound first = Iron_sound_from_wave(none, &wave);
+    for (int i = 0; i < 20; i++) {
+        struct Iron_Sound next = Iron_sound_alias(first);
+        Iron_sound_unload(first);
+        first = next;
+    }
+    assert(fabsf(play_until(first, want) - want) <= 0.001f);
+    Iron_sound_unload_alias(first);
+    Iron_audio_detach_mixed_processor();
+    Iron_audio_close();
+}
+
+static void *unload_all(void *arg) {
+    struct Iron_Sound *sounds = arg;
+    for (int i = 0; i < 100; i++) Iron_sound_unload(sounds[i]);
+    return NULL;
+}
+
+/* A source and its aliases unloaded by several threads while all play. */
+static void shared_samples_in_threads(void) {
+    enum { threads = 3, rounds = 100 };
+    static struct Iron_Sound sounds[threads][rounds];
+    static float level[512];
+    struct Iron_Wave wave = {.frameCount = 512, .sampleRate = 8000, .sampleSize = 32, .channels = 1, ._data = level};
+    Iron_audio_init();
+    for (int i = 0; i < rounds; i++) {
+        sounds[0][i] = Iron_sound_from_wave((struct Iron_Sound){0}, &wave);
+        for (int t = 1; t < threads; t++) sounds[t][i] = Iron_sound_alias(sounds[0][i]);
+        for (int t = 0; t < threads && i < 5; t++) Iron_sound_play(sounds[t][i]);
+    }
+    pthread_t ids[threads];
+    for (int t = 0; t < threads; t++) assert(pthread_create(&ids[t], NULL, unload_all, sounds[t]) == 0);
+    for (int t = 0; t < threads; t++) assert(pthread_join(ids[t], NULL) == 0);
+    assert(Iron_audio_active_slot_count() == 0);
+    Iron_audio_close();
+}
+
+/* A music loaded from memory reads nothing of the list once it is loaded:
+ * the list lies in pages that cannot be read after that. */
+static void music_owns_file(const char *wav_path, const char *scratch_dir) {
+    char ogg[4096], qoa[4096];
+    snprintf(ogg, sizeof(ogg), "%s", wav_path);
+    char *name = strrchr(ogg, '/');
+    name = name ? name + 1 : ogg;
+    snprintf(name, sizeof(ogg) - (size_t)(name - ogg), "loop.ogg");
+    snprintf(qoa, sizeof(qoa), "%s/music_owns_file.qoa", scratch_dir);
+    Iron_String wav_name = str(wav_path), qoa_name = str(qoa);
+    struct Iron_Wave wave = Iron_wave_format(Iron_wave_load((struct Iron_Wave){0}, wav_name), 8000, 16, 1);
+    assert(Iron_wave_export(wave, qoa_name));
+    Iron_wave_unload(wave);
+    iron_string_release(&wav_name);
+    iron_string_release(&qoa_name);
+
+    Iron_audio_init();
+    const char *files[][2] = {{wav_path, ".wav"}, {ogg, ".ogg"}, {qoa, ".qoa"}};
+    for (int f = 0; f < 3; f++) {
+        for (int by_stream = 0; by_stream < 2; by_stream++) {
+            Iron_String path = str(files[f][0]), type = str(files[f][1]);
+            Iron_List_uint8_t file = Iron_files_load_data(path);
+            assert(file.count > 0);
+            void *pages = mmap(NULL, (size_t)file.count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            assert(pages != MAP_FAILED);
+            memcpy(pages, file.items, (size_t)file.count);
+            Iron_List_uint8_t list = {.items = pages, .count = file.count, .capacity = file.count};
+            struct Iron_Music music = Iron_music_load_from_memory((struct Iron_Music){0}, type, list, (int32_t)file.count);
+            assert(mprotect(pages, (size_t)file.count, PROT_NONE) == 0);
+            assert(Iron_music_is_valid(music));
+            assert(Iron_music_play(music).tag == Iron_Result_void_AudioError_TAG_Ok);
+            /* To its end and past it: the last bytes are read, and the first again. */
+            float most = 0.0f, now = 0.0f;
+            for (int i = 0; i < 30000 && now + 0.02f >= most; i++) {
+                Iron_music_update(music);
+                pause_ms();
+                now = Iron_music_get_time_played(music);
+                if (now > most) most = now;
+            }
+            assert(now + 0.02f < most);
+            Iron_music_seek(music, 0.01f);
+            Iron_music_update(music);
+            struct Iron_Music looping = Iron_music_set_looping(music, false);
+            Iron_music_stop(looping);
+            Iron_music_play(looping);
+            Iron_music_update(looping);
+            if (by_stream) Iron_audiostream_unload(looping.stream);
+            else Iron_music_unload(looping);
+            STOPS(Iron_music_update(music), "Music.update uses a Music");
+            munmap(pages, (size_t)file.count);
+            free(file.items);
+            iron_string_release(&path);
+            iron_string_release(&type);
+        }
+    }
+    Iron_audio_close();
+    remove(qoa);
+}
+
 /* The repository has no animated model: one bone that moves, in glTF. */
 static void freed_animations(const char *scratch_dir) {
     static const char model[] =
@@ -1639,10 +2216,17 @@ int main(int argc, char **argv) {
     GROUP("atlases", atlases());
     GROUP("mesh_materials", mesh_materials());
     GROUP("images", images(argv[2]));
+    GROUP("image_rectangles", image_rectangles());
+    GROUP("image_points", image_points());
+    GROUP("image_levels", image_levels());
+    GROUP("image_formats", image_formats(argv[2]));
     GROUP("audio", audio(argv[1]));
     GROUP("textures", textures());
     GROUP("freed_images", freed_images());
     GROUP("freed_sounds", freed_sounds(argv[1]));
+    GROUP("shared_samples", shared_samples());
+    GROUP("shared_samples_in_threads", shared_samples_in_threads());
+    GROUP("music_owns_file", music_owns_file(argv[1], argv[2]));
     GROUP("freed_animations", freed_animations(argv[2]));
     GROUP("freed_in_window", freed_in_window());
     GROUP("freed_in_a_thread", freed_in_a_thread());

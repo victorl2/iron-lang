@@ -402,6 +402,9 @@ LENT_GUARD_STOP = 'a part of a value that is in use was released'
 # changed where it lies while a call reads a copy of the value it is in
 # (#2391, #2420).
 LENT_CHANGE_STOP = 'an object that is in use was changed'
+# The stop of a view that is read after a function value, or a change through
+# another parameter, freed or moved what it reads (#2963, #3001).
+VIEW_PIN_STOP = 'value changed while a view of it is in use'
 
 # ------------------------------------------------------------------ declarations
 
@@ -4651,8 +4654,10 @@ def area_builder(g):
                      place in ('list', 'nested', 'builders', 'fixed', 'bounded') and
                      change in ('assign', 'elem') and via != 'stmt' and not g.safe)
     # An array that is also lent to a function is guarded for that call
-    # where it lies (#2390): whichever guard the release meets first stops
-    # the program.
+    # where it lies (#2390): whichever guard is met first stops the program.
+    # That may be the guard against a change of the builder (#2391): the
+    # assignment stores before it releases what it replaces (#2805), and the
+    # store asks that guard.
     g.guard_or_lent = g.guard_stops and lent and place in ('fixed', 'bounded')
     # The round pins the buffer of a builder its variable has (#2539): a
     # builder that is added to past its capacity, given room, finished or
@@ -13659,7 +13664,8 @@ def settle(g, res):
             # freed memory, or that ends without the stop, is a miss
             stopped = 'an element that a for loop is reading' in str(res.get('panic') or '')
             if getattr(g, 'guard_or_lent', False) and st == 'other_exit':
-                stopped = stopped or LENT_GUARD_STOP in str(res.get('detail', ''))
+                stopped = stopped or any(t in str(res.get('detail', ''))
+                                         for t in (LENT_GUARD_STOP, LENT_CHANGE_STOP))
             if saw or not stopped:
                 res['detail'] = f'the guard of the round did not stop the program before a read of freed memory ({",".join(g.tags)}): {st} {res.get("detail", "")}'
                 st = res['status'] = 'missed'
@@ -13675,6 +13681,10 @@ def settle(g, res):
             # the same value is lent as the bytes it had at the call
             # (#2420), and the push to the builder where it lies stops the
             # program before its buffer moves
+            st = res['status'] = 'agree'
+        elif st == 'other_exit' and VIEW_PIN_STOP in str(res.get('detail', '')):
+            # the view is pinned over the change, which stops the program
+            # before the freed memory is read
             st = res['status'] = 'agree'
         elif getattr(g, 'builder_stops', False):
             # the round pins the buffer of the builder (area_builder): a run

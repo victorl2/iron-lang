@@ -173,7 +173,7 @@ func loop_over_a_list_behind_a_handle() {
     for r in sheet.rows {
         keep = r.items.view() // E0369
     }
-    other.rows = [Row(name(7), [name(8)])] // E0377 checked
+    other.rows = [Row(name(7), [name(8)])] // E0377
     println("{keep.len()} {keep[0]}")
 }
 

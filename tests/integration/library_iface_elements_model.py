@@ -13,16 +13,17 @@ in the variable; a replacement does not, and the variable goes on reading
 the value it started with; a reverse changes which element a later round
 and a position name, and nothing a round already reads.
 
-The library and the program are two builds, so the one-source build is no
-oracle here: with the library's source in the program, the program lends
-elements itself and a reverse under the loop stops. In half of the
-programs the program lends an element too (to a `var` parameter of the
-library). Such a program is stopped at its first reverse, as it is in one
-build; any other stop, a memory error, a leak or a line that differs from
-the model fails the test.
+Each program is built against the library, which is a build of its own, and
+as one program with the library's source. In half of the programs the
+program lends an element itself (to a `var` parameter of the library). No
+element is lent while the list is reversed, so every program runs to the
+end in both builds (#2884: a build that lent an element anywhere used to
+stop the reverse under the loop). A stop, a memory error, a leak or a line
+that differs from the model fails the test.
 
 usage: library_iface_elements_model.py IRONC FROM TO
 """
+import concurrent.futures
 import os
 import random
 import shutil
@@ -31,7 +32,6 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STOP = "list changed while a pointer to one of its elements is in use"
 EXTRA = """
 pub func bumpn(var xs: [Order], i: Int, n: Int) { xs[i].grow(n) }
 pub func setm(var xs: [Order], i: Int, n: Int) { xs[i] = Market(name(n)) }
@@ -76,8 +76,7 @@ class Market:
 
 
 def generate(seed):
-    """The program of `seed`, what it prints, and whether it lends an
-    element itself and reverses the list."""
+    """The program of `seed` and what it prints."""
     r = random.Random(seed)
     lends = seed % 2 == 0
     arm = r.random() < 0.5
@@ -141,8 +140,7 @@ def generate(seed):
         out.append(x.label())
     out += [e.label() for e in os_]
     text = "\n".join(src) + "\n"
-    stops = ("tweakn(" in text or "putm(" in text) and "os.reverse()" in text
-    return text, "\n".join(out) + "\n", stops
+    return text, "\n".join(out) + "\n"
 
 
 def main():
@@ -169,38 +167,43 @@ def main():
             return 1
         with open(os.path.join(lib, "target", "wares.iron-stub")) as f:
             stub = f.read()
-        ran = stopped = 0
-        for seed in range(first, last + 1):
-            text, expected, stops = generate(seed)
-            package = "s%d_package.iron" % seed
-            with open(os.path.join(work, package), "w") as f:
-                f.write('-- @file: "wares.iron-stub" @line: 1 @lines: %d\n%s'
-                        '-- @file: "app.iron" @line: 1\n%s' % (stub.count("\n"), stub, text))
+        # (The library's source in the program: nothing in it is `pub`.)
+        inside = "\n".join(line.replace("pub ", "", 1) if line.lstrip().startswith("pub ") else line
+                           for line in (source + EXTRA).split("\n"))
+
+        def one(job):
+            seed, linked = job
+            text, expected = generate(seed)
+            name = "s%d_%s" % (seed, "library" if linked else "one")
+            with open(os.path.join(work, name + ".iron"), "w") as f:
+                if linked:
+                    f.write('-- @file: "wares.iron-stub" @line: 1 @lines: %d\n%s'
+                            '-- @file: "app.iron" @line: 1\n%s' % (stub.count("\n"), stub, text))
+                else:
+                    f.write(inside + "\n" + text)
             flavor = [[], ["--release"], ["--no-optimize"]][seed % 3]
-            r = subprocess.run([ironc, "build"] + flavor + ["--packed-source", package, "-Lwares/target",
-                                "-lwares", "-o", "s%d.bin" % seed],
+            source_args = ["--packed-source", name + ".iron", "-Lwares/target", "-lwares"] if linked else [name + ".iron"]
+            r = subprocess.run([ironc, "build"] + flavor + source_args + ["-o", name + ".bin"],
                                cwd=work, capture_output=True, text=True, timeout=600)
             if r.returncode != 0:
-                print(text + r.stdout + r.stderr)
-                print("FAIL: seed %d does not build" % seed)
-                return 1
+                return "%s%s%s\nFAIL: %s does not build" % (text, r.stdout, r.stderr, name)
             r = subprocess.run(["valgrind", "-q", "--error-exitcode=77", "--leak-check=full",
-                                "--errors-for-leak-kinds=definite", "./s%d.bin" % seed],
+                                "--errors-for-leak-kinds=definite", "./" + name + ".bin"],
                                cwd=work, capture_output=True, text=True, timeout=600)
-            if stops and STOP in r.stderr and "Invalid" not in r.stderr and expected.startswith(r.stdout):
-                stopped += 1
-                continue
+            os.remove(os.path.join(work, name + ".bin"))
             if r.returncode != 0 or r.stderr.strip() or r.stdout != expected:
-                print(text)
-                print("-- expected\n" + expected + "-- printed\n" + r.stdout + r.stderr)
-                print("FAIL: seed %d (%s, exit %d)" % (seed, " ".join(flavor) or "default", r.returncode))
-                return 1
-            ran += 1
-        if ran < (last - first + 1) // 3:
-            print("FAIL: only %d of %d programs ran to the end" % (ran, last - first + 1))
+                return "%s\n-- expected\n%s-- printed\n%s%s\nFAIL: %s (%s, exit %d)" % (
+                    text, expected, r.stdout, r.stderr, name, " ".join(flavor) or "default", r.returncode)
+            return None
+        jobs = [(seed, linked) for seed in range(first, last + 1) for linked in (True, False)]
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
+            bad = [b for b in ex.map(one, jobs) if b]
+        if bad:
+            print("\n".join(bad[:3]))
+            print("FAIL: %d of %d programs" % (len(bad), len(jobs)))
             return 1
-        print("library_iface_elements_model OK (%d programs print what the model says, %d that lend "
-              "an element themselves are stopped at a reverse)" % (ran, stopped))
+        print("library_iface_elements_model OK (%d programs print what the model says, each against "
+              "the library and as one program)" % (last - first + 1))
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -1552,15 +1552,9 @@ Iron_List_float  Iron_wave_load_samples(struct Iron_Wave wave);
 
 /* ── AUDIO-05 Sound load/unload + alias (6 shims) ──────────────────── */
 /*
- * Alias ownership asymmetry is visible in the shim naming:
- *   Iron_sound_from_wave    = primary constructor (owns sample data
- *                              once raylib internally copies wave's
- *                              samples into the Sound's AudioStream).
- *   Iron_sound_alias        = shared-sample alias (DOES NOT own data).
- *   Iron_sound_unload       = frees samples; ALL aliases dangle after.
- *   Iron_sound_unload_alias = frees only the AudioStream envelope;
- *                              sample data untouched (stays bound to
- *                              the primary Sound until its unload).
+ * Iron_sound_alias makes a sound that plays the samples of another. The
+ * samples are freed with the last sound that plays them: Iron_sound_unload
+ * and Iron_sound_unload_alias do the same, in any order.
  *
  * Iron entry-point aliasing: Sound.from_wave(wave) and wave.to_sound()
  * are spec-language aliases (AUDIO-05 + AUDIO-03 bridge). ironc's

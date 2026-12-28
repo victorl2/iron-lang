@@ -1,4 +1,5 @@
 #include "lir/lir.h"
+#include <stdio.h>
 #include <string.h>
 
 /* ── Internal helper ──────────────────────────────────────────────────────── */
@@ -592,6 +593,19 @@ IronLIR_Instr *iron_lir_make_closure(IronLIR_Func *fn, IronLIR_Block *block,
         arrput(i->make_closure.captures, captures[k]);
     }
     return i;
+}
+
+const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const char *method) {
+    size_t cap = strlen(iface) + strlen(method) + 2;
+    char *name = (char *)iron_arena_alloc(arena, cap, 1);
+    if (!name) iron_oom_abort("lir.c:iron_lir_dispatcher_name");
+    snprintf(name, cap, "%s.%s", iface, method);
+    return name;
+}
+
+size_t iron_lir_dispatcher_iface_len(const char *func_name) {
+    const char *dot = func_name ? strchr(func_name, '.') : NULL;
+    return dot ? (size_t)(dot - func_name) : 0;
 }
 
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,

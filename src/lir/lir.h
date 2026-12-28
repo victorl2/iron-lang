@@ -438,6 +438,11 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
+            /* A `$hold_pin` or `$hold_unpin` of a list of interface values
+             * one of whose elements is an operand given by its position
+             * (hold_address_place): a reverse stops under it
+             * (iron_list_row_pin, #2884). False on every other call. */
+            bool            pin_row;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
              * LOOP_COPY_HOLDS in hir_to_lir.c): the holds of the same
@@ -560,6 +565,11 @@ struct IronLIR_Instr {
              * var-param callees (see run_function_inlining), so the flags
              * survive to emission untouched. */
             bool           *args_by_addr;
+            /* The same for an argument that is given by address where the
+             * parameter is the optional of its type: the address says that
+             * the place is no optional (IRON_LENT_PLAIN_BIT, #3180). NULL
+             * when there is none. */
+            bool           *args_plain;
             /* The callee may take a view of an argument it is given by
              * address (IronLIR_Func.param_lends_source, #2781): the view
              * outlives the call, so each such address is of a place or of
@@ -705,6 +715,7 @@ struct IronLIR_Instr {
             IronLIR_ValueId   *captures;        /* stb_ds array of captured value IDs */
             int                capture_count;
             Iron_CaptureEntry *capture_metadata; /* name/type/is_mutable per capture */
+            bool               surely_awaited;   /* Iron_SpawnStmt.surely_awaited */
         } spawn;
 
         /* IRON_LIR_PARALLEL_FOR */
@@ -945,6 +956,7 @@ struct IronLIR_Func {
      * through the receiver persist to the caller's binding — the MUT-07
      * mutation-persistence contract. Default false via lir.c memset. */
     bool               is_mut_receiver_method;
+    const char        *dispatch_of;   /* IronHIR_Func.dispatch_of (#2986) */
     /* An arm of a type match in this function reads its subject through a
      * view of its own (#2019): a reference slot whose pointer is a value of
      * the function, not a parameter. Such a function is not inlined. */
@@ -968,6 +980,7 @@ struct IronLIR_Func {
     uint8_t            hints;
     /* From IronHIR_Func.is_user_func (#524). */
     bool               is_user_func;
+    bool               is_user_method;   /* IronHIR_Func.is_user_method */
     /* The declaration carries `//iron:fusible` (or `@fusible`): the hint's
      * location and the source name, for W0618 (fusion_safety.c). */
     bool               is_fusible_hint;
@@ -1273,6 +1286,15 @@ IronLIR_Instr *iron_lir_make_closure(IronLIR_Func *fn, IronLIR_Block *block,
                                     const char *lifted_func_name,
                                     IronLIR_ValueId *captures, int capture_count,
                                     Iron_Type *type, Iron_Span span);
+/* The function name of the dispatcher of `method` of the interface `iface`:
+ * `Load.sum`. No function or method has a dot in its name, so it is never
+ * taken for one (#1693). The dispatcher is emitted with the C and is no
+ * function of the module. */
+const char *iron_lir_dispatcher_name(Iron_Arena *arena, const char *iface, const char *method);
+/* How much of `func_name` is the interface's name, when it is the name of a
+ * dispatcher (the method follows the dot); 0 for any other name. */
+size_t iron_lir_dispatcher_iface_len(const char *func_name);
+
 IronLIR_Instr *iron_lir_func_ref(IronLIR_Func *fn, IronLIR_Block *block,
                                 const char *func_name,
                                 Iron_Type *type, Iron_Span span);

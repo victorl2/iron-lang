@@ -149,6 +149,57 @@ optional-handles-end-owner   # shared object kept or replaced while it was endin
 optional-handles-end-same   # value assigned while it was ending
 optional-slot-end-owner   # value assigned while it was ending
 optional-slot-end-same   # value assigned while it was ending
+part_bounded-behind-same   # value assigned while it was ending
+part_bounded-inner-same   # value assigned while it was ending
+part_bounded-object-same   # value assigned while it was ending
+part_box-behind-same   # value assigned while it was ending
+part_box-inner-same   # value assigned while it was ending
+part_box-object-same   # value assigned while it was ending
+part_enum-behind-same   # value assigned while it was ending
+part_enum-inner-same   # value assigned while it was ending
+part_enum-object-same   # value assigned while it was ending
+part_fixed-behind-same   # value assigned while it was ending
+part_fixed-inner-same   # value assigned while it was ending
+part_fixed-object-same   # value assigned while it was ending
+part_function-behind-same   # value assigned while it was ending
+part_function-behind-use   # function value called while it was ending
+part_function-inner-same   # value assigned while it was ending
+part_function-inner-use   # function value called while it was ending
+part_function-object-same   # value assigned while it was ending
+part_function-object-use   # function value called while it was ending
+part_handle-behind-same   # value assigned while it was ending
+part_handle-inner-same   # value assigned while it was ending
+part_handle-object-same   # value assigned while it was ending
+part_holder-behind-same   # value assigned while it was ending
+part_holder-inner-same   # value assigned while it was ending
+part_holder-object-same   # value assigned while it was ending
+part_interface-behind-same   # value assigned while it was ending
+part_interface-inner-same   # value assigned while it was ending
+part_interface-object-same   # value assigned while it was ending
+part_large-behind-same   # value assigned while it was ending
+part_large-inner-same   # value assigned while it was ending
+part_large-object-same   # value assigned while it was ending
+part_list-behind-same   # value assigned while it was ending
+part_list-inner-same   # value assigned while it was ending
+part_list-object-same   # value assigned while it was ending
+part_lists-behind-same   # value assigned while it was ending
+part_lists-inner-same   # value assigned while it was ending
+part_lists-object-same   # value assigned while it was ending
+part_map-behind-same   # value assigned while it was ending
+part_map-inner-same   # value assigned while it was ending
+part_map-object-same   # value assigned while it was ending
+part_maybe_list-behind-same   # value assigned while it was ending
+part_maybe_list-inner-same   # value assigned while it was ending
+part_maybe_list-object-same   # value assigned while it was ending
+part_object-behind-same   # value assigned while it was ending
+part_object-inner-same   # value assigned while it was ending
+part_object-object-same   # value assigned while it was ending
+part_optional-behind-same   # value assigned while it was ending
+part_optional-inner-same   # value assigned while it was ending
+part_optional-object-same   # value assigned while it was ending
+part_tuple-behind-same   # value assigned while it was ending
+part_tuple-inner-same   # value assigned while it was ending
+part_tuple-object-same   # value assigned while it was ending
 tuple-element-end-owner   # collection changed while its elements were ending
 tuple-element-end-same   # index out of bounds
 tuple-element-end-use   # index out of bounds

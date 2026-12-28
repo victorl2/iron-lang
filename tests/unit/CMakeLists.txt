@@ -263,6 +263,9 @@ set_tests_properties(test_runtime_string PROPERTIES LABELS "unit")
 # text, Float.to_fixed is exact (compared with the C library where that is).
 add_executable(test_float_text test_float_text.c)
 target_link_libraries(test_float_text iron_runtime unity)
+if(NOT WIN32)
+    target_link_libraries(test_float_text m)
+endif()
 add_test(NAME test_float_text COMMAND test_float_text)
 set_tests_properties(test_float_text PROPERTIES LABELS "unit")
 
@@ -1662,6 +1665,10 @@ set_tests_properties(test_runtime_gen_table PROPERTIES LABELS "unit" TIMEOUT 60)
 
 # The holds a match arm has on the place its subject was read from (#1994):
 # a release there waits for the last arm reading the value.
+add_executable(test_runtime_lent_tasks test_runtime_lent_tasks.c)
+target_link_libraries(test_runtime_lent_tasks iron_runtime unity)
+add_test(NAME test_runtime_lent_tasks COMMAND test_runtime_lent_tasks)
+set_tests_properties(test_runtime_lent_tasks PROPERTIES LABELS "unit" TIMEOUT 60)
 add_executable(test_runtime_match_hold test_runtime_match_hold.c)
 target_link_libraries(test_runtime_match_hold iron_runtime unity)
 add_test(NAME test_runtime_match_hold COMMAND test_runtime_match_hold)
@@ -1674,6 +1681,13 @@ add_executable(test_runtime_grow_pin test_runtime_grow_pin.c)
 target_link_libraries(test_runtime_grow_pin iron_runtime unity)
 add_test(NAME test_runtime_grow_pin COMMAND test_runtime_grow_pin)
 set_tests_properties(test_runtime_grow_pin PROPERTIES LABELS "unit" TIMEOUT 60)
+
+# The lock of the runtime's own tables: it excludes, and a thread that waits
+# for it sleeps (#2713).
+add_executable(test_runtime_spin test_runtime_spin.c)
+target_link_libraries(test_runtime_spin iron_runtime unity)
+add_test(NAME test_runtime_spin COMMAND test_runtime_spin)
+set_tests_properties(test_runtime_spin PROPERTIES LABELS "unit" TIMEOUT 120)
 
 # The pins of a thread on the flag of an optional (#2336) and on an element
 # of a bounded vector (#2483): when an entry is gone, which one the check

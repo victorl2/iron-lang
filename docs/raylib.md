@@ -365,6 +365,12 @@ borrow checker as well: `iron: Texture.draw uses a Texture that was freed`.
 
 raylib's default font and default shader are its own: `unload()` leaves them
 alone, and the font ends when the window closes.
+
+A sound and its aliases play the same samples. Unload each of them once, in
+any order: `unload()` and `unload_alias()` do the same, and the samples are
+freed with the last sound that plays them. A music from
+`Music.load_from_memory` keeps a copy of the bytes until its `unload()`, so
+the list it was loaded from may change or end while it plays.
 <!-- /unreleased -->
 
 Shader uniforms are resolved by name once at load time and written per
@@ -477,6 +483,24 @@ call answers is what the function answers when there is nothing there:
   polygon), as raylib does for one too small. `Wave.format` and
   `AudioStream.load` take 8, 16 or 32 bits a sample;
   `AudioStream.set_buffer_size_default` takes 0 to 1048576 frames.
+<!-- unreleased -->
+- **A rectangle or a point beside an image.** `Image.from_rectangle`, `crop`
+  and `draw` use the part of a rectangle that lies on its image, in whole
+  pixels. With no part left (or a NaN) `from_rectangle` returns the empty
+  image and the other two the image as it was. A shape is drawn where it
+  meets the image, whatever its coordinates. `Image.rotate` and `to_pot`
+  return the image as it was when the new size is one no image can have, and
+  `Image.text_ex` returns the empty image for such a font size or spacing.
+- **The levels and the format of an image.** An operation that replaces the
+  pixels (`crop`, `resize`, `rotate`, `flip_vertical`, `color_tint`, ...)
+  makes the first level only, and the result has `mipmaps` 1: call
+  `mipmaps()` last. `format` and `color_grayscale` make the levels again.
+  The operations on pixels do nothing to an image in a compressed format,
+  and `from_rectangle`, `load_colors` and `export_to_memory` return nothing
+  for it; it can be copied, made a texture, and exported to `.ktx` or `.raw`.
+  `Texture.load_cubemap` returns the empty texture for an image that does
+  not have the shape of the layout.
+<!-- /unreleased -->
 - **A handle of a load that failed.** `Font.get_glyph_info` and
   `get_glyph_atlas_rec` return the zero glyph and rectangle,
   `Font.draw_codepoint` and `draw_codepoints` draw with the default font,

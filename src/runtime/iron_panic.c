@@ -1490,6 +1490,22 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
+/* A part of the innermost open value has ended (IRON_ENDING_PART). A part
+ * whose own glue noted it is there already; the elements of an array make
+ * one note, as in iron_ending_leave. */
+void iron_ending_part(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    EndingValue *last = s_ending_len ? &s_ending[s_ending_len - 1] : NULL;
+    if (last && last->done) {
+        if (at >= last->at && at + size <= last->at + last->size) return;
+        if (last->at + last->size == at) {
+            last->size += size;
+            return;
+        }
+    }
+    ending_push(place, size, NULL, true);
+}
+
 /* A global was released, and what it left was written (emit_value_left). */
 void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
@@ -1590,9 +1606,37 @@ void iron_sb_pinned_panic(void) {
     abort();
 }
 
+/* What a view reads was moved or freed, or the list it was taken of lost
+ * elements, by a call that ran a function value or through a parameter that
+ * is the same place as another (#3001), and the view is read after it
+ * (#2963). */
+void iron_view_pinned_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("value changed while a view of it is in use", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"view_source_changed\"}\n", stderr);
+    } else {
+        fputs("iron: value changed while a view of it is in use\n", stderr);
+        fputs("  a view (`xs.view()`, `s.bytes()`) is read after what it reads was changed, by\n"
+              "  a function value that a call ran or through another parameter that is the\n"
+              "  same value: a list grew past its capacity, lost elements or was freed, or a\n"
+              "  String or a StringBuilder was replaced (read what is needed before the\n"
+              "  change, take the view again after it, or take it of a `copy()`)\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
+    if (buf && iron_view_is_pinned(buf) && !iron_builder_is_pinned(buf)) iron_view_pinned_panic();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
     /* The list is pinned only because one of its elements, or an interface
@@ -1750,6 +1794,8 @@ void iron_lent_list_changed_panic(void) {
               "  fields as they were; a list, a map, a set or a Box it owns is not\n"
               "  copied, so nothing can be written inside one where the value is kept\n"
               "  until the call is done (change it before the call or afterwards)\n", stderr);
+        if (iron_lent_written_by_task)
+            fputs("  (written by a task that was started under the call and waited for here)\n", stderr);
     }
     iron_borrow_audit_note(NULL, 0, "B3");
     fflush(stdout);

@@ -8,10 +8,15 @@ error may appear that the program did not have. Then the JSON of the
 fixtures under tests/integration/borrow_fixes is compared with the
 `.json` file beside each one (paths made relative).
 
-Usage: borrow_fixes.py IRONC TESTS_DIR [--update]
+Usage: borrow_fixes.py IRONC TESTS_DIR [--part K/N] [--update]
 Prints how many traps got at least one fix, and `borrow_fixes OK`; fewer
 traps with a fix than FLOOR fails.
+
+With --part, every Nth trap from the Kth on (K from 0), so that the parts
+together check each trap once; the fixtures are in part 0, and each part
+holds its share of FLOOR. CTest runs parts of at most 200 traps (#3060).
 """
+import argparse
 import collections
 import json
 import os
@@ -56,11 +61,20 @@ def apply(text, edits):
 
 
 def main():
-    ironc, tests = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-    update = "--update" in sys.argv
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ironc")
+    ap.add_argument("tests")
+    ap.add_argument("--part", default="0/1")
+    ap.add_argument("--update", action="store_true")
+    args = ap.parse_args()
+    ironc, tests, update = os.path.abspath(args.ironc), os.path.abspath(args.tests), args.update
+    part, parts = (int(x) for x in args.part.split("/"))
+    if not 0 <= part < parts:
+        ap.error("--part K/N needs 0 <= K < N")
+    floor = -(-FLOOR // parts)
     traps_dir = os.path.join(tests, "compile_fail", "borrow")
     work = tempfile.mkdtemp(prefix="iron-borrow-fixes-")
-    traps = sorted(f for f in os.listdir(traps_dir) if f.endswith(".iron"))
+    traps = sorted(f for f in os.listdir(traps_dir) if f.endswith(".iron"))[part::parts]
     with_fix = offered = 0
     by_code = collections.Counter()
     failures = []
@@ -88,14 +102,14 @@ def main():
     print("traps: %d, with a verified fix: %d (%.0f%%), fixes offered: %d" %
           (len(traps), with_fix, 100.0 * with_fix / max(1, len(traps)), offered))
     print("by code: " + ", ".join("%s %d" % kv for kv in sorted(by_code.items())))
-    if with_fix < FLOOR:
-        failures.append("only %d traps get a verified fix; %d did (#1153)" % (with_fix, FLOOR))
+    if with_fix < floor:
+        failures.append("only %d traps get a verified fix; at least %d did (#1153)" % (with_fix, floor))
     for f in failures:
         print("FAIL: " + f)
 
     # The shape of the output, pinned.
     shape_dir = os.path.join(tests, "integration", "borrow_fixes")
-    for name in sorted(f for f in os.listdir(shape_dir) if f.endswith(".iron")):
+    for name in sorted(f for f in os.listdir(shape_dir) if f.endswith(".iron") and part == 0):
         report = check(ironc, name, shape_dir)
         got = json.dumps(report, indent=1, sort_keys=True) + "\n"
         want_path = os.path.join(shape_dir, name[:-5] + ".json")

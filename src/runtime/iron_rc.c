@@ -47,6 +47,7 @@
 
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_rc_page.h"
+#include "runtime/iron_spin.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort — runtime canonical abort.
                                        *
                                        * NB: iron_ice lives in iron_compiler
@@ -284,6 +285,7 @@ static void rc_page_release(IronRcPage *page, uint64_t count) {
     if (IRON_ATOMIC_U64_FETCH_SUB_RELEASE(page->live, count) == count) {
         IRON_ATOMIC_FENCE_ACQUIRE();
         iron_rc_page_batch_release(page->batch);
+        IRON_VIEW_FREE_CHECK(page);
         free(page);
     }
 }
@@ -600,13 +602,11 @@ void iron_rc_retain(void *user_ptr) {
  * has run. A task that a `drop` block started may let go of such an object
  * as well, so a lock guards what is kept here. */
 _Atomic bool iron_ending_any = false;
-static atomic_flag s_ending_lock = ATOMIC_FLAG_INIT;
+static iron_spin_t s_ending_lock = IRON_SPIN_INIT;
 static void *s_held = NULL;
 
-static void ending_lock(void) {
-    while (atomic_flag_test_and_set_explicit(&s_ending_lock, memory_order_acquire)) { }
-}
-static void ending_unlock(void) { atomic_flag_clear_explicit(&s_ending_lock, memory_order_release); }
+static void ending_lock(void) { iron_spin_lock(&s_ending_lock); }
+static void ending_unlock(void) { iron_spin_unlock(&s_ending_lock); }
 
 /* The global or the object that this thread is ending: a handle left in it
  * stays reachable by a name of the program. Not so one in a local of a

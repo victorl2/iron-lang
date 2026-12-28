@@ -42,7 +42,8 @@ FULL_CI_WORKFLOWS = {
     "ci.yml", "coverage.yml", "doc-test.yml", "docs-check.yml", "install-smoke.yml",
     "ml.yml", "parity.yml", "quick.yml", "tsan.yml", "v4-acceptance.yml", "web.yml",
 }
-LONG_WORKFLOWS = {"soak.yml", "fuzz.yml", "leaks.yml"}
+# Soak and fuzz are started by hand only: they run for hours and are not part of CI.
+LONG_WORKFLOWS = {"leaks.yml"}
 
 
 class RequiredWorkflowTests(unittest.TestCase):

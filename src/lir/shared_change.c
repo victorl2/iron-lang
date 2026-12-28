@@ -371,13 +371,16 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
 /* What a table counts as a change: the release of memory a place owns
  * (#2007), any write (#2319), or a write that may leave an optional place
  * null as well (#2336), or a write that may reach the bytes of an
- * implementor of an interface (#2490). */
+ * implementor of an interface (#2490), or the release of memory a view may
+ * be of (#2963: as the first, but a write through a view of values that own
+ * nothing, taking a view and looking a number up in one are none). */
 enum { CHANGE_OWNED = 0, CHANGE_WRITES = 1, CHANGE_OPTIONALS = 2, CHANGE_SHARED_BYTES = 3,
        /* (the same question asked of a callee for the table: a store
         * through one of its own `var` parameters is the caller's to
         * answer, by what it gave) */
        CHANGE_SHARED_BYTES_CALLEE = 4,
-       CHANGE_IMPLEMENTOR = 5 };
+       CHANGE_IMPLEMENTOR = 5,
+       CHANGE_VIEWED = 6 };
 
 /* The slot of an incoming `var` parameter of `fn`. */
 static bool var_param_slot(IronLIR_Func *fn, IronLIR_ValueId target) {
@@ -557,6 +560,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
          * array of the new value's implementor, which may grow (#1562). */
         Iron_Type *at = value_type(fn, in->index.array);
         if (at && at->kind == IRON_TYPE_PTR) at = at->ptr.pointee;
+        if (what == CHANGE_VIEWED && at && at->kind == IRON_TYPE_VIEW && !type_may_own(at->view.elem))
+            return false;
         if (!at || at->kind != IRON_TYPE_ARRAY ||
             (at->array.elem && at->array.elem->kind == IRON_TYPE_INTERFACE))
             return true;
@@ -655,7 +660,8 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
              * String is freed at the end only when the element let its own
              * count go while the keep lasted, and that release is an
              * instruction of this function or of what it calls. */
-            if (strcmp(name, "$view_keep") == 0 || strcmp(name, "$view_unkeep") == 0)
+            if (strcmp(name, "$view_keep") == 0 || strcmp(name, "$view_unkeep") == 0 ||
+                strcmp(name, "$view_pin") == 0 || strcmp(name, "$view_unpin") == 0)
                 return false;
             /* As for `$round_guard`, for the guard of a loop over an
              * array of fixed size or a bounded vector (#2398). */
@@ -681,6 +687,10 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
                             t->nullable.inner->kind == IRON_TYPE_STRING)));
         }
         IronLIR_Func *cf = find_func(module, name);
+        if (what == CHANGE_VIEWED && !cf &&
+            (strcmp(name, "iron_t_list_view") == 0 || strcmp(name, "iron_t_bvec_view") == 0 ||
+             strcmp(name, "iron_t_view_index_of") == 0))
+            return false;
         if (!cf || cf->is_extern || cf->block_count == 0)
             return !runtime_reads_values(module, fn, in, name, cf, own_locals);
         if (iron_lir_shared_change_lookup(map, name)) return true;
@@ -776,6 +786,11 @@ bool iron_lir_instr_writes_implementor(IronLIR_Module *module, IronLIR_Func *fn,
     return instr_changes(module, fn, in, map, true, CHANGE_IMPLEMENTOR);
 }
 
+bool iron_lir_instr_changes_viewed(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                   IronLIR_SharedChangeEntry *map, bool own_locals) {
+    return instr_changes(module, fn, in, map, own_locals, CHANGE_VIEWED);
+}
+
 /* ── The table ───────────────────────────────────────────────────────────── */
 
 bool iron_lir_shared_change_lookup(IronLIR_SharedChangeEntry *map, const char *name) {
@@ -823,6 +838,10 @@ IronLIR_SharedChangeEntry *iron_lir_shared_bytes_compute(IronLIR_Module *module)
 
 IronLIR_SharedChangeEntry *iron_lir_null_change_compute(IronLIR_Module *module) {
     return shared_compute(module, CHANGE_OPTIONALS);
+}
+
+IronLIR_SharedChangeEntry *iron_lir_viewed_change_compute(IronLIR_Module *module) {
+    return shared_compute(module, CHANGE_VIEWED);
 }
 
 IronLIR_SharedChangeEntry *iron_lir_implementor_write_compute(IronLIR_Module *module) {
@@ -1065,7 +1084,8 @@ static bool lent_parts_kept(GlueWalk *w, const Iron_Type *t, bool *box, bool *gu
 }
 
 /* Does a value of type `t` hold, in its own bytes, a list or a `Box`
- * (or an interface value, whose implementors may)? */
+ * (or an interface value, whose implementors may), or a map or a set that
+ * lends such a value out of its table (#3029)? */
 static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
     if (!t) return false;
     switch ((int)t->kind) {
@@ -1083,6 +1103,8 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
         const Iron_EnumDecl *ed = t->enu.decl;
         if (!ed) return true;
         if (!ed->has_payloads) return false;
+        /* (a payload may be a map of the enum itself) */
+        if (!iron_type_enter(&w->seen, t)) return false;
         if (!t->enu.variant_payload_types) return true;
         for (int j = 0; j < ed->variant_count; j++) {
             const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
@@ -1103,7 +1125,10 @@ static bool lent_holds_elements(GlueWalk *w, const Iron_Type *t) {
         if (!od || !od->name) return true;
         if (t->object.elem && strcmp(od->name, "Box") == 0) return true;
         if (t->object.elem && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
-            return false;
+            return (iron_type_map_value_lends(t->object.elem) &&
+                    lent_holds_elements(w, t->object.elem)) ||
+                   (t->object.elem2 && iron_type_map_value_lends(t->object.elem2) &&
+                    lent_holds_elements(w, t->object.elem2));
         if (lent_part_is_resource(t)) return false;
         if (!iron_type_enter(&w->seen, t)) return false;
         bool holds = false;

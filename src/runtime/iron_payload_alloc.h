@@ -32,6 +32,8 @@ static inline void *iron_payload_block(size_t header, size_t size, size_t align,
 }
 
 static inline void iron_payload_free(void *block, uint64_t encoded_size) {
-    free(encoded_size & IRON_ALLOC_PADDED ? ((void **)block)[-1] : block);
+    void *base = encoded_size & IRON_ALLOC_PADDED ? ((void **)block)[-1] : block;
+    IRON_VIEW_FREE_CHECK(base);
+    free(base);
 }
 #endif

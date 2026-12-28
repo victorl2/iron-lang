@@ -1,7 +1,8 @@
 -- B3 (#2570): a function value whose function holds a view while it runs the
 -- function it is given: the lambda that is given assigns a field of the
 -- receiver, which is the global the function behind the value holds a
--- view of.
+-- view of. The function behind the value may keep the lambda, which is E0271 as
+-- well (#2594).
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var xs: [String] = [name(1), name(2)]
 func grow() {

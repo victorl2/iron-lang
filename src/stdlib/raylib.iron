@@ -2998,14 +2998,10 @@ patch object Wave {
 
 
 -- ── AUDIO-05 Sound load/unload + alias (6 methods) ─────────────────
--- Alias ownership is made visible at call sites via two distinct
--- methods on the same Sound type:
---   Sound.unload(s)       — owns + frees sample data.
---   Sound.unload_alias(a) — releases ONLY the AudioStream envelope;
---                            sample data stays bound to the primary
---                            Sound until its unload().
--- The source Sound MUST outlive every alias; otherwise aliases
--- dangle and playback reads freed memory.
+-- Sound.alias() gives a second sound that plays the samples of the first,
+-- with its own position, volume, pitch and pan. The samples are freed with
+-- the last of the sounds that play them: a source and its aliases are
+-- unloaded in any order, each once. unload() and unload_alias() do the same.
 --
 -- Sound.from_wave(wave) and Wave.to_sound(wave) are aliases — both
 -- map (via a forwarding stub in iron_raylib.c) to LoadSoundFromWave.
@@ -3066,6 +3062,8 @@ patch object Sound {
 --
 -- 2nd live ABI-UINT8 INPUT consumer: Music.load_from_memory. Same
 -- Iron_List_uint8_t pattern as Plan 68-02's Wave.load_from_memory.
+-- The music keeps a copy of the bytes until its unload(): it is decoded as
+-- it plays, and the list may change or end before that.
 //iron:caps io
 patch object Music {
     readonly func load(filePath: String) -> Music {}

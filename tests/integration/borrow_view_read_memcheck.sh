@@ -16,9 +16,20 @@
 #       view_read_by_handle_repointed_* are rejected in the same way and run
 #       clean: the compiled code keeps the `shared` handle a view operand
 #       was read through until the operation is done (#2982).
+#   compile_fail/borrow/self_capture_*.iron   the same clash in a closure that
+#       captures `self` and may outlive the method: E0271 on every build
+#       (#2594) beside the E0377, in the three modes. No build makes the
+#       program, so nothing is run.
 #   compile_fail/view_global_*.iron, view_shared_local_*.iron   the same
 #       rule on every build (#2840): no hint, E0377 and nothing else in the
 #       three modes, and an invalid read when --no-borrow-check builds it.
+#   compile_fail/view_behind_handle_*.iron   the same for a view of what
+#       lies behind a `shared` handle (#2963).
+#   Of all of these, those whose change is made by a function value the code
+#       does not show, or in a function that such a value may run, stop at
+#       the change instead: what the view reads is pinned while the function
+#       value runs (#2963, view_value_pins/matrix.py). They are counted
+#       apart as well, and none reads freed memory first.
 #   compile_fail/view_element_held_*.iron   the same for a view of
 #       anything, a local, a parameter or a field among them, when the
 #       change runs under a pointer to an element reached through the view
@@ -32,6 +43,9 @@
 #       list of a value the function was given by value (#2966).
 #   compile_fail/view_payload_*.iron   the same for a view of the payload of
 #       a `match` that is kept past the arm (#3089).
+#   compile_fail/view_given_twice_*.iron   the same for a call that gives
+#       one place, as it is written, for the name the function has the view
+#       under and for the one it makes the change under (#3001).
 #   borrow_accept/view_read_near_misses.iron, view_route_near_misses.iron,
 #   view_handle_near_misses.iron, view_handle_other_places.iron
 #       accepted in the three modes; each prints its expected output and
@@ -127,6 +141,7 @@
 #       be rejected this fails: move the fixture to compile_fail/borrow.
 # Usage: borrow_view_read_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
+ulimit -c 0
 IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
@@ -134,6 +149,15 @@ command -v valgrind > /dev/null 2>&1 || { echo "borrow_view_read_memcheck SKIPPE
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
+# Did the program NAME stop at the pin of a view (#2963), with nothing
+# freed read before?
+stopped_view() {
+    [ "$2" -eq 134 ] &&
+        grep -qE '(iron|  cause): value changed while a view of it is in use' "${work}/$1.vg" &&
+        ! grep -qE 'Invalid (read|write)' "${work}/$1.vg"
+}
+
+stopped_pin=0
 called=0
 every=0
 stopped_kept=0
@@ -218,6 +242,11 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
                 continue
             fi ;;
     esac
+    if stopped_view "${name}" "${rc}"; then
+        stopped_pin=$((stopped_pin + 1))
+        called=$((called + 1))
+        continue
+    fi
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
         { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
     called=$((called + 1))
@@ -231,6 +260,24 @@ done
 [ "${called}" -ge 490 ] || fail "only ${called} fixtures of a view read after a call"
 [ "${every}" -ge 1 ] || fail "no fixture of a view read after a call is an error of every build (#2840)"
 
+# The closure that makes or meets the change captures `self` and may outlive
+# the method: E0271, which --no-borrow-check does not waive (#2594), and the
+# E0377 of the clash beside it.
+self_captured=0
+for f in "${TESTS}"/compile_fail/borrow/self_capture_*.iron; do
+    grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        codes="$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u | paste -sd' ' -)"
+        [ "${codes}" = "error[E0271] error[E0377]" ] ||
+            { echo "${out}"; fail "expected E0271 and E0377 (${mode:-default}): ${f}"; }
+    done
+    out="$("${IRONC}" check --no-borrow-check "${f}" 2>&1)" && fail "accepted with the checker off: ${f}"
+    grep -q 'error\[E0271\]' <<< "${out}" || { echo "${out}"; fail "no E0271 with the checker off: ${f}"; }
+    self_captured=$((self_captured + 1))
+done
+[ "${self_captured}" -eq 2 ] || fail "${self_captured} fixtures of a captured self, expected 2"
+
 # The same rule on every build (#2840): a view of a global, of a part of
 # one or of a local that a closure shares, read after code that is called
 # changed its source. No hint: E0377 alone in the three modes, and an
@@ -239,6 +286,7 @@ done
 # (#2821).
 global=0
 for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view_shared_local_*.iron \
+         "${TESTS}"/compile_fail/view_given_twice_*.iron \
          "${TESTS}"/compile_fail/view_element_held_*.iron "${TESTS}"/compile_fail/view_lent_*.iron \
          "${TESTS}"/compile_fail/view_payload_*.iron; do
     name="$(basename "${f}" .iron)"
@@ -255,6 +303,10 @@ for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view
         { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
+    if stopped_view "${name}" "${rc}"; then
+        global=$((global + 1))
+        continue
+    fi
     # (A write into an element that a running call reads in an object it was
     # given stops the program, #2876: a failure too, for the view_lent_* ones.)
     grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
@@ -264,6 +316,29 @@ for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view
     global=$((global + 1))
 done
 [ "${global}" -ge 30 ] || fail "only ${global} fixtures of a view rejected on every build"
+
+# A view of what lies behind a `shared` handle is held on every build too,
+# and what the rule waived does is an invalid read, or the stop at the pin
+# where a function value makes the change (#2963).
+behind=0
+for f in "${TESTS}"/compile_fail/view_behind_handle_*.iron; do
+    name="$(basename "${f}" .iron)"
+    grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
+    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
+        [ "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u)" = "error[E0377]" ] ||
+            { echo "${out}"; fail "not E0377 alone (${mode:-default}): ${f}"; }
+    done
+    "${IRONC}" build --no-borrow-check "${f}" -o "${work}/${name}.bin" > "${work}/${name}.log" 2>&1 ||
+        { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
+    valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
+    rc=$?
+    stopped_view "${name}" "${rc}" || grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
+        { cat "${work}/${name}.vg"; fail "no failure at run time (exit ${rc}): ${f}"; }
+    behind=$((behind + 1))
+done
+[ "${behind}" -ge 7 ] || fail "only ${behind} fixtures of a view behind a handle, expected 7 or more"
+[ "${stopped_pin}" -ge 417 ] || fail "only ${stopped_pin} fixtures stopped at the pin of a view, expected 417 or more"
 
 # A pointer to an element reached through a view that is kept after the
 # call it was lent to returned (#2747): E0376 in the three modes, as for
@@ -385,10 +460,13 @@ done
 # value out of storage. The marked calls are E0377 with the checker on
 # and with strict, a plain check accepts the program, and it runs clean
 # in two builds.
+# view_behind_handle_unknown.iron: the same for a view behind a `shared`
+# handle under a function value that changes something else (#2963).
 # view_element_held_near_misses.iron: the same for what #2821 leaves with
 # the checker (a receiver that is read out of a copy), beside the near
 # misses every mode accepts.
 for f in "${TESTS}/integration/view_global_rounds.iron" \
+         "${TESTS}/integration/view_behind_handle_unknown.iron" \
          "${TESTS}/integration/view_element_held_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"
@@ -428,4 +506,4 @@ for f in "${TESTS}"/integration/borrow_view_read_gaps/*.iron; do
     gaps=$((gaps + 1))
 done
 
-echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${every} of them on every build, ${global} more rejected on every build and wrong at run time, ${lent} kept pointers rejected and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"
+echo "borrow_view_read_memcheck OK (${called} rejected with the checker and wrong at run time, ${stopped_pin} of them stopped at the pin of a view, ${every} of them on every build, ${behind} behind a handle, ${global} more rejected on every build and wrong at run time, ${lent} kept pointers rejected and wrong at run time, ${kept} rejected and stopped at the pin of the round, near misses clean, ${gaps} known gaps)"

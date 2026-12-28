@@ -58,6 +58,9 @@ typedef struct {
     int outs_depth;
     bool outs_cycle;
     int quiet;
+    /* The `heap` bindings a view was refused of: their `free` is not
+     * reported a second time as a change under that view (#3012). */
+    struct { const Iron_Node *key; bool value; } *heap_refused;
 } ViewCtx;
 
 /* A function may leave in its `var` view parameter `dst` a view of its
@@ -146,7 +149,9 @@ static void check_type_pos(ViewCtx *ctx, const Iron_Type *t, Iron_Span span, con
 
 /* ── Roots ─────────────────────────────────────────────────────────────── */
 
-typedef enum { ROOT_NONE, ROOT_SYM, ROOT_STATIC, ROOT_TEMP, ROOT_HANDLE } RootKind;
+/* ROOT_HEAP: a binding made with `heap`. Its type is the type of the value,
+ * so the binding is known by its initializer (#3012). */
+typedef enum { ROOT_NONE, ROOT_SYM, ROOT_STATIC, ROOT_TEMP, ROOT_HANDLE, ROOT_HEAP } RootKind;
 static bool is_view_producer(int id) {
     switch (id) {
         case IRON_INTR_STRING_BYTES: case IRON_INTR_LIST_VIEW: case IRON_INTR_LIST_VIEW_MUT:
@@ -158,12 +163,25 @@ static bool is_view_producer(int id) {
     }
 }
 
+/* The `heap` expression that made the value `decl` names, or NULL. A `var`
+ * that is given another `heap` value later was made with one (`free` and
+ * E0212 ask the same). */
+static const Iron_HeapExpr *heap_value(const Iron_Node *decl) {
+    const Iron_Node *init = NULL;
+    if (decl && decl->kind == IRON_NODE_VAL_DECL) {
+        if (((const Iron_ValDecl *)decl)->binding_count == 0) init = ((const Iron_ValDecl *)decl)->init;
+    } else if (decl && decl->kind == IRON_NODE_VAR_DECL) {
+        init = ((const Iron_VarDecl *)decl)->init;
+    }
+    return init && init->kind == IRON_NODE_HEAP ? (const Iron_HeapExpr *)init : NULL;
+}
+
 /* The binding a place (a variable, a field or element path) lives in. */
 static RootKind place_root(Iron_Node *e) {
     if (!e) return ROOT_NONE;
     switch ((int)e->kind) {
         case IRON_NODE_IDENT:
-            return ROOT_SYM;
+            return heap_value(iron_flow_ident_binding(e).decl) ? ROOT_HEAP : ROOT_SYM;
         case IRON_NODE_FIELD_ACCESS: {
             Iron_FieldAccess *fa = (Iron_FieldAccess *)e;
             Iron_Type *ot = expr_type(fa->object);
@@ -262,6 +280,12 @@ static void check_call_source(ViewCtx *ctx, Iron_Node *call) {
            "bind the value to a variable first (`val s = make()`, then `s.bytes()`)");
 }
 
+static void refuse_heap(ViewCtx *ctx, Iron_Node *src) {
+    Iron_FlowPlace place;
+    if (ctx->live || ctx->quiet || !iron_flow_place_of(src, &place)) return;
+    hmput(ctx->heap_refused, place.root.decl, true);
+}
+
 static void check_borrowable(ViewCtx *ctx, Iron_Node *producer) {
     RootKind r = root_of_view(ctx, producer);
     /* (Reported at the call itself.) */
@@ -271,7 +295,12 @@ static void check_borrowable(ViewCtx *ctx, Iron_Node *producer) {
                "a view cannot borrow a temporary value: it is freed at the end of the statement",
                "bind the value to a variable first (`val s = make()`, then `s.bytes()`)");
     }
-    if (r == ROOT_HANDLE) {
+    if (r == ROOT_HEAP) {
+        Iron_Node *src = producer;
+        while (src && is_view(expr_type(src))) src = view_source(ctx, src);
+        refuse_heap(ctx, src);
+    }
+    if (r == ROOT_HANDLE || r == ROOT_HEAP) {
         report(ctx, IRON_ERR_VIEW_SOURCE, producer->span,
                "a view cannot borrow a list or String reached through a shared, heap or pointer "
                "handle: another owner could change or free it",
@@ -361,6 +390,7 @@ typedef struct {
     struct { const Iron_Node *key; Fact value; } *slots;
     struct { Iron_Node *key; Change *value; } *changes;
     Iron_Node **closures;
+    Iron_Node **arena_blocks;   /* the `in a { }` blocks met so far (heap_loop) */
     /* The parameter a lambda's returned view must come from, for each
      * lambda that returns a view and has exactly one source (#2640). */
     struct { Iron_Node *key; Iron_Param *value; } *lambda_sources;
@@ -654,9 +684,10 @@ static void check_out_sources(FnCtx *f, Iron_Node *call) {
             report(f->ctx, IRON_ERR_VIEW_SOURCE, src->span,
                    "a view cannot borrow a temporary value: it is freed at the end of the statement",
                    "bind the value to a variable first (`val s = make()`, then `s.bytes()`)");
-        } else if (place_root(src) == ROOT_HANDLE) {
+        } else if (place_root(src) == ROOT_HANDLE || place_root(src) == ROOT_HEAP) {
             /* (As check_borrowable() for the view taken where the call is
              * written, #2823.) */
+            if (place_root(src) == ROOT_HEAP) refuse_heap(f->ctx, src);
             report(f->ctx, IRON_ERR_VIEW_SOURCE, src->span,
                    "a view cannot borrow a list or String reached through a shared, heap or pointer "
                    "handle: another owner could change or free it",
@@ -919,6 +950,12 @@ static void collect_changes(FnCtx *f, Iron_Node *n) {
             collect_invocations(f, n, ce->callee, (Iron_Node *)fd, ce->args, ce->arg_count, 0);
             break;
         }
+        case IRON_NODE_FREE:
+            /* A view that is kept is not taken of a `heap` value at all
+             * (check_borrowable); a loop over one may run while the value
+             * is there, and its body may free it (#3012). */
+            add_change(f, n, n, ((Iron_FreeStmt *)n)->expr, "free");
+            break;
         case IRON_NODE_RETURN: {
             /* `return x` of a local gives the value to the caller, as
              * `x.take()` gives it to a binding. The only code of this
@@ -1431,6 +1468,26 @@ static Iron_Node *subscript_holds(Iron_Node *n, Iron_Node **view) {
     return *view ? array : NULL;
 }
 
+/* A loop over a view of a list or a String of a `heap` value, which may
+ * run: the view is read by the loop alone, the value can be freed only by
+ * a `free` in this function, and one that the loop reaches is a change of
+ * the source (collect_changes). A value in an arena is ended by a reset
+ * too, which any function may make: there the loop may run only when what
+ * it reads is in no cell of the arena, which are the elements of a
+ * growable list (#3012). */
+static bool heap_loop(FnCtx *f, Iron_Node *iterable) {
+    if (root_of_view(f->ctx, iterable) != ROOT_HEAP) return false;
+    Iron_Node *src = iterable;
+    while (src && is_view(expr_type(src))) src = view_source(f->ctx, src);
+    Iron_FlowPlace place;
+    if (!iron_flow_place_of(src, &place)) return false;
+    const Iron_HeapExpr *he = heap_value(place.root.decl);
+    bool arena = he && he->arena_expr;
+    for (ptrdiff_t i = 0; he && !arena && i < arrlen(f->arena_blocks); i++)
+        arena = span_within(he->span, f->arena_blocks[i]->span);
+    return he && (!arena || growable_list(expr_type(src)));
+}
+
 static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
     FnCtx *f = v->ctx;
     if (f->ctx->live && f->ctx->live->holds) {
@@ -1471,7 +1528,9 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         check_borrowable(f->ctx, ((Iron_AssignStmt *)n)->value);
         f->assigns_view = true;
     }
-    if (n->kind == IRON_NODE_FOR && view_slot(((Iron_ForStmt *)n)->iterable))
+    if (n->kind == IRON_NODE_IN_ARENA) arrput(f->arena_blocks, n);
+    if (n->kind == IRON_NODE_FOR && view_slot(((Iron_ForStmt *)n)->iterable) &&
+        !heap_loop(f, ((Iron_ForStmt *)n)->iterable))
         check_borrowable(f->ctx, ((Iron_ForStmt *)n)->iterable);
     /* For the other reader: a loop over a list reached through a view
      * (`for s in r[0].subs`), whose variable is an element of it. */
@@ -1766,7 +1825,13 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (!c || c->reported) continue;
         if (f->ctx->live) {
             f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL, p->past);
+                               c->site == f->holder, p->lent_to != NULL, p->past,
+                               f->holder != NULL && !p->lent_to);
+            continue;
+        }
+        if (c->site->kind == IRON_NODE_FREE && hmlen(f->ctx->heap_refused) &&
+            hmgeti(f->ctx->heap_refused, c->place.root.decl) >= 0) {
+            c->reported = true;
             continue;
         }
         char msg[320];
@@ -2193,6 +2258,18 @@ static void report_out(FnCtx *f, const Iron_Node *decl, Iron_Span span) {
            "positions or a copy instead");
 }
 
+/* For the other reader: is a value of the view `from` (a declaration or an
+ * expression) that an event has reached passed over where another view is
+ * taken through it? Each value is in the set as it was made too
+ * (insert_fact), and that one gives the new view. `from` is read there, and
+ * the event is told of for it (read_view). The new view was taken after the
+ * event, which is no change under it (#2889). A name binding is a name for
+ * its places and is not read as a view is: what has reached it goes on to
+ * what is taken through it. */
+static bool taken_after(FnCtx *f, const Fact *p, const Iron_Node *from) {
+    return p->change && f->ctx->live && hmgeti(f->name_nodes, from) < 0;
+}
+
 /* A call that is given a view variable for a `var` parameter: the callee
  * may assign it (`dst = src`, `dst = l.view()`, `dst = l[0].bytes()`), and
  * only a view of what it was given as a view, a String or a list
@@ -2230,7 +2307,10 @@ static Fact **view_outs_given(Iron_Flow *flow, Fact **state, Iron_Node *n) {
                 arrput(given, of);
             }
         } else if (is_view(expr_type(outs[k].src)) || value) {
+            const Iron_Node *from = outs[k].src->kind == IRON_NODE_IDENT
+                                        ? iron_flow_ident_binding(outs[k].src).decl : outs[k].src;
             for (Fact *p = value ? *value : NULL; p; p = p->next) {
+                if (taken_after(f, p, from)) continue;
                 Fact through = *p;
                 fact_part(&through, outs[k].part);
                 arrput(given, through);
@@ -2528,6 +2608,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
                         if (!p->change)
                             f->ctx->live->element(f->ctx->live->ctx, n, p->origin, p->part);
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact projected = *p;
                     projected.origin = n;
                     fact_step(&projected, n->kind == IRON_NODE_INDEX
@@ -2538,6 +2619,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
             } else if (user_call(n) && !hmget(f->name_takes, n)) {
                 bool part = !src || iron_borrow_part_yields(expr_type(src), expr_type(n));
                 for (Fact *p = *value; p; p = p->next) {
+                    if (taken_after(f, p, from)) continue;
                     Fact through = *p;
                     fact_part(&through, part);
                     insert_fact(flow, &result, &through);
@@ -2671,14 +2753,25 @@ static void bind_view(Iron_Flow *flow, Fact **state, const Iron_Node *decl, cons
     if (value) *value = NULL;
 }
 
+/* The value a name binding stands for by itself, which ends with it. */
+static void insert_own_value(Iron_Flow *flow, Fact **set, Iron_FlowBinding b) {
+    FnCtx *f = iron_flow_ctx(flow);
+    Fact one = { .origin = (Iron_Node *)b.decl };
+    one.source.root = b;
+    hmput(f->source_roots, b.decl, true);
+    insert_fact(flow, set, &one);
+}
+
 /* The places a name binding may be a name for, where it is declared: the
  * elements of what the loop is over (`elements`), or the subject of the
  * match. A loop over a view names the elements of what the view is a view
  * of at that moment; a loop or a match over a part of another name or of
  * a view names that part of what the other names. Anything else (a
- * temporary, a list behind a `shared`, heap or pointer handle, which
- * another owner can end) is a value of the loop or of the arm, which
- * ends with it: the binding stands for itself. */
+ * temporary, a list behind a `shared` or pointer handle, which another
+ * owner can end) is a value of the loop or of the arm, which ends with
+ * it: the binding stands for itself. A place in a `heap` value is held to
+ * both: the view ends with the round or the arm, and at a `free` of the
+ * value inside it (#3012). */
 static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_Node *of,
                         bool elements) {
     FnCtx *f = iron_flow_ctx(flow);
@@ -2690,6 +2783,7 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
     int n = 0;
     Fact **from = NULL;
     Iron_FlowPlace pl;
+    bool of_heap = false;
     bool whole = !elements;   /* which part of the subject the payload is has no name */
     if (handle) {
         /* a value of the loop or the arm */
@@ -2714,6 +2808,7 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
             if (whole) one.source.truncated = true;
             hmput(f->source_roots, pl.root.decl, true);
             insert_fact(flow, &set, &one);
+            if (heap_value(pl.root.decl)) insert_own_value(flow, &set, b);
             return set;
         }
     }
@@ -2726,13 +2821,9 @@ static Fact *name_value(Iron_Flow *flow, Fact **state, Iron_FlowBinding b, Iron_
         for (int i = 0; i < n && !one.source.truncated; i++) fact_step(&one, steps[i], t);
         if (whole) one.source.truncated = true;
         insert_fact(flow, &set, &one);
+        of_heap = of_heap || heap_value(p->source.root.decl) != NULL;
     }
-    if (!set) {
-        Fact one = { .origin = (Iron_Node *)b.decl };
-        one.source.root = b;
-        hmput(f->source_roots, b.decl, true);
-        insert_fact(flow, &set, &one);
-    }
+    if (!set || of_heap) insert_own_value(flow, &set, b);
     return set;
 }
 
@@ -2877,6 +2968,10 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
                 break;
             }
         }
+        return;
+    }
+    if (n->kind == IRON_NODE_FREE) {
+        change_source(flow, s, n);
         return;
     }
     if (n->kind != IRON_NODE_ASSIGN) return;
@@ -3223,6 +3318,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     hmfree(f->kept);
     hmfree(f->lent_places);
     arrfree(f->closures);
+    arrfree(f->arena_blocks);
     arrfree(f->through_told);
     arrfree(f->await_read);
 }
@@ -3716,6 +3812,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
         }
     }
     free_outs(&ctx);
+    hmfree(ctx.heap_refused);
     iron_method_index_free(ctx.methods);
 }
 
