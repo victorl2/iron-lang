@@ -264,8 +264,11 @@ private implementors of the interfaces it declares for the same reason
 (`stub_private_take_implementors`, `printer.c`).
 `tests/integration/stub_iface_list.sh` compares the three types between
 the library's C and the consumer's. An object of the consumer that
-implements a library's interface is outside this: the archive cannot know
-it (#1625).
+implements a library's interface could not be known to the archive, so it
+is refused (`E0339`, `report_library_interface` in `typecheck.c`, #1625).
+An instance the consumer makes of a generic object of the library loses the
+library's interfaces when it is made (`drop_library_interfaces` in
+`generics.c`), so it is in no union and has no tag.
 
 The same holds for what a value of a library type runs without a call
 being written (#1611). The stub of an object declares, with empty bodies,

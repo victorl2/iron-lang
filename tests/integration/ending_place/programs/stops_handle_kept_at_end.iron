@@ -1,0 +1,10 @@
+-- A block keeps a handle to the object that is ending.
+object D { var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}")
+        if self.n == 1 { keep = o } } }
+object Owner { var d: D
+    init(i: Int) { self.d = D(i) } }
+var o = shared Owner(1)
+var keep: shared Owner? = null
+func main() { println("end") }
