@@ -2638,6 +2638,12 @@ if(NOT WIN32)
         set_tests_properties(test_view_value_pins_library PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
             PASS_REGULAR_EXPRESSION "view_value_pins_library (OK|SKIPPED)")
+        # The built-in functions on numbers run nothing: no view is pinned
+        # across them (#3409).
+        add_test(NAME test_view_numeric_builtins
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_numeric_builtins.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_numeric_builtins PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 300 PASS_REGULAR_EXPRESSION "view_numeric_builtins OK")
         # A view of a place that a running task changes is pinned while it is
         # read (#3004): what the view is of by where the handle of the task
         # goes by what the task does, ordered by channels, under valgrind.

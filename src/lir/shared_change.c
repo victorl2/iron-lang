@@ -278,7 +278,8 @@ static bool has_suffix(const char *s, const char *suffix) {
  *   - the count of a list, a map or a set: one read of a header;
  *   - a lookup in a map or a set with a plain key that gives a number or a
  *     Bool;
- *   - the intrinsics that read the bytes of a string or of a view. */
+ *   - the intrinsics that read the bytes of a string or of a view;
+ *   - `min`, `max`, `clamp` and `abs` of numbers (#3409). */
 static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, IronLIR_Instr *in,
                                  const char *name, IronLIR_Func *cf, bool own_locals) {
     if (!name || in->call.func_decl) return false;
@@ -317,6 +318,16 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
                 strcmp(name, "iron_view_ends_with") == 0 || strcmp(name, "iron_sb_len") == 0 ||
                 strncmp(name, "iron_view_load_", 15) == 0 || strncmp(name, "iron_hint_", 10) == 0))
         return true;
+    /* The built-in functions on numbers, which keep their own names until
+     * the C is written: they are given numbers, give one back and run
+     * nothing of the program. */
+    if (!cf && (strcmp(name, "min") == 0 || strcmp(name, "max") == 0 ||
+                strcmp(name, "clamp") == 0 || strcmp(name, "abs") == 0)) {
+        if (!type_is_scalar(in->type)) return false;
+        for (int i = 0; i < in->call.arg_count; i++)
+            if (!type_is_scalar(value_type(fn, in->call.args[i]))) return false;
+        return true;
+    }
     /* The range check of a `for` loop over a slice of a list (#2357):
      * three numbers compared. */
     if (!cf && strcmp(name, "iron_view_check_range") == 0) return true;
