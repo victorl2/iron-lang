@@ -963,9 +963,7 @@ static void written(Handles *h) {
         if (o->slot < 0) {
             if (h->write && o->global->decl) h->write(h->write_ctx, h->at, o->global->decl, o->global->name);
             if (!h->own) continue;
-            if (o->global->decl ? iron_borrow_summary_add_changed_global(h->own, o->global->decl, o->global->name,
-                                                                         h->decl, h->arena)
-                                : iron_borrow_summary_add_far_global(h->own, o->global, h->arena))
+            if (iron_borrow_summary_add_renamed_write(h->own, o->global, h->decl, h->arena))
                 h->changed = true;
             continue;
         }

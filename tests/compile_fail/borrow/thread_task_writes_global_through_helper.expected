@@ -1,0 +1,1 @@
+error[E0380]: task `t` writes the global `g` without a lock

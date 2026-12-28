@@ -229,9 +229,11 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
             /* The set is the summary's own: mark a whole assignment, and
              * where else a handle goes. */
             Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
-            bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands);
+            bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
+                        (have->renamed && !g.renamed);
             have->assigned |= g.assigned;
             have->hands |= g.hands;
+            have->renamed &= g.renamed;
             return grew;
         }
         if (c > 0) break;
@@ -311,7 +313,7 @@ static bool add_one_global(Iron_BorrowSummary *s, const Iron_Node *global_decl, 
         ((Iron_BorrowGlobal *)set)[i].assigned = true;
         return true;
     }
-    Iron_BorrowGlobal g = { name, global_decl, NULL, assigned, 0 };
+    Iron_BorrowGlobal g = { .name = name, .decl = global_decl, .assigned = assigned };
     DeclShape shape;
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
@@ -327,7 +329,7 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
                                             Iron_Arena *arena) {
     name = name ? global_decl_names(global_decl, name, strlen(name)) : NULL;
     if (!s || !name || iron_borrow_global_is_guarded(global_decl, name)) return false;
-    Iron_BorrowGlobal g = { name, global_decl, NULL, false, 0 };
+    Iron_BorrowGlobal g = { .name = name, .decl = global_decl };
     DeclShape shape;
     if (toucher && decl_shape(toucher, &shape) && shape.name) {
         char label[256];
@@ -337,11 +339,19 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
     return add_global(&s->changed_globals, &s->changed_global_count, g, arena);
 }
 
-bool iron_borrow_summary_add_far_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                        Iron_Arena *arena) {
+bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                           const Iron_Node *writer, Iron_Arena *arena) {
+    if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
     Iron_BorrowGlobal far = *g;
     far.hands = 0;
-    return s && add_global(&s->changed_globals, &s->changed_global_count, far, arena);
+    far.renamed = true;
+    DeclShape shape;
+    if (!far.in && writer && decl_shape(writer, &shape) && shape.name) {
+        char label[256];
+        decl_label(&shape, label, sizeof(label));
+        far.in = summary_string(arena, label, strlen(label));
+    }
+    return add_global(&s->changed_globals, &s->changed_global_count, far, arena);
 }
 
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
@@ -1623,8 +1633,8 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
         bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
-        Iron_BorrowGlobal g = { summary_string(h->arena, start, (size_t)(p - start)), decl,
-                                NULL, write && library, 0 };
+        Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
+                                .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {
             if (!either) continue;
             g.decl = NULL;

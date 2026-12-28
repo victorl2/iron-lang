@@ -1,0 +1,26 @@
+-- B7: the same through a function given the handle, twice removed (#3664, #1731).
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+val g = shared Cell(0)
+
+func poke(c: shared Cell) { c.v = 3 }
+
+func relay(c: shared Cell) {
+    val d = c
+    poke(d)
+}
+
+//iron:borrow
+func set() { relay(g) }
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        println("{g.v}")
+    }
+    set()
+    await t
+}

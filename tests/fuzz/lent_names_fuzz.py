@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Values lent to a task under one name and written under another (#3494).
 
-    lent_names_fuzz.py run  IRONC OUTDIR FIRST COUNT [-jN]
-    lent_names_fuzz.py show SEED [--loops N]
+    lent_names_fuzz.py run  IRONC OUTDIR FIRST COUNT [-jN] [--renamed]
+    lent_names_fuzz.py show SEED [--loops N] [--renamed]
 
 A task may use a value of the code that started it through a checked
 pointer, a list parameter, a `var` parameter, a loop variable, a `shared`
@@ -26,6 +26,18 @@ a pointer in a local that is assigned under a
 condition or a list of pointers may be any of those stored), `name` when the
 rule that compares a name with itself refuses it, `rule` when an error of
 another rule does, and `strict` otherwise, which fails too.
+
+`--renamed` (#3664) writes other programs, from a random stream of their
+own. The first writing has one function that writes a global, and it names
+the global, so what a function writes through a handle read from a global
+was never asked. Here a body copies handles of globals and new objects to
+locals, fields and results, gives them away again, links and writes them;
+it stands in a function, beside the task, in the task or in a function the
+task calls. The model runs it on the objects themselves. A refused program
+without a race is `coarse` when some handle the body writes and a global are
+connected by any of its statements in any order, `type` when the rule that
+compares handles by the type of their object refuses it, and `strict`
+otherwise.
 """
 import os
 import random
@@ -452,6 +464,314 @@ class Run:
         return out
 
 
+# --------------------------------------------- handles of globals, renamed
+
+NODES = '''object Node {
+    var v: Int
+    var next: shared Node?
+    init(v: Int) {
+        self.v = v
+        self.next = null
+    }
+    func bump() { self.v = self.v + 1 }
+    func child() -> shared Node {
+        val n = self.next
+        if n != null { return n }
+        return shared Node(0)
+    }
+}
+
+object Two {
+    var a: shared Node
+    var b: shared Node
+    init(a: shared Node, b: shared Node) {
+        self.a = a
+        self.b = b
+    }
+    func set_b(x: shared Node) { self.b = x }
+}
+
+func chain() -> shared Node {
+    val n = shared Node(1)
+    n.next = shared Node(2)
+    return n
+}
+
+val G = chain()
+val H = chain()
+val K = Two(shared Node(3), shared Node(4))
+
+func get_g() -> shared Node { return G }
+func same(x: shared Node) -> shared Node { return x }
+func child_of(x: shared Node) -> shared Node { return x.child() }
+func pick(k: Int, x: shared Node, y: shared Node) -> shared Node {
+    if k == 0 { return x }
+    return y
+}
+func poke(x: shared Node) { x.v = 5 }
+func poke_twice(x: shared Node) {
+    val y = x
+    poke(y)
+    y.bump()
+}
+func poke_child(x: shared Node) { x.child().v = 6 }
+func link(x: shared Node, y: shared Node) {
+    val z = x
+    z.next = y
+}
+func give(var x: shared Node, y: shared Node) { x = y }
+
+'''
+GLOBALS = ('G', 'H', 'K.a', 'K.b')
+READS = {'G': 'G.v', 'H': 'H.v', 'K.a': 'K.a.v', 'K.b': 'K.b.v', 'G.child': 'G.child().v'}
+WRITES = {'field': '{}.v = 7', 'bump': '{}.bump()', 'poke': 'poke({})', 'twice': 'poke_twice({})',
+          'child': 'poke_child({})', 'childv': '{}.child().v = 8'}
+
+
+class Renamed:
+    """One program: where the body stands, what the other side reads, the body."""
+
+    def __init__(self, seed):
+        self.r = random.Random(seed * 15485863 + 3664)
+        self.count = 0
+        self.where = self.r.choice(['set', 'set', 'set', 'owner', 'task', 'task_set', 'late'])
+        self.reads = self.r.sample(sorted(READS), self.r.choice([1, 1, 2]))
+        self.wild = self.r.choice([0.15, 0.3, 0.5])   # how often a source is a global
+        self.body = self.block([], [], self.r.randint(3, 7), 0)
+        self.tags = ['at_' + self.where]
+
+    def new(self, stem):
+        self.count += 1
+        return f'{stem}{self.count}'
+
+    def source(self, xs, ps):
+        r = self.r
+        if r.random() < self.wild:
+            return r.choice([('global', g) for g in GLOBALS] + [('get_g',)])
+        kinds = ['new', 'new'] + (['name', 'name', 'same', 'child', 'child_of', 'pick'] if xs else []) + \
+                (['part', 'part'] if ps else [])
+        k = r.choice(kinds)
+        if k == 'part':
+            return ('part', r.choice(ps), r.choice('ab'))
+        if k == 'pick':
+            return ('pick', r.choice(xs), r.choice(xs))
+        return (k,) if k == 'new' else (k, r.choice(xs))
+
+    def block(self, xs, ps, size, depth):
+        r, out, xs, ps = self.r, [], list(xs), list(ps)
+        for _ in range(size):
+            kinds = ['var', 'var', 'var'] if len(xs) < 4 else []
+            if xs:
+                kinds += ['assign', 'assign', 'write', 'write', 'link', 'give', 'pair']
+            if ps:
+                kinds += ['put', 'set_b', 'write_part', 'write_part']
+            if depth < 2 and xs:
+                kinds += ['if', 'loop']
+            k = r.choice(kinds)
+            if k == 'var':
+                src = self.source(xs, ps)
+                xs.append(self.new('x'))
+                out.append(('var', xs[-1], src))
+            elif k == 'assign':
+                out.append(('assign', r.choice(xs), self.source(xs, ps)))
+            elif k == 'write':
+                out.append(('write', r.choice(xs), r.choice(sorted(WRITES))))
+            elif k == 'link':
+                out.append(('link', r.choice(xs), r.choice(xs), self.r.random() < 0.5))
+            elif k == 'give':
+                out.append(('give', r.choice(xs), self.source(xs, ps)))
+            elif k == 'pair':
+                a, b = r.choice(xs), r.choice(xs)
+                ps.append(self.new('p'))
+                out.append(('pair', ps[-1], a, b))
+            elif k == 'put':
+                out.append(('put', r.choice(ps), r.choice('ab'), self.source(xs, ps)))
+            elif k == 'set_b':
+                out.append(('set_b', r.choice(ps), r.choice(xs)))
+            elif k == 'write_part':
+                out.append(('write', f'{r.choice(ps)}.{r.choice("ab")}', r.choice(sorted(WRITES))))
+            elif k == 'if':
+                out.append(('if', self.block(xs, ps, r.randint(1, 2), depth + 1),
+                            self.block(xs, ps, r.randint(1, 2), depth + 1) if r.random() < 0.5 else []))
+            else:
+                out.append(('loop', self.block(xs, ps, r.randint(1, 3), depth + 1)))
+        return out
+
+    # as Iron
+
+    def text(self, src):
+        k = src[0]
+        return {'new': 'shared Node(9)', 'get_g': 'get_g()'}.get(k) or \
+            {'global': '{}', 'name': '{}', 'same': 'same({})', 'child': '{}.child()', 'child_of': 'child_of({})',
+             'pick': 'pick(k, {}, {})', 'part': '{}.{}'}[k].format(*src[1:])
+
+    def lines(self, body, pad):
+        out = []
+        for s in body:
+            k = s[0]
+            if k == 'var':
+                out.append(f'{pad}var {s[1]} = {self.text(s[2])}')
+            elif k == 'assign':
+                out.append(f'{pad}{s[1]} = {self.text(s[2])}')
+            elif k == 'write':
+                out.append(pad + WRITES[s[2]].format(s[1]))
+            elif k == 'link':
+                out.append(f'{pad}link({s[1]}, {s[2]})' if s[3] else f'{pad}{s[1]}.next = {s[2]}')
+            elif k == 'give':
+                out.append(f'{pad}give({s[1]}, {self.text(s[2])})')
+            elif k == 'pair':
+                out.append(f'{pad}var {s[1]} = Two({s[2]}, {s[3]})')
+            elif k == 'put':
+                out.append(f'{pad}{s[1]}.{s[2]} = {self.text(s[3])}')
+            elif k == 'set_b':
+                out.append(f'{pad}{s[1]}.set_b({s[2]})')
+            elif k == 'if':
+                out += [pad + 'if k == 0 {'] + self.lines(s[1], pad + '    ')
+                out += ([pad + '} else {'] + self.lines(s[2], pad + '    ') if s[2] else []) + [pad + '}']
+            else:
+                out += [pad + 'for i in range(2) {'] + self.lines(s[1], pad + '    ') + [pad + '}']
+        return out
+
+    def render(self, loops=0):
+        head = f'for k in range({loops or 2}) ' + '{'
+        reads = ['    acc += ' + READS[r] for r in self.reads]
+        body = self.lines(self.body, '    ')
+        fn = [] if self.where in ('owner', 'task') else ['func set(k: Int) {'] + body + ['}', '']
+        call = ['    set(k)'] if fn else body
+        inner, outer = (call, reads) if self.where.startswith('task') else (reads, call)
+        out = fn + ['//iron:borrow', 'func main() {', '    var acc = 0', '    val t = spawn("t") {',
+                    '        var acc = 0', '        ' + head] + ['        ' + ln for ln in inner] + \
+            ['        }', '        println("{acc >= 0}")', '    }']
+        beside = ['    ' + head] + ['    ' + ln for ln in outer] + ['    }']
+        out += ['    await t'] + beside if self.where == 'late' else beside + ['    await t']
+        return NODES + '\n'.join(out + ['    println("{acc >= 0}")', '}']) + '\n'
+
+    # the run: a node is [next or None]; its number is its place in `nodes`
+
+    def run(self, k):
+        nodes = []
+
+        def node(nxt=None):
+            nodes.append(nxt)
+            return len(nodes) - 1
+
+        def chain():
+            return node(node())
+
+        written = set()
+
+        def child(n):
+            return nodes[n] if nodes[n] is not None else node()
+
+        def put_next(x, y):
+            nodes[x] = y
+            written.add((x, 'next'))
+
+        heap = {'G': chain(), 'H': chain(), 'K.a': node(), 'K.b': node()}
+        read = set()
+        for r in self.reads:
+            g = heap[r.split('.child')[0]]
+            read |= {(g, 'next'), (nodes[g], 'v')} if 'child' in r else {(g, 'v')}
+
+        def value(src, env):
+            kind = src[0]
+            if kind == 'new':
+                return node()
+            if kind in ('global', 'get_g'):
+                return heap[src[1] if kind == 'global' else 'G']
+            if kind == 'part':
+                return env[f'{src[1]}.{src[2]}']
+            if kind == 'pick':
+                return env[src[1] if k == 0 else src[2]]
+            return child(env[src[1]]) if kind.startswith('child') else env[src[1]]
+
+        def go(body, env):
+            for s in body:
+                kind = s[0]
+                if kind in ('var', 'assign', 'give'):
+                    env[s[1]] = value(s[2], env)
+                elif kind == 'write':
+                    n = env[s[1]]
+                    written.add((child(n) if s[2].startswith('child') else n, 'v'))
+                elif kind == 'link':
+                    put_next(env[s[1]], env[s[2]])
+                elif kind == 'pair':
+                    env[s[1] + '.a'], env[s[1] + '.b'] = env[s[2]], env[s[3]]
+                elif kind == 'put':
+                    env[f'{s[1]}.{s[2]}'] = value(s[3], env)
+                elif kind == 'set_b':
+                    env[s[1] + '.b'] = env[s[2]]
+                elif kind == 'if':
+                    go(s[1] if k == 0 else s[2], env)
+                else:
+                    for _ in range(2):
+                        go(s[1], env)
+
+        go(self.body, {})
+        # What the other side reads through a link the body made is reached
+        # through a node of a global, whose link the body then wrote.
+        return sorted(written & read)
+
+    def races(self):
+        return [] if self.where == 'late' else self.run(0) + self.run(1)
+
+    def connected(self):
+        """Is a handle that is written tied to a global by any statement?"""
+        tie = {}
+
+        def top(x):
+            while tie.setdefault(x, x) != x:
+                x = tie[x]
+            return x
+
+        hit = []
+
+        def src(s):
+            return [] if s[0] == 'new' else ['*'] if s[0] in ('global', 'get_g') else list(s[1:2 if s[0] != 'pick' else 3])
+
+        def go(body):
+            for s in body:
+                if s[0] in ('var', 'assign', 'give', 'put'):
+                    for x in src(s[-1]):
+                        tie[top(s[1])] = top(x)
+                elif s[0] in ('link', 'pair', 'set_b'):
+                    for x in s[2:4] if s[0] == 'pair' else s[2:3]:
+                        tie[top(s[1])] = top(x)
+                    if s[0] == 'link':
+                        hit.append(s[1])
+                elif s[0] == 'write':
+                    hit.append(s[1].split('.')[0])
+                elif s[0] in ('if', 'loop'):
+                    for b in s[1:]:
+                        go(b)
+
+        go(self.body)
+        return self.where != 'late' and any(top(h) == top('*') for h in hit)
+
+
+def one_renamed(job):
+    ironc, outdir, seed = job
+    prog = Renamed(seed)
+    path = os.path.join(outdir, f'renamed{seed}.iron')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(prog.render())
+    racy = prog.races()
+    got, why = check(ironc, path)
+    if got == 'other':
+        status = 'rule' if 'E0377' in why else 'other'
+    elif got == 'accept':
+        status = 'MISSED' if racy else 'ok'
+    elif racy:
+        status = 'race'
+    elif 'so the checker cannot tell it' in why or 'which cannot cross threads' in why:
+        status = 'type'
+    else:
+        status = 'coarse' if prog.connected() else 'strict'
+    if status not in ('MISSED', 'strict', 'other'):
+        os.remove(path)
+    return seed, status, why, racy[:2], prog.tags
+
+
 # --------------------------------------------------------------- the runs
 
 def check(ironc, path):
@@ -489,12 +809,12 @@ def one(job):
     return seed, status, why, racy[:2], prog.tags
 
 
-def run(ironc, outdir, seeds, jobs):
+def run(ironc, outdir, seeds, jobs, job=one):
     from concurrent.futures import ProcessPoolExecutor
     os.makedirs(outdir, exist_ok=True)
     work = [(ironc, outdir, s) for s in seeds]
     with ProcessPoolExecutor(jobs) as pool:
-        results = list(pool.map(one, work, chunksize=8))
+        results = list(pool.map(job, work, chunksize=8))
     tot, bad = {}, 0
     with open(os.path.join(outdir, 'verdicts.txt'), 'w', encoding='utf-8') as log:
         for seed, status, why, racy, tags in results:
@@ -514,6 +834,11 @@ def run(ironc, outdir, seeds, jobs):
 def main(argv):
     if len(argv) >= 3 and argv[1] == 'show':
         loops = int(argv[argv.index('--loops') + 1]) if '--loops' in argv else 0
+        if '--renamed' in argv:
+            prog = Renamed(int(argv[2]))
+            print(prog.render(loops))
+            print('-- races:', prog.races(), 'connected:', prog.connected(), file=sys.stderr)
+            return 0
         prog = Gen(int(argv[2])).program()
         print(render(prog, loops))
         print('-- races:', Run(prog).races(), file=sys.stderr)
@@ -521,7 +846,8 @@ def main(argv):
     if len(argv) >= 6 and argv[1] == 'run':
         jobs = next((int(a[2:]) for a in argv if a.startswith('-j')), 1)
         first = int(argv[4])
-        return run(os.path.abspath(argv[2]), argv[3], range(first, first + int(argv[5])), jobs)
+        return run(os.path.abspath(argv[2]), argv[3], range(first, first + int(argv[5])), jobs,
+                   one_renamed if '--renamed' in argv else one)
     print(__doc__)
     return 2
 

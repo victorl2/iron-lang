@@ -134,6 +134,11 @@ typedef struct Iron_BorrowGlobal {
      * as a whole (`g = v`), not only a field or an element of it. Inferred
      * only: a declared summary and a stub leave it false. */
     bool             assigned;
+    /* In `changed_globals`: the writes known are of an object the global
+     * shares, all under another name (#3664). What every build says of the
+     * turns of a parallel `for` leaves them out: each turn may write an
+     * object of its own. Inferred only. */
+    bool             renamed;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
 } Iron_BorrowGlobal;
@@ -353,10 +358,10 @@ bool iron_borrow_summary_add_global(Iron_BorrowSummary *s, const Iron_Node *glob
 bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_Node *global_decl,
                                             const char *name, const Iron_Node *toucher,
                                             Iron_Arena *arena);
-/* A global with no declaration here, as a callee's summary names it, is
- * written under another name. */
-bool iron_borrow_summary_add_far_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                        Iron_Arena *arena);
+/* `writer` changes an object the global `g` shares under another name. The
+ * global may be a library's, which has no declaration here. */
+bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                           const Iron_Node *writer, Iron_Arena *arena);
 /* What the parameter leaves in `self` goes under `field` (NULL: any). */
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */

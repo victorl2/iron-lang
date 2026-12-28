@@ -5518,8 +5518,9 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
         hmput(c->seen_idents, (const Iron_Node *)root, 1);
         report_global(c, g, root->name, node->span, true);
     }
-    /* One under another name is the task's as `g.v = 3` is. */
-    const RenamedWrite *renamed = renamed_writes(c, node);
+    /* One under another name is the task's as `g.v = 3` is. Each turn of a
+     * loop may write an object of its own that way. */
+    const RenamedWrite *renamed = c->turn ? NULL : renamed_writes(c, node);
     for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
         report_global(c, renamed[i].global, renamed[i].name, node->span, true);
 }
@@ -5713,7 +5714,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         const Iron_BorrowGlobal *set = summary_globals(s, pass);
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++)
-            if (!set[i].decl || !type_lock_free(global_type(set[i].decl, set[i].name))) {
+            if (!set[i].renamed && (!set[i].decl || !type_lock_free(global_type(set[i].decl, set[i].name)))) {
                 t->ordered = true;
                 return;
             }
@@ -5726,7 +5727,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (pass == 2 && summary_writes_too(s, g)) continue;
+            if (pass == 2 && (g->renamed || summary_writes_too(s, g))) continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
