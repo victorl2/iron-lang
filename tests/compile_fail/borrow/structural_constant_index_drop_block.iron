@@ -1,0 +1,16 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The `drop` block of an element that the change ends turns the list.
+var G: [[D]] = []
+object D {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { if G.len() > 5 { G.reverse() } }
+}
+//iron:borrow
+func main() {
+    G.push([D(1), D(2)])
+    G.push([D(3)])
+    for x in G[0] {
+        G[1].clear()
+    }
+}

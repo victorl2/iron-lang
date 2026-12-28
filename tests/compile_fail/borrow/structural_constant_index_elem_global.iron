@@ -1,0 +1,13 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. An element is replaced under a loop over a list of a global, which another task may reach.
+object Side {
+    var px: [String]
+    init(a: String) { self.px = [a + "1", a + "2"] }
+}
+var b: [Side] = [Side("a"), Side("b")]
+//iron:borrow
+func main() {
+    for p in b[0].px {
+        b[1].px[1] = p + "z"
+    }
+}

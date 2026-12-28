@@ -1,0 +1,11 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The list is turned after the change: the next round changes the list the loop reads.
+//iron:borrow
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        books[1].push(x)
+        books.reverse()
+    }
+    println("{books.len()}")
+}

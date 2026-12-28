@@ -1,0 +1,11 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. `insert(0, ..)` moves the elements on the way back to the top of the loop.
+//iron:borrow
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        books[1].push(x)
+        books.insert(0, [x])
+    }
+    println("{books.len()}")
+}
