@@ -30,7 +30,8 @@ A `Result` is handled with `match`, or with one of its four methods:
 stops the program on an `Err`, for a failure that is a bug). There is no
 form that passes an error on to the caller yet: a function that cannot
 handle an `Err` returns it from the `Err` arm of its `match`. A `Result`
-that a statement ignores warns (`W0620`); `val _ = call()` ignores it on
+that a statement ignores<!-- unreleased -->, that a task returns and nothing awaits, or
+whose name is never read<!-- /unreleased --> warns (`W0620`); `val _ = call()` ignores it on
 purpose, with the reason in a comment, and a build can be told to stop on
 any warning (`--warnings-as-errors`, or `warnings_as_errors = "on"` in
 `iron.toml`).

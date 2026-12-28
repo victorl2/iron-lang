@@ -9701,6 +9701,13 @@ static bool is_prelude_result(const Iron_Type *t) {
     return iron_stdlib_origin_classify(t->enu.decl->span.filename) != 0;
 }
 
+bool iron_type_carries_result(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "IronTaskHandle") == 0)
+        t = t->object.elem;
+    return is_prelude_result(t);
+}
+
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 
 /* The error type of a function result that is a Result, else NULL. */
@@ -16559,6 +16566,25 @@ static void check_match_arm_value(TypeCtx *ctx, Iron_AssignStmt *as) {
 
 static void check_stmt_node(TypeCtx *ctx, Iron_Node *node);
 
+/* W0620, once for a place: the body of a generic function is checked once
+ * for each instance, and each names another Result. The first one is kept.
+ * `fmt` takes the type. */
+static void warn_result_lost(TypeCtx *ctx, Iron_Span span, const char *fmt, const Iron_Type *type,
+                             const char *help) {
+    for (int i = 0; i < ctx->diags->count; i++) {
+        const Iron_Diagnostic *o = &ctx->diags->items[i];
+        if (o->code == IRON_WARN_RESULT_DISCARDED && o->level == IRON_DIAG_WARNING &&
+            o->span.line == span.line && o->span.col == span.col &&
+            o->span.end_line == span.end_line && o->span.end_col == span.end_col &&
+            (o->span.filename == span.filename ||
+             (o->span.filename && span.filename && strcmp(o->span.filename, span.filename) == 0)))
+            return;
+    }
+    char msg[512];
+    snprintf(msg, sizeof(msg), fmt, iron_type_to_string(type, ctx->arena));
+    emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, span, msg, help);
+}
+
 /* Every statement is checked here, for the rules of "Field paths": a
  * `defer` and a `spawn` body run later, a loop body runs again, and a
  * binding of a value with a `copy` or a `drop` block runs it. */
@@ -19304,6 +19330,17 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 /* no `return value`: the task returns nothing (lowered as a
                  * void function) and its handle is a Task[Void] */
                 ss->result_type = body_ret;
+                /* A task without a handle: nothing can await it, and the
+                 * failure it returns is lost (#3274). A handle that is bound
+                 * and never awaited is iron_unread_result_check's. */
+                if (!ss->handle_name && iron_type_carries_result(body_ret)) {
+                    Iron_Span at = ss->span;
+                    at.end_line = at.line;
+                    at.end_col = at.col + 4;   /* `spawn` */
+                    warn_result_lost(ctx, at,
+                                     "nothing can await this task, so the '%s' it returns is "
+                                     "not used", body_ret, IRON_HELP_TASK_RESULT_LOST);
+                }
             }
             break;
         }
@@ -19328,32 +19365,18 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                  * carry is lost without a trace. Only Result; `val _ = e`
                  * is the way to drop one on purpose. */
                 Iron_Type *st = check_expr(ctx, node);
-                /* One warning for a statement: the body of a generic
-                 * function is checked once for each instance, and each
-                 * names another Result. The first one is kept. */
-                bool reported = !is_prelude_result(st);
-                for (int i = 0; i < ctx->diags->count && !reported; i++) {
-                    const Iron_Diagnostic *o = &ctx->diags->items[i];
-                    reported = o->code == IRON_WARN_RESULT_DISCARDED &&
-                               o->level == IRON_DIAG_WARNING &&
-                               o->span.line == node->span.line && o->span.col == node->span.col &&
-                               o->span.end_line == node->span.end_line &&
-                               o->span.end_col == node->span.end_col &&
-                               (o->span.filename == node->span.filename ||
-                                (o->span.filename && node->span.filename &&
-                                 strcmp(o->span.filename, node->span.filename) == 0));
-                }
-                if (!reported) {
+                if (is_prelude_result(st)) {
                     bool call = node->kind == IRON_NODE_CALL || node->kind == IRON_NODE_METHOD_CALL;
-                    char msg[512];
-                    snprintf(msg, sizeof(msg),
-                             call ? "the '%s' this call returns is not used"
-                                  : "this '%s' value is not used",
-                             iron_type_to_string(st, ctx->arena));
-                    emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, node->span, msg,
-                                 "an Err is dropped here without a trace: handle it with `match`, "
-                                 "`try` or `.expect(message)`, or write `val _ = ...` to discard "
-                                 "it on purpose");
+                    warn_result_lost(ctx, node->span,
+                                     call ? "the '%s' this call returns is not used"
+                                          : "this '%s' value is not used",
+                                     st, IRON_HELP_RESULT_LOST);
+                } else if (iron_type_carries_result(st) && node->kind != IRON_NODE_IDENT &&
+                           node->kind != IRON_NODE_FIELD_ACCESS && node->kind != IRON_NODE_INDEX) {
+                    /* A call that starts a task and gives its handle. */
+                    warn_result_lost(ctx, node->span,
+                                     "nothing awaits this task, so the '%s' it returns is not used",
+                                     st->object.elem, IRON_HELP_TASK_RESULT_LOST);
                 }
             }
             break;
