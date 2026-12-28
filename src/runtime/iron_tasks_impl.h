@@ -260,6 +260,7 @@ static iron_spin_t      s_idle_lock = IRON_SPIN_INIT;
 static Carrier         *s_idle;             /* the last to go idle first */
 static _Atomic int      s_nidle;
 static _Atomic int      s_nsearching;
+static _Atomic int      s_ncoming;          /* threads started that have not looked yet */
 static _Atomic bool     s_stopping;
 static _Atomic uint64_t s_live;             /* tasks started and not gone yet */
 static OsPark           s_stop_park = OS_PARK_INIT;
@@ -712,7 +713,14 @@ static void idle_take(Carrier *c) {
 static void carrier_wanted(void) {
     atomic_thread_fence(memory_order_seq_cst);
     iron_sched_point();
-    if (atomic_load(&s_nsearching) != 0) return;
+    if (atomic_load(&s_nsearching) != 0) {
+        /* While there are fewer carriers than processors, the tasks that are
+         * new do not wait until one thread after the other has come up: that
+         * takes milliseconds each when the machine is busy. */
+        if (atomic_load(&s_nidle) == 0 && atomic_load(&s_ncarriers) < s_carriers_base &&
+            (int64_t)atomic_load(&s_new.count) > atomic_load(&s_ncoming)) carrier_start(false);
+        return;
+    }
     if (atomic_load(&s_nidle) == 0 && atomic_load(&s_ncarriers) >= s_carriers_base) return;
 again:;
     int none = 0;
@@ -969,6 +977,7 @@ static void *carrier_main(void *arg) {
 #ifdef VT_TSAN
     c->fiber = __tsan_get_current_fiber();
 #endif
+    atomic_fetch_sub(&s_ncoming, 1);
     for (;;) {
         IronVt *v = carrier_pick(c);
         if (!v) {
@@ -1073,11 +1082,13 @@ static void carrier_start(bool searching) {
         atomic_store(&s_carriers[c->index], c);
     }
     vt_unlock(&s_carriers_lock);
+    atomic_fetch_add(&s_ncoming, 1);
     int rc = c->index < 0 ? EAGAIN : iron_thread_create(&c->thread, carrier_main, c);
     if (rc == 0) {
         VT_QUIET_END();
         return;
     }
+    atomic_fetch_sub(&s_ncoming, 1);
     if (c->index >= 0) atomic_store(&s_carriers[c->index], NULL);
     if (c->index == 0) iron_thread_start_failed("carrier of tasks", NULL, rc);
     vt_lock(&s_carriers_lock);
@@ -1361,6 +1372,7 @@ void iron_tasks_shutdown(void) {
     s_timers_cap = 0;
     atomic_store(&s_ncarriers, 0);
     atomic_store(&s_nsearching, 0);
+    atomic_store(&s_ncoming, 0);
     atomic_store(&s_monitor_sleeps, false);
     s_monitor_park.token = false;
     s_stop_park.token = false;

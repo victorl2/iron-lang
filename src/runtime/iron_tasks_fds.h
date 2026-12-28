@@ -11,6 +11,7 @@
  * woke the other still watches, and nobody has to be woken for that. Busy
  * carriers look between two tasks, and the monitor when all of them stay in
  * theirs. */
+#include <limits.h>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -137,6 +138,8 @@ static void fds_look(bool now) {
     VT_QUIET_BEGIN();
     int n = epoll_wait(atomic_load(&s_fd_set), evs, FD_BATCH, 0);
     VT_QUIET_END();
+    /* The bell is for a carrier that sleeps in the set, and rings once. */
+    for (int i = 0; i < n; i++) if (evs[i].data.u64 == FD_BELL) fds_ring();
     if (n > 0) fds_told(evs, n);
 }
 
