@@ -1130,13 +1130,33 @@ static const char *notes_of(const char *s, const char *stop) {
     return stop;
 }
 
+/* Past the declaration that spells the types of a line of changes, when the
+ * text goes on with one. */
+static const char *past_types(const char *s, const char *stop) {
+    static const char k_types[] = "func __iron_changes_types_";
+    size_t n = sizeof(k_types) - 1;
+    while ((size_t)(stop - s) > n && memcmp(s, k_types, n) == 0)
+        for (int line = 0; line < 2 && s < stop; line++) {
+            const char *end = memchr(s, '\n', (size_t)(stop - s));
+            s = end ? end + 1 : stop;
+        }
+    return s;
+}
+
 /* Does the interface x of a slice say what y does? It may say more: that a
  * function changes anything (`all unlisted`) where the program knows what, or
- * that nothing (then y has no such line). */
+ * that nothing (then y has no such line). The first names no types, so the
+ * two then differ in the declaration that spells those of the line too. */
 static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
     static const char k_changes[] = "//iron:changes ";
     const char *x_stop = x + xn, *y_stop = y + yn;
-    while (x < x_stop && y < y_stop) {
+    bool wider = false;
+    for (;;) {
+        if (wider) {
+            x = past_types(x, x_stop);
+            y = past_types(y, y_stop);
+        }
+        if (x >= x_stop || y >= y_stop) break;
         const char *xl = memchr(x, '\n', (size_t)(x_stop - x));
         const char *yl = memchr(y, '\n', (size_t)(y_stop - y));
         if (!xl) xl = x_stop;
@@ -1155,7 +1175,7 @@ static bool says_it(const char *x, size_t xn, const char *y, size_t yn) {
             static const char k_more[] = " unlisted";
             bool more = (size_t)(notes - x) >= sizeof(k_more) - 1 &&
                         memcmp(notes - (sizeof(k_more) - 1), k_more, sizeof(k_more) - 1) == 0;
-            if (more) { xs = notes; ys = notes_of(y, yl); }
+            if (more) { wider = true; xs = notes; ys = notes_of(y, yl); }
         }
         if (xl - xs != yl - ys || memcmp(xs, ys, (size_t)(xl - xs)) != 0) return false;
         x = xl < x_stop ? xl + 1 : x_stop;
