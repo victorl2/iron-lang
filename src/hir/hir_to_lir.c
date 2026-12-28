@@ -18194,6 +18194,7 @@ cleanup:
     hmfree(ctx.view_subjects);
     hmfree(ctx.view_subject_places);
     hmfree(ctx.view_vars);
+    arrfree(ctx.try_hoists);
     hmfree(ctx.lambda_lent_params);
     hmfree(ctx.for_vars_kept);
     hmfree(ctx.view_keep_rounds);

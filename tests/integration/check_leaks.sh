@@ -77,6 +77,7 @@ done
 # instructions that inlining or keep_move took away, chains of fused
 # stages, columns, channels and closures, and a program whose error is
 # found by the lowering.
+# The last two: values waiting for a `try`, and the check of take().
 builds=(
     "tests/integration/borrow_accept/map_drop_sibling.iron 0"
     "tests/integration/borrow_accept/threadsafe.iron 0"
@@ -88,6 +89,8 @@ builds=(
     "tests/integration/v4/regressions/channel_interface_element.iron 0"
     "tests/integration/v4/regressions/closure_capture_paths.iron 0"
     "tests/integration/try_position/slice_before_try.iron 1"
+    "tests/integration/v4/try/try_positions.iron 0"
+    "tests/compile_fail/take_in_defer.iron 1"
 )
 for entry in "${builds[@]}"; do
     file="${entry% *}"
