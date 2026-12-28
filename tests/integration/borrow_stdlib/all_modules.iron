@@ -14,6 +14,7 @@ import websocket
 import url
 import decimal
 import compress
+import binary
 import regex
 import json
 import crypto

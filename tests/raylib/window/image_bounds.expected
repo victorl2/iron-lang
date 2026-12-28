@@ -1,0 +1,17 @@
+text 92x40 png true
+drawn into 64x64
+text 0x0 png false
+drawn into 64x64
+text 0x0 png false
+drawn into 64x64
+text 0x0 png false
+drawn into 64x64
+text 0x0 png false
+drawn into 64x64
+text 0x0 png false
+drawn into 64x64
+no text 0x0
+texture 64x64 levels 1
+cubemap true side 8 levels 4
+cross true side 8
+refused false false
