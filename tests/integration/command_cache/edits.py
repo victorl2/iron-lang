@@ -11,7 +11,7 @@ exit status, the same text and, for a build, the same program.
 A second run with nothing changed has to use the kept result, so the test
 fails too when the cache stops working.
 
-Usage: edits.py IRON_BIN CORPUS_DIR [--packages N] [--steps N] [--seed N]
+Usage: edits.py IRON_BIN CORPUS_DIR [--packages N] [--steps N] [--seed N] [--sanitized]
 """
 import argparse, hashlib, os, pathlib, platform, random, re, shutil, subprocess, sys, tempfile
 
@@ -298,8 +298,10 @@ def main():
     ap.add_argument('--packages', type=int, default=4)
     ap.add_argument('--steps', type=int, default=12)
     ap.add_argument('--seed', type=int, default=3515)
+    ap.add_argument('--sanitized', action='store_true',
+                    help='the compiler is a sanitizer build made with -DIRON_RESULT_CACHE_SANITIZED')
     a = ap.parse_args()
-    why = no_cache_here(a.iron)
+    why = None if a.sanitized else no_cache_here(a.iron)
     if why:
         print(f'command_cache edits OK (skipped: {why})')
         return
