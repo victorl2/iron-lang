@@ -1,0 +1,225 @@
+-- regex_engines.iron: the engine of the regex module beside the one in C
+-- that it was written after (src/stdlib/iron_regex.c), on patterns and texts
+-- made at random from pieces of the syntax, as tests/fuzz/regex/fuzz_regex.c
+-- makes them (#3396). One pattern in four is pieces in any order, most of
+-- which are refused. One in four is a part of varying length, a literal and
+-- more, which the search reads back from the literal, with groups that one
+-- pass can fill. The others grow by what the engine in C accepts. The two give
+-- the same error at the same place, or the same matches with the same groups;
+-- and the simulation alone gives them too.
+--
+--     regex_engines COUNT SEED
+import atomic
+import encoding
+import os
+import regex
+
+val PIECES = [
+    "a", "b", "ab", "a", "b", ".", ".*", "x", "0", " ", "\n", "\xC3\xA9", "\xE2\x82\xAC", "(", ")", "(?:", ")", "|", "|",
+    "*", "+", "?", "*?", "+?", "??", "\{2}", "\{1,3}", "\{0,2}?", "\{2,}", "\{30}", "[ab]", "[^a]", "[a-z0-9]", "[^\\w]", "[",
+    "]", "^", "$", "\\b", "\\B", "\\A", "\\z", "\\d", "\\w", "\\s", "\\D", "\\W", "\\S", "\\pL", "\\p\{Lu}", "\\P\{N}",
+    "(?i)", "(?m)", "(?s)", "(?x)", "(?i:", "(?m:", "(?<n>", "\\x41", "\\xe9", "\\x\{20AC}", "\\", "\{", "}", "-", "#",
+    "[[:alpha:]]", "[[:^digit:]a]", "\\1", "(?=", "svc-", "ms=[89]", "\\.", "(?P<name>", "(?-i)", "(?i-s:", "[\\d-x]", "[b-a]",
+    "\\p\{Greek}", "\\p\{^L}", "[\\pN_]", "\\Q", "(?i)k", "(?i)\xC3\xA9", "\{1001}", "\{3,1}", ",", "&&", "\xFF",
+    "(?:^|a)+", "(?:a|$)*", "(?:\\b|a|b)+", "(?:\\B|a)*?", "(?:|a)+", "(?m:^|a|\n)+", "(?:a*|b)*", "(?:a?$|b)+"]
+val TEXTS = [
+    "a", "b", "ab", "aab", "x", "0", " ", "\n", "_", "\xC3\xA9", "\xE2\x82\xAC", "\xC3", "\xA9", "\xFF", "\xF0\x9F\x98\x80",
+    "A", "B", "svc-", "ms=8", "ms=", ".", "\xE2\x82", "aaaaaaaaaaaaaaaaaaaaaaaa", "K", "k", "\xE2\x84\xAA"]
+
+-- Patterns around a literal, and what their texts are made of.
+val HEADS = [
+    "[a-z]+", "\\w+", "[0-9]+", "(\\w+)", "([a-z]+)([0-9]?)", "\\b\\w+", "^[^=]*", "(?:ab|a)+", "[^-]*", "(a|ab)(b?)",
+    "(?:\\pL|0)+", "x?", "(?i:k)+", "[^a]+?", "(?m:^)\\w*", "([a-z])*", "\\B[a-z]+", "(?s:.)*"]
+val MIDS = ["=", " trace", "ms=", "-", "::", "=[89]", "\xC3\xA9", "(?i:svc)", "==", "(=)", "[=-]", "=\\b"]
+val TAILS = [
+    "[a-z]+", "(\\w+)-([0-9]+)", "\\w*\\b", "(a|b)*", "([a-z]+)?=?", "$", ".*", "(a*)(b*)c?", "([0-9]\{2})", "(?:(a)|(b))+",
+    "", "(a|ab)(b|)", "((a)|b)+?", "(\\d*)(\\w)", "[^=]*=", "(?:(a+)b)*"]
+val WORDS = [
+    "a", "ab", "b", "k", "K", "=", "=", "-", " trace", "ms=", "svc", "SVC", "8", "17", "::", " ", "\n", "\xC3\xA9", "x", "_",
+    "aaaaaaaa", "\xC3", "abc=ab-12", "="]
+
+object Random {
+    var state: UInt64
+
+    init(seed: Int) { self.state = UInt64(seed * 0x1E3779B97F4A7C15) | 1 }
+}
+
+patch object Random {
+    func pick(n: Int) -> Int {
+        self.state = self.state ^ (self.state << 13)
+        self.state = self.state ^ (self.state >> 7)
+        self.state = self.state ^ (self.state << 17)
+        return Int((self.state >> 20) & 0xFFFFFFFF) % n
+    }
+}
+
+func accepted(pattern: String, bytes: Bool) -> Bool {
+    val handle = RegexNative.compile(pattern, bytes)
+    if handle == 0 { return false }
+    RegexNative.free(handle)
+    return true
+}
+
+func grown(var random: Random, bytes: Bool) -> String {
+    var pattern = ""
+    for k in range(1 + random.pick(14)) {
+        var next = pattern + PIECES[random.pick(PIECES.len())]
+        val how = random.pick(8)
+        if how == 0 { next = "(" + pattern + ")" }
+        if how == 1 { next = "(?:" + pattern + ")" + PIECES[random.pick(PIECES.len())] }
+        if how == 2 { next = PIECES[random.pick(PIECES.len())] + pattern }
+        if accepted(next, bytes) { pattern = next }
+    }
+    return pattern
+}
+
+func around(var random: Random) -> String {
+    var pattern = HEADS[random.pick(HEADS.len())] + MIDS[random.pick(MIDS.len())]
+    if random.pick(3) == 0 { pattern = HEADS[random.pick(HEADS.len())] + pattern }
+    return pattern + TAILS[random.pick(TAILS.len())] + TAILS[random.pick(TAILS.len())]
+}
+
+func shown(slots: [Int]) -> String { return ",".join(slots.map(func(n: Int) -> String { return "{n}" })) }
+
+-- The slots of every match, by the engine in C.
+func by_c(handle: Int, text: Bytes, from: Int) -> [Int] {
+    var out: [Int] = []
+    var slots: [Int] = []
+    var more = RegexNative.captures(handle, text, false, from, 0, slots)
+    while more {
+        for n in slots { out.push(n) }
+        val start = slots[0]
+        val end = slots[1]
+        slots = []
+        more = RegexNative.captures(handle, text, true, start, end, slots)
+    }
+    return out
+}
+
+func refusal(pattern: String, bytes: Bool) -> String {
+    return match RegexEngine.compile(pattern, bytes) {
+        Result.Ok(_) -> ""
+        Result.Err(e) -> match e {
+            RegexError.Invalid(at, text) -> "1 {at} {text}"
+            RegexError.Unsupported(at, text) -> "2 {at} {text}"
+            RegexError.TooLarge(at, text) -> "3 {at} {text}"
+        }
+    }
+}
+
+func compare(pattern: String, bytes: Bool, text: Bytes, from: Int) -> String {
+    val handle = RegexNative.compile(pattern, bytes)
+    val error = refusal(pattern, bytes)
+    if handle == 0 {
+        val expected = "{RegexNative.error_kind()} {RegexNative.error_at()} {RegexNative.error_text()}"
+        if expected != error { return "the error: {expected}, and here: {error}" }
+        return "refused"
+    }
+    defer RegexNative.free(handle)
+    if error != "" { return "refused here only: {error}" }
+    val re = RegexEngine.compile(pattern, bytes).expect("a pattern")
+    val groups = RegexNative.group_count(handle)
+    if re.groups != groups { return "{groups} groups, and here {re.groups}" }
+    if re.group_index("n") != RegexNative.group_index(handle, "n") { return "the names of the groups" }
+    val expected = by_c(handle, text, from)
+    val n = 2 * groups + 2
+    val found = re.every(text, from, true, false)
+    if shown(found) != shown(expected) { return "{shown(expected)}, and here {shown(found)}" }
+    val slowly = re.every(text, from, true, true)
+    if shown(slowly) != shown(expected) { return "{shown(expected)}, and the simulation {shown(slowly)}" }
+    var spans: [Int] = []
+    for i in range(expected.len() / n) {
+        spans.push(expected[i * n])
+        spans.push(expected[i * n + 1])
+    }
+    val short = re.every(text, from, false, false)
+    if shown(short) != shown(spans) { return "{shown(spans)}, and the spans alone {shown(short)}" }
+    -- One search for each match, as find and find_after ask for them.
+    var single: [Int] = []
+    var m = re.span(text, false, from, 0)
+    while m != null {
+        single.push(m.start)
+        single.push(m.end)
+        m = re.span(text, true, m.start, m.end)
+    }
+    if shown(single) != shown(spans) { return "{shown(spans)}, and one by one {shown(single)}" }
+    val first = re.slots(text, from, true, false)
+    var start: [Int] = []
+    if expected.len() > 0 { for i in range(n) { start.push(expected[i]) } }
+    if shown(first) != shown(start) {
+        return "{shown(expected)}, and the first alone {shown(first)}"
+    }
+    if from == 0 and re.is_match(text) != (spans.len() > 0) { return "is_match" }
+    return ""
+}
+
+-- Twelve tasks search with one engine at once, more than it keeps places
+-- for, and each finds what one task alone finds.
+func together() -> Bool {
+    val re = RegexEngine.compile("(\\w+)=(\\w+)-([0-9]+)", false).expect("a pattern")
+    val text = "key=value-17 other=thing-4 = - x=y-0 \n".repeat(200)
+    val expected = shown(re.every(text.bytes(), 0, true, false))
+    val same = AtomicInt.new(0)
+    var tasks: [Task[Void]] = []
+    for i in range(12) {
+        var t = spawn("search") {
+            for round in range(20) {
+                if shown(re.every(text.bytes(), 0, true, false)) == expected { same.add(1) }
+            }
+        }
+        tasks.push(t.take())
+    }
+    while tasks.len() > 0 {
+        var t = tasks.pop()
+        await t
+    }
+    return same.get() == 240
+}
+
+func main(args: [String]) {
+    val count = args[0].to_int().expect("COUNT")
+    var random = Random(args[1].to_int().expect("SEED"))
+    var refused = 0
+    var failed = 0
+    for i in range(count) {
+        val bytes = random.pick(2) == 1
+        var p = ""
+        if i % 4 == 0 {
+            for k in range(1 + random.pick(12)) { p += PIECES[random.pick(PIECES.len())] }
+        } elif i % 4 == 1 {
+            p = around(random)
+        } else {
+            p = grown(random, bytes)
+        }
+        var text = StringBuilder.new()
+        val sparse = random.pick(4) == 0
+        for k in range(random.pick(40)) {
+            if i % 4 == 1 {
+                text.push_str(WORDS[random.pick(WORDS.len())])
+            } else {
+                text.push_str(TEXTS[random.pick(TEXTS.len())])
+            }
+            if sparse { text.push_str("~".repeat(random.pick(300))) }
+        }
+        val t = text.finish()
+        var from = 0
+        if random.pick(3) == 0 { from = random.pick(t.byte_len() + 1) }
+        val differs = compare(p, bytes, t, from)
+        if differs == "refused" {
+            refused += 1
+        } elif differs != "" {
+            failed += 1
+            if failed <= 20 {
+                println("pattern {Hex.encode(p)} bytes {bytes} from {from}\n  {p}\n  text {Hex.encode(t)}\n  {differs}")
+            }
+        }
+    }
+    var verdict = "OK"
+    if failed > 0 { verdict = "FAILED" }
+    println("regex engines {verdict}: {count} patterns, {refused} refused, {failed} differ")
+    if not together() {
+        println("regex engines FAILED: tasks that search at once")
+        OS.exit(1)
+    }
+    if failed > 0 { OS.exit(1) }
+}

@@ -1,0 +1,837 @@
+-- regex_program.iron -- the compiler of the regex module: a syntax tree to a
+-- program for a machine that reads bytes. A class of characters becomes the
+-- byte sequences that encode them, so text is never decoded and a byte that
+-- is not part of valid UTF-8 matches nothing. The literals of the pattern,
+-- runs of bytes that every match contains, are found here as well.
+
+val _RX_MAX_PROGRAM = 200000    -- instructions and transitions
+val _RX_MAX_SLOTS = 4000000     -- threads times positions per thread
+
+-- Kinds of instruction.
+val _RX_SET = 0         -- reads a byte: to trans[a .. a + b]
+val _RX_SPLIT = 1       -- goes on at a, and second at b
+val _RX_HOLDS = 2       -- goes on at a when one of the bits b holds
+val _RX_SAVE = 3        -- goes on at a, with the position in slot b
+val _RX_MATCH = 4
+
+//iron:caps none
+object RegexInst {
+    val op: Int32
+    val a: Int32
+    val b: Int32
+}
+
+-- On a byte in lo to hi, go to instruction `next`.
+//iron:caps none
+object RegexTrans {
+    val next: Int32
+    val lo: UInt8
+    val hi: UInt8
+}
+
+//iron:caps none
+nocopy object RegexProgramCode {
+    val insts: [RegexInst]
+    val trans: [RegexTrans]
+    val start: Int
+    val loop: Int           -- start, or else skip one byte and again
+    val sets: Int           -- _RX_SET instructions, and the match
+}
+
+-- Numbers of the engine fit in 32 bits: the program is limited.
+func _rx_int32(n: Int) -> Int32 { return n.to_int32_or(0) }
+
+-- ── Compiler ───────────────────────────────────────────────────────────────
+
+-- An edge of the automaton below, as one number: to << 16 | lo << 8 | hi.
+func _rx_edge(lo: Int, hi: Int, to: Int) -> Int { return (to << 16) | (lo << 8) | hi }
+
+-- A class of characters as the automaton of the byte sequences that encode
+-- them, without two nodes that do the same. Node 0 is the end.
+//iron:caps none
+nocopy object RegexDag {
+    var first: [Int]        -- by node: its edges are edges[first .. first + count]
+    var count: [Int]
+    var edges: [Int]
+    var full: [Int]         -- the node of any k continuation bytes, or 0
+    var root: [Int]         -- the edges of the lead bytes
+    var pending: [Int]      -- edges of the nodes being made
+
+    init() {
+        self.first = [0]
+        self.count = [0]
+        self.edges = []
+        self.full = [0, 0, 0, 0]
+        self.root = []
+        self.pending = []
+    }
+}
+
+patch object RegexDag {
+    -- The node with the pending edges from `base` on: an old one when there
+    -- is one.
+    func node(base: Int) -> Int {
+        val n = self.pending.len() - base
+        var found = 0
+        var i = self.first.len() - 1
+        while i > 0 and found == 0 {
+            if self.count[i] == n {
+                var k = 0
+                while k < n and self.edges[self.first[i] + k] == self.pending[base + k] { k += 1 }
+                if k == n { found = i }
+            }
+            i -= 1
+        }
+        if found == 0 {
+            found = self.first.len()
+            self.first.push(self.edges.len())
+            self.count.push(n)
+            for step in range(self.pending.len() - base) {
+                val k = base + step
+                self.edges.push(self.pending[k])
+            }
+        }
+        while self.pending.len() > base { self.pending.pop() }
+        return found
+    }
+
+    func pend(base: Int, lo: Int, hi: Int, to: Int) {
+        val last = self.pending.len() - 1
+        if last >= base {
+            val e = self.pending[last]
+            if (e >> 16) == to and (e & 0xFF) + 1 == lo {
+                self.pending[last] = _rx_edge((e >> 8) & 0xFF, hi, to)
+                return
+            }
+        }
+        self.pending.push(_rx_edge(lo, hi, to))
+    }
+
+    -- The node that reads the last `k` bytes of the characters of `r` that
+    -- lie in base to base + 64^k - 1. 0 when k is 0.
+    func tail(r: View[Int], base: Int, k: Int) -> Int {
+        if k == 0 { return 0 }
+        val span = 1 << (6 * (k - 1))
+        val from = self.pending.len()
+        val all = _rx_lo(r[0]) <= base and _rx_hi(r[0]) >= base + 64 * span - 1
+        if all {
+            if self.full[k] != 0 { return self.full[k] }
+            val to = self.tail(r, base, k - 1)
+            self.pend(from, 0x80, 0xBF, to)
+            val node = self.node(from)
+            self.full[k] = node
+            return node
+        }
+        var i = 0
+        for b in range(64) {
+            val lo = base + b * span
+            while i < r.len() and _rx_hi(r[i]) < lo { i += 1 }
+            if i == r.len() { break }
+            if _rx_lo(r[i]) > lo + span - 1 { continue }
+            val to = self.tail(r.slice(i, r.len()), lo, k - 1)
+            self.pend(from, 0x80 + b, 0x80 + b, to)
+        }
+        return self.node(from)
+    }
+
+    -- The leads of the sequences of k + 1 bytes, for the characters lo to hi.
+    func leads(r: View[Int], lo: Int, hi: Int, k: Int, lead: Int) {
+        var part: [Int] = []
+        for one in r {
+            var a = _rx_lo(one)
+            var b = _rx_hi(one)
+            if b < lo or a > hi { continue }
+            if a < lo { a = lo }
+            if b > hi { b = hi }
+            part.push(_rx_range(a, b))
+        }
+        val span = 1 << (6 * k)
+        var i = 0
+        for step in range(hi / span - lo / span + 1) {
+            val b = lo / span + step
+            val from = b * span
+            while i < part.len() and _rx_hi(part[i]) < from { i += 1 }
+            if i == part.len() { break }
+            if _rx_lo(part[i]) > from + span - 1 { continue }
+            val to = self.tail(part.view().slice(i, part.len()), from, k)
+            val byte = lead + b
+            val last = self.root.len() - 1
+            if last >= 0 and (self.root[last] >> 16) == to and (self.root[last] & 0xFF) + 1 == byte {
+                self.root[last] = _rx_edge((self.root[last] >> 8) & 0xFF, byte, to)
+            } else {
+                self.root.push(_rx_edge(byte, byte, to))
+            }
+        }
+    }
+}
+
+//iron:caps none
+nocopy object RegexCompiler {
+    val bytes: Bool
+    val back: Bool          -- read from the end
+    var insts: [RegexInst]
+    var trans: [RegexTrans]
+    var sets: Int
+    var work: Int
+    var too_large: Bool
+
+    init(bytes: Bool, back: Bool) {
+        self.bytes = bytes
+        self.back = back
+        self.insts = []
+        self.trans = []
+        self.sets = 0
+        self.work = 0
+        self.too_large = false
+    }
+}
+
+patch object RegexCompiler {
+    func spend(n: Int) -> Bool {
+        self.work += n
+        if self.work > 4 * _RX_MAX_PROGRAM or self.insts.len() + self.trans.len() > _RX_MAX_PROGRAM {
+            self.too_large = true
+        }
+        return not self.too_large
+    }
+
+    func inst(op: Int, a: Int, b: Int) -> Int {
+        if op == _RX_SET or op == _RX_MATCH { self.sets += 1 }
+        self.insts.push(RegexInst(_rx_int32(op), _rx_int32(a), _rx_int32(b)))
+        return self.insts.len() - 1
+    }
+
+    func add_trans(lo: Int, hi: Int, next: Int) {
+        self.trans.push(RegexTrans(_rx_int32(next), UInt8(lo & 0xFF), UInt8(hi & 0xFF)))
+    }
+
+    -- The class read from its last byte: at a node, the edges that come into
+    -- it. More than one of them can fit a byte.
+    func class_back(d: RegexDag, next: Int) -> Int {
+        val nodes = d.first.len()
+        val first = self.insts.len()
+        -- Each edge as one number that sorts by the node it goes to, then by
+        -- its lowest byte, then by where it comes from.
+        var into: [Int] = []
+        for step in range(nodes - 1) {
+            val i = 1 + step
+            for k in range(d.count[i]) {
+                val e = d.edges[d.first[i] + k]
+                into.push(((e >> 8) << 32) | ((first + i) << 8) | (e & 0xFF))
+            }
+        }
+        for e in d.root { into.push(((e >> 8) << 32) | (next << 8) | (e & 0xFF)) }
+        into.sort()
+        var at = 0
+        for i in range(nodes) {
+            val from = self.trans.len()
+            while at < into.len() and (into[at] >> 40) == i {
+                self.add_trans((into[at] >> 32) & 0xFF, into[at] & 0xFF, (into[at] >> 8) & 0xFFFFFF)
+                at += 1
+            }
+            self.inst(_RX_SET, from, self.trans.len() - from)
+        }
+        return first
+    }
+
+    func class(tree: RegexTree, x: RegexNode, next: Int) -> Int {
+        val r = tree.ranges.view().slice(x.first, x.first + x.count)
+        val first = self.trans.len()
+        if self.bytes or r.len() == 0 or _rx_hi(r[r.len() - 1]) < 0x80 {
+            for one in r { self.add_trans(_rx_lo(one), _rx_hi(one), next) }
+            return self.inst(_RX_SET, first, r.len())
+        }
+        var d = RegexDag()
+        for one in r {
+            if _rx_lo(one) >= 0x80 { break }
+            var hi = _rx_hi(one)
+            if hi > 0x7F { hi = 0x7F }
+            d.root.push(_rx_edge(_rx_lo(one), hi, 0))
+        }
+        d.leads(r, 0x80, 0x7FF, 1, 0xC0)
+        d.leads(r, 0x800, 0xFFFF, 2, 0xE0)
+        d.leads(r, 0x10000, _RX_MAX_CHAR, 3, 0xF0)
+        self.spend(d.first.len() + d.edges.len())
+        if self.back { return self.class_back(d, next) }
+        -- A node's edges go to nodes made before it.
+        var at = [next]
+        for step in range(d.first.len() - 1) {
+            val i = 1 + step
+            val from = self.trans.len()
+            for k in range(d.count[i]) {
+                val e = d.edges[d.first[i] + k]
+                self.add_trans((e >> 8) & 0xFF, e & 0xFF, at[e >> 16])
+            }
+            at.push(self.inst(_RX_SET, from, d.count[i]))
+        }
+        val from = self.trans.len()
+        for e in d.root { self.add_trans((e >> 8) & 0xFF, e & 0xFF, at[e >> 16]) }
+        return self.inst(_RX_SET, from, d.root.len())
+    }
+
+    -- Two ways on, `x` before `rest` unless `lazy`.
+    func split(x: Int, rest: Int, lazy: Bool) -> Int {
+        if lazy { return self.inst(_RX_SPLIT, rest, x) }
+        return self.inst(_RX_SPLIT, x, rest)
+    }
+
+    func set_inst(i: Int, op: Int, a: Int, b: Int) {
+        self.insts[i] = RegexInst(_rx_int32(op), _rx_int32(a), _rx_int32(b))
+    }
+
+    -- Writes the instructions of node `i` that go on to `after`; where they
+    -- start.
+    func node(tree: RegexTree, i: Int, after: Int) -> Int {
+        if not self.spend(1) { return after }
+        val x = tree.nodes[i]
+        var next = after
+        if x.kind == _RX_CLASS { return self.class(tree, x, next) }
+        if x.kind == _RX_CAT {
+            for k in range(x.count) {
+                var kid = x.count - 1 - k
+                if self.back { kid = k }
+                next = self.node(tree, tree.kids[x.first + kid], next)
+            }
+            return next
+        }
+        if x.kind == _RX_ALT {
+            var rest = self.node(tree, tree.kids[x.first + x.count - 1], next)
+            for step in range(x.count - 1) {
+                val k = 1 + step
+                val one = self.node(tree, tree.kids[x.first + x.count - 1 - k], next)
+                rest = self.inst(_RX_SPLIT, one, rest)
+            }
+            return rest
+        }
+        if x.kind == _RX_CAP {
+            if self.back { return self.node(tree, tree.kids[x.first], next) }
+            val end = self.inst(_RX_SAVE, next, x.min * 2 + 1)
+            val body = self.node(tree, tree.kids[x.first], end)
+            return self.inst(_RX_SAVE, body, x.min * 2)
+        }
+        if x.kind == _RX_ASSERT {
+            var which = x.min
+            if self.back {
+                -- The byte before is the one that comes next.
+                if x.min == _RX_TEXT_START { which = _RX_TEXT_END }
+                if x.min == _RX_TEXT_END { which = _RX_TEXT_START }
+                if x.min == _RX_LINE_START { which = _RX_LINE_END }
+                if x.min == _RX_LINE_END { which = _RX_LINE_START }
+            }
+            return self.inst(_RX_HOLDS, next, which)
+        }
+        if x.kind == _RX_REP { return self.repetition(tree, x, next) }
+        return next
+    }
+
+    func repetition(tree: RegexTree, x: RegexNode, after: Int) -> Int {
+        val kid = tree.kids[x.first]
+        var next = after
+        var copies = x.min
+        if x.max == _RX_INF {
+            val loop = self.split(0, next, x.lazy)
+            val body = self.node(tree, kid, loop)
+            if x.lazy {
+                self.set_inst(loop, _RX_SPLIT, next, body)
+            } else {
+                self.set_inst(loop, _RX_SPLIT, body, next)
+            }
+            if x.min > 0 {
+                next = body
+                copies -= 1
+            } elif tree.nodes[kid].nullable {
+                -- x* where x can be empty is (x+)?, so that a round that
+                -- matched nothing leaves the loop in its turn and not after
+                -- everything the loop was still to try.
+                next = self.split(body, next, x.lazy)
+            } else {
+                next = loop
+            }
+        } else {
+            val rest = next
+            for step in range(x.max - x.min) {
+                if self.too_large { break }
+                val one = self.node(tree, kid, next)
+                next = self.split(one, rest, x.lazy)
+            }
+        }
+        for i in range(copies) {
+            if self.too_large { break }
+            next = self.node(tree, kid, next)
+        }
+        return next
+    }
+}
+
+-- ── Literals ───────────────────────────────────────────────────────────────
+
+val _RX_LITERAL = 16    -- bytes of a literal that are looked at
+val _RX_LITERALS = 4
+
+-- Fits the bytes b with ((b & mask) - low) <= span, at place `at` of a run:
+-- one byte, a letter in both cases, or a range.
+//iron:caps none
+object RegexTest {
+    val at: Int
+    val mask: UInt8
+    val low: UInt8
+    val span: UInt8
+    val odds: Float
+}
+
+-- A run of bytes, each one of a set, that every match contains.
+//iron:caps none
+object RegexLiteral {
+    val count: Int
+    val offset: Int         -- from the start of the match, -1 when it varies
+    val item: Int           -- of the outermost sequence, whose bytes it
+    val into: Int           -- holds from its place `into` on; -1 when none
+    val a: RegexTest        -- the rarest places of the run, for the vectors;
+    val b: RegexTest        -- one of them again when there are fewer
+    val c: RegexTest
+    val bytes: Bool         -- each test is for one byte
+    val fits: [UInt16]      -- by byte: bit i when it is in set i
+}
+
+-- Sets of bytes in turn, four words for each.
+func _rx_bytes_add(var s: [UInt64], at: Int, lo: Int, hi: Int) {
+    for step in range(hi - lo + 1) {
+        val b = lo + step
+        s[4 * at + (b >> 6)] |= UInt64(1) << (b & 63)
+    }
+}
+
+func _rx_bytes_has(s: [UInt64], at: Int, b: Int) -> Bool {
+    return ((s[4 * at + (b >> 6)] >> (b & 63)) & 1) != 0
+}
+
+val _RX_LETTER_ODDS: [Int; 26] = [
+    60, 14, 28, 34, 90, 18, 18, 36, 56, 4, 8, 38, 24, 54, 58, 20, 3, 50, 52, 68, 24, 10, 14, 5, 16, 4]
+
+-- How often a byte is seen in text, about, in thousandths.
+func _rx_byte_odds(b: Int) -> Int {
+    if b == 32 { return 120 }
+    if _rx_digit(b) { return 25 }
+    if b >= 97 and b <= 122 { return _RX_LETTER_ODDS[b - 97] }
+    if _rx_letter(b) { return 6 }
+    if b == 0 or b == 10 or b == 46 or b == 44 or b == 34 or b == 45 or b == 95 or b == 58 or b == 47 or b == 61 {
+        return 14
+    }
+    if b >= 0x80 { return 8 }
+    return 3
+}
+
+-- The narrowest test that every byte of set `at` passes.
+func _rx_set_test(s: [UInt64], at: Int) -> RegexTest {
+    var lo = 255
+    var hi = 0
+    var all = 0xFF
+    var any = 0
+    for b in range(256) {
+        if not _rx_bytes_has(s, at, b) { continue }
+        if b < lo { lo = b }
+        hi = b
+        all = all & b
+        any = any | b
+    }
+    var mask = 0xFF
+    var low = lo
+    var span = (hi - lo) & 0xFF
+    val differ = all ^ any
+    if hi != lo and (differ & (differ - 1)) == 0 {
+        mask = 0xFF ^ differ
+        low = all
+        span = 0
+    }
+    var sum = 0
+    for b in range(256) {
+        if (((b & mask) - low) & 0xFF) <= span { sum += _rx_byte_odds(b) }
+    }
+    if sum > 1000 { sum = 1000 }
+    return RegexTest(at, UInt8(mask & 0xFF), UInt8(low & 0xFF), UInt8(span), Float(sum) / 1000.0)
+}
+
+//iron:caps none
+nocopy object RegexLiteralFinder {
+    val bytes: Bool
+    var run: [UInt64]       -- the sets of the run being read
+    var offset: Int         -- of the run, -1 when it varies
+    var item: Int           -- of the outermost sequence, being read; -1 inside
+    var began: Int          -- the first item that begins in the run, or -1,
+    var into: Int           -- and its place in the run
+    var broken: Bool        -- the pattern is not one run
+    var exact: Bool         -- the first literal is the whole pattern
+    var budget: Int
+    var whole: Bool         -- of first_bytes
+    var found: [RegexLiteral]   -- the rarest first, by a guess
+    var odds: [Float]
+
+    init(bytes: Bool) {
+        self.bytes = bytes
+        self.run = []
+        self.offset = 0
+        self.item = -1
+        self.began = -1
+        self.into = 0
+        self.broken = false
+        self.exact = true
+        self.budget = 20000
+        self.whole = false
+        self.found = []
+        self.odds = []
+    }
+}
+
+patch object RegexLiteralFinder {
+    -- The run ends here: keeps it when it is one of the rarest.
+    func run_end() {
+        val n = self.run.len() / 4
+        if n == 0 { return }
+        var fits = fill(256, UInt16(0))
+        var tests: [RegexTest] = []     -- the rarest three, the rarest first
+        for i in range(n) {
+            for b in range(256) {
+                if _rx_bytes_has(self.run, i, b) { fits[b] = fits[b] | (UInt16(1) << i) }
+            }
+            val t = _rx_set_test(self.run, i)
+            if t.odds >= 1.0 { continue }
+            var k = 0
+            while k < tests.len() and tests[k].odds <= t.odds { k += 1 }
+            tests.insert(k, t)
+            if tests.len() > 3 { tests.pop() }
+        }
+        var all = 1.0
+        var one_byte = true
+        for t in tests {
+            all *= t.odds
+            if t.mask != 0xFF or t.span != 0 { one_byte = false }
+        }
+        if tests.len() > 0 and all < 0.05 {
+            var at = 0
+            while at < self.odds.len() and self.odds[at] <= all { at += 1 }
+            if at < _RX_LITERALS {
+                var offset = self.offset
+                if offset > (1 << 20) { offset = -1 }
+                val b = tests[1 % tests.len()]
+                val c = tests[2 % tests.len()]
+                self.found.insert(at, RegexLiteral(n, offset, self.began, self.into, tests[0], b, c, one_byte, fits.take()))
+                self.odds.insert(at, all)
+                if self.found.len() > _RX_LITERALS {
+                    self.found.pop()
+                    self.odds.pop()
+                }
+            }
+        }
+        if self.offset >= 0 { self.offset += n }
+        self.run.clear()
+        self.began = -1
+    }
+
+    -- The run goes on with the first `n` sets of `sets`.
+    func run_sets(sets: [UInt64], n: Int) {
+        for i in range(n) {
+            if self.run.len() == 4 * _RX_LITERAL {
+                self.run_end()
+                self.broken = true
+            }
+            if self.item >= 0 and self.began < 0 {
+                self.began = self.item
+                self.into = self.run.len() / 4
+            }
+            self.item = -1
+            for w in range(4) { self.run.push(sets[4 * i + w]) }
+        }
+    }
+
+    -- What follows can be at any distance.
+    func run_gap() {
+        self.run_end()
+        self.offset = -1
+        self.item = -1
+        self.broken = true
+    }
+
+    -- Writes the bytes of a class that takes one byte, or of its only
+    -- character, to `out` from set `at` on, and gives how many sets they
+    -- are. 0 when it is neither.
+    readonly func class_bytes(r: View[Int], var out: [UInt64], at: Int, room: Int) -> Int {
+        if r.len() == 0 { return 0 }
+        val c = _rx_lo(r[0])
+        val narrow = self.bytes or _rx_hi(r[r.len() - 1]) < 0x80
+        if not narrow and (r.len() > 1 or _rx_hi(r[0]) != c) { return 0 }
+        var n = 1
+        if not narrow { n = _rx_char_size(c) }
+        if n > room { return 0 }
+        for step in range(n) {
+            val i = at + step
+            for w in range(4) { out[4 * i + w] = 0 }
+        }
+        if narrow {
+            for one in r { _rx_bytes_add(out, at, _rx_lo(one), _rx_hi(one)) }
+            return 1
+        }
+        for i in range(n) {
+            val b = _rx_char_byte(c, n, i)
+            _rx_bytes_add(out, at + i, b, b)
+        }
+        return n
+    }
+
+    -- The sets that the first bytes of any match of node `i` are in, to
+    -- `out` from set `at` on, at most `room`; how many they are. Sets
+    -- `whole` when they are all of the match, whatever it is.
+    func first_bytes(tree: RegexTree, i: Int, var out: [UInt64], at: Int, room: Int) -> Int {
+        self.whole = false
+        self.budget -= 1
+        if self.budget < 0 { return 0 }
+        val x = tree.nodes[i]
+        if x.kind == _RX_EMPTY or x.kind == _RX_ASSERT {
+            self.whole = true
+            return 0
+        }
+        if x.kind == _RX_CLASS {
+            val n = self.class_bytes(tree.ranges.view().slice(x.first, x.first + x.count), out, at, room)
+            self.whole = n > 0
+            return n
+        }
+        if x.kind == _RX_CAP { return self.first_bytes(tree, tree.kids[x.first], out, at, room) }
+        if x.kind == _RX_CAT {
+            var n = 0
+            for k in range(x.count) {
+                n += self.first_bytes(tree, tree.kids[x.first + k], out, at + n, room - n)
+                if not self.whole { return n }
+            }
+            return n
+        }
+        if x.kind == _RX_ALT {
+            var n = self.first_bytes(tree, tree.kids[x.first], out, at, room)
+            var whole = self.whole
+            var other = fill(4 * _RX_LITERAL, UInt64(0))
+            for step in range(x.count - 1) {
+                val k = 1 + step
+                val m = self.first_bytes(tree, tree.kids[x.first + k], other, 0, room)
+                if m != n or not self.whole { whole = false }
+                if m < n { n = m }
+                for w in range(4 * n) { out[4 * at + w] |= other[w] }
+            }
+            self.whole = whole
+            return n
+        }
+        var n = 0
+        for k in range(x.min) {
+            val m = self.first_bytes(tree, tree.kids[x.first], out, at + n, room - n)
+            n += m
+            if not self.whole or m == 0 { break }
+        }
+        self.whole = x.min == x.max and (self.whole or x.min == 0)
+        return n
+    }
+
+    -- The runs of the whole pattern.
+    func walk_all(tree: RegexTree, root: Int) {
+        val x = tree.nodes[root]
+        if x.kind == _RX_CAT {
+            for k in range(x.count) {
+                self.item = k
+                self.walk(tree, tree.kids[x.first + k])
+            }
+        } else {
+            self.walk(tree, root)
+        }
+        self.run_end()
+    }
+
+    func walk(tree: RegexTree, i: Int) {
+        self.budget -= 1
+        if self.budget < 0 {
+            self.run_gap()
+            return
+        }
+        val x = tree.nodes[i]
+        if x.kind == _RX_EMPTY { return }
+        if x.kind == _RX_ASSERT {
+            self.exact = false
+            return
+        }
+        if x.kind == _RX_CAP {
+            self.exact = false
+            self.walk(tree, tree.kids[x.first])
+            return
+        }
+        if x.kind == _RX_CAT {
+            for k in range(x.count) { self.walk(tree, tree.kids[x.first + k]) }
+            return
+        }
+        if x.kind == _RX_CLASS or x.kind == _RX_ALT {
+            var sets = fill(4 * _RX_LITERAL, UInt64(0))
+            val n = self.first_bytes(tree, i, sets, 0, _RX_LITERAL)
+            val whole = self.whole
+            self.run_sets(sets, n)
+            if x.kind == _RX_ALT { self.exact = false }
+            if not whole { self.run_gap() }
+            return
+        }
+        for k in range(x.min) {
+            -- The last time stands next to what follows.
+            if k > 0 and k == x.min - 1 and x.max != x.min { self.run_gap() }
+            self.walk(tree, tree.kids[x.first])
+            if self.budget < 0 { return }
+        }
+        if x.max != x.min and x.min < 2 {
+            self.run_gap()
+            if x.min > 0 { self.walk(tree, tree.kids[x.first]) }
+        }
+    }
+}
+
+-- A table by byte starts as a copy of this one.
+val _RX_ZEROS: [UInt8; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+-- ── The compiled pattern ───────────────────────────────────────────────────
+
+//iron:caps none
+nocopy object RegexCode {
+    val bytes: Bool
+    val groups: Int
+    val nullable: Bool
+    val ahead: RegexProgramCode
+    val back: RegexProgramCode      -- the pattern read from its end; empty
+                                    -- when it is too large, and then there
+                                    -- is no automaton
+    val head: RegexProgramCode      -- what comes before the literal `middle`,
+    val middle: Int                 -- read from its end; -1: there is none
+    val kind: [UInt8; 256]          -- bytes the program never tells apart
+    val kinds: Int                  -- have one number
+    val literals: [RegexLiteral]    -- the rarest first, by a guess
+    val exact: Bool                 -- the first literal is the whole pattern
+    val in_line: Bool               -- no match holds a line feed
+    val leads: [UInt8; 256]         -- by byte: 1 when a match can begin with it
+    val led: Bool                   -- no match is empty: `leads` can be asked
+}
+
+-- RegexCode.leads: what the threads that begin at `start` wait for, as if
+-- every assertion held. False when one of them matches the empty text.
+func _rx_leads(insts: View[RegexInst], trans: View[RegexTrans], start: Int, var leads: [UInt8; 256]) -> Bool {
+    var seen = fill(insts.len(), false)
+    var stack = [start]
+    while stack.len() > 0 {
+        val pc = stack.pop()
+        if seen[pc] { continue }
+        seen[pc] = true
+        val i = insts[pc]
+        val op = Int(i.op)
+        if op == _RX_MATCH { return false }
+        if op == _RX_SET {
+            for t in trans.slice(Int(i.a), Int(i.a) + Int(i.b)) {
+                for step in range(Int(t.hi) - Int(t.lo) + 1) { leads[Int(t.lo) + step] = 1 }
+            }
+            continue
+        }
+        if op == _RX_SPLIT { stack.push(Int(i.b)) }
+        stack.push(Int(i.a))
+    }
+    return true
+}
+
+-- The numbers of the bytes, from the ends of every range of the program.
+func _rx_number_bytes(insts: View[RegexInst], trans: View[RegexTrans], var kind: [UInt8; 256]) -> Int {
+    var ends = fill(257, false)
+    for t in trans {
+        ends[Int(t.lo)] = true
+        ends[Int(t.hi) + 1] = true
+    }
+    var asked = 0
+    for i in insts {
+        if Int(i.op) == _RX_HOLDS { asked = asked | Int(i.b) }
+    }
+    if (asked & (_RX_LINE_START | _RX_LINE_END)) != 0 {
+        ends[10] = true
+        ends[11] = true
+    }
+    if (asked & (_RX_WORD | _RX_NOT_WORD)) != 0 {
+        for step in range(255) {
+            val b = 1 + step
+            if _rx_word(b) != _rx_word(b - 1) { ends[b] = true }
+        }
+    }
+    var n = 0
+    for b in range(256) {
+        if b > 0 and ends[b] { n += 1 }
+        kind[b] = UInt8(n & 0xFF)
+    }
+    return n + 1
+}
+
+-- Whether no text that the program reads holds a byte that can be at the
+-- place of the literal where its item begins.
+func _rx_apart(trans: View[RegexTrans], l: RegexLiteral) -> Bool {
+    for t in trans {
+        for step in range(Int(t.hi) - Int(t.lo) + 1) {
+            if ((l.fits[Int(t.lo) + step] >> l.into) & 1) != 0 { return false }
+        }
+    }
+    return true
+}
+
+-- The compiled form of the tree with the root `root`. Where it is too large
+-- the error is in `tree`.
+func _rx_compile(var tree: RegexTree, root: Int, length: Int) -> RegexCode {
+    var c = RegexCompiler(tree.bytes, false)
+    val match_at = c.inst(_RX_MATCH, 0, 0)
+    val start = c.node(tree, root, match_at)
+    var in_line = true
+    for t in c.trans {
+        if t.lo <= 10 and t.hi >= 10 { in_line = false }
+    }
+    -- The loop: start, or else skip one byte and again.
+    val any = c.inst(_RX_SET, c.trans.len(), 1)
+    val loop = c.inst(_RX_SPLIT, start, any)
+    c.add_trans(0, 0xFF, loop)
+    var back = RegexCompiler(tree.bytes, true)
+    var back_start = 0
+    var words = RegexLiteralFinder(tree.bytes)
+    if not c.spend(0) or c.sets * (tree.groups + 1) * 2 > _RX_MAX_SLOTS {
+        tree.fail(3, length, "the compiled pattern is too large")
+    } else {
+        words.walk_all(tree, root)
+        val end_at = back.inst(_RX_MATCH, 0, 0)
+        back_start = back.node(tree, root, end_at)
+        if not back.spend(0) { back.insts.clear() }
+    }
+    -- The first literal at no fixed distance from the start of the match, that
+    -- what comes before it holds no part of.
+    var head = RegexCompiler(tree.bytes, true)
+    var head_start = 0
+    var middle = -1
+    for i in range(words.found.len()) {
+        if middle >= 0 or back.insts.len() == 0 { break }
+        if words.found[i].offset >= 0 { break }
+        if words.found[i].item < 1 { continue }
+        head = RegexCompiler(tree.bytes, true)
+        head_start = head.inst(_RX_MATCH, 0, 0)
+        for k in range(words.found[i].item) { head_start = head.node(tree, tree.kids[tree.nodes[root].first + k], head_start) }
+        if head.spend(0) and _rx_apart(head.trans, words.found[i]) { middle = i }
+    }
+    if middle < 0 {
+        head.insts.clear()
+        head.trans.clear()
+    }
+    var kind = _RX_ZEROS
+    val kinds = _rx_number_bytes(c.insts, c.trans, kind)
+    val exact = words.exact and not words.broken and words.found.len() == 1
+    var leads = _RX_ZEROS
+    val led = _rx_leads(c.insts, c.trans, start, leads)
+    return RegexCode(tree.bytes, tree.groups, tree.nodes[root].nullable,
+                     RegexProgramCode(c.insts.take(), c.trans.take(), start, loop, c.sets),
+                     RegexProgramCode(back.insts.take(), back.trans.take(), back_start, 0, back.sets),
+                     RegexProgramCode(head.insts.take(), head.trans.take(), head_start, 0, head.sets), middle,
+                     kind, kinds, words.found.take(), exact, in_line, leads, led)
+}

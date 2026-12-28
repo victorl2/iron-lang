@@ -3740,7 +3740,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress` and `testing`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing` and `regex`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -13872,6 +13872,190 @@ func main() {
 trade 42 at 5437.25
 byte 8: 8 bytes needed, 3 left
 ```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.18 `regex` (import)
+
+`import regex` gives `Regex`: regular expressions over text or bytes. The
+engine is written in Iron, checked like any other program, and never
+backtracks. One search takes time bounded by the size of the
+pattern times the length of the text, whatever the two are, so a pattern
+or a text that comes from outside the program cannot make it hang. The
+price is that backreferences and look-around do not exist.
+
+```iron
+import regex
+
+func main() {
+    val pair = Regex.compile("(?<key>[a-z]+)=(\\d+)").expect("a valid pattern")
+    val line = "width=80, height=24"
+    for m in pair.find_all(line) {
+        println("{m.start}..{m.end} {m.text(line)}")
+    }
+    val first = pair.captures(line)
+    if first != null {
+        val key = first.named("key")
+        if key != null { println("the key is {key.text(line)}") }
+    }
+    println(pair.replace(line, "$2 $key"))
+    match Regex.compile("(a|b") {
+        Result.Ok(_) -> println("compiled")
+        Result.Err(e) -> println(Regex.describe(e))
+    }
+}
+```
+
+```output
+0..8 width=80
+10..19 height=24
+the key is width
+80 width, 24 height
+invalid regular expression at byte 0: a ( without its )
+```
+
+In an Iron string a `\` is written `\\` and a `{` is written `\{`, so the
+pattern `\d{4}` is `"\\d\{4}"`.
+
+**Members.** `text` is a `Bytes` view, so a `String`, a slice of its bytes
+and a `[UInt8]` are lent without a copy; `replace` and `split`, which make
+new text, take a `String`.
+
+| Member | Result |
+|--------|--------|
+| `Regex.compile(pattern: String)` | `Result[Regex, RegexError]`: a pattern for UTF-8 text |
+| `Regex.compile_bytes(pattern: String)` | `Result[Regex, RegexError]`: a pattern for bytes |
+| `Regex.escape(text: String)` | `String`: a pattern that matches `text` and nothing else |
+| `Regex.describe(error: RegexError)` | `String`: the error as one line of text |
+| `is_match(text)` | `Bool`: whether there is a match anywhere; stops as soon as that is known |
+| `find(text)` | `RegexMatch?`: the first match |
+| `find_from(text, start: Int)` | `RegexMatch?`: the first match that starts at byte `start` or later |
+| `find_after(text, previous: RegexMatch)` | `RegexMatch?`: the match that follows `previous` |
+| `find_all(text)` | `[RegexMatch]`: every match, from left to right, none overlapping |
+| `captures(text)`, `captures_from(text, start: Int)` | `RegexCaptures?`: as `find` and `find_from`, with the groups |
+| `captures_all(text)` | `[RegexCaptures]`: as `find_all`, with the groups |
+| `replace(text: String, with: String)` | `String`: every match replaced |
+| `replace_first(text: String, with: String)` | `String`: the first match replaced |
+| `split(text: String)` | `[String]`: the pieces between the matches |
+| `group_count()` | `Int`: the capturing groups, the whole match not counted |
+| `group_index(name: String)` | `Int?`: the number of a named group |
+
+A `RegexMatch` has `start` and `end`, `len()` and `text(source: String)`.
+A `RegexCaptures` has `whole()`, `get(i: Int) -> RegexMatch?` with groups
+counted from 1 by their opening parentheses (0 is the whole match),
+`named(name: String) -> RegexMatch?` and `group_count()`. A group that took
+no part in the match, as `(b)` in `(a)|(b)` on `"a"`, is `null`; one inside
+a repetition is where it matched last.
+
+**Positions are byte offsets**, in both modes: `text.byte_slice(m.start,
+m.end)` is the match, at no cost that grows with the text, where a position
+in characters would have to be counted from the start of the text at every
+use. In a text pattern every position is on a character boundary.
+`find_from` is not a search in a slice: `^` and `\b` see what comes before
+`start`. To go through the matches without a list of them:
+
+```iron
+import regex
+
+func main() {
+    val word = Regex.compile("\\w+").expect("a valid pattern")
+    val text = "one two  three"
+    var longest = 0
+    var m = word.find(text)
+    while m != null {
+        longest = max(longest, m.len())
+        m = word.find_after(text, m)
+    }
+    println("{longest}")
+}
+```
+
+```output
+5
+```
+
+**Syntax.**
+
+| Syntax | Meaning |
+|--------|---------|
+| `abc` | these characters |
+| `\.` `\\` `\[` ... | an escaped punctuation character or space stands for itself |
+| `\n \r \t \f \v \a`, `\x41`, `\x{1F600}` | control characters, and a character by its number in hexadecimal |
+| `.` | any character but `\n`; under `(?s)` any at all |
+| `[a-z_]`, `[^a-z]` | a class: characters, ranges and escapes; with `^` first, everything else. `]` first and `-` first or last stand for themselves |
+| `[[:alpha:]]`, `[[:^alpha:]]` | in a class, the ASCII classes `alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit` |
+| `\d \w \s`, `\D \W \S` | ASCII digits, `[0-9A-Za-z_]` and ASCII white space, and everything else |
+| `\p{Lu}`, `\pL`, `\P{L}`, `\p{^L}` | a Unicode general category, by its one or two letters (Unicode 15.0), and everything else. Scripts and other properties are not supported |
+| `x*`, `x+`, `x?`, `x{3}`, `x{3,}`, `x{3,7}` | repetition, as many times as possible; followed by `?`, as few as possible. The numbers go up to 1000 |
+| `x\|y` | `x`, or else `y` |
+| `(x)`, `(?:x)` | a group that captures, and one that does not |
+| `(?<name>x)`, `(?P<name>x)` | a capturing group with a name |
+| `^`, `$` | the start and the end of the text; under `(?m)` those of a line. `$` alone is not the place before a last `\n` |
+| `\A`, `\z` | the start and the end of the text, always |
+| `\b`, `\B` | between a `\w` and something else, and not there |
+| `(?i)`, `(?m)`, `(?s)`, `(?x)` | from here to the end of the group: case ignored; `^` and `$` at lines; `.` matches `\n`; white space and `#` comments in the pattern ignored |
+| `(?i-s)`, `(?i:x)`, `(?-i:x)` | flags together, turned off, and for one group only |
+
+`(?i)` uses the simple case folding of Unicode, one character for one
+character: `ß` equals `ẞ` and not `SS`. The classes `\d \w \s` and
+`[[:name:]]` do not grow under it.
+
+**Which match.** The one that starts first. Of the matches that start
+there, the one the order of the pattern prefers, as in Perl and Python:
+`a|ab` on `"ab"` is `"a"`, `a+?` is one `a`. (An engine of the POSIX kind
+would take the longest.) Where matches are listed, the search goes on at the
+end of the last one, and an empty match right after another match is passed
+over: `a*` in `"baac"` is found at 0, 1 to 3 and 4.
+
+**What is refused.** A construct of another engine is never read as
+something else: a pattern compiles with the meaning of the table, or it is
+an error that says where.
+
+| Variant | Meaning |
+|---------|---------|
+| `RegexError.Invalid(Int, String)` | the pattern breaks the syntax: `(a`, `[b-a]`, `*a`, `a**`, `\q`, a `{` that is not a repetition |
+| `RegexError.Unsupported(Int, String)` | a construct this engine does not have: `\1`, `(?=x)`, `(?<=x)`, `(?>x)`, `a*+`, `\Z`, `\p{Greek}` |
+| `RegexError.TooLarge(Int, String)` | a repetition of more than 1000 times, groups nested over 250 deep, or a pattern whose compiled form is over the engine's limit |
+
+The number is the byte of the pattern where the construct starts, and the
+text says what is wrong with it.
+
+**Bytes.** A pattern made by `compile_bytes` reads bytes: `.` is any byte
+but `\n`, `[^a]` any byte but `a`, `\xFF` that byte. A character of the
+pattern beyond ASCII stands for its UTF-8 bytes, and is refused in a class.
+`(?i)` knows ASCII only, and `\p` is refused.
+
+**Text that is not valid UTF-8** is not an error in a text pattern. A byte
+that is not part of a valid character matches nothing, not even `.` or
+`[^a]`, so a match never contains one, and the search goes on after it:
+`.` in `"a\xFFb"` finds `a` and `b`. Use `compile_bytes` when such bytes
+are to be matched.
+
+**Replacement.** In `with`, `$1` or `${1}` is the text of a group (in an Iron
+string the `{` is written `\{`), `$name` or `${name}` that of a named one, `$0` the
+whole match and `$$` a dollar sign. `$name` takes as many letters, digits
+and `_` as follow it. A group that took no part gives no text.
+
+**Mistakes of the program** stop it with a message: a `start` outside
+`0` to `text.len()`, a group number or name the pattern does not have, a
+`$` in a replacement that names nothing.
+
+**Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a
+copy of it is a copy of the handle, and any number of tasks may search
+with one at the same time. Asking for groups costs more than asking for
+the match, and `is_match` is the cheapest question. A search that is
+running holds a few megabytes at most, which the `Regex` keeps for the
+next one. Text that every match has to contain, such as `ms=` in `[a-z]+
+ms=\d+$`, makes a search faster: it is looked for first, many bytes at a
+time. When the pattern can match a line feed, that holds only for text at
+a fixed distance from the start of the match, and for text whose first
+byte nothing before it in the pattern can match, such as the `=` of
+`(\w+)=(\w+)`. The bound is that of one search: a pattern such as
+`a.*z|a`, whose every match looks at the rest of the text first, makes
+`find_all` look at it once for each match.
+
+The module is not available for the web target: `import regex` is an error
+there.
 <!-- /unreleased -->
 
 ---
