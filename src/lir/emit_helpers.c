@@ -224,6 +224,15 @@ const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
     if (strcmp(name, "assert") == 0) return "Iron_assert";
     if (strcmp(name, "min") == 0) return "Iron_min";
     if (strcmp(name, "max") == 0) return "Iron_max";
+    /* A `copy` block: `Iron__iron_copy_block_<type>`. A name of the program
+     * that starts with `_iron_` is encoded, so nothing else has this one. */
+    size_t len = strlen(name), block = sizeof(IRON_COPY_BLOCK_SUFFIX) - 1;
+    if (len > block && strcmp(name + len - block, IRON_COPY_BLOCK_SUFFIX) == 0) {
+        char *buf = (char *)iron_arena_alloc(arena, len + 24, 1);
+        if (!buf) iron_oom_abort("emit_helpers.c:emit_mangle_func_name copy block");
+        snprintf(buf, len + 24, "Iron__iron_copy_block_%.*s", (int)(len - block), name);
+        return buf;
+    }
     if (g_func_renames) {
         ptrdiff_t ri = shgeti(g_func_renames, name);
         if (ri >= 0) return g_func_renames[ri].value;
@@ -1988,16 +1997,18 @@ static bool emit_type_is_rc_like(const Iron_Type *t) {
            t->nullable.inner->kind == IRON_TYPE_RC;
 }
 
-/* True when the object has a lowered user method named <type>_<suffix>. */
-static bool od_has_lir_method(EmitCtx *ctx, struct Iron_ObjectDecl *od,
-                              const char *suffix, char *out, size_t out_size) {
+/* True when the object has a `copy` block (`copy`) or a `drop` block. Gives
+ * the name of its function in `out`. */
+static bool od_has_block(EmitCtx *ctx, struct Iron_ObjectDecl *od,
+                         bool copy, char *out, size_t out_size) {
     if (!ctx || !od || !od->name) return false;
     char lir_name[256];
     if (!build_drop_lir_name(od->name, lir_name, sizeof(lir_name))) return false;
-    /* build_drop_lir_name appends "_drop"; swap the suffix. */
-    size_t base = strlen(lir_name) - 4;
-    if (base + strlen(suffix) + 1 > sizeof(lir_name)) return false;
-    strcpy(lir_name + base, suffix);
+    if (copy) {
+        size_t base = strlen(lir_name) - strlen("_drop");
+        if (base + sizeof(IRON_COPY_BLOCK_SUFFIX) > sizeof(lir_name)) return false;
+        strcpy(lir_name + base, IRON_COPY_BLOCK_SUFFIX);
+    }
     if (!emit_find_ir_func(ctx, lir_name)) return false;
     if (out) snprintf(out, out_size, "%s", lir_name);
     return true;
@@ -2182,7 +2193,7 @@ static bool od_lifecycle_rec(EmitCtx *ctx, struct Iron_ObjectDecl *od,
     /* A Map or Set owns its table: freed on drop, cloned on copy (#193). */
     if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
         return true;
-    if (od_has_lir_method(ctx, od, want_copy ? "copy" : "drop", NULL, 0))
+    if (od_has_block(ctx, od, want_copy, NULL, 0))
         return true;
     /* A FileHandle closes its descriptor when its holder is dropped (an
      * enum payload such as the `Ok` of FileHandle.open's Result, an object
@@ -2760,7 +2771,7 @@ void emit_ensure_copy_fixup(EmitCtx *ctx, const char *obj_c_name,
         }
     }
     char lir_name[256];
-    if (od_has_lir_method(ctx, od, "copy", lir_name, sizeof(lir_name))) {
+    if (od_has_block(ctx, od, true, lir_name, sizeof(lir_name))) {
         iron_strbuf_appendf(sb, "    %s(self);\n",
                             emit_resolve_func_c_name(ctx, lir_name));
     }
@@ -4116,7 +4127,7 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, Iron_TypeSeen *se
         for (int j = 0; j < e->impl_count; j++) {
             Iron_IfaceImpl *im = &e->impls[j];
             if (!im->is_alive || !im->decl) continue;
-            if ((!drops && im->decl->is_nocopy) || od_has_lir_method(ctx, im->decl, "drop", NULL, 0) ||
+            if ((!drops && im->decl->is_nocopy) || od_has_block(ctx, im->decl, false, NULL, 0) ||
                 lent_fields_unkept(ctx, im->decl, seen, drops))
                 return true;
         }
@@ -4128,7 +4139,7 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, Iron_TypeSeen *se
         if (emit_field_is_box(t)) return false;
         if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
             return !drops;
-        if ((!drops && od->is_nocopy) || od_has_lir_method(ctx, od, "drop", NULL, 0)) return true;
+        if ((!drops && od->is_nocopy) || od_has_block(ctx, od, false, NULL, 0)) return true;
         return lent_fields_unkept(ctx, od, seen, drops);
     }
     return false;
@@ -4572,7 +4583,7 @@ bool emit_type_drop_part_unheld(EmitCtx *ctx, const Iron_Type *t) {
 
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im) {
     if (!im || !im->is_alive || !im->decl) return false;
-    if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0)) return true;
+    if (im->decl->is_nocopy || od_has_block(ctx, im->decl, false, NULL, 0)) return true;
     return lent_fields_unkept(ctx, im->decl, NULL, 0);
 }
 
