@@ -308,8 +308,11 @@
 @media (prefers-reduced-motion: no-preference) {
   .carriage {transition: transform .22s ease-in-out}
   .strike {animation: stamp .4s .21s ease-in-out}
+  /* The ram crosses one gap and compresses the steel before the mark appears. */
+  .billet[data-impact=true] {--contact:.408s}
   .billet[data-impact=true] .bar {animation: flatten .48s step-end}
-  .billet[data-impact=true] .impact {animation: scatter .23s .4s ease-out}
+  .billet[data-impact=true] .brand {animation: imprint var(--contact) step-end}
+  .billet[data-impact=true] .impact {animation: scatter .23s var(--contact) ease-out}
 }
 @keyframes stamp {
   0%,100% {transform:translateY(0)}
@@ -320,6 +323,7 @@
   0% {transform:scaleY(1);color:#635d56}
   85% {transform:scaleY(.8); color:#ffe0a1}
 }
+@keyframes imprint {from {opacity:0} to {opacity:1}}
 @keyframes scatter {from {opacity:1} to {opacity:0;transform:scale(1.52) translateY(-4px)}}
 .press-result {display:grid;grid-template-columns:minmax(0,1fr) minmax(15em, 37%);align-items:stretch}
 .press-log {
