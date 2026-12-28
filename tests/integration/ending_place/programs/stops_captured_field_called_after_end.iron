@@ -1,0 +1,13 @@
+-- A block calls a function value (in a field) that ended before
+-- it runs, and what the function captured ended with it.
+func made() -> func(Int) -> Int { val text = "a text long enough for the heap {last.k}"
+    return func(i: Int) -> Int { return i + text.len() } }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { println("last")
+        println("{held.f(1)}") } }
+object Held { var f: func(Int) -> Int
+    init() { self.f = made() } }
+var last = Last()
+var held = Held()
+func main() { println("start {held.f(1)}") }

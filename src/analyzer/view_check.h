@@ -58,12 +58,15 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
  * `match` arm, and that arm had ended when the value was read. The arm holds
  * its subject for as long as it runs and no longer, so only such a read is
  * one of what a change of the subject gave back (#3089). For an arm inside
- * another one whose payload it matches, the outer one is meant. */
+ * another one whose payload it matches, the outer one is meant.
+ * `copied`: what reads the view is the return of such a call, for an operand
+ * `holds` says 1 of: it may have been read out of a copy where it was
+ * written, before the event (#3001). */
 typedef struct Iron_ViewLive {
     void *ctx;
     bool (*may_change)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part);
     void (*live)(void *ctx, Iron_Node *event, Iron_Node *origin, bool part, bool held,
-                 bool under, bool past);
+                 bool under, bool past, bool copied);
     void (*given)(void *ctx, Iron_Node *event, Iron_Node *operand, Iron_Node *origin, bool part,
                   bool past);
     void (*element)(void *ctx, Iron_Node *at, Iron_Node *origin, bool part);
