@@ -115,6 +115,15 @@ void *iron_task_slot(IronTaskSlot *slot, size_t size);
 static inline void iron_foreign_enter(void) { iron_tl()->foreign++; }
 static inline void iron_foreign_leave(void) { iron_tl()->foreign--; }
 
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define IRON_UNSEEN __attribute__((disable_sanitizer_instrumentation, noinline))
+#endif
+#endif
+#ifndef IRON_UNSEEN
+#define IRON_UNSEEN
+#endif
+
 /* A task on a virtual thread (iron_tasks_impl.h). `name` may be NULL. */
 void iron_task_start(void *(*fn)(void *), void *arg, const char *name);
 /* False: the caller is an OS thread, which sleeps in the system. */

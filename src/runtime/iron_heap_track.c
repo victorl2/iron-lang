@@ -122,7 +122,12 @@ static iron_atomic_u64 *gen_entry(uint32_t slot) {
     return &c[slot & ((1u << IRON_GEN_CHUNK_BITS) - 1)];
 }
 
-static uint32_t gen_take_slot(void) {
+#ifndef IRON_UNSEEN      /* iron_task_locals.h */
+#define IRON_UNSEEN
+#endif
+/* (The slots an OS thread keeps pass from one task on it to the next, which
+ * orders nothing: the thread sanitizer must not look.) */
+IRON_UNSEEN static uint32_t gen_take_slot(void) {
     if (t_gen_nfree > 0) return t_gen_free[--t_gen_nfree];
     gen_lock();
     while (s_gen_nfree > 0 && t_gen_nfree < IRON_GEN_TCACHE / 2)
@@ -135,7 +140,7 @@ static uint32_t gen_take_slot(void) {
     return s;
 }
 
-static void gen_give_slot(uint32_t s) {
+IRON_UNSEEN static void gen_give_slot(uint32_t s) {
     if (t_gen_nfree == IRON_GEN_TCACHE) {
         gen_lock();
         if (s_gen_nfree + IRON_GEN_TCACHE / 2 > s_gen_cap) {
@@ -235,6 +240,9 @@ bool iron_gen_end(uint64_t gen) {
 static void guard_shelf_thread_exit(void);
 void iron_gen_thread_exit(void) {
     guard_shelf_thread_exit();
+#ifdef IRON_TASKS_VIRTUAL
+    if (iron_tl()->vt) return;          /* a task ends, not the thread under it */
+#endif
     if (t_gen_nfree == 0) return;
     gen_lock();
     if (s_gen_nfree + (size_t)t_gen_nfree > s_gen_cap) {

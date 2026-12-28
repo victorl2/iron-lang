@@ -44,6 +44,26 @@ void *__tsan_create_fiber(unsigned flags);
 void  __tsan_destroy_fiber(void *fiber);
 void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
 #define VT_FIBER_NO_SYNC 1u     /* a switch orders nothing */
+void __tsan_acquire(void *addr);
+void __tsan_release(void *addr);
+void AnnotateIgnoreSyncBegin(const char *file, int line);
+void AnnotateIgnoreSyncEnd(const char *file, int line);
+void AnnotateIgnoreReadsBegin(const char *file, int line);
+void AnnotateIgnoreReadsEnd(const char *file, int line);
+void AnnotateIgnoreWritesBegin(const char *file, int line);
+void AnnotateIgnoreWritesEnd(const char *file, int line);
+/* What `p` stands for is given on here, and taken there. */
+#define VT_GIVES(p) __tsan_release(p)
+#define VT_TAKES(p) __tsan_acquire(p)
+/* Between these the thread sanitizer sees neither the system's locks nor
+ * the allocator: they are the scheduler's, and order no two tasks. */
+#define VT_QUIET_BEGIN() (AnnotateIgnoreSyncBegin("", 0), AnnotateIgnoreReadsBegin("", 0), AnnotateIgnoreWritesBegin("", 0))
+#define VT_QUIET_END()   (AnnotateIgnoreWritesEnd("", 0), AnnotateIgnoreReadsEnd("", 0), AnnotateIgnoreSyncEnd("", 0))
+#else
+#define VT_GIVES(p) IRON_HB_BEFORE(p)
+#define VT_TAKES(p) IRON_HB_AFTER(p)
+#define VT_QUIET_BEGIN() ((void)0)
+#define VT_QUIET_END()   ((void)0)
 #endif
 #ifdef VT_ASAN
 void __sanitizer_start_switch_fiber(void **fake_save, const void *bottom, size_t size);
@@ -54,6 +74,18 @@ void __sanitizer_finish_switch_fiber(void *fake, const void **bottom_old, size_t
 #pragma clang attribute push(__attribute__((disable_sanitizer_instrumentation)), apply_to = function)
 #pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 #endif
+
+/* The locks of this file, as unseen as the rest of it. */
+static __attribute__((noinline)) void vt_lock_slow(iron_spin_t *l) {
+    unsigned round = 0;
+    do iron_spin_wait(&round);
+    while (atomic_load_explicit(&l->held, memory_order_relaxed) ||
+           atomic_exchange_explicit(&l->held, true, memory_order_acquire));
+}
+static inline void vt_lock(iron_spin_t *l) {
+    if (__builtin_expect(atomic_exchange_explicit(&l->held, true, memory_order_acquire), 0)) vt_lock_slow(l);
+}
+static inline void vt_unlock(iron_spin_t *l) { atomic_store_explicit(&l->held, false, memory_order_release); }
 
 _Thread_local IronTaskLocals iron_tl_own = { .stk = { [7] = IRON_STACK_GEN_INIT >> 56 } };
 _Thread_local intptr_t       iron_tl_delta;
@@ -87,6 +119,7 @@ static void os_unlock(pthread_mutex_t *m) { if (!sched_mutex_unlock(m)) pthread_
 /* False when the deadline came first; the token is then still to come. */
 static bool os_park(OsPark *p, uint64_t deadline) {
     bool got = true;
+    VT_QUIET_BEGIN();
     os_lock(&p->lock);
     while (!p->token) {
         SchedThread *self = iron_sched_on ? t_sched : NULL;
@@ -114,15 +147,18 @@ static bool os_park(OsPark *p, uint64_t deadline) {
     }
     if (got) p->token = false;
     os_unlock(&p->lock);
+    VT_QUIET_END();
     return got;
 }
 
 static void os_wake(OsPark *p) {
+    VT_QUIET_BEGIN();
     os_lock(&p->lock);
     p->token = true;
     sched_cond_signal(&p->cond, false);
     pthread_cond_signal(&p->cond);
     os_unlock(&p->lock);
+    VT_QUIET_END();
 }
 
 /* ── Tasks, stacks and carriers ──────────────────────────────────────────── */
@@ -247,24 +283,24 @@ static bool left_long(const VtQueue *q) {
 
 static void queue_push(VtQueue *q, IronVt *v) {
     v->next = NULL;
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     if (q->tail) q->tail->next = v;
     else q->head = v;
     q->tail = v;
     atomic_store(&q->count, atomic_load_explicit(&q->count, memory_order_relaxed) + 1);
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
 }
 
 static IronVt *queue_take(VtQueue *q, bool others) {
     if (atomic_load(&q->count) == 0) return NULL;
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     IronVt *v = others && !left_long(q) ? NULL : q->head;
     if (v) {
         q->head = v->next;
         if (!q->head) q->tail = NULL;
         atomic_store(&q->count, atomic_load_explicit(&q->count, memory_order_relaxed) - 1);
     }
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
     return v;
 }
 static IronVt *queue_pop(VtQueue *q) { return queue_take(q, false); }
@@ -343,7 +379,7 @@ static void vt_main(IronVt *v) {
 #ifdef VT_ASAN
     __sanitizer_finish_switch_fiber(NULL, &v->carrier->bottom, &v->carrier->size);
 #endif
-    IRON_HB_AFTER(v);
+    VT_TAKES(v);
     v->fn(v->arg);
     iron_stack_thread_exit();
     IronTaskLocals *l = v->locals;
@@ -358,8 +394,13 @@ static void vt_main(IronVt *v) {
 #define VT_LOCALS_SIZE ((sizeof(IronTaskLocals) + 63) & ~(size_t)63)
 /* A stack used further down than this gives its pages back when its task ends. */
 #define VT_KEEP        ((size_t)32 * 1024)
+#ifdef VT_TSAN                      /* it forgets who used a stack when it is unmapped */
+#define VT_KEEP_HERE   0
+#define VT_KEEP_ALL    0
+#else
 #define VT_KEEP_HERE   16           /* stacks a carrier keeps */
 #define VT_KEEP_ALL    512          /* and all of them together */
+#endif
 
 /* valgrind takes a jump of the stack pointer for a large frame unless it
  * knows the stacks. The request does nothing outside valgrind. */
@@ -412,13 +453,13 @@ static void stack_take(Carrier *c, IronVt *v) {
         c->stacks = f->next;
         c->nstacks--;
     } else {
-        iron_spin_lock(&s_stacks_lock);
+        vt_lock(&s_stacks_lock);
         f = s_stacks;
         if (f) {
             s_stacks = f->next;
             s_nstacks--;
         }
-        iron_spin_unlock(&s_stacks_lock);
+        vt_unlock(&s_stacks_lock);
         if (!f) f = stack_new();
         if (!f) iron_thread_start_failed("task", v->name.text[0] ? v->name.text : NULL, errno);
     }
@@ -469,14 +510,14 @@ static void stack_give(Carrier *c, IronVt *v) {
     }
     uintptr_t top = (uintptr_t)f & ~(uintptr_t)(vt_page() - 1);
     (void)madvise(map + VT_GUARD, top - (uintptr_t)(map + VT_GUARD), MADV_DONTNEED);
-    iron_spin_lock(&s_stacks_lock);
+    vt_lock(&s_stacks_lock);
     bool kept = s_nstacks < VT_KEEP_ALL;
     if (kept) {
         f->next = s_stacks;
         s_stacks = f;
         s_nstacks++;
     }
-    iron_spin_unlock(&s_stacks_lock);
+    vt_unlock(&s_stacks_lock);
     if (!kept) stack_unmap(f);
 }
 
@@ -542,10 +583,12 @@ static void timer_add(VtTimer *t, Waiter *w, uint64_t deadline) {
     t->deadline = deadline;
     t->waiter = w;
     t->waits = true;
-    iron_spin_lock(&s_timers_lock);
+    vt_lock(&s_timers_lock);
     if (s_ntimers == s_timers_cap) {
         size_t cap = s_timers_cap ? s_timers_cap * 2 : 64;
+        VT_QUIET_BEGIN();
         VtTimer **more = realloc(s_timers, cap * sizeof(*more));
+        VT_QUIET_END();
         if (!more) iron_oom_abort("a task's deadline");
         s_timers = more;
         s_timers_cap = cap;
@@ -553,15 +596,15 @@ static void timer_add(VtTimer *t, Waiter *w, uint64_t deadline) {
     t->order = ++s_timers_order;
     timer_up(s_ntimers++, t);
     atomic_store(&s_due, s_timers[0]->deadline);
-    iron_spin_unlock(&s_timers_lock);
+    vt_unlock(&s_timers_lock);
 }
 
 /* When this returns nobody looks at `t` any more: a deadline that is being
  * acted on holds the lock until it is done. */
 static void timer_remove(VtTimer *t) {
-    iron_spin_lock(&s_timers_lock);
+    vt_lock(&s_timers_lock);
     if (t->waits) timer_out(t);
-    iron_spin_unlock(&s_timers_lock);
+    vt_unlock(&s_timers_lock);
 }
 
 /* Wakes the tasks whose time has come. */
@@ -570,7 +613,7 @@ static void timers_run(void) {
     uint64_t now = vt_now();
     if (atomic_load(&s_due) > now) return;
     IronVt *first = NULL, **last = &first;
-    iron_spin_lock(&s_timers_lock);
+    vt_lock(&s_timers_lock);
     while (s_ntimers && s_timers[0]->deadline <= now) {
         VtTimer *t = s_timers[0];
         timer_out(t);
@@ -587,7 +630,7 @@ static void timers_run(void) {
             last = &v->next;
         }
     }
-    iron_spin_unlock(&s_timers_lock);
+    vt_unlock(&s_timers_lock);
     while (first) {
         IronVt *v = first;
         first = v->next;
@@ -640,13 +683,13 @@ static void carrier_wanted(void) {
     if (atomic_load(&s_nidle) == 0 && atomic_load(&s_ncarriers) >= s_carriers_base) return;
     int none = 0;
     if (!atomic_compare_exchange_strong(&s_nsearching, &none, 1)) return;
-    iron_spin_lock(&s_idle_lock);
+    vt_lock(&s_idle_lock);
     Carrier *c = s_idle;
     if (c) {
         idle_take(c);
         c->searching = true;
     }
-    iron_spin_unlock(&s_idle_lock);
+    vt_unlock(&s_idle_lock);
     if (c) os_wake(&c->park);
     else if (atomic_load(&s_ncarriers) < s_carriers_base) carrier_start(true);
     else atomic_fetch_sub(&s_nsearching, 1);
@@ -765,12 +808,12 @@ static void carrier_run(Carrier *c, IronVt *v) {
 /* Sleeps until there is something to do. False: the carrier ends. */
 static bool carrier_sleep(Carrier *c) {
     bool extra = c->index >= s_carriers_base;
-    iron_spin_lock(&s_idle_lock);
+    vt_lock(&s_idle_lock);
     c->idle = true;
     c->next_idle = s_idle;
     s_idle = c;
     atomic_fetch_add(&s_nidle, 1);
-    iron_spin_unlock(&s_idle_lock);
+    vt_unlock(&s_idle_lock);
     if (c->searching) {
         c->searching = false;
         atomic_fetch_sub(&s_nsearching, 1);
@@ -796,10 +839,10 @@ static bool carrier_sleep(Carrier *c) {
         ends = !woken && may_end;
     }
     if (!woken) {
-        iron_spin_lock(&s_idle_lock);
+        vt_lock(&s_idle_lock);
         bool taken = !c->idle;      /* somebody woke it meanwhile: the token comes */
         if (!taken) idle_take(c);
-        iron_spin_unlock(&s_idle_lock);
+        vt_unlock(&s_idle_lock);
         if (taken) {
             os_park(&c->park, VT_NEVER);
             ends = false;
@@ -818,6 +861,7 @@ static void carrier_signals(Carrier *c);
 static void *carrier_main(void *arg) {
     Carrier *c = arg;
     t_carrier = c;
+    VT_QUIET_BEGIN();
     iron_thread_set_name("iron carrier");
     carrier_signals(c);
     if (pthread_getcpuclockid(pthread_self(), &c->clock) == 0) atomic_store(&c->clock_known, true);
@@ -860,35 +904,39 @@ static void *carrier_main(void *arg) {
         c->stacks = f->next;
         stack_unmap(f);
     }
-    iron_spin_lock(&s_carriers_lock);
+    vt_lock(&s_carriers_lock);
     c->next_idle = s_left;
     s_left = c;
-    iron_spin_unlock(&s_carriers_lock);
+    vt_unlock(&s_carriers_lock);
+    VT_QUIET_END();
     return NULL;
 }
 
 /* The carriers that have ended. */
 static void carriers_join(void) {
     for (;;) {
-        iron_spin_lock(&s_carriers_lock);
+        vt_lock(&s_carriers_lock);
         Carrier *c = s_left;
         if (c) s_left = c->next_idle;
-        iron_spin_unlock(&s_carriers_lock);
+        vt_unlock(&s_carriers_lock);
         if (!c) return;
         iron_thread_join(c->thread);
+        VT_QUIET_BEGIN();
         if (c->signal_stack) munmap(c->signal_stack, 65536);
         iron_mem_free_aligned(c);
+        VT_QUIET_END();
     }
 }
 
 static void carrier_start(bool searching) {
+    VT_QUIET_BEGIN();
     Carrier *c = iron_mem_alloc_aligned(sizeof(*c), IRON_CACHELINE);
     if (!c) iron_oom_abort("a carrier of tasks");
     memset(c, 0, sizeof(*c));
     c->park = (OsPark)OS_PARK_INIT;
     c->searching = searching;
     c->index = -1;
-    iron_spin_lock(&s_carriers_lock);
+    vt_lock(&s_carriers_lock);
     int n = atomic_load(&s_ncarriers);
     for (int i = 0; i < n && c->index < 0; i++)
         if (!atomic_load(&s_carriers[i])) c->index = i;
@@ -900,12 +948,16 @@ static void carrier_start(bool searching) {
         c->random = 0x9E3779B9u * (uint32_t)(c->index + 1);
         atomic_store(&s_carriers[c->index], c);
     }
-    iron_spin_unlock(&s_carriers_lock);
+    vt_unlock(&s_carriers_lock);
     int rc = c->index < 0 ? EAGAIN : iron_thread_create(&c->thread, carrier_main, c);
-    if (rc == 0) return;
+    if (rc == 0) {
+        VT_QUIET_END();
+        return;
+    }
     if (c->index >= 0) atomic_store(&s_carriers[c->index], NULL);
     if (c->index == 0) iron_thread_start_failed("carrier of tasks", NULL, rc);
     iron_mem_free_aligned(c);
+    VT_QUIET_END();
     if (searching) atomic_fetch_sub(&s_nsearching, 1);
 }
 
@@ -1025,7 +1077,7 @@ static void carrier_signals(Carrier *c) {
     static _Atomic int state;       /* 0: not looked, 1: ours, 2: the program's own */
     if (atomic_load(&state) == 0) {
         static iron_spin_t once = IRON_SPIN_INIT;
-        iron_spin_lock(&once);
+        vt_lock(&once);
         if (atomic_load(&state) == 0) {
             struct sigaction now;
             bool ours = sigaction(SIGSEGV, NULL, &now) == 0 && now.sa_handler == SIG_DFL;
@@ -1040,7 +1092,7 @@ static void carrier_signals(Carrier *c) {
             }
             atomic_store(&state, ours ? 1 : 2);
         }
-        iron_spin_unlock(&once);
+        vt_unlock(&once);
     }
     if (atomic_load(&state) != 1) return;
     char *at = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -1078,7 +1130,7 @@ static void vt_first_start(void) {
     static iron_spin_t lock = IRON_SPIN_INIT;
     static _Atomic bool ready;
     if (atomic_load_explicit(&ready, memory_order_acquire)) return;
-    iron_spin_lock(&lock);
+    vt_lock(&lock);
     if (!atomic_load(&ready)) {
         int cpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
 #ifdef CPU_COUNT
@@ -1094,16 +1146,16 @@ static void vt_first_start(void) {
         if (stats && strcmp(stats, "1") == 0) atexit(vt_print_stats);
         atomic_store_explicit(&ready, true, memory_order_release);
     }
-    iron_spin_unlock(&lock);
+    vt_unlock(&lock);
 }
 
 static void monitor_start(void) {
     if (__atomic_load_n(&s_monitor_on, __ATOMIC_ACQUIRE)) return;
     static iron_spin_t lock = IRON_SPIN_INIT;
-    iron_spin_lock(&lock);
+    vt_lock(&lock);
     bool start = !s_monitor_on;
     __atomic_store_n(&s_monitor_on, true, __ATOMIC_RELEASE);
-    iron_spin_unlock(&lock);
+    vt_unlock(&lock);
     if (!start) return;
     int rc = iron_thread_create(&s_monitor, monitor_main, NULL);
     if (rc != 0) iron_thread_start_failed("monitor of tasks", NULL, rc);
@@ -1123,7 +1175,7 @@ void iron_task_start(void *(*fn)(void *), void *arg, const char *name) {
     }
     atomic_fetch_add_explicit(&s_stats.started, 1, memory_order_relaxed);
     atomic_fetch_add(&s_live, 1);
-    IRON_HB_BEFORE(v);
+    VT_GIVES(v);
     queue_push(&s_new, v);
     carrier_wanted();
     monitor_start();
@@ -1143,17 +1195,17 @@ void iron_tasks_shutdown(void) {
     monitor_wake();
     iron_thread_join(s_monitor);
     for (;;) {
-        iron_spin_lock(&s_idle_lock);
+        vt_lock(&s_idle_lock);
         Carrier *c = s_idle;
         if (c) idle_take(c);
-        iron_spin_unlock(&s_idle_lock);
+        vt_unlock(&s_idle_lock);
         if (c) os_wake(&c->park);
         carriers_join();
         bool any = false;
         for (int i = 0; i < atomic_load(&s_ncarriers); i++) any |= atomic_load(&s_carriers[i]) != NULL;
-        iron_spin_lock(&s_carriers_lock);
+        vt_lock(&s_carriers_lock);
         any |= s_left != NULL;
-        iron_spin_unlock(&s_carriers_lock);
+        vt_unlock(&s_carriers_lock);
         if (!any) break;
         if (!c && !iron_sched_sleep_ns(20000)) {
             struct timespec ts = { 0, 20000 };
@@ -1230,14 +1282,14 @@ static Waiter *lot_out(struct LotQueue *q, Waiter *before) {
 /* A deadline has come. False: a wake-up was first. */
 static bool lot_remove(Waiter *w) {
     struct LotQueue *q = lot_queue(w->addr);
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     bool queued = w->queued;
     if (queued) {
         Waiter *before = NULL;
         for (Waiter *i = q->head; i != w; i = i->next) before = i;
         lot_out(q, before);
     }
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
     return queued;
 }
 
@@ -1245,7 +1297,7 @@ static bool lot_remove(Waiter *w) {
 static void lot_wake(const void *addr, bool all) {
     struct LotQueue *q = lot_queue(addr);
     Waiter *first = NULL, **last = &first, *before = NULL;
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     for (Waiter *w = q->head; w;) {
         Waiter *next = w->next;
         if (w->addr == addr) {
@@ -1257,7 +1309,7 @@ static void lot_wake(const void *addr, bool all) {
         }
         w = next;
     }
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
     while (first) {
         Waiter *w = first;
         first = w->next;    /* (`w` is gone once it is woken) */
@@ -1383,11 +1435,11 @@ static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
         Waiter w;
         waiter_init(&w, m, NULL);
         struct LotQueue *q = lot_queue(m);
-        iron_spin_lock(&q->lock);
+        vt_lock(&q->lock);
         /* (who gives it back sets 0 first and takes the queue's lock then) */
         bool wait = atomic_load(&m->state) == 2;
         if (wait) lot_put(q, &w);
-        iron_spin_unlock(&q->lock);
+        vt_unlock(&q->lock);
         if (wait) waiter_sleep(&w, VT_NEVER);
     }
 }
@@ -1398,12 +1450,12 @@ void iron_mutex_lock(iron_mutex_t *lock) {
     uint32_t free_ = 0;
     if (!atomic_compare_exchange_strong_explicit(&m->state, &free_, 1, memory_order_acquire,
                                                  memory_order_relaxed)) mutex_lock_slow(m);
-    IRON_HB_AFTER(m);
+    VT_TAKES(m);
 }
 
 void iron_mutex_unlock(iron_mutex_t *lock) {
     VtMutex *m = VT_MUTEX(lock);
-    IRON_HB_BEFORE(m);
+    VT_GIVES(m);
     if (atomic_exchange(&m->state, 0) == 2) {
         iron_sched_point();
         lot_wake(m, false);
@@ -1418,9 +1470,9 @@ static bool cond_wait(iron_cond_t *cond, iron_mutex_t *m, uint64_t deadline) {
     Waiter w;
     waiter_init(&w, c, &c->waiters);
     struct LotQueue *q = lot_queue(c);
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     lot_put(q, &w);         /* before the lock is given back: no wake-up is lost */
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
     iron_mutex_unlock(m);
     bool woken = waiter_sleep(&w, deadline);
     iron_mutex_lock(m);
@@ -1467,11 +1519,11 @@ static void rwlock_wait(VtRwLock *l, uint32_t s, bool write) {
     Waiter w;
     waiter_init(&w, l, NULL);
     struct LotQueue *q = lot_queue(l);
-    iron_spin_lock(&q->lock);
+    vt_lock(&q->lock);
     s = atomic_load(&l->state);
     bool wait = (s & RW_WAITERS) && (write ? (s & ~RW_WAITERS) != 0 : (s & RW_WRITER) != 0);
     if (wait) lot_put(q, &w);
-    iron_spin_unlock(&q->lock);
+    vt_unlock(&q->lock);
     if (wait) waiter_sleep(&w, VT_NEVER);
 }
 
@@ -1487,7 +1539,7 @@ void iron_rwlock_rdlock(iron_rwlock_t *lock) {
         if (atomic_load(&l->writer) == iron_thread_os_id()) rwlock_reentry("read");
         rwlock_wait(l, s, false);
     }
-    IRON_HB_AFTER(l);
+    VT_TAKES(l);
 }
 
 void iron_rwlock_wrlock(iron_rwlock_t *lock) {
@@ -1503,13 +1555,13 @@ void iron_rwlock_wrlock(iron_rwlock_t *lock) {
         rwlock_wait(l, s, true);
     }
     atomic_store(&l->writer, iron_thread_os_id());
-    IRON_HB_AFTER(l);
-    IRON_HB_AFTER((char *)l + 1);
+    VT_TAKES(l);
+    VT_TAKES((char *)l + 1);
 }
 
 void iron_rwlock_rdunlock(iron_rwlock_t *lock) {
     VtRwLock *l = VT_RW(lock);
-    IRON_HB_BEFORE((char *)l + 1);      /* readers are ordered with writers only */
+    VT_GIVES((char *)l + 1);      /* readers are ordered with writers only */
     uint32_t s = atomic_load(&l->state), next;
     do {
         next = s - RW_READER;
@@ -1520,7 +1572,7 @@ void iron_rwlock_rdunlock(iron_rwlock_t *lock) {
 
 void iron_rwlock_wrunlock(iron_rwlock_t *lock) {
     VtRwLock *l = VT_RW(lock);
-    IRON_HB_BEFORE(l);
+    VT_GIVES(l);
     atomic_store(&l->writer, 0);
     if (atomic_exchange(&l->state, 0) & RW_WAITERS) lot_wake(l, true);
 }

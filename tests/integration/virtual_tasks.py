@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""IRON_TASKS=virtual: tasks as virtual threads (#3655, docs/dev/virtual-threads.md).
+
+Each program runs with an OS thread for every task and with virtual threads,
+and must do the same. On few carriers, so that tasks do change them: guards,
+the random numbers of a task and the handles it waits for go with it; what
+blocks in C or computes for long does not hold up the others; more tasks
+than there can be threads wait at the same time; a C function that calls back
+finds its own OS thread again; a stack that is used up says so. Then the same
+programs under schedules chosen by a seed, where the same seed must do the
+same, under the thread sanitizer, the address sanitizer and valgrind.
+
+Usage: virtual_tasks.py IRONC TESTS_DIR [SEEDS]
+"""
+import os
+import pathlib
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ironc = str(pathlib.Path(sys.argv[1]).resolve())
+tests = pathlib.Path(sys.argv[2]).resolve()
+SEEDS = int(sys.argv[3]) if len(sys.argv) > 3 else 40
+LIMIT = 600
+failures = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        failures.append(what)
+        print(f"FAIL {what}\n{detail[-3000:]}", flush=True)
+
+
+def build(name, source, mode="virtual", cflags="", *flags):
+    pathlib.Path(f"{name}.iron").write_text(source)
+    p = subprocess.run([ironc, "build", *flags, f"{name}.iron", "-o", name], capture_output=True, text=True,
+                       errors="replace", env=dict(os.environ, IRON_TASKS=mode, IRON_CFLAGS=cflags))
+    return p.returncode == 0, p.stdout + p.stderr
+
+
+def run(command, **more):
+    env = dict(os.environ, **more)
+    try:
+        p = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=LIMIT)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        return "timeout", str(e.stdout or ""), str(e.stderr or "")
+
+
+# What a task holds goes with it from one carrier to the next.
+KEPT = """
+import time
+import math
+import atomic
+
+func move_all(from: shared Mutex[Int], to: shared Mutex[Int], n: Int) {
+    for i in range(n) {
+        val a = from.lock()
+        a.set(a.get() - 1)
+        if i % 16 == 0 { Time.sleep_ns(20000) }
+        val b = to.lock()
+        b.set(b.get() + 1)
+    }
+}
+
+func numbers(seed: Int, naps: Bool) -> Int {
+    Math.seed(seed)
+    var x = 0
+    for i in range(200) {
+        x = (x * 31 + Math.random_int(0, 1000)) % 1000003
+        if naps and i % 20 == 0 { Time.sleep_ns(10000) }
+    }
+    return x
+}
+
+func tree(depth: Int) -> Int {
+    if depth == 0 { return 1 }
+    val left = spawn("left") { return tree(depth - 1) }
+    val right = tree(depth - 1)
+    return right + await left
+}
+
+func main() {
+    val low = shared Mutex(1000)
+    val high = shared Mutex(1000)
+    var movers: [Task[Void]] = []
+    for i in range(6) {
+        val t = spawn("mover") { move_all(low, high, 50) }
+        movers.push(t.take())
+    }
+    for i in range(6) { await movers[i] }
+    if true {
+        val a = low.lock()
+        val b = high.lock()
+        println("{a.get()} {b.get()}")
+    }
+
+    var expected: [Int] = []
+    for i in range(8) { expected.push(numbers(i + 1, false)) }
+    var draws: [Task[Int]] = []
+    for i in range(8) {
+        val seed = i + 1
+        val t = spawn("draw") { return numbers(seed, true) }
+        draws.push(t.take())
+    }
+    var same = 0
+    for i in range(8) { if await draws[i] == expected[i] { same += 1 } }
+    println("random {same}")
+
+    println("tree {tree(7)}")
+
+    val table = RWLock(0)
+    val stop = AtomicInt.new(0)
+    var readers: [Task[Int]] = []
+    for i in range(4) {
+        val t = spawn("reader") {
+            var last = 0
+            var bad = 0
+            while stop.get() == 0 {
+                val v = table.read().get()
+                if v < last { bad += 1 }
+                last = v
+            }
+            return bad
+        }
+        readers.push(t.take())
+    }
+    for i in range(100) {
+        val w = table.write()
+        w.set(w.get() + 1)
+    }
+    stop.set(1)
+    var bad = 0
+    for i in range(4) { bad += await readers[i] }
+    println("read {bad} {table.read().get()}")
+
+    val jobs = Pool("jobs", 2)
+    val ch = Channel[Int](1)
+    val from_pool = spawn("pooled", jobs) {
+        for i in range(200) { ch.send(i) }
+        return 0
+    }
+    var sum = 0
+    for i in range(200) { sum += ch.recv() }
+    await from_pool
+    println("pool {sum}")
+}
+"""
+KEPT_OUT = "700 1300\nrandom 8\ntree 128\nread 0 100\npool 19900\n"
+
+# More tasks at the same time than a program may have threads.
+MANY = """
+func main() {
+    val n = 6000
+    val gate = Channel[Int](1)
+    val done = Channel[Int](n)
+    var tasks: [Task[Void]] = []
+    for i in range(n) {
+        val t = spawn("waits") {
+            done.send(0)
+            val x: Int = gate.recv()
+            done.send(x)
+        }
+        tasks.push(t.take())
+    }
+    for i in range(n) { val started: Int = done.recv() }
+    for i in range(n) { gate.send(i) }
+    var sum = 0
+    for i in range(n) { sum += done.recv() }
+    for i in range(n) { await tasks[i] }
+    println("{sum}")
+}
+"""
+
+# 60 calls of a tenth of a second, on one carrier: one after the other they
+# take six seconds.
+BLOCKED = """
+import time
+
+extern func usleep(us: Int32) -> Int32
+
+func main() {
+    val t0 = Time.now_ms()
+    var tasks: [Task[Void]] = []
+    for i in range(60) {
+        val t = spawn("blocks") { usleep(100000) }
+        tasks.push(t.take())
+    }
+    for i in range(60) { await tasks[i] }
+    println("{Time.now_ms() - t0 < 4500}")
+}
+"""
+
+# Tasks that compute until another one, started last, says that they may stop.
+BUSY = """
+import atomic
+
+func main() {
+    val go_on = AtomicInt.new(1)
+    var tasks: [Task[Int]] = []
+    for i in range(5) {
+        val t = spawn("computes") {
+            var n = 0
+            while go_on.get() == 1 { n += 1 }
+            return n
+        }
+        tasks.push(t.take())
+    }
+    val last = spawn("stops them") { go_on.set(0) }
+    await last
+    var some = 0
+    for i in range(5) { some += await tasks[i] }
+    println("stopped")
+}
+"""
+
+OVERFLOW = """
+func deeper(n: Int) -> Int {
+    if n == 0 { return 0 }
+    return deeper(n + 1) * 3 + deeper(n + 2)
+}
+
+func main() {
+    val t = spawn("bottomless") { return deeper(1) }
+    println("{await t}")
+}
+"""
+
+PANICS = """
+func main() {
+    val xs = [1, 2, 3]
+    val t = spawn("panics") {
+        var i = 0
+        while true { i += xs[i] + 1 }
+        return i
+    }
+    println("{await t}")
+}
+"""
+
+TWICE = """
+func look(gate: shared RWLock[Int]) -> Int { return gate.read().get() }
+
+func main() {
+    val t = spawn("again") {
+        val gate = shared RWLock(1)
+        val w = gate.write()
+        return look(gate) + w.get()
+    }
+    println("{await t}")
+}
+"""
+
+PINNED = """
+import time
+
+extern func vtheldcall(handler: threadsafe func() -> Void) -> Int
+
+func main() {
+    var bad = 0
+    var tasks: [Task[Int]] = []
+    for i in range(12) {
+        val t = spawn("calls C") {
+            var bad = 0
+            for k in range(10) {
+                val ch = shared Channel[Int](1)
+                bad += vtheldcall(func() {
+                    Time.sleep_ns(100000)
+                    val helper = spawn("helper") { ch.send(k) }
+                    val got: Int = ch.recv()
+                    await helper
+                    if got != k { println("wrong") }
+                })
+            }
+            return bad
+        }
+        tasks.push(t.take())
+    }
+    for i in range(12) { bad += await tasks[i] }
+    println("bad {bad}")
+}
+"""
+
+RACE = """
+var total = 0
+
+func bump() { total = total + 1 }
+
+func main() {
+    val t = spawn("t") {
+        for i in range(500) { bump() }
+        return 0
+    }
+    for i in range(500) { bump() }
+    await t
+    println("done")
+}
+"""
+
+
+def in_both_modes():
+    adapter = tests / "integration/virtual_tasks/pinned.c"
+    tool = subprocess.run([ironc, "toolchain", "path"], capture_output=True, text=True).stdout.strip() + "/bin"
+    subprocess.run([f"{tool}/clang", "-O2", "-I", str(tests.parent / "src"), "-c", str(adapter), "-o", "pinned.o"], check=True)
+    subprocess.run([f"{tool}/llvm-ar", "rcs", "libpinned.a", "pinned.o"], check=True)
+    programs = [("kept", KEPT, 0, KEPT_OUT, "", ()), ("many", MANY, 0, "17997000\n", "", ()),
+                ("blocked", BLOCKED, 0, "true\n", "", ()), ("busy", BUSY, 0, "stopped\n", "", ()),
+                ("panics", PANICS, None, "", "out of", ()), ("twice", TWICE, None, "", "RWLock read", ()),
+                ("pinned", PINNED, 0, "bad 0\n", "", ("-L.", "-lpinned"))]
+    for name, source, code, out, err, flags in programs:
+        ends = {}
+        for mode in ("threads", "virtual"):
+            for release in ((), ("--release",)):
+                if mode == "threads" and (release or name == "many"):
+                    continue
+                exe = f"{name}_{mode}{'_r' if release else ''}"
+                ok, log = build(exe, source, mode, "", *flags, *release)
+                check(f"{exe} builds", ok, log)
+                for carriers in ("1", "3", "16") if ok and mode == "virtual" else ("3",) if ok else ():
+                    got = run([f"./{exe}"], IRON_CARRIERS=carriers)
+                    what = f"{exe} on {carriers}"
+                    if code is None:
+                        check(what, got[0] not in (0, "timeout") and err in got[2], str(got))
+                        ends[mode] = got[0]
+                    else:
+                        check(what, got[:2] == (code, out), str(got))
+        if code is None:
+            check(f"{name}: the same end in both modes", ends.get("threads") == ends.get("virtual"), str(ends))
+    ok, log = build("overflow", OVERFLOW)
+    check("overflow builds", ok, log)
+    got = run(["./overflow"])
+    check("a stack that is used up is named", got[0] == -11 and "the task 'bottomless' has used up its stack" in got[2], str(got))
+
+
+def switch():
+    ok, log = build("odd", "func main() {}\n", "green")
+    check("another value is refused", not ok and "'threads' (the default) or 'virtual'" in log, log)
+    ok, log = build("odd", "func main() {}\n", "virtual", "", "--target=web")
+    check("the web is refused", not ok and "Linux x86-64" in log, log)
+    ok, log = build("plain", "func main() { val t = spawn(\"t\") { return 1 }\n println(\"{await t}\") }\n", "")
+    got = run(["./plain"], IRON_TASKS_STATS="1")
+    check("nothing of it without the switch", ok and got == (0, "1\n", ""), log + str(got))
+
+
+def schedules():
+    for seed in range(SEEDS):
+        first = run(["./kept_virtual"], IRON_SCHEDULE=str(seed))
+        check(f"kept, seed {seed}", first[:2] == (0, KEPT_OUT), str(first))
+        if seed < 5:
+            traces = [run(["./kept_virtual"], IRON_SCHEDULE=str(seed), IRON_SCHEDULE_TRACE="1") for _ in range(2)]
+            check(f"seed {seed} does the same twice", traces[0] == traces[1])
+        got = run(["./busy_virtual"], IRON_SCHEDULE=str(seed))
+        check(f"busy, seed {seed}", got[:2] == (0, "stopped\n"), str(got))
+
+
+def sanitized():
+    tsan = "-fsanitize=thread -g -O1"
+    ok, _ = build("probe", RACE, "virtual", tsan)
+    seen = [run(["./probe"]) for _ in range(5)] if ok else []
+    if not any("data race" in s[2] for s in seen):
+        print("SKIP: no usable thread sanitizer")
+        check("the thread sanitizer finds the race", not ok, str(seen[:1]))
+    else:
+        ok, log = build("kept_tsan", KEPT, "virtual", tsan)
+        check("kept builds with the thread sanitizer", ok, log)
+        for i in range(3):
+            got = run(["./kept_tsan"], IRON_CARRIERS="4")
+            check("kept has no race", got == (0, KEPT_OUT, ""), str(got))
+    ok, log = build("kept_asan", KEPT, "virtual", "-fsanitize=address -g -O1")
+    if ok:
+        got = run(["./kept_asan"], IRON_CARRIERS="4")
+        check("kept under the address sanitizer", got == (0, KEPT_OUT, ""), str(got))
+    if shutil.which("valgrind"):
+        got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
+        check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
+
+
+if platform.system() != "Linux" or platform.machine() != "x86_64":
+    print("virtual_tasks OK (not on this platform)")
+    sys.exit(0)
+with tempfile.TemporaryDirectory(prefix="iron-virtual-tasks-") as work:
+    os.chdir(work)
+    in_both_modes()
+    switch()
+    schedules()
+    sanitized()
+    os.chdir("/")
+print("virtual_tasks FAILED" if failures else "virtual_tasks OK")
+sys.exit(1 if failures else 0)
