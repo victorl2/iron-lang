@@ -403,6 +403,13 @@ void iron_sched_why_slow(const char *what, const char *name) {
     t_sched->why_name = name;
 }
 
+/* The locks of virtual threads are not the system's and need less of this. */
+#ifdef IRON_TASKS_VIRTUAL
+#define SCHED_SYSTEM_LOCKS __attribute__((unused))
+#else
+#define SCHED_SYSTEM_LOCKS
+#endif
+
 /* ── Locks ───────────────────────────────────────────────────────────────── */
 
 static void sched_holds(SchedThread *self, const void *lock, bool write) {
@@ -461,7 +468,7 @@ static bool sched_mutex_unlock(pthread_mutex_t *m) {
 
 /* 1: took it, with *rc; 0: not scheduled. A lock this thread holds for
  * writing goes to the system, which reports it. */
-static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
+SCHED_SYSTEM_LOCKS static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;
     sched_point(false);
@@ -483,7 +490,7 @@ static bool sched_rwlock_lock(pthread_rwlock_t *l, bool write, int *rc) {
     return true;
 }
 
-static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
+SCHED_SYSTEM_LOCKS static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
     if (!iron_sched_on || !t_sched) return false;
     *rc = pthread_rwlock_unlock(l);
     sched_let_go(t_sched, l);
@@ -503,7 +510,7 @@ static uint64_t sched_deadline(int64_t ms) {
 }
 
 /* timeout_ms < 0: no limit. *expired when the limit ended the wait. */
-static bool sched_cond_wait(pthread_cond_t *c, pthread_mutex_t *m, int64_t timeout_ms,
+SCHED_SYSTEM_LOCKS static bool sched_cond_wait(pthread_cond_t *c, pthread_mutex_t *m, int64_t timeout_ms,
                             bool *expired) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;

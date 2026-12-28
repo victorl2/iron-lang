@@ -368,7 +368,7 @@ __attribute__((naked, noinline)) static void vt_entry(void) {
             "ud2\n\t");
 }
 
-static __attribute__((noinline)) void *vt_carrier_mark(void) {
+static __attribute__((noinline, unused)) void *vt_carrier_mark(void) {
     __asm__ volatile("");
     return &t_carrier;
 }
