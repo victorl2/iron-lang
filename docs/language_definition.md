@@ -11951,8 +11951,8 @@ followed by `a.filter(g).sum()` is one chain when `a` has no other reader
 and nothing but argument setup stands between the two calls: constants,
 arithmetic, building the callbacks, constructing an object<!-- unreleased -->, calling a
 function that passes the rule for callbacks (`reduce(Ticks(0), g)`, where
-the `init` of `Ticks` only stores its argument)<!-- /unreleased -->. Any other call or
-statement in between could change what the earlier stage reads (the
+the `init` of `Ticks` only stores its argument)<!-- /unreleased -->. Any <!-- unreleased -->other <!-- /unreleased -->call or
+other statement in between could change what the earlier stage reads (the
 source list, a global), so it ends the chain there, as does a branch or a
 loop between the two calls. The arguments of a later stage count as "in
 between": in `xs.map(f).reduce(next_id(), g)` the call of `next_id` runs
