@@ -7,9 +7,8 @@
  *      client-supplied params.context.diagnostics is used only to
  *      select which codes to consider, never to compute edits).
  *   2. For each diag in the current list whose span intersects `range`:
- *        - Look up the quickfix handler via ilsp_quickfix_lookup.
  *        - Filter by context.only (accept "quickfix" kinds).
- *        - Invoke the handler to produce an IronLsp_CodeAction.
+ *        - Take the compiler's fixes as actions (ilsp_quickfix_actions).
  *        - Stamp data = {file_version, code, diagnostic_idx}.
  *   3. Return the array; handlers_edit.c serializes each entry with
  *      NO edit field (lazy fill via codeAction/resolve).
@@ -19,7 +18,7 @@
  */
 
 #include "lsp/facade/edit/codeaction/codeaction.h"
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/facade/edit/codeaction/organize_imports.h"
 #include "lsp/facade/edit/codeaction/rewrite_try.h"
 #include "lsp/facade/compile.h"
@@ -119,8 +118,10 @@ void ilsp_facade_code_action(struct IronLsp_Server         *server,
 
     Iron_Arena    walk_arena = iron_arena_create(64 * 1024);
     Iron_DiagList walk_diags = iron_diaglist_create();
+    Iron_BorrowResult *walk_borrow = NULL;
     IronLsp_CompileRequest req = { .version = doc->version,
-                                     .cancel_flag = cancel };
+                                     .cancel_flag = cancel,
+                                     .borrow_out = &walk_borrow };
     Iron_Program *program = ilsp_facade_compile_for_nav(doc, &req,
                                                            &walk_arena, &walk_diags);
 
@@ -142,26 +143,17 @@ void ilsp_facade_code_action(struct IronLsp_Server         *server,
         _Alignof(IronLsp_CodeAction));
     if (!arr) goto done;
 
-    /* Quickfix path: iterate diagnostics in [range], dispatch to the
-     * registered quickfix handler, stamp data for lazy-resolve.
-     * Phase 12 D-13: handlers emit up to ILSP_QUICKFIX_MAX_VARIANTS
-     * actions per diagnostic; refusal is *out_n == 0 (Pitfall 2). */
+    /* Quickfix path: the fixes of each diagnostic in [range], stamped with
+     * the data codeAction/resolve finds them by. */
     if (emit_quickfixes && walk_diags.count > 0) {
+        IronLsp_QuickfixAnalysis an = { program, &walk_diags, walk_borrow };
         for (int i = 0; i < walk_diags.count; i++) {
             if (cancel && atomic_load(cancel)) break;
             const Iron_Diagnostic *d = &walk_diags.items[i];
             if (!span_intersects(d->span, range)) continue;
-            IronLsp_QuickfixFn handler = ilsp_quickfix_lookup(d->code);
-            if (!handler) continue;
-
             IronLsp_CodeAction variants[ILSP_QUICKFIX_MAX_VARIANTS];
-            size_t variant_n = 0;
-            handler(d, doc, server->workspace_index, arena,
-                    variants, ILSP_QUICKFIX_MAX_VARIANTS, &variant_n);
-            /* Refusal: handler emitted no actions (Phase 12 D-13). */
-            if (variant_n == 0) continue;
-            if (variant_n > ILSP_QUICKFIX_MAX_VARIANTS)
-                variant_n = ILSP_QUICKFIX_MAX_VARIANTS;
+            size_t variant_n = ilsp_quickfix_actions(d, doc, &an, server->position_encoding, arena,
+                                                     variants, ILSP_QUICKFIX_MAX_VARIANTS);
 
             for (size_t v = 0; v < variant_n; v++) {
                 variants[v].data_file_version   = doc->version;

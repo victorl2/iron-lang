@@ -1,0 +1,23 @@
+-- The variable of a loop over an array whose elements are themselves
+-- declared `nocopy`, given to a parameter of that type (#3106).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+var conns: [Conn; 2] = [Conn(1), Conn(2)]
+func use(c: Conn, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {c.name}")
+    return c.open
+}
+func main() {
+    for c in conns {
+        println("open {use(c, func() { conns[0].close() })}")
+    }
+}
