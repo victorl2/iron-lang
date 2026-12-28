@@ -1842,6 +1842,14 @@ not in a type annotation (`E0273`, `E0297`; `shared T` is a type, section 2.7); 
 collection allocation; `heap` of a number or `Bool` is a type mismatch
 (`E0202`).
 
+<!-- unreleased -->
+The value `heap` allocates is an object, a list, an array of fixed size, a
+map, a set, a `String`, an enum, a tuple, an optional, an interface value or
+a function value. The binding is read, passed and assigned like a value of
+that type (section 6.2). A `shared` or `weak` handle and a pointer have no
+`heap` form (`E0202`).
+<!-- /unreleased -->
+
 ### 3.9 Type tests
 
 `x is T` is `true` when the interface value `x` currently holds an object
@@ -4082,6 +4090,13 @@ memory back, and it makes the generation check first: a second `free` stops
 before anything is dropped. The check is made at every use of the binding,
 whatever the value is (a method of a list or a map, a view, a copy into a
 field or another binding).
+
+Assigning a value to a `var` made with `heap` stores it in the allocation,
+where the old value is dropped; assigning a new `heap` allocation replaces
+the allocation itself, and the old one must have been freed. A global made
+with `heap`, and a binding that was not made with `heap` and is assigned a
+`heap` allocation, keep the value itself: it is dropped like any other
+value of a binding, and `free` of it is `E0212`.
 <!-- /unreleased -->
 
 ```iron
@@ -10601,6 +10616,56 @@ calls, or under another name) would wait for itself; the program panics
 instead, with `Mutex lock already held by this thread` (or
 `RWLock read lock ...`, `RWLock write lock ...`).
 
+<!-- unreleased -->
+**The order of locks, checked by rank (a prototype).** Two threads that take
+the same two locks in opposite orders can each wait for the other for ever,
+and most runs of such a program do not. A lock may be given a rank, an `Int`,
+as a second argument: `Mutex(value, rank)`, `RWLock(value, rank)`. A thread
+that holds ranked locks may then take only a lock whose rank is lower than
+the rank of each of them. Taking one of an equal or a higher rank stops the
+program before it waits, and names both places:
+
+```text
+iron: Mutex lock of rank 2 taken while this thread holds a lock of rank 1
+  site: app.iron:9
+  held: Mutex lock of rank 1, taken at app.iron:8
+  help: a thread that holds a ranked lock may take only locks of a lower rank
+```
+
+```iron
+val accounts = Mutex(100, 2)
+val journal = Mutex(0, 1)
+
+func main() {
+    val a = accounts.lock()
+    val j = journal.lock()      -- rank 1 under rank 2: in order
+    j.set(a.get())
+    println("{j.get()}")
+}
+```
+
+```output
+100
+```
+
+- A lock without a rank is not checked and does not count for the others, so
+  ranks can be added to a few locks at a time.
+- A guard counts from the `lock()`, `read()` or `write()` that made it until
+  it releases the lock. Two read guards of one `RWLock` are allowed; a write
+  guard taken under a read guard of the same lock is an equal rank and stops
+  the program.
+- The locks counted are those of the thread. A task that waits for another
+  task of its pool may run that one itself, on its own thread, and the locks
+  it holds then count for both: the first cannot let go of them before the
+  second is done. When another thread runs the second task they do not.
+- The check is in every build but a `--release` one. A release build
+  evaluates the rank, as any argument, and checks nothing.
+- It reports an order that a run took. A program that runs without a report
+  has not been shown to be free of deadlocks: another run may take another
+  path, and tasks can wait for each other through locks without a rank,
+  through a channel or through `await`, which have no rank.
+<!-- /unreleased -->
+
 ```iron
 func main() {
     val ch = Channel[Int](4)
@@ -12446,6 +12511,7 @@ or the next `write` replaces; it starts at 0. The operations:
 | Method | Result |
 |---|---|
 | `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
+| <!-- unreleased -->`h.read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads the next bytes into `out` and gives their number, by the rules of `read(out.len())`: `out` is filled unless the file ends first, and 0 is the end of the file (or an empty `out`). No `String` is made: the read for bytes that are not text, and for a buffer that is used again<!-- /unreleased --> |
 | `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
 | `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
 | `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
