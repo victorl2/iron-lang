@@ -1241,6 +1241,22 @@ void iron_thread_start_failed(const char *kind, const char *name, int code) {
 
 bool iron_sched_on;
 
+/* What this thread was last called: naming it is a system call, and the
+ * tasks a pool's worker runs one after another often have one name. */
+static _Thread_local iron_thread_name_t t_name;
+
+void iron_thread_get_name(iron_thread_name_t *out) { *out = t_name; }
+
+/* False when it is called that already. */
+static bool thread_name_changes(const char *name) {
+    size_t n = strlen(name);
+    if (n >= sizeof(t_name.text)) n = sizeof(t_name.text) - 1;
+    if (memcmp(t_name.text, name, n) == 0 && t_name.text[n] == 0) return false;
+    memcpy(t_name.text, name, n);
+    t_name.text[n] = 0;
+    return true;
+}
+
 #ifdef _WIN32
 
 /* A schedule chosen by a seed is not there on Windows yet: a program that is
@@ -1316,13 +1332,14 @@ bool iron_thread_adopt(void) {
 }
 
 void iron_thread_set_name(const char *name) {
+    if (!name || !thread_name_changes(name)) return;
     /* SetThreadDescription is Windows 10 1607 and later: looked up, so
      * older systems still run the program. */
     typedef HRESULT (WINAPI *set_desc_fn)(HANDLE, PCWSTR);
     HMODULE k = GetModuleHandleW(L"kernel32.dll");
     set_desc_fn set_desc = k ? (set_desc_fn)(void (*)(void))GetProcAddress(k, "SetThreadDescription")
                              : NULL;
-    if (!set_desc || !name) return;
+    if (!set_desc) return;
     wchar_t wide[128];
     if (MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, 128) <= 0) return;
     wide[127] = 0;
@@ -1435,8 +1452,9 @@ uint64_t iron_thread_os_id(void) {
 void iron_thread_set_name(const char *name) {
     if (!name) return;
     sched_set_name(name);
+    if (!thread_name_changes(name)) return;
 #if defined(__APPLE__)
-    pthread_setname_np(name);
+    pthread_setname_np(t_name.text);
 #elif defined(__linux__)
     char buf[16];   /* the kernel keeps 15 bytes and the terminator */
     size_t n = strlen(name);
