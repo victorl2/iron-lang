@@ -1,0 +1,17 @@
+-- A field is assigned and the block of the old value replaces the handle
+-- the field was reached through (#2805).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+var armed = 1
+object D {
+    var nm: String
+    init(i: Int) { self.nm = name(i) }
+    drop { if armed == 1 { armed = 0
+        o = shared Owner(2) } }
+}
+object Owner { var d: D
+    init(i: Int) { self.d = D(i) } }
+var o = shared Owner(1)
+func main() {
+    o.d = D(3)
+    println(o.d.nm)
+}

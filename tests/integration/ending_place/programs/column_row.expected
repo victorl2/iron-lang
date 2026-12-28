@@ -1,0 +1,5 @@
+drop 1
+drop 2
+name number 33 long enough for the heap name number 2 long enough for the heap
+drop 33
+drop 8

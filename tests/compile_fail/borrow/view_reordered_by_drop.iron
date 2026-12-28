@@ -1,0 +1,14 @@
+-- B3 (#3081): the change is made by a `drop` block.
+func s(i: Int) -> String { return "s{i}" }
+var g: [String] = [s(1), s(2), s(3)]
+object Turn {
+    val n: Int
+    drop { g.reverse() }
+}
+func make() { val t = Turn(1) }
+//iron:borrow
+func main() {
+    val v = g[0].bytes()
+    make()
+    println("{v[1]}")
+}
