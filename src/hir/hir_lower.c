@@ -1069,6 +1069,27 @@ static bool subject_path_reads_only(IronHIR_Expr *e) {
     return false;
 }
 
+/* `x == null` or `x != null` where x is never null: the answer is known, and
+ * x is still evaluated when that may do something. A call that changes
+ * something or stops the program (`xs.pop() != null`, `m.get(k) != null`)
+ * was left out with the comparison. */
+static IronHIR_Expr *lower_never_null_test(IronHIR_Module *mod, IronHIR_Expr *x, bool eq,
+                                           Iron_Span span) {
+    const IronHIR_Expr *root = x;
+    for (int guard = 0; root && guard < 256; guard++) {
+        if (root->kind == IRON_HIR_EXPR_FIELD_ACCESS) root = root->field_access.object;
+        else if (root->kind == IRON_HIR_EXPR_CAST) root = root->cast.value;
+        else break;
+    }
+    bool reads_only = root && (root->kind == IRON_HIR_EXPR_IDENT ||
+        root->kind == IRON_HIR_EXPR_INT_LIT || root->kind == IRON_HIR_EXPR_FLOAT_LIT ||
+        root->kind == IRON_HIR_EXPR_BOOL_LIT || root->kind == IRON_HIR_EXPR_STRING_LIT ||
+        root->kind == IRON_HIR_EXPR_FUNC_REF);
+    if (reads_only)
+        return iron_hir_expr_bool_lit(mod, !eq, iron_type_make_primitive(IRON_TYPE_BOOL), span);
+    return eq ? iron_hir_expr_is_null(mod, x, span) : iron_hir_expr_is_not_null(mod, x, span);
+}
+
 /* `val name = *at` in the block of the match; `*at` then names it. */
 static void subject_bind(IronHIR_LowerCtx *ctx, IronHIR_Expr **at, const char *name,
                          IronHIR_Block **blk, Iron_Span span) {
@@ -3228,7 +3249,6 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             (lhs->kind == IRON_HIR_EXPR_NULL_LIT) != (rhs->kind == IRON_HIR_EXPR_NULL_LIT)) {
             IronHIR_Expr *other = lhs->kind == IRON_HIR_EXPR_NULL_LIT ? rhs : lhs;
             bool eq = bin->op == IRON_TOK_EQUALS;
-            Iron_Type *bool_ty = iron_type_make_primitive(IRON_TYPE_BOOL);
             Iron_Type *ot = other->type;
             /* A narrowed identifier arrives as CAST(slot): test the slot. */
             if (other->kind == IRON_HIR_EXPR_CAST && other->cast.value &&
@@ -3241,16 +3261,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 return eq ? iron_hir_expr_is_null(mod, other, span)
                           : iron_hir_expr_is_not_null(mod, other, span);
             }
-            if (ot && ot->kind != IRON_TYPE_ERROR && ot->kind != IRON_TYPE_NULL &&
-                ot->kind != IRON_TYPE_PTR && ot->kind != IRON_TYPE_RC &&
-                ot->kind != IRON_TYPE_WEAK_RC && ot->kind != IRON_TYPE_FUNC) {
-                return iron_hir_expr_bool_lit(mod, !eq, bool_ty, span);
-            }
-            /* A checked pointer that is not `?*T` is never null either; it
-             * emitted a fat pointer compared against NULL. */
-            if (ot && ot->kind == IRON_TYPE_PTR && !ot->ptr.is_unchecked) {
-                return iron_hir_expr_bool_lit(mod, !eq, bool_ty, span);
-            }
+            if (iron_hir_type_is_never_null(ot))
+                return lower_never_null_test(mod, other, eq, span);
         }
 
         /* Phase 96 STR-01: lower String + String as a runtime call to
@@ -3960,6 +3972,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                             val_ty->kind == IRON_TYPE_NULL)) ||
                 (val && val->kind == IRON_HIR_EXPR_NULL_LIT);
             if (!is_nullable) {
+                if (iron_hir_type_is_never_null(val_ty))
+                    return lower_never_null_test(mod, val, true, span);
                 return iron_hir_expr_bool_lit(mod, false, bool_ty, span);
             }
             if (val && val->kind == IRON_HIR_EXPR_NULL_LIT)

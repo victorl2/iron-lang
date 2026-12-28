@@ -11324,7 +11324,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                             (iron_type_is_integer(st) || iron_type_is_float(st) ||
                              st->kind == IRON_TYPE_BOOL || st->kind == IRON_TYPE_STRING ||
                              st->kind == IRON_TYPE_ENUM || st->kind == IRON_TYPE_OBJECT ||
-                             st->kind == IRON_TYPE_ARRAY ||
+                             st->kind == IRON_TYPE_ARRAY || st->kind == IRON_TYPE_FUNC ||
                              (st->kind == IRON_TYPE_PTR && !st->ptr.is_unchecked))) {
                             char msg[512];
                             snprintf(msg, sizeof(msg),
