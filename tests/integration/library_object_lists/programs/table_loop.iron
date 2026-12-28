@@ -1,0 +1,5 @@
+func main() {
+    val t = Table(1)
+    for r in t.rows { println("{r.xs[0]}") }
+    println("{total(t.rows)}")
+}

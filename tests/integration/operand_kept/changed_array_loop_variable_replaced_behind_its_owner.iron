@@ -1,0 +1,40 @@
+-- The object the call was given lies behind a map of objects that
+-- hold lists: replacing the value of a key under the call ends it, and
+-- stops the program (#3234).
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+}
+object Shelf {
+    var kk: [R]
+    init() { self.kk = [] }
+}
+var rs: [R] = [R(10), R(20)]
+var m: Map[Int, Shelf] = Map()
+func use(p: H, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return p.c.name
+}
+func swap() { m.put(1, Shelf()) }
+func main() {
+    for x in rs[0].xs {
+        var shelf = Shelf()
+        shelf.kk.push(rs.remove(0))
+        m.put(1, shelf.take())
+        println("{use(x, func() { swap() })}")
+    }
+}

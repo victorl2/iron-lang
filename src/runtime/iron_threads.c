@@ -1546,6 +1546,16 @@ struct Iron_Channel {
     bool            more;
 };
 
+uint64_t Iron_channel_shares(Iron_Channel *ch) {
+    return IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs);
+}
+
+/* Called for the last share: nothing else reads the queue. */
+void Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends) {
+    for (int i = 0; i < ch->count; i++)
+        iron_lent_ends_behind(to, ch->ring[(ch->head + i) % ch->capacity], 1, 0, ends);
+}
+
 /* A capacity below 1, or above what the ring's `int` indexes can count, is
  * a mistake of the program and a panic with the Iron line of the
  * `Channel[T](capacity)` and the capacity given (#1878). It used to become
