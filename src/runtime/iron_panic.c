@@ -1632,6 +1632,22 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
+/* A part of the innermost open value has ended (IRON_ENDING_PART). A part
+ * whose own glue noted it is there already; the elements of an array make
+ * one note, as in iron_ending_leave. */
+void iron_ending_part(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    EndingValue *last = s_ending_len ? &s_ending[s_ending_len - 1] : NULL;
+    if (last && last->done) {
+        if (at >= last->at && at + size <= last->at + last->size) return;
+        if (last->at + last->size == at) {
+            last->size += size;
+            return;
+        }
+    }
+    ending_push(place, size, NULL, true);
+}
+
 /* A global was released, and what it left was written (emit_value_left). */
 void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
