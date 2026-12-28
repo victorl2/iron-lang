@@ -14,6 +14,8 @@
  *               the pattern read backwards finds the start. Its memory is
  *               bounded; when a text needs new states all the time, the
  *               simulation takes over
+ *   literals    runs of bytes that every match contains. A vector search
+ *               for one of them passes over the text that cannot match
  *
  * Nothing here backtracks and nothing recurses on the text; the parser and
  * the compiler recurse on the nesting of the pattern, which is limited. */
@@ -22,6 +24,11 @@
 #include "iron_regex_unicode.h"
 
 #include <stdatomic.h>
+#if defined(__x86_64__)
+#include <immintrin.h>
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -861,6 +868,23 @@ typedef struct {
     int      sets;          /* I_SET instructions, and the match */
 } RxProgram;
 
+#define RX_LITERAL  16      /* bytes of a literal that are looked at */
+#define RX_LITERALS 4
+
+/* Fits the bytes b with ((b & mask) - low) <= span: one byte, a letter in
+ * both cases, or a range. */
+typedef struct { uint8_t at, mask, low, span; } RxTest;
+
+/* A run of bytes, each one of a set, that every match contains. */
+typedef struct {
+    int      n;
+    int      offset;        /* from the start of the match, -1 when it varies */
+    int      tests;         /* the rarest places of the run, for the vectors */
+    RxTest   test[3];
+    bool     masks;         /* a test has a mask */
+    uint16_t fits[256];     /* bit i: the byte is in set i */
+} RxLiteral;
+
 #define RX_CACHES 8
 
 typedef struct RxCache RxCache;
@@ -876,6 +900,11 @@ struct iron_regex {
     /* Bytes the program never tells apart have one number. */
     uint8_t     kind[256];
     int         kinds;
+    RxLiteral  *literals;   /* the rarest first, by a guess */
+    int         nliterals;
+    bool        exact;      /* the first literal is the whole pattern */
+    bool        in_line;    /* no match holds a line feed */
+    bool        wide;       /* the processor has AVX2 */
     /* Working memory of searches that are not running, for the next ones. */
     _Atomic(RxCache *) caches[RX_CACHES];
 };
@@ -1181,6 +1210,364 @@ static void compile_back(iron_regex *re, const RxNode *root) {
     number_bytes(re);
 }
 
+/* ── Literals ───────────────────────────────────────────────────────────── */
+
+typedef struct { uint64_t bits[4]; } RxBytes;
+
+static void bytes_add(RxBytes *s, int lo, int hi) {
+    for (int b = lo; b <= hi; b++) s->bits[b >> 6] |= 1ull << (b & 63);
+}
+static bool bytes_has(const RxBytes *s, int b) { return s->bits[b >> 6] >> (b & 63) & 1; }
+
+typedef struct {
+    iron_regex *re;
+    RxBytes     run[RX_LITERAL];
+    int         n;
+    int64_t     offset;     /* of the run, -1 when it varies */
+    double      odds[RX_LITERALS];
+    bool        broken;     /* the pattern is not one run */
+    int         budget;
+} RxLiterals;
+
+/* How often a byte is seen in text, about, in thousandths. */
+static double byte_odds(int b) {
+    if (b == ' ') return 120;
+    if (b >= '0' && b <= '9') return 25;
+    if (ascii_letter(b)) {
+        static const uint8_t lower[26] = {60, 14, 28, 34, 90, 18, 18, 36, 56, 4, 8, 38, 24,
+                                          54, 58, 20, 3, 50, 52, 68, 24, 10, 14, 5, 16, 4};
+        return b >= 'a' ? lower[b - 'a'] : 6;
+    }
+    if (b == 0 || b == '\n' || (b < 0x80 && strchr(".,\"-_:/=", b))) return 14;
+    return b >= 0x80 ? 8 : 3;
+}
+
+/* The narrowest test that every byte of the set passes. */
+static RxTest set_test(const RxBytes *s, int at, double *odds) {
+    int lo = 255, hi = 0, all = 0xFF, any = 0;
+    for (int b = 0; b < 256; b++) {
+        if (!bytes_has(s, b)) continue;
+        if (b < lo) lo = b;
+        hi = b;
+        all &= b;
+        any |= b;
+    }
+    RxTest t = {(uint8_t)at, 0xFF, (uint8_t)lo, (uint8_t)(hi - lo)};
+    int differ = all ^ any;
+    if (hi != lo && !(differ & (differ - 1))) t = (RxTest){(uint8_t)at, (uint8_t)~differ, (uint8_t)all, 0};
+    double sum = 0;
+    for (int b = 0; b < 256; b++)
+        if ((uint8_t)((b & t.mask) - t.low) <= t.span) sum += byte_odds(b);
+    *odds = sum < 1000 ? sum / 1000 : 1;
+    return t;
+}
+
+/* The run ends here: keeps it when it is one of the rarest. */
+static void run_end(RxLiterals *w) {
+    if (!w->n) return;
+    RxLiteral l = {.n = w->n, .offset = w->offset < 0 || w->offset > 1 << 20 ? -1 : (int)w->offset};
+    double odds[3] = {1, 1, 1};
+    for (int i = 0; i < w->n; i++) {
+        for (int b = 0; b < 256; b++)
+            if (bytes_has(&w->run[i], b)) l.fits[b] |= (uint16_t)(1u << i);
+        double o;
+        RxTest t = set_test(&w->run[i], i, &o);
+        for (int k = 0; k < 3; k++) {
+            if (o >= odds[k]) continue;
+            double was = odds[k];
+            RxTest old = l.test[k];
+            odds[k] = o;
+            l.test[k] = t;
+            o = was;
+            t = old;
+        }
+    }
+    while (l.tests < 3 && odds[l.tests] < 1) l.tests++;
+    for (int k = 0; k < l.tests; k++) l.masks |= l.test[k].mask != 0xFF;
+    double all = odds[0] * odds[1] * odds[2];
+    iron_regex *re = w->re;
+    if (l.tests && all < 0.05) {
+        int at = re->nliterals;
+        while (at > 0 && all < w->odds[at - 1]) at--;
+        if (at < RX_LITERALS) {
+            if (re->nliterals < RX_LITERALS) re->nliterals++;
+            for (int i = re->nliterals - 1; i > at; i--) {
+                re->literals[i] = re->literals[i - 1];
+                w->odds[i] = w->odds[i - 1];
+            }
+            re->literals[at] = l;
+            w->odds[at] = all;
+        }
+    }
+    if (w->offset >= 0) w->offset += w->n;
+    w->n = 0;
+}
+
+static void run_byte(RxLiterals *w, const RxBytes *s) {
+    if (w->n == RX_LITERAL) {
+        run_end(w);
+        w->broken = true;
+    }
+    w->run[w->n++] = *s;
+}
+
+/* What follows can be at any distance. */
+static void run_gap(RxLiterals *w) {
+    run_end(w);
+    w->offset = -1;
+    w->broken = true;
+}
+
+/* The bytes of a class that takes one byte, or of its only character.
+ * 0 when it is neither. */
+static int class_bytes(const RxNode *x, bool bytes, RxBytes out[4]) {
+    memset(out, 0, 4 * sizeof *out);
+    if (!x->n) return 0;
+    uint32_t c = x->ranges[0].lo;
+    if (bytes || x->ranges[x->n - 1].hi < 0x80) {
+        for (int i = 0; i < x->n; i++) bytes_add(&out[0], (int)x->ranges[i].lo, (int)x->ranges[i].hi);
+        return 1;
+    }
+    if (x->n > 1 || x->ranges[0].hi != c) return 0;
+    int n = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    for (int i = n - 1; i > 0; i--, c >>= 6) bytes_add(&out[i], (int)(0x80 | (c & 0x3F)), (int)(0x80 | (c & 0x3F)));
+    c |= n == 2 ? 0xC0 : n == 3 ? 0xE0 : 0xF0;
+    bytes_add(&out[0], (int)c, (int)c);
+    return n;
+}
+
+/* The sets that the first bytes of any match of `x` are in. *whole when
+ * they are all of the match, whatever it is. */
+static int first_bytes(RxLiterals *w, const RxNode *x, RxBytes *out, int room, bool *whole) {
+    *whole = false;
+    if (--w->budget < 0) return 0;
+    switch (x->type) {
+        case N_EMPTY:
+        case N_ASSERT:
+            *whole = true;
+            return 0;
+        case N_CLASS: {
+            RxBytes b[4];
+            int n = class_bytes(x, w->re->bytes, b);
+            if (!n || n > room) return 0;
+            memcpy(out, b, (size_t)n * sizeof *b);
+            *whole = true;
+            return n;
+        }
+        case N_CAP: return first_bytes(w, x->kids[0], out, room, whole);
+        case N_CAT: {
+            int n = 0;
+            for (int i = 0; i < x->n; i++) {
+                n += first_bytes(w, x->kids[i], out + n, room - n, whole);
+                if (!*whole) return n;
+            }
+            return n;
+        }
+        case N_ALT: {
+            int n = first_bytes(w, x->kids[0], out, room, whole);
+            for (int i = 1; i < x->n; i++) {
+                RxBytes other[RX_LITERAL];
+                bool all;
+                int m = first_bytes(w, x->kids[i], other, room, &all);
+                if (m != n || !all) *whole = false;
+                if (m < n) n = m;
+                for (int k = 0; k < n; k++)
+                    for (int j = 0; j < 4; j++) out[k].bits[j] |= other[k].bits[j];
+            }
+            return n;
+        }
+        default: {
+            int n = 0;
+            for (int i = 0; i < x->min; i++) {
+                int m = first_bytes(w, x->kids[0], out + n, room - n, whole);
+                n += m;
+                if (!*whole || !m) break;
+            }
+            *whole = x->min == x->max && (*whole || !x->min);
+            return n;
+        }
+    }
+}
+
+static void walk_literals(RxLiterals *w, const RxNode *x) {
+    if (--w->budget < 0) {
+        run_gap(w);
+        return;
+    }
+    switch (x->type) {
+        case N_EMPTY: return;
+        case N_ASSERT:
+            w->re->exact = false;
+            return;
+        case N_CAP:
+            w->re->exact = false;
+            walk_literals(w, x->kids[0]);
+            return;
+        case N_CAT:
+            for (int i = 0; i < x->n; i++) walk_literals(w, x->kids[i]);
+            return;
+        case N_CLASS: {
+            RxBytes b[4];
+            int n = class_bytes(x, w->re->bytes, b);
+            for (int i = 0; i < n; i++) run_byte(w, &b[i]);
+            if (!n) run_gap(w);
+            return;
+        }
+        case N_ALT: {
+            RxBytes b[RX_LITERAL];
+            bool whole;
+            int n = first_bytes(w, x, b, RX_LITERAL, &whole);
+            for (int i = 0; i < n; i++) run_byte(w, &b[i]);
+            w->re->exact = false;
+            if (!whole) run_gap(w);
+            return;
+        }
+        default:
+            for (int i = 0; i < x->min; i++) {
+                /* The last time stands next to what follows. */
+                if (i && i == x->min - 1 && x->max != x->min) run_gap(w);
+                walk_literals(w, x->kids[0]);
+                if (w->budget < 0) return;
+            }
+            if (x->max != x->min && x->min < 2) {
+                run_gap(w);
+                if (x->min) walk_literals(w, x->kids[0]);
+            }
+            return;
+    }
+}
+
+static void find_literals(iron_regex *re, const RxNode *root) {
+    RxLiterals w = {.re = re, .budget = 20000};
+    re->literals = rx_alloc(RX_LITERALS * sizeof *re->literals);
+    re->exact = true;
+    walk_literals(&w, root);
+    run_end(&w);
+    if (w.broken || re->nliterals != 1) re->exact = false;
+#if defined(__x86_64__)
+    re->wide = iron_simd_cpu_features() & 2u;
+#endif
+}
+
+static bool literal_at(const RxLiteral *l, const uint8_t *p) {
+    unsigned miss = 0;
+    for (int i = 0; i < l->n; i++) miss |= ~(unsigned)l->fits[p[i]] & (1u << i);
+    return !miss;
+}
+
+/* The search looks at RX_BLOCK places at a time. A place passes when the
+ * bytes at its tests fit; then the whole run is compared.
+ * NAME_loop gives the place, or ~ the first one it did not look at. */
+#define RX_INLINE static inline __attribute__((always_inline))
+#define RX_SEARCH(NAME, ATTRIBUTE, TESTS, HITS)                                                                     \
+    ATTRIBUTE static int64_t NAME##_loop(const RxLiteral *l, const uint8_t *text, int64_t at, int64_t end) {        \
+        TESTS                                                                                                       \
+        int64_t i = at;                                                                                             \
+        for (; i + RX_BLOCK <= end; i += RX_BLOCK) {                                                                \
+            uint64_t hits = HITS;                                                                                   \
+            for (; hits; hits &= hits - 1) {                                                                        \
+                int64_t p = i + __builtin_ctzll(hits);                                                              \
+                if (literal_at(l, text + p)) return p;                                                              \
+            }                                                                                                       \
+        }                                                                                                           \
+        return ~i;                                                                                                  \
+    }
+
+#define RX_BLOCK 64
+#if defined(__x86_64__)
+
+typedef struct { __m128i mask, low, span; } RxTest128;
+typedef struct { __m256i mask, low, span; } RxTest256;
+
+RX_INLINE RxTest128 test128(const RxLiteral *l, int k) {
+    const RxTest *t = &l->test[k < l->tests ? k : 0];
+    return (RxTest128){_mm_set1_epi8((char)t->mask), _mm_set1_epi8((char)t->low), _mm_set1_epi8((char)t->span)};
+}
+RX_INLINE __m128i fit128(RxTest128 t, const uint8_t *p) {
+    __m128i v = _mm_sub_epi8(_mm_and_si128(_mm_loadu_si128((const __m128i *)p), t.mask), t.low);
+    return _mm_cmpeq_epi8(_mm_min_epu8(v, t.span), v);
+}
+RX_INLINE uint64_t hits128(RxTest128 a, RxTest128 b, RxTest128 c, const uint8_t *p, const uint8_t *q, const uint8_t *r) {
+    uint64_t hits = 0;
+    for (int k = 0; k < 64; k += 16) {
+        __m128i v = _mm_and_si128(_mm_and_si128(fit128(a, p + k), fit128(b, q + k)), fit128(c, r + k));
+        hits |= (uint64_t)(uint32_t)_mm_movemask_epi8(v) << k;
+    }
+    return hits;
+}
+__attribute__((target("avx2"), always_inline)) static inline RxTest256 test256(const RxLiteral *l, int k) {
+    const RxTest *t = &l->test[k < l->tests ? k : 0];
+    return (RxTest256){_mm256_set1_epi8((char)t->mask), _mm256_set1_epi8((char)t->low), _mm256_set1_epi8((char)t->span)};
+}
+__attribute__((target("avx2"), always_inline)) static inline __m256i fit256(const RxTest256 *t, const uint8_t *p) {
+    __m256i v = _mm256_sub_epi8(_mm256_and_si256(_mm256_loadu_si256((const __m256i *)p), t->mask), t->low);
+    return _mm256_cmpeq_epi8(_mm256_min_epu8(v, t->span), v);
+}
+__attribute__((target("avx2"), always_inline)) static inline uint64_t hits256(const RxTest256 *a, const RxTest256 *b, const RxTest256 *c,
+                                                                              const uint8_t *p, const uint8_t *q, const uint8_t *r) {
+    __m256i x = _mm256_and_si256(_mm256_and_si256(fit256(a, p), fit256(b, q)), fit256(c, r));
+    __m256i y = _mm256_and_si256(_mm256_and_si256(fit256(a, p + 32), fit256(b, q + 32)), fit256(c, r + 32));
+    return (uint64_t)(uint32_t)_mm256_movemask_epi8(x) | (uint64_t)(uint32_t)_mm256_movemask_epi8(y) << 32;
+}
+
+#define RX_PLACES const int pa = l->test[0].at, pb = l->test[l->tests > 1 ? 1 : 0].at, pc = l->test[l->tests > 2 ? 2 : 0].at;
+RX_SEARCH(sse2, , RX_PLACES const RxTest128 a = test128(l, 0); const RxTest128 b = test128(l, 1); const RxTest128 c = test128(l, 2);,
+          hits128(a, b, c, text + i + pa, text + i + pb, text + i + pc))
+RX_SEARCH(avx2, __attribute__((target("avx2"))),
+          RX_PLACES const RxTest256 a = test256(l, 0); const RxTest256 b = test256(l, 1); const RxTest256 c = test256(l, 2);,
+          hits256(&a, &b, &c, text + i + pa, text + i + pb, text + i + pc))
+#define RX_LOOP(re, l, text, at, end) ((re)->wide ? avx2_loop(l, text, at, end) : sse2_loop(l, text, at, end))
+
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+
+typedef struct { uint8x16_t mask, low, span; } RxTestNeon;
+
+RX_INLINE RxTestNeon test_neon(const RxLiteral *l, int k) {
+    const RxTest *t = &l->test[k < l->tests ? k : 0];
+    return (RxTestNeon){vdupq_n_u8(t->mask), vdupq_n_u8(t->low), vdupq_n_u8(t->span)};
+}
+RX_INLINE uint8x16_t fit_neon(RxTestNeon t, const uint8_t *p, bool masks) {
+    uint8x16_t v = vld1q_u8(p);
+    return vcleq_u8(vsubq_u8(masks ? vandq_u8(v, t.mask) : v, t.low), t.span);
+}
+RX_INLINE uint64_t hits_neon(RxTestNeon a, RxTestNeon b, RxTestNeon c, const uint8_t *p, const uint8_t *q, const uint8_t *r,
+                             bool masks) {
+    uint8x16_t v[4];
+    for (int k = 0; k < 4; k++)
+        v[k] = vandq_u8(vandq_u8(fit_neon(a, p + 16 * k, masks), fit_neon(b, q + 16 * k, masks)), fit_neon(c, r + 16 * k, masks));
+    uint8x16_t any = vorrq_u8(vorrq_u8(v[0], v[1]), vorrq_u8(v[2], v[3]));
+    if (!vmaxvq_u32(vreinterpretq_u32_u8(any))) return 0;
+    const uint8x16_t bit = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201u));
+    uint8x16_t x = vpaddq_u8(vandq_u8(v[0], bit), vandq_u8(v[1], bit));
+    uint8x16_t y = vpaddq_u8(vandq_u8(v[2], bit), vandq_u8(v[3], bit));
+    x = vpaddq_u8(x, y);
+    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(x, x)), 0);
+}
+
+#define RX_PLACES const int pa = l->test[0].at, pb = l->test[l->tests > 1 ? 1 : 0].at, pc = l->test[l->tests > 2 ? 2 : 0].at;
+#define RX_TESTS RX_PLACES const RxTestNeon a = test_neon(l, 0); const RxTestNeon b = test_neon(l, 1); const RxTestNeon c = test_neon(l, 2);
+RX_SEARCH(neon, , RX_TESTS, hits_neon(a, b, c, text + i + pa, text + i + pb, text + i + pc, false))
+RX_SEARCH(neon_mask, , RX_TESTS, hits_neon(a, b, c, text + i + pa, text + i + pb, text + i + pc, true))
+#define RX_LOOP(re, l, text, at, end) ((l)->masks ? neon_mask_loop(l, text, at, end) : neon_loop(l, text, at, end))
+
+#endif
+
+/* The first place at or after `at` where the literal is, or -1. */
+static int64_t literal_find(const iron_regex *re, const RxLiteral *l, const uint8_t *text, int64_t len, int64_t at) {
+    int64_t end = len - l->n + 1;       /* the places it can be at */
+    (void)re;
+#ifdef RX_LOOP
+    if (end - at >= RX_BLOCK) {
+        int64_t r = RX_LOOP(re, l, text, at, end);
+        if (r >= 0) return r;
+        at = ~r;
+    }
+#endif
+    for (; at < end; at++)
+        if (literal_at(l, text + at)) return at;
+    return -1;
+}
+
 /* ── Making and freeing ─────────────────────────────────────────────────── */
 
 static void cache_free(RxCache *c);
@@ -1194,6 +1581,7 @@ void iron_regex_free(iron_regex *re) {
     free(re->prog.trans);
     free(re->back.inst);
     free(re->back.trans);
+    free(re->literals);
     free(re);
 }
 
@@ -1229,6 +1617,10 @@ iron_regex *iron_regex_new(const uint8_t *pattern, size_t len, bool bytes, iron_
         re->nullable = root->nullable;
         uint32_t match = cc_inst(&c, I_MATCH, 0, 0);
         re->prog.start = cc_node(&c, root, match);
+        re->in_line = true;
+        for (int i = 0; i < re->prog.tn; i++)
+            if (re->prog.trans[i].lo <= '\n' && '\n' <= re->prog.trans[i].hi) re->in_line = false;
+        find_literals(re, root);
         uint32_t any = (uint32_t)re->prog.tn;
         cc_trans(&c, 0, 0xFF, 0);
         any = cc_inst(&c, I_SET, any, 1);
@@ -1266,6 +1658,7 @@ enum RxBefore { B_TEXT_START = 1, B_LINE_START = 2, B_WORD = 4 };
 
 typedef struct {
     uint32_t first, n;       /* its instructions in RxDfa.pcs */
+    bool     idle;           /* no match has begun */
     uint8_t  before;         /* RxBefore, of the byte that led to it */
     bool     waits;          /* its threads are still to be followed */
 } RxState;
@@ -1296,12 +1689,27 @@ typedef struct {
     uint32_t  *stack;
     int        stack_cap;
     uint32_t  *list, *made, *begin;  /* room for the threads of one state */
+    uint32_t  *idle;         /* the threads of the unanchored start */
+    int        idle_n;
+    uint8_t    skip;         /* RxSkip: which idle states have RX_IDLE */
     unsigned   cleared;      /* how often the states were thrown away */
     bool       off;          /* one state does not fit */
 } RxDfa;
 
+/* How the search passes over text that cannot match.
+ *   S_START  the literal is at a known distance from the start of a match:
+ *            whenever no match has begun, to the next one
+ *   S_LINE   it is anywhere in the match, and no match holds a line feed:
+ *            after every line feed, to the line of the next one */
+enum RxSkip { S_NONE, S_START, S_LINE };
+
 struct RxCache {
     RxDfa     ahead, back;
+    int       literal;       /* the one looked for */
+    int       lead;          /* S_LINE: one at a known distance, or -1 */
+    bool      chosen;
+    bool      sampled;       /* chosen by looking at a text */
+    int64_t   skips, skipped;
     RxThreads now, next;
     int       nslots;        /* the slots there is room for */
     uint32_t *seen;          /* by instruction: the round that visited it */
@@ -1320,6 +1728,7 @@ static void dfa_free(RxDfa *d) {
     free(d->stack);
     free(d->list);
     free(d->made);
+    free(d->idle);
     free(d->begin);
 }
 
@@ -1494,7 +1903,8 @@ static bool simulate(const iron_regex *re, RxCache *c, const uint8_t *text, int6
 #define RX_STOP    0x80000000u     /* look at the rest of the bits */
 #define RX_MATCHED 0x40000000u
 #define RX_UNKNOWN 0xFFFFFFFFu     /* not computed yet */
-#define RX_STATE   0x3FFFFFFFu
+#define RX_IDLE    0x20000000u     /* no match has begun: a literal can be looked for */
+#define RX_STATE   0x1FFFFFFFu
 
 static void dfa_clear(RxDfa *d) {
     d->states = 0;
@@ -1552,7 +1962,8 @@ static uint32_t dfa_state(RxDfa *d, uint32_t *made, int n, bool waits, int befor
         d->pcs = rx_grow(d->pcs, (size_t)d->pcs_cap * sizeof *d->pcs);
     }
     if (n) memcpy(d->pcs + d->pcs_n, made, (size_t)n * sizeof(uint32_t));
-    d->state[d->states] = (RxState){(uint32_t)d->pcs_n, (uint32_t)n, (uint8_t)before, waits};
+    d->state[d->states] = (RxState){(uint32_t)d->pcs_n, (uint32_t)n,
+        n == d->idle_n && memcmp(made, d->idle, (size_t)n * sizeof(uint32_t)) == 0, (uint8_t)before, waits};
     d->pcs_n += n;
     memset(d->next + (size_t)d->states * (size_t)d->width, 0xFF, (size_t)d->width * sizeof *d->next);
     d->table[at] = (uint32_t)++d->states;
@@ -1566,34 +1977,12 @@ static void dfa_dead(RxDfa *d) {
         d->state = rx_grow(d->state, 16 * sizeof *d->state);
         d->next = rx_grow(d->next, 16 * (size_t)d->width * sizeof *d->next);
     }
-    d->state[0] = (RxState){0, 0, 0, false};
+    d->state[0] = (RxState){0, 0, false, 0, false};
     for (int i = 0; i < d->width; i++) d->next[i] = RX_STOP;
     uint32_t hash = 2166136261u;
     hash ^= hash >> 15;
     d->table[hash & (d->table_size - 1)] = 1;
     d->states = 1;
-}
-
-static void dfa_init(RxDfa *d, const iron_regex *re, const RxProgram *g, bool longest) {
-    d->g = g;
-    d->longest = longest;
-    d->width = re->kinds + 1;
-    for (int i = 0; i < g->n; i++) {
-        if (g->inst[i].op != I_ASSERT) continue;
-        int a = g->inst[i].assertion;
-        d->asked |= a == A_TEXT_START ? B_TEXT_START : a == A_LINE_START ? B_LINE_START : a >= A_WORD ? B_WORD : 0;
-    }
-    d->seen = rx_alloc((size_t)g->n * sizeof *d->seen);
-    memset(d->seen, 0, (size_t)g->n * sizeof *d->seen);
-    d->list = rx_alloc((size_t)g->n * sizeof *d->list);
-    d->made = rx_alloc((size_t)g->n * sizeof *d->made);
-    d->begin = rx_alloc((size_t)g->n * sizeof *d->begin);
-    d->table_size = 64;
-    while (d->table_size < 2 * RX_DFA_BYTES / dfa_state_bytes(d)) d->table_size *= 2;
-    d->table = rx_alloc(d->table_size * sizeof *d->table);
-    d->off = dfa_state_bytes(d) + (size_t)g->n * sizeof(uint32_t) > RX_DFA_BYTES / 4;
-    dfa_clear(d);
-    dfa_dead(d);
 }
 
 static void dfa_round(RxDfa *d) {
@@ -1626,6 +2015,38 @@ static int dfa_follow(RxDfa *d, uint32_t pc, int holds, bool *asks, uint32_t *ou
         if (!depth) return n;
         pc = d->stack[--depth];
     }
+}
+
+static void dfa_init(RxDfa *d, const iron_regex *re, const RxProgram *g, bool longest) {
+    d->g = g;
+    d->longest = longest;
+    d->width = re->kinds + 1;
+    for (int i = 0; i < g->n; i++) {
+        if (g->inst[i].op != I_ASSERT) continue;
+        int a = g->inst[i].assertion;
+        d->asked |= a == A_TEXT_START ? B_TEXT_START : a == A_LINE_START ? B_LINE_START : a >= A_WORD ? B_WORD : 0;
+    }
+    d->seen = rx_alloc((size_t)g->n * sizeof *d->seen);
+    memset(d->seen, 0, (size_t)g->n * sizeof *d->seen);
+    d->list = rx_alloc((size_t)g->n * sizeof *d->list);
+    d->made = rx_alloc((size_t)g->n * sizeof *d->made);
+    d->begin = rx_alloc((size_t)g->n * sizeof *d->begin);
+    if (!longest) {
+        d->idle = rx_alloc((size_t)g->n * sizeof *d->idle);
+        d->round = 1;
+        bool asks = false;
+        d->idle_n = dfa_follow(d, g->loop, 0, &asks, d->idle, 0);
+        if (asks) {
+            d->idle[0] = g->loop;
+            d->idle_n = 1;
+        }
+    }
+    d->table_size = 64;
+    while (d->table_size < 2 * RX_DFA_BYTES / dfa_state_bytes(d)) d->table_size *= 2;
+    d->table = rx_alloc(d->table_size * sizeof *d->table);
+    d->off = dfa_state_bytes(d) + (size_t)g->n * sizeof(uint32_t) > RX_DFA_BYTES / 4;
+    dfa_clear(d);
+    dfa_dead(d);
 }
 
 /* The start state for a search with the byte `before` before it, -1 at the
@@ -1693,25 +2114,111 @@ static uint32_t dfa_step(RxDfa *d, uint32_t s, int byte, int kind) {
     } else {
         int before = byte == '\n' ? B_LINE_START : word_byte(byte) ? B_WORD : 0;
         unsigned cleared = d->cleared;
-        out |= dfa_state(d, asks ? d->begin : d->made, asks ? begun : made, asks, before) * (uint32_t)d->width;
+        uint32_t to = dfa_state(d, asks ? d->begin : d->made, asks ? begun : made, asks, before);
+        out |= to * (uint32_t)d->width;
+        if (d->skip && d->state[to].idle && (d->skip == S_START || byte == '\n')) out |= RX_STOP | RX_IDLE;
         if (cleared != d->cleared) return out;      /* `s` is gone */
     }
     d->next[(size_t)s * (size_t)d->width + (size_t)kind] = out;
     return out;
 }
 
+/* The start of the line that holds text[at], or `from` if that is later. */
+static int64_t line_start(const uint8_t *text, int64_t from, int64_t at) {
+    while (at - from >= 8) {
+        uint64_t w;
+        memcpy(&w, text + at - 8, 8);
+        w ^= 0x0A0A0A0A0A0A0A0Au;
+        if ((w - 0x0101010101010101u) & ~w & 0x8080808080808080u) break;
+        at -= 8;
+    }
+    while (at > from && text[at - 1] != '\n') at--;
+    return at;
+}
+
+/* The first place at or after `at` where a match can start, as far as the
+ * literals tell, or -1. */
+static int64_t skip_to(const iron_regex *re, RxCache *c, const uint8_t *text, int64_t len, int64_t at) {
+    const RxLiteral *l = &re->literals[c->literal];
+    if (c->ahead.skip == S_START) {
+        int64_t hit = literal_find(re, l, text, len, at + l->offset);
+        return hit < 0 ? -1 : hit - l->offset;
+    }
+    for (;;) {
+        int64_t hit = literal_find(re, l, text, len, at);
+        if (hit < 0) return -1;
+        at = line_start(text, at, hit);
+        if (c->lead < 0) return at;
+        const RxLiteral *lead = &re->literals[c->lead];
+        int64_t first = literal_find(re, lead, text, len, at + lead->offset);
+        if (first < 0) return -1;
+        at = first - lead->offset;
+        if (at <= hit) return at;
+    }
+}
+
+static void dfa_skip(RxCache *c, int skip) {
+    if (c->ahead.skip == skip) return;
+    /* The transitions know about it. */
+    c->ahead.skip = (uint8_t)skip;
+    dfa_clear(&c->ahead);
+    dfa_dead(&c->ahead);
+}
+
+#ifndef RX_SAMPLE               /* a test makes it small */
+#define RX_SAMPLE 16384
+#endif
+
+/* Chooses the literal: the first one by the guess, and in the first text
+ * that is long enough the one that is seen least. */
+static void choose_literal(const iron_regex *re, RxCache *c, const uint8_t *text, int64_t len, int64_t from) {
+    bool sample = len - from >= RX_SAMPLE;
+    int best = -1;
+    int64_t least = INT64_MAX;
+    c->chosen = true;
+    c->sampled = sample;
+    for (int i = 0; i < re->nliterals && least; i++) {
+        const RxLiteral *l = &re->literals[i];
+        if (l->offset < 0 && !re->in_line) continue;
+        int64_t seen = 0;
+        if (sample) {
+            int64_t end = from + RX_SAMPLE;
+            for (int64_t p = from; seen < least && (p = literal_find(re, l, text, end, p)) >= 0; p++) seen++;
+        }
+        if (seen >= least) continue;
+        least = seen;
+        best = i;
+    }
+    c->literal = best;
+    c->lead = -1;
+    if (best < 0) return;
+    if (re->literals[best].offset >= 0) {
+        dfa_skip(c, S_START);
+        return;
+    }
+    for (int i = 0; i < re->nliterals && c->lead < 0; i++)
+        if (re->literals[i].offset >= 0) c->lead = i;
+    dfa_skip(c, S_LINE);
+}
+
 enum { RX_NONE, RX_FOUND, RX_GAVE_UP };
 
 /* Runs the automaton over text[from .. to), or from `from` down to `to`
- * when d->longest, and gives where the match ends (or starts). With `any`
- * it stops at the first end it sees. */
-static int dfa_run(RxDfa *d, const iron_regex *re, const uint8_t *text, int64_t len, int64_t from, int64_t to,
-                   bool anchored, bool any, int64_t *where) {
+ * when d->longest, and gives where the match ends (or starts), and how many
+ * bytes it read when there is none. With `any` it stops at the first end it
+ * sees. */
+static int dfa_run(RxCache *c, RxDfa *d, const iron_regex *re, const uint8_t *text, int64_t len, int64_t from, int64_t to,
+                   bool anchored, bool any, int64_t *where, int64_t *read) {
     const bool back = d->longest;
     const uint8_t *kind = re->kind;
+    bool found = false;
+    if (!back && !anchored && d->skip) {
+        from = skip_to(re, c, text, len, from);
+        if (from < 0) return RX_NONE;
+    }
+    *read = 0;
     int64_t at = from, mark = from;
     int strikes = 0;
-    bool found = false;
     int before = back ? (from < len ? text[from] : -1) : (from > 0 ? text[from - 1] : -1);
     uint32_t s = dfa_start(d, anchored, before) * (uint32_t)d->width;
     const uint32_t *next = d->next;
@@ -1765,13 +2272,32 @@ static int dfa_run(RxDfa *d, const iron_regex *re, const uint8_t *text, int64_t 
                 *where = at;
                 if (any) return RX_FOUND;
             }
+            bool idle = t & RX_IDLE;
             t &= RX_STATE;
             if (!t) break;
+            if (idle && at < to) {
+                int64_t start = skip_to(re, c, text, len, ++at);
+                if (start < 0) return RX_NONE;
+                c->skips++;
+                c->skipped += start - at;
+                if (c->skips >= 64) {
+                    /* When the literal is everywhere, looking for it costs
+                     * more than it saves. */
+                    if (c->skipped < 16 * c->skips) dfa_skip(c, S_NONE);
+                    c->skips = c->skipped = 0;
+                }
+                mark += start - at;
+                at = start;
+                s = dfa_start(d, false, at > 0 ? text[at - 1] : -1) * (uint32_t)d->width;
+                next = d->next;
+                continue;
+            }
         }
         if (at == to) break;        /* that byte only told how it ends */
         s = t;
         at += back ? -1 : 1;
     }
+    *read = at > from ? at - from : from - at;
     return found ? RX_FOUND : RX_NONE;
 }
 
@@ -1784,12 +2310,36 @@ static int dfa_find(iron_regex *re, RxCache *c, const uint8_t *text, int64_t len
         dfa_init(&c->back, re, &re->back, true);
     }
     if (c->ahead.off || c->back.off) return RX_GAVE_UP;
+    if (re->exact) {
+        int64_t at = literal_find(re, &re->literals[0], text, len, from);
+        if (at < 0) return RX_NONE;
+        span[0] = at;
+        span[1] = at + re->literals[0].n;
+        return RX_FOUND;
+    }
+    if (re->nliterals && !c->sampled && (!c->chosen || len - from >= RX_SAMPLE)) choose_literal(re, c, text, len, from);
     bool cut = !re->bytes && re->nullable;      /* can match inside a character */
+    /* No match starts before the place that skip_to gives. When one starts
+     * there the way back is not needed. When none does, the next place is
+     * tried, as long as the bytes read in vain are few for the distance. */
+    for (int64_t credit = 256; c->ahead.skip && credit > 0; from++, credit++) {
+        int64_t was = from;
+        from = skip_to(re, c, text, len, from);
+        if (from < 0) return RX_NONE;
+        if (c->ahead.skip == S_LINE && c->lead < 0) break;
+        credit += from - was;
+        int64_t read;
+        int r = dfa_run(c, &c->ahead, re, text, len, from, len, true, any, &span[1], &read);
+        span[0] = from;
+        if (r != RX_NONE) return r;
+        credit -= read;
+    }
+    int64_t read;
     for (;;) {
         int64_t end;
-        int r = dfa_run(&c->ahead, re, text, len, from, len, false, any && !cut, &end);
+        int r = dfa_run(c, &c->ahead, re, text, len, from, len, false, any && !cut, &end, &read);
         if (r != RX_FOUND || (any && !cut)) return r;
-        r = dfa_run(&c->back, re, text, len, end, from, true, false, &span[0]);
+        r = dfa_run(c, &c->back, re, text, len, end, from, true, false, &span[0], &read);
         if (r != RX_FOUND) return RX_GAVE_UP;
         span[1] = end;
         if (!cut || span[0] < end || !inside_char(text, len, end)) return RX_FOUND;
