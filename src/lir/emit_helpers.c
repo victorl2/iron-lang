@@ -236,6 +236,15 @@ const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
     if (strcmp(name, "assert") == 0) return "Iron_assert";
     if (strcmp(name, "min") == 0) return "Iron_min";
     if (strcmp(name, "max") == 0) return "Iron_max";
+    /* A `copy` block: `Iron__iron_copy_block_<type>`. A name of the program
+     * that starts with `_iron_` is encoded, so nothing else has this one. */
+    size_t len = strlen(name), block = sizeof(IRON_COPY_BLOCK_SUFFIX) - 1;
+    if (len > block && strcmp(name + len - block, IRON_COPY_BLOCK_SUFFIX) == 0) {
+        char *buf = (char *)iron_arena_alloc(arena, len + 24, 1);
+        if (!buf) iron_oom_abort("emit_helpers.c:emit_mangle_func_name copy block");
+        snprintf(buf, len + 24, "Iron__iron_copy_block_%.*s", (int)(len - block), name);
+        return buf;
+    }
     if (g_func_renames) {
         ptrdiff_t ri = shgeti(g_func_renames, name);
         if (ri >= 0) return g_func_renames[ri].value;
@@ -458,10 +467,37 @@ const char *emit_ensure_rc_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
-/* The interfaces whose union `t` holds inline (directly, or through an
- * optional, a tuple or a fixed-size array) and that are not emitted yet. A
- * type holding one is declared by its tag ahead of the union, and defined
- * after it (#1309). */
+/* The struct of object or enum type `t` when the program defines it and it
+ * is not written yet, or NULL: a type the runtime owns, a builtin generic
+ * (a table, a lock or a Box is a type of its own) and an enum without
+ * payloads are never waited for. */
+static const char *unwritten_struct(EmitCtx *ctx, const Iron_Type *t) {
+    if (ctx->types_complete || !ctx->module) return NULL;
+    const char *name = NULL;
+    if (t->kind == IRON_TYPE_OBJECT && t->object.decl && !t->object.elem) {
+        name = t->object.decl->name;
+        if (name && iron_type_name_is_runtime_provided(name)) return NULL;
+    } else if (t->kind == IRON_TYPE_ENUM && t->enu.decl && t->enu.decl->has_payloads) {
+        name = t->enu.mangled_name ? t->enu.mangled_name : t->enu.decl->name;
+    }
+    if (!name) return NULL;
+    IronLIR_TypeDeclKind kind = t->kind == IRON_TYPE_OBJECT ? IRON_LIR_TYPE_OBJECT
+                                                            : IRON_LIR_TYPE_ENUM;
+    for (int i = 0; i < ctx->module->type_decl_count; i++) {
+        IronLIR_TypeDecl *td = ctx->module->type_decls[i];
+        if (!td || td->kind != kind || !td->name || strcmp(td->name, name) != 0) continue;
+        const char *c = t->kind == IRON_TYPE_OBJECT ? emit_object_type_name(name, ctx)
+                      : t->enu.mangled_name ? t->enu.mangled_name
+                                            : emit_mangle_name(name, ctx->arena);
+        return shgeti(ctx->emitted_structs, c) < 0 ? c : NULL;
+    }
+    return NULL;
+}
+
+/* What `t` holds inline (directly, or through an optional, a tuple or a
+ * fixed-size array) that is not written yet: the union of an interface, the
+ * struct of an object or an enum. A type holding one is declared by its tag
+ * ahead of it, and defined after it (#1309, #1668). */
 static void byvalue_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out,
                                    int depth) {
     if (!t || depth > 12) return;
@@ -476,7 +512,15 @@ static void byvalue_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char 
                ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
         const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
         if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    } else {
+        const char *m = unwritten_struct(ctx, t);
+        if (m) arrput(*out, m);
     }
+}
+
+/* Whether the union or struct named `c` is written (see EmitCtx). */
+static bool type_is_written(EmitCtx *ctx, const char *c) {
+    return shgeti(ctx->emitted_unions, c) >= 0 || shgeti(ctx->emitted_structs, c) >= 0;
 }
 
 /* Appends `text` to the struct bodies now, or once the unions in `waiting`
@@ -507,12 +551,20 @@ void emit_text_after_unions_of(EmitCtx *ctx, const char *text, const Iron_Type *
     emit_body_after_unions(ctx, text, waiting);
 }
 
+void emit_struct_written(EmitCtx *ctx, const char *c_name) {
+    char *done = iron_arena_strdup(ctx->arena, c_name, strlen(c_name));
+    if (!done) iron_oom_abort("emit_helpers.c:emit_struct_written");
+    shput(ctx->emitted_structs, done, true);
+    emit_flush_pending_bodies(ctx, false, NULL);
+    emit_flush_pending_tables(ctx, false);
+}
+
 void emit_flush_pending_bodies(EmitCtx *ctx, bool force, const char *ready) {
     for (int i = 0; i < (int)arrlen(ctx->pending_bodies); i++) {
         struct EmitPendingBody pb = ctx->pending_bodies[i];
         bool go = true;
         for (int j = 0; j < (int)arrlen(pb.ifaces) && go && !force; j++)
-            if (shgeti(ctx->emitted_unions, pb.ifaces[j]) < 0 &&
+            if (!type_is_written(ctx, pb.ifaces[j]) &&
                 !(ready && strcmp(ready, pb.ifaces[j]) == 0))
                 go = false;
         if (!go) continue;
@@ -610,23 +662,23 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
 }
 
 /* Is `t` a stdlib container whose C value is a table or a runtime handle
- * (Map, Set, Channel) rather than an Iron_<Name> struct? A list of them
+ * (Map, Set, Channel, Mutex, RWLock) rather than an Iron_<Name> struct? A list of them
  * needs its own instantiation (#307). */
 bool emit_type_is_container_elem(const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
         !t->object.decl->name || !t->object.elem) return false;
     const char *on = t->object.decl->name;
     return strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0 ||
-           strcmp(on, "Channel") == 0;
+           strcmp(on, "Channel") == 0 || strcmp(on, "Mutex") == 0 ||
+           strcmp(on, "RWLock") == 0;
 }
 
-/* `[Map[K, V]]`, `[Set[T]]`, `[Channel[T]]`: a list of tables or channel
- * handles, named as emit_type_to_c names any list (Iron_List_ + the
- * element's C type with spaces and `*` turned into `_`). A table element is
- * cloned and freed through the table's own _copied / _drop (emitted with it
- * by emit_ensure_hash); a channel element is destroyed with the list, and
- * never cloned, since a Channel is nocopy and the checker rejects copying
- * one. Returns the list's C type name. */
+/* `[Map[K, V]]`, `[Set[T]]`, `[Channel[T]]`, `[Mutex[T]]`, `[RWLock[T]]`: a
+ * list of tables or of handles, named as emit_type_to_c names any list
+ * (iron_c_list_name). A table element is cloned and freed through the
+ * table's own _copied / _drop (emitted with it by emit_ensure_hash); a
+ * channel or a lock is destroyed with the list, and never cloned, since it
+ * is nocopy and the checker rejects copying one (#1873). Returns the list's C type name. */
 const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
     const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
@@ -645,14 +697,15 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
         result, elem_c, result, elem_c, suffix, elem_c, suffix);
 
-    bool is_channel = strcmp(elem->object.decl->name, "Channel") == 0;
+    const char *on = elem->object.decl->name;
+    bool is_handle = strcmp(on, "Map") != 0 && strcmp(on, "Set") != 0;
     bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
-    if (is_channel) {
+    if (is_handle) {
         const char *esc = emit_elem_c_escaped(ctx, elem->object.elem);
-        iron_strbuf_appendf(&drop_sb, "        Iron_Channel_%s_destroy(&_walk.items[_i]);\n",
-                            esc ? esc : "");
+        iron_strbuf_appendf(&drop_sb, "        Iron_%s_%s_destroy(&_walk.items[_i]);\n",
+                            on, esc ? esc : "");
     } else {
         emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
         emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
@@ -707,6 +760,17 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     return result;
 }
 
+/* --debug: a pointer variable that keeps the C type `type_c` in the debug
+ * info: a type only sizeof names is left out of it (dsymutil prunes it even
+ * with -fno-eliminate-unused-debug-types). It has a section of its own at
+ * the end of the C: an enum, an optional, a map or a tuple has no forward
+ * declaration, and among those the C named a type it did not know (#2492). */
+static void emit_debug_type_anchor(EmitCtx *ctx, const char *type_c, const char *name) {
+    iron_strbuf_appendf(&ctx->debug_anchors,
+                        "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
+                        type_c, name);
+}
+
 /* The C type of `t`, declaring first what the type needs (its typedef, the
  * glue of a list, a table, a box, an optional). The name itself is
  * iron_c_type_name's, the one spelling lowering uses as well. */
@@ -745,9 +809,8 @@ const char *emit_type_to_c(const Iron_Type *t, EmitCtx *ctx) {
                         if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
                             shput(ctx->emitted_mono_list_types, res, true);
                             iron_strbuf_appendf(&ctx->forward_decls,
-                                "typedef Iron_Mutex %s;\n"
-                                "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
-                                res, ec, res);
+                                "typedef Iron_Mutex %s;\n", res);
+                            emit_debug_type_anchor(ctx, ec, res);
                         }
                     }
                 }
@@ -1330,6 +1393,20 @@ static const char *res_elem_stmt(EmitCtx *ctx, const Iron_Type *et, const char *
     return r;
 }
 
+/* What `set` of a guard does to the value it replaces: the question whether
+ * an object a running call reads a copy of ends with it (#3234), and the
+ * release. */
+static const char *guard_set_stmt(EmitCtx *ctx, const Iron_Type *elem_type, const char *lv) {
+    const char *drop = res_elem_stmt(ctx, elem_type, lv, true);
+    const char *ends = emit_lent_ends_fn(ctx, elem_type);
+    if (!ends) return drop;
+    size_t n = strlen(drop) + strlen(ends) + strlen(lv) + 64;
+    char *both = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!both) iron_oom_abort("emit_helpers.c:guard_set_stmt");
+    snprintf(both, n, "    IRON_LENT_ENDS_CHECK(&%s, %s, false);\n%s", lv, ends, drop);
+    return both;
+}
+
 void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
     if (!elem_type) return;
     const char *elem_c = emit_type_to_c(elem_type, ctx);
@@ -1355,13 +1432,16 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
     /* Guard typedef into struct_bodies (Pitfall 3: typedef before helpers). */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 33 STDLIB-07: Mutex[%s] per-T glue */\n"
-        "typedef struct { Iron_Mutex *owner; %s *valptr; } %s;\n",
-        elem_c, elem_c, guard_name);
+        "typedef struct { Iron_Mutex *owner; %s *valptr; } %s;\n"
+        /* (called by the drop of a value that holds a mutex of its own
+         * type, `Mutex[Node?]` in Node, which comes first) */
+        "static void Iron_Mutex_%s_destroy(Iron_Mutex **m);\n",
+        elem_c, elem_c, guard_name, esc);
 
     /* The element glue comes first: it may synthesize the element type's
      * drop / copy functions, which must precede their callers. */
     const char *drop_v = res_elem_stmt(ctx, elem_type, "(*v)", true);
-    const char *drop_slot = res_elem_stmt(ctx, elem_type, "(*g->valptr)", true);
+    const char *drop_slot = guard_set_stmt(ctx, elem_type, "(*g->valptr)");
     const char *copy_out = res_elem_stmt(ctx, elem_type, "out", false);
 
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -1388,9 +1468,16 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n",
             esc);
     }
+    /* The ranks of the locks a thread holds (#3344). Released once the lock
+     * is let go: the reference the guard holds keeps the object until then. */
+    bool ranks = iron_lir_lock_ranks();
+    const char *site = ranks ? ", const char *file, int line" : "";
+    const char *taken = ranks ? "    Iron_mutex_rank_taken(*m, file, line);\n" : "";
+    const char *released = ranks ? " Iron_mutex_rank_released(g->owner);" : "";
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex *const *m) {\n"
+        "static %s Iron_MutexGuard_%s_lock(Iron_Mutex *const *m%s) {\n"
         "    %s guard; guard.owner = *m; Iron_mutex_retain(*m);\n"
+        "%s"
         "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
         "    return guard;\n"
         "}\n"
@@ -1404,12 +1491,24 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    *g->valptr = value;\n"
         "}\n"
         "static void Iron_MutexGuard_%s_unlock(%s *g) {\n"
-        "    if (g && g->owner) { Iron_mutex_unlock(g->owner); Iron_Mutex_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { Iron_mutex_unlock(g->owner);%s Iron_Mutex_%s_destroy(&g->owner); }\n"
         "}\n\n",
-        /* _lock */   guard_name, esc, guard_name, elem_c,
+        /* _lock */   guard_name, esc, site, guard_name, taken, elem_c,
         /* _get */    elem_c, esc, guard_name, elem_c, copy_out,
         /* _set */    esc, guard_name, elem_c, drop_slot,
-        /* _unlock */ esc, guard_name, esc);
+        /* _unlock */ esc, guard_name, released, esc);
+    /* Mutex(value, rank): a build that checks no order drops the rank. */
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static Iron_Mutex *Iron_Mutex_%s_new_ranked(%s value, int64_t rank) {\n"
+        "    Iron_Mutex *m = Iron_Mutex_%s_new(value);\n"
+        "    %s\n"
+        "    return m;\n"
+        "}\n",
+        esc, elem_c, esc, ranks ? "Iron_mutex_set_rank(m, rank);" : "(void)rank;");
+    if (ranks)
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n", esc, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1430,6 +1529,10 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     /* send heap-boxes the value (the runtime ring stores void*); recv unboxes
      * and frees the box, moving the item out. Channel[T](capacity) is the
      * runtime's Iron_channel_create_i64, which checks the capacity. */
+    /* (declared for the drop of an item that holds a channel of its own
+     * type, which comes first) */
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "static void Iron_Channel_%s_destroy(Iron_Channel **ch);\n", esc);
     /* Items still queued when the channel goes away are dropped. */
     const char *drop_v = res_elem_stmt(ctx, elem_type, "(*v)", true);
     if (*drop_v) {
@@ -1498,19 +1601,32 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
     arrput(ctx->emitted_rwlocks, name_copy);
 
     /* Typedefs (lock + read/write guards) into struct_bodies. */
+    /* The lock holds its value inline and is itself held by a pointer: its
+     * struct waits for a value whose type is not written yet (#2401). */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 33 STDLIB-07: RWLock[%s] per-T glue */\n"
-        "typedef struct { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; } %s;\n"
+        "typedef struct %s %s;\n"
         "typedef struct { %s *owner; } Iron_RWReadGuard_%s;\n"
         "typedef struct { %s *owner; } Iron_RWWriteGuard_%s;\n",
-        elem_c, elem_c, lock_name,
+        elem_c, lock_name, lock_name,
         lock_name, esc,
         lock_name, esc);
+    Iron_StrBuf lock_body = iron_strbuf_create(128);
+    iron_strbuf_appendf(&lock_body,
+        "struct %s { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; };\n",
+        lock_name, elem_c);
+    emit_text_after_unions_of(ctx, iron_strbuf_get(&lock_body), elem_type);
+    iron_strbuf_free(&lock_body);
+
+    /* The drop of a value that holds a lock of its own type calls the
+     * destroy below before it is defined (`RWLock[Node?]` in Node). */
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "static void Iron_RWLock_%s_destroy(%s **l);\n", esc, lock_name);
 
     /* The value is embedded in the lock (no runtime destroy function), so
      * the glue itself drops it, and get / set copy and drop as Mutex does. */
     const char *drop_parked = res_elem_stmt(ctx, elem_type, "(*l)->value", true);
-    const char *drop_slot = res_elem_stmt(ctx, elem_type, "g->owner->value", true);
+    const char *drop_slot = guard_set_stmt(ctx, elem_type, "g->owner->value");
     const char *copy_out = res_elem_stmt(ctx, elem_type, "out", false);
 
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -1535,13 +1651,21 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         /* _new */      lock_name, esc, elem_c, lock_name, lock_name, lock_name,
         /* _retain */   esc, lock_name,
         /* _destroy */  esc, lock_name, drop_parked);
+    /* As a Mutex (#3344). */
+    bool ranks = iron_lir_lock_ranks();
+    const char *site = ranks ? ", const char *file, int line" : "";
+    const char *rd_taken = ranks ? "    iron_rwlock_rank_taken(&(*l)->lk, true, file, line);\n" : "";
+    const char *wr_taken = ranks ? "    iron_rwlock_rank_taken(&(*l)->lk, false, file, line);\n" : "";
+    const char *released = ranks ? " iron_rwlock_rank_released(&g->owner->lk);" : "";
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s *const *l) {\n"
+        "static Iron_RWReadGuard_%s Iron_RWReadGuard_%s_read(%s *const *l%s) {\n"
         "    Iron_RWReadGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
+        "%s"
         "    IRON_RWLOCK_RDLOCK((*l)->lk); return g;\n"
         "}\n"
-        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s *const *l) {\n"
+        "static Iron_RWWriteGuard_%s Iron_RWWriteGuard_%s_write(%s *const *l%s) {\n"
         "    Iron_RWWriteGuard_%s g; g.owner = *l; Iron_RWLock_%s_retain(*l);\n"
+        "%s"
         "    IRON_RWLOCK_WRLOCK((*l)->lk); return g;\n"
         "}\n"
         "static %s Iron_RWReadGuard_%s_get(Iron_RWReadGuard_%s *g) {\n"
@@ -1559,18 +1683,32 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         "    g->owner->value = value;\n"
         "}\n"
         "static void Iron_RWReadGuard_%s_rdunlock(Iron_RWReadGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_RDUNLOCK(g->owner->lk);%s Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n"
         "static void Iron_RWWriteGuard_%s_wrunlock(Iron_RWWriteGuard_%s *g) {\n"
-        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk); Iron_RWLock_%s_destroy(&g->owner); }\n"
+        "    if (g && g->owner) { IRON_RWLOCK_WRUNLOCK(g->owner->lk);%s Iron_RWLock_%s_destroy(&g->owner); }\n"
         "}\n\n",
-        /* _read */     esc, esc, lock_name, esc, esc,
-        /* _write */    esc, esc, lock_name, esc, esc,
+        /* _read */     esc, esc, lock_name, site, esc, esc, rd_taken,
+        /* _write */    esc, esc, lock_name, site, esc, esc, wr_taken,
         /* read_get */  elem_c, esc, esc, elem_c, copy_out,
         /* write_get */ elem_c, esc, esc, elem_c, copy_out,
         /* write_set */ esc, esc, elem_c, drop_slot,
-        /* rdunlock */  esc, esc, esc,
-        /* wrunlock */  esc, esc, esc);
+        /* rdunlock */  esc, esc, released, esc,
+        /* wrunlock */  esc, esc, released, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static %s *Iron_RWLock_%s_new_ranked(%s value, int64_t rank) {\n"
+        "    %s *l = Iron_RWLock_%s_new(value);\n"
+        "    %s\n"
+        "    return l;\n"
+        "}\n",
+        lock_name, esc, elem_c, lock_name, esc,
+        ranks ? "iron_rwlock_set_rank(&l->lk, rank);" : "(void)rank;");
+    if (ranks)
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "#define Iron_RWReadGuard_%s_read(l) (Iron_RWReadGuard_%s_read)((l), IRON_SITE)\n"
+            "#define Iron_RWWriteGuard_%s_write(l) (Iron_RWWriteGuard_%s_write)((l), IRON_SITE)\n",
+            esc, esc, esc, esc);
+    iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 
 /* hir_to_lir names the Box / Mutex / RWLock / Channel glue it calls with a
@@ -1658,6 +1796,7 @@ const char *emit_annotation_to_c(const char *name, EmitCtx *ctx) {
     if (strcmp(name, "Float64") == 0) return "double";
     if (strcmp(name, "Bool") == 0)    return "bool";
     if (strcmp(name, "String") == 0)  return "Iron_String";
+    if (strcmp(name, "Arena") == 0)   return "Iron_Arena_RT *";   /* (as emit_type_to_c, #1872) */
     return emit_mangle_name(name, ctx->arena);
 }
 
@@ -1894,13 +2033,8 @@ const char *emit_debug_fatptr(EmitCtx *ctx, const char *pointee_c) {
     if (!res) iron_oom_abort("emit_helpers.c:emit_debug_fatptr");
     if (shgeti(ctx->emitted_mono_list_types, res) < 0) {
         shput(ctx->emitted_mono_list_types, res, true);
-        /* The pointer variable keeps the pointee in the debug info: a type
-         * only sizeof names is left out of it (dsymutil prunes it even
-         * with -fno-eliminate-unused-debug-types). */
-        iron_strbuf_appendf(&ctx->forward_decls,
-                            "typedef Iron_FatPtr %s;\n"
-                            "__attribute__((used)) static %s *const iron_dbg_type_%s = 0;\n",
-                            res, pointee_c, pointee_c);
+        iron_strbuf_appendf(&ctx->forward_decls, "typedef Iron_FatPtr %s;\n", res);
+        emit_debug_type_anchor(ctx, pointee_c, pointee_c);
     }
     return res;
 }
@@ -2007,16 +2141,18 @@ static bool emit_type_is_rc_like(const Iron_Type *t) {
            t->nullable.inner->kind == IRON_TYPE_RC;
 }
 
-/* True when the object has a lowered user method named <type>_<suffix>. */
-static bool od_has_lir_method(EmitCtx *ctx, struct Iron_ObjectDecl *od,
-                              const char *suffix, char *out, size_t out_size) {
+/* True when the object has a `copy` block (`copy`) or a `drop` block. Gives
+ * the name of its function in `out`. */
+static bool od_has_block(EmitCtx *ctx, struct Iron_ObjectDecl *od,
+                         bool copy, char *out, size_t out_size) {
     if (!ctx || !od || !od->name) return false;
     char lir_name[256];
     if (!build_drop_lir_name(od->name, lir_name, sizeof(lir_name))) return false;
-    /* build_drop_lir_name appends "_drop"; swap the suffix. */
-    size_t base = strlen(lir_name) - 4;
-    if (base + strlen(suffix) + 1 > sizeof(lir_name)) return false;
-    strcpy(lir_name + base, suffix);
+    if (copy) {
+        size_t base = strlen(lir_name) - strlen("_drop");
+        if (base + sizeof(IRON_COPY_BLOCK_SUFFIX) > sizeof(lir_name)) return false;
+        strcpy(lir_name + base, IRON_COPY_BLOCK_SUFFIX);
+    }
     if (!emit_find_ir_func(ctx, lir_name)) return false;
     if (out) snprintf(out, out_size, "%s", lir_name);
     return true;
@@ -2174,13 +2310,16 @@ static bool emit_type_is_bvec(const Iron_Type *t) {
     return t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded && t->array.size >= 0;
 }
 /* "Mutex", "RWLock" or "Channel" when `ft` is one of those resources (with
- * its element type): an object field of that type is destroyed with the
- * object (its lock or queue allocation would leak otherwise). */
+ * its element type), or "Arena": an object field of that type is destroyed
+ * with the object (its lock, queue or arena allocation would leak
+ * otherwise). */
 static const char *emit_resource_field_kind(const Iron_Type *ft) {
     if (!ft || ft->kind != IRON_TYPE_OBJECT || !ft->object.decl ||
-        !ft->object.decl->name || !ft->object.elem)
+        !ft->object.decl->name)
         return NULL;
     const char *n = ft->object.decl->name;
+    if (strcmp(n, "Arena") == 0) return "Arena";   /* (it has no element type) */
+    if (!ft->object.elem) return NULL;
     if (strcmp(n, "Mutex") == 0 || strcmp(n, "RWLock") == 0 || strcmp(n, "Channel") == 0)
         return n;
     return NULL;
@@ -2201,7 +2340,7 @@ static bool od_lifecycle_rec(EmitCtx *ctx, struct Iron_ObjectDecl *od,
     /* A Map or Set owns its table: freed on drop, cloned on copy (#193). */
     if (od->name && (strcmp(od->name, "Map") == 0 || strcmp(od->name, "Set") == 0))
         return true;
-    if (od_has_lir_method(ctx, od, want_copy ? "copy" : "drop", NULL, 0))
+    if (od_has_block(ctx, od, want_copy, NULL, 0))
         return true;
     /* A FileHandle closes its descriptor when its holder is dropped (an
      * enum payload such as the `Ok` of FileHandle.open's Result, an object
@@ -2271,7 +2410,7 @@ void emit_ensure_tuple_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
         for (int j = i + 1; drop && j < t->tuple.elem_count && !later; j++)
             later = iron_lir_drop_runs_code(ctx->module, t->tuple.elem_types[j]);
         if (later && body.len > before)
-            emit_value_left(ctx, &body, t->tuple.elem_types[i], lv);
+            emit_part_left(ctx, &body, t->tuple.elem_types[i], lv);
     }
     bool noted = drop && iron_lir_drop_runs_code(ctx->module, t);
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -2420,6 +2559,17 @@ void emit_value_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const ch
         iron_strbuf_appendf(sb, "        }\n");
     }
     free(part);
+}
+
+/* The same for a part of a value whose glue is running and noted it
+ * (IRON_ENDING_ENTER), where code that a later part runs can still name the
+ * part. An assignment of it is asked whether it has ended when its release
+ * runs code: that is noted here, since a list, a map or a handle does not
+ * note itself, and the new value was lost where nothing releases it (#3213). */
+void emit_part_left(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv) {
+    emit_value_left(ctx, sb, t, lv);
+    if (iron_lir_drop_runs_code(ctx->module, t))
+        iron_strbuf_appendf(sb, "        IRON_ENDING_PART(%s);\n", lv);
 }
 
 /* The drop / copy statement for one element `lv` (a C lvalue of type `et`),
@@ -2599,7 +2749,7 @@ void emit_ensure_bvec_glue(EmitCtx *ctx, const Iron_Type *t, bool drop) {
          * size keeps its length, and each element that ended is left as
          * zero bytes. */
         bool fixed = t->array.was_fixed;
-        if (fixed) emit_value_left(ctx, &body, t->array.elem, "self->data[_i]");
+        if (fixed) emit_part_left(ctx, &body, t->array.elem, "self->data[_i]");
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void %s_drop(%s *self) {\n"
             "    IRON_ENDING_ENTER(self, \"%s\");\n", bc, bc, bc);
@@ -2779,7 +2929,7 @@ void emit_ensure_copy_fixup(EmitCtx *ctx, const char *obj_c_name,
         }
     }
     char lir_name[256];
-    if (od_has_lir_method(ctx, od, "copy", lir_name, sizeof(lir_name))) {
+    if (od_has_block(ctx, od, true, lir_name, sizeof(lir_name))) {
         iron_strbuf_appendf(sb, "    %s(self);\n",
                             emit_resolve_func_c_name(ctx, lir_name));
     }
@@ -3307,6 +3457,11 @@ static void emit_lent_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
             return;
         }
         const char *resource = emit_resource_field_kind(t);
+        if (resource && strcmp(resource, "Arena") == 0) {
+            /* An arena is counted as a lock is (below). */
+            iron_strbuf_appendf(sb, "        iron_arena_rt_%s(%s);\n", pin ? "retain" : "destroy", lv);
+            return;
+        }
         if (resource) {
             /* A lock or a channel is counted: the keep takes a count, as a
              * guard and a spawned task do, and gives it back from the same
@@ -3624,7 +3779,7 @@ static void emit_same_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t,
                 snprintf(pb, cap + 256, "%s.data.%s._%d", b, variant_c, k);
                 if (boxed) {
                     iron_strbuf_appendf(&arm, "        if ((const void *)%s != (const void *)%s) "
-                                              "return false;\n        if (%s) *owns = true;\n", pa, pb, pb);
+                                              "return false;\n        if (%s && !iron_is_unit_cell(%s)) *owns = true;\n", pa, pb, pb, pb);
                     continue;
                 }
                 Iron_Type *pt = (t->enu.variant_payload_types && t->enu.variant_payload_types[j])
@@ -3928,12 +4083,15 @@ static void emit_lent_objects_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Typ
             iron_strbuf_appendf(sb, "        switch (%s.tag) {\n%s        default: break;\n        }\n",
                                 lv, iron_strbuf_get(&body));
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl) {
-        bool single = emit_type_declared_nocopy(t);
+        /* (The guard of a lock is declared `nocopy` too: its C struct is
+         * not made of its fields, and what it stands for is the lock.) */
+        bool single = emit_type_declared_nocopy(t) && !t->object.elem && !t->object.elem2;
         struct Iron_ObjectDecl *od = t->object.decl;
         if (single)
             iron_strbuf_appendf(sb, "        _part(_to, (size_t)((const char *)&%s - (const char *)_e), sizeof(%s), "
-                                    "_Alignof(%s), %s);\n",
-                                lv, lv, emit_type_to_c((Iron_Type *)t, ctx), emit_lent_same_fn(ctx, t));
+                                    "_Alignof(%s), %s, \"%s\");\n",
+                                lv, lv, emit_type_to_c((Iron_Type *)t, ctx), emit_lent_same_fn(ctx, t),
+                                emit_type_to_c((Iron_Type *)t, ctx));
         /* (a `Box`, a lock, a map: what is in it lies elsewhere) */
         for (int i = 0; (single || !od->is_nocopy) && !t->object.elem && !t->object.elem2 && i < od->field_count; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
@@ -3961,6 +4119,294 @@ const char *emit_lent_objects_fn(EmitCtx *ctx, const Iron_Type *t) {
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "static void %s(const void *_p, IronLentPart _part, void *_to) {\n"
         "    const %s *_e = (const %s *)_p;\n    (void)_e; (void)_part; (void)_to;\n%s}\n\n",
+        fn, tc, tc, iron_strbuf_get(&body));
+    iron_strbuf_free(&body);
+    return fn;
+}
+
+/* The types of the library that own values of another type: what they hold
+ * ends with them. */
+static bool lent_ends_owner(const Iron_Type *t) {
+    static const char *const owners[] = { "Map", "Set", "Box", "Mutex", "RWLock", "Channel" };
+    const char *n = t->object.decl ? t->object.decl->name : NULL;
+    for (size_t i = 0; n && t->object.elem && i < sizeof(owners) / sizeof(owners[0]); i++)
+        if (strcmp(n, owners[i]) == 0) return true;
+    return false;
+}
+
+/* ── What ends with a value that is replaced (#3234) ─────────────────────
+ * The walk above stays in the bytes of a value, which is where an element
+ * of an array lies. A value that is replaced ends with everything it owns,
+ * and an object declared `nocopy` that left its array may have been stored
+ * in any of it: in an interface value, behind a list, a map, a `Box`, a
+ * lock or a channel, in the cell of a payload, behind the last handle.
+ * `<T>_lent_ends(value, to)` names all of them (iron_lent_gone_replaced).
+ * Only what lies in the bytes is walked by a call; a block goes to
+ * iron_lent_ends_behind, so neither a type that holds itself nor a long
+ * chain of values needs the stack.
+ * Not entered: a pointer, a view and a weak handle, which own nothing. The
+ * block of a function value has a walk of its own, `<lambda>_env_ends`
+ * (iron_lent_ends_closure). */
+static bool lent_ends_rec(EmitCtx *ctx, const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, lent_ends_rec(ctx, t, &start));
+    if (!t || !iron_type_enter(seen, t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_FUNC:
+        return ctx->module->closures_end_nocopy;
+    case IRON_TYPE_RC:
+        return lent_ends_rec(ctx, t->rc.inner, seen);
+    case IRON_TYPE_NULLABLE:
+        return lent_ends_rec(ctx, t->nullable.inner, seen);
+    case IRON_TYPE_ARRAY:
+        return lent_ends_rec(ctx, t->array.elem, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; t->tuple.elem_types && i < t->tuple.elem_count; i++)
+            if (lent_ends_rec(ctx, t->tuple.elem_types[i], seen)) return true;
+        return false;
+    case IRON_TYPE_ENUM: {
+        const Iron_EnumDecl *ed = t->enu.decl;
+        if (!ed || !ed->has_payloads || !t->enu.variant_payload_types) return false;
+        for (int j = 0; j < ed->variant_count; j++) {
+            const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[j];
+            for (int k = 0; t->enu.variant_payload_types[j] && k < ev->payload_count; k++)
+                if (lent_ends_rec(ctx, t->enu.variant_payload_types[j][k], seen)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_INTERFACE: {
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        for (int j = 0; e && j < e->impl_count; j++) {
+            if (!e->impls[j].is_alive || !e->impls[j].decl) continue;
+            Iron_Type probe;
+            memset(&probe, 0, sizeof(probe));
+            probe.kind = IRON_TYPE_OBJECT;
+            probe.object.decl = e->impls[j].decl;
+            if (lent_ends_rec(ctx, &probe, seen)) return true;
+        }
+        return false;
+    }
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od) return false;
+        if (t->object.elem || t->object.elem2)
+            return lent_ends_owner(t) && (lent_ends_rec(ctx, t->object.elem, seen) ||
+                                          lent_ends_rec(ctx, t->object.elem2, seen));
+        if (emit_type_declared_nocopy(t)) return true;
+        for (int i = 0; !od->is_nocopy && i < od->field_count; i++)
+            if (lent_ends_rec(ctx, od->fields[i] ? emit_field_type((Iron_Field *)od->fields[i]) : NULL, seen))
+                return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
+bool emit_impl_lent_ends(EmitCtx *ctx, const Iron_IfaceImpl *im) {
+    if (!im || !im->is_alive || !im->decl) return false;
+    Iron_Type probe;
+    memset(&probe, 0, sizeof(probe));
+    probe.kind = IRON_TYPE_OBJECT;
+    probe.object.decl = im->decl;
+    return lent_ends_rec(ctx, &probe, NULL);
+}
+
+/* A call of the walk of type `t` for the value at the address `at`, or,
+ * with `count`, the same for a block of that many values. */
+static void emit_lent_ends_at(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *at,
+                              const char *count) {
+    const char *fn = emit_lent_ends_fn(ctx, t);
+    if (!fn) return;
+    if (count)
+        iron_strbuf_appendf(sb, "        iron_lent_ends_behind(_to, (const void *)%s, %s, sizeof(%s), %s);\n",
+                            at, count, emit_type_to_c((Iron_Type *)t, ctx), fn);
+    else
+        iron_strbuf_appendf(sb, "        %s((const void *)%s, _to);\n", fn, at);
+}
+
+/* The statements for the value `lv` of type `t`, which has no walk of its
+ * own by name yet. */
+void emit_lent_ends_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv, int depth) {
+    if (!t || !lent_ends_rec(ctx, t, NULL)) return;
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    size_t cap = strlen(lv) + strlen(tc) + 400;
+    char *at = (char *)malloc(cap), *n = (char *)malloc(cap);
+    if (!at || !n) iron_oom_abort("emit_helpers.c:emit_lent_ends_stmt");
+    Iron_StrBuf body = iron_strbuf_create(64);
+    if (t->kind == IRON_TYPE_FUNC) {
+        iron_strbuf_appendf(sb, "        iron_lent_ends_closure(_to, &%s);\n", lv);
+    } else if (t->kind == IRON_TYPE_RC) {
+        snprintf(at, cap, "%s", lv);
+        emit_lent_ends_at(ctx, &body, t->rc.inner, at, "1");
+        iron_strbuf_appendf(sb, "        if (%s && iron_lent_ends_last(_to, (const void *)%s, "
+                                "IRON_ATOMIC_U64_LOAD_ACQUIRE(iron_rc_header_of((void *)%s)->refcount))) {\n%s        }\n",
+                            lv, lv, lv, iron_strbuf_get(&body));
+    } else if (emit_field_is_owned_list(t)) {
+        if (t->array.elem->kind == IRON_TYPE_INTERFACE && t->array.elem->interface.decl) {
+            emit_split_ensure_lent_ends(ctx, t);
+            iron_strbuf_appendf(sb, "        %s_lent_ends(&%s, _to);\n", tc, lv);
+        } else if (emit_list_has_columns(ctx, t)) {
+            const char *row = emit_type_to_c(t->array.elem, ctx);
+            snprintf(at, cap, "&_row%d", depth);
+            emit_lent_ends_at(ctx, &body, t->array.elem, at, NULL);
+            iron_strbuf_appendf(sb, "        for (int64_t _r%d = 0; _r%d < %s.count; _r%d++) {\n"
+                                    "        %s _row%d = %s_read(%s, _r%d);\n%s        }\n",
+                                depth, depth, lv, depth, row, depth, tc, lv, depth, iron_strbuf_get(&body));
+        } else {
+            snprintf(at, cap, "%s.items", lv);
+            snprintf(n, cap, "%s.count", lv);
+            emit_lent_ends_at(ctx, sb, t->array.elem, at, n);
+        }
+    } else if (t->kind == IRON_TYPE_ARRAY) {
+        snprintf(at, cap, emit_type_is_bvec(t) ? "%s.data[_r%d]" : "%s[_r%d]", lv, depth);
+        if (emit_type_is_bvec(t)) snprintf(n, cap, "%s.len", lv);
+        else snprintf(n, cap, "%lld", (long long)t->array.size);
+        emit_lent_ends_stmt(ctx, &body, t->array.elem, at, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        for (int64_t _r%d = 0; _r%d < %s; _r%d++) {\n%s        }\n",
+                                depth, depth, n, depth, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_NULLABLE) {
+        snprintf(at, cap, "%s.value", lv);
+        emit_lent_ends_stmt(ctx, &body, t->nullable.inner, at, depth + 1);
+        if (body.len > 0)
+            iron_strbuf_appendf(sb, "        if (%s.has_value) {\n%s        }\n", lv, iron_strbuf_get(&body));
+    } else if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++) {
+            snprintf(at, cap, "%s.v%d", lv, i);
+            emit_lent_ends_stmt(ctx, sb, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL, at, depth + 1);
+        }
+    } else if (t->kind == IRON_TYPE_OBJECT && lent_ends_owner(t)) {
+        const char *kind = t->object.decl->name;
+        if (strcmp(kind, "Map") == 0 || strcmp(kind, "Set") == 0) {
+            bool map = strcmp(kind, "Map") == 0;
+            snprintf(at, cap, "%s.%s[_r%d]", lv, map ? "keys" : "items", depth);
+            emit_lent_ends_stmt(ctx, &body, t->object.elem, at, depth + 1);
+            snprintf(at, cap, "%s.vals[_r%d]", lv, depth);
+            if (map) emit_lent_ends_stmt(ctx, &body, t->object.elem2, at, depth + 1);
+            iron_strbuf_appendf(sb, "        for (int64_t _r%d = 0; _r%d < %s.cap; _r%d++) {\n"
+                                    "        if (%s.st[_r%d] != IRON_HSLOT_FULL) continue;\n%s        }\n",
+                                depth, depth, lv, depth, lv, depth, iron_strbuf_get(&body));
+        } else if (strcmp(kind, "Box") == 0) {
+            snprintf(at, cap, "%s.inner.addr", lv);
+            emit_lent_ends_at(ctx, sb, t->object.elem, at, "1");
+        } else if (strcmp(kind, "Channel") == 0) {
+            iron_strbuf_appendf(sb, "        if (%s && iron_lent_ends_last(_to, (const void *)%s, Iron_channel_shares(%s))) "
+                                    "Iron_channel_lent_ends(%s, _to, %s);\n",
+                                lv, lv, lv, lv, emit_lent_ends_fn(ctx, t->object.elem));
+        } else {
+            snprintf(at, cap, strcmp(kind, "Mutex") == 0 ? "%s->value" : "&%s->value", lv);
+            emit_lent_ends_at(ctx, &body, t->object.elem, at, "1");
+            iron_strbuf_appendf(sb, "        if (%s && iron_lent_ends_last(_to, (const void *)%s, "
+                                    "IRON_ATOMIC_U64_LOAD_ACQUIRE(%s->refs))) {\n%s        }\n",
+                                lv, lv, lv, iron_strbuf_get(&body));
+        }
+    } else {
+        /* an object, an enum, an interface value: by its name */
+        snprintf(at, cap, "&%s", lv);
+        emit_lent_ends_at(ctx, sb, t, at, NULL);
+    }
+    iron_strbuf_free(&body);
+    free(at);
+    free(n);
+}
+
+/* The body of the walk of an object, an enum with payloads or an interface
+ * for the value `(*_v)`. */
+static void emit_lent_ends_named(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *tc) {
+    char lv[1024];
+    if (t->kind == IRON_TYPE_OBJECT) {
+        Iron_ObjectDecl *od = t->object.decl;
+        if (emit_type_declared_nocopy(t))
+            iron_strbuf_appendf(sb, "        iron_lent_ends_object(_to, _v, sizeof(*_v), %s, \"%s\");\n",
+                                emit_lent_same_fn(ctx, t), tc);
+        if (od->name && strcmp(od->name, "StringBuilder") == 0) return;
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            if (!f || !f->name) continue;
+            snprintf(lv, sizeof(lv), "_v->%s", emit_c_user_identifier(f->name, ctx->arena));
+            emit_lent_ends_stmt(ctx, sb, emit_field_type(f), lv, 1);
+        }
+    } else if (t->kind == IRON_TYPE_ENUM) {
+        Iron_EnumDecl *ed = t->enu.decl;
+        iron_strbuf_appendf(sb, "        switch (_v->tag) {\n");
+        for (int j = 0; j < ed->variant_count; j++) {
+            Iron_EnumVariant *ev = (Iron_EnumVariant *)ed->variants[j];
+            const char *variant_c = emit_c_user_identifier(ev->name, ctx->arena);
+            Iron_StrBuf arm = iron_strbuf_create(64);
+            for (int k = 0; t->enu.variant_payload_types[j] && k < ev->payload_count; k++) {
+                Iron_Type *pt = t->enu.variant_payload_types[j][k];
+                if (!pt || pt->kind == IRON_TYPE_VOID) continue;
+                snprintf(lv, sizeof(lv), "_v->data.%s._%d", variant_c, k);
+                if (t->enu.payload_is_boxed && t->enu.payload_is_boxed[j] && t->enu.payload_is_boxed[j][k])
+                    emit_lent_ends_at(ctx, &arm, pt, lv, "1");
+                else
+                    emit_lent_ends_stmt(ctx, &arm, pt, lv, 1);
+            }
+            if (arm.len > 0)
+                iron_strbuf_appendf(sb, "        case %s_TAG_%s:\n%s        break;\n", tc, variant_c,
+                                    iron_strbuf_get(&arm));
+            iron_strbuf_free(&arm);
+        }
+        iron_strbuf_appendf(sb, "        default: break;\n        }\n");
+    } else {
+        /* A `var` parameter of an interface type may stand for an object of
+         * a concrete type, or for an element lent by its position: the
+         * assignment replaces the object where it lies (`_store_ref`). */
+        Iron_IfaceEntry *e = iface_entry_of(ctx, t);
+        if (shgeti(ctx->iface_elem_lent, tc) >= 0)
+            iron_strbuf_appendf(sb, "        %s _row;\n        if (_v->tag == IRON_IFACE_ROW) { "
+                                    "_row = %s_project_row(_v->data._iron_source); _v = &_row; }\n", tc, tc);
+        iron_strbuf_appendf(sb, "        switch ((unsigned)_v->tag & ~IRON_IFACE_REF) {\n");
+        for (int j = 0; j < e->impl_count; j++) {
+            Iron_IfaceImpl *im = &e->impls[j];
+            if (!im->is_alive || !im->decl) continue;
+            Iron_Type *ot = iron_type_make_object(ctx->arena, im->decl);
+            const char *fn = emit_lent_ends_fn(ctx, ot);
+            if (!fn) continue;
+            const char *impl_c = emit_c_user_identifier(im->type_name, ctx->arena);
+            const char *cols = emit_object_in_columns(ctx, im->type_name);
+            iron_strbuf_appendf(sb, "        case %s_TAG_%s: {\n"
+                                    "        const %s *_o = %s_ref_%s((%s *)_v);\n",
+                                tc, impl_c, emit_type_to_c(ot, ctx), tc, impl_c, tc);
+            if (cols)
+                iron_strbuf_appendf(sb, "        if (_v->tag & IRON_IFACE_REF) { %s _c = Iron_List_%s_read_ref((%s *)_o); "
+                                        "%s(&_c, _to); break; }\n", cols, cols, cols, fn);
+            /* One in the bytes of the value is walked here: they may be a
+             * row a caller gathered from its columns, which is gone when
+             * the blocks are walked. */
+            if (iface_variant_indirect(ctx, tc, im->type_name))
+                iron_strbuf_appendf(sb, "        iron_lent_ends_behind(_to, _o, 1, 0, %s);\n", fn);
+            else
+                iron_strbuf_appendf(sb, "        %s(_o, _to);\n", fn);
+            iron_strbuf_appendf(sb, "        break;\n        }\n");
+        }
+        iron_strbuf_appendf(sb, "        default: break;\n        }\n");
+    }
+}
+
+const char *emit_lent_ends_fn(EmitCtx *ctx, const Iron_Type *t) {
+    if (!t || !lent_ends_rec(ctx, t, NULL)) return NULL;
+    const char *tc = emit_type_to_c((Iron_Type *)t, ctx);
+    bool split = emit_field_is_owned_list(t) && t->array.elem->kind == IRON_TYPE_INTERFACE;
+    if (split) emit_split_ensure_lent_ends(ctx, t);
+    const char *esc = split ? tc : emit_elem_c_escaped(ctx, t);     /* (`T *`) */
+    size_t n = strlen(esc) + 40;
+    char *fn = (char *)iron_arena_alloc(ctx->arena, n, 1);
+    if (!fn) iron_oom_abort("emit_helpers.c:emit_lent_ends_fn");
+    snprintf(fn, n, "%s_lent_ends", esc);
+    if (split) return fn;
+    for (int i = 0; i < (int)arrlen(ctx->emitted_lent); i++)
+        if (strcmp(ctx->emitted_lent[i], fn) == 0) return fn;
+    arrput(ctx->emitted_lent, fn);
+    Iron_StrBuf body = iron_strbuf_create(256);
+    bool named = (t->kind == IRON_TYPE_OBJECT && !t->object.elem) || t->kind == IRON_TYPE_ENUM ||
+                 t->kind == IRON_TYPE_INTERFACE;
+    if (named) emit_lent_ends_named(ctx, &body, t, tc);
+    else emit_lent_ends_stmt(ctx, &body, t, "(*_v)", 0);
+    iron_strbuf_appendf(&ctx->prototypes, "static void %s(const void *_p, IronLentEnds *_to);\n", fn);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static void %s(const void *_p, IronLentEnds *_to) {\n"
+        "        const %s *_v = (const %s *)_p;\n        (void)_v; (void)_to;\n%s}\n\n",
         fn, tc, tc, iron_strbuf_get(&body));
     iron_strbuf_free(&body);
     return fn;
@@ -4135,7 +4581,7 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, Iron_TypeSeen *se
         for (int j = 0; j < e->impl_count; j++) {
             Iron_IfaceImpl *im = &e->impls[j];
             if (!im->is_alive || !im->decl) continue;
-            if ((!drops && im->decl->is_nocopy) || od_has_lir_method(ctx, im->decl, "drop", NULL, 0) ||
+            if ((!drops && im->decl->is_nocopy) || od_has_block(ctx, im->decl, false, NULL, 0) ||
                 lent_fields_unkept(ctx, im->decl, seen, drops))
                 return true;
         }
@@ -4147,7 +4593,7 @@ static bool lent_type_unkept(EmitCtx *ctx, const Iron_Type *t, Iron_TypeSeen *se
         if (emit_field_is_box(t)) return false;
         if (emit_resource_field_kind(t) || (od->name && strcmp(od->name, "FileHandle") == 0))
             return !drops;
-        if ((!drops && od->is_nocopy) || od_has_lir_method(ctx, od, "drop", NULL, 0)) return true;
+        if ((!drops && od->is_nocopy) || od_has_block(ctx, od, false, NULL, 0)) return true;
         return lent_fields_unkept(ctx, od, seen, drops);
     }
     return false;
@@ -4591,7 +5037,7 @@ bool emit_type_drop_part_unheld(EmitCtx *ctx, const Iron_Type *t) {
 
 bool emit_impl_lent_unkept(EmitCtx *ctx, const Iron_IfaceImpl *im) {
     if (!im || !im->is_alive || !im->decl) return false;
-    if (im->decl->is_nocopy || od_has_lir_method(ctx, im->decl, "drop", NULL, 0)) return true;
+    if (im->decl->is_nocopy || od_has_block(ctx, im->decl, false, NULL, 0)) return true;
     return lent_fields_unkept(ctx, im->decl, NULL, 0);
 }
 
@@ -5470,6 +5916,11 @@ static void emit_field_drop_stmt(EmitCtx *ctx, Iron_Type *ft, const char *field_
         return;
     }
     const char *resource = emit_resource_field_kind(ft);
+    if (resource && strcmp(resource, "Arena") == 0) {
+        iron_strbuf_appendf(&ctx->lifted_funcs, "    iron_arena_rt_destroy(self->%s);\n",
+                            field_name_c);
+        return;
+    }
     if (resource) {
         (void)emit_type_to_c(ft, ctx);   /* seats the resource's helpers */
         iron_strbuf_appendf(&ctx->lifted_funcs, "    Iron_%s_%s_destroy(&self->%s);\n",
@@ -5594,7 +6045,7 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
             char *lv = (char *)malloc(cap);
             if (!lv) iron_oom_abort("emit_helpers.c:emit_drop_body");
             snprintf(lv, cap, "self->%s", field_name_c);
-            emit_value_left(ctx, &ctx->lifted_funcs, ft, lv);
+            emit_part_left(ctx, &ctx->lifted_funcs, ft, lv);
             free(lv);
         }
     }
@@ -5725,6 +6176,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_strbuf_free(&ctx->lifted_funcs);
     iron_strbuf_free(&ctx->implementations);
     iron_strbuf_free(&ctx->main_wrapper);
+    iron_strbuf_free(&ctx->debug_anchors);
 
     /* Free stb_ds maps and arrays */
     arrfree(ctx->emitted_optionals);
@@ -5750,6 +6202,8 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->phi_hoisted);
     hmfree(ctx->split_collection_ids);
     shfree(ctx->indirect_variants);
+    shfree(ctx->emitted_unions);
+    shfree(ctx->emitted_structs);
     hmfree(ctx->layout_overrides);
     shfree(ctx->iface_unordered_lit);
     shfree(ctx->iface_ordered_lit);
@@ -5782,6 +6236,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     iron_lir_fusion_safety_free(ctx->fusion_safety);
     if (ctx->call_summaries_made)
         iron_lir_func_summaries_free((IronLIR_FuncSummaryEntry *)ctx->call_summaries);
+    hmfree(ctx->self_calls);
     ctx->fusion_safety = NULL;
     hmfree(ctx->monomorphic_collections);
     shfree(ctx->specialization_registry);
@@ -5789,6 +6244,8 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
 
     /* Per-function residuals (may already be freed, but safe to call on NULL) */
     hmfree(ctx->adt_boxed_allocas);
+    hmfree(ctx->boxed_early);
+    shfree(ctx->cell_entries);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */
@@ -5958,27 +6415,33 @@ static void hash_elem_protos(EmitCtx *ctx, const Iron_Type *t, Iron_StrBuf *prot
     }
 }
 
-/* The interfaces a table's key or value holds whose union is not emitted
- * yet: the table is named by an implementor of one of them (#1281), and
- * its functions, which take the values by size, wait for the union. */
-static void hash_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out, int depth) {
+/* What the functions of a table wait for: the interfaces its key or value
+ * holds whose union is not emitted yet (the table is named by an implementor
+ * of one of them, #1281), and the object or enum it stores whose struct is
+ * not (a table of its holder's own type, #2613). They take the values by
+ * size. A list only points to its objects and enums. */
+static void hash_waiting_ifaces(EmitCtx *ctx, const Iron_Type *t, const char ***out, int depth,
+                                bool in_list) {
     if (!t || depth > 12) return;
     if (t->kind == IRON_TYPE_NULLABLE) {
-        hash_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->nullable.inner, out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_ARRAY) {
-        hash_waiting_ifaces(ctx, t->array.elem, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->array.elem, out, depth + 1, in_list || t->array.size < 0);
     } else if (t->kind == IRON_TYPE_TUPLE) {
         for (int i = 0; i < t->tuple.elem_count; i++)
-            hash_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1);
+            hash_waiting_ifaces(ctx, t->tuple.elem_types[i], out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
                t->object.elem && (strcmp(t->object.decl->name, "Map") == 0 ||
                                   strcmp(t->object.decl->name, "Set") == 0)) {
-        hash_waiting_ifaces(ctx, t->object.elem, out, depth + 1);
-        hash_waiting_ifaces(ctx, t->object.elem2, out, depth + 1);
+        hash_waiting_ifaces(ctx, t->object.elem, out, depth + 1, in_list);
+        hash_waiting_ifaces(ctx, t->object.elem2, out, depth + 1, in_list);
     } else if (t->kind == IRON_TYPE_INTERFACE && t->interface.decl && t->interface.decl->name &&
                ctx->iface_reg && iron_iface_lookup(ctx->iface_reg, t->interface.decl->name)) {
         const char *m = emit_mangle_name(t->interface.decl->name, ctx->arena);
         if (shgeti(ctx->emitted_unions, m) < 0) arrput(*out, m);
+    } else {
+        const char *m = in_list ? NULL : unwritten_struct(ctx, t);
+        if (m) arrput(*out, m);
     }
 }
 
@@ -5991,7 +6454,7 @@ void emit_flush_pending_tables(EmitCtx *ctx, bool force) {
         struct EmitPendingTable pt = ctx->pending_tables[i];
         bool ready = true;
         for (int j = 0; j < (int)arrlen(pt.ifaces) && ready && !force; j++)
-            if (shgeti(ctx->emitted_unions, pt.ifaces[j]) < 0) ready = false;
+            if (!type_is_written(ctx, pt.ifaces[j])) ready = false;
         if (!ready) continue;
         arrfree(pt.ifaces);
         arrdel(ctx->pending_tables, i);
@@ -6019,12 +6482,12 @@ const char *emit_ensure_hash(EmitCtx *ctx, const Iron_Type *t) {
         if (strcmp(ctx->emitted_hashes[i], name) == 0) return name;
     arrput(ctx->emitted_hashes, (char *)name);
 
-    /* A table naming an interface whose union is not out yet declares its
-     * struct now, for the type holding it; its functions, and the glue
-     * they call, wait for the union (#1281). */
+    /* A table naming a union or a struct that is not out yet declares its
+     * own struct now, for the type holding it; its functions, and the glue
+     * they call, wait (#1281, #2613). */
     const char **waiting = NULL;
-    hash_waiting_ifaces(ctx, K, &waiting, 0);
-    if (V) hash_waiting_ifaces(ctx, V, &waiting, 0);
+    hash_waiting_ifaces(ctx, K, &waiting, 0, false);
+    if (V) hash_waiting_ifaces(ctx, V, &waiting, 0, false);
     if (arrlen(waiting) > 0) {
         if (V)
             iron_strbuf_appendf(&ctx->struct_bodies, "IRON_HMAP_TYPE(%s, %s, %s)\n", name, k_c, v_c);
@@ -6107,8 +6570,19 @@ static void emit_hash_glue(EmitCtx *ctx, const Iron_Type *t, const char *name, b
         iron_strbuf_appendf(&body, "static inline void %s_vdrop(%s *v) { %s%s }\n",
                             name, v_c, strcmp(v_drop, "NULL") == 0 ? "(void)v;" : v_drop,
                             strcmp(v_drop, "NULL") == 0 ? "" : "(v);");
-        iron_strbuf_appendf(&body, "%s(%s, %s, %s)\n",
-                            defer ? "IRON_HMAP_FUNCS" : "IRON_HMAP_DEFINE", name, k_c, v_c);
+        const char *v_ends = emit_lent_ends_fn(ctx, V);
+        if (v_ends && !defer)
+            iron_strbuf_appendf(&body, "IRON_HMAP_TYPE(%s, %s, %s)\n", name, k_c, v_c);
+        if (v_ends)
+            /* `put` over a key replaces the value (#3234). */
+            iron_strbuf_appendf(&body,
+                "static void %s(const void *_p, IronLentEnds *_to);\n"
+                "static inline void %s_vends(const %s *v) { IRON_LENT_ENDS_CHECK(v, %s, false); }\n"
+                "IRON_HMAP_FUNCS_ENDS(%s, %s, %s, %s_vends)\n",
+                v_ends, name, v_c, v_ends, name, k_c, v_c, name);
+        else
+            iron_strbuf_appendf(&body, "%s(%s, %s, %s)\n",
+                                defer ? "IRON_HMAP_FUNCS" : "IRON_HMAP_DEFINE", name, k_c, v_c);
         iron_strbuf_appendf(&body,
             "#define %s_get(m, ...) %s_get_at((m), (__VA_ARGS__), IRON_SITE)\n"
             "#define %s_lend(m, ...) %s_lend_at((m), (__VA_ARGS__), IRON_SITE)\n",

@@ -1,0 +1,33 @@
+// Tests over generated input (#3262): what each does is checked by
+// generated_test.py.
+import testing
+
+object Order {
+    val id: Int
+    val side: String
+}
+
+func echo_id(x: Int) -> Int {
+    if x == 201 {
+        return x + 1
+    }
+    return x
+}
+
+test "holds for every input" {
+    val g = Gen()
+    val xs = g.list(0, 20, func(g: Gen) -> Int { return g.int(-100, 100) })
+    var ys = xs.copy()
+    ys.sort()
+    assert_eq(len(ys), len(xs))
+}
+
+test "one value fails" {
+    val g = Gen()
+    val x = g.int(0, 255)
+    assert_eq(echo_id(x), x)
+}
+
+test "takes no input" {
+    assert_eq(echo_id(3), 3)
+}
