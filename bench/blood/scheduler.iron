@@ -1,6 +1,7 @@
 -- scheduler.iron -- the eleven workloads of Blood's benches/scheduler: tasks
--- that compute run on a Pool of THREADS workers, tasks that sleep or wait on
--- a socket have a thread of their own (a bound spawn).
+-- that compute run on a Pool of THREADS workers, tasks that sleep have a
+-- thread of their own (a bound spawn), and one task waits for all the sockets
+-- of r1 with a NetPoller.
 --
 -- usage: scheduler <s1..s6|r1..r4|steady> <threads|auto> [arg]
 import atomic
