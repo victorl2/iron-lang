@@ -204,6 +204,7 @@ Per-glyph metadata inside a loaded `Font`: codepoint, offset X/Y, advance, image
 ```iron
 val font = Font.load("assets/font.ttf").expect("Font.load")
 val g = Font.get_glyph_info(font, Int32(0x41))  -- 'A'
+if g != null { println("{g.advanceX}") }
 ```
 <!-- /unreleased -->
 <!-- released:

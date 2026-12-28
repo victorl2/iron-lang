@@ -191,7 +191,11 @@ int *rprand_load_sequence(unsigned int count, int min, int max)
 {
     int *sequence = NULL;
 
-    if (count > (unsigned int)(abs(max - min) + 1))
+    // Iron: counted in 64 bits, max - min may leave int
+    int64_t between = (int64_t)max - min;
+    uint64_t span = (uint64_t)((between < 0)? -between : between) + 1;
+
+    if (count > span)
     {
         RPRAND_LOG("WARNING: Sequence count required is greater than range provided\n");
         //count = (max - min);
@@ -205,7 +209,7 @@ int *rprand_load_sequence(unsigned int count, int min, int max)
 
     for (unsigned int i = 0; i < count;)
     {
-        value = ((unsigned int)rprand_xoshiro()%(abs(max - min) + 1)) + min;
+        value = (int)(min + (int64_t)(rprand_xoshiro()%span));
 
         for (unsigned int j = 0; j < i; j++)
         {

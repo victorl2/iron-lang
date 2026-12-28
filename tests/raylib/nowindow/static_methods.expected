@@ -41,5 +41,5 @@ Camera.matrix: true
 Font.load of a missing file: true
 Image.text_ex without a font: valid false width 0
 Image.draw_text_ex without a font: 8 red 0
-Gamepad.get_name: ''
+Gamepad.get_name: 'null'
 Gamepad.set_mappings: false

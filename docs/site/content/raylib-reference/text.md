@@ -261,7 +261,7 @@ val w = Text.measure("PLAY", Int32(48))
 
 Category: [Glyph](#glyph) · raylib: `GetGlyphIndex / GetGlyphInfo / GetGlyphAtlasRec`
 
-Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.
+Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle in the atlas texture. The returned glyph owns its image. Call `info.image.unload()` after using it.<!-- unreleased --> They return `Int32?`, `GlyphInfo?` and `Rectangle?`: `null` for a codepoint the font has no glyph of.<!-- /unreleased -->
 
 A font whose load failed has no glyphs: the index is 0, the glyph and the rectangle are zero.
 
@@ -269,6 +269,7 @@ A font whose load failed has no glyphs: the index is 0, the glyph and the rectan
 ```iron
 val font = Font.load("assets/font.ttf").expect("Font.load")
 val info = Font.get_glyph_info(font, Int32(0x41))
+if info != null { println("{info.advanceX}") }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -298,7 +299,7 @@ val cps = Text.load_codepoints("héllo")
 
 Category: [UTF-8](#utf8) · raylib: `GetCodepointCount / CodepointToUTF8`
 
-Count logical characters (grapheme count ≈ codepoint count); single-codepoint → UTF-8 string.
+Count logical characters (grapheme count ≈ codepoint count); single-codepoint → UTF-8 string.<!-- unreleased --> `codepoint_to_utf8` returns `String?`: `null` for a number that is no codepoint.<!-- /unreleased -->
 
 ```iron
 val n = Text.codepoint_count("こんにちは")
@@ -310,7 +311,7 @@ val n = Text.codepoint_count("こんにちは")
 
 Category: [UTF-8](#utf8) · raylib: `GetCodepoint / Next / Previous`
 
-Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).
+Cursor-style UTF-8 iteration. Returns (codepoint, byteCount-consumed).<!-- unreleased --> An offset outside 0 to the length of the text stops the program.<!-- /unreleased -->
 
 `offset` is a byte offset in 0..length. At `length`, `codepoint_at` and `codepoint_next` read the end of the text and give `(0, 1)`. An offset outside 0..length gives `(0, 0)`: nothing was read. `codepoint_previous` at offset 0 gives `(0, 0)` as well.
 
@@ -354,7 +355,7 @@ val s = Text.format_i("score: %i", Int32(score))
 
 Category: [Strings](#strings) · raylib: `TextSubtext / Replace / Insert / FindIndex`
 
-Substring extraction / replace / insertion / index search.
+Substring extraction / replace / insertion / index search.<!-- unreleased --> `find_index` returns `Int32?`, `null` when the text does not occur; `insert` stops the program for a position outside the text.<!-- /unreleased -->
 
 <!-- unreleased -->
 `insert(text, insert, position)` puts `insert` before the byte at `position` and keeps all of `text`; at the length of the text it appends. Positions count bytes.

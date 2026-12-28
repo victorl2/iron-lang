@@ -121,7 +121,7 @@ if Wave.is_valid(w) { Wave.unload(w) }
 
 Category: [Wave](#wave) · raylib: `WaveCopy / Crop / Format`
 
-Deep copy; frame-range crop; sample-rate / bit-depth / channel conversion.
+Deep copy; frame-range crop; sample-rate / bit-depth / channel conversion.<!-- unreleased --> `crop` stops the program for a range that is empty or leaves the wave.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron

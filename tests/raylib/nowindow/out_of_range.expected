@@ -1,0 +1,64 @@
+== gamepad
+iron: Gamepad.get_name with gamepad outside 0 to 3
+exit 134
+== gamepad_negative
+iron: Gamepad.is_available with gamepad outside 0 to 3
+exit 134
+== axes
+iron: Gamepad.get_axis_count with gamepad outside 0 to 3
+exit 134
+== button
+iron: Gamepad.is_button_down with gamepad outside 0 to 3
+exit 134
+== vibration
+iron: Gamepad.set_vibration with gamepad outside 0 to 3
+exit 134
+== touch
+iron: Touch.get_position with index outside 0 to 7
+exit 134
+== touch_id
+iron: Touch.get_point_id with index outside 0 to 7
+exit 134
+== codepoint_at
+iron: Text.codepoint_at with offset outside 0 to 3
+exit 134
+== codepoint_next
+iron: Text.codepoint_next with offset outside 0 to 3
+exit 134
+== codepoint_previous
+iron: Text.codepoint_previous with offset outside 0 to 3
+exit 134
+== insert
+iron: Text.insert with position outside 0 to 3
+exit 134
+== color
+230
+iron: Image.get_color with y outside 0 to 1
+exit 134
+== crop
+2x1
+iron: Image.crop: the rectangle 2,0 1x1 has no pixel on the image (2x1)
+exit 134
+== from_rectangle
+iron: Image.from_rectangle: the rectangle -3,0 3x1 has no pixel on the image (4x2)
+exit 134
+== wave_start
+iron: Wave.crop with initFrame outside 0 to 255
+exit 134
+== wave_end
+250
+iron: Wave.crop with finalFrame outside 1 to 250
+exit 134
+== sequence
+5
+iron: Random.load_sequence with count outside 0 to 5
+exit 134
+== nothing
+no gamepad: true
+no monitor: true
+no name: true
+not in the text: true
+a surrogate: true
+a letter: false
+no glyphs: true
+exit 0

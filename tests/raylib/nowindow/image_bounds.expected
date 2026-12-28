@@ -1,6 +1,4 @@
 from_rectangle 8x8
-beside the image 0x0 false
-crop with nothing left 8x8
 crop 8x2
 draw 255 0
 copy 64x64 levels 1

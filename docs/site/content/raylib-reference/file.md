@@ -218,7 +218,7 @@ val d6 = Random.get_value(Int32(1), Int32(6))
 
 Category: [Random](#random) · raylib: `LoadRandomSequence / UnloadRandomSequence`
 
-Generate a non-repeating shuffled sequence (Fisher-Yates). `unload_sequence` does nothing in Iron: the sequence is an ordinary list, freed with its owner.
+Generate a non-repeating shuffled sequence (Fisher-Yates). `unload_sequence` does nothing in Iron: the sequence is an ordinary list, freed with its owner.<!-- unreleased --> A count larger than the range stops the program.<!-- /unreleased -->
 
 ```iron
 val deal = Random.load_sequence(UInt32(52), Int32(0), Int32(51))

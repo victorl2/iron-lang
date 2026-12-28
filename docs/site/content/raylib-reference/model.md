@@ -137,7 +137,7 @@ Model.draw_wires(model, origin, Float32(1.0), BLACK)
 
 Category: [Operations](#mesh-ops) · raylib: `UploadMesh / UpdateMeshBuffer`
 
-Create GPU VBO/VAO; update buffer contents (dynamic meshes).
+Create GPU VBO/VAO; update buffer contents (dynamic meshes).<!-- unreleased --> `update_buffer` stops the program for an index outside 0 to 6 or a negative offset.<!-- /unreleased -->
 
 ```iron
 val mesh = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
@@ -333,7 +333,7 @@ var textured = Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 
 Category: [Material](#material) · raylib: `SetModelMeshMaterial`
 
-Associate a loaded material with one of the model's meshes.
+Associate a loaded material with one of the model's meshes.<!-- unreleased --> A mesh or a material the model does not have stops the program.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron

@@ -11,6 +11,16 @@ func show(label: String, c: Color) {
     println("{label}: {c.r} {c.g} {c.b} {c.a}")
 }
 
+-- The location of a uniform the shader has.
+func uniform(shader: Shader, name: String) -> Int32 {
+    val at = shader.get_location(name)
+    if at == null {
+        println("no uniform {name}")
+        return Int32(-1)
+    }
+    return at
+}
+
 func main() -> Int32 {
     -- One shader below is wrong on purpose; the driver's message about it is
     -- not part of the expected output.
@@ -49,7 +59,7 @@ func main() -> Int32 {
     val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nuniform float u_gain;\nout vec4 finalColor;\nvoid main() \{ vec4 c = texture(texture0, fragTexCoord) * fragColor; finalColor = vec4(c.b * u_gain, c.g, c.r, c.a); \}\n"
     val sh = Shader.load_from_memory("", fs).expect("Shader.load_from_memory")
     println("shader valid {sh.is_valid()}")
-    val loc = sh.get_location("u_gain")
+    val loc = uniform(sh, "u_gain")
     println("loc found {loc >= Int32(0)} missing {sh.get_location("nope")}")
     -- Float32(2.0) is 0x40000000, little endian.
     val two: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(64)]

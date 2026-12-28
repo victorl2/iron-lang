@@ -21,6 +21,16 @@
 
 import raylib
 
+-- The location of a uniform the shader has.
+func uniform(shader: Shader, name: String) -> Int32 {
+    val at = shader.get_location(name)
+    if at == null {
+        println("no uniform {name}")
+        return Int32(-1)
+    }
+    return at
+}
+
 func main() -> Int32 {
     Window.init(Int32(800), Int32(600), "Phase 71 shaders_smoke").expect("Window.init")
     Window.set_target_fps(Int32(60))
@@ -59,16 +69,13 @@ func main() -> Int32 {
     print("-- ── SHADER-02: get_location / get_location_attrib / set_location")
 
     -- Standard raylib-bound uniform / attribute names.
-    val loc_mvp      = Shader.get_location(sh_gray, "mvp")
-    val loc_tex      = Shader.get_location(sh_gray, "texture0")
+    val loc_mvp      = uniform(sh_gray, "mvp")
+    val loc_tex      = uniform(sh_gray, "texture0")
     val loc_col      = Shader.get_location(sh_gray, "colDiffuse")
     val loc_attr_pos = Shader.get_location_attrib(sh_gray, "vertexPosition")
 
-    -- Pitfall 3: get_location returns -1 if uniform is optimized out.
-    -- Smoke asserts loc >= 0 pattern (raylib no-ops set_value if loc <= -1 anyway).
-    if loc_mvp >= Int32(0) {
-        print("mvp location resolved")
-    }
+    -- get_location is null for a uniform the GLSL compiler left out.
+    print("mvp location resolved")
 
     -- Iron-side set_location helper (the only "invented" Phase 71 entry).
     -- Writes to shader._locs[(int)MATRIX_MVP] = loc_mvp in C via opaque pointer.
@@ -81,13 +88,13 @@ func main() -> Int32 {
     -- .float path — Float32(0.5) = 0x3F000000 little-endian = [0x00, 0x00, 0x00, 0x3F].
     val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(63)]
     val loc_intensity = Shader.get_location(sh_gray, "u_intensity")
-    if loc_intensity >= Int32(0) {
+    if loc_intensity != null {
         Shader.set_value(sh_gray, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
     }
 
     -- .vec2 path — Vector2(0.0, 1.0) = 8 bytes [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F].
     val vec2_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
-    if loc_col >= Int32(0) {
+    if loc_col != null {
         Shader.set_value(sh_gray, loc_col, vec2_bytes, ShaderUniformDataType.VEC2)
     }
 

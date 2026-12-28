@@ -225,7 +225,7 @@ Image.export(img, "out.png")
 
 Category: [Transforms](#image-transforms) · raylib: `ImageCrop / Resize / ResizeNN / ResizeCanvas / ToPOT`
 
-Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.
+Region crop, resample resize (linear or nearest-neighbour), pad canvas, next-power-of-2 pad.<!-- unreleased --> `crop` stops the program for a rectangle that has no pixel on the image.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -311,7 +311,7 @@ var blurred = Image.blur_gaussian(img, Int32(4))
 
 Category: [Extraction](#image-extract) · raylib: `LoadImageColors / LoadImagePalette / GetImageAlphaBorder / GetImageColor`
 
-Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.<!-- unreleased --> `load_colors` and `load_palette` return `Result[[Color], RaylibError]`.<!-- /unreleased -->
+Extract all pixel colors; quantize palette; alpha bounding rect; pick single pixel.<!-- unreleased --> `load_colors` and `load_palette` return `Result[[Color], RaylibError]`. `get_color` stops the program for a pixel outside the image.<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
