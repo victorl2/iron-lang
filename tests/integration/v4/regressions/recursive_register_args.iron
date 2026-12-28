@@ -1,0 +1,99 @@
+-- A function that calls itself, and reads an argument of its own only after
+-- the call (#402). A struct of up to 16 bytes travels in registers, where
+-- LLVM's tail recursion elimination cannot overwrite it, but in memory once
+-- the registers are taken: two words with six integers used, a Float with
+-- eight floats used (#3403). Every line prints 0; a caller whose argument was
+-- overwritten returns its n.
+object Pair {
+    val tag: Int
+    val a: Int
+}
+
+object One {
+    val tag: Int
+}
+
+object Weight {
+    val w: Float
+}
+
+var g0 = 0
+
+func pair(n: Int, t: Pair) -> Int {
+    if n <= 0 { return 9 }
+    val v = pair(n - 1, Pair(1, 14))
+    if t.tag == 0 { return g0 }
+    return n
+}
+
+func pair_last(n: Int, a: Int, b: Int, c: Int, d: Int, t: Pair) -> Int {
+    if n <= 0 { return a + b + c + d }
+    val v = pair_last(n - 1, a, b, c, d, Pair(1, 14))
+    if t.tag == 0 { return g0 }
+    return n
+}
+
+func one_last(n: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, t: One) -> Int {
+    if n <= 0 { return a + b + c + d + e + f }
+    val v = one_last(n - 1, a, b, c, d, e, f, One(1))
+    if t.tag == 0 { return g0 }
+    return n
+}
+
+func weight(n: Int, t: Weight) -> Int {
+    if n <= 0 { return 9 }
+    val v = weight(n - 1, Weight(1.0))
+    if t.w == 0.0 { return g0 }
+    return n
+}
+
+func weight_last(n: Int, a: Float, b: Float, c: Float, d: Float, e: Float, f: Float,
+                 g: Float, h: Float, t: Weight) -> Int {
+    if n <= 0 { return Int(a + b + c + d + e + f + g + h) }
+    val v = weight_last(n - 1, a, b, c, d, e, f, g, h, Weight(1.0))
+    if t.w == 0.0 { return g0 }
+    return n
+}
+
+func optional_last(n: Int, a: Int, b: Int, c: Int, d: Int, t: Int?) -> Int {
+    if n <= 0 { return a + b + c + d }
+    val v = optional_last(n - 1, a, b, c, d, 1)
+    if t == null { return g0 }
+    return n
+}
+
+func tuple_last(n: Int, a: Int, b: Int, c: Int, d: Int, t: (Int, Int)) -> Int {
+    if n <= 0 { return a + b + c + d }
+    val v = tuple_last(n - 1, a, b, c, d, (1, 2))
+    val (first, second) = t
+    if first == 0 { return g0 }
+    return n
+}
+
+func view_last(n: Int, a: Int, b: Int, c: Int, d: Int, t: View[Int], u: View[Int]) -> Int {
+    if n <= 0 { return a + b + c + d }
+    val v = view_last(n - 1, a, b, c, d, u, u)
+    if t.len() == 0 { return g0 }
+    return n
+}
+
+func pointer_last(n: Int, a: Int, b: Int, c: Int, d: Int, t: *Pair, u: *Pair) -> Int {
+    if n <= 0 { return a + b + c + d }
+    val v = pointer_last(n - 1, a, b, c, d, u, u)
+    if t.tag == 0 { return g0 }
+    return n
+}
+
+func main() {
+    println("pair {pair(2, Pair(0, 10))} {pair_last(2, 0, 0, 0, 0, Pair(0, 10))}")
+    println("one {one_last(2, 0, 0, 0, 0, 0, 0, One(0))}")
+    println("weight {weight(2, Weight(0.0))} {weight_last(2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Weight(0.0))}")
+    println("optional {optional_last(2, 0, 0, 0, 0, null)}")
+    println("tuple {tuple_last(2, 0, 0, 0, 0, (0, 2))}")
+    val none: [Int] = []
+    val some = [1, 2]
+    println("view {view_last(2, 0, 0, 0, 0, none.view(), some.view())}")
+    val zero = Pair(0, 1)
+    val other = Pair(1, 1)
+    println("pointer {pointer_last(2, 0, 0, 0, 0, zero, other)}")
+}

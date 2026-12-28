@@ -81,6 +81,7 @@ def site_sources() -> list[Path]:
     if not names:
         raise SystemExit("released_docs: docs/site/src/site.ts names no page source")
     names.append("llms/iron.md")
+    names += sorted(f"guide/{p.name}" for p in (docs / "guide").glob("*.md"))
     names += sorted(str(p.relative_to(docs)) for p in docs.glob("*.md")
                     if OPEN in p.read_text(encoding="utf-8") and str(p.relative_to(docs)) not in names)
     missing = [name for name in names if not (docs / name).is_file()]
