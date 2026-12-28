@@ -3119,6 +3119,26 @@ if(NOT WIN32)
     set_tests_properties(test_runtime_spin_locks PROPERTIES
         LABELS "integration" TIMEOUT 60
         PASS_REGULAR_EXPRESSION "runtime_spin_locks OK")
+    # IRON_SCHEDULE=<seed>: tasks run in an order chosen by a seed (#3259).
+    if(NOT WIN32)
+        add_test(
+            NAME test_schedule_seed
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/schedule_seed.py
+                $<TARGET_FILE:ironc>
+        )
+        set_tests_properties(test_schedule_seed PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "schedule_seed OK")
+        # iron test --schedules=N and --schedule=SEED (#3259).
+        add_test(
+            NAME test_schedule_runner
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/schedule_runner.py
+                $<TARGET_FILE:ironc> $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_schedule_runner PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "schedule_runner OK")
+    endif()
     # What the thread rule accepts runs clean under the thread sanitizer
     # (#967). Skipped where the C compiler has no usable libtsan.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -8306,7 +8326,7 @@ else()
 endif()
 
 # Install runtime C source files (needed by ironc at compile time)
-install(DIRECTORY src/runtime/ DESTINATION lib/runtime COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
+install(DIRECTORY src/runtime/ DESTINATION lib/runtime COMPONENT iron FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "schedule_ignore.txt")
 # Install util files used by the build pipeline
 install(FILES
     src/util/stb_ds_impl.c

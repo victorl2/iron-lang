@@ -67,6 +67,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "test", "--no-elide-checks",   NULL, "off",    "Keep every run-time check (always the case in a test build)" },
     { "test", "--no-c-cache",         NULL, "off",    "Compile the runtime, stdlib and program C again: ignore the C object cache" },
     { "test", "--ml-backend=FLAVOR",  NULL, "auto",   "The ml backend: cpu, a CUDA flavor (cu132), auto, or a package directory" },
+    { "test", "--schedules=N",        NULL, "off",    "Run each test under N schedules of its tasks, chosen by the seeds 1 to N, and name the first that fails it" },
+    { "test", "--schedule=SEED",      NULL, "off",    "Run each test under the schedule of this seed: the same tasks in the same order every time" },
     { "test", "--offline",            NULL, "off",    "Download nothing on its own (toolchain, runtime bundles, ml backend); fail with the command to run" },
 
     /* ── iron build ─────────────────────────────────────────────────────── */
