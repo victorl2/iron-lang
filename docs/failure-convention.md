@@ -86,7 +86,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Module | Fallible operations | Follow the rule | Do not | of which borderline | Status |
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
-| IO and FileHandle | 31 | 28 | 3 | 3 | converted |
+| IO and FileHandle | 32 | 29 | 3 | 3 | converted |
 | Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
@@ -110,7 +110,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4010 | 414 | 3596 | 138 | |
+| Total (TLS not added) | 4011 | 415 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -224,7 +224,7 @@ Fallible operations: 6. Follow the rule: 4. Do not: 2 (both borderline).
 
 ### IO and FileHandle (`src/stdlib/io.iron`, `src/stdlib/filehandle.iron`, `src/stdlib/iron_io.c`, `src/runtime/iron_os.c`): converted
 
-Fallible operations: 31. Follow the rule: 28. Do not: 3.
+Fallible operations: 32. Follow the rule: 29. Do not: 3.
 
 The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module is converted (#1868): every row with `Result` returns it now. The operations of an open `FileHandle` and `LineReader` were added under the rule (#2209).
 
@@ -235,6 +235,7 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 | `static func read_lines(path: String) -> Result[[String], IOError]` | As `read_file`. | fine: Result | unchanged |
 | `static func write_file(path: String, content: String) -> Result[Void, IOError]`, `static func append_file(path: String, content: String) -> Result[Void, IOError]` (2) | `Err(IOError)`, with `DiskFull(path, written)` carrying the bytes that reached the file. | fine: Result | unchanged |
 | `static func copy_file(source: String, destination: String, overwrite: Bool) -> Result[Int, IOError]`, `static func move_file(source: String, destination: String, overwrite: Bool) -> Result[Void, IOError]` (2) | `Err(IOError)` naming the one of the two paths the failure is about; `AlreadyExists` without `overwrite`; `InvalidPath` when the destination is the source. | fine: Result | unchanged |
+| `static func replace_file(path: String, content: String) -> Result[ReplaceSync, ReplaceError]` | New (#3269). `Err(NotReplaced(IOError))` when a step before the replacement failed: the path is as it was. `Err(Uncertain(IOError))` when one after it did, or the system can no longer say. `Ok(ContentsOnly)` where the system cannot sync a directory. | fine: Result, with the module's own error around the `IOError` | unchanged |
 | `static func file_info(path: String) -> Result[FileInfo, IOError]` | A path that does not exist is `Ok` with `exists` false; one that cannot be examined is `Err(IOError)`. | fine: Result | unchanged |
 | `static func create_dir(path: String) -> Result[Void, IOError]`, `static func delete_file(path: String) -> Result[Void, IOError]`, `static func list_files(dir_path: String) -> Result[String, IOError]` (3) | `Err(IOError)`. A directory that is already there is `Ok` for `create_dir`; a missing file is `NotFound` for `delete_file`. | fine: Result | unchanged |
 | `static func write_stdout(s: String) -> Result[Void, IOError]`, `static func write_stderr(s: String) -> Result[Void, IOError]` (2) | `Err(IOError)` with `"stdout"` or `"stderr"` as the path. | fine: Result | unchanged |
@@ -263,7 +264,7 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
 
-Fallible operations: 30. Follow the rule: 27. Do not: 3.
+Fallible operations: 31. Follow the rule: 28. Do not: 3.
 
 The 3 are borderline (`sleep`, `Timer`, `update`) and are left as they are on purpose. The module is converted (#1877): the five functions that read a clock stop the program when the system refuses, and no function of the clock, `sleep` or `Timer` returns an error. A `Duration` holds nanoseconds (#1818): its seven factories that multiply stop the program for a length an `Int` of nanoseconds cannot hold, and `Duration.nanos`, `to_ns` and `to_ms` cannot fail. The 15 operations on dates, instants and zones (#1818, manual 9.6.3) were written under the rule; their error is the enum `TimeError`: `Invalid(position)`, `OutOfRange`, `UnknownZone(name)`, `Ambiguous(earlier, later)`, `Skipped(change)`.
 
