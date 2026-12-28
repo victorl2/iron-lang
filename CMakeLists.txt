@@ -3033,6 +3033,14 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "for_view_of_list OK")
     endif()
+    # A slice whose width the C compiler knows has a check of its own: it
+    # takes and refuses the ranges the general one does (#3410).
+    if(NOT WIN32)
+        add_test(NAME test_view_slice_width
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/view_slice_width.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_view_slice_width PROPERTIES
+            LABELS "integration" TIMEOUT 900 PASS_REGULAR_EXPRESSION "view_slice_width OK")
+    endif()
     # A pointer a method makes into the payload of an interface value ends
     # when the place it was made into takes another value or its storage
     # ends (#2105): the programs of tests/integration/iface_payload_pointer

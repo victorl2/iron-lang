@@ -559,7 +559,11 @@ void Iron_stringbuilder__release(int64_t data);
 #define iron_view_as_read(v)     (v)
 #define iron_view_slice(v, a, z)                                                \
     ({ __typeof__(v) _v = (v); int64_t _a = (a), _z = (z);                      \
-       IRON_VIEW_CHECK_RANGE(_a, _z, _v.len, IRON_SITE);                        \
+       if (__builtin_constant_p(_z - _a) && _z - _a >= 0) {                     \
+           if (__builtin_expect(_v.len < _z - _a ||                             \
+                                (uint64_t)_a > (uint64_t)(_v.len - (_z - _a)), 0)) \
+               iron_panic_view_range(IRON_SITE, _a, _z, _v.len);                \
+       } else IRON_VIEW_CHECK_RANGE(_a, _z, _v.len, IRON_SITE);                 \
        _v.ptr += _a; _v.len = _z - _a; _v; })
 /* The range check of `slice` alone, for a `for` loop over a slice of a list
  * made in its header, which runs over the list itself (#2357). */
