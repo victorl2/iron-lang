@@ -1,0 +1,10 @@
+# The -fsanitize-coverage-ignorelist of a build with switch points at its loads
+# and stores (docs/dev/schedules.md): the runtime and the library get no switch points at
+# their loads and stores. Some of them are made with a lock of the system held,
+# where the thread that gave way would keep the lock from the next one, and some
+# depend on the addresses memory was given.
+[*]
+src:*/runtime/*
+src:*/stdlib/*
+src:*/util/*
+src:*/vendor/*
