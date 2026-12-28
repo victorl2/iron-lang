@@ -428,6 +428,9 @@ static int ironc_command(int argc, char **argv) {
             }
         } else if (strncmp(argv[i], "--borrow-entry=", 15) == 0) {
             borrow_entry = argv[i] + 15;
+        } else if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
+            return 1;
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
         } else if (strcmp(argv[i], "--emit-witness") == 0) {
@@ -488,6 +491,14 @@ static int ironc_command(int argc, char **argv) {
             if (!iron_caps_config_add_path_arg(argv[i] + 12)) {
                 fprintf(stderr, "error: --caps-path takes <prefix>=<capabilities>, not '%s'\n",
                         argv[i] + 12);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--caps-limit=", 13) == 0) {
+            /* Written by `iron` from the [vendor.NAME] tables of iron.toml:
+             * vendor/<name>/=<list>. */
+            if (!iron_caps_config_add_limit_arg(argv[i] + 13)) {
+                fprintf(stderr, "error: --caps-limit takes vendor/<name>/=<capabilities>, not '%s'\n",
+                        argv[i] + 13);
                 return 1;
             }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {

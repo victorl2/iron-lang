@@ -1,0 +1,4 @@
+func main() {
+    val (n, b) = pair(1)
+    println("{n} {b.len()}")
+}
