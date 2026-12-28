@@ -8195,7 +8195,11 @@ static void mark_optional_pins(IronLIR_Module *module) {
                         if (place == IRON_LIR_VALUE_INVALID) continue;
                         way = opt_place_way(fn, place) & (OPT_WAY_ELEMENT | OPT_WAY_NARROWED);
                     } else {
+                        IronLIR_ValueId element = IRON_LIR_VALUE_INVALID;
+                        IronLIR_ValueId below = iron_lir_argument_pinned_below(fn, in, ai, &element);
                         way = opt_place_way(fn, place);
+                        if (!way && below != IRON_LIR_VALUE_INVALID)
+                            way = OPT_WAY_OPTIONAL | opt_place_way(fn, below);
                     }
                     if (!way) continue;
                     if (by_addr && lent_value_waits(fn, blk, ii, place)) {

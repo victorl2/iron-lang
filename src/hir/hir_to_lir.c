@@ -7936,7 +7936,8 @@ static void note_nocopy_replace(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *target, Iron_
 }
 
 static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, IronHIR_Expr *arg,
-                                          int index, int count, bool **by_addr, int **scopes) {
+                                          const Iron_Type *param, int index, int count,
+                                          bool **by_addr, bool **handle_places, int **scopes) {
     if (!is_var || !arg) return IRON_LIR_VALUE_INVALID;
     /* A place behind a handle that an expression made is bound through
      * that handle (#2029). */
@@ -7945,6 +7946,8 @@ static IronLIR_ValueId lower_var_argument(HIR_to_LIR_Ctx *ctx, bool is_var, Iron
     place_handle_end(handle);
     if (place != IRON_LIR_VALUE_INVALID) {
         mark_address_argument(ctx, by_addr, count, index);
+        if (param && (param->kind == IRON_TYPE_RC || param->kind == IRON_TYPE_WEAK_RC))
+            mark_address_argument(ctx, handle_places, count, index);
         if (!*scopes) {
             *scopes = iron_arena_alloc(ctx->lir_arena, (size_t)count * sizeof(int), _Alignof(int));
             if (!*scopes) iron_oom_abort("var parameter scopes");
@@ -8695,6 +8698,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         bool *by_addr_flags = NULL;
         bool *plain_flags = NULL;
+        bool *handle_places = NULL;
         bool any_source = false;
         int *var_scopes = NULL;
 
@@ -8747,8 +8751,10 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         for (int i = 0; i < expr->call.arg_count; i++) {
             bool is_var = callee_hf && callee_hf->param_is_var && i < callee_hf->param_count &&
                           callee_hf->param_is_var[i];
-            IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i], i,
-                                                    expr->call.arg_count, &by_addr_flags, &var_scopes);
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, expr->call.args[i],
+                                                    is_var ? callee_hf->params[i].type : NULL, i,
+                                                    expr->call.arg_count, &by_addr_flags,
+                                                    &handle_places, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 hold_address_operand(ctx, &temps, &addr_pins, ops, op_count, i + 1, av, span);
                 arrput(args, av);
@@ -8880,6 +8886,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         /* PARM-02: record which args pass their binding's address. */
         call->call.args_by_addr = by_addr_flags;
         call->call.args_plain = plain_flags;
+        call->call.args_handle_place = handle_places;
         call->call.lends_source = any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
@@ -10661,6 +10668,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
          * above.) */
         bool *m_by_addr = NULL;
         bool *m_plain = NULL;
+        bool *m_handle_places = NULL;
         bool m_any_source = false;
         int *var_scopes = NULL;
         int first_arg = ufcs_static ? 1 : 0;
@@ -10672,9 +10680,13 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             int pi = (int)arrlen(args);
             bool is_var = callee_tf && callee_tf->param_is_var && pi < callee_tf->param_count &&
                           callee_tf->param_is_var[pi];
-            if (!callee_tf && iface_sig && pi > 0 && pi <= iface_sig->param_count)
+            const Iron_Type *var_type = is_var ? callee_tf->params[pi].type : NULL;
+            if (!callee_tf && iface_sig && pi > 0 && pi <= iface_sig->param_count) {
                 is_var = ((Iron_Param *)iface_sig->params[pi - 1])->is_var;
-            IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, pi, total_args, &m_by_addr, &var_scopes);
+                var_type = ((Iron_Param *)iface_sig->params[pi - 1])->resolved_type;
+            }
+            IronLIR_ValueId av = lower_var_argument(ctx, is_var, ae, var_type, pi, total_args, &m_by_addr,
+                                                    &m_handle_places, &var_scopes);
             if (av != IRON_LIR_VALUE_INVALID) {
                 hold_address_operand(ctx, &temps, &addr_pins, mops, mop_count, i + 1, av, span);
                 arrput(args, av);
@@ -10794,6 +10806,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         }
         call->call.args_by_addr = m_by_addr;
         call->call.args_plain = m_plain;
+        call->call.args_handle_place = m_handle_places;
         call->call.lends_source = m_any_source;
         call->call.var_scopes = var_scopes;
         arrfree(args);
