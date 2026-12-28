@@ -106,11 +106,12 @@ Each table lists the operations of one module that can fail or report absence: t
 | Raylib | 180 | 2 | 178 | 53 | not converted: #1888 |
 | ml | 3384 | 24 | 3360 | 27 | not converted: #1889 |
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
+| Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
-| Binary | 3 | 3 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4009 | 413 | 3596 | 138 | |
+| Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
+| Total (TLS not added) | 4022 | 426 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -583,8 +584,8 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 | `Texture.load(path: String) -> Texture` | Zeroed `Texture` (`id` 0) for every cause of `Image.load`, and also when there is no GL context or the driver refuses the upload. Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Texture, AssetError]` |
 | Audio file loaders (3): `Wave.load(filePath: String) -> Wave`, `Sound.load(filePath: String) -> Sound`, `Music.load(filePath: String) -> Music` | Zeroed handle (`Wave._data` 0, `Sound.stream._buffer` 0, `Music._ctxData` 0). Causes only logged: file not readable, format not supported, decoder failure, and for `Sound`/`Music` the audio buffer could not be created (the case without `Audio.init()` was not run). Check: `is_valid()`. | violates: data readable without looking at the error | `-> Result[Wave, AssetError]`, `-> Result[Sound, AssetError]`, `-> Result[Music, AssetError]` |
 | `Model.load(file_name: String) -> Model` | A `Model` with `meshCount` 0 but one default material already allocated; raylib logs `MESH: [path] Failed to load model mesh(es) data`. An extension that no loader handles gives the same result with no further message. `is_valid()` is false; the allocated material leaks unless the caller still unloads the invalid model. | violates: data readable without looking at the error | `-> Result[Model, AssetError]` |
-| Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | Two different failure values. Unreadable `.ttf`, `.otf` or `.bdf` file: a zeroed `Font` (`is_valid()` false). Readable but undecodable font data, or any failure of an image font: raylib's default font is returned, for which `is_valid()` is true once a window exists. The comment in `raylib.iron` ("returns a Font with baseSize=0 on failure") is wrong for the second case. | violates: failure is a valid success value | `-> Result[Font, AssetError]` |
-| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | raylib's default font is returned on any failure (unknown `file_type`, undecodable data, image with no glyph grid); `is_valid()` is true for it. `data_size` is held to `data.len()` (#1944). | violates: failure is a valid success value | `-> Result[Font, AssetError]`, without the `data_size` parameter |
+| Font file loaders (2): `Font.load(filePath: String) -> Font`, `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` | A zeroed `Font` (`is_valid()` false), whether the file cannot be read or not decoded (#1924). | violates: data readable without looking at the error | `-> Result[Font, AssetError]` |
+| Font from data (2): `Font.from_memory(file_type: String, data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32]) -> Font`, `Font.from_image(image: Image, keyColor: Color, firstChar: Int32) -> Font` | A zeroed `Font` (`is_valid()` false) on any failure: unknown `file_type`, undecodable data, image with no glyph grid (#1924). `data_size` is held to `data.len()` (#1944). | violates: data readable without looking at the error | `-> Result[Font, AssetError]`, without the `data_size` parameter |
 | `Font.load_data(file_data: [UInt8], data_size: Int32, font_size: Int32, codepoints: [Int32], type: Int32) -> [GlyphInfo]` | An empty list when raylib cannot process the font data (logged `FONT: Failed to process TTF font data`). `data_size` is not checked against the list. | violates: failure is a valid success value | `-> Result[[GlyphInfo], AssetError]`, without `data_size` |
 | Shader loaders (2): `Shader.load(vs_path: String, fs_path: String) -> Shader`, `Shader.load_from_memory(vs_code: String, fs_code: String) -> Shader` | Three outcomes. Both files missing, one file missing, or the program failing to link: raylib's default shader is substituted (wholly or for the missing stage) and `is_valid()` is true. A stage failing to compile: `id` 0 with locations allocated, `is_valid()` false. No GL context: `id` 0. The compile and link logs go to the trace log only. | violates: failure is a valid success value | `-> Result[Shader, AssetError]` |
 | List loaders (2): `Material.load(file_name: String) -> [Material]`, `ModelAnimation.load(file_name: String) -> [ModelAnimation]` | An empty list: file missing, parse failure, extension not handled, or a file that holds none. An allocation failure in the shim also gives an empty list. | violates: failure is a valid success value | `-> Result[[Material], AssetError]`, `-> Result[[ModelAnimation], AssetError]` |
@@ -907,12 +908,18 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 `Zstd.reader(file)`, `Gzip.reader(file)` and `Lz4.reader(file)` cannot fail and are not counted: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
+### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
+
+Fallible operations: 0. Follow the rule: 0. Do not: 0.
+
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails.
+
 ### Binary (`src/stdlib/binary.iron`)
 
-Fallible operations: 3. Follow the rule: 3. Do not: 0.
+Fallible operations: 16. Follow the rule: 16. Do not: 0.
 
 The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Truncated(offset, required, remaining)` and `NegativeOffset(offset, required)`. A negative offset is an error and not a panic, unlike an index out of range: an offset computed from a damaged record is data. The writers cannot fail.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, `static func read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError]`, `static func read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError]` (3) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |
+| `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, and the same for `i16`, `u16`, `u32`, `i64`, `u64`, `f32` and `f64`, each in `_le` and `_be` (16) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |

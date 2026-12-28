@@ -4,9 +4,9 @@
 Reads the public API of the vendored raylib (every `RLAPI` declaration of
 src/vendor/raylib/raylib.h, under the section comments of that header) and
 the shims of src/stdlib/iron_raylib.c, and counts a raylib function as bound
-when a shim calls it, or when a shim of the same name implements it itself
-(the text helpers do: raylib's return pointers into shared buffers). Writes
-docs/dev/raylib-coverage.md.
+when a shim calls it or its form in OWN_FORM, or when a shim of the same name
+implements it itself (the text helpers do: raylib's return pointers into
+shared buffers). Writes docs/dev/raylib-coverage.md.
 
   scripts/raylib_coverage.py --write   rewrite the document
   scripts/raylib_coverage.py --check   fail when the document is out of date
@@ -46,6 +46,15 @@ ON_PURPOSE = [
     (r"AutomationEvent", "raylib's input recording and replay"),
     (r"^(SwapScreenBuffer|PollInputEvents)$", "custom frame control: `Draw.end()` does both"),
 ]
+
+# The form of a function that the vendored raudio.c adds for the binding: the
+# same registration with a closure's environment (#1924). A shim that calls it
+# binds the function.
+OWN_FORM = {
+    "SetAudioStreamCallback": "SetAudioStreamContextCallback",
+    "AttachAudioStreamProcessor": "AttachAudioContextProcessor",
+    "AttachAudioMixedProcessor": "AttachAudioContextProcessor",
+}
 
 
 def sections_and_functions():
@@ -98,7 +107,7 @@ def main():
 
     bound, missing, purpose = [], [], []
     for module, section, name, proto in functions:
-        if name in called or implemented(name):
+        if name in called or OWN_FORM.get(name) in called or implemented(name):
             bound.append((module, section, name, proto))
             continue
         for pattern, reason in ON_PURPOSE:

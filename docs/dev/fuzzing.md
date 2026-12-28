@@ -3,7 +3,9 @@
 Iron's compiler and language server are fuzzed with libFuzzer, nightly in CI
 and by hand before larger changes land. This page covers what is fuzzed, how
 to run it, how to read and triage a failure, and how to turn a finding into a
-fix with a regression test.
+fix with a regression test. Programs written in Iron fuzz their own code with
+`iron test --fuzz` (manual, section 10.2.1), which has nothing to do with these
+targets.
 
 ## Targets
 
