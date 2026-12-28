@@ -1414,9 +1414,10 @@ static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in);
 static bool emit_is_iface_object_view(IronLIR_Func *fn, IronLIR_Instr *in,
                                       const char **out_iface, const char **out_impl,
                                       bool *out_nullable);
-/* Whether `ad` (an ADDR_OF) addresses an element of a fixed array or a
- * bounded vector that lies in storage: its generation is the one of its
- * place (emit_place_gen) whatever the storage is. */
+/* Whether `ad` (an ADDR_OF) addresses an element that lies in storage, of a
+ * list, a fixed array or a bounded vector: its generation is the one of its
+ * place (emit_place_gen) whatever the storage is. (The element of a list is
+ * lent to one call, which gives the pointer the generation of the pin.) */
 static bool emit_addr_is_inline_element(IronLIR_Func *fn, IronLIR_Instr *ad) {
     IronLIR_Instr *td = emit_def_instr(fn, ad->addr_of.target);
     /* The value of a narrowed optional or interface place lies there too. */
@@ -1424,7 +1425,7 @@ static bool emit_addr_is_inline_element(IronLIR_Func *fn, IronLIR_Instr *ad) {
         return emit_vid_is_storage_path(fn, td->cast.value);
     if (!td || td->kind != IRON_LIR_GET_INDEX) return false;
     Iron_Type *at = emit_get_value_type(fn, td->index.array);
-    if (!at || at->kind != IRON_TYPE_ARRAY || (at->array.size < 0 && !at->array.is_bounded)) return false;
+    if (!at || at->kind != IRON_TYPE_ARRAY) return false;
     return emit_vid_is_storage_path(fn, ad->addr_of.target);
 }
 /* Calls whose callee keeps no pointer, and the pointers made for one
@@ -17360,13 +17361,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, ".gen };\n");
         } else if (instr->addr_of.gen_source == IRON_LIR_GEN_STACK ||
                    emit_addr_is_inline_element(fn, instr)) {
-            /* An element of a fixed array or a bounded vector kept in an
-             * object behind a heap or arena handle is addressed where it
-             * lies, with the generation of its place (the handle's, or
-             * the element's own in a bounded vector): the form below took
-             * the address of a copy and read a generation out of the
-             * element, which is not C when the element is an object
-             * (#2848). */
+            /* An element of a list, a fixed array or a bounded vector kept
+             * in an object behind a heap or arena handle is addressed
+             * where it lies, with the generation of its place (the
+             * handle's, or the element's own in a bounded vector): the
+             * form below took the address of a copy and read a generation
+             * out of the element, which is not C when the element is an
+             * object (#2848, #2798). */
             /* `&x`: the address of x's storage. The target is usually a
              * LOAD of the binding's slot, a copy; &copy made writes through
              * an unchecked pointer vanish. */
