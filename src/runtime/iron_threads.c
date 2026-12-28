@@ -1251,6 +1251,8 @@ Iron_Mutex *Iron_mutex_create(void *initial_value, size_t size) {
     IRON_MUTEX_INIT(m->lock);
     IRON_ATOMIC_U64_INIT(m->refs, 1);
     m->holder = 0;
+    m->ranked = false;
+    m->rank = 0;
     return m;
 }
 
@@ -1302,6 +1304,103 @@ void Iron_mutex_destroy_with(Iron_Mutex *m, void (*elem_drop)(void *)) {
 void Iron_mutex_destroy(Iron_Mutex *m) {
     /* Back-compat shim: existing emit_helpers.c glue calls this arity. */
     Iron_mutex_destroy_with(m, NULL);
+}
+
+/* ── Lock order by rank (#3344) ────────────────────────────────────────────
+ * The ranked locks this thread holds, in the order it took them. Only the
+ * thread itself reads and writes its list, so the check adds no
+ * synchronisation between threads: a data race a sanitizer would report is
+ * still reported. The list is on the heap only past the first entries, and
+ * goes back there when the thread holds none. */
+typedef struct {
+    const void *lock;
+    int64_t     rank;
+    const char *kind;
+    const char *file;
+    int         line;
+    bool        shared;   /* a read lock of an RWLock */
+} IronRankHeld;
+
+#define IRON_RANKS_INLINE 8
+static _Thread_local IronRankHeld  s_ranks_first[IRON_RANKS_INLINE];
+static _Thread_local IronRankHeld *s_ranks = NULL;   /* NULL: s_ranks_first */
+static _Thread_local size_t        s_ranks_count = 0;
+static _Thread_local size_t        s_ranks_cap = IRON_RANKS_INLINE;
+
+static void rank_taken(const void *lock, int64_t rank, const char *kind, bool shared,
+                       const char *file, int line) {
+    IronRankHeld *held = s_ranks ? s_ranks : s_ranks_first;
+    const IronRankHeld *lowest = NULL;
+    for (size_t i = 0; i < s_ranks_count; i++) {
+        if (held[i].lock == lock) {
+            /* Two read guards of one RWLock are allowed (manual 7.3). A
+             * lock held for writing has a panic of its own for this, which
+             * the acquire is about to raise. */
+            if (!held[i].shared || shared) continue;
+        }
+        if (!lowest || held[i].rank < lowest->rank) lowest = &held[i];
+    }
+    if (lowest && rank >= lowest->rank)
+        iron_panic_lock_order(kind, rank, file, line, lowest->kind, lowest->rank, lowest->file,
+                              lowest->line);
+    if (s_ranks_count == s_ranks_cap) {
+        size_t cap = s_ranks_cap * 2;
+        IronRankHeld *more = (IronRankHeld *)malloc(cap * sizeof(*more));
+        if (!more) iron_oom_abort("iron_threads.c:rank_taken");
+        memcpy(more, held, s_ranks_count * sizeof(*more));
+        free(s_ranks);
+        s_ranks = held = more;
+        s_ranks_cap = cap;
+    }
+    held[s_ranks_count++] = (IronRankHeld){ lock, rank, kind, file, line, shared };
+}
+
+static void rank_released(const void *lock) {
+    IronRankHeld *held = s_ranks ? s_ranks : s_ranks_first;
+    for (size_t i = s_ranks_count; i > 0; i--) {
+        if (held[i - 1].lock != lock) continue;
+        memmove(&held[i - 1], &held[i], (s_ranks_count - i) * sizeof(*held));
+        s_ranks_count--;
+        break;
+    }
+    if (s_ranks_count == 0 && s_ranks) {
+        free(s_ranks);
+        s_ranks = NULL;
+        s_ranks_cap = IRON_RANKS_INLINE;
+    }
+}
+
+void Iron_mutex_set_rank(Iron_Mutex *m, int64_t rank) {
+    if (!m) return;
+    m->rank = rank;
+    m->ranked = true;
+}
+void Iron_mutex_rank_taken(Iron_Mutex *m, const char *file, int line) {
+    if (m && m->ranked) rank_taken(m, m->rank, "Mutex", false, file, line);
+}
+void Iron_mutex_rank_released(Iron_Mutex *m) {
+    if (m && m->ranked) rank_released(m);
+}
+
+/* An RWLock keeps its rank in its own storage, past what the system's lock
+ * uses, so that the lock has one layout in every build. */
+typedef struct { int64_t rank; int64_t ranked; } IronRwRank;
+#define IRON_RWRANK_AT (sizeof(((iron_rwlock_t *)0)->opaque) - 3 * sizeof(uint64_t))
+static IronRwRank rwrank_of(const iron_rwlock_t *l) {
+    IronRwRank r;
+    memcpy(&r, l->opaque + IRON_RWRANK_AT, sizeof(r));
+    return r;
+}
+void iron_rwlock_set_rank(iron_rwlock_t *l, int64_t rank) {
+    IronRwRank r = { rank, 1 };
+    memcpy(l->opaque + IRON_RWRANK_AT, &r, sizeof(r));
+}
+void iron_rwlock_rank_taken(iron_rwlock_t *l, bool shared, const char *file, int line) {
+    IronRwRank r = rwrank_of(l);
+    if (r.ranked) rank_taken(l, r.rank, shared ? "RWLock read" : "RWLock write", shared, file, line);
+}
+void iron_rwlock_rank_released(iron_rwlock_t *l) {
+    if (rwrank_of(l).ranked) rank_released(l);
 }
 
 /* ── Lock / CondVar raw primitives ───────────────────────────────────────── */

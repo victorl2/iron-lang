@@ -1,0 +1,23 @@
+-- Function values, arrays of fixed size and enums inside one another, read
+-- by a block that runs at the end of the program after they ended.
+func plain(i: Int) -> Int { return i + 1 }
+func text(i: Int) -> String { return "a text long enough for the heap {i}" }
+object In { var fs: [func(Int) -> Int; 2]
+    var s: String
+    init() { self.fs = [plain, plain]  self.s = text(1) } }
+enum E { A([In; 2], String), B((func(Int) -> Int, String)) }
+object H { var ins: [In; 2]
+    var e: E
+    var o: In?
+    init() { self.ins = [In(), In()]  self.e = E.A([In(), In()], text(3))  self.o = In() } }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { println("{hs[1].ins[1].fs[1](1)} '{hs[1].ins[1].s}' {hs.len()}")
+        match hs[0].e { E.A(a, s) -> { println("A {a[1].fs[0](1)} '{s}'") } E.B(p) -> { println("B") } }
+        match b { E.A(a, s) -> { println("A") } E.B(p) -> { val (f, s) = p
+            println("B {f(1)} '{s}'") } }
+        if hs[0].o == null { println("null") } } }
+var last = Last()
+var hs: [H; 2] = [H(), H()]
+var b = E.B((plain, text(4)))
+func main() { println("start") }
