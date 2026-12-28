@@ -1,5 +1,5 @@
 /* build_manifest.c: the record of what a program was built from (see
- * build_manifest.h; manual 10.7). */
+ * build_manifest.h; manual 10.8). */
 #include "cli/build_manifest.h"
 
 #include "analyzer/borrow_config.h"

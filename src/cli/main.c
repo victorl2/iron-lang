@@ -312,6 +312,10 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "error: --check-build-manifest takes a file: "
                             "--check-build-manifest=FILE\n");
             return 1;
+        } else if (strcmp(argv[i], "--build-manifest-value") == 0) {
+            fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE: "
+                            "--build-manifest-value=NAME=VALUE\n");
+            return 1;
         } else if (strncmp(argv[i], "--build-manifest-value=", 23) == 0) {
             if (!iron_build_manifest_add_value(argv[i] + 23)) {
                 fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE, each NAME once "

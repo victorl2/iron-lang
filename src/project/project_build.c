@@ -1577,7 +1577,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
         "--borrow-audit", "--format", "--format=", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
-        "--check-build-manifest=", NULL };
+        "--build-manifest-value", "--check-build-manifest=", "--check-build-manifest", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
@@ -1620,6 +1620,12 @@ static int cmd_build(bool run_after, int argc, char **argv) {
             if (argv[i][12] == '\0') i++;
         } else if (is_manifest_flag(argv[i])) {
             /* any number of them: forwarded below, not in passthrough */
+            if (strcmp(argv[i], "--build-manifest-value") == 0 ||
+                strcmp(argv[i], "--check-build-manifest") == 0) {
+                fprintf(stderr, "error: %s takes a value: %s=%s\n", argv[i], argv[i],
+                        argv[i][2] == 'b' ? "NAME=VALUE" : "FILE");
+                return 1;
+            }
             if (strncmp(argv[i], "--check-", 8) == 0) manifest_check = true;
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&

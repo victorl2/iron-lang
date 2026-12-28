@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The build manifest (#3272, manual 10.7): `iron build --build-manifest`
+# The build manifest (#3272, manual 10.8): `iron build --build-manifest`
 # records what a program was built from.
 #
 #   - two builds of the same inputs give the same bytes, also from a copy of

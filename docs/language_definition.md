@@ -14815,7 +14815,7 @@ nothing is downloaded (the toolchain, a runtime bundle, the ml backend): a
 missing one is an error.
 <!-- unreleased -->`--build-manifest` writes a record of what the
 program was built from, and `--check-build-manifest=FILE` compares a build
-with one (section 10.7).<!-- /unreleased -->
+with one (section 10.8).<!-- /unreleased -->
 `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
@@ -15099,7 +15099,7 @@ print one JSON object of their own.
 ---
 
 <!-- unreleased -->
-### 10.7 The build manifest
+### 10.8 The build manifest
 
 `iron build --build-manifest` writes a record of what the program was built
 from, beside the program: `target/app.manifest.json` for `target/app`, or the
