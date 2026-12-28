@@ -4658,6 +4658,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_decimal PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "decimal OK")
+        # The binary module: every reader at every offset of a record and
+        # every writer against Python's struct, and a synthetic bar and
+        # trade cut short at every byte (#3267).
+        add_test(NAME test_binary
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/binary.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_binary PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
         # Map and a missing key: find(key) gives a V? for every value a map
         # copies out and is refused where it has no answer, and get(key)
         # stops the program with the Iron line (#1874).
