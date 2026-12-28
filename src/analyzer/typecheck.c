@@ -2009,6 +2009,10 @@ static bool method_implements_interface(TypeCtx *ctx, const char *type_name,
     if (!tsym || !tsym->decl_node || tsym->decl_node->kind != IRON_NODE_OBJECT_DECL)
         return false;
     Iron_ObjectDecl *od = (Iron_ObjectDecl *)tsym->decl_node;
+    /* (As the generic object was written: an instance made of a library's
+     * keeps the methods and not the interface, #1625.) */
+    Iron_Node *generic = iron_generics_instance_of(od->name, NULL, NULL);
+    if (generic && generic->kind == IRON_NODE_OBJECT_DECL) od = (Iron_ObjectDecl *)generic;
     for (int j = 0; j < od->implements_count; j++) {
         Iron_Symbol *isym = od->implements_names[j]
             ? iron_scope_lookup(ctx->global_scope, od->implements_names[j]) : NULL;
@@ -2263,7 +2267,12 @@ static const char *conversion_hint(TypeCtx *ctx, Iron_Type *expected, Iron_Type 
     if (expected->kind == IRON_TYPE_INTERFACE && expected->interface.decl &&
         got->kind == IRON_TYPE_OBJECT && got->object.decl && got->object.decl->name) {
         const char *in = expected->interface.decl->name ? expected->interface.decl->name : es;
-        snprintf(buf, sizeof(buf),
+        if (iron_generics_library_implementor(got->object.decl, in))
+            snprintf(buf, sizeof(buf),
+                 "'%s' is made by this program: the library that declares '%s' was built "
+                 "without it, and could not call its methods",
+                 iron_type_to_string(got, ctx->arena), in);
+        else snprintf(buf, sizeof(buf),
                  "object '%s' does not declare `impl %s`: write `object %s impl %s { ... }` "
                  "and define its methods",
                  got->object.decl->name, in, got->object.decl->name, in);
@@ -3606,6 +3615,7 @@ static bool type_satisfies_constraint(TypeCtx *ctx, Iron_Type *concrete_type,
             if (strcmp(od->implements_names[i], constraint_name) == 0)
                 return true;
         }
+        if (iron_generics_library_implementor(od, constraint_name)) return true;
     }
 
     if (concrete_type->kind == IRON_TYPE_OBJECT && concrete_type->object.decl &&
@@ -8661,17 +8671,18 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
     }
 
     /* Channel[T](capacity), Mutex[T](value), RWLock[T](value): one
-     * argument, and a channel's capacity is an integer. The C called the
+     * argument (a lock may be given its rank after it, #3344), and a
+     * channel's capacity is an integer. The C called the
      * runtime constructor with whatever was written. */
     bool one_arg_ctor = strcmp(type_name, "Channel") == 0 || strcmp(type_name, "Mutex") == 0 ||
                         strcmp(type_name, "RWLock") == 0;
-    if (one_arg_ctor && arg_count != 1) {
+    bool lock_ctor = one_arg_ctor && strcmp(type_name, "Channel") != 0;
+    if (one_arg_ctor && arg_count != 1 && !(lock_ctor && arg_count == 2)) {
         char msg[128];
-        snprintf(msg, sizeof(msg), "'%s' is constructed with 1 argument, got %d",
-                 type_name, arg_count);
+        snprintf(msg, sizeof(msg), "'%s' is constructed with %s, got %d", type_name,
+                 lock_ctor ? "1 or 2 arguments" : "1 argument", arg_count);
         emit_error(ctx, IRON_ERR_ARG_COUNT, span, msg,
-                   strcmp(type_name, "Channel") == 0 ? "Channel[T](capacity)"
-                                                     : "the value it guards");
+                   lock_ctor ? "the value it guards, and its rank" : "Channel[T](capacity)");
         for (int i = 0; i < arg_count; i++) check_expr(ctx, args[i]);
         return iron_type_make_primitive(IRON_TYPE_ERROR);
     }
@@ -8687,8 +8698,7 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
      * the value is assignable to it: `Mutex[Int?](null)` and
      * `val m: Mutex[Int?] = Mutex(5)` hold an Int?, not a Null or an Int. */
     Iron_Type *want_elem = NULL;
-    if (arg_count == 1 && (strcmp(type_name, "Mutex") == 0 ||
-                           strcmp(type_name, "RWLock") == 0 || strcmp(type_name, "Box") == 0)) {
+    if (arg_count >= 1 && (lock_ctor || (arg_count == 1 && strcmp(type_name, "Box") == 0))) {
         /* (The value of a match moves into the cell, #2964.) */
         move_kept_match_value(ctx, &args[0]);
         Iron_Type *container = expected_container(expd, type_name);
@@ -8706,6 +8716,17 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
             t->object.elem = want_elem;
         } else if (types_assignable(want_elem, t->object.elem)) {
             t->object.elem = want_elem;
+        }
+    }
+    if (lock_ctor && arg_count == 2 && args[1]) {
+        Iron_Type *rt = ((Iron_ExprNode *)args[1])->resolved_type;
+        if (rt && rt->kind != IRON_TYPE_ERROR && rt->kind != IRON_TYPE_INT) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "the rank of %s %s is an Int, got '%s'",
+                     strcmp(type_name, "Mutex") == 0 ? "a" : "an", type_name,
+                     iron_type_to_string(rt, ctx->arena));
+            emit_error(ctx, IRON_ERR_ARG_TYPE, args[1]->span, msg, NULL);
+            return iron_type_make_primitive(IRON_TYPE_ERROR);
         }
     }
     if (strcmp(type_name, "Channel") == 0 && arg_count == 1 && args[0]) {
@@ -14951,6 +14972,28 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 he->resolved_type = result;
                 break;
             }
+            /* A `shared` or a `weak` handle names a cell that is freed with
+             * its last handle, and a pointer names a value something else
+             * keeps: neither is an object or a collection to allocate
+             * (manual 3.8). The C used the address of the cell as the
+             * handle. */
+            const Iron_Type *held = result && result->kind == IRON_TYPE_NULLABLE
+                                    ? result->nullable.inner : result;
+            if (held && (held->kind == IRON_TYPE_RC || held->kind == IRON_TYPE_WEAK_RC ||
+                         held->kind == IRON_TYPE_PTR)) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "'heap' cannot allocate a value of type '%s'",
+                         iron_type_to_string(result, ctx->arena));
+                emit_error(ctx, IRON_ERR_TYPE_MISMATCH, he->span, msg,
+                           held->kind == IRON_TYPE_PTR
+                           ? "a pointer names a value that is kept elsewhere: write the binding "
+                             "without `heap`"
+                           : "the value is on the heap already, and is freed when its last handle "
+                             "ends: write the binding without `heap`");
+                result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                he->resolved_type = result;
+                break;
+            }
             /* Phase 22 READ-05: readonly method allocating heap memory.
              * Guard: Pitfall 1 — !ctx->in_pure_method prevents double-emit.
              * (Pure-tier heap-escape is a separate future check; readonly-tier
@@ -20513,6 +20556,27 @@ static bool is_builtin_type_name(const char *name) {
     return false;
 }
 
+/* `impl I` on a type of the program, or in a patch the program writes,
+ * where a library's stub declares `I` (#1625). An interface value is stored
+ * as one of the implementors its build knows, numbered by that build: the
+ * library's archive was compiled without this type, so it would run another
+ * type's method on it, and the numbers of its own types would change here. */
+static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
+                                     const char *name, Iron_Span span) {
+    if (!name || iron_origin_is_library_stub(od->span.filename)) return;
+    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    if (!sym || sym->sym_kind != IRON_SYM_INTERFACE || !sym->decl_node ||
+        !iron_origin_is_library_stub(sym->decl_node->span.filename)) return;
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "'%s' cannot implement '%s', an interface of a library: the library was "
+             "built without this type, and could not call its methods",
+             od->name ? od->name : "?", name);
+    emit_error(ctx, IRON_ERR_LIBRARY_INTERFACE, span, msg,
+               "implement it in the library, or give the library a function "
+               "(`func(...) -> ...`) that calls the method");
+}
+
 /* An interface a declaration names outside type annotations: in an
  * object's or patch's `impl` list or as the bound of a generic parameter.
  * A name that is no type, enum or interface is E0202, as in a type
@@ -20612,6 +20676,7 @@ static void check_interface_names(TypeCtx *ctx, Iron_Program *program) {
             if (!od->implements_names || !od->implements_names[j]) continue;
             Iron_Span span = od->implements_spans ? od->implements_spans[j] : od->span;
             check_interface_name(ctx, od->implements_names[j], span);
+            report_library_interface(ctx, od, od->implements_names[j], span);
         }
     }
 }

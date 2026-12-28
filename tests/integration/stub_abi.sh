@@ -106,6 +106,91 @@ pub object Up impl Counter {
     pub readonly func peek() -> Int { return self.n }
 }
 
+-- Large enough that an interface value keeps it in a cell of its own.
+pub object Wide impl Counter {
+    var w0: Int
+    var w1: Int
+    var w2: Int
+    var w3: Int
+    var w4: Int
+    var w5: Int
+    var w6: Int
+    var w7: Int
+    var w8: Int
+    var w9: Int
+    var w10: Int
+    var w11: Int
+    var w12: Int
+    var w13: Int
+    var w14: Int
+    var w15: Int
+    pub init(n: Int) {
+        self.w0 = n
+        self.w1 = n
+        self.w2 = n
+        self.w3 = n
+        self.w4 = n
+        self.w5 = n
+        self.w6 = n
+        self.w7 = n
+        self.w8 = n
+        self.w9 = n
+        self.w10 = n
+        self.w11 = n
+        self.w12 = n
+        self.w13 = n
+        self.w14 = n
+        self.w15 = n
+    }
+    pub func next() -> Int {
+        self.w15 = self.w15 + 1
+        return self.w15
+    }
+    pub readonly func peek() -> Int { return self.w15 }
+}
+
+pub interface Labelled { readonly func label() -> String }
+pub object Tag impl Counter, Labelled {
+    var name: String
+    pub init(name: String) { self.name = name }
+    pub func next() -> Int { return 1 }
+    pub readonly func peek() -> Int { return 9 }
+    pub readonly func label() -> String { return "<{self.name}>" }
+}
+
+-- The program makes the instances: each has the methods, and none is an
+-- implementor the library was built with.
+pub object Wrap[T] impl Counter {
+    pub val t: T
+    pub val a: Int
+    pub val b: Int
+    pub func next() -> Int { return self.a }
+    pub readonly func peek() -> Int { return self.a + self.b }
+}
+pub func peek_any[C: Counter](c: C) -> Int { return c.peek() }
+
+-- An object given where the library takes an interface (#1656).
+pub func show(c: Counter) -> Int { return c.peek() + 1 }
+pub func show_mid(a: Int, c: Counter, b: Counter) -> Int { return a + c.peek() * 10 + b.peek() }
+pub func show_opt(c: Counter?) -> Int {
+    if c != null { return c.peek() }
+    return -1
+}
+pub func show_all(cs: [Counter]) -> Int {
+    var s = 0
+    for c in cs { s = s + c.peek() }
+    return s
+}
+pub func label_of(l: Labelled) -> String { return l.label() }
+pub func say(c: Counter) { println("say {c.peek()}") }
+pub object Meter {
+    var total: Int
+    pub init(c: Counter) { self.total = c.peek() }
+    pub func add(c: Counter) { self.total = self.total + c.peek() }
+    pub readonly func with(c: Counter) -> Int { return self.total + c.peek() }
+    pub static func of(c: Counter) -> Int { return c.peek() }
+}
+
 pub func by_value(p: P) -> Int { return p.hp }
 pub func by_var(var p: P) { p.hp = p.hp + 1 }
 pub func by_str(s: String) -> Int {
@@ -257,8 +342,104 @@ func main() {
 }
 IRON
 
+    # An object of the library given to a parameter that is an interface.
+    run_case interface <<'IRON'
+func pass(u: Up, var w: Wide) -> Int { return show(u) + show(w) }
+func main() {
+    val u = Up(4)
+    var w = Wide(7)
+    val h = heap Up(6)
+    val o: Up? = Up(8)
+    println("{show(Up(4))} {show(u)} {show(w)} {show(h)} {pass(u, w)} {u.peek()} {w.peek()}")
+    println("{show_mid(1, u, Wide(2))} {show_opt(u)} {show_opt(w)} {show_all([Up(1), Wide(2)])}")
+    if o != null { println("{show(o)}") }
+    println("{show(Tag("t"))} {label_of(Tag("t"))}")
+    say(u)
+    say(Wide(3))
+    var m = Meter(u)
+    m.add(w)
+    m.add(Tag("m"))
+    println("{m.with(Up(100))} {Meter.of(w)}")
+}
+IRON
+    [ "${want}" = "5 5 8 7 13 4 7
+43 4 7 3
+9
+10 <t>
+say 4
+say 3
+120 7" ] || fail "${mode} interface: got ${want}"
+
+    # An instance the consumer makes of a generic object of the library does
+    # not change how a value of the library's interface is stored (#1625).
+    run_case instance <<'IRON'
+func main() {
+    val w = Wrap[String]("text", 20, 3)
+    val u: Counter = Up(6)
+    println("{w.peek()} {peek_any(w)} {peek_any(Wrap[Int](1, 2, 3))} {w.t}")
+    println("{show(Up(4))} {show(u)} {u.peek()} {show_all([Up(1), Wide(2)])}")
+}
+IRON
+    [ "${want}" = "23 23 5 text
+5 7 6 3" ] || fail "${mode} instance: got ${want}"
+
     [ "${n}" -ge 25 ] || fail "${mode}: only ${n} prototypes compared"
     echo "${mode}: ${n} prototypes agree"
 done
+
+# A type of the consumer cannot implement an interface of the library (#1625,
+# the first program of #1656): the archive was built without the type. An
+# error in every mode, on an object, on a patch of the consumer's own type and
+# on one of a type of the library; with the source it is a program like any
+# other.
+refused() {   # $1: name, $2: how the error starts, $3: its help; the program is on stdin
+    cat > "$1.iron"
+    {
+        printf '%s\n' "-- @file: \"wares.iron-stub\" @line: 1 @lines: $(wc -l < lib/target/wares.iron-stub | tr -d ' ')"
+        cat lib/target/wares.iron-stub
+        printf '%s\n' '-- @file: "app.iron" @line: 1'
+        cat "$1.iron"
+    } > package.iron
+    cat lib/src/lib.iron "$1.iron" > vendored.iron
+    "${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "$1: rejected with the source"; }
+    for borrow in "" --borrow-check=on --borrow-check=strict; do
+        "${IRONC}" check ${borrow} --packed-source package.iron > check.log 2>&1 && fail "$1 ${borrow}: accepted"
+        grep -qF "error$2" check.log || { cat check.log; fail "$1 ${borrow}: another error"; }
+        grep -qF "$3" check.log || { cat check.log; fail "$1 ${borrow}: another help"; }
+        [ "$(grep -c '^error' check.log)" = 1 ] || { cat check.log; fail "$1 ${borrow}: more than one error"; }
+    done
+}
+NOT_MINE="[E0339]: 'Mine' cannot implement 'Labelled', an interface of a library"
+refused mine "${NOT_MINE}" 'implement it in the library' <<'IRON'
+object Mine impl Labelled {
+    val n: Int
+    readonly func label() -> String { return "mine {self.n}" }
+}
+func main() { println(label_of(Mine(1))) }
+IRON
+refused mine_patch "${NOT_MINE}" 'implement it in the library' <<'IRON'
+object Mine { val n: Int }
+patch object Mine impl Labelled {
+    readonly func label() -> String { return "mine {self.n}" }
+}
+func main() { println(label_of(Mine(1))) }
+IRON
+refused their_patch "${NOT_MINE/Mine/Text}" 'implement it in the library' <<'IRON'
+patch object Text impl Labelled {
+    readonly func label() -> String { return "text" }
+}
+func main() { println(label_of(Text(1))) }
+IRON
+# Nor is an instance the consumer makes a value of the library's interface.
+MADE_HERE="'Wrap[String]' is made by this program: the library that declares 'Counter' was built without it"
+refused instance_given "[E0217]: argument 1 type mismatch: expected 'Counter', got 'Wrap[String]'" "${MADE_HERE}" <<'IRON'
+func main() { println("{show(Wrap[String]("a", 1, 2))}") }
+IRON
+refused instance_bound "[E0202]: type mismatch: expected 'Counter', got 'Wrap[String]'" "${MADE_HERE}" <<'IRON'
+func main() {
+    val c: Counter = Wrap[String]("a", 1, 2)
+    println("{c.peek()}")
+}
+IRON
 
 echo "stub_abi OK"

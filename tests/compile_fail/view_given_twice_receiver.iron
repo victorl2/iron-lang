@@ -1,0 +1,29 @@
+-- #3001: a field of the receiver is given to a method that is called on
+-- that field: `self.hs` of the method and `o.hs` are one list.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var note: String
+    init(i: Int) { self.note = name(i + 10) }
+}
+object Crate {
+    var hs: [Holder]
+    init() { self.hs = [Holder(1), Holder(2)] }
+    func more() -> Int {
+        for i in range(40) { self.hs.push(Holder(i)) }
+        return 1
+    }
+    func beside(var o: Crate) {
+        val v = self.hs.view()
+        o.more()
+        println(v[1].note.upper())
+    }
+}
+object Desk {
+    var c: Crate
+    init() { self.c = Crate() }
+    func go() { self.c.beside(self.c) }
+}
+func main() {
+    var d = Desk()
+    d.go()
+}
