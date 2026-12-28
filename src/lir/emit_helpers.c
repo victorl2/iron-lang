@@ -7,6 +7,7 @@
  * all emitter sub-modules depend on.
  */
 
+#include "lir/emit_native_rows.h"
 #include "lir/emit_helpers.h"
 #include "lir/func_summary.h"
 #include "lir/c_names.h"
@@ -282,13 +283,13 @@ const char *emit_resolve_func_c_name(EmitCtx *ctx, const char *ir_name) {
     for (int fi = 0; fi < ctx->module->func_count; fi++) {
         IronLIR_Func *f = ctx->module->funcs[fi];
         if (strcmp(f->name, ir_name) == 0 && f->is_extern) {
-            if (f->extern_c_name) return f->extern_c_name;
+            if (f->extern_c_name) return emit_native_c_name(ctx, f->extern_c_name);
             /* No explicit extern_c_name -- fall through to emit_mangle_func_name
              * (handles empty-body stubs that are marked extern internally) */
             break;
         }
     }
-    return emit_mangle_func_name(ir_name, ctx->arena);
+    return emit_native_c_name(ctx, emit_mangle_func_name(ir_name, ctx->arena));
 }
 
 /* Sanitize a block label for use as a C identifier: replace dots with underscores. */
@@ -5921,6 +5922,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->held_ref_keys);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
+    shfree(ctx->native_rows);
     arrfree(ctx->soa_borrows);
     hmfree(ctx->dyn_fill_sites);
     /* Fusion chain cleanup */

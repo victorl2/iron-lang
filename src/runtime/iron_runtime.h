@@ -151,6 +151,22 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
     return atomic_load_explicit(&iron_row_count, memory_order_acquire) &&
            iron_row_find_slow(place, out);
 }
+/* The lists in columns that a call to a C function was given in rows
+ * (src/lir/emit_native_rows.c), the last one first. Each entry begins a
+ * block of its own that also says where the list is; `end` puts the list
+ * back, with what the function wrote to the rows. */
+typedef struct IronRows {
+    struct IronRows *next;
+    void (*end)(struct IronRows *rows);
+} IronRows;
+static inline void iron_rows_end(IronRows *rows) {
+    while (rows) {
+        IronRows *next = rows->next;
+        rows->end(rows);
+        iron_mem_free(rows);
+        rows = next;
+    }
+}
 
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);

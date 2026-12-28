@@ -368,6 +368,7 @@ add_library(iron_compiler STATIC
     src/lir/c_names.c
     src/lir/emit_structs.c
     src/lir/emit_split.c
+    src/lir/emit_native_rows.c
     src/lir/emit_fusion.c
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
@@ -3251,6 +3252,16 @@ if(NOT WIN32)
             LABELS "integration;borrow;tsan"
             PASS_REGULAR_EXPRESSION "foreign_callbacks OK"
             TIMEOUT 600
+        )
+        # A list kept in columns given to C, which reads rows (#3601).
+        add_test(
+            NAME test_native_rows
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_native_rows PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "native_rows OK"
         )
         # The happens-before litmus tests of manual 7.5.2 under the thread
         # sanitizer (#1162).

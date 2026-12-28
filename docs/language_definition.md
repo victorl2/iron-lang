@@ -826,7 +826,9 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - A list keeps its layout wherever it goes. `[T]` and `[T, layout: soa]`
   are the same type: a parameter, binding or field of either accepts a
   list of either layout, and passing, returning or storing a list never
-  converts it.
+  converts it.<!-- unreleased --> The exception is a call to C (an `extern func`, a function of
+  the standard library implemented in C), which knows only whole elements:
+  the list is given to it as such for the call (5.8).<!-- /unreleased -->
 - Copy and drop hooks run exactly as for the default layout, once per
   element copied or destroyed.
 
@@ -3529,6 +3531,18 @@ positive number. Arguments follow the usual rules for a parameter type, so
 an `Int` value is passed to an `Int32` parameter as `Int32(x)`. A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. On return, Iron copies the bytes before the first zero
 terminator into an owned string. The copy leaves ownership of the original buffer with its C owner. A null pointer yields an empty `String` or a null
 `String?`. Use a raw pointer result when the caller must free the C buffer.
+
+<!-- unreleased -->
+C reads a list of objects as whole elements, one after the other. A list
+kept in columns (`layout: soa`, 2.3) that is given to an `extern func` by
+value, itself or inside an object, a list, a tuple, an optional, an array or
+an enum payload, is therefore gathered into a block of whole elements for
+the call, and what C wrote to the elements is put back when it returns. That
+costs a pass over the list on each call, and the address of an element is
+good only until the call ends. A list C returns has whole elements. A list
+that C reaches through a pointer, a handle or an interface value is not
+converted: give such code a list with the default layout.
+<!-- /unreleased -->
 
 ```iron
 extern func llabs(x: Int) -> Int

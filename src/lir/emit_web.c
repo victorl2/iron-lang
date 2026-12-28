@@ -34,6 +34,7 @@
  *   all capture rewrites naturally produce `state->field_name` semantics.
  */
 
+#include "lir/emit_native_rows.h"
 #include "lir/emit_split.h"
 #include "lir/emit_web.h"
 #include "lir/emit_helpers.h"    /* EmitCtx + promoted emit_func_body/emit_instr/emit_func_signature */
@@ -420,6 +421,7 @@ const char *emit_web_module(IronLIR_Module *module, Iron_Arena *arena,
      * declaration errors on any .iron file that exercises the namespaced
      * raylib surface — the native emit_c path has called this since Phase 61. */
     emit_foreign_method_prototypes(&ctx);
+    emit_native_rows(&ctx);
     emit_library_init_prototypes(&ctx);
     emit_interface_dispatchers(&ctx);
 
