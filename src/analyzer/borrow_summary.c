@@ -612,6 +612,7 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
         if (p->shared_writes & IRON_BORROW_SHARED_OWN) text_add(t, "writes-shared(%s)", p->name);
         if (p->shared_writes & IRON_BORROW_SHARED_WITHIN) text_add(t, "writes-within(%s)", p->name);
         if (p->hands & IRON_BORROW_HANDS_RESULT) text_add(t, "hands(%s>result)", p->name);
+        if (p->hands & IRON_BORROW_HANDS_OUT_OF) text_add(t, "hands(%s.part>result)", p->name);
         if (p->hands & IRON_BORROW_HANDS_IN_RESULT) text_add(t, "hands-part(%s>result)", p->name);
         for (int j = 0; j < s->param_count; j++)
             if ((p->hands >> (j < IRON_BORROW_HANDS_SLOTS ? j : IRON_BORROW_HANDS_SLOTS - 1)) & 1u)
@@ -1433,7 +1434,7 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
-    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
+    "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
     "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
 
 typedef struct {
@@ -1843,6 +1844,9 @@ static void read_item(Hint *h, const char *s, size_t len) {
             trim(&from, &from_len);
             trim(&to, &to_len);
             bool result = is_word(to, to_len, "result");
+            /* `hands(a.part>result)`: a handle found in `a`. */
+            bool out_of = !part && from_len > 5 && memcmp(from + from_len - 5, ".part", 5) == 0;
+            if (out_of) from_len -= 5;
             /* `hands-part(a>self.f)`: under that field of the receiver. */
             const char *field = NULL;
             if (part && sum->has_self && to_len > 5 && memcmp(to, "self.", 5) == 0 && is_name(to + 5, to_len - 5)) {
@@ -1857,7 +1861,8 @@ static void read_item(Hint *h, const char *s, size_t len) {
             int dst = src >= 0 && !result ? slot_of(h, to, to_len) : 0;
             if (src < 0 || dst < 0) return;
             if (dst >= IRON_BORROW_HANDS_SLOTS) dst = IRON_BORROW_HANDS_SLOTS - 1;
-            sum->params[src].hands |= !part ? IRON_BORROW_HANDS_RESULT
+            sum->params[src].hands |= out_of ? IRON_BORROW_HANDS_OUT_OF
+                                    : !part ? IRON_BORROW_HANDS_RESULT
                                     : result ? IRON_BORROW_HANDS_IN_RESULT : (uint64_t)1 << dst;
             if (part && !result && sum->has_self && dst == 0) iron_borrow_summary_hand_field(&sum->params[src], field);
             return;

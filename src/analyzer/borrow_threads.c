@@ -108,6 +108,9 @@ typedef struct {
 
 typedef struct { const Iron_Node *key; Iron_Span value; } SpanMap;
 
+/* A write of the object of a global under another name. */
+typedef struct { const Iron_Node *global; const char *name; } RenamedWrite;
+
 typedef struct TurnPass {
     const Iron_Node *loop;
     /* A lock could order the turns: the loop stays with the checked modes. */
@@ -171,6 +174,10 @@ typedef struct {
      * no tier is called on a local (iface_call_mutates). */
     Iron_MethodIndex *methods;
     NodeSet   *promises;       /* values made `threadsafe func` in this function */
+    /* Assignment or call -> the globals it writes under another name
+     * (borrow_handles.c), built when a task's own body is read. */
+    struct { const Iron_Node *key; RenamedWrite *value; } *renamed;
+    bool       renamed_built;
     /* The parallel `for` whose turns are being read for what they do to
      * globals in every build, NULL outside that reading (#2325). */
     TurnPass  *turn;
@@ -181,6 +188,8 @@ typedef struct {
 
 /* Everything a context may have built, lazily or not. */
 static void ctx_release(Ctx *c) {
+    for (ptrdiff_t i = 0; i < hmlen(c->renamed); i++) arrfree(c->renamed[i].value);
+    hmfree(c->renamed);
     hmfree(c->block_reads);
     hmfree(c->written);
     hmfree(c->seen_idents);
@@ -913,6 +922,28 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
     iron_borrow_violation_labeled(
         c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "read here", w->span,
         related, in_promise(c) ? READ_HELP_PROMISE : READ_HELP_TASK);
+}
+
+/* The writes at a node of the function of what a global shares, by another
+ * name: `poke(g)`, `val n = g` and then `n.v = 3` (#3664). */
+static void add_renamed(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
+    Ctx *c = ctx;
+    ptrdiff_t i = hmgeti(c->renamed, at);
+    if (i < 0) {
+        hmput(c->renamed, at, NULL);
+        i = hmgeti(c->renamed, at);
+    }
+    arrput(c->renamed[i].value, ((RenamedWrite){ global, name }));
+}
+
+static const RenamedWrite *renamed_writes(Ctx *c, const Iron_Node *node) {
+    if (!c->renamed_built) {
+        c->renamed_built = true;
+        if (iron_borrow_handles_matter(c->program))
+            iron_borrow_handle_writes(c->fn->decl, c->summaries, add_renamed, c);
+    }
+    ptrdiff_t i = hmgeti(c->renamed, node);
+    return i >= 0 ? c->renamed[i].value : NULL;
 }
 
 /* ── Uses while a task may run ───────────────────────────────────────────── */
@@ -2145,6 +2176,11 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
         else if (id && (const Iron_Node *)id != place && window_alias(w, s, (const Iron_Node *)id))
             w->found = (const Iron_Node *)id;
     }
+    /* A global the task uses, written under another name. */
+    const RenamedWrite *renamed = w->found || !w->sym || !w->sym->decl_node ? NULL : renamed_writes(w->c, n);
+    for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
+        if (renamed[i].global == w->sym->decl_node && w->sym->name && strcmp(renamed[i].name, w->sym->name) == 0)
+            w->found = n;
     /* What a call may write: the object its `shared` receiver or argument
      * shares. A handle the task sends is written by whoever takes it. */
     if (!w->found && w->may_writes) {
@@ -5482,6 +5518,10 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
         hmput(c->seen_idents, (const Iron_Node *)root, 1);
         report_global(c, g, root->name, node->span, true);
     }
+    /* One under another name is the task's as `g.v = 3` is. */
+    const RenamedWrite *renamed = renamed_writes(c, node);
+    for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
+        report_global(c, renamed[i].global, renamed[i].name, node->span, true);
 }
 
 /* The body of a lambda bound to a `val` outside the task that names it. */

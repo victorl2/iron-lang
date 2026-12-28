@@ -45,8 +45,9 @@ typedef enum {
  * or it is stored under a parameter, which has the bit of its slot. */
 #define IRON_BORROW_HANDS_RESULT    ((uint64_t)1 << 63)
 #define IRON_BORROW_HANDS_IN_RESULT ((uint64_t)1 << 62)
+#define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
-#define IRON_BORROW_HANDS_SLOTS     62
+#define IRON_BORROW_HANDS_SLOTS     61
 
 typedef struct Iron_BorrowParamSummary {
     const char *name;         /* `self` for the receiver */
@@ -95,7 +96,8 @@ typedef struct Iron_BorrowParamSummary {
      * handed on (IRON_BORROW_HANDS_*, and a bit for each parameter). The
      * thread rule's alone, as `changes` is (#3664, borrow_handles.c). In
      * the hint syntax `writes-shared(a)`, `writes-within(a)`,
-     * `hands(a>result)`, `hands-part(a>result)`, `hands-part(a>b)` and
+     * `hands(a>result)`, `hands(a.part>result)`, `hands-part(a>result)`,
+     * `hands-part(a>b)` and
      * `hands-part(a>self.f)`. */
     uint8_t     shared_writes;
     uint64_t    hands;

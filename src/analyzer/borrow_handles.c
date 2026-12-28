@@ -87,7 +87,9 @@ typedef struct {
 typedef struct {
     const Iron_Node            *decl;
     const Iron_BorrowSummaries *table;
-    Iron_BorrowSummary         *own;
+    Iron_BorrowSummary         *own;     /* NULL when only the writes are asked for */
+    Iron_BorrowHandleWrite      write;
+    void                       *write_ctx;
     Iron_Arena                 *arena;
     ValueMap                   *values;  /* stb_ds */
     const Iron_Node           **returns; /* stb_ds */
@@ -104,6 +106,7 @@ typedef struct {
     Origin                     *found;   /* stb_ds */
     int                         now;     /* where the question is asked; NOWHERE: order is not looked at */
     int                         asked;   /* the same, of the value being read */
+    const Iron_Node            *at;      /* the write being looked at */
     bool                        changed;
 } Handles;
 
@@ -802,6 +805,17 @@ static bool same_object_method(const char *m) {
     return false;
 }
 
+/* `func get() -> T`: its body does not know that what it returns is a
+ * handle, so its summary has it as a part of the result. */
+static bool returns_param_type(const Iron_Node *decl) {
+    const Iron_Type *t = !decl ? NULL
+                       : decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->resolved_return_type
+                       : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->resolved_return_type
+                                                             : NULL;
+    t = bare(t);
+    return t && t->kind == IRON_TYPE_GENERIC_PARAM;
+}
+
 static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
     const Iron_Node *run = n->kind == IRON_NODE_CALL
                                ? iron_borrow_called_lambda(((const Iron_CallExpr *)n)->callee) : NULL;
@@ -824,17 +838,19 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
         /* `init` leaves in the new object what it hands to `self`. */
         uint64_t itself = makes ? 0 : IRON_BORROW_HANDS_RESULT;
         uint64_t within = makes ? slot_bit(iron_borrow_summary_self_slot(c.s)) : IRON_BORROW_HANDS_IN_RESULT;
+        bool any = what == ASK_WITHIN || (what == ASK_ITSELF && returns_param_type(c.decl));
         for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
             uint64_t hands = iron_borrow_summary_param(c.s, c.args[i].slot)->hands;
             if (hands & itself) {
                 if (what == ASK_STORAGE) ask_storage(h, c.args[i].expr, true);
                 else ask(h, c.args[i].expr, what);
             }
-            if ((hands & within) && what == ASK_WITHIN) ask(h, c.args[i].expr, what);
+            if (!makes && (hands & IRON_BORROW_HANDS_OUT_OF)) ask(h, c.args[i].expr, ASK_WITHIN);
+            if ((hands & within) && any) ask(h, c.args[i].expr, ASK_WITHIN);
         }
         for (int g = 0; g < c.s->handed_global_count; g++)
             if ((c.s->handed_globals[g].hands & itself) ||
-                ((c.s->handed_globals[g].hands & within) && what == ASK_WITHIN))
+                ((c.s->handed_globals[g].hands & within) && any))
                 found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
     } else if (mc && c.recv && !c.decl && is_handle(type_of(c.recv)) && same_object_method(mc->method)) {
         ask(h, c.recv, what);
@@ -945,13 +961,15 @@ static void written(Handles *h) {
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         const Origin *o = &h->found[i];
         if (o->slot < 0) {
+            if (h->write && o->global->decl) h->write(h->write_ctx, h->at, o->global->decl, o->global->name);
+            if (!h->own) continue;
             if (o->global->decl ? iron_borrow_summary_add_changed_global(h->own, o->global->decl, o->global->name,
                                                                          h->decl, h->arena)
                                 : iron_borrow_summary_add_far_global(h->own, o->global, h->arena))
                 h->changed = true;
             continue;
         }
-        if (o->slot >= h->own->param_count) continue;
+        if (!h->own || o->slot >= h->own->param_count) continue;
         Iron_BorrowParamSummary *p = &h->own->params[o->slot];
         /* The object an `init` builds is new. */
         if (o->shared == 0 && !(o->slot == 0 && h->own->has_self && h->decl->kind == IRON_NODE_METHOD_DECL &&
@@ -1055,6 +1073,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
 static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     Handles *h = v->ctx;
     h->seq++;
+    h->at = n;
     if (n->kind == IRON_NODE_ASSIGN) {
         const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
         if (target && target->kind != IRON_NODE_IDENT) write_place(h, target);
@@ -1066,9 +1085,11 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
 
 /* ── What is handed on ───────────────────────────────────────────────────── */
 
-static void hand(Handles *h, uint64_t bit) {
+static void hand(Handles *h, uint64_t where) {
     for (ptrdiff_t i = 0; i < arrlen(h->found); i++) {
         const Origin *o = &h->found[i];
+        uint64_t bit = where == IRON_BORROW_HANDS_RESULT && o->slot >= 0 && o->shared == IRON_BORROW_SHARED_WITHIN
+                           ? IRON_BORROW_HANDS_OUT_OF : where;
         if (o->slot < 0) {
             Iron_BorrowGlobal g = *o->global;
             g.hands = bit;
@@ -1142,7 +1163,7 @@ static void run(Handles *h) {
     h->seq = 0;
     Iron_Visitor writes = { h, writes_visit, NULL };
     iron_ast_walk(body, &writes);
-    handed(h);
+    if (h->own) handed(h);
     for (ptrdiff_t i = 0; i < hmlen(h->values); i++) arrfree(h->values[i].value);
     hmfree(h->values);
     arrfree(h->returns);
@@ -1167,6 +1188,18 @@ bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries
     h.arena = arena;
     run(&h);
     return h.changed;
+}
+
+void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
+                               Iron_BorrowHandleWrite write, void *ctx) {
+    if (!decl || !write) return;
+    Handles h;
+    memset(&h, 0, sizeof(h));
+    h.decl = decl;
+    h.table = table;
+    h.write = write;
+    h.write_ctx = ctx;
+    run(&h);
 }
 
 static bool global_matters(const Iron_Node *d, const char *name, bool is_var) {
