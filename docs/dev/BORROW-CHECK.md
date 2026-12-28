@@ -1789,7 +1789,7 @@ infer `detaches` only for a task that may still run at a way out (6.9.9).
 Seeds 1 to 1,500 then gave 411 `agree`, 0 `known`, 0 `outside` and 0
 `disagree`.
 
-### Conditions of a path (B1, #3339)
+### Conditions of a path (B1, #3339; B2, #3386)
 
 A borrow that is made, or whose origin ends, under a condition is a fact of
 the paths where the condition held. The state joined those paths with the
@@ -1826,6 +1826,9 @@ branch of an `if` where the opposite holds, the fact is dropped
 about one value: the condition has the same value at every test between two
 declarations of its bindings, so a path that made the borrow where it was
 true never enters a branch where it is false.
+
+The conditions and what a branch decides of them are in
+`borrow_conditions.c`, which B1, B2 and the W0607 warning share.
 
 - *Which conditions* (`cond_fixed`): literals and number, `Bool` or enum
   values of a local `val`, a parameter that is not `var` or a loop
@@ -1873,13 +1876,34 @@ server: 531 million on a file of 5,000 lines, before and after.
 between the tests; `==` against `!=`, `<` against `>=`; the condition of a
 `while`; a `match` or an `is`; a borrow copied out of a `var` before the
 second test (`w = v`); facts that depend on two conditions at once (`v`
-borrows one origin where `x` and not `y`, another where `y`); an object
-freed under `if c` and again under `if not c` (B2, E0375, #3386).
+borrows one origin where `x` and not `y`, another where `y`).
+
+**Rule B2 (#3386)** keeps the same per consumed binding or place
+(`iron_path_facts_*`): `if first { free a }`, `if not first { use(a); free a }`
+is accepted. What a binding is consumed by does not matter: `free`, a call
+that consumes a resource, `await`, `take()`, a Box. A new value of the binding
+ends the fact as before, so `if first { free a; a = heap P(2) }` leaves
+nothing behind. Not qualified: a closure that captured the binding, a task
+that was awaited on every path, and a second `await` or `take()` under the
+same name, which is E0325 (`concurrency.c`) and joins the branches. The bound is
+8 conditions, and 1,024 words for the sets of a function.
+
+**W0607** ("`free` is unreachable") was given for the second `free` of a name
+in the text, also in the other branch of an `if` or after a branch that
+returns. It is now given where a path reaches a `free` with the object
+already freed (`freed_again` in `escape.c`): the same flow with the same
+conditions, on every build, run only for a function that frees one name at
+two places. A `free` in the body of a task is not followed, and warns as
+before.
 
 Tests: `cond_*` in `tests/compile_fail/borrow` (each stops at run time when
-built with the checker off), `borrow_accept/cond_paths.iron`, the area
-`paths` of `pf_borrow_areas.py` with the reference model
-(`prog_fuzz_borrow_paths`), and `test_borrow_loans`.
+built with the checker off, except `cond_free_task`, which is a race),
+`borrow_accept/cond_paths.iron`, the area `paths` of `pf_borrow_areas.py`
+with the reference model (`prog_fuzz_borrow_paths`), and
+`test_borrow_loans`. For B2: `cond_free_*`,
+`borrow_accept/cond_free_paths.iron`, the area `freepaths`
+(`prog_fuzz_borrow_freepaths`), `test_borrow_consume`, and `test_escape` for
+W0607.
 
 ## The reference model of the thread rule
 
@@ -18217,8 +18241,8 @@ The table includes missed diagnostics and rejections of correct programs.
 
 | Rule | Not followed |
 |---|---|
-| Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch, except that B1 follows a condition whose value cannot change to its next test ("Conditions of a path"). Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
-| Heap ownership before B2 | After freeing a heap binding, assigning it a new allocation in each of two exhaustive match arms can still raise E0207 on the second arm. The separate heap checker in `escape.c` tracks releases in lexical order. It would need the release state at each branch entry and a join over its exits. Its W0607 warning also counts a `free` in an unreachable conditional. |
+| Forward flow (B1, B2, B7 and the always-on view check) | A condition read from a binding or returned by a call can lead to either branch, except that B1 and B2 follow a condition whose value cannot change to its next test ("Conditions of a path"). Forward flow resolves Boolean literals, negation and `and` or `or` when the operands determine the result. |
+| Heap ownership before B2 | After freeing a heap binding, assigning it a new allocation in each of two exhaustive match arms can still raise E0207 on the second arm. The separate heap checker in `escape.c` tracks releases in lexical order. It would need the release state at each branch entry and a join over its exits. |
 | Linking a checked stub consumer | The `shapes` library in `borrow_stub.sh` and a packed consumer that only calls `stronger` both emit `Iron_slot_init`. Strict checking succeeds, then linking the consumer with `libshapes.a` reports a duplicate definition. Constructor emission for public stub types needs to agree with the library archive on which side supplies the definition. |
 | B1 | later uses of callback arguments beyond the first 64 slots; a restore to a save point of unknown age; a pointer stored in a `Mutex` or `RWLock` through a guard that is not a `val`, a directly tracked guard variable, a guard parameter (what the body stores through it is summarized as `p>g`), or the `lock()` call itself (`lent_from`) (a guard is held only by a local, a parameter or a temporary since E0386); a value with a `drop` of its own held in a `Mutex` or `RWLock`, whose type is not part of the lock's type; pointers into `shared` objects whose last handle cannot be identified (direct local handles are tracked in `borrow_rc.c`, handles in places of a confined local aggregate as holders, and one handle field in `rc_candidate`); a pointer to a list element that a function without a body leaves in storage of its caller, unless its declared summary says `stale(a)`; what a closure does when it runs, unless it is written at the call or held by a `val` or by a `var` that is never assigned and only called (`held_lambda`; and then only arena resets and restores, and the assignment of an interface variable), an element of a local list that has places (see "Places of a local aggregate") read at a constant index and called, when the value stored there is written as a lambda (`list_element_lambda`, the same effects), a known callback installed on a local keeper and invoked by a forwarding method or called through its field (`h.cb()`); unknown keepers, a closure read from a parameter, and an element at a computed index or of a list that has no places are not followed; a `shared` handle that a callee releases by assigning the `var` parameter it was given, unless the callee's whole body is that one assignment of a new `shared` allocation that does not read the parameter (`releases(a)`): a conditional assignment or a callee that may keep the old handle is not followed; a pointer into a `shared` object held by a row that stands for several pointers, a list or an object with more than one pointer field (`forget_aggregate_rc`), except a local list that starts empty, gets one append as a statement of the function body and is otherwise only passed to a function that reads every element (`rc_list_use`) or whose length is taken, and an element of a confined local list (places); a call-scoped pointer into a narrowed variable stored by a call (an unknown setter, an alias, a `var` parameter, a keeper or a map), read after the variable is given another value: a pointer to the whole payload is then stale at run time while a pointer to one of its fields is not, and B1 does not tell them apart (`narrow_setter` in the generated test); a captured `var` whose cell an unknown holder keeps past its block (a cell no closure keeps past the function ends with its block, and one whose closure is a part of a local list or object that is only called ends with that local's block: `find_dying_cells`, `aggregate_scope`, `ls_scope_exit`); a `drop` value reached through a `shared` handle, a pointer or a generic container (`type_has_drop` follows fields, tuples and lists held by value), except an entry of a confined local `Map[Int, V]`; a pointer into the value of an interface place that another function made: the result of a getter of a concrete object or of a function that returns into a global, a pointer one method keeps in a field of `self`, an interface value inside the value, an element a callee assigns through a view parameter, a place in a `shared` object whose type holds an interface value when its last handle goes (#2278; see "A pointer into the value of an interface place") |
 | B1, the other way | a store by a call is added to what the destination held unless the callee replaces the whole value (`replaces(a>b)`) or directly assigns a known field of the local. A setter that assigns on one path only, that does something after the assignment, that reads the field first, or that is called through a pointer alias, a `shared` handle or a part of a local, leaves the destination borrowing from what it was given before: a "may be used after" report on a program that replaced the pointer in time. `loan_setter_replaced_on_one_path` and `loan_setter_other_field_kept` pin the two commonest shapes; in both the report is right for the program as written. Removing an entry from a list or a map (`pop`, `remove`, `clear`) does not end the loans of what it held either (`store_adds` in the generated test) |
