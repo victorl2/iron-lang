@@ -341,6 +341,10 @@ typedef enum {
     AUDIO_BUFFER_USAGE_STREAM
 } AudioBufferUsage;
 
+// Iron: a callback that is given back the value it was registered with. AudioCallback has no such parameter,
+// so a caller with a closure needs a C function for each registration, and has as many as it was compiled with
+typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
+
 // Audio buffer struct
 struct rAudioBuffer {
     ma_data_converter converter;    // Audio data converter
@@ -348,6 +352,8 @@ struct rAudioBuffer {
     unsigned int converterResidualCount;    // The number of valid frames sitting in converterResidual
 
     AudioCallback callback;         // Audio buffer callback for buffer filling on audio threads
+    AudioContextCallback contextCallback;   // Iron: the same with a value of the caller's, used when callback is NULL
+    void *context;
     rAudioProcessor *processor;     // Audio processor
 
     float volume;                   // Audio buffer volume
@@ -374,6 +380,8 @@ struct rAudioBuffer {
 // NOTE: Useful to apply effects to an AudioBuffer
 struct rAudioProcessor {
     AudioCallback process;          // Processor callback function
+    AudioContextCallback contextProcess;    // Iron: the same with a value of the caller's, used when process is NULL
+    void *context;
     rAudioProcessor *next;          // Next audio processor on the list
     rAudioProcessor *prev;          // Previous audio processor on the list
 };
@@ -612,6 +620,8 @@ AudioBuffer *LoadAudioBuffer(ma_format format, ma_uint32 channels, ma_uint32 sam
     audioBuffer->pan = 0.0f; // Center
 
     audioBuffer->callback = NULL;
+    audioBuffer->contextCallback = NULL;    // Iron
+    audioBuffer->context = NULL;
     audioBuffer->processor = NULL;
 
     audioBuffer->playing = false;
@@ -2261,7 +2271,53 @@ void SetAudioStreamCallback(AudioStream stream, AudioCallback callback)
     {
         ma_mutex_lock(&AUDIO.System.lock);
         stream.buffer->callback = callback;
+        stream.buffer->contextCallback = NULL;  // Iron
         ma_mutex_unlock(&AUDIO.System.lock);
+    }
+}
+
+// Iron: SetAudioStreamCallback() for a callback with a context
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context)
+{
+    if (stream.buffer != NULL)
+    {
+        ma_mutex_lock(&AUDIO.System.lock);
+        stream.buffer->callback = NULL;
+        stream.buffer->contextCallback = callback;
+        stream.buffer->context = context;
+        ma_mutex_unlock(&AUDIO.System.lock);
+    }
+}
+
+// Iron: Add a processor with a context at the end of a list, the one of a stream or (NULL) the one of the mixed output
+// NOTE: Detach{AudioStream,AudioMixed}Processor(NULL) removes every processor added here
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context)
+{
+    rAudioProcessor *processor = (rAudioProcessor *)RL_CALLOC(1, sizeof(rAudioProcessor));
+    if (processor == NULL) return;
+    processor->contextProcess = process;
+    processor->context = context;
+
+    ma_mutex_lock(&AUDIO.System.lock);
+
+    rAudioProcessor **list = (stream != NULL)? &stream->buffer->processor : &AUDIO.mixedProcessor;
+    while (*list != NULL)
+    {
+        processor->prev = *list;
+        list = &(*list)->next;
+    }
+    *list = processor;
+
+    ma_mutex_unlock(&AUDIO.System.lock);
+}
+
+// Iron: Run a list of processors on the frames of a buffer
+static void RunAudioProcessors(rAudioProcessor *processor, void *bufferData, unsigned int frames)
+{
+    for (; processor != NULL; processor = processor->next)
+    {
+        if (processor->process != NULL) processor->process(bufferData, frames);
+        else processor->contextProcess(processor->context, bufferData, frames);
     }
 }
 
@@ -2387,9 +2443,10 @@ static ma_uint32 ReadAudioBufferFramesInInternalFormat(AudioBuffer *audioBuffer,
     if (!audioBuffer->playing) return 0;
 
     // Using audio buffer callback
-    if (audioBuffer->callback)
+    if (audioBuffer->callback || audioBuffer->contextCallback)
     {
-        audioBuffer->callback(framesOut, frameCount);
+        if (audioBuffer->callback) audioBuffer->callback(framesOut, frameCount);
+        else audioBuffer->contextCallback(audioBuffer->context, framesOut, frameCount);     // Iron
         audioBuffer->framesProcessed += frameCount;
 
         return frameCount;
@@ -2601,12 +2658,7 @@ static void OnSendAudioDataToDevice(ma_device *pDevice, void *pFramesOut, const 
                         float *framesIn = tempBuffer;
 
                         // Apply processors chain if defined
-                        rAudioProcessor *processor = audioBuffer->processor;
-                        while (processor)
-                        {
-                            processor->process(framesIn, framesJustRead);
-                            processor = processor->next;
-                        }
+                        RunAudioProcessors(audioBuffer->processor, framesIn, framesJustRead);   // Iron
 
                         MixAudioFrames(framesOut, framesIn, framesJustRead, audioBuffer);
 
@@ -2645,12 +2697,7 @@ static void OnSendAudioDataToDevice(ma_device *pDevice, void *pFramesOut, const 
         }
     }
 
-    rAudioProcessor *processor = AUDIO.mixedProcessor;
-    while (processor)
-    {
-        processor->process(pFramesOut, frameCount);
-        processor = processor->next;
-    }
+    RunAudioProcessors(AUDIO.mixedProcessor, pFramesOut, frameCount);   // Iron
 
     ma_mutex_unlock(&AUDIO.System.lock);
 }

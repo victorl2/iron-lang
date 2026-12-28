@@ -679,6 +679,7 @@ static void emit_stdlib(IronLsp_CompletionCandidate **out_arr,
      * module stems from the stdlib surface files. Plan 04-03 may
      * introduce a true iteration API if the list grows. */
     static const char *const stdlib_modules[] = {
+        "testing",
         "math", "io", "time", "log", "hint", "simd", "os", "atomic", "net", "http",
         "websocket", "url", "json", "crypto", "encoding", "mysql", "ml", "string", "list", "raylib", "decimal", "compress", "binary",
     };

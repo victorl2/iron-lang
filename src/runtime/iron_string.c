@@ -103,6 +103,101 @@ static size_t ascii_blocks(const char *d, size_t n) {
     return i;
 }
 
+/* Vectors of bytes that can be interleaved: clang, and GCC from 12. */
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
+#define CODEPOINT_CHUNKS 1
+
+/* How many bytes the sequence of this lead byte has. A byte that leads none
+ * counts as four, as in the loop of walk_codepoints. The number is a digit
+ * of the constant, by the high half of the byte. */
+static inline size_t codepoint_step(char lead) {
+    return (size_t)(UINT64_C(0x4322444411111111) >> (((unsigned char)lead >> 4) * 4)) & 7;
+}
+
+typedef unsigned char TextBlock __attribute__((vector_size(16)));
+
+/* Sixteen rows of sixteen bytes become its columns: four times over, row k
+ * is interleaved with row k + 8. */
+static inline void text_transpose(TextBlock *rows) {
+    for (int round = 0; round < 4; round++) {
+        TextBlock out[16];
+        for (size_t k = 0; k < 8; k++) {
+            TextBlock a = rows[k], b = rows[k + 8];
+            out[2 * k] = __builtin_shufflevector(a, b, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21,
+                                                 6, 22, 7, 23);
+            out[2 * k + 1] = __builtin_shufflevector(a, b, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28,
+                                                     13, 29, 14, 30, 15, 31);
+        }
+        memcpy(rows, out, sizeof(out));
+    }
+}
+
+/* The characters of the CODEPOINT_CHUNK bytes at `d`, from byte `*at` on;
+ * `*at` becomes where the first character after them starts, from their end.
+ *
+ * Where a character starts depends on the one before, so a plain walk waits
+ * for every byte it reads, and on binary data guesses most of its branches
+ * wrong. Here one walk goes through each part of the chunk, as if a
+ * character started at the part's first byte, sixteen parts to a vector,
+ * and a walk is one number: how many bytes of its character are still to
+ * come. Two walks that meet stay together from there, and they soon do:
+ * what is left is to walk from the real start of each part until its walk
+ * is met, and to take the difference. */
+#define CODEPOINT_GROUPS 4
+#define CODEPOINT_PARTS  (16 * CODEPOINT_GROUPS)
+#define CODEPOINT_PART   256
+#define CODEPOINT_CHUNK  (CODEPOINT_PARTS * CODEPOINT_PART)
+static size_t chunk_codepoints(const char *d, size_t *at) {
+    unsigned char left[CODEPOINT_PARTS];   /* past the end of the part */
+    uint32_t steps[CODEPOINT_PARTS] = { 0 };
+    for (size_t g = 0; g < CODEPOINT_GROUPS; g++) {
+        const char *group = d + g * 16 * CODEPOINT_PART;
+        TextBlock to_come = { 0 };
+        for (size_t from = 0; from < CODEPOINT_PART; from += 128) {
+            TextBlock starts = { 0 };      /* at most 128 */
+            for (size_t r = from; r < from + 128; r += 16) {
+                TextBlock text[16];
+                for (size_t k = 0; k < 16; k++) memcpy(&text[k], group + k * CODEPOINT_PART + r, 16);
+                text_transpose(text);
+                for (size_t k = 0; k < 16; k++) {
+                    TextBlock ch = text[k];
+                    TextBlock lead = (TextBlock)(to_come == 0);
+                    TextBlock follow = ((TextBlock)(ch >= 0x80) & 3) -
+                                       ((TextBlock)((ch & 0xE0) == 0xC0) & 2) -
+                                       ((TextBlock)((ch & 0xF0) == 0xE0) & 1);
+                    starts -= lead;
+                    to_come = (lead & follow) | (~lead & (to_come - 1));
+                }
+            }
+            unsigned char n[16];
+            memcpy(n, &starts, 16);
+            for (size_t k = 0; k < 16; k++) steps[16 * g + k] += n[k];
+        }
+        memcpy(left + 16 * g, &to_come, 16);
+    }
+    size_t count = 0, real = *at;
+    for (size_t k = 0; k < CODEPOINT_PARTS; k++) {
+        const char *part = d + k * CODEPOINT_PART;
+        size_t walked = 0;
+        while (real != walked && (real < CODEPOINT_PART || walked < CODEPOINT_PART)) {
+            if (real < walked) {
+                real += codepoint_step(part[real]);
+                count++;
+            } else {
+                walked += codepoint_step(part[walked]);
+                count--;
+            }
+        }
+        count += steps[k];
+        /* Met: this walk ends where the other did. */
+        if (real == walked) real = CODEPOINT_PART + left[k];
+        real -= CODEPOINT_PART;
+    }
+    *at = real;
+    return count;
+}
+#endif /* CODEPOINT_CHUNKS */
+
 /* Counts the characters of `d` from byte `start`. Each step goes over the
  * whole sequence its lead byte announces, also when the text ends before
  * the sequence does; `*over` is how far the last step went past the end. */
@@ -114,6 +209,14 @@ static void walk_codepoints(const char *d, size_t n, size_t start,
         size_t ascii = ascii_blocks(d + i, n - i);
         c += ascii;
         i += ascii;
+#ifdef CODEPOINT_CHUNKS
+        if (n - i >= CODEPOINT_CHUNK) {
+            size_t next = 0;
+            c += chunk_codepoints(d + i, &next);
+            i += CODEPOINT_CHUNK + next;
+            continue;
+        }
+#endif
         size_t stop = n - i > ASCII_BLOCK ? i + ASCII_BLOCK : n;
         while (i < stop) {
             unsigned char ch = (unsigned char)d[i];
@@ -550,6 +653,10 @@ void iron_string_release(Iron_String *s) {
             IRON_HB_AFTER(&iron__str_hdr(s)->rc);
             iron__str_free(s);
         }
+    } else if (!(s->heap.flags & 0x01)) {
+        /* The text lies in the String itself: a view of it would go on with
+         * the bytes of the next value (#3004). */
+        IRON_VIEW_TEXT_CHECK(s, sizeof *s);
     }
     memset(s, 0, sizeof(*s));
 }
@@ -713,6 +820,7 @@ void iron_runtime_shutdown(void) {
 
     /* Shut down thread pool before freeing strings */
     iron_threads_shutdown();
+    iron_lent_thread_end();
 
     iron__ensure_intern_lock();
     IRON_MUTEX_LOCK(s_intern_lock);
