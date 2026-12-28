@@ -1,0 +1,41 @@
+-- The element of the round left its array by value and was stored again, and
+-- the call is lent its object in the object's own type, or as a receiver: it
+-- goes on with the loop's copy when the object is replaced (#3233),
+-- whether the object owns memory or not.
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+    readonly func ask(f: func() -> Void) -> Int {
+        f()
+        return self.name
+    }
+}
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+}
+var rs: [R] = [R(10), R(20)]
+func use(p: Conn, f: func() -> Void) -> Int {
+    f()
+    return p.name
+}
+func renew(i: Int) {
+    rs[1].xs[0] = H(i)
+    rs[1].xs[0].c = Conn(i + 1)
+}
+func main() {
+    for x in rs[0].xs {
+        rs.push(rs.remove(0))
+        println("{use(x.c, func() { renew(90) })} {rs[1].xs[0].c.name}")
+        println("{x.c.ask(func() { renew(80) })} {rs[1].xs[0].c.name}")
+        break
+    }
+}

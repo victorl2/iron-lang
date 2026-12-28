@@ -785,7 +785,17 @@ void iron_view_range_check(const void *from, size_t bytes) {
     if (pinned) iron_view_pinned_panic();
 }
 
-/* A pinned view of bytes that starts in the `size` bytes at `place`. */
+/* A pinned view that starts in the `size` bytes at `place`. */
+static void iron_view_range_starts(const void *place, size_t size) {
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf - (uintptr_t)place < size;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+/* The same of a view of bytes. */
 void iron_view_text_check(const void *place, size_t size) {
     bool pinned = false;
     pin_lock();
@@ -811,6 +821,21 @@ void iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t
     }
     pin_unlock();
     if (pinned) iron_view_pinned_panic();
+}
+
+void iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size) {
+    uintptr_t from = (uintptr_t)data, end = from + (size_t)len * size, limit = from + (size_t)cap * size;
+    bool pinned = false;
+    pin_lock();
+    for (size_t i = 0; i < s_npins && !pinned; i++)
+        pinned = PIN_IS_VIEW(s_pins[i].kind) && (uintptr_t)s_pins[i].buf >= from &&
+                 (uintptr_t)s_pins[i].buf < limit && (uintptr_t)s_pins[i].end > end;
+    pin_unlock();
+    if (pinned) iron_view_pinned_panic();
+}
+
+void iron_view_inside_check(const void *place, size_t size) {
+    if (size > 1) iron_view_range_starts((const char *)place + 1, size - 1);
 }
 
 /* IRON_VIEW_SORT_CHECK. */
@@ -1377,6 +1402,7 @@ static struct {
     const void *key;
     size_t first, off, size, align;
     IronLentSame same;
+    const char *type;
     unsigned char *bytes;
     uint64_t loop;
     bool changed, lent;
@@ -1414,7 +1440,8 @@ static void gone_del(size_t i) {
 
 /* One object declared `nocopy` in the element `lent_handed_out` looks at. */
 typedef struct { size_t g; uintptr_t lo, hi; size_t first; } LentLeaving;
-static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t align, IronLentSame same) {
+static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t align, IronLentSame same,
+                               const char *type) {
     const LentLeaving *l = leaving;
     const void *key = s_guards[l->g].key;
     if (size == 0) return;
@@ -1442,6 +1469,7 @@ static void lent_object_leaves(void *leaving, size_t off, size_t size, size_t al
     e.size = size;
     e.align = align;
     e.same = same;
+    e.type = type;
     e.bytes = (unsigned char *)at;
     e.loop = s_guards[best].loop;
     gone_put(&e);
@@ -1485,14 +1513,25 @@ static void lent_handed_out(uintptr_t lo, size_t size) {
 
 static bool key_armed(const void *key);
 
+static bool all_zero(const unsigned char *p, size_t size) {
+    while (size && !*p) { p++; size--; }
+    return size == 0;
+}
+
 /* The object of `size` bytes at `place` is about to be changed: is it one
  * that left its element and that a call reads a copy of? One that no call
- * reads yet is marked. Called with the pin lock held. */
-static bool gone_changes(const void *place, size_t size) {
-    for (int pass = 0; pass < 2; pass++)
+ * reads yet is marked. With `ends` the object is about to be replaced by
+ * another one instead (iron_lent_ends_object): nothing is marked, only an object
+ * of the type named `ends` counts (by its name: a library and the program
+ * may each have a comparison of their own for it), and with `unset` the place may hold
+ * no object, only zeroes. Called with the pin lock held. */
+static bool gone_changes(const void *place, size_t size, const char *ends, bool unset) {
+    for (int pass = 0; pass < (ends ? 1 : 2); pass++)
         for (size_t i = 0; i < s_ngone; i++) {
             if (s_gone[i].size != size || (uintptr_t)place % s_gone[i].align) continue;
+            if (ends && strcmp(s_gone[i].type, ends) != 0) continue;
             bool same = s_gone[i].same(s_gone[i].bytes, place, false) != 0;
+            if (!same && unset && all_zero(place, size)) continue;
             if (!same && !(s_gone[i].changed && s_gone[i].same(s_gone[i].bytes, place, true))) continue;
             bool other = false;
             /* An element that left with this one, and was not changed. This
@@ -1508,7 +1547,9 @@ static bool gone_changes(const void *place, size_t size) {
                 other = s_guards[g].track && s_guards[g].loop == s_gone[i].loop &&
                         (uintptr_t)place - s_guards[g].at < s_guards[g].size * s_guards[g].count;
             if (other) continue;
-            if (pass == 0 && s_gone[i].lent && key_armed(s_gone[i].key)) return true;
+            /* (a call that was lent the loop's copy in the object's own type
+             * goes on when it is replaced: its record ends, below) */
+            if (pass == 0 && s_gone[i].lent && !(ends && s_gone[i].ends) && key_armed(s_gone[i].key)) return true;
             if (pass == 1 && same) {
                 s_gone[i].changed = true;
                 s_gone[i].changed_at = (uintptr_t)place;
@@ -1535,6 +1576,100 @@ static bool gone_released(uintptr_t lo, size_t size) {
         i++;
     }
     return hit;
+}
+
+/* What ends with a value that is about to be replaced: the blocks that are
+ * still to be walked, the last one first, and the counted blocks some share
+ * of which ends with the value (iron_lent_ends_last). */
+typedef struct { const void *at; int64_t count; size_t stride; IronLentEndsFn ends; } LentEndsBlock;
+typedef struct { const void *block; uint64_t ended; } LentEndsShares;
+struct IronLentEnds {
+    bool unset, hit;
+    LentEndsBlock *blocks;
+    size_t count, cap;
+    LentEndsShares *seen;           /* a hash table */
+    size_t nseen, seencap;
+};
+
+/* An object declared `nocopy` that ends with the value an assignment is
+ * about to replace (`<T>_lent_ends`): unlike a release, it knows what
+ * lies there, so an object that owns nothing is found, and so is one that
+ * was changed since it left (#3233). One that owns memory and that no call
+ * reads ends here, as in gone_released. */
+void iron_lent_ends_object(IronLentEnds *to, const void *object, size_t size, IronLentSame same,
+                           const char *type) {
+    if (to->hit || size == 0) return;
+    pin_lock();
+    to->hit = gone_changes(object, size, type, to->unset);
+    for (size_t i = s_ngone; !to->hit && i-- > 0;)
+        if ((!s_gone[i].lent || s_gone[i].ends) && !s_gone[i].changed && s_gone[i].size == size &&
+            strcmp(s_gone[i].type, type) == 0 && same(s_gone[i].bytes, object, false) == IRON_LENT_SAME_OWNS)
+            gone_del(i);
+    pin_unlock();
+}
+
+void iron_lent_ends_behind(IronLentEnds *to, const void *at, int64_t count, size_t stride,
+                           IronLentEndsFn ends) {
+    if (to->hit || !at || count <= 0) return;
+    if (to->count == to->cap) {
+        size_t cap = to->cap ? to->cap * 2 : 16;
+        void *n = realloc(to->blocks, cap * sizeof(*to->blocks));
+        if (!n) iron_oom_abort("lent objects");
+        to->blocks = n;
+        to->cap = cap;
+    }
+    to->blocks[to->count++] = (LentEndsBlock){ at, count, stride, ends };
+}
+
+/* Most blocks have one share, which needs no table. */
+bool iron_lent_ends_last(IronLentEnds *to, const void *block, uint64_t shares) {
+    if (to->hit || !block) return false;
+    if (shares <= 1) return true;
+    if ((to->nseen + 1) * 2 > to->seencap) {
+        size_t cap = to->seencap ? to->seencap * 2 : 16;
+        LentEndsShares *n = calloc(cap, sizeof(*n));
+        if (!n) iron_oom_abort("lent objects");
+        for (size_t i = 0; i < to->seencap; i++) {
+            if (!to->seen[i].block) continue;
+            size_t at = (size_t)iron_hash_u64((uintptr_t)to->seen[i].block) & (cap - 1);
+            while (n[at].block) at = (at + 1) & (cap - 1);
+            n[at] = to->seen[i];
+        }
+        free(to->seen);
+        to->seen = n;
+        to->seencap = cap;
+    }
+    size_t at = (size_t)iron_hash_u64((uintptr_t)block) & (to->seencap - 1);
+    while (to->seen[at].block && to->seen[at].block != block) at = (at + 1) & (to->seencap - 1);
+    if (!to->seen[at].block) {
+        to->seen[at].block = block;
+        to->nseen++;
+    }
+    return ++to->seen[at].ended == shares;
+}
+
+bool iron_lent_gone_replaced(const void *place, IronLentEndsFn ends, bool unset) {
+    if (!place) return false;
+    pin_lock();
+    bool any = s_ngone != 0;
+    pin_unlock();
+    if (!any) return false;
+    IronLentEnds to;
+    memset(&to, 0, sizeof to);
+    to.unset = unset;
+    ends(place, &to);
+    to.unset = false;               /* (what lies behind a variable was set) */
+    while (to.count && !to.hit) {
+        LentEndsBlock *b = &to.blocks[to.count - 1];
+        const void *at = b->at;
+        IronLentEndsFn fn = b->ends;
+        b->at = (const char *)b->at + b->stride;
+        if (--b->count == 0) to.count--;
+        fn(at, &to);                /* (`b` may have moved) */
+    }
+    free(to.blocks);
+    free(to.seen);
+    return to.hit;
 }
 
 int iron_lent_same_string(const Iron_String *a, const Iron_String *b) {
@@ -2122,7 +2257,7 @@ void iron_lent_home_gone(const void *home) {
 
 bool iron_lent_gone_changes(const void *object, size_t size) {
     pin_lock();
-    bool hit = s_ngone && gone_changes(object, size);
+    bool hit = s_ngone && gone_changes(object, size, NULL, false);
     pin_unlock();
     return hit;
 }
@@ -2211,7 +2346,7 @@ bool iron_lent_copy_holds(const void *place, size_t size) {
         if (lo < at || lo - at >= s_guards[g].size || size > s_guards[g].size - (lo - at)) continue;
         hit = guard_armed(g);
     }
-    if (!hit && s_ngone) hit = gone_changes(place, size);
+    if (!hit && s_ngone) hit = gone_changes(place, size, NULL, false);
     pin_unlock();
     return hit;
 }

@@ -2030,6 +2030,10 @@ struct Iron_Channel {
     void           *lent_closed;
 };
 
+uint64_t Iron_channel_shares(Iron_Channel *ch) {
+    return IRON_ATOMIC_U64_LOAD_ACQUIRE(ch->refs);
+}
+
 /* A capacity below 1, or above what the ring's `int` indexes can count, is
  * a mistake of the program and a panic with the Iron line of the
  * `Channel[T](capacity)` and the capacity given (#1878). It used to become
@@ -2098,6 +2102,12 @@ static IRON_NORETURN void channel_gone(const char *what) {
 static inline void *channel_slot(const Iron_Channel *ch, int i) {
     int at = i < ch->slots - ch->head ? ch->head + i : i - (ch->slots - ch->head);
     return ch->ring + (size_t)at * ch->item_size;
+}
+
+/* Called for the last share: nothing else reads the queue. */
+void Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends) {
+    for (int i = 0; i < ch->count; i++)
+        iron_lent_ends_behind(to, channel_slot(ch, i), 1, 0, ends);
 }
 
 /* Every slot is taken and the capacity is not reached: twice the slots, the
