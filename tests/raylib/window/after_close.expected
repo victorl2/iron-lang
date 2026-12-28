@@ -14,6 +14,10 @@ exit 134
 loaded true true true true
 iron: Texture.draw needs a window, and none is open
 exit 134
+== texture_mipmaps
+loaded true true true true
+iron: Texture.gen_mipmaps needs a window, and none is open
+exit 134
 == shader_set
 loaded true true true true
 iron: Shader.set_value_matrix needs a window, and none is open
@@ -35,16 +39,13 @@ exit 0
 loaded true true true true
 returned
 exit 0
-== loads
+== texture_load
 loaded true true true true
-texture false
-render texture false
-shader false
-returned
-exit 0
+iron: Texture.load needs a window, and none is open
+exit 134
 == queries
 loaded true true true true
-ready false should_close true size 160x120
+ready false should_close true size 160x120 focused false
 monitors 0 key false mouse 0
 returned
 exit 0
