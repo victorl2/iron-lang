@@ -5755,6 +5755,21 @@ if(Python3_EXECUTABLE)
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "type_match_lent_matrix (OK|SKIPPED)")
     endif()
+    # A type match on an interface value in an element of a view is lent it
+    # (#3172): the place in the element, the view (named, unnamed, a slice,
+    # writable, a parameter, at a computed index; the place by the name of
+    # its list for comparison), the implementor and what the arm changes
+    # first, built in the default mode and with --release and run under
+    # valgrind: no drop block runs twice. One program in fifteen here; the
+    # whole matrix (matrix.py without --stride) when the lending changes.
+    if(IRON_MATCHHELD_VALGRIND)
+        add_test(NAME test_type_match_view_element_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/type_match_view_element/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/type_match_view_element_matrix -j 4 --stride 15)
+        set_tests_properties(test_type_match_view_element_matrix PROPERTIES
+            LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "type_match_view_element_matrix (OK|SKIPPED)")
+    endif()
     # The element a list stage (`forEach`, `map`, `filter`, `reduce`) hands
     # to its function is kept for the call (#2266): every kind of element
     # by every stage, form of the function, place of the list and change

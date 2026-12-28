@@ -13485,6 +13485,15 @@ static IronHIR_Expr *lent_subject_indexed(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, 
     return iron_hir_expr_index(ctx->hir, list, e->method_call.args[0], e->type, e->span);
 }
 
+/* Whether the subject `e` of a type match is held by its place, asked as
+ * note_operand asks it, which takes the hold: a place with one address, an
+ * element of a list of interface values, and an interface value in an
+ * element of a view, at its address in the buffer the view is of
+ * (operand_keep_kind, #3172). */
+static bool subject_place_held(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e) {
+    return operand_keep_kind(ctx, operand_keep_place(ctx, e)) == HOLD_PLACE;
+}
+
 /* Whether the place of subject `e`, which has an index that is computed
  * on the way, has an address once every index is a binding and every `get`
  * is written as an index (match_subject_index_once, match_hold_place,
@@ -13494,6 +13503,7 @@ static IronHIR_Expr *lent_subject_indexed(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, 
  * evaluated. */
 static bool lent_subject_index_holdable(const IronHIR_Expr *e) {
     bool top = true;
+    if (place_in_view(e)) return true;
     for (int guard = 0; e && guard < 256; guard++, top = false) {
         if (e->kind == IRON_HIR_EXPR_IDENT) return true;
         if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
@@ -13503,6 +13513,7 @@ static bool lent_subject_index_holdable(const IronHIR_Expr *e) {
         const IronHIR_Expr *list = e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
                                  : match_list_get(e) ? e->method_call.object : NULL;
         const Iron_Type *lt = list ? list->type : NULL;
+        if (lt && lt->kind == IRON_TYPE_VIEW) return true;      /* lent_subject_view_once */
         if (!lt || lt->kind != IRON_TYPE_ARRAY || !lt->array.elem) return false;
         bool split = lt->array.elem->kind == IRON_TYPE_INTERFACE && lt->array.size < 0 &&
                      !lt->array.is_bounded;
@@ -13510,6 +13521,60 @@ static bool lent_subject_index_holdable(const IronHIR_Expr *e) {
         e = list;
     }
     return false;
+}
+
+/* Whether the place of subject `e` is, or lies in, an element of a view,
+ * reached through fields, conversions, indexes and `get` of a list. */
+static bool subject_in_view(const IronHIR_Expr *e) {
+    for (int depth = 0; e && depth < 64; depth++) {
+        if (e->kind == IRON_HIR_EXPR_INDEX && e->index.array && e->index.array->type &&
+            e->index.array->type->kind == IRON_TYPE_VIEW)
+            return true;
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) e = e->field_access.object;
+        else if (e->kind == IRON_HIR_EXPR_CAST) e = e->cast.value;
+        else if (e->kind == IRON_HIR_EXPR_INDEX) e = e->index.array;
+        else if (match_list_get(e)) e = e->method_call.object;
+        else return false;
+    }
+    return false;
+}
+
+/* The subject `e` of a type match written with the view it goes through,
+ * and the index into it, each evaluated here into a binding of its own
+ * where they are not one already (#3172). `d.es.view()[f()].rows.get(1)`
+ * is then a place that only reads: the list `rows` can be read again to be
+ * pinned, and the `get` be written as the index it is (match_hold_place).
+ * NULL when the block ended on the way. */
+static IronHIR_Expr *lent_subject_view_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth) {
+    if (!e || depth > 64) return e;
+    IronHIR_Expr **base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? &e->field_access.object
+                        : e->kind == IRON_HIR_EXPR_CAST ? &e->cast.value
+                        : e->kind == IRON_HIR_EXPR_INDEX ? &e->index.array
+                        : match_list_get(e) ? &e->method_call.object : NULL;
+    if (!base || !*base) return e;
+    IronHIR_Expr *inner = *base, *ix = NULL;
+    if (e->kind == IRON_HIR_EXPR_INDEX && inner->type && inner->type->kind == IRON_TYPE_VIEW) {
+        ix = e->index.index;
+        if (inner->kind != IRON_HIR_EXPR_IDENT && !(inner = match_index_binding(ctx, inner)))
+            return NULL;
+        if (!match_index_is_simple(ix) && !(ix = match_index_binding(ctx, ix))) return NULL;
+        if (inner == *base && ix == e->index.index) return e;
+    } else {
+        inner = lent_subject_view_once(ctx, inner, depth + 1);
+        if (!inner) return NULL;
+        if (inner == *base) return e;
+    }
+    /* A copy: the nodes of the subject as written are not changed. */
+    IronHIR_Expr *copy = (IronHIR_Expr *)iron_arena_alloc(ctx->lir_arena, sizeof(IronHIR_Expr),
+                                                          _Alignof(IronHIR_Expr));
+    if (!copy) iron_oom_abort("hir_to_lir.c:lent_subject_view_once");
+    *copy = *e;
+    if (copy->kind == IRON_HIR_EXPR_FIELD_ACCESS) copy->field_access.object = inner;
+    else if (copy->kind == IRON_HIR_EXPR_CAST) copy->cast.value = inner;
+    else if (copy->kind == IRON_HIR_EXPR_METHOD_CALL) copy->method_call.object = inner;
+    else copy->index.array = inner;
+    if (ix) copy->index.index = ix;
+    return copy;
 }
 
 /* The subject of a type match that is read from a place and cannot be
@@ -13538,6 +13603,9 @@ static bool lent_subject_index_holdable(const IronHIR_Expr *e) {
  *     value that is copied, and every parameter of a function the compiler
  *     makes that is not a lambda), or that a lambda has captured;
  *   - a part of a view nothing is known to keep (view_vars value 4).
+ * An element of a view, or a part of one, is held at its address in the
+ * buffer the view is of (subject_place_held); the view and its index are
+ * evaluated once (lent_subject_view_once).
  * Lent without a hold of its own, with what the value owns kept from its
  * bytes ($lent_pin): a part of what a map lends (`m.get(k).shape`), where
  * the table is pinned for the block of the match
@@ -13628,6 +13696,7 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
          * needed. */
         if (subject_in_kept_parameter(ctx, subject)) map_lent = true;
     }
+    bool in_view = !map_lent && subject_in_view(subject);
     if (!map_lent) {
         IronHIR_VarId root = place_root_var(subject);
         ptrdiff_t vi = root != IRON_HIR_VAR_INVALID ? hmgeti(ctx->view_vars, root) : -1;
@@ -13640,12 +13709,12 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* Decided before anything is lowered: the index of a subject that
          * is not lent is not evaluated into a binding. */
         IronHIR_Expr *probe = subject;
-        bool computes = match_subject_computes_inner_index(probe);
+        bool computes = in_view || match_subject_computes_inner_index(probe);
         if (!computes) {
             IronHIR_Expr *place = match_hold_place(ctx, probe, 0);
             if (place) probe = place;
             probe = lent_subject_indexed(ctx, probe, 0);
-            if (operand_hold_kind(ctx, operand_keep_place(ctx, probe)) != HOLD_PLACE) {
+            if (!subject_place_held(ctx, probe)) {
                 /* A part of a local read through the view an arm of a type
                  * match on that local has of it: the local is held. */
                 if (!under_lent && !type_view_owner(ctx, subject, &cover)) return false;
@@ -13658,6 +13727,11 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     }
     if (cover && !hold_cover_place(ctx, cover, cover_place, span)) return false;
     if (!map_lent) {
+        if (in_view) {
+            IronHIR_Expr *once = lent_subject_view_once(ctx, subject, 0);
+            if (!once) return false;
+            subject = once;
+        }
         bool computes = match_subject_computes_inner_index(subject);
         if (computes) {
             IronHIR_Expr *once = match_subject_index_once(ctx, subject, 0);
@@ -13670,7 +13744,7 @@ static bool lower_lent_subject(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* (Not expected: lent_subject_index_holdable answers for the
          * subject as it is written with its indexes in bindings. Its
          * indexes are evaluated by now, so it is copied and dropped here.) */
-        unheld = operand_hold_kind(ctx, operand_keep_place(ctx, subject)) != HOLD_PLACE;
+        unheld = !subject_place_held(ctx, subject);
     }
     IronLIR_ValueId slot = emit_alloca_in_entry(ctx, type, iron_hir_var_name(ctx->hir, vid), span);
     hmput(ctx->var_alloca_map, vid, slot);

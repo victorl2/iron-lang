@@ -8253,6 +8253,12 @@ the end of an arm or by `return`, `break` or `continue`:
 The checker reports none of these: the programs are accepted with and
 without borrow checking.
 
+<!-- unreleased -->
+A subject read through a view (`match v[0]`, `match v[i].shape`,
+`match d.shapes.view()[0]`) is lent in the same way, where the array or the
+list keeps it. The view does not pin the list it is of.
+<!-- /unreleased -->
+
 A subject that is a part of the binding of an arm of a `match` around it
 (`match s { Slot.Full(h) -> match h.shape { ... } }`, `match o { Wrap(w)
 -> match w.shape { ... } }`) is lent in the same way, with the subject of

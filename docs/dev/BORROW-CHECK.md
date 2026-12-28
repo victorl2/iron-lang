@@ -8374,6 +8374,18 @@ the rest, which is then lowered as the copy it was:
   An optional place narrowed by a null check (`if l.sh != null { match
   l.sh`) is held as the optional, and the binding is the value in what the
   hold yields (`__type_held`).
+- *Held where a view reads it (#3172):* an element of a view, or a part of
+  one (`v[0]`, `v[i].shape`, `v[i].rows.get(1)`), at its address in the
+  buffer the view is of (`subject_place_held`, which asks
+  `operand_keep_kind` as the operand of a call is asked, #2999). Such a
+  subject was a copy that was dropped, because an index of a view has no
+  address `operand_place_has_address` knows. The view and its index are
+  evaluated once, into bindings of their own (`lent_subject_view_once`),
+  so that a list further on can be pinned by its name and a `get` be
+  written as an index. The list the view is of is not pinned, since a view
+  names none: the hold follows the element when that list grows, and a
+  value the list releases is parked for the arm, so an arm that clears or
+  replaces the list runs where it stops by the name of the list.
 - *Lent without a hold of its own,* because something else keeps the
   value where it lies. What the value owns is still kept from its bytes
   for the match (`$lent_pin`, ended by `DROP_ENTRY_LENT_UNPIN`), so a
@@ -8619,9 +8631,7 @@ bindings written before the match would:
   reading it again runs nothing.
 
 A view is not bound: the subject is read through it once. A `heap` object
-is not freed, as a binding of one is not (manual, 6.2). Not covered: an
-element of interface type of a view of an array, which is copied and dropped
-also where the view has a name (#3172).
+is not freed, as a binding of one is not (manual, 6.2).
 
 **An implementor that keeps the object in a list (#2433).** The subject
 of a type match was lent only where `iron_type_nocopy_part` answered,
