@@ -308,7 +308,7 @@ static bool honored_marker_on_line(Iron_FileMarkerGate *gate, const char *line,
 typedef struct { const char *start; bool marker; } SourceLine;
 typedef struct { uint32_t key, value; } LineEntry;
 typedef struct { char *key; LineEntry *lines; } FileEntry;
-typedef struct {
+typedef struct Iron_DiagSource {
     SourceLine *physical;
     FileEntry *files;
     LineEntry *any_file;  /* spans without a filename */
@@ -374,6 +374,35 @@ static uint32_t resolve_physical_line(SourceIndex *src, const char *filename,
     }
     uint32_t phys = lines ? hmget(lines, logical) : 0;
     return phys ? phys : logical;
+}
+
+Iron_DiagSource *iron_diag_source_open(const char *source_text) {
+    if (!source_text) return NULL;
+    SourceIndex *src = (SourceIndex *)calloc(1, sizeof(*src));
+    if (src) index_source(src, source_text);
+    return src;
+}
+
+void iron_diag_source_close(Iron_DiagSource *src) {
+    if (!src) return;
+    free_index(src);
+    free(src);
+}
+
+const char *iron_diag_source_line(Iron_DiagSource *src, const char *filename, uint32_t line,
+                                  size_t *len) {
+    if (!src || line == 0) return NULL;
+    uint32_t phys = line;
+    if (line > src->unnamed) {
+        ptrdiff_t i = filename ? shgeti(src->files, filename) : -1;
+        if (filename && i < 0) return NULL;
+        LineEntry *lines = filename ? src->files[i].lines : src->any_file;
+        phys = lines ? hmget(lines, line) : 0;
+    }
+    if (phys == 0 || phys > arrlenu(src->physical)) return NULL;
+    const char *p = src->physical[phys - 1].start;
+    *len = strcspn(p, "\n");
+    return p;
 }
 
 static bool physical_line_is_marker(const SourceIndex *src, uint32_t lineno) {
