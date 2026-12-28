@@ -16,6 +16,10 @@ many as `--cold`, and a command is stopped after 15 minutes. One thing runs at a
 whether a row counts: a build has to give the checksum Blood publishes for
 that edit, a test run has to pass, and the check of a changed signature has to
 fail in the package that uses it. A row that does not is reported as wrong.
+
+The development builds and the tests of Iron are made with `--dev`, without
+optimization as those of the other arms are. `--default-build` leaves it out.
+The command of each row is in the table that `--out` writes.
 """
 import argparse
 import json
@@ -103,9 +107,10 @@ class Arm:
     def command(self, kind):
         out = str(self.cache / "app")
         if self.name == "iron":
+            dev = [] if self.args.default_build else ["--dev"]
             return [str(self.args.iron)] + {
-                "check": ["check"], "build_dev": ["build"], "build_release": ["build", "--release"],
-                "test_all": ["test"], "test_leaf": ["test", "leaf_t0"]}[kind]
+                "check": ["check"], "build_dev": ["build", *dev], "build_release": ["build", "--release"],
+                "test_all": ["test", *dev], "test_leaf": ["test", *dev, "leaf_t0"]}[kind]
         if self.name == "blood":
             return [str(self.args.blood), "--db", str(self.cache / "db")] + {
                 "check": ["check"], "build_dev": ["build", "--dev", "app.main", "-o", out],
@@ -225,6 +230,8 @@ def main():
     ap.add_argument("--arms", default="iron", help="comma separated: iron, blood, cargo, go")
     ap.add_argument("--rows", help="comma separated names of rows (default: all nine)")
     ap.add_argument("--iron", type=lambda p: Path(p).resolve(), default=shutil.which("iron"))
+    ap.add_argument("--default-build", action="store_true",
+                    help="build and test Iron without --dev, so with the C optimized")
     ap.add_argument("--blood", type=lambda p: Path(p).resolve(), default=shutil.which("blood"))
     ap.add_argument("--blood-benchmarks", type=lambda p: Path(p).resolve())
     ap.add_argument("--work", type=lambda p: Path(p).resolve(), required=True)

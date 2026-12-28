@@ -1044,6 +1044,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     }
     /* --debug (#312): CodeView at /Od, the Windows form of the -g -O0
      * below; the PDB is requested at the end of the command line. */
+    if (opts.dev) argv_buf[ai++] = "/Od";
     if (opts.debug_info && !opts.release) {
         argv_buf[ai++] = "/Od";
         argv_buf[ai++] = "/Z7";
@@ -1091,6 +1092,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-fno-eliminate-unused-debug-types";
         argv_buf[ai++] = "-fno-omit-frame-pointer";
     }
+    /* --dev (#3514): the same program, compiled faster. */
+    if (opts.dev) argv_buf[ai++] = "-O0";
     /* IRON_CC_FLAGS: extra C compiler flags, after the ones above (so an
      * -O level here wins). For the differential fuzzer (tests/fuzz/
      * cg_fuzz.py), which builds the same program at every -O level, with
@@ -1795,6 +1798,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     } else {
         cc[ci++] = opts.release ? "-O2" : "-O3";
     }
+    if (opts.dev) cc[ci++] = "-O0";
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
     cc[ci++] = resource_inc;

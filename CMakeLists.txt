@@ -2135,6 +2135,18 @@ if(NOT WIN32)
         LABELS "integration"
         TIMEOUT 1200
     )
+    # --dev and `dev` in [build] of iron.toml (#3514).
+    add_test(
+        NAME test_dev_build
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/dev_build.py
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/integration
+    )
+    set_tests_properties(test_dev_build PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "dev_build OK"
+        PROCESSORS 2
+        TIMEOUT 1800
+    )
     # Skipping a test whose inputs are unchanged since it last passed
     # (#1560, docs/dev/test-result-cache.md): the build key and the fixture
     # runner's use of it. Each of the generated C, the runtime, the

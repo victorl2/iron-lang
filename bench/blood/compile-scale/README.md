@@ -19,8 +19,8 @@ generator and its edits are used for the other arms and are not copied here.
 
 | Row | Before it | What is timed |
 |---|---|---|
-| `cold_build_dev` | no caches | a development build |
-| `cold_build_release` | no caches | a release build |
+| `cold_build_dev` | no caches | a development build (`iron build --dev`) |
+| `cold_build_release` | no caches | a release build (`iron build --release`) |
 | `body_leaf_check` | checked | a constant in a private function of the last package, then a check |
 | `body_mid_check` | checked | the same in the middle package |
 | `sig_mid_break_check` | checked | a function of the middle package returns another type and its caller does not follow: the check has to fail there |
@@ -38,8 +38,11 @@ gives all files to the compiler as one text.
 
 ## What to know when reading the numbers
 
-- A development build of Iron is optimized (`-O3`);
-  those of the other three are not.
+- The development builds and the tests of Iron are made with `--dev`, which
+  compiles the C without optimization, as the other three do. A build without
+  a flag is optimized (`-O3`); `measure.py --default-build` measures that one
+  instead. A table has to say which of the two it shows, and `--out` records
+  the command of each row.
 - A cold build of Iron compiles its runtime too, about 5 s of processor time
   whatever the size. Cargo and Blood bring their standard library compiled; Go
   compiles its own.

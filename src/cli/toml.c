@@ -518,6 +518,15 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (!strcmp(key, "simd")) {
                 free(proj->simd);
                 proj->simd = extract_value(val_str);
+            } else if (!strcmp(key, "dev")) {
+                free(proj->dev);
+                proj->dev = extract_value(val_str);
+                const char *d = proj->dev;
+                if (!proj->error && (!d || (strcmp(d, "off") != 0 && strcmp(d, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "line %d: [build] dev must be \"off\" or \"on\"", lineno);
+                    proj->error = strdup(msg);
+                }
             }
         } else if (section == 2) {
             /* Legacy [dependencies]: remember the first real entry so the
@@ -654,6 +663,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->borrow_vouch_reasons);
     free(proj->target_cpu);
     free(proj->simd);
+    free(proj->dev);
     free(proj->ml_backend);
     free(proj->legacy_dep_name);
     /* [web] section (Phase 2 — WEB-MANIFEST-01) */

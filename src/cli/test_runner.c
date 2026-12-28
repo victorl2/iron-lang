@@ -132,7 +132,7 @@ bool iron_file_defines_main(const char *path) {
 
 /* ── iron_test ───────────────────────────────────────────────────────────── */
 
-int iron_test(const char *dir_path) {
+int iron_test(const char *dir_path, bool dev) {
     init_color();
 
     if (!dir_path) dir_path = ".";
@@ -222,6 +222,7 @@ int iron_test(const char *dir_path) {
             .run_args     = NULL,
             .run_arg_count = 0,
             .quiet        = true,
+            .dev          = dev,
             .borrow_audit = true
         };
         int build_ret = iron_build(file_path, tmp_binary, opts);
@@ -354,7 +355,7 @@ static int cpu_count(void) {
     return (int)n;
 }
 
-int iron_test_file(const char *source, const char *filter) {
+int iron_test_file(const char *source, const char *filter, bool dev) {
     init_color();
     const char *tmpdir = getenv("TMPDIR");
 #ifdef _WIN32
@@ -374,6 +375,7 @@ int iron_test_file(const char *source, const char *filter) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
+    opts.dev = dev;
     /* The program an unchanged package built the last time is run again;
      * the tests always run. */
     const char *kept = iron_result_cache_test_program();
