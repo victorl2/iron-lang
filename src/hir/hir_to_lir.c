@@ -11043,7 +11043,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         IronHIR_Expr *v = expr->null_check.value;
         PlaceHandle tested = tested_place_begin(ctx, v, span);
         IronLIR_ValueId val = lower_expr(ctx, v);
-        IronLIR_ValueId res = expr->kind == IRON_HIR_EXPR_IS_NULL
+        /* A value that is never null was evaluated for what that does. */
+        IronLIR_ValueId res = v && iron_hir_type_is_never_null(v->type)
+            ? iron_lir_const_bool(ctx->current_func, ctx->current_block,
+                                  expr->kind == IRON_HIR_EXPR_IS_NOT_NULL,
+                                  iron_type_make_primitive(IRON_TYPE_BOOL), span)->id
+            : expr->kind == IRON_HIR_EXPR_IS_NULL
             ? iron_lir_is_null(ctx->current_func, ctx->current_block, val, span)->id
             : iron_lir_is_not_null(ctx->current_func, ctx->current_block, val, span)->id;
         /* `w.upgrade() != null` tested a handle nothing owned afterwards:

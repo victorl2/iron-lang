@@ -558,7 +558,10 @@ that reads it no more goes on. Where the callee gives the value on by
 value, or calls a method of it, the place must keep a value until that
 call returns: leaving it null stops the program at the write, as for a
 `var` parameter.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
-(`W0616`): the answer is known before the program runs.
+(`W0616`): the answer is known before the program runs.<!-- unreleased --> The value is
+evaluated all the same: `xs.pop() != null` takes the last element, and
+`m.get(k) != null` stops the program when the key is missing. A function
+value (`func() -> Void`) is never null; `m.find(k)` gives an optional one.<!-- /unreleased -->
 
 ```iron
 func find(xs: [Int], target: Int) -> Int? {
