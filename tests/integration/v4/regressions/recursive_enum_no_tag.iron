@@ -1,0 +1,132 @@
+-- An enum of two variants, one without payload and one with a payload of the
+-- enum itself, is kept without a tag (#3480). The shapes that read or write
+-- which variant a value is: the variant with the payload first or last, the
+-- recursive payload first or last, other payloads that own memory, generics,
+-- optionals, tuples, lists, maps, objects, equality, names and copies.
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+enum Chain {
+    Link(String, [Int], Chain),
+    End,
+}
+
+enum Stack[T] {
+    Nothing,
+    Cell(T, Stack[T]),
+}
+
+object Probe {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { println("end of {self.name}") }
+}
+
+enum Watch {
+    Off,
+    On(Probe, Watch),
+}
+
+object Garden {
+    var tree: Tree
+    var spare: Tree?
+    init(tree: Tree) {
+        self.tree = tree
+        self.spare = null
+    }
+}
+
+func full(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Empty }
+    return Tree.Node(full(depth - 1), full(depth - 1))
+}
+
+func count(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> return 1 + count(l) + count(r)
+    }
+}
+
+func total(c: Chain) -> Int {
+    match c {
+        Chain.Link(name, nums, rest) -> return name.len() + nums.sum() + total(rest)
+        Chain.End -> return 0
+    }
+}
+
+func chain(n: Int) -> Chain {
+    var c = Chain.End
+    for k in range(n) {
+        c = Chain.Link("a name that needs memory {k}", [k, k + 1], c)
+    }
+    return c
+}
+
+func height[T](s: Stack[T]) -> Int {
+    match s {
+        Stack.Nothing -> return 0
+        Stack.Cell(_, rest) -> return 1 + height(rest)
+    }
+}
+
+func watch(n: Int) -> Watch {
+    if n == 0 { return Watch.Off }
+    return Watch.On(Probe("probe {n}"), watch(n - 1))
+}
+
+func find(depth: Int) -> Tree? {
+    if depth < 0 { return null }
+    return full(depth)
+}
+
+func main() {
+    var t = full(3)
+    println("{t} {count(t)} {Tree.Empty}")
+    val kept = t.copy()
+    t = Tree.Empty
+    println("{t} {count(t)} {count(kept)} {t == Tree.Empty} {kept == Tree.Empty} {kept == full(3)} {kept != full(2)}")
+    t = Tree.Node(Tree.Empty, full(1))
+    println("{t == Tree.Node(Tree.Empty, full(1))} {count(t)}")
+
+    var c = chain(4)
+    println("{c} {total(c)}")
+    c = Chain.End
+    println("{c} {total(c)}")
+
+    val s = Stack.Cell("one text of more than sixteen bytes", Stack.Cell("two", Stack.Nothing))
+    val none: Stack[Int] = Stack.Nothing
+    println("{height(s)} {height(none)}")
+
+    var g = Garden(full(2))
+    println("{count(g.tree)} {g.spare == null}")
+    g.spare = full(1)
+    if g.spare != null { println("{g.spare}") }
+    g.tree = Tree.Empty
+    println("{g.tree} {count(g.tree)}")
+
+    var many: [Tree] = [Tree.Empty, full(1), full(2)]
+    many.push(Tree.Empty)
+    many[0] = full(3)
+    many[2] = Tree.Empty
+    for x in many { println("{x} {count(x)}") }
+
+    var named = Map[String, Tree]()
+    named.put("empty", Tree.Empty)
+    named.put("full", full(2))
+    println("{count(named.get("full"))} {named.get("empty")}")
+
+    val (one, two) = (full(1), Tree.Empty)
+    println("{one} {two}")
+    val a = find(2)
+    val b = find(-1)
+    println("{a} {b == null}")
+
+    var w = watch(3)
+    println("{w}")
+    w = Watch.Off
+    println("{w}")
+    w = watch(1)
+}
