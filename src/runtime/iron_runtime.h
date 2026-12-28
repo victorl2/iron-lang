@@ -40,11 +40,18 @@
  * (byval) to a recursive call while the caller still reads its own copy
  * after the call (clang 18 and 23 at -O1 and above; a call whose result is
  * unused is enough). A function that calls itself with such arguments is
- * marked to opt out. */
+ * marked to opt out. A struct passed in registers is not byval, and its
+ * function keeps the loop; IRON_NO_TRE_WASM is for one that only WebAssembly
+ * passes in memory (emit_func_tre in emit_c.c). */
 #if defined(__clang__)
 #define IRON_NO_TRE __attribute__((disable_tail_calls))
 #else
 #define IRON_NO_TRE
+#endif
+#if defined(__wasm__)
+#define IRON_NO_TRE_WASM IRON_NO_TRE
+#else
+#define IRON_NO_TRE_WASM
 #endif
 
 /* ── Debug traps: a panic stops the debugger on the Iron line (#388) ───────
