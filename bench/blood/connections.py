@@ -67,7 +67,7 @@ class Measured:
 
     def wait(self):
         _, status, used = os.wait4(self.pid, 0)
-        sample = {name: int(sum(map(threads._read_counter, fds))) for name, fds in self.counters.items()}
+        sample = {name: threads._read_counters(fds) for name, fds in self.counters.items()}
         sample.update(user_ms=round(used.ru_utime * 1e3), sys_ms=round(used.ru_stime * 1e3))
         return status, sample
 
