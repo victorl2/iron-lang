@@ -78,6 +78,41 @@ void test_string_equals_different_length(void) {
     TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
 }
 
+/* The lengths are compared where the texts are (#3457): the answer is that of
+ * the function for every pair of lengths around the inline limit, for texts
+ * that differ in the first or the last byte, and for an empty text whose
+ * other bytes are not zero. */
+void test_string_equals_inline_is_the_function(void) {
+    static const size_t lens[] = { 0, 1, 22, 23, 24, 25, 60 };
+    char bytes[64];
+    memset(bytes, 'a', sizeof bytes);
+    for (size_t i = 0; i < sizeof lens / sizeof *lens; i++) {
+        for (size_t j = 0; j < sizeof lens / sizeof *lens; j++) {
+            Iron_String a = iron_string_from_cstr(bytes, lens[i]);
+            Iron_String b = iron_string_from_cstr(bytes, lens[j]);
+            TEST_ASSERT_EQUAL(lens[i] == lens[j], iron_string_equals(&a, &b));
+            TEST_ASSERT_EQUAL((iron_string_equals)(&a, &b), iron_string_equals(&a, &b));
+            iron_string_release(&b);
+            if (lens[j] == 0) {
+                memset(&b, 0x7e, sizeof b);
+                b.sso.len = 0;
+                b.heap.flags = 0;
+                TEST_ASSERT_EQUAL(lens[i] == 0, iron_string_equals(&a, &b));
+            } else {
+                size_t at[2] = { 0, lens[j] - 1 };
+                for (int k = 0; k < 2; k++) {
+                    bytes[at[k]] = 'b';
+                    b = iron_string_from_cstr(bytes, lens[j]);
+                    bytes[at[k]] = 'a';
+                    TEST_ASSERT_FALSE(iron_string_equals(&a, &b));
+                    iron_string_release(&b);
+                }
+            }
+            iron_string_release(&a);
+        }
+    }
+}
+
 void test_concat_sso(void) {
     Iron_String a   = iron_string_from_cstr("hello", 5);
     Iron_String b   = iron_string_from_cstr(" world", 6);
@@ -628,6 +663,7 @@ int main(void) {
     RUN_TEST(test_string_equals_same);
     RUN_TEST(test_string_equals_different);
     RUN_TEST(test_string_equals_different_length);
+    RUN_TEST(test_string_equals_inline_is_the_function);
     RUN_TEST(test_concat_sso);
     RUN_TEST(test_concat_heap);
     RUN_TEST(test_intern_deduplicates);
