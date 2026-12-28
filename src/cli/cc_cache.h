@@ -35,6 +35,9 @@ typedef struct {
                              (plus its path when key_path), compiled without
                              waiting on other builds, and its own path is not
                              a dependency */
+    const char *whole;    /* program only: the C file this is a unit of
+                             (c_units.h), or NULL; the build key then has the
+                             content of every unit */
     bool key_path;        /* program only: the path is part of the key (it is
                              not a fresh temporary name) */
     char obj[4400];       /* out: the object to link */

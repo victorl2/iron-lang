@@ -791,6 +791,11 @@ static const IronCcUnit *key_program(const IronCcUnit *units, int n) {
     return NULL;
 }
 
+/* The program's C as the command names it. */
+static const char *program_path(const IronCcUnit *program) {
+    return program->whole ? program->whole : program->src;
+}
+
 static bool is_regular(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISREG(st.st_mode);
@@ -799,7 +804,8 @@ static bool is_regular(const char *path) {
 /* The command: compiler, host, environment and every argument, with the
  * output's name left out and the program's C taken by content. */
 static bool command_key(const char *clang, const char *const *argv, int argc,
-                        const char *output, const IronCcUnit *program, char out[33]) {
+                        const char *output, const IronCcUnit *units, int n, char out[33]) {
+    const IronCcUnit *program = key_program(units, n);
     IlspSha256Ctx c;
     ilsp_sha256_init(&c);
     h_str(&c, CC_KEY_MAGIC);
@@ -816,15 +822,24 @@ static bool command_key(const char *clang, const char *const *argv, int argc,
     for (int i = 1; i < argc; i++) {
         if (argv[i] == output || strcmp(argv[i], output) == 0) {
             h_str(&c, "\x01(output)");
-        } else if (program && strcmp(argv[i], program->src) == 0) {
+        } else if (program && strcmp(argv[i], program_path(program)) == 0) {
             uint8_t d[32];
-            if (!file_digest(program->src, d)) return false;
+            if (!file_digest(program_path(program), d)) return false;
             h_str(&c, "\x01(program)");
             ilsp_sha256_update(&c, d, 32);
             h_str(&c, program->key_path ? program->src : "");
         } else {
             h_str(&c, argv[i]);
         }
+    }
+    /* A program cut into units is another program than the same C in one
+     * file, and how it is cut depends on the compiler and IRON_C_UNITS. */
+    for (int i = 0; i < n; i++) {
+        uint8_t d[32];
+        if (!units[i].program || !units[i].whole) continue;
+        if (!file_digest(units[i].src, d)) return false;
+        h_str(&c, "\x01(unit)");
+        ilsp_sha256_update(&c, d, 32);
     }
     h_str(&c, "--env--");
     for (int i = 0; k_env[i]; i++) {
@@ -858,7 +873,7 @@ static bool final_key(const char *ckey, const char *const *argv, int argc, const
         if (strcmp(a, "-L") == 0 && i + 1 < argc) { arrput(ldirs, argv[++i]); continue; }
         if (strncmp(a, "-L", 2) == 0) { arrput(ldirs, a + 2); continue; }
         if (a == output || strcmp(a, output) == 0) continue;
-        if (program && strcmp(a, program->src) == 0) continue;
+        if (program && strcmp(a, program_path(program)) == 0) continue;
         if (a[0] != '-') {
             if (is_regular(a)) ok = h_file(&c, a);
             continue;
@@ -964,7 +979,7 @@ bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char 
     char ckey[33], mpath[CC_PATH];
     char **deps = NULL;
     memo_begin();
-    bool ok = command_key(clang, argv, argc, output, program, ckey) &&
+    bool ok = command_key(clang, argv, argc, output, units, n, ckey) &&
               snprintf(mpath, sizeof(mpath), "%s/%s.deps", key_dir, ckey) < (int)sizeof(mpath) &&
               read_key_manifest(mpath, &deps);
     if (ok) ok = final_key(ckey, argv, argc, output, program, deps, key);
@@ -1007,7 +1022,7 @@ bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char
     char ckey[33];
     char **deps = NULL;
     memo_begin();
-    bool ok = command_key(clang, argv, argc, output, program, ckey);
+    bool ok = command_key(clang, argv, argc, output, units, n, ckey);
     /* What each compilation read: the manifest beside the unit's object,
      * taken only when it still describes that object. */
     for (int i = 0; i < n && ok; i++) {
