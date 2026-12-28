@@ -1,0 +1,22 @@
+-- Print the emails of active accounts whose score is at least 0.9.
+import io
+import json
+import os
+
+func main(args: [String]) {
+    val text = IO.read_file(args[0]).expect("cannot read accounts")
+    val accounts = Json.parse(text).expect("invalid JSON")
+    match accounts.node {
+        JsonNode.Arr(rows) -> {
+            for row in rows {
+                val active = row.get_bool("active")
+                val score = row.get_float("score")
+                if active != null and active and score != null and score >= 0.9 {
+                    val email = row.get_string("email")
+                    if email != null { println(email) }
+                }
+            }
+        }
+        else -> OS.exit(1)
+    }
+}
