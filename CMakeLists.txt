@@ -2790,6 +2790,19 @@ if(NOT WIN32)
         set_tests_properties(test_iface_list_reverse PROPERTIES
             LABELS "integration;borrow" TIMEOUT 1800 PROCESSORS 4)
     endif()
+    # A list of a library's objects that a library function returns
+    # (#2967): each program of tests/integration/library_object_lists
+    # releases its elements as the one-source build does, in four builds
+    # under valgrind.
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_object_lists_memcheck
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/library_object_lists_memcheck.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_library_object_lists_memcheck PROPERTIES
+            LABELS "integration;memcheck" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "library_object_lists_memcheck (OK|SKIPPED)")
+    endif()
     # A `pub var` field given a new value is set in place (#2880): the
     # programs of tests/integration/pub_var_store, with and without `pub`,
     # and linked to a library whose methods replace the field, print their

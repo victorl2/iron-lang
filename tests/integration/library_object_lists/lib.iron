@@ -1,0 +1,61 @@
+pub object Row {
+    pub var xs: [Int]
+    pub init(i: Int) { self.xs = [i, i] }
+    drop { println("drop row {self.xs[0]}") }
+}
+pub object Plain {
+    pub var k: Int
+    pub init(i: Int) { self.k = i }
+    drop { println("drop plain {self.k}") }
+}
+pub object Name {
+    pub var s: String
+    pub init(i: Int) { self.s = "a name that is longer than the inline bytes {i}" }
+}
+pub object Hold {
+    pub var a: Row
+    pub var s: String
+    pub var ys: [Row]
+    pub init(i: Int) {
+        self.a = Row(i)
+        self.s = "a string that is longer than the inline bytes {i}"
+        self.ys = [Row(i + 1)]
+    }
+}
+pub nocopy object Token {
+    pub var k: Int
+    pub init(i: Int) { self.k = i }
+    drop { println("drop token {self.k}") }
+}
+pub enum Item {
+    Full(Row),
+    Empty
+}
+pub object Table {
+    pub var rows: [Row]
+    pub init(i: Int) { self.rows = [Row(i), Row(i + 1)] }
+}
+pub func rows(i: Int) -> [Row] { return [Row(i), Row(i + 1)] }
+pub func plains(i: Int) -> [Plain] { return [Plain(i), Plain(i + 1)] }
+pub func names(i: Int) -> [Name] { return [Name(i), Name(i + 1)] }
+pub func holds(i: Int) -> [Hold] { return [Hold(i)] }
+pub func tokens(i: Int) -> [Token] {
+    var ts: [Token] = []
+    ts.push(Token(i))
+    ts.push(Token(i + 1))
+    return ts
+}
+pub func items(i: Int) -> [Item] { return [Item.Full(Row(i)), Item.Empty] }
+pub func nested(i: Int) -> [[Row]] { return [[Row(i)], [Row(i + 1)]] }
+pub func maybe_rows(i: Int) -> [Row]? {
+    if i > 0 { return [Row(i)] }
+    return null
+}
+pub func pair(i: Int) -> (Int, [Row]) { return (i, [Row(i)]) }
+pub func handles(i: Int) -> [shared Row] { return [shared Row(i)] }
+pub func total(rs: [Row]) -> Int {
+    var t = 0
+    for r in rs { t += r.xs[0] }
+    return t
+}
+pub func bump(var rs: [Row]) { rs[0] = Row(1000) }
