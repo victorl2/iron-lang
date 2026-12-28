@@ -1,0 +1,26 @@
+12
+1 4 7 |
+24
+kept 2 4
+112
+m 3 8
+r 12
+par 9
+8 9 |
+3 2 |
+1 40 drop 40
+| temp
+drop 40
+drop 40
+1
+1 4 7 |
+24
+kept 2 4
+112
+m 3
+empty 0
+drop 7
+drop 7
+drop 7
+drop 7
+drop 9

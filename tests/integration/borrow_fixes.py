@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+import diag_json
+
 # Traps with at least one verified fix (#1153: 82 before the candidates
 # from the path's events). Fewer is a regression of the fix finders.
 FLOOR = 139
@@ -33,10 +35,15 @@ def check(ironc, path, cwd):
     p = subprocess.run([ironc, "check", "--format=json", path], cwd=cwd,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     try:
-        return json.loads(p.stdout.decode())
+        return diag_json.parse(p.stdout.decode())
     except ValueError:
         sys.stderr.write(p.stdout.decode() + p.stderr.decode())
         raise
+
+
+def borrow_fixes(d):
+    """Those the borrow checker verified."""
+    return diag_json.fixes(d) if d.get("rule") else []
 
 
 def errors(report):
@@ -45,19 +52,7 @@ def errors(report):
 
 
 def apply(text, edits):
-    data = text.encode()
-    starts = [0]
-    for i, b in enumerate(data):
-        if b == 10:
-            starts.append(i + 1)
-    starts.append(len(data))
-
-    def off(line, col):
-        return starts[line - 1] + col - 1
-    for e in sorted(edits, key=lambda e: (e["line"], e["col"]), reverse=True):
-        a, b = off(e["line"], e["col"]), off(e["end_line"], e["end_col"])
-        data = data[:a] + e["new_text"].encode() + data[b:]
-    return data.decode()
+    return diag_json.apply(text.encode(), edits).decode()
 
 
 def main():
@@ -85,7 +80,7 @@ def main():
         text = open(src).read()
         got = False
         for d in report["diagnostics"]:
-            for fix in d.get("fixes", []):
+            for fix in borrow_fixes(d):
                 offered += 1
                 got = True
                 fixed = os.path.join(work, name)
@@ -98,7 +93,7 @@ def main():
                                                                 sorted(after.elements())))
         if got:
             with_fix += 1
-            by_code[next(d["code"] for d in report["diagnostics"] if d.get("fixes"))] += 1
+            by_code[next(d["code"] for d in report["diagnostics"] if borrow_fixes(d))] += 1
     print("traps: %d, with a verified fix: %d (%.0f%%), fixes offered: %d" %
           (len(traps), with_fix, 100.0 * with_fix / max(1, len(traps)), offered))
     print("by code: " + ", ".join("%s %d" % kv for kv in sorted(by_code.items())))
