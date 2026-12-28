@@ -4115,6 +4115,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT IRON_ENABLE_SANITIZERS)
         COMMAND bash ${CMAKE_SOURCE_DIR}/tests/raylib/run.sh $<TARGET_FILE:ironc> examples)
     set_tests_properties(test_raylib_nowindow test_raylib_window test_raylib_examples PROPERTIES
         LABELS "integration;raylib" SKIP_RETURN_CODE 77 TIMEOUT 900 PROCESSORS 2)
+    # What --target=web makes of a frame loop, run on this machine (#3161).
+    add_test(NAME test_raylib_web
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/raylib/run_web.sh $<TARGET_FILE:ironc> $<TARGET_FILE_DIR:raylib_headless>)
+    set_tests_properties(test_raylib_web PROPERTIES LABELS "integration;raylib" TIMEOUT 900 PROCESSORS 2)
 endif()
 
 if(UNIX)

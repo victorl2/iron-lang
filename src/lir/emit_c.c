@@ -2087,7 +2087,8 @@ static const char *emit_vid_global_slot(IronLIR_Func *fn, IronLIR_ValueId vid) {
     if ((ptrdiff_t)vid >= arrlen(fn->value_table)) return NULL;
     IronLIR_Instr *in = fn->value_table[vid];
     if (!in || in->kind != IRON_LIR_ALLOCA) return NULL;
-    return in->alloca.global_name;
+    /* (The static of a web frame is written as a local, see the ALLOCA arm.) */
+    return in->alloca.frame_static ? NULL : in->alloca.global_name;
 }
 
 static const char *emit_local_decl_type(IronLIR_Func *fn, IronLIR_Instr *instr,
@@ -4851,7 +4852,7 @@ static void emit_place_gen(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                 (unsigned)in->alloca.reference_param - 1, emit_scope_gen(fn, g_addr_scope));
             return;
         }
-        if (in->alloca.is_boxed && !in->alloca.global_name) {
+        if (in->alloca.is_boxed && (!in->alloca.global_name || in->alloca.frame_static)) {
             iron_strbuf_appendf(sb, "iron_cell_ptr_gen((void *)%s_box)", emit_vname(vid));
             return;
         }
@@ -9422,6 +9423,24 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             else
                 iron_strbuf_appendf(sb, "#define %s (*%s)\n", emit_vname(instr->id),
                                     emit_vname(instr->alloca.reference_param));
+            arrput(ctx->boxed_vids, instr->id);
+            break;
+        }
+        /* A local of `main` that outlives it on the web target: a static,
+         * declared where it is first named, behind the name of the local. */
+        if (instr->alloca.frame_static) {
+            const char *name = instr->alloca.global_name;
+            const char *c_type = emit_local_decl_type(fn, instr, type, ctx);
+            const char *vn = emit_vname(instr->id);
+            if (shgeti(ctx->mono_registry, name) < 0) {
+                shput(ctx->mono_registry, (char *)name, true);
+                iron_strbuf_appendf(&ctx->global_consts, "static %s %s%s;\n", c_type,
+                                    instr->alloca.is_boxed ? "*" : "", name);
+            }
+            if (instr->alloca.is_boxed)
+                iron_strbuf_appendf(sb, "#define %s_box %s\n#define %s (*%s_box)\n", vn, name, vn, vn);
+            else
+                iron_strbuf_appendf(sb, "#define %s %s\n", vn, name);
             arrput(ctx->boxed_vids, instr->id);
             break;
         }
@@ -18646,10 +18665,10 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     }
 }
 
-void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced) {
+void emit_defined_func_prototypes(EmitCtx *ctx) {
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
-        if (fn && !fn->is_extern && fn != replaced) emit_func_signature(&ctx->prototypes, fn, ctx, true);
+        if (fn && !fn->is_extern) emit_func_signature(&ctx->prototypes, fn, ctx, true);
     }
 }
 
@@ -20192,8 +20211,10 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                      * static — the scope-exit _free must NOT run (freeing
                      * the buffer the global now points at was observed as
                      * garbage reads after __iron_module_init returned). */
+                    IronLIR_Instr *to = emit_def_instr(fn, instr->store.ptr);
                     if (vi >= 0 &&
-                        emit_vid_global_slot(fn, instr->store.ptr)) {
+                        (emit_vid_global_slot(fn, instr->store.ptr) ||
+                         (to && to->kind == IRON_LIR_ALLOCA && to->alloca.frame_static))) {
                         hmput(ctx->opt_info->escaped_heap_ids,
                               ha_pre[vi].value, true);
                         continue;
@@ -21806,7 +21827,13 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     emit_set_lent_parameters(NULL, NULL);
     /* The value names of boxed slots (#210) are function-local macros. */
     for (ptrdiff_t bi = 0; bi < arrlen(ctx->boxed_vids); bi++)
-        iron_strbuf_appendf(sb, "#undef %s\n", emit_vname(ctx->boxed_vids[bi]));
+    {
+        const char *vn = emit_vname(ctx->boxed_vids[bi]);
+        const IronLIR_Instr *slot = emit_def_instr(fn, ctx->boxed_vids[bi]);
+        iron_strbuf_appendf(sb, "#undef %s\n", vn);
+        if (slot && slot->kind == IRON_LIR_ALLOCA && slot->alloca.frame_static && slot->alloca.is_boxed)
+            iron_strbuf_appendf(sb, "#undef %s_box\n", vn);
+    }
     arrsetlen(ctx->boxed_vids, 0);
     iron_strbuf_appendf(sb, "\n");
 
@@ -22176,39 +22203,41 @@ static void emit_library_init(EmitCtx *ctx) {
     iron_strbuf_appendf(sb, "}\n");
 }
 
+/* Module-global lifecycle (2026-07 remediation):
+ *   __iron_module_init   — runs every referenced top-level binding's
+ *                          initializer in DECLARATION order, after
+ *                          iron_runtime_init and BEFORE Iron_main,
+ *                          so init side effects precede main's first
+ *                          statement and run exactly once.
+ *   __iron_module_deinit — synthesized only when some global owns a
+ *                          droppable/rc resource; releases in REVERSE
+ *                          declaration order after Iron_main returns
+ *                          (module-scope DROP-02 mirror), before
+ *                          runtime shutdown and before any atexit
+ *                          handler (e.g. the debug rc leak dump).
+ *                          Not reached on panic/abort paths — no
+ *                          drop guarantees exist on panic. */
+void emit_program_enter(Iron_StrBuf *sb, const IronLIR_Module *module) {
+    iron_strbuf_appendf(sb, "    iron_runtime_init(argc, argv);\n");
+    emit_library_init_calls(sb, module);
+    if (module->global_count > 0) iron_strbuf_appendf(sb, "    __iron_module_init();\n");
+}
+
+void emit_program_exit(Iron_StrBuf *sb, const IronLIR_Module *module) {
+    /* The globals are released only when no task is still running: one
+     * that is, is stopped with the program and reads them until then
+     * (#1929). */
+    if (module_has_deinit(module))
+        iron_strbuf_appendf(sb, "    if (!iron_runtime_tasks_running()) __iron_module_deinit();\n");
+    emit_library_exit_call(sb, module);
+    iron_strbuf_appendf(sb, "    iron_runtime_shutdown();\n");
+}
+
 void emit_program_main(EmitCtx *ctx) {
     const IronLIR_Module *module = ctx->module;
-    /* Module-global lifecycle (2026-07 remediation):
-     *   __iron_module_init   — runs every referenced top-level binding's
-     *                          initializer in DECLARATION order, after
-     *                          iron_runtime_init and BEFORE Iron_main,
-     *                          so init side effects precede main's first
-     *                          statement and run exactly once.
-     *   __iron_module_deinit — synthesized only when some global owns a
-     *                          droppable/rc resource; releases in REVERSE
-     *                          declaration order after Iron_main returns
-     *                          (module-scope DROP-02 mirror), before
-     *                          runtime shutdown and before any atexit
-     *                          handler (e.g. the debug rc leak dump).
-     *                          Not reached on panic/abort paths — no
-     *                          drop guarantees exist on panic. */
-    bool has_module_deinit = false;
-    for (int di = 0; di < module->func_count; di++) {
-        if (module->funcs[di] && module->funcs[di]->name &&
-            strcmp(module->funcs[di]->name, "__iron_module_deinit") == 0) {
-            has_module_deinit = true;
-            break;
-        }
-    }
     iron_strbuf_appendf(&ctx->main_wrapper,
                          "int main(int argc, char** argv) {\n");
-    iron_strbuf_appendf(&ctx->main_wrapper,
-                         "    iron_runtime_init(argc, argv);\n");
-    emit_library_init_calls(&ctx->main_wrapper, module);
-    if (module->global_count > 0) {
-        iron_strbuf_appendf(&ctx->main_wrapper,
-                             "    __iron_module_init();\n");
-    }
+    emit_program_enter(&ctx->main_wrapper, module);
     /* `func main(args: [String])` receives the command-line arguments
      * after the program name; main borrows the list, freed here. */
     bool main_takes_args = false;
@@ -22228,16 +22257,7 @@ void emit_program_main(EmitCtx *ctx) {
         iron_strbuf_appendf(&ctx->main_wrapper,
                              "    Iron_main();\n");
     }
-    /* The globals are released only when no task is still running: one
-     * that is, is stopped with the program and reads them until then
-     * (#1929). */
-    if (has_module_deinit) {
-        iron_strbuf_appendf(&ctx->main_wrapper,
-                             "    if (!iron_runtime_tasks_running()) __iron_module_deinit();\n");
-    }
-    emit_library_exit_call(&ctx->main_wrapper, module);
-    iron_strbuf_appendf(&ctx->main_wrapper,
-                         "    iron_runtime_shutdown();\n");
+    emit_program_exit(&ctx->main_wrapper, module);
     iron_strbuf_appendf(&ctx->main_wrapper,
                          "    return 0;\n");
     iron_strbuf_appendf(&ctx->main_wrapper, "}\n");
@@ -22269,6 +22289,17 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                             Iron_IfaceRegistry *iface_reg,
                             bool warn_fusion_break,
                             bool report_compression) {
+    return emit_module(module, arena, diags, opt_info, iface_reg, warn_fusion_break,
+                       report_compression, NULL);
+}
+
+const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
+                        Iron_DiagList *diags,
+                        IronLIR_OptimizeInfo *opt_info,
+                        Iron_IfaceRegistry *iface_reg,
+                        bool warn_fusion_break,
+                        bool report_compression,
+                        const EmitTarget *target) {
     if (!module) return NULL;
     if (diags && diags->error_count > 0) return NULL;
     emit_plan_func_renames(module);
@@ -22308,6 +22339,7 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     /* ── Phase 1: Includes ───────────────────────────────────────────────── */
     /* --debug: a panic raised by a check stops an attached debugger on the
      * Iron line (#388; IRON_DEBUG_TRAPS in iron_runtime.h). */
+    if (target) target->emit_includes(&ctx);
     if (g_emit_line_directives)
         iron_strbuf_appendf(&ctx.includes, "#define IRON_DEBUG_TRAPS 1\n");
     iron_strbuf_appendf(&ctx.includes,
@@ -22554,6 +22586,14 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
                                 hmput(escaped, vid_origin[vi].value, true);
                             }
                         }
+                    }
+                    /* The static of a web frame is a split list to every
+                     * other function that names it. */
+                    if (in2->kind == IRON_LIR_STORE) {
+                        IronLIR_Instr *to = emit_def_instr(fn, in2->store.ptr);
+                        ptrdiff_t vi = hmgeti(vid_origin, in2->store.value);
+                        if (vi >= 0 && to && to->kind == IRON_LIR_ALLOCA && to->alloca.frame_static)
+                            hmput(escaped, vid_origin[vi].value, true);
                     }
                     /* Also check RETURN, SET_FIELD, MAKE_CLOSURE */
                     if (in2->kind == IRON_LIR_RETURN && !in2->ret.is_void) {
@@ -22831,11 +22871,10 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     emit_resolve_resource_calls(&ctx);
 
     /* ── Phase 3: Function prototypes ────────────────────────────────────── */
-    emit_defined_func_prototypes(&ctx, NULL);
+    emit_defined_func_prototypes(&ctx);
 
     /* Auto-generate C prototypes for extern functions whose parameter types
-     * are resolved. Shared with emit_web_module so the web target also
-     * declares raylib and other C library bindings. */
+     * are resolved. */
     emit_extern_prototypes(&ctx);
 
     /* Phase 61 B: Auto-generate prototypes for foreign-method stubs in
@@ -22941,7 +22980,9 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     }
 
     /* ── Phase 5: main() wrapper ──────────────────────────────────────────── */
-    if (has_main && !module->test_mode) {
+    if (target) {
+        target->emit_main(&ctx);
+    } else if (has_main && !module->test_mode) {
         emit_program_main(&ctx);
     }
     if (g_emit_library_package && !has_main && !module->test_mode) {
@@ -22960,7 +23001,8 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     /* ── Concatenate all sections ─────────────────────────────────────────── */
     Iron_StrBuf output = iron_strbuf_create(8192);
 
-    iron_strbuf_appendf(&output, "/* Generated by Iron compiler (IR backend) */\n\n");
+    iron_strbuf_appendf(&output, "/* Generated by Iron compiler (%s) */\n\n",
+                        target ? target->name : "IR backend");
     iron_strbuf_append(&output, iron_strbuf_get(&ctx.includes),
                         ctx.includes.len);
     emit_split_order_defines(&ctx, &output);

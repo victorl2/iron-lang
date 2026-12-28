@@ -14523,6 +14523,45 @@ assets = ["assets/sprites.png"]  # files preloaded into the virtual FS
 
 A web program cannot `await` (`E0501`) and must drive its frame loop from
 `main` with a single canonical `while` loop (`E0700` to `E0703`).
+<!-- unreleased -->
+The canonical loop is `while not Window.should_close() { ... }`:
+
+```iron
+import raylib
+
+func main() {
+    Window.init(800, 450, "frames")
+    var frames = 0
+    while not Window.should_close() {
+        frames += 1
+        Draw.begin()
+        Draw.clear(RAYWHITE)
+        Draw.text("frame {frames}", 20, 20, 20, DARKGRAY)
+        Draw.end()
+    }
+    println("closed after {frames} frames")
+}
+```
+
+A page has to give the thread back to the browser after each frame, so the
+compiler makes a function of one round of that loop, which the browser calls
+for each frame, and keeps the locals of `main` between the calls. The program
+means what it means natively: `break`, `continue` and `return` work in the
+loop, what follows the loop runs when the loop ends, and the `drop` blocks run
+where they do natively. A loop that asks `Window.should_close()` in another
+way would never give the thread back, and is an error:
+
+- a second frame loop (`E0700`);
+- another condition, such as `while not done and not Window.should_close()`,
+  or a condition or body that asks through a function (`E0701`): the other
+  condition goes into the body as `if done { break }`;
+- the loop inside another loop, inside an `in arena` block, or inside a block
+  with a local that a checked pointer refers to (`E0702`);
+- the loop in another function than `main` (`E0703`).
+
+A page is never asked to close, so the loop ends only by its own `break` or
+`return`.
+<!-- /unreleased -->
 
 ### 10.6 The backend
 

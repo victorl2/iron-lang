@@ -823,9 +823,23 @@ void emit_func_body(EmitCtx *ctx, IronLIR_Func *fn);
  * initialized static, or for constant data a `static const` with its
  * initializer. Shared by the native and web emitters. */
 void emit_module_global_decl(Iron_StrBuf *sb, EmitCtx *ctx, const IronLIR_Global *g);
-void emit_defined_func_prototypes(EmitCtx *ctx, const IronLIR_Func *replaced);
+void emit_defined_func_prototypes(EmitCtx *ctx);
 void emit_interface_dispatchers(EmitCtx *ctx);
+/* What a target other than the native one writes differently: headers that
+ * come before every other, and the C `main`. */
+typedef struct {
+    const char *name;
+    void (*emit_includes)(EmitCtx *ctx);
+    void (*emit_main)(EmitCtx *ctx);
+} EmitTarget;
+/* The C file of a module, on every target (NULL: the native one). */
+const char *emit_module(IronLIR_Module *module, Iron_Arena *arena, Iron_DiagList *diags,
+                        IronLIR_OptimizeInfo *opt_info, Iron_IfaceRegistry *iface_reg,
+                        bool warn_fusion_break, bool report_compression, const EmitTarget *target);
 void emit_program_main(EmitCtx *ctx);
+/* What the C `main` does before the Iron `main` runs, and after it is done. */
+void emit_program_enter(Iron_StrBuf *sb, const IronLIR_Module *module);
+void emit_program_exit(Iron_StrBuf *sb, const IronLIR_Module *module);
 void emit_library_init_prototypes(EmitCtx *ctx);
 void emit_library_init_calls(Iron_StrBuf *sb, const IronLIR_Module *module);
 void emit_library_exit_call(Iron_StrBuf *sb, const IronLIR_Module *module);
