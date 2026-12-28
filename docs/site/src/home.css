@@ -1,0 +1,432 @@
+@font-face {
+  font-family: Geist;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Mono";
+  src: url('@fontsource/space-mono/files/space-mono-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Space Mono";
+  src: url('@fontsource/space-mono/files/space-mono-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+.landing {
+  --ink: var(--color-background-body);
+  --heat: var(--color-accent);
+  --quiet: var(--color-text-secondary);
+  --line: var(--color-border);
+  --mono: "Space Mono", ui-monospace, monospace;
+  --color-syntax-keyword: #ff8b57;
+  --color-syntax-type:#ffbb89;
+  --color-syntax-string:#efd295;
+  --color-syntax-function:#c5ceef;
+  --color-syntax-constant:#ffc49a;
+  --size: clamp(1rem, 1.36vw, 1.23rem);
+  --side: clamp(1.15rem, 4vw, 3.5rem);
+  color: var(--color-text-primary);
+  font: 400 var(--size)/1.72 var(--mono);
+  letter-spacing: -.018em;
+  background: var(--ink);
+  isolation: isolate;
+  -webkit-font-smoothing: antialiased;
+}
+.landing::before, .landing::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.landing::before {
+  background: radial-gradient(ellipse at 30% 22%, #ec5f170e, transparent 56%);
+  z-index: -1;
+}
+.landing::after {
+  background-image: url('./grain.svg');
+  opacity: .071;
+  z-index: 2;
+}
+.landing .wrap {
+  width: min(51em, 100% - 2 * var(--side));
+  margin-inline: auto;
+}
+.landing ::selection {color:var(--ink); background:#ffb377}
+.landing :focus-visible {outline: 2px solid var(--heat); outline-offset: 4px}
+.landing main:focus {outline:none}
+.landing [hidden] {display:none}
+.vista {padding-top:clamp(3rem, 10vh, 7rem)}
+.vista .skip {position: absolute; left:-100vw; z-index: 4; background:var(--ink); padding:.5em}
+.vista .skip:focus {left:var(--side); top:.25em}
+.wordmark {
+  display:block;
+  width:fit-content;
+  margin:0 0 2.85em;
+  padding:0;
+  font: inherit;
+  border:none;
+  background:none;
+  opacity:1;
+}
+.wordmark:enabled {cursor:pointer}
+.wordmark img {display:block; height:3.4em; width:auto; max-width:78vw}
+.landing .pulse {position:fixed;inset:0;pointer-events:none;z-index:3;mix-blend-mode:screen}
+.vista h1,.vista p {font:inherit; letter-spacing:inherit; margin:0}
+.vista a,.end-links a,.reading {
+  text-decoration:none;
+  color:var(--heat);
+}
+.vista a:hover,.end-links a:hover,.reading:hover {color:#ffa975}
+.vista h1 {text-wrap:balance}
+.pitch span {white-space:nowrap}
+.pitch a {
+  display:inline-block;
+  color:var(--ink);
+  background:var(--heat);
+  font-weight:700;
+  line-height:1.22;
+  border-radius:.13em;
+  text-transform:uppercase;
+  padding:.025em .34em;
+}
+.pitch a:hover,.pitch a:focus-visible {color:var(--ink); background:#ffa16a}
+.vista .release {margin:1.6em 0 1.26em; color:var(--quiet)}
+.release a:first-child {display:inline-flex; gap:.28em; align-items:center;margin-right:.6em}
+.release a:last-child {color:inherit}
+.release a:last-child:hover {color:var(--color-text-primary)}
+.release a svg,.links a:not(.github) svg {width:.9em;height:.9em;stroke-width:2.4}
+
+#install {scroll-margin-top:2em}
+.methods {display:flex; justify-content:space-between; align-items:center; margin-bottom:.98em; gap:.8em}
+.methods [role=tablist] {gap:1.35em}
+.methods [role=tab] {
+  padding: 0;
+  color: var(--quiet);
+  font: .94em/1 var(--mono);
+  letter-spacing:.055em;
+  min-height:2.6em;
+  text-transform:uppercase;
+  box-shadow:inset 0 -1px #77716e;
+  border-radius:0;
+}
+.methods [role=tab] span {font:inherit;letter-spacing:inherit}
+.methods [role=tab][aria-selected=true], .methods [role=tab]:hover {color:var(--color-text-primary)}
+.methods [role=tab] > span:last-child {background:var(--heat);height:3px;inset-inline:0;border-radius:0}
+.methods select {
+  font:.85em var(--mono);
+  color:var(--quiet);
+  background:var(--ink);
+  border:0;
+  padding:.38em;
+  cursor:pointer;
+}
+.methods select:hover {color:var(--heat)}
+.command {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:.6em;
+  font-size:.95em;
+  line-height:1.6;
+  padding:.7em .72em .7em 1.3em;
+  background:#ffffff0c;
+}
+.command code {
+  color:inherit;
+  font:inherit;
+  letter-spacing:inherit;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+}
+.command code span {color:var(--heat)}
+.command small {grid-column:1/-1; color:var(--quiet)}
+.copy {
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:.22em;
+  min-height:2.75em;
+  min-width:6.4em;
+  border:0;
+  background:transparent;
+  color:var(--quiet);
+  font:inherit;
+  cursor:pointer;
+  padding:.3em .58em;
+}
+.copy:hover,.copy:focus-visible,.copy[aria-label="Copied"] {color:var(--heat)}
+.copy:active {transform:translateY(1px)}
+.links,.end-links {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:.5em 1.42em;
+}
+.links {margin-top:1.16em}
+.links a,.end-links a {
+  min-height:2.55em;
+  display:inline-flex;
+  align-items:center;
+  gap:.3em;
+}
+.links .github {
+  gap:.62em;
+  background:#ffffff0b;
+  color:var(--color-text-primary);
+  padding:.52em 1.1em .52em .94em;
+  margin-right:.35em;
+}
+.github svg {width:1.44em;height:1.44em;color:var(--heat)}
+.links .github:hover {color:inherit;background:#ffffff12}
+@media (prefers-reduced-motion: no-preference) {
+  .vista a,.copy,.links a svg,.reading {transition:color .16s, background-color .16s, transform .2s}
+  .links a:not(.github):hover svg {transform:translate(.12em,-.12em)}
+  .links a[href="#examples"]:hover svg {transform:translateY(.16em)}
+  .github:hover svg {transform:rotate(14deg) scale(1.1)}
+  .wordmark:enabled:hover {filter:brightness(1.08)}
+}
+@media (max-width:52rem) {
+  .command {font-size:.92em}
+}
+@media (max-width:42rem) {
+  .landing {--size:clamp(.9375rem,2.7vw,1rem)}
+  .vista {padding-top:3.1em}
+  .wordmark {margin-bottom:2.3em}
+  .wordmark img {height:3em}
+  .pitch br {display:none}
+  .vista .release {display:grid; justify-items:start; gap:.18em}
+  .command {padding-inline:.9em .5em}
+  .links {gap:.45em 1.25em}
+  .links .github {margin-right:0}
+}
+@media (max-width:34rem) {
+  .command {padding:1.08em 1em;gap:.38em}
+  .copy {min-width:4em; padding:0;align-self:center}
+  .copy svg {display:none}
+  .command code {font-size: .97em}
+  .links {font-size:.94em; justify-content:space-between;gap:.2em}
+  .links .github {gap:.45em;padding-inline:.76em}
+  .links .github span span {display:none}
+  .methods [role=tablist] {gap:.9em}
+  .methods select {max-width:54%; font-size:.76em; padding-inline:0}
+}
+@media (max-width:24.25rem) {
+  .links a:not(.github) svg {display:none}
+  .command {padding:.8em; gap:.22em}
+}
+@media (max-width:23rem) {
+  .methods {gap:.45em}
+  .methods [role=tab] {font-size:.84em}
+  .release a:last-child {font-size:.9em}
+  .links {font-size:.88em}
+  .pitch a {padding-inline:.29em}
+  .links .github {padding-inline:.6em}
+  .command {font-size:.88em;grid-template-columns:minmax(0,1fr)}
+  .copy {justify-self:end; min-height:2.1em}
+}
+@media (max-height:41rem) {
+  .vista {padding-top:1.9em}
+  .wordmark {margin-bottom:1.45em}
+  .vista .release {margin-block:.95em .68em}
+  .methods {margin-bottom:.65em}
+  .links {margin-top:.75em}
+}
+
+
+/* One reading column. Code, controls and output share a left edge. */
+.chapter {padding-top:clamp(4.75rem, 8vw, 7.25rem);scroll-margin-top:-1em}
+.chapter > h2 {
+  font:700 1.72em/1.25 var(--mono);
+  letter-spacing:-.055em;
+  margin:0 0 .7em;
+}
+.chapter h3 {font:700 1em/1.4 var(--mono); margin:0}
+.chapter :is(code,pre) {letter-spacing:normal}
+.chapter .intro {
+  margin:0;
+  font:inherit;
+  font-size:.94em;
+  color:var(--quiet);
+  text-wrap:pretty;
+}
+.intro code {font:inherit; color:var(--color-text-primary)}
+.reading {white-space:nowrap; text-decoration:underline; text-underline-offset:.21em; text-decoration-thickness:1px}
+.listing,.stages {background:var(--color-syntax-background)}
+.listing {min-width:0}
+.listing details {border-top:1px solid var(--line);font: .85em/1.6 'Geist Mono',monospace}
+.listing summary {padding:.8em 1.24em; color:var(--quiet); cursor:pointer}
+.listing summary:hover {color:var(--heat)}
+.listing details pre {margin:0; overflow-x:auto; padding:0 1.24em 1.25em}
+.end-links {margin-block:4.6em 2em;justify-content:space-between;font-size:.92em}
+.signoff {padding-bottom:4em}
+.signoff p {margin:.3em 0; color:var(--quiet); font-size:.82em}
+.signoff p a {color:inherit;text-decoration:underline;text-underline-offset:.2em}
+.signoff p a:hover {color:var(--heat)}
+.demo,.compiler {display:grid;grid-template-columns:minmax(0,1fr);gap:1.45em}
+:is(.demo,.subsets,.trace) button:not([aria-label="Copy code"]) {
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:2.65em;
+  gap:.35em;
+  font:400 .84em var(--mono);
+  color:inherit;
+  background:#ffffff0c;
+  border:0;
+  border-radius:.12em;
+  padding-inline:.92em;
+}
+:is(.demo,.subsets,.trace) button:disabled {opacity:.48;cursor:default}
+:is(.demo,.subsets,.trace) button:enabled:is(:hover,:focus-visible) {color:var(--heat);background:#ffffff14}
+:is(.demo,.trace,.subsets) button:enabled:is([aria-pressed=true],.hot) {background:var(--heat);color:var(--ink)}
+:is(.demo,.trace,.subsets) button:enabled:is([aria-pressed=true],.hot):hover {background:#ff9b62}
+.workbench {display:flex; align-items:center; flex-wrap:wrap; gap:1.12em;justify-content:space-between}
+.stride span {font-size:.85em; margin-right:.65em}
+.stride button {width:2.65em}
+.trace-controls .hot {min-width:7.15em}
+.press {margin:0; overflow:hidden; color:var(--quiet)}
+.press svg {display:block; width:100%;font:400 14px var(--mono)}
+.billet {color:#635d56}
+.billet text {color:var(--quiet)}
+.billet .brand,.billet .impact {opacity:0}
+.billet[data-stamped=true],.billet[data-stamped=true] text {color:var(--heat)}
+.billet[data-stamped=true] .brand {opacity:1}
+.billet[data-stamped=true] .bar {transform:scaleY(.8)}
+@media (prefers-reduced-motion: no-preference) {
+  .carriage {transition: transform .22s ease-in-out}
+  .strike {animation: stamp .4s .21s ease-in-out}
+  .billet[data-impact=true] .bar {animation: flatten .48s step-end}
+  .billet[data-impact=true] .impact {animation: scatter .23s .4s ease-out}
+}
+@keyframes stamp {
+  0%,100% {transform:translateY(0)}
+  43% {transform:translateY(23px)}
+  53%,63% {transform:translateY(31px)}
+}
+@keyframes flatten {
+  0% {transform:scaleY(1);color:#635d56}
+  85% {transform:scaleY(.8); color:#ffe0a1}
+}
+@keyframes scatter {from {opacity:1} to {opacity:0;transform:scale(1.52) translateY(-4px)}}
+.press-result {display:grid;grid-template-columns:minmax(0,1fr) minmax(15em, 37%);align-items:stretch}
+.press-log {
+  display:grid;
+  grid-template-rows: auto 1fr;
+  align-content:start;
+  grid-template-columns:minmax(0,1fr);
+  padding:1.12em;
+  gap:1em;
+  font: .85em/1.6 'Geist Mono',monospace;
+  color:var(--quiet);
+  border-left:1px solid var(--line);
+}
+.trace-output {color:var(--heat);margin:0;font:inherit}
+.trace-output:empty::before {content:'Waiting for output…'; color:var(--quiet)}
+@media (max-width:44rem) {
+  .press-result {grid-template-columns:minmax(0,1fr)}
+  .press-log {border:0; border-top:1px solid var(--line); gap:.55em}
+  .trace-output {height:6.4em;columns:2; column-fill:auto}
+  .trace-output:empty {columns:1}
+  .press svg {font-size:clamp(17px,4.9vw,24px)}
+  .end-links {display:grid;grid-template-columns:repeat(2,auto)}
+}
+.compiler {gap:2em}
+.stages {min-width:0;overflow:hidden}
+.subsets {display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:1.5em}
+.subsets .weights button {flex:1;padding-inline:0}
+.build-sums button {min-width:8em}
+.subsets output {font:.8em/1.45 var(--mono); color:var(--heat)}
+.subsets ol {display:grid;grid-template-columns:repeat(8,1fr);padding:0;margin:0;gap:.2em; align-content:start}
+.subsets li {list-style:none;min-width:0}
+.subsets ol li button[aria-label] {width:100%;height:2.3em;padding:0; color:var(--quiet); font-size:.83em}
+.subsets ol li button:enabled:is(:hover,[data-match=true]) {color:var(--heat);box-shadow:inset 0 0 0 1px currentColor}
+.subsets ol li button:enabled[aria-current=true] {color:var(--ink);background:var(--heat);box-shadow:none}
+.subsets ol li button[data-new=true] {background:#502611;color:#ffb77e}
+@media (prefers-reduced-motion: no-preference) {
+  .subsets li button[data-new=true] {animation:fill-sum .34s ease-out}
+  @keyframes fill-sum {from {transform:translateY(-.3rem); color:#fff;background:#ac4821}}
+}
+@media (max-width:47rem) {
+  .subsets {grid-template-columns:minmax(0,1fr)}
+  .subsets ol {max-width:32rem;width:100%;justify-self:center}
+}
+@media (max-width:30rem) {
+  .build-sums {flex-direction:column-reverse;align-items:start}
+  .build-sums output {min-height:1.4rem}
+}
+
+
+.trace {display:grid;gap:.85em;min-width:0;font-size:.94em}
+.trace h3 {font-size:.95em}
+.trace output, .trace p {font: 400 .87em/1.6 var(--mono); margin: 0}
+.trace output {color: #ffb77e; min-height: 1.6em; overflow-wrap: anywhere}
+.trace p {display: grid; gap: 1rem; grid-template-columns: 8ch 1fr 10ch; text-align: right; align-items: center}
+.trace button:not([aria-pressed]) {min-width:7.25em}
+.trace input {flex: 1; min-width: 0; height: 2rem; accent-color: var(--heat); cursor: pointer}
+.trace meter {height: .75rem; width: 100%; min-width: 0; border: none; background: #37322f; appearance: none}
+.trace meter::-webkit-meter-bar {background: #37322f; border: none; border-radius: 0; height: .75rem}
+.trace meter::-webkit-meter-optimum-value {background: var(--heat)}
+.trace meter::-moz-meter-bar {background: var(--heat)}
+@media (prefers-reduced-motion: no-preference) {
+  .trace meter::-webkit-meter-optimum-value {transition: width .24s ease}
+  .trace meter::-moz-meter-bar {transition: width .24s ease}
+  .trace button[aria-pressed] {transition: border-color .2s, color .2s}
+  .trace output span {display: inline-block; animation: reveal .23s ease-out}
+  @keyframes reveal {from {transform: translateX(-.5rem); opacity: .25}}
+}
+.trace .workers {color:var(--color-text-secondary); font-size:.8rem}
+.workers span:nth-child(2) {text-align:left}
+.lifetimes {display:grid; gap:.75rem; grid-template-columns:repeat(3,minmax(0,1fr))}
+.lifetimes div {
+  display:grid;
+  gap:.55rem;
+  min-width:0;
+  padding: .9rem;
+  background: var(--color-background-card);
+  border:1px solid transparent;
+  color: var(--color-text-secondary);
+  font: 450 .82rem var(--mono);
+}
+.lifetimes div[data-live=true] {color:var(--heat); border-color:currentColor; background:#2a1c14}
+.lifetimes span {text-transform:uppercase; font-size:.78rem; letter-spacing:.06em}
+.lifetimes code {color:var(--color-text-primary); font-size:1.1rem}
+.lifetimes meter {height:.45rem}
+.lifetimes meter::-webkit-meter-bar {height:.45rem}
+@media (max-width: 30rem) {
+  .lifetimes {gap:.45rem}
+  .lifetimes div {padding:.55rem; font-size:.75rem}
+  .lifetimes code {font-size:.96rem}
+  .trace p {gap:.5rem; grid-template-columns:7ch 1fr 7ch}
+}
+
+/* Static readers get the full examples and all three setup instructions. */
+@media (scripting: none) {
+  .landing #compiler [role=tablist] {display:none}
+  .landing #compiler [role=tabpanel] {display:flex !important}
+  .landing .workbench, .landing .press, .landing .press-log, .landing .demo > .intro,
+  .landing .weights,
+  .landing .trace, .landing .build-sums, .landing .subsets p:last-child {display: none}
+  .landing .press-result {display: block}
+  .landing #more [role=tabpanel] + [role=tabpanel] {margin-top:2em}
+  .landing .subsets .intro span {display:none}
+  .subsets li button {pointer-events: none}
+  .landing #install [role=tabpanel], .landing #install .command, .landing #more [role=tabpanel] {display: block !important}
+  .methods, .landing .copy, #more [role=tablist] {display:none}
+  .command noscript {display:block; color:var(--color-text-secondary); margin-bottom:.5rem}
+  .command {margin-bottom:.6rem}
+  .subsets li button {cursor:default}
+  .landing button[aria-label="Copy code"], .landing #compiler [role=group] {display:none}
+}
