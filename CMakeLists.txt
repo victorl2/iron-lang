@@ -2512,6 +2512,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # The String of an assertion's text is made where it fails (#3520).
+    if(NOT WIN32)
+        add_test(NAME test_assert_text
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/assert_text.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_assert_text PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "assert_text OK")
+    endif()
     # A task that is still running when main returns uses the globals and
     # the runtime's worker pools until the process ends (#1929, #2049):
     # the programs of the issues run several times under valgrind, where
