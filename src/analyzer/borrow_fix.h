@@ -25,10 +25,10 @@
  * then a copy of one element, then a copy of a list (more when the copy is
  * made inside a loop), and a vouch last; of the same cost, one that keeps
  * the program's behaviour comes before one that changes the order of its
- * effects (Iron_BorrowFix.behaviour).
+ * effects (Iron_DiagFix.behaviour).
  *
- * Both `iron check --format=json` and the language server's quick fixes
- * use this module, so they offer the same fixes. */
+ * Callers go through iron_diag_fixes (diag_fix.h), which holds the fixes of
+ * every diagnostic. */
 #ifndef IRON_BORROW_FIX_H
 #define IRON_BORROW_FIX_H
 
@@ -39,7 +39,6 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdio.h>
 
 /* One text edit, in the file the error is in. Lines and columns are
  * 1-based, columns count bytes, and the end is exclusive: an insertion has
@@ -65,18 +64,25 @@ typedef struct {
 #define IRON_FIX_CHANGES_ORDER   "changes-effect-order"
 #define IRON_FIX_VOUCH           "vouch"
 
+/* A fix of a diagnostic, also of one that is no borrow-check error
+ * (diag_fix.h). */
 typedef struct {
-    const char   *kind;     /* "move", "remove", "scope", "copy", "bind", "await", "vouch" */
+    const char   *kind;     /* "move", "remove", "scope", "copy", "bind", "await", "vouch";
+                               "insert", "replace" and "remove" outside the borrow checker */
     const char   *title;    /* what the edit does, in a few words */
-    const char   *effect;   /* what it changes about the program */
+    const char   *effect;   /* what it changes about the program, or NULL */
     int           cost;     /* 0: no copy; higher: more copying, vouch last */
     Iron_FixEdit *edits;
     int           edit_count;
-    const char   *behaviour;   /* IRON_FIX_KEEPS_BEHAVIOUR, _CHANGES_ORDER or _VOUCH */
+    const char   *behaviour;   /* IRON_FIX_KEEPS_BEHAVIOUR, _CHANGES_ORDER or _VOUCH; NULL
+                                  for a program that did not compile before the fix, or a
+                                  warning */
     const char   *order;       /* for IRON_FIX_CHANGES_ORDER, the effects that change
                                   order ("`println(x)` (io) runs after awaiting `t`");
                                   NULL otherwise */
-} Iron_BorrowFix;
+    bool          preferred;   /* the one mechanical answer: safe to apply without
+                                  choosing between this and another fix */
+} Iron_DiagFix;
 
 /* Analyze the program again with `file` holding `text` instead of what it
  * holds now. Fills `diags` (errors and warnings of the whole program) and
@@ -108,11 +114,11 @@ typedef struct {
 int iron_borrow_fixes(const Iron_Diagnostic *target, const Iron_DiagList *all,
                       Iron_Program *program, const Iron_BorrowResult *borrow,
                       const char *text, size_t len, Iron_BorrowRecheck recheck, void *ctx,
-                      Iron_Arena *arena, Iron_BorrowFix **out, Iron_BorrowFixStats *stats);
+                      Iron_Arena *arena, Iron_DiagFix **out, Iron_BorrowFixStats *stats);
 
 /* `text` with the fix's edits applied (malloc'd, NUL-terminated; *out_len
  * receives its length). NULL when an edit lies outside the text. */
-char *iron_borrow_fix_apply(const Iron_BorrowFix *fix, const char *text, size_t len,
+char *iron_borrow_fix_apply(const Iron_DiagFix *fix, const char *text, size_t len,
                             size_t *out_len);
 
 /* ── Packed sources ──────────────────────────────────────────────────────
@@ -130,26 +136,8 @@ bool iron_packed_file_range(const char *buf, size_t len, const char *file, size_
 char *iron_packed_replace_file(const char *buf, size_t len, const char *file, const char *text,
                                size_t text_len, size_t *out_len);
 
-/* ── JSON ────────────────────────────────────────────────────────────────
- * The structured diagnostic of `iron check --format=json`, shared with
- * `--why` and the witnesses. */
-
-void iron_json_string(FILE *out, const char *s);
-/* `{"file": .., "line": .., "col": .., "end_line": .., "end_col": ..}`,
- * the end exclusive. */
-void iron_json_span(FILE *out, Iron_Span span);
 /* The name of the borrow-checked unit (`f`, `T.m`) whose declaration holds
  * `span`, the innermost one; NULL when there is none. */
 const char *iron_borrow_unit_at(const Iron_BorrowResult *borrow, Iron_Span span);
-/* One fix as JSON. */
-void iron_borrow_fix_json(FILE *out, const Iron_BorrowFix *fix);
-/* One diagnostic as JSON: severity, code, rule, function, message, span,
- * label, related, note, help, path, and `fixes` (pass fix_count -1 to
- * leave the key out). */
-void iron_diag_json(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
-                    const Iron_BorrowFix *fixes, int fix_count);
-/* The same without the closing brace, for a caller that adds fields. */
-void iron_diag_json_open(FILE *out, const Iron_Diagnostic *d, const Iron_BorrowResult *borrow,
-                         const Iron_BorrowFix *fixes, int fix_count);
 
 #endif /* IRON_BORROW_FIX_H */

@@ -190,40 +190,10 @@ if(IRON_BUILD_LSP)
         # consumed by buckets.c emit_keywords.
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/complete/keyword_filter.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/resolve.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/organize_imports.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/rewrite_try.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-        # Phase 12 Plan 12-02 (QF-02): synthesize default init for code 264.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-        # Phase 12 Plan 12-03 (QF-03): multi-edit handler for code 262
-        # (move inline default into init body).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-        # Phase 12 Plan 12-03 (QF-04): 2-action handler for code 238.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-        # Phase 12 Plan 12-03 (QF-05): 1-or-2 action handler for code 239
-        # (cross-file feasibility + stdlib carve-out via ilsp_nav_path_is_stdlib).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-        # Phase 34 Plan 34-04 (LSP-06..09): 4 new single-action memory-model
-        # quickfix handlers. Registered ASC-sorted in registry.c; m1 server
-        # source list pulls them in so dispatch.c / codeaction.c resolve
-        # the new symbols at link time.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-        # Phase 34 Plan 34-04 (LSP-10): two-action readonly-memory handler.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
-        # Phase 12 Plan 12-01 (D-23): shared body-indent helper consumed
-        # by quickfix_missing_return.c (and QF-02/QF-03 in later plans).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction_indent.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/prepare.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/collision.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/apply.c
@@ -1441,40 +1411,10 @@ if(IRON_BUILD_LSP)
         # consumed by buckets.c emit_keywords.
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/complete/keyword_filter.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/resolve.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/organize_imports.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/rewrite_try.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-        # Phase 12 Plan 12-02 (QF-02): synthesize default init for code 264.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-        # Phase 12 Plan 12-03 (QF-03): multi-edit handler for code 262
-        # (move inline default into init body).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-        # Phase 12 Plan 12-03 (QF-04): 2-action handler for code 238.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-        # Phase 12 Plan 12-03 (QF-05): 1-or-2 action handler for code 239
-        # (cross-file feasibility + stdlib carve-out via ilsp_nav_path_is_stdlib).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-        # Phase 34 Plan 34-04 (LSP-06..09): 4 new single-action memory-model
-        # quickfix handlers. Registered ASC-sorted in registry.c; m1 server
-        # source list pulls them in so dispatch.c / codeaction.c resolve
-        # the new symbols at link time.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-        # Phase 34 Plan 34-04 (LSP-10): two-action readonly-memory handler.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
-        # Phase 12 Plan 12-01 (D-23): shared body-indent helper consumed
-        # by quickfix_missing_return.c (and QF-02/QF-03 in later plans).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction_indent.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/prepare.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/collision.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/rename/apply.c
