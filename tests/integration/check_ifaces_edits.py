@@ -15,6 +15,10 @@ IRON_CHECK_IFACES=verify, which checks the whole program after a slice that
 found nothing. The slice was wrong if the program has something to report, or
 gives a changed file another interface than the slice did.
 
+The pairs of check_reuse_probes.py, where an edit makes a function report
+something that does not name what was edited, are cut into files too, each in
+several ways.
+
 The test fails when no program was answered from a slice.
 """
 import argparse
@@ -26,6 +30,7 @@ import shutil
 import tempfile
 
 from check_reuse_edits import EDITS, blocks, run
+from check_reuse_probes import PROBES, numbered
 from stdlib_elide_parity import corpus
 
 OURS = re.compile(rb"^check-ifaces: (?!WRONG|DIFFERS).*\n", re.M)
@@ -64,84 +69,132 @@ class Result:
         self.last_failed = False
 
 
+class Kept:
+    """A directory with a program and the interfaces kept of its states."""
+
+    def __init__(self, ironc, cwd, vendor):
+        self.cwd, self.prog = cwd, os.path.join(cwd, "all.iron")
+        self.table, self.state = os.path.join(cwd, "table"), os.path.join(cwd, "state")
+        self.full = [ironc, "check", "--packed-source", "--borrow-check=on",
+                     "--borrow-check-path=vendor/=" + vendor]
+        self.cmd = self.full + ["--borrow-cache-dir=" + self.table, "all.iron"]
+        self.full += ["--no-borrow-cache", "all.iron"]
+
+    def put(self, files):
+        with open(self.prog, "w", encoding="utf-8") as f:
+            f.write(pack(files))
+
+    def start(self, files):
+        """Has it nothing to report, and are its interfaces kept?"""
+        self.put(files)
+        return run(self.cmd, self.cwd) == (0, b"", b"") and \
+            os.path.exists(os.path.join(self.table, KEPT))
+
+    def compare(self, res, what, files, before):
+        """The next state, whole and from the kept interfaces."""
+        self.put(files)
+        whole = run(self.full, self.cwd, IRON_CHECK_IFACES="off")
+        shutil.rmtree(self.state, ignore_errors=True)
+        if os.path.isdir(self.table):
+            shutil.copytree(self.table, self.state)
+        kept = run(self.cmd, self.cwd, IRON_CHECK_IFACES_TRACE="1")
+        clean = whole == (0, b"", b"")
+        res.checks += 1
+        res.last_failed = whole[0] != 0
+        res.broken += whole[0] != 0
+        res.clean += clean
+        res.sliced += b"check-ifaces: nothing to report" in kept[2]
+        for w in WHY.findall(kept[2]) if clean else ():
+            res.why[w] = res.why.get(w, 0) + 1
+        kept = (kept[0], kept[1], OURS.sub(b"", kept[2]))
+        problems = []
+        if whole != kept or whole[0] is None or whole[0] < 0:
+            problems.append("%s\n--- whole: exit %s\n%s\n--- slice: exit %s\n%s" % (
+                what, whole[0], b"".join(whole[1:])[-1500:].decode(errors="replace"),
+                kept[0], b"".join(kept[1:])[-1500:].decode(errors="replace")))
+        # The same step from the same kept state, looked at closely.
+        shutil.rmtree(self.table, ignore_errors=True)
+        if os.path.isdir(self.state):
+            shutil.copytree(self.state, self.table)
+        held = run(self.cmd, self.cwd, IRON_CHECK_IFACES="verify")
+        if held != whole:
+            problems.append("%s\n--- verify: exit %s\n%s" % (
+                what, held[0], held[2][-3000:].decode(errors="replace")))
+        if problems:
+            problems[0] += "\n--- the program\n" + pack(files) + "\n--- before\n" + pack(before)
+        res.problems += problems
+        return not problems
+
+
 def one_program(ironc, texts, seed, edits, most):
     rng, res = random.Random(seed), Result()
     done, history = [], []
     with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
-        prog, table = os.path.join(cwd, "all.iron"), os.path.join(cwd, "table")
-        full = [ironc, "check", "--packed-source", "--borrow-check=on",
-                "--borrow-check-path=vendor/=" + rng.choice(["on", "off"])]
-        cmd = full + ["--borrow-cache-dir=" + table, "all.iron"]
-        full += ["--no-borrow-cache", "all.iron"]
-
-        def put(files):
-            with open(prog, "w", encoding="utf-8") as f:
-                f.write(pack(files))
-
-        files = None
-        for _ in range(60):     # one that has nothing to report, and keeps something
+        k, files = Kept(ironc, cwd, rng.choice(["on", "off"])), None
+        for _ in range(60):
             files = cut(rng, list(rng.choice(texts)), most)
-            if not files:
-                continue
-            put(files)
-            if run(cmd, cwd) == (0, b"", b"") and os.path.exists(os.path.join(table, KEPT)):
+            if files and k.start(files):
                 break
         else:
             return res
+        last = files
         for step in range(edits):
-            if step:
-                before = [(n, list(l)) for n, l in files]
-                edit, i = rng.choice(EDITS), rng.randrange(len(files))
-                roll = rng.random()
-                if roll < 0.04 and len(files) > 3:
-                    del files[i]
-                    done.append("a file gone")
-                elif roll < 0.08:
-                    files.insert(i, ["src/new%d.iron" % step, ["pub func new%d() -> Int { return 1 }" % step]])
-                    done.append("a new file")
-                else:
-                    edit(rng, files[i][1], texts)
-                    done.append("%s in %s" % (edit.__name__, files[i][0]))
-                if [list(x) for x in before] == [list(x) for x in files]:
-                    continue
-                history.append(before)
-            put(files)
-            whole = run(full, cwd, IRON_CHECK_IFACES="off")
-            state = os.path.join(cwd, "state")
-            shutil.rmtree(state, ignore_errors=True)
-            if os.path.isdir(table):
-                shutil.copytree(table, state)
-            kept = run(cmd, cwd, IRON_CHECK_IFACES_TRACE="1")
-            res.checks += 1
-            res.last_failed = whole[0] != 0
-            res.broken += whole[0] != 0
-            res.sliced += b"check-ifaces: nothing to report" in kept[2]
-            clean = whole == (0, b"", b"")
-            res.clean += clean
-            for w in WHY.findall(kept[2]) if clean else ():
-                res.why[w] = res.why.get(w, 0) + 1
-            kept = (kept[0], kept[1], OURS.sub(b"", kept[2]))
-            what = "seed %d, after %s" % (seed, ", ".join(done) or "nothing")
-            if whole != kept or whole[0] is None or whole[0] < 0:
-                res.problems.append("%s\n--- whole: exit %s\n%s\n--- slice: exit %s\n%s" % (
-                    what, whole[0], b"".join(whole[1:])[-1500:].decode(errors="replace"),
-                    kept[0], b"".join(kept[1:])[-1500:].decode(errors="replace")))
-            # The same step from the same kept state, looked at closely.
-            shutil.rmtree(table, ignore_errors=True)
-            if os.path.isdir(state):
-                shutil.copytree(state, table)
-            held = run(cmd, cwd, IRON_CHECK_IFACES="verify")
-            if held != whole:
-                res.problems.append("%s\n--- verify: exit %s\n%s" % (
-                    what, held[0], held[2][-3000:].decode(errors="replace")))
-            if res.problems:
-                res.problems[0] += "\n--- the program\n" + pack(files)
-                if history:
-                    res.problems[0] += "\n--- before\n" + pack(history[-1])
+            before = [(n, list(l)) for n, l in files]
+            edit, i, roll = rng.choice(EDITS), rng.randrange(len(files)), rng.random()
+            if roll < 0.04 and len(files) > 3:
+                del files[i]
+                done.append("a file gone")
+            elif roll < 0.08:
+                files.insert(i, ["src/new%d.iron" % step,
+                                 ["pub func new%d() -> Int { return 1 }" % step]])
+                done.append("a new file")
+            else:
+                edit(rng, files[i][1], texts)
+                done.append("%s in %s" % (edit.__name__, files[i][0]))
+            if [list(x) for x in before] == [list(x) for x in files]:
+                continue
+            history.append(before)
+            if not k.compare(res, "seed %d, after %s" % (seed, ", ".join(done)), files, last):
                 break
+            last = [(n, list(l)) for n, l in files]
             if history and rng.random() < (0.9 if res.last_failed else 0.2):
-                files = history.pop()
+                files = [[n, l] for n, l in history.pop()]
                 done.append("undone")
+    return res
+
+
+def one_probe(ironc, probe, seed):
+    """An edit that makes a function report something it does not touch, with
+    the function, what it calls and what is edited in any files."""
+    rng, res = random.Random(seed), Result()
+
+    def public(text):
+        return "\n".join(PLAIN.sub("pub ", l) for l in text.split("\n"))
+
+    files = cut(rng, numbered(probe.first, 1).split("\n"), 8)
+    if not files:
+        return res
+    before = [(n, list(l)) for n, l in files]
+    old, new = public(numbered(probe.old, 1)), public(numbered(probe.new, 1))
+    if old:
+        for f in files:
+            text = "\n".join(f[1])
+            if old in text:
+                f[1] = text.replace(old, new).split("\n")
+                break
+        else:
+            return res
+    elif rng.random() < 0.3:
+        files.insert(rng.randrange(len(files) + 1), ["src/added.iron", new.split("\n")])
+    else:
+        rng.choice(files)[1].extend(new.split("\n"))
+    with tempfile.TemporaryDirectory(prefix="iron-ifaces-") as cwd:
+        k = Kept(ironc, cwd, "on")
+        if k.start(before):
+            what = "probe %r, seed %d" % (probe.name, seed)
+            # There, back, and there again from what the way back has kept.
+            if k.compare(res, what, files, before) and k.compare(res, what + ", back", before, files):
+                k.compare(res, what + ", again", files, before)
     return res
 
 
@@ -154,6 +207,7 @@ def main():
     ap.add_argument("--edits", type=int, default=16)
     ap.add_argument("--files", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3515)
+    ap.add_argument("--cuts", type=int, default=6, help="ways to cut each probe into files")
     ap.add_argument("--one", action="store_true", help="only the program of --seed, whole report")
     a = ap.parse_args()
     ironc, texts = os.path.abspath(a.ironc), []
@@ -164,8 +218,13 @@ def main():
             texts.append(text.split("\n"))
     total = Result()
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
-        for r in ex.map(lambda i: one_program(ironc, texts, a.seed + i, a.edits, a.files),
-                        range(1 if a.one else a.programs)):
+        work = [ex.submit(one_program, ironc, texts, a.seed + i, a.edits, a.files)
+                for i in range(1 if a.one else a.programs)]
+        probes = [ex.submit(one_probe, ironc, p, a.seed + i) for p in PROBES if p.base
+                  for i in range(0 if a.one else a.cuts)]
+        work += probes
+        for f in concurrent.futures.as_completed(work):
+            r = f.result()
             for p in r.problems:
                 print("FAIL " + p, flush=True)
             total.problems += r.problems
@@ -178,11 +237,16 @@ def main():
     if not total.sliced and not a.one:
         print("FAIL no program was answered from a slice: the test shows nothing")
         raise SystemExit(1)
+    turned = sum(f.result().broken for f in probes)
+    if probes and not turned:
+        print("FAIL no probe had anything to report")
+        raise SystemExit(1)
     if total.problems:
         print("%d problems, %d states, %d from a slice" % (len(total.problems), total.checks, total.sliced))
         raise SystemExit(1)
     print("check_ifaces_edits OK: %d states checked, %d with nothing to report, %d of them answered "
-          "from a slice" % (total.checks, total.clean, total.sliced))
+          "from a slice; %d errors in a file that was not edited, or was, found" %
+          (total.checks, total.clean, total.sliced, turned))
 
 
 if __name__ == "__main__":
