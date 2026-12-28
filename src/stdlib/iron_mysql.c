@@ -966,6 +966,11 @@ static int sock_wait(int64_t fd, int for_write, Iron_Deadline dl) {
         int rc = WSAPoll(&p, 1, slice);
         if (rc == SOCKET_ERROR) return net_errno_code(WSAGetLastError());
 #else
+#ifdef IRON_TASKS_VIRTUAL
+        /* (what follows then finds it ready, or the time over, or goes on) */
+        if (iron_task_wait_fd((int)fd, for_write ? POLLOUT : POLLIN, remaining, NULL, NULL) != IRON_FD_SYSTEM)
+            slice = 0;
+#endif
         struct pollfd p;
         p.fd = (int)fd;
         p.events = for_write ? POLLOUT : POLLIN;

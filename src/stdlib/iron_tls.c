@@ -410,6 +410,11 @@ static int tls_wait(int64_t fd, int want_write, Iron_Deadline deadline,
             return TLS_WAIT_FAILED;
         }
 #else
+#ifdef IRON_TASKS_VIRTUAL
+        /* (what follows then finds it ready, or the time over, or goes on) */
+        if (iron_task_wait_fd((int)fd, want_write ? POLLOUT : POLLIN, remaining, NULL, NULL) != IRON_FD_SYSTEM)
+            slice = 0;
+#endif
         struct pollfd descriptor;
         descriptor.fd = (int)fd;
         descriptor.events = want_write ? POLLOUT : POLLIN;

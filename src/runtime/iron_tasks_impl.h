@@ -703,6 +703,8 @@ static void idle_take(Carrier *c) {
     if (atomic_fetch_sub(&s_nidle, 1) == 1) monitor_wake();
 }
 
+#include "iron_tasks_fds.h"
+
 /* There is something to do: an idle carrier is woken for it, or one more
  * is started, unless one is on its way to look already. That one looks at
  * every queue again after it has said that it stops looking, so it finds
@@ -717,12 +719,19 @@ again:;
     if (!atomic_compare_exchange_strong(&s_nsearching, &none, 1)) return;
     vt_lock(&s_idle_lock);
     Carrier *c = s_idle;
+    bool ring = false;
     if (c) {
         idle_take(c);
         c->searching = true;
+    } else if (atomic_load(&s_watching) > 0) {
+        atomic_fetch_sub(&s_watching, 1);
+        s_rung++;
+        ring = true;
+        if (atomic_fetch_sub(&s_nidle, 1) == 1) monitor_wake();
     }
     vt_unlock(&s_idle_lock);
     if (c) os_wake(&c->park);
+    else if (ring) fds_ring();
     else if (atomic_load(&s_ncarriers) < s_carriers_base) carrier_start(true);
     else {
         /* Somebody else may have left it to this look, which finds nobody. */
@@ -778,6 +787,7 @@ static IronVt *carrier_take(Carrier *c) {
 
 static IronVt *carrier_pick(Carrier *c) {
     timers_run();
+    if (atomic_load_explicit(&c->picks, memory_order_relaxed) % 61 == 60) fds_look(false);
     uint64_t round = atomic_load_explicit(&c->picks, memory_order_relaxed);
     /* Tasks that go on waking each other do not hold up new ones for ever.
      * Under a schedule the seed says who is asked first. */
@@ -785,7 +795,12 @@ static IronVt *carrier_pick(Carrier *c) {
     IronVt *v = NULL;
     for (unsigned i = 0; i < 4 && !v; i++) {
         switch ((first + i) % 4) {
-        case 0: v = queue_pop(&c->ready); break;
+        case 0:
+            v = queue_pop(&c->ready);
+            if (v) break;
+            fds_look(false);
+            v = queue_pop(&c->ready);
+            break;
         case 1: v = queue_pop(&s_woken); break;
         case 2: v = queue_pop(&s_new); break;
         case 3: v = carrier_take(c); break;
@@ -842,14 +857,58 @@ static void carrier_run(Carrier *c, IronVt *v) {
     }
 }
 
+/* No watcher any more. True: carrier_wanted has given it something to do. */
+static bool watcher_leave(Carrier *c) {
+    vt_lock(&s_idle_lock);
+    bool given = s_rung > 0;
+    if (given) {
+        s_rung--;
+        c->searching = true;
+    } else {
+        atomic_fetch_sub(&s_watching, 1);
+        if (atomic_fetch_sub(&s_nidle, 1) == 1) monitor_wake();
+    }
+    vt_unlock(&s_idle_lock);
+    if (!atomic_load(&s_stopping)) watcher_wanted();
+    return given;
+}
+
+/* Sleeps as a watcher. False: until the end of `until`. */
+static bool carrier_watch(Carrier *c, uint64_t until) {
+    struct epoll_event evs[FD_BATCH];
+    for (;;) {
+        int n = fds_sleep(evs, until);
+        bool told = false;
+        for (int i = 0; i < n; i++) told |= evs[i].data.u64 != FD_BELL;
+        bool late = until != VT_NEVER && vt_now() >= until;
+        vt_lock(&s_idle_lock);
+        bool rung = s_rung > 0;
+        vt_unlock(&s_idle_lock);
+        if (!told && !rung && !late && !atomic_load(&s_stopping)) continue;
+        if (!watcher_leave(c) && told) {
+            /* It looks for work itself, so nobody else is woken for the
+             * first task: the last to look wakes others for the rest. */
+            c->searching = true;
+            atomic_fetch_add(&s_nsearching, 1);
+        }
+        if (n > 0) fds_told(evs, n);
+        return told || rung || !late;
+    }
+}
+
 /* Sleeps until there is something to do. False: the carrier ends. */
 static bool carrier_sleep(Carrier *c) {
     bool extra = c->index >= s_carriers_base, looked = c->searching;
     c->searching = false;           /* (from here on who wakes it writes that) */
     vt_lock(&s_idle_lock);
-    c->idle = true;
-    c->next_idle = s_idle;
-    s_idle = c;
+    bool watch = atomic_load(&s_fd_waits) > 0 && atomic_load(&s_watching) < FD_WATCHERS;
+    if (watch) {
+        atomic_fetch_add(&s_watching, 1);
+    } else {
+        c->idle = true;
+        c->next_idle = s_idle;
+        s_idle = c;
+    }
     atomic_fetch_add(&s_nidle, 1);
     vt_unlock(&s_idle_lock);
     if (looked) atomic_fetch_sub(&s_nsearching, 1);
@@ -869,11 +928,17 @@ static bool carrier_sleep(Carrier *c) {
     }
     bool ends = false, woken = false;
     if (!work_visible() && !atomic_load(&s_stopping) && atomic_load(&s_due) >= atomic_load(&s_armed)) {
-        iron_sched_why("work", NULL);
-        woken = os_park(&c->park, until);
-        ends = !woken && may_end;
+        if (watch) {
+            ends = !carrier_watch(c, until) && may_end;
+        } else {
+            iron_sched_why("work", NULL);
+            woken = os_park(&c->park, until);
+            ends = !woken && may_end;
+        }
+    } else if (watch) {
+        (void)watcher_leave(c);
     }
-    if (!woken) {
+    if (!watch && !woken) {
         vt_lock(&s_idle_lock);
         bool taken = !c->idle;      /* somebody woke it meanwhile: the token comes */
         if (!taken) idle_take(c);
@@ -916,7 +981,10 @@ static void *carrier_main(void *arg) {
             int rounds = c->searching && !iron_sched_on ? 40 : 0;
             for (int i = 0; i < rounds && !v; i++) {
                 for (int k = 0; k < 16; k++) __builtin_ia32_pause();
-                if (!work_visible()) continue;
+                if (!work_visible()) {
+                    fds_look(false);
+                    if (!work_visible()) continue;
+                }
                 v = carrier_pick(c);
                 i = 0;      /* (left to its carrier for the moment) */
             }
@@ -1083,6 +1151,7 @@ static void *monitor_main(void *arg) {
         (void)os_park(&s_monitor_park, vt_now() + pause);
         uint64_t picks;
         int blocked = carriers_look(&picks);
+        if (atomic_load(&s_nidle) == 0) fds_look(true);
         bool held = atomic_load(&s_nidle) == 0 && (work_visible() || atomic_load(&s_due) <= vt_now());
         bool stuck = picks == seen;
         seen = picks;
@@ -1260,6 +1329,7 @@ void iron_tasks_shutdown(void) {
         if (c) idle_take(c);
         vt_unlock(&s_idle_lock);
         if (c) os_wake(&c->park);
+        if (atomic_load(&s_fd_set) >= 0) fds_ring();
         carriers_join();
         bool any = false;
         for (int i = 0; i < atomic_load(&s_ncarriers); i++) any |= atomic_load(&s_carriers[i]) != NULL;
@@ -1285,6 +1355,7 @@ void iron_tasks_shutdown(void) {
         stack_unmap(f);
     }
     s_nstacks = 0;
+    fds_close();
     free(s_timers);
     s_timers = NULL;
     s_timers_cap = 0;
@@ -1450,6 +1521,19 @@ static bool waiter_sleep_for(Waiter *w, uint64_t deadline) {
         return true;
     }
     return false;
+}
+
+/* Sleeps while `word` is `seen`, until it is changed and lot_wake called.
+ * False: the deadline came first. */
+static bool lot_sleep_if(_Atomic uint32_t *word, uint32_t seen, uint64_t deadline) {
+    Waiter w;
+    waiter_init(&w, word, NULL);
+    struct LotQueue *q = lot_queue(word);
+    vt_lock(&q->lock);
+    bool sleeps = atomic_load(word) == seen;
+    if (sleeps) lot_put(q, &w);
+    vt_unlock(&q->lock);
+    return !sleeps || waiter_sleep(&w, deadline);
 }
 
 /* Only under a schedule: the seed may put another task in front here. */

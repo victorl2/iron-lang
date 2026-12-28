@@ -1269,6 +1269,9 @@ struct IronTaskToken {
     CancelWaiter   *waiters;         /* its waits that end early */
     uint64_t        order;           /* its place among the finished, 0: it runs */
     bool            failed;          /* it finished with a Result.Err */
+#ifdef IRON_TASKS_VIRTUAL
+    _Atomic int     waits_fd;        /* 1 + the descriptor it waits for; 0: none */
+#endif
 };
 
 struct IronTaskGroup {
@@ -1305,6 +1308,10 @@ static void token_cancel_locked(IronTaskToken *t) {
         IRON_COND_BROADCAST(*w->cond);
         IRON_MUTEX_UNLOCK(*w->lock);
     }
+#ifdef IRON_TASKS_VIRTUAL
+    int waits = atomic_load(&t->waits_fd);
+    if (waits != 0) iron_task_fd_wake(waits - 1);
+#endif
     for (IronTaskGroup *g = t->opened; g; g = g->next) group_cancel_locked(g);
 }
 
@@ -1465,6 +1472,27 @@ bool IronTaskCancelled(void) { return iron_task_cancelled(); }
 int iron_task_wait_slice(int ms) {
     return current_token && ms > IRON_CANCEL_SLICE_MS ? IRON_CANCEL_SLICE_MS : ms;
 }
+
+#ifdef IRON_TASKS_VIRTUAL
+typedef struct { IronTaskToken *token; bool (*over)(const void *); const void *what; } FdWait;
+
+static bool fd_wait_over(const void *arg) {
+    const FdWait *w = arg;
+    return token_cancelled(w->token) || (w->over && w->over(w->what));
+}
+
+int iron_task_wait_fd(int fd, short events, int64_t timeout_ms, bool (*over)(const void *),
+                      const void *what) {
+    IronTaskToken *t = current_token;
+    if (!t) return iron_task_fd_wait(fd, events, timeout_ms, over, what);
+    FdWait w = { t, over, what };
+    /* (said before the flag is read, as the flag is set before this is read) */
+    atomic_store(&t->waits_fd, fd + 1);
+    int how = iron_task_fd_wait(fd, events, timeout_ms, fd_wait_over, &w);
+    atomic_store(&t->waits_fd, 0);
+    return how;
+}
+#endif
 
 bool iron_task_in_group(void) { return current_token != NULL; }
 

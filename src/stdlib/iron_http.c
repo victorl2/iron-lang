@@ -4074,7 +4074,11 @@ static void http_poller_wait(HttpPollerState *st, int wait_ms) {
      * ready queue while its taker is busy serving another. */
     int max_events = st->callers > 1 ? 1 : HTTP_POLL_EVENTS;
     http_poller_unlock(st);
+#ifdef IRON_TASKS_VIRTUAL
+    int n = iron_task_epoll_wait(st->ep, evs, max_events, wait_ms);
+#else
     int n = epoll_wait(st->ep, evs, max_events, wait_ms);
+#endif
     int wait_sys = n < 0 ? errno : 0;
     http_poller_lock(st);
     if (n < 0 && wait_sys != EINTR && !st->closed) st->fail_sys = wait_sys;
