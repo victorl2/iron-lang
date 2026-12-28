@@ -22,6 +22,7 @@
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 static char *check_read_file(const char *path) {
     FILE *f = fopen(path, "rb");

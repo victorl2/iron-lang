@@ -21,6 +21,7 @@
   #endif
   extern char **environ;
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #define MANIFEST "toolchain.txt"
 

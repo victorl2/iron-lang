@@ -9,6 +9,7 @@
 #include "analyzer/types.h"
 #include "util/strbuf.h"
 #include "vendor/stb_ds.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* Where a type is written: the two positions spell `String` differently
  * (manual 5.8). */
