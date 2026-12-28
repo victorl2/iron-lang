@@ -145,6 +145,21 @@ typedef struct Iron_FlowClient {
      * `break`): `state` is the state on that edge alone, after the
      * condition was evaluated. */
     void (*loop_exit)(Iron_Flow *f, void *state, Iron_Node *loop);
+
+    /* The full expression `expr` is over, and what the statement `stmt` it
+     * is written in does with its value was done: the temporaries of `expr`
+     * are ended. For an initializer, the value and the target of an
+     * assignment, the value of a `return`, a statement that is an
+     * expression, a condition, what a `for` loop runs over and the subject
+     * of a `match`. The value of the last two stays until the loop or the
+     * `match` is left, by whatever way, which is told with `left` set:
+     * `scope_exit` has been told of the blocks inside it by then. Also told
+     * where a `try` in the middle of `expr` returns.
+     *
+     * For a client that has this, a `val` that takes a tuple apart declares
+     * one binding more, without a name, when it leaves parts unnamed (`_`):
+     * they end with the scope too. */
+    void (*full_expr)(Iron_Flow *f, void *state, Iron_Node *stmt, Iron_Node *expr, bool left);
 } Iron_FlowClient;
 
 /* A branch of an `if` is entered: on this path the condition, already

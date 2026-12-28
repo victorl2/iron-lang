@@ -23,6 +23,7 @@
 #include "analyzer/view_check.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_summary.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/intrinsics.h"
@@ -345,7 +346,31 @@ typedef struct {
      * it: any element may be replaced (#2436). `call` is the call. */
     bool given;
     const Iron_Node *call;
+    /* For the other reader: no expression but an end (#3130). */
+    const Iron_ViewEnd *end;
 } Change;
+
+/* The end of something that runs a `drop` block, for the other reader
+ * (Iron_ViewLive.may_end). */
+typedef struct {
+    Change change;       /* stands for the end; `change.end` is `end` */
+    Iron_ViewEnd end;
+} End;
+
+/* A binding of the function with such an end. The state of the flow has two
+ * bits for each: the binding may hold a value (`bit`), and another holder
+ * of what it refers to may have ended since it was made (`bit` + 1), so
+ * that it may hold the last reference. */
+typedef struct {
+    const Iron_Node *decl;
+    const char *name;    /* NULL: the parts of a tuple that have no name */
+    Iron_ViewEndKind kind;
+    End *owned;          /* what ends with it for certain; NULL: runs nothing */
+    End *late;           /* the same and what others hold too; NULL: nothing more */
+    int bit;
+    /* A lambda or a task names it: what they do to it has no event here. */
+    bool shared;
+} Owner;
 
 typedef struct Fact {
     Iron_Node *origin;
@@ -479,6 +504,17 @@ typedef struct {
      * being read where it runs, since the outermost such body was entered
      * (await_runs). */
     const Iron_Node **await_read;
+    /* The bindings whose end runs a block, and for each full expression
+     * that was met the end of its temporaries (NULL: none runs a block). */
+    struct { const Iron_Node *key; Owner **value; } *owners;   /* by declaration */
+    int owner_count;
+    struct { const Iron_Node *key; bool value; } *in_closures;
+    /* The patterns and the loops that copy out a value with a `copy` block. */
+    struct { const Iron_Node *key; bool value; } *copied_out;
+    /* By expression: what ends with it, with the call it is, and with the
+     * `for` or the `match` entered with it. */
+    struct { const Iron_Node *key; End *value; } *temporaries, *given_ends, *entered_ends;
+    bool tasks;   /* a task of the function may end what a binding refers to at any time */
 } FnCtx;
 
 /* The view a place is reached through: the object of the index step
@@ -1726,15 +1762,60 @@ static size_t slot_count(Iron_Flow *flow) {
 
 static void view_rehome(Iron_Flow *flow, void *s, int from);
 
+/* The bits of the owners follow the slots in the state. */
+static size_t owner_words(const FnCtx *f) { return ((size_t)f->owner_count * 2 + 63) / 64; }
+
+static uint64_t *owner_bits(Iron_Flow *flow, void *s) {
+    return (uint64_t *)((Fact **)s + slot_count(flow));
+}
+
+static void owner_set(Iron_Flow *flow, void *s, int bit, bool on) {
+    uint64_t *word = owner_bits(flow, s) + bit / 64, mask = (uint64_t)1 << (bit % 64);
+    if (on) *word |= mask;
+    else *word &= ~mask;
+}
+
+static bool owner_has(Iron_Flow *flow, void *s, int bit) {
+    return owner_bits(flow, s)[bit / 64] >> (bit % 64) & 1;
+}
+
+static void owner_holds(Iron_Flow *flow, void *s, const Owner *o, bool holds) {
+    owner_set(flow, s, o->bit, holds || o->shared);
+}
+
+/* Something runs that may end other holders of what the bindings refer to. */
+static void owners_late(Iron_Flow *flow, void *s) {
+    size_t words = owner_words(iron_flow_ctx(flow));
+    uint64_t *bits = words ? owner_bits(flow, s) : NULL;
+    for (size_t i = 0; i < words; i++) bits[i] |= UINT64_C(0xaaaaaaaaaaaaaaaa);
+}
+
 static void view_init(Iron_Flow *flow, void *s) {
     iron_flow_set_rehome(flow, view_rehome);
-    memset(s, 0, slot_count(flow) * sizeof(Fact *));
+    memset(s, 0, slot_count(flow) * sizeof(Fact *) +
+                 owner_words(iron_flow_ctx(flow)) * sizeof(uint64_t));
     FnCtx *f = iron_flow_ctx(flow);
     if (f->outside) memcpy(s, f->outside, hmlenu(f->slots) * sizeof(Fact *));
 }
 
 static void view_copy(Iron_Flow *flow, void *dst, const void *src) {
-    memcpy(dst, src, slot_count(flow) * sizeof(Fact *));
+    memcpy(dst, src, slot_count(flow) * sizeof(Fact *) +
+                     owner_words(iron_flow_ctx(flow)) * sizeof(uint64_t));
+}
+
+/* The values two sets share: sets are built in front of older ones, so what
+ * they have in common is the end of both. NULL: nothing. */
+static const Fact *shared_end(const Fact *a, const Fact *b) {
+    size_t more = 0, less = 0;
+    for (const Fact *p = a; p; p = p->next) more++;
+    for (const Fact *p = b; p; p = p->next) less++;
+    for (; more > less; more--) a = a->next;
+    for (; less > more; less--) b = b->next;
+    while (a != b) {
+        a = a->next;
+        b = b->next;
+    }
+    return a;
 }
 
 static bool view_join(Iron_Flow *flow, void *dst, const void *src) {
@@ -1749,9 +1830,17 @@ static bool view_join(Iron_Flow *flow, void *dst, const void *src) {
         } else {
             FnCtx *f = iron_flow_ctx(flow);
             arrsetlen(f->batch, 0);
-            for (Fact *p = from[i]; p; p = p->next) arrput(f->batch, p);
+            const Fact *same = shared_end(from[i], to[i]);
+            for (Fact *p = from[i]; p != same; p = p->next) arrput(f->batch, p);
             changed |= insert_facts(flow, &to[i], f->batch, arrlenu(f->batch));
         }
+    }
+    size_t words = owner_words(iron_flow_ctx(flow));
+    uint64_t *bits = words ? owner_bits(flow, dst) : NULL;
+    const uint64_t *more = words ? (const uint64_t *)(from + slot_count(flow)) : NULL;
+    for (size_t i = 0; i < words; i++) {
+        changed |= (more[i] & ~bits[i]) != 0;
+        bits[i] |= more[i];
     }
     return changed;
 }
@@ -1846,9 +1935,14 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         Change *c = p->change;
         if (!c || c->reported) continue;
         if (f->ctx->live) {
-            f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
-                               c->site == f->holder, p->lent_to != NULL, p->past,
-                               f->holder != NULL && !p->lent_to);
+            bool held = (c->end ? c->end->at : c->site) == f->holder;
+            bool under = p->lent_to != NULL, copied = f->holder != NULL && !p->lent_to;
+            if (c->end)
+                f->ctx->live->live_end(f->ctx->live->ctx, c->end, p->origin, p->part, held, under,
+                                       p->past, copied);
+            else
+                f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part, held, under,
+                                   p->past, copied);
             continue;
         }
         if (c->site->kind == IRON_NODE_FREE && hmlen(f->ctx->heap_refused) &&
@@ -2003,6 +2097,198 @@ static void through_step(ThroughSource *t, const char *const *steps, int count, 
         t->place.path[t->place.depth++] = steps[d];
     }
     if (truncated) t->place.truncated = true;
+}
+
+/* For the other reader: the end `e`, for every view value made so far as
+ * ask_source() does for an expression. */
+static void ask_end(Iron_Flow *flow, Fact **state, End *e) {
+    FnCtx *f = iron_flow_ctx(flow);
+    for (size_t i = 0; i < slot_count(flow); i++) {
+        if (!state[i] || state[i]->change) continue;
+        Fact *marked = NULL;   /* stb_ds */
+        for (Fact *p = state[i]; p && !p->change; p = p->next) {
+            arrput(marked, *p);
+            arrlast(marked).change = &e->change;
+        }
+        arrsetlen(f->batch, 0);
+        for (ptrdiff_t k = 0; k < arrlen(marked); k++) arrput(f->batch, &marked[k]);
+        insert_facts(flow, &state[i], f->batch, arrlenu(f->batch));
+        arrfree(marked);
+    }
+    owners_late(flow, state);
+}
+
+/* The end that runs `blocks`; NULL when they change nothing a view may be
+ * of. */
+static End *end_new(FnCtx *f, Iron_ViewEndKind kind, const Iron_Node *at, const char *name,
+                    const Iron_Node *const *blocks) {
+    if (arrlen(blocks) == 0) return NULL;
+    int count = 0;
+    End *e = ARENA_ALLOC(f->ctx->arena, End);
+    const Iron_Node **kept =
+        (const Iron_Node **)iron_arena_alloc(f->ctx->arena, sizeof(*kept) * arrlenu(blocks),
+                                             _Alignof(const Iron_Node *));
+    if (!e || !kept) iron_oom_abort("view flow");
+    memset(e, 0, sizeof(*e));
+    for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
+        bool have = false;
+        for (int k = 0; k < count && !have; k++) have = kept[k] == blocks[i];
+        if (!have) kept[count++] = blocks[i];
+    }
+    e->end = (Iron_ViewEnd){ .kind = kind, .at = at, .name = name, .blocks = kept,
+                             .block_count = count };
+    e->change.end = &e->end;
+    return f->ctx->live->may_end(f->ctx->live->ctx, &e->end) ? e : NULL;
+}
+
+static Owner *owner_of(FnCtx *f, Iron_FlowBinding b) {
+    ptrdiff_t at = f->owner_count && b.decl ? hmgeti(f->owners, b.decl) : -1;
+    for (ptrdiff_t i = 0; at >= 0 && i < arrlen(f->owners[at].value); i++) {
+        Iron_FlowBinding one = { b.decl, f->owners[at].value[i]->name };
+        if (iron_flow_binding_eq(one, b)) return f->owners[at].value[i];
+    }
+    return NULL;
+}
+
+/* Takes the lists of `blocks`. */
+static void add_owner(FnCtx *f, Iron_ViewEndKind kind, const Iron_Node *decl, const char *name,
+                      Iron_EndBlocks *blocks) {
+    Iron_FlowBinding b = { decl, name };
+    const char *shown = name ? name : "_";
+    End *owned = end_new(f, kind, decl, shown, blocks->owned), *late = NULL;
+    if (arrlen(blocks->late) > 0) {
+        for (ptrdiff_t i = 0; i < arrlen(blocks->owned); i++)
+            arrput(blocks->late, blocks->owned[i]);
+        late = end_new(f, kind, decl, shown, blocks->late);
+    }
+    arrfree(blocks->owned);
+    arrfree(blocks->late);
+    *blocks = (Iron_EndBlocks){ NULL, NULL };
+    if ((!owned && !late) || owner_of(f, b)) return;
+    Owner *o = ARENA_ALLOC(f->ctx->arena, Owner);
+    if (!o) iron_oom_abort("view flow");
+    *o = (Owner){ .decl = decl, .name = name, .kind = kind, .owned = owned, .late = late,
+                  .bit = 2 * f->owner_count++ };
+    ptrdiff_t at = hmgeti(f->owners, decl);
+    Owner **named = at < 0 ? NULL : f->owners[at].value;
+    arrput(named, o);
+    hmput(f->owners, decl, named);
+}
+
+/* Is `e` a value that ends without a block: no value, or nothing in it? */
+static bool holds_nothing(const Iron_Node *e) {
+    return !e || e->kind == IRON_NODE_NULL_LIT ||
+           (e->kind == IRON_NODE_ARRAY_LIT && !((const Iron_ArrayLit *)e)->size &&
+            ((const Iron_ArrayLit *)e)->element_count == 0);
+}
+
+/* The binding whose value the call `n` moves out or ends: `x.take()`, and
+ * `xs.clear()` of a list, a map or a set, which are empty after both. */
+static const Iron_Node *emptied(const Iron_Node *n) {
+    if (n->kind != IRON_NODE_METHOD_CALL) return NULL;
+    const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)n;
+    if (!m->object || m->object->kind != IRON_NODE_IDENT || !m->method || m->arg_count) return NULL;
+    if (m->moves_binding) return m->object;
+    if (strcmp(m->method, "take") != 0 && strcmp(m->method, "clear") != 0) return NULL;
+    const Iron_Type *t = expr_type(m->object);
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (growable_list(t)) return m->object;
+    const char *type = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+    return type && (strcmp(type, "Map") == 0 || strcmp(type, "Set") == 0) ? m->object : NULL;
+}
+
+/* The binding an operand is, or is a part of. */
+static const Iron_Node *operand_root(const Iron_Node *e) {
+    while (e && e->kind != IRON_NODE_IDENT)
+        e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
+          : e->kind == IRON_NODE_INDEX        ? ((const Iron_IndexExpr *)e)->object
+          : e->kind == IRON_NODE_UNARY        ? ((const Iron_UnaryExpr *)e)->operand
+                                              : NULL;
+    return e;
+}
+
+/* A call that ends nothing but its operands: an operation of the language
+ * or of a collection that only reads. */
+static bool only_reads(const Iron_Node *n) {
+    static const char *const READS[] = {
+        "len", "get", "has", "contains", "is_empty", "view", "view_mut", "as_view", "slice",
+        "bytes", "keys", "values", "capacity", "first", "last", "index_of", "lock",
+        "to_string", "to_int", "to_float"
+    };
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((const Iron_CallExpr *)n)->callee;
+        const char *name = callee && callee->kind == IRON_NODE_IDENT
+                               ? ((const Iron_Ident *)callee)->name : NULL;
+        return name && !iron_flow_ident_binding(callee).decl &&
+               (strcmp(name, "println") == 0 || strcmp(name, "print") == 0 ||
+                strcmp(name, "len") == 0 || strcmp(name, "range") == 0);
+    }
+    if (n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *m = (const Iron_MethodCallExpr *)n;
+    if (is_view_producer(m->intrinsic)) return true;
+    const Iron_Type *t = m->object ? expr_type(m->object) : NULL;
+    if (!t || !m->method) return false;
+    const char *type = t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
+    if (t->kind == IRON_TYPE_OBJECT &&
+        !(type && (strcmp(type, "Map") == 0 || strcmp(type, "Set") == 0)))
+        return false;
+    if (t->kind != IRON_TYPE_OBJECT && t->kind != IRON_TYPE_ARRAY && t->kind != IRON_TYPE_STRING &&
+        t->kind != IRON_TYPE_VIEW)
+        return false;
+    for (size_t i = 0; i < sizeof(READS) / sizeof(READS[0]); i++)
+        if (strcmp(m->method, READS[i]) == 0) return true;
+    return false;
+}
+
+/* What an expression does to the values the bindings hold: a binding that
+ * is named may be given one there (`xs.push(d)`, `fill(xs)` with a `var`
+ * parameter), by a call that runs after what its operands did (`xs.push(
+ * f(xs.take()))`). */
+static void owner_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
+    FnCtx *f = iron_flow_ctx(flow);
+    if (!f->owner_count) return;
+    Iron_Node **args, *receiver;
+    int count = 0;
+    const Iron_Node *empty = emptied(n);
+    /* A `copy` block may end the other holder of a handle. */
+    if (iron_borrow_copies_at(n)) owners_late(flow, s);
+    if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+        n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_AWAIT) {
+        if (!only_reads(n)) owners_late(flow, s);
+        count = call_operands(n, &args, &receiver);
+        for (int i = -1; i < count; i++) {
+            const Iron_Node *root = operand_root(i < 0 ? receiver : args[i]);
+            Owner *o = root ? owner_of(f, iron_flow_ident_binding(root)) : NULL;
+            if (o) owner_holds(flow, s, o, true);
+        }
+    }
+    if (!empty && n->kind != IRON_NODE_IDENT) return;
+    Owner *o = owner_of(f, iron_flow_ident_binding(empty ? empty : n));
+    if (o) owner_holds(flow, s, o, !empty);
+}
+
+/* The end of the temporaries of `n` that end with it (`which`), made the
+ * first time it is met; NULL when they run nothing. `stmt`: the `for` or the
+ * `match` that was entered with `n`. */
+static End *temporaries_end(FnCtx *f, const Iron_Node *stmt, const Iron_Node *n,
+                            Iron_Temporaries which) {
+    bool call = which == IRON_TEMPORARIES_CALL, left = which == IRON_TEMPORARIES_ENTERED;
+    ptrdiff_t at = call ? hmgeti(f->given_ends, n)
+                 : left ? hmgeti(f->entered_ends, n) : hmgeti(f->temporaries, n);
+    if (at >= 0)
+        return call ? f->given_ends[at].value
+             : left ? f->entered_ends[at].value : f->temporaries[at].value;
+    const Iron_Node **blocks = NULL;
+    iron_borrow_blocks_of_temporaries(n, which, &blocks);
+    if (left && stmt->kind == IRON_NODE_MATCH) iron_borrow_blocks_of_match_sources(n, &blocks);
+    if (call || left) f->ctx->live->kept(f->ctx->live->ctx, left ? stmt : n, &blocks);
+    End *e = end_new(f, call ? IRON_VIEW_END_ARGUMENT
+                      : left ? IRON_VIEW_END_LEFT : IRON_VIEW_END_TEMPORARY, n, NULL, blocks);
+    arrfree(blocks);
+    if (call) hmput(f->given_ends, n, e);
+    else if (left) hmput(f->entered_ends, n, e);
+    else hmput(f->temporaries, n, e);
+    return e;
 }
 
 /* What a view expression is a view of here: the sources of the values its
@@ -2754,6 +3040,7 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
      * view it was given is the callee's to answer for. */
     if (f->ctx->live) ask_source(flow, state, n);
     lent_args_read(flow, state, n);
+    owner_expr(flow, s, n);
     if (f->ctx->live && f->ctx->live->holds &&
         (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
          n->kind == IRON_NODE_CONSTRUCT)) {
@@ -2796,6 +3083,14 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
      * leaves a good one (its own return reads it, view_exit). */
     view_outs(flow, state, n, left);
     if (out) *out = result;
+    /* The call returned: what was made for it ends (#3130). */
+    if (f->ctx->live && f->ctx->live->may_end &&
+        (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+         n->kind == IRON_NODE_CONSTRUCT || n->kind == IRON_NODE_BINARY ||
+         n->kind == IRON_NODE_INTERP_STRING)) {
+        End *e = temporaries_end(f, NULL, n, IRON_TEMPORARIES_CALL);
+        if (e) ask_end(flow, state, e);
+    }
 }
 
 static void bind_view(Iron_Flow *flow, Fact **state, const Iron_Node *decl, const Iron_Node *init) {
@@ -2908,6 +3203,13 @@ static bool binding_views_payload(FnCtx *f, Iron_FlowBinding b) {
 
 static void view_declare(Iron_Flow *flow, void *s, Iron_FlowBinding b, const Iron_Node *init) {
     FnCtx *f = iron_flow_ctx(flow);
+    Owner *o = owner_of(f, b);
+    if (o) {
+        owner_holds(flow, s, o, o->kind != IRON_VIEW_END_LOCAL || !b.name || !holds_nothing(init));
+        owner_set(flow, s, o->bit + 1, o->shared || f->tasks);
+    }
+    if (f->owner_count && hmgeti(f->copied_out, b.decl) >= 0) owners_late(flow, s);
+    if (!b.name) return;
     if (b.decl->kind == IRON_NODE_FOR) {
         /* The iterator holds the original value even if the named view is
          * assigned again in the body. Each iteration reads that value. */
@@ -2971,7 +3273,20 @@ static void var_param_assign(Iron_Flow *flow, Fact **state, Iron_AssignStmt *a) 
     hmput(f->bad_returns, (Iron_Node *)a, true);
 }
 
+/* A full expression is over: its temporaries end (#3130). */
+static void view_full_expr(Iron_Flow *flow, void *s, Iron_Node *stmt, Iron_Node *expr, bool left) {
+    bool kept = stmt->kind == IRON_NODE_VAL_DECL || stmt->kind == IRON_NODE_VAR_DECL ||
+                stmt->kind == IRON_NODE_ASSIGN || stmt->kind == IRON_NODE_RETURN ||
+                stmt->kind == IRON_NODE_FOR || stmt->kind == IRON_NODE_MATCH;
+    End *e = temporaries_end(iron_flow_ctx(flow), stmt, expr,
+                             left   ? IRON_TEMPORARIES_ENTERED
+                             : kept ? IRON_TEMPORARIES_KEPT : IRON_TEMPORARIES_STATEMENT);
+    if (e) ask_end(flow, s, e);
+}
+
 static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
+    /* `free o` ends what the value holds. */
+    if (n->kind == IRON_NODE_FREE) owners_late(flow, s);
     if (n->kind == IRON_NODE_SPAWN) {
         task_block_runs(flow, s, n);
         return;
@@ -2983,6 +3298,10 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
         Iron_Node *expr = ((Iron_ReturnStmt *)n)->value;
         Fact **value = slot(f, s, expr);
         ((Fact **)s)[hmlenu(f->slots)] = value ? *value : NULL;
+        /* `return d`: the value of a local moves out of it. */
+        Owner *o = expr && expr->kind == IRON_NODE_IDENT
+            ? owner_of(f, iron_flow_ident_binding(expr)) : NULL;
+        if (o) owner_holds(flow, s, o, false);
         /* A view this lambda did not make and was not given: one it
          * borrows from the function around it (a lambda written as an
          * argument may), whose binding has no value in this body. */
@@ -3031,7 +3350,15 @@ static void view_stmt(Iron_Flow *flow, void *s, Iron_Node *n) {
     if (n->kind != IRON_NODE_ASSIGN) return;
     Iron_AssignStmt *a = (Iron_AssignStmt *)n;
     change_source(flow, s, n);
-    if (((FnCtx *)iron_flow_ctx(flow))->ctx->live) ask_source(flow, s, n);
+    if (((FnCtx *)iron_flow_ctx(flow))->ctx->live) {
+        ask_source(flow, s, n);
+        /* (A view that is replaced ends nothing.) */
+        if (!is_view(expr_type(a->target))) owners_late(flow, s);
+    }
+    if (a->target && a->target->kind == IRON_NODE_IDENT) {
+        Owner *o = owner_of(iron_flow_ctx(flow), iron_flow_ident_binding(a->target));
+        if (o) owner_holds(flow, s, o, !holds_nothing(a->value));
+    }
     if (a->target && a->target->kind == IRON_NODE_IDENT && is_view(expr_type(a->target))) {
         /* (A lambda or a task that assigns a view variable of the function
          * around it is an error already, check_outer_assigns: one error.) */
@@ -3107,6 +3434,14 @@ static void view_scope_exit(Iron_Flow *flow, void *s, const Iron_Node *scope,
                             const Iron_FlowBinding *locals, int count, Iron_FlowExitKind kind) {
     (void)scope; (void)kind;
     FnCtx *f = iron_flow_ctx(flow);
+    /* For the other reader: the `drop` blocks of the bindings run now, one
+     * after the other (#3130). */
+    for (int k = 0; f->owner_count && k < count; k++) {
+        const Owner *o = owner_of(f, locals[k]);
+        if (!o || !owner_has(flow, s, o->bit)) continue;
+        End *e = o->late && owner_has(flow, s, o->bit + 1) ? o->late : o->owned;
+        if (e) ask_end(flow, s, e);
+    }
     if (!f->assigns_view && !hmlen(f->view_outs)) return;
     if (f->ctx->live) {
         for (int k = 0; k < count; k++)
@@ -3301,6 +3636,101 @@ static bool closure_names_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+/* The payloads the pattern `pat` binds, matched against a value of type
+ * `t`, a part of `subject`. */
+static void pattern_owners(FnCtx *f, const Iron_Node *subject, const Iron_Node *pat,
+                           const Iron_Type *t) {
+    if (!pat || pat->kind != IRON_NODE_PATTERN) return;
+    const Iron_Pattern *p = (const Iron_Pattern *)pat;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_ENUM || !t->enu.decl || !t->enu.variant_payload_types ||
+        !p->variant_name)
+        return;
+    int v = 0;
+    while (v < t->enu.decl->variant_count &&
+           (!t->enu.decl->variants[v] ||
+            strcmp(((const Iron_EnumVariant *)t->enu.decl->variants[v])->name, p->variant_name) != 0))
+        v++;
+    if (v == t->enu.decl->variant_count || !t->enu.variant_payload_types[v]) return;
+    int count = ((const Iron_EnumVariant *)t->enu.decl->variants[v])->payload_count;
+    for (int i = 0; i < p->binding_count && i < count; i++) {
+        const Iron_Type *held = t->enu.variant_payload_types[v][i];
+        if (p->nested_patterns && i < (int)arrlen(p->nested_patterns) && p->nested_patterns[i]) {
+            pattern_owners(f, subject, p->nested_patterns[i], held);
+        } else if (p->binding_names && p->binding_names[i]) {
+            Iron_EndBlocks blocks = { NULL, NULL };
+            const Iron_Node *root = operand_root(subject);
+            root = root ? iron_flow_ident_binding(root).decl : NULL;
+            iron_borrow_blocks_of_payload(subject, held, root && hmgeti(f->in_closures, root) >= 0,
+                                          &blocks);
+            if (iron_borrow_copy_block_in(held)) hmput(f->copied_out, pat, true);
+            add_owner(f, IRON_VIEW_END_PAYLOAD, pat, p->binding_names[i], &blocks);
+        }
+    }
+}
+
+static bool owners_visit(Iron_Visitor *v, Iron_Node *n) {
+    FnCtx *f = v->ctx;
+    Iron_EndBlocks blocks = { NULL, NULL };
+    if (n->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)n)->is_global) {
+        const Iron_ValDecl *d = (const Iron_ValDecl *)n;
+        for (int i = 0; i < d->binding_count; i++) {
+            if (!d->binding_names[i]) continue;
+            iron_borrow_blocks_of_local(n, i, &blocks);
+            add_owner(f, IRON_VIEW_END_LOCAL, n, d->binding_names[i], &blocks);
+        }
+        for (int i = 0; i < d->binding_count; i++)
+            if (!d->binding_names[i]) iron_borrow_blocks_of_local(n, i, &blocks);
+        if (d->binding_count == 0) iron_borrow_blocks_of_local(n, 0, &blocks);
+        add_owner(f, IRON_VIEW_END_LOCAL, n, d->binding_count ? NULL : d->name, &blocks);
+    } else if (n->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)n)->is_global) {
+        iron_borrow_blocks_of_local(n, 0, &blocks);
+        add_owner(f, IRON_VIEW_END_LOCAL, n, ((const Iron_VarDecl *)n)->name, &blocks);
+    } else if (n->kind == IRON_NODE_FOR) {
+        const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
+        if (iron_borrow_copy_block_in(expr_type(fs->iterable))) hmput(f->copied_out, n, true);
+        iron_borrow_blocks_of_round(n, false, &blocks);
+        add_owner(f, IRON_VIEW_END_ROUND, n, fs->var_name, &blocks);
+        if (fs->var_name2) {
+            iron_borrow_blocks_of_round(n, true, &blocks);
+            add_owner(f, IRON_VIEW_END_ROUND, n, fs->var_name2, &blocks);
+        }
+    } else if (n->kind == IRON_NODE_MATCH) {
+        const Iron_MatchStmt *m = (const Iron_MatchStmt *)n;
+        for (int i = 0; i < m->case_count; i++) {
+            const Iron_MatchCase *mc = (const Iron_MatchCase *)m->cases[i];
+            if (mc && mc->kind == IRON_NODE_MATCH_CASE)
+                pattern_owners(f, m->subject, mc->pattern, expr_type(m->subject));
+        }
+    }
+    return true;
+}
+
+/* The declarations that a lambda or a task names from around it. */
+static bool closure_uses_visit(Iron_Visitor *v, Iron_Node *n) {
+    struct { FnCtx *f; Iron_Span in; } *x = v->ctx;
+    const Iron_Node *decl = n->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(n).decl : NULL;
+    if (decl && !span_within(decl->span, x->in)) hmput(x->f->in_closures, decl, true);
+    return true;
+}
+
+/* The bindings whose end runs a block, and which of them a lambda or a task
+ * around which they are declared names. */
+static void find_owners(FnCtx *f, Iron_Node *root) {
+    if (!f->ctx->live || !f->ctx->live->may_end || !hmlen(f->slots)) return;
+    for (ptrdiff_t i = 0; i < arrlen(f->closures); i++) {
+        struct { FnCtx *f; Iron_Span in; } uses = { f, f->closures[i]->span };
+        Iron_Visitor names = { &uses, closure_uses_visit, NULL };
+        iron_ast_walk(f->closures[i], &names);
+        f->tasks |= f->closures[i]->kind == IRON_NODE_SPAWN;
+    }
+    Iron_Visitor find = { f, owners_visit, NULL };
+    iron_ast_walk(root, &find);
+    for (ptrdiff_t i = 0; i < hmlen(f->owners); i++)
+        for (ptrdiff_t k = 0; k < arrlen(f->owners[i].value); k++)
+            f->owners[i].value[k]->shared = hmgeti(f->in_closures, f->owners[i].key) >= 0;
+}
+
 static void check_flow(FnCtx *f, Iron_Node *root) {
     Iron_Visitor subjects = { f, subjects_visit, NULL };
     iron_ast_walk(root, &subjects);
@@ -3310,6 +3740,7 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
         Iron_Visitor mutations = { f, changes_visit, NULL };
         iron_ast_walk(root, &mutations);
     }
+    find_owners(f, root);
     for (ptrdiff_t i = 0; !f->ctx->live && !f->collect && i < arrlen(f->closures); i++)
         check_outer_assigns(f, f->closures[i]);
     /* A lambda written as an argument may read a view of the function
@@ -3324,10 +3755,12 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
         (f->ctx->live && hmlen(f->slots))) {
         Iron_Arena scratch = iron_arena_create(4096);
         Iron_FlowClient client = {
-            .ctx = f, .state_size = (hmlenu(f->slots) + 1) * sizeof(Fact *),
+            .ctx = f,
+            .state_size = (hmlenu(f->slots) + 1) * sizeof(Fact *) + owner_words(f) * sizeof(uint64_t),
             .init = view_init, .copy = view_copy, .join = view_join, .declare = view_declare,
             .expr = view_expr, .stmt = view_stmt, .closure = view_closure, .func_exit = view_exit,
-            .scope_exit = view_scope_exit
+            .scope_exit = view_scope_exit,
+            .full_expr = f->ctx->live && f->ctx->live->may_end ? view_full_expr : NULL
         };
         /* Each join only adds (producer, change) pairs to slots. A chain of
          * loop-carried copies can need more passes than an optional rule. */
@@ -3376,6 +3809,13 @@ static void check_flow(FnCtx *f, Iron_Node *root) {
     arrfree(f->arena_blocks);
     arrfree(f->through_told);
     arrfree(f->await_read);
+    for (ptrdiff_t i = 0; i < hmlen(f->owners); i++) arrfree(f->owners[i].value);
+    hmfree(f->owners);
+    hmfree(f->temporaries);
+    hmfree(f->given_ends);
+    hmfree(f->entered_ends);
+    hmfree(f->in_closures);
+    hmfree(f->copied_out);
 }
 
 static bool has_type_param(const Iron_Type *t, int depth) {
