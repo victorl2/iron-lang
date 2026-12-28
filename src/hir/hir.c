@@ -718,6 +718,14 @@ IronHIR_Expr *iron_hir_expr_cast(IronHIR_Module *mod, IronHIR_Expr *value,
     return e;
 }
 
+bool iron_hir_type_is_never_null(const Iron_Type *t) {
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_PTR) return !t->ptr.is_unchecked;
+    return t->kind != IRON_TYPE_NULLABLE && t->kind != IRON_TYPE_ERROR &&
+           t->kind != IRON_TYPE_NULL && t->kind != IRON_TYPE_RC &&
+           t->kind != IRON_TYPE_WEAK_RC;
+}
+
 IronHIR_Expr *iron_hir_expr_is_null(IronHIR_Module *mod, IronHIR_Expr *value,
                                       Iron_Span span) {
     IronHIR_Expr *e = ARENA_ALLOC(mod->arena, IronHIR_Expr);

@@ -1,0 +1,58 @@
+-- spectral_norm.iron -- power iteration on the infinite matrix A(i, j), as
+-- Blood's benches/clbg-kernels/spectral-norm/main.blood and its c/main.c.
+--
+-- usage: spectral_norm [n]
+import math
+
+func eval_a(i: Int, j: Int) -> Float {
+    val s = i + j
+    val denom = ((s * (s + 1)) >> 1) + i + 1
+    return 1.0 / Float(denom)
+}
+
+func eval_a_times_u(n: Int, u: [Float], var au: [Float]) {
+    if n > u.len() or n > au.len() { return }
+    for i in range(n) {
+        var sum = 0.0
+        for j in range(n) {
+            sum += eval_a(i, j) * u[j]
+        }
+        au[i] = sum
+    }
+}
+
+func eval_at_times_u(n: Int, u: [Float], var atu: [Float]) {
+    if n > u.len() or n > atu.len() { return }
+    for i in range(n) {
+        var sum = 0.0
+        for j in range(n) {
+            sum += eval_a(j, i) * u[j]
+        }
+        atu[i] = sum
+    }
+}
+
+func eval_ata_times_u(n: Int, u: [Float], var atau: [Float], var tmp: [Float]) {
+    eval_a_times_u(n, u, tmp)
+    eval_at_times_u(n, tmp, atau)
+}
+
+func main(args: [String]) {
+    var n = 2500
+    if args.len() > 0 { n = args[0].to_int().expect("N is a number") }
+    var u = fill(n, 1.0)
+    var v = fill(n, 0.0)
+    var tmp = fill(n, 0.0)
+    for round in range(10) {
+        eval_ata_times_u(n, u, v, tmp)
+        eval_ata_times_u(n, v, u, tmp)
+    }
+    var vbv = 0.0
+    var vv = 0.0
+    for i in range(n) {
+        val vi = v[i]
+        vbv += u[i] * vi
+        vv += vi * vi
+    }
+    println(Math.sqrt(vbv / vv).to_fixed(9))
+}
