@@ -2771,6 +2771,19 @@ size_t       iron_string_codepoint_count(const Iron_String *s);
  * decimal is read with (iron_pow5.h). */
 extern const uint64_t iron_pow5_128[651][2];
 bool         iron_string_equals(const Iron_String *a, const Iron_String *b);
+/* Most comparisons end at the lengths, which are in the two values: only two
+ * texts of one length that is not zero are read by a call. */
+static inline size_t iron_string_byte_len_inline(const Iron_String *s) {
+    return (s->heap.flags & 1u) ? (size_t)s->heap.byte_length : (size_t)s->sso.len;
+}
+static inline bool iron_string_equals_inline(const Iron_String *a, const Iron_String *b) {
+    size_t n = iron_string_byte_len_inline(a);
+    if (n != iron_string_byte_len_inline(b)) return false;
+    return n == 0 || iron_string_equals(a, b);
+}
+#ifndef IRON_STRING_EQUALS_FUNCTION
+#define iron_string_equals(a, b) iron_string_equals_inline((a), (b))
+#endif
 int          iron_string_compare(const Iron_String *a, const Iron_String *b);
 Iron_String  iron_string_concat(const Iron_String *a, const Iron_String *b);
 /* `s += t`: like concat, growing a uniquely owned buffer in place (#597). */
