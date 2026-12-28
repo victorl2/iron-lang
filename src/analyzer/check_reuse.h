@@ -15,8 +15,9 @@
  *     are followed in turn, bodies included. A type leads to its patches and
  *     methods, an interface to what implements it;
  *   - what applies without being named: imports, patches of library types,
- *     methods of every list, `drop` and `copy` blocks, declarations that
- *     share a name with one of the library;
+ *     methods of every list, `drop` and `copy` blocks, the stubs of
+ *     libraries, declarations that share a name with one of the standard
+ *     library;
  *   - for a function that leads to a task, the whole program: the thread
  *     rule asks what every other function does;
  *   - the standard library's text, the command line, the files it names, the

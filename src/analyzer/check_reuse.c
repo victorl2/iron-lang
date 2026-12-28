@@ -485,9 +485,12 @@ static bool make_keys(Iron_Program *program) {
     Iron_Digest unnamed = { 0, 0 }, whole = { 0, 0 };
     for (int i = 0; i < texts; i++) {
         const Iron_DeclText *t = all[i].t;
-        if (all[i].library) continue;
+        /* What a stub says of its library holds for every program that has
+         * it: some of it stands under functions no program can name. */
+        bool stub = iron_origin_is_library_stub(t->file);
+        if (all[i].library && !stub) continue;
         iron_digest_add(&whole, own[i]);
-        bool in = t->is_import || t->has_block || t->is_extension;
+        bool in = stub || t->is_import || t->has_block || t->is_extension;
         for (int k = 0; !in && !t->is_instance && k < t->adds_to_count; k++)
             in = !find(&g, t->adds_to[k], false)->by_program;
         for (int k = 0; !in && !t->is_instance && k < t->declare_count; k++)
