@@ -1,0 +1,140 @@
+binds big name number 1 long enough for the heap 1 | big name number 1 long enough for the heap+ 2
+drop big name number 1 long enough for the heap
+pushes big name number 1 long enough for the heap+ 2 | big name number 1 long enough for the heap++ 3
+returned big name number 1 long enough for the heap++ 3
+global big name number 1 long enough for the heap++ 3
+field big name number 1 long enough for the heap+++ 4
+literal big name number 1 long enough for the heap+++ 4 big name number 1 long enough for the heap+++ 4
+drop big name number 1 long enough for the heap+++
+drop big name number 1 long enough for the heap+++
+drop big name number 1 long enough for the heap++++
+itself big name number 1 long enough for the heap++++ 5
+binds big name number 1 long enough for the heap++++ 5 | big name number 1 long enough for the heap+++++ 6
+drop big name number 1 long enough for the heap++++
+optional big name number 1 long enough for the heap+++++ 6
+drop big name number 1 long enough for the heap+++++
+in
+show big name number 1 long enough for the heap+++++ 6
+matches big name number 1 long enough for the heap+++++
+is big
+drop big name number 1 long enough for the heap++++++
+copies big name number 1 long enough for the heap++++++ 7
+drop big name number 1 long enough for the heap++++++
+loops big name number 1 long enough for the heap+++++++++ 10
+drop big name number 1 long enough for the heap+++
+drop big name number 1 long enough for the heap++
+b big name number 1 long enough for the heap+++++++++ 10
+binds small name number 2 long enough for the heap | small name number 2 long enough for the heap+
+pushes small name number 2 long enough for the heap+ | small name number 2 long enough for the heap++
+returned small name number 2 long enough for the heap++
+drop big name number 1 long enough for the heap++
+global small name number 2 long enough for the heap++
+field small name number 2 long enough for the heap+++
+literal small name number 2 long enough for the heap+++ small name number 2 long enough for the heap+++
+itself small name number 2 long enough for the heap++++
+binds small name number 2 long enough for the heap++++ | small name number 2 long enough for the heap+++++
+optional small name number 2 long enough for the heap+++++
+in
+show small name number 2 long enough for the heap+++++
+matches small name number 2 long enough for the heap+++++
+copies small name number 2 long enough for the heap+++++
+loops small name number 2 long enough for the heap+++++
+binds big name number 3 long enough for the heap 1 | big name number 3 long enough for the heap+ 2
+drop big name number 3 long enough for the heap
+pushes big name number 3 long enough for the heap+ 2 | big name number 3 long enough for the heap++ 3
+returned big name number 3 long enough for the heap++ 3
+global big name number 3 long enough for the heap++ 3
+field big name number 3 long enough for the heap+++ 4
+literal big name number 3 long enough for the heap+++ 4 big name number 3 long enough for the heap+++ 4
+drop big name number 3 long enough for the heap+++
+drop big name number 3 long enough for the heap+++
+drop big name number 3 long enough for the heap++++
+itself big name number 3 long enough for the heap++++ 5
+binds big name number 3 long enough for the heap++++ 5 | big name number 3 long enough for the heap+++++ 6
+drop big name number 3 long enough for the heap++++
+optional big name number 3 long enough for the heap+++++ 6
+drop big name number 3 long enough for the heap+++++
+in
+show big name number 3 long enough for the heap+++++ 6
+matches big name number 3 long enough for the heap+++++
+is big
+drop big name number 3 long enough for the heap++++++
+copies big name number 3 long enough for the heap++++++ 7
+drop big name number 3 long enough for the heap++++++
+loops big name number 3 long enough for the heap+++++++++ 10
+drop big name number 3 long enough for the heap+++
+drop big name number 3 long enough for the heap++
+binds big name number 6 long enough for the heap 1 | big name number 6 long enough for the heap+ 2
+drop big name number 6 long enough for the heap
+pushes big name number 6 long enough for the heap+ 2 | big name number 6 long enough for the heap++ 3
+returned big name number 6 long enough for the heap++ 3
+drop big name number 3 long enough for the heap++
+global big name number 6 long enough for the heap++ 3
+field big name number 6 long enough for the heap+++ 4
+literal big name number 6 long enough for the heap+++ 4 big name number 6 long enough for the heap+++ 4
+drop big name number 6 long enough for the heap+++
+drop big name number 6 long enough for the heap+++
+drop big name number 6 long enough for the heap++++
+itself big name number 6 long enough for the heap++++ 5
+binds big name number 6 long enough for the heap++++ 5 | big name number 6 long enough for the heap+++++ 6
+drop big name number 6 long enough for the heap++++
+optional big name number 6 long enough for the heap+++++ 6
+drop big name number 6 long enough for the heap+++++
+in
+show big name number 6 long enough for the heap+++++ 6
+matches big name number 6 long enough for the heap+++++
+is big
+drop big name number 6 long enough for the heap++++++
+copies big name number 6 long enough for the heap++++++ 7
+drop big name number 6 long enough for the heap++++++
+loops big name number 6 long enough for the heap+++++++++ 10
+drop big name number 6 long enough for the heap+++
+drop big name number 6 long enough for the heap++
+binds big name number 7 long enough for the heap 1 | big name number 7 long enough for the heap+ 2
+drop big name number 7 long enough for the heap
+pushes big name number 7 long enough for the heap+ 2 | big name number 7 long enough for the heap++ 3
+returned big name number 7 long enough for the heap++ 3
+drop big name number 6 long enough for the heap++
+global big name number 7 long enough for the heap++ 3
+field big name number 7 long enough for the heap+++ 4
+literal big name number 7 long enough for the heap+++ 4 big name number 7 long enough for the heap+++ 4
+drop big name number 7 long enough for the heap+++
+drop big name number 7 long enough for the heap+++
+drop big name number 7 long enough for the heap++++
+itself big name number 7 long enough for the heap++++ 5
+binds big name number 7 long enough for the heap++++ 5 | big name number 7 long enough for the heap+++++ 6
+drop big name number 7 long enough for the heap++++
+optional big name number 7 long enough for the heap+++++ 6
+drop big name number 7 long enough for the heap+++++
+in
+show big name number 7 long enough for the heap+++++ 6
+matches big name number 7 long enough for the heap+++++
+is big
+drop big name number 7 long enough for the heap++++++
+copies big name number 7 long enough for the heap++++++ 7
+drop big name number 7 long enough for the heap++++++
+loops big name number 7 long enough for the heap+++++++++ 10
+drop big name number 7 long enough for the heap+++
+drop big name number 7 long enough for the heap++
+drop big name number 5 long enough for the heap
+drop big name number 6 long enough for the heap+++++++++
+swaps big name number 6 long enough for the heap+++++++++ 10 | big name number 5 long enough for the heap 1
+drop big name number 5 long enough for the heap
+drop big name number 7 long enough for the heap+++++++++
+drop big name number 1 long enough for the heap+++++++++
+swaps big name number 1 long enough for the heap+++++++++ 10 | big name number 7 long enough for the heap+++++++++ 10
+drop big name number 7 long enough for the heap+++++++++
+drop big name number 3 long enough for the heap+++++++++
+swaps big name number 3 long enough for the heap+++++++++ 10 | small name number 2 long enough for the heap+++++
+end
+drop big name number 1 long enough for the heap+++++++++
+drop big name number 6 long enough for the heap+++++++++
+drop big name number 5 long enough for the heap
+drop big name number 3 long enough for the heap+++++++++
+drop big name number 4 long enough for the heap
+drop big name number 7 long enough for the heap+++++++++
+drop big name number 7 long enough for the heap++
+drop big name number 1 long enough for the heap+
+drop big name number 3 long enough for the heap+
+drop big name number 6 long enough for the heap+
+drop big name number 7 long enough for the heap+
