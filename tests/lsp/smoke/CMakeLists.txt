@@ -86,6 +86,17 @@ if(Python3_FOUND AND IRON_BUILD_LSP)
         PASS_REGULAR_EXPRESSION "stdlib_visibility OK"
         TIMEOUT 300)
 
+    # W0620 for a Result that is never read and a task that is never awaited
+    # (#3274): the server publishes what the compiler prints.
+    add_test(
+        NAME lsp_result_unread
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/diagnostics/result_unread.py
+            $<TARGET_FILE:ironc> $<TARGET_FILE:ironls>)
+    set_tests_properties(lsp_result_unread PROPERTIES
+        LABELS "smoke;lsp_smoke"
+        PASS_REGULAR_EXPRESSION "result_unread OK"
+        TIMEOUT 600)
+
     # The methods of a Result are offered after `r.` and hover as they are
     # written, not as the library functions behind them (#1868).
     add_test(

@@ -5,7 +5,7 @@ import {Link} from '@astryxdesign/core/Link';
 import {Section} from '@astryxdesign/core/Section';
 import {Heading, Text} from '@astryxdesign/core/Text';
 import {GITHUB_REPO} from '../site';
-import {ElementCell} from './LogoMark';
+import {LogoMark} from './LogoMark';
 
 const COLUMNS = [
   {
@@ -17,7 +17,7 @@ const COLUMNS = [
       ['Handling Failure', '/handling-failure/'],
       ['Raylib', '/raylib/'],
       ['Borrow Checking', '/borrow-checking/'],
-      ['Examples', '/docs/#51-the-entry-point'],
+      ['Examples', '/#examples'],
       ['Standard Library', '/docs/#9-the-standard-library'],
     ],
   },
@@ -36,6 +36,8 @@ const COLUMNS = [
     links: [
       ['GitHub', GITHUB_REPO],
       ['Issues', `${GITHUB_REPO}/issues`],
+      ['Iron logo (SVG)', '/iron.svg'],
+      ['Iron wordmark (SVG)', '/iron-on-dark.svg'],
       ['Discussions', `${GITHUB_REPO}/discussions`],
     ],
   },
@@ -60,7 +62,7 @@ function Credits() {
 export function SiteFooter({variant}: {variant: 'full' | 'short'}) {
   if (variant === 'short') {
     return (
-      <Section variant="transparent" padding={6} dividers={['top']}>
+      <Section padding={6} dividers={['top']}>
         <Credits />
       </Section>
     );
@@ -71,7 +73,7 @@ export function SiteFooter({variant}: {variant: 'full' | 'short'}) {
         <Grid columns={{minWidth: 200, max: 4}} gap={8}>
           <VStack gap={3}>
             <HStack gap={3} vAlign="center">
-              <ElementCell />
+              <LogoMark size={44} />
               <Text type="large" weight="medium">
                 Iron
               </Text>

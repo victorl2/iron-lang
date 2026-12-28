@@ -1,0 +1,10 @@
+-- @expected-error: E0286
+-- The arena of a binding is not stored in a second owner (#1872).
+object Pool1 {
+    val a: Arena
+}
+func main() {
+    val a = Arena(1024)
+    val p = Pool1(a)
+    println("{p.a.capacity()}")
+}

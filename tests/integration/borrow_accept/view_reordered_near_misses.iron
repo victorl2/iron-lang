@@ -1,0 +1,102 @@
+-- B3 (#3081), near misses of a view under elements that change places:
+-- accepted in the default mode, with --borrow-check=on and with strict, and
+-- each reads what it did before the change.
+func s(i: Int) -> String { return "s{i}" }
+object Holder {
+    val items: [String]
+    val cells: [Int; 2]
+    val text: String
+}
+var g: [String] = [s(1), s(2), s(3)]
+var other: [String] = [s(4), s(5)]
+var ns: [Int] = [7, 7]
+var rows: [[String]] = [[s(1), s(2)], [s(3)]]
+var hs: [Holder] = [Holder([s(1)], [1, 2], s(1)), Holder([s(2)], [1, 2], s(2))]
+var few: [Int; <=4] = [7, 7]
+func turn() { g.reverse() }
+func turn_other() {
+    other.reverse()
+    other.sort()
+}
+func turn_numbers() {
+    ns.reverse()
+    ns.sort()
+    few.insert(0, 7)
+}
+func turn_rows() { rows.reverse() }
+func turn_holders() { hs.reverse() }
+-- What an element owns in a buffer of its own goes along with it.
+//iron:borrow
+func own_buffers() {
+    val row = rows[0].view()
+    val text = rows[0][1].bytes()
+    turn_rows()
+    println("{row[0]} {text.to_string()}")
+    val items = hs[0].items.view()
+    val name = hs[0].items[0].bytes()
+    turn_holders()
+    println("{items[0]} {name.to_string()}")
+}
+-- Numbers, and the elements of a view of the whole list, are read as they are.
+//iron:borrow
+func whole() {
+    val v = ns.view()
+    val f = few.view()
+    val c = hs[0].cells.view()
+    turn_numbers()
+    turn_holders()
+    println("{v[0]} {f[0]} {c[1]}")
+    val all = other.view()
+    turn_other()
+    println("{all.len()}")
+}
+-- Another list, a view that was read before, and one of a copy.
+//iron:borrow
+func apart() {
+    val v = g[0].bytes()
+    turn_other()
+    println(v.to_string())
+    turn()
+    val w = g[0].bytes()
+    println(w.to_string())
+    val own = g[0]
+    val c = own.bytes()
+    turn()
+    println(c.to_string())
+}
+-- A loop over the list goes on under a reverse.
+//iron:borrow
+func loops() {
+    for x in g {
+        turn()
+        println(x)
+    }
+}
+-- The variable of the loop is a copy of the element, with its text: a view of
+-- it, taken here or by a function it is lent to, stays as it is for the round.
+func text_of(t: String) -> View[UInt8] {
+    turn()
+    return t.bytes()
+}
+//iron:borrow
+func rounds() {
+    for x in other {
+        val v = x.bytes()
+        turn_other()
+        println(v.to_string())
+        break
+    }
+    for x in g {
+        println("{x} {text_of(x).to_string()}")
+        break
+    }
+    val own = g[0]
+    println("{own} {text_of(own).to_string()}")
+}
+func main() {
+    own_buffers()
+    whole()
+    apart()
+    loops()
+    rounds()
+}

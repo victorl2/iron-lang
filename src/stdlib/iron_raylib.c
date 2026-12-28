@@ -402,7 +402,6 @@ static Font rl_font(const struct Iron_Font *v) {
     return (Font){.baseSize = v->baseSize, .glyphCount = v->glyphCount, .glyphPadding = v->glyphPadding,
                   .texture = rl_texture(&v->texture), .recs = v->_recs, .glyphs = v->_glyphs};
 }
-/* A font that could not be loaded is raylib's default font. */
 static struct Iron_Font hold_font(Font r) {
     int64_t held = 0;
     if (r.glyphs || r.texture.id) {
@@ -561,8 +560,10 @@ static struct Iron_Music hold_music(Music r) {
  * raylib does not check. Which shims carry the guard is not a matter of
  * taste: tests/raylib/check_window_guards.py derives it from the call
  * graph of the vendored raylib and fails when a shim that reaches that
- * state has no guard. Loading and unloading resources, and queries, are
- * left to raylib's own handling (docs/raylib.md, "Without a window"). */
+ * state has no guard. A load into the GPU is one of them (#1938): raylib
+ * only logs a warning and gives an invalid handle. Fonts, which also serve
+ * the drawing into an Image, unloading and queries are left to raylib's
+ * own handling (docs/raylib.md, "Without a window"). */
 #define IRON_RL_NEED_WINDOW(call) \
     do { if (!IsWindowReady()) iron_panic_no_window(call); } while (0)
 
@@ -670,7 +671,8 @@ bool Iron_window_is_fullscreen(void) { return IsWindowFullscreen(); }
 bool Iron_window_is_hidden(void)     { return IsWindowHidden();     }
 bool Iron_window_is_minimized(void)  { return IsWindowMinimized();  }
 bool Iron_window_is_maximized(void)  { return IsWindowMaximized();  }
-bool Iron_window_is_focused(void)    { return IsWindowFocused();    }
+/* raylib keeps only "lost the focus", which nothing sets without a window. */
+bool Iron_window_is_focused(void)    { return IsWindowReady() && IsWindowFocused(); }
 bool Iron_window_is_resized(void)    { return IsWindowResized();    }
 
 /* Window state toggles (WIN-03) */
@@ -4564,6 +4566,7 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
 /* TEX-08: Texture load/unload/valid (4 shims). */
 
 struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path) {
+    IRON_RL_NEED_WINDOW("Texture.load");
     (void)self;
     const char *cpath = iron_string_cstr(&path);
     Texture2D t = LoadTexture(cpath ? cpath : "");
@@ -4571,6 +4574,7 @@ struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path
 }
 
 struct Iron_Texture Iron_image_to_texture(struct Iron_Image img) {
+    IRON_RL_NEED_WINDOW("Image.to_texture");
     RL_USE(Image, image, src, &img, "Image.to_texture");
     Texture2D t = LoadTextureFromImage(src);
     return hold_texture(t);
@@ -4590,6 +4594,7 @@ bool Iron_texture_is_valid(struct Iron_Texture tex) {
  * First RenderTexture-by-value RETURN at 44 B. */
 
 struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout) {
+    IRON_RL_NEED_WINDOW("Texture.load_cubemap");
     (void)self;
     RL_USE(Image, image, src, img, "Texture.load_cubemap");
     TextureCubemap tc = LoadTextureCubemap(src, (int)layout);
@@ -4597,6 +4602,7 @@ struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const st
 }
 
 struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height) {
+    IRON_RL_NEED_WINDOW("RenderTexture.load");
     (void)self;
     RenderTexture2D rt = LoadRenderTexture((int)width, (int)height);
     return hold_rendertexture(rt);
@@ -4719,6 +4725,7 @@ void Iron_texture_set_wrap(struct Iron_Texture tex, int32_t wrap) {
 }
 
 struct Iron_Texture Iron_texture_gen_mipmaps(struct Iron_Texture tex) {
+    IRON_RL_NEED_WINDOW("Texture.gen_mipmaps");
     RL_USE(Texture, texture, t, &tex, "Texture.gen_mipmaps");
     GenTextureMipmaps(&t);
     return iron_texture(t, HELD_Texture(&tex));
@@ -4841,11 +4848,20 @@ struct Iron_Font Iron_font_default(struct Iron_Font self) {
     return hold_font(rl);
 }
 
+/* raylib answers a font it cannot read with its default font. A loader of the
+ * binding gives a font that `is_valid()` refuses, as for a file that is not
+ * there: the program could not tell the two apart (#1924). Text drawn with
+ * it is still drawn, in the default font. */
+static struct Iron_Font hold_loaded_font(Font r) {
+    if (r.glyphs && r.glyphs == GetFontDefault().glyphs) r = (Font){ 0 };
+    return hold_font(r);
+}
+
 struct Iron_Font Iron_font_load(struct Iron_Font self, Iron_String file_name) {
     (void)self;
     const char *cpath = iron_string_cstr(&file_name);
     Font rl = LoadFont(cpath ? cpath : "");
-    return hold_font(rl);
+    return hold_loaded_font(rl);
 }
 
 /* A list of codepoints for a font loader. raylib reads 95 codepoints
@@ -4881,7 +4897,7 @@ struct Iron_Font Iron_font_load_ex(struct Iron_Font self, Iron_String file_name,
     int codepoint_count = 0;
     const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
     Font rl = LoadFontEx(cpath ? cpath : "", (int)font_size, cps, codepoint_count);
-    return hold_font(rl);
+    return hold_loaded_font(rl);
 }
 
 struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_Image *image, struct Iron_Color key,
@@ -4890,11 +4906,11 @@ struct Iron_Font Iron_font_from_image(struct Iron_Font self, const struct Iron_I
     Color col;
     RL_USE(Image, image, img, image, "Font.from_image");
     memcpy(&col, &key,   sizeof(Color));
-    /* raylib's answer for an image without glyphs is its default font. */
+    /* An image without glyphs has no font, for which raylib gives its default. */
     Font rl = iron_rl_image_pixels(image, "Font.from_image")
         ? LoadFontFromImage(img, col, (int)first_char)
         : GetFontDefault();
-    return hold_font(rl);
+    return hold_loaded_font(rl);
 }
 
 bool Iron_font_is_valid(struct Iron_Font font) {
@@ -5195,7 +5211,7 @@ struct Iron_Rectangle Iron_font_get_glyph_atlas_rec(struct Iron_Font font, int32
  * expansion needed on the runtime side. This probe confirms the
  * foreign-method-stub return-type scan at emit_structs.c:300-313 (Scan B)
  * behaves correctly for primitive-element lists. Because Scan B's
- * PLAN_63_04_EMIT_LIST_FOR macro only fires for IRON_TYPE_OBJECT
+ * emit_ensure_object_list only writes a list of IRON_TYPE_OBJECT
  * elements, primitive [Int32] bypasses Scan B entirely and relies on
  * the runtime pre-declaration — exactly the contract we want.
  * ══════════════════════════════════════════════════════════════════════ */
@@ -5579,40 +5595,29 @@ float Iron_text_to_float(Iron_String text) {
 }
 
 /* ── Audio (Phase 68) ─────────────────────────────────────────────── */
-/* Plan 68-01 Task 3: ABI-CALLBACK trampoline registry (16 slots).
+/* An audio callback is a closure: raylib's AudioCallback has no parameter for
+ * its environment, so raudio.c has a second form of each registration that
+ * keeps one (marked `Iron:` there). There is no limit to how many a program
+ * registers (#1924).
  *
- * raylib's AudioCallback = void(*)(void *bufferData, unsigned int frames).
- * Iron closures have ABI { void *env; void (*fn)(void *); }.  We bridge
- * via a pool of 16 static entry functions (audio_cb_0..audio_cb_15), each
- * dispatching to g_audio_cb[slot] with (env, buffer, frames).
+ * Thread safety: raylib invokes the callback from miniaudio's audio thread,
+ * with AUDIO.System.lock held. Iron closure bodies MUST be audio-thread-safe
+ * (no Iron heap allocation, no blocking, no audio controls, which take that
+ * lock). The environment is never released: a call may still be running when
+ * the callback is detached.
  *
- * Slot count = 16 is conservative.  raylib AttachAudioStreamProcessor
- * is typically used for 1-2 processors per stream; overflow returns
- * slot = -1 (silent failure — callback not attached).
- *
- * Thread safety: raylib invokes the callback from miniaudio's audio
- * thread.  Iron closure bodies MUST be audio-thread-safe (no Iron heap
- * allocation, no GC, no blocking).  This constraint is documented in
- * raylib.iron's header comment above stream.set_callback in Plan 68-05.
- *
- * Lock order: callers take either play_lock or callback_lock, then
- * raylib's AUDIO.System.lock. OnSendAudioDataToDevice already holds the
- * latter when it calls a stream callback or processor. Its trampoline
- * takes neither shim lock: registration publishes the initialized closure
- * through AUDIO.System.lock, and no slot is ever recycled or rewritten.
- * The count query is atomic so it too can run inside a callback. As with
- * native raylib, callback bodies must not call blocking audio controls.
+ * Lock order: play_lock, then raylib's AUDIO.System.lock. The count query is
+ * atomic so it can run inside a callback.
  */
-#define IRON_AUDIO_CB_SLOTS 16
+typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context);
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context);
 
-static iron_mutex_t play_lock, callback_lock;
+static iron_mutex_t play_lock;
 static iron_once_t audio_locks_once = IRON_ONCE_INIT;
-static Iron_Closure g_audio_cb[IRON_AUDIO_CB_SLOTS];
-static int callback_count;
 
 static void init_audio_locks(void) {
     iron_mutex_init(&play_lock);
-    iron_mutex_init(&callback_lock);
 }
 
 static void lock_audio_registry(iron_mutex_t *lock) {
@@ -5620,56 +5625,13 @@ static void lock_audio_registry(iron_mutex_t *lock) {
     iron_mutex_lock(lock);
 }
 
-/* Cast closure fn to the 3-arg signature (env, buffer, frames) and invoke.
- * Uses memcpy through a typed function pointer to avoid
- * -Wcast-function-type-mismatch (same pattern as
- * IRON_LIST_COLL_IMPL in iron_runtime.h:545 — "to avoid
- * -Wcast-function-type-mismatch"). */
-typedef void (*Iron_AudioCallback_Fn)(void *, void *, unsigned int);
-static void audio_cb_slot_invoke(int slot, void *buf, unsigned int frames) {
-    Iron_Closure c = g_audio_cb[slot];
-    if (!c.fn) return;
-    Iron_AudioCallback_Fn cb_fn;
-    memcpy(&cb_fn, &c.fn, sizeof(cb_fn));
-    cb_fn(c.env, buf, frames);
-}
-
-/* One static entry function per slot — raylib takes a plain fn pointer. */
-static void audio_cb_0 (void *buf, unsigned int n) { audio_cb_slot_invoke(0,  buf, n); }
-static void audio_cb_1 (void *buf, unsigned int n) { audio_cb_slot_invoke(1,  buf, n); }
-static void audio_cb_2 (void *buf, unsigned int n) { audio_cb_slot_invoke(2,  buf, n); }
-static void audio_cb_3 (void *buf, unsigned int n) { audio_cb_slot_invoke(3,  buf, n); }
-static void audio_cb_4 (void *buf, unsigned int n) { audio_cb_slot_invoke(4,  buf, n); }
-static void audio_cb_5 (void *buf, unsigned int n) { audio_cb_slot_invoke(5,  buf, n); }
-static void audio_cb_6 (void *buf, unsigned int n) { audio_cb_slot_invoke(6,  buf, n); }
-static void audio_cb_7 (void *buf, unsigned int n) { audio_cb_slot_invoke(7,  buf, n); }
-static void audio_cb_8 (void *buf, unsigned int n) { audio_cb_slot_invoke(8,  buf, n); }
-static void audio_cb_9 (void *buf, unsigned int n) { audio_cb_slot_invoke(9,  buf, n); }
-static void audio_cb_10(void *buf, unsigned int n) { audio_cb_slot_invoke(10, buf, n); }
-static void audio_cb_11(void *buf, unsigned int n) { audio_cb_slot_invoke(11, buf, n); }
-static void audio_cb_12(void *buf, unsigned int n) { audio_cb_slot_invoke(12, buf, n); }
-static void audio_cb_13(void *buf, unsigned int n) { audio_cb_slot_invoke(13, buf, n); }
-static void audio_cb_14(void *buf, unsigned int n) { audio_cb_slot_invoke(14, buf, n); }
-static void audio_cb_15(void *buf, unsigned int n) { audio_cb_slot_invoke(15, buf, n); }
-
-/* Fixed table of entry pointers — index by slot id.  Matches raylib's
- * AudioCallback typedef (void(*)(void *, unsigned int)).  Referenced by
- * Plan 68-05's stream.set_callback / attach_processor shims.
- * __attribute__((unused)) silences -Wunused-variable until Plan 68-05 lands. */
-__attribute__((unused))
-static const AudioCallback g_audio_cb_fns[IRON_AUDIO_CB_SLOTS] = {
-    audio_cb_0,  audio_cb_1,  audio_cb_2,  audio_cb_3,
-    audio_cb_4,  audio_cb_5,  audio_cb_6,  audio_cb_7,
-    audio_cb_8,  audio_cb_9,  audio_cb_10, audio_cb_11,
-    audio_cb_12, audio_cb_13, audio_cb_14, audio_cb_15,
-};
-
-/* Called with callback_lock held. Detach removes the native registration,
- * but the trampoline and its closure keep their existing lifetime. */
-static AudioCallback audio_cb_alloc(Iron_Closure cb) {
-    if (callback_count == IRON_AUDIO_CB_SLOTS) return NULL;
-    g_audio_cb[callback_count] = cb;
-    return g_audio_cb_fns[callback_count++];
+/* The code of a closure `func(Int, UInt32)` has the parameters of an
+ * AudioContextCallback. memcpy, since a cast between the two function types
+ * warns (as IRON_LIST_COLL_IMPL in iron_runtime.h). */
+static AudioContextCallback audio_closure_code(Iron_Closure cb) {
+    AudioContextCallback code;
+    memcpy(&code, &cb.fn, sizeof(code));
+    return code;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -5680,9 +5642,11 @@ static AudioCallback audio_cb_alloc(Iron_Closure cb) {
  * stop + slot reuse on restart + typed NoFreeSlot on saturation +
  * clean Audio.detach_all(). CONTEXT.md-locked shape.
  *
- * Storage separate from the ABI-CALLBACK trampoline (g_audio_cb
- * above) — different concern, different lifetime. Size 16 matches
- * raylib's MAX_AUDIO_BUFFER_POOL_CHANNELS.
+ * Size 16 matches raylib's MAX_AUDIO_BUFFER_POOL_CHANNELS.
+ *
+ * A play that ended by itself keeps its slot until a play finds no other
+ * (#1924). Asking raylib whether it goes on takes AUDIO.System.lock, which
+ * the count of the slots must not: a callback may ask for it.
  *
  * Match key on stop: raylib AudioBuffer * (stored in PlaySlot.buffer_ptr).
  * For Sound/Music we reuse the embedded AudioStream._buffer field —
@@ -5702,6 +5666,7 @@ typedef enum {
 typedef struct {
     PlaySlotKind kind;
     void        *buffer_ptr;   /* raylib AudioBuffer* = stream._buffer */
+    bool         paused;       /* not playing, but not ended either */
     /* Stored copies of the full Sound / Music struct allow
      * Iron_audio_detach_all() to reconstitute a raylib-callable
      * value without walking Iron-side state. Size-bounded:
@@ -5712,14 +5677,6 @@ typedef struct {
 
 static PlaySlot g_play_slots[IRON_PLAY_SLOTS];
 static atomic_int g_play_slots_used;
-
-/* Find a free slot index or return -1. O(16). */
-static int play_slot_find_free(void) {
-    for (int i = 0; i < IRON_PLAY_SLOTS; i++) {
-        if (g_play_slots[i].kind == PLAY_SLOT_NONE) return i;
-    }
-    return -1;
-}
 
 /* Find a slot matching the given buffer pointer or return -1. O(16). */
 static int play_slot_find_by_buffer(void *buffer_ptr) {
@@ -5743,6 +5700,39 @@ static void play_slot_free_by_buffer(void *buffer_ptr) {
         /* Leave sound_copy/music_copy zeroing implicit — next alloc overwrites. */
         g_play_slots_used--;
     }
+}
+
+/* The slot for another play, NULL when 16 are going on. Called, as the
+ * next, with play_lock held. */
+static PlaySlot *play_slot_take(PlaySlotKind kind, void *buffer_ptr) {
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < IRON_PLAY_SLOTS; i++) {
+            PlaySlot *slot = &g_play_slots[i];
+            if (slot->kind != PLAY_SLOT_NONE) continue;
+            slot->kind       = kind;
+            slot->buffer_ptr = buffer_ptr;
+            slot->paused     = false;
+            g_play_slots_used++;
+            return slot;
+        }
+        for (int i = 0; i < IRON_PLAY_SLOTS; i++) {
+            PlaySlot *slot = &g_play_slots[i];
+            bool playing = slot->kind == PLAY_SLOT_SOUND ? IsSoundPlaying(slot->sound_copy)
+                                                         : IsMusicStreamPlaying(slot->music_copy);
+            if (playing || slot->paused) continue;
+            slot->kind       = PLAY_SLOT_NONE;
+            slot->buffer_ptr = NULL;
+            g_play_slots_used--;
+        }
+    }
+    return NULL;
+}
+
+/* The plays of a buffer were paused, or go on. */
+static void play_slot_set_paused(void *buffer_ptr, bool paused) {
+    for (int i = 0; i < IRON_PLAY_SLOTS; i++)
+        if (g_play_slots[i].kind != PLAY_SLOT_NONE && g_play_slots[i].buffer_ptr == buffer_ptr)
+            g_play_slots[i].paused = paused;
 }
 
 /* ── AUDIO-01 Audio device lifecycle (5 shims) ─────────────────────── */
@@ -6083,20 +6073,16 @@ Iron_Result_void_AudioError Iron_sound_play(struct Iron_Sound sound) {
         return out;
     }
     lock_audio_registry(&play_lock);
-    if (g_play_slots_used >= IRON_PLAY_SLOTS) {
+    PlaySlot *slot = play_slot_take(PLAY_SLOT_SOUND, sound.stream._buffer);
+    if (!slot) {
         out.tag = Iron_Result_void_AudioError_TAG_Err;
         iron_mutex_unlock(&play_lock);
         out.data.Err._0 = Iron_AudioError_NoFreeSlot;
         return out;
     }
 
-    int slot = play_slot_find_free();
-    /* slot >= 0 guaranteed because g_play_slots_used < IRON_PLAY_SLOTS. */
-    g_play_slots[slot].kind       = PLAY_SLOT_SOUND;
-    g_play_slots[slot].buffer_ptr = sound.stream._buffer;
-    g_play_slots[slot].sound_copy = rl;
-    g_play_slots_used++;
-
+    slot->sound_copy = rl;
+    play_slot_set_paused(sound.stream._buffer, false);
     PlaySound(rl);
     iron_mutex_unlock(&play_lock);
 
@@ -6117,12 +6103,18 @@ void Iron_sound_stop(struct Iron_Sound sound) {
 
 void Iron_sound_pause(struct Iron_Sound sound) {
     RL_USE(Sound, sound, rl, &sound, "Sound.pause");
+    lock_audio_registry(&play_lock);
+    if (IsSoundPlaying(rl)) play_slot_set_paused(sound.stream._buffer, true);
     PauseSound(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_sound_resume(struct Iron_Sound sound) {
     RL_USE(Sound, sound, rl, &sound, "Sound.resume");
+    lock_audio_registry(&play_lock);
+    play_slot_set_paused(sound.stream._buffer, false);
     ResumeSound(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 bool Iron_sound_is_playing(struct Iron_Sound sound) {
@@ -6295,19 +6287,16 @@ Iron_Result_void_AudioError Iron_music_play(struct Iron_Music music) {
         return out;
     }
     lock_audio_registry(&play_lock);
-    if (g_play_slots_used >= IRON_PLAY_SLOTS) {
+    PlaySlot *slot = play_slot_take(PLAY_SLOT_MUSIC, music.stream._buffer);
+    if (!slot) {
         out.tag = Iron_Result_void_AudioError_TAG_Err;
         iron_mutex_unlock(&play_lock);
         out.data.Err._0 = Iron_AudioError_NoFreeSlot;
         return out;
     }
 
-    int slot = play_slot_find_free();
-    g_play_slots[slot].kind       = PLAY_SLOT_MUSIC;
-    g_play_slots[slot].buffer_ptr = music.stream._buffer;
-    g_play_slots[slot].music_copy = rl;
-    g_play_slots_used++;
-
+    slot->music_copy = rl;
+    play_slot_set_paused(music.stream._buffer, false);
     PlayMusicStream(rl);
     iron_mutex_unlock(&play_lock);
 
@@ -6338,12 +6327,18 @@ void Iron_music_stop(struct Iron_Music music) {
 
 void Iron_music_pause(struct Iron_Music music) {
     RL_USE(Music, music, rl, &music, "Music.pause");
+    lock_audio_registry(&play_lock);
+    if (IsMusicStreamPlaying(rl)) play_slot_set_paused(music.stream._buffer, true);
     PauseMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 void Iron_music_resume(struct Iron_Music music) {
     RL_USE(Music, music, rl, &music, "Music.resume");
+    lock_audio_registry(&play_lock);
+    play_slot_set_paused(music.stream._buffer, false);
     ResumeMusicStream(rl);
+    iron_mutex_unlock(&play_lock);
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -6532,48 +6527,32 @@ void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int3
     SetAudioStreamBufferSizeDefault((int)size);
 }
 
-/* Each registration or detach sweep is one caller operation. */
 void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.set_callback");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    lock_audio_registry(&callback_lock);
-    AudioCallback fn = audio_cb_alloc(cb);
-    if (fn) SetAudioStreamCallback(s, fn);
-    iron_mutex_unlock(&callback_lock);
+    SetAudioStreamContextCallback(s, audio_closure_code(cb), cb.env);
 }
 
 void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.attach_processor");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    lock_audio_registry(&callback_lock);
-    AudioCallback fn = audio_cb_alloc(cb);
-    if (fn) AttachAudioStreamProcessor(s, fn);
-    iron_mutex_unlock(&callback_lock);
+    AttachAudioContextProcessor(&s, audio_closure_code(cb), cb.env);
 }
 
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
     RL_USE(AudioStream, audiostream, s, &stream, "AudioStream.detach_processor");
     if (!s.buffer) return;
-    lock_audio_registry(&callback_lock);
-    for (int i = 0; i < callback_count; i++)
-        DetachAudioStreamProcessor(s, g_audio_cb_fns[i]);
-    iron_mutex_unlock(&callback_lock);
+    DetachAudioStreamProcessor(s, NULL);  /* every one attached by the program */
 }
 
 void Iron_audio_attach_mixed_processor(Iron_Closure cb) {
-    lock_audio_registry(&callback_lock);
-    AudioCallback fn = audio_cb_alloc(cb);
-    if (fn) AttachAudioMixedProcessor(fn);
-    iron_mutex_unlock(&callback_lock);
+    AttachAudioContextProcessor(NULL, audio_closure_code(cb), cb.env);
 }
 
 void Iron_audio_detach_mixed_processor(void) {
-    lock_audio_registry(&callback_lock);
-    for (int i = 0; i < callback_count; i++)
-        DetachAudioMixedProcessor(g_audio_cb_fns[i]);
-    iron_mutex_unlock(&callback_lock);
+    DetachAudioMixedProcessor(NULL);
 }
 
 /* ── 3D Drawing (Phase 69) ────────────────────────────────────────── */
@@ -7651,6 +7630,7 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
  * See rcore.c:1302-1303: LoadShader calls LoadFileText only if path != NULL.
  * Iron users pass "" to get raylib's default shader for that stage. */
 struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path) {
+    IRON_RL_NEED_WINDOW("Shader.load");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_path);
     const char *fs_c = iron_string_cstr(&fs_path);
@@ -7664,6 +7644,7 @@ struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path
 /* SHADER-01: Same NULL-fallback convention for inline source code strings.
  * "vs_code" / "fs_code" are GLSL source text, NOT paths. */
 struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code) {
+    IRON_RL_NEED_WINDOW("Shader.load_from_memory");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_code);
     const char *fs_c = iron_string_cstr(&fs_code);
@@ -8208,12 +8189,11 @@ struct Iron_Font Iron_font_from_memory(struct Iron_Font self, Iron_String file_t
     int size = iron_rl_bytes_in_list(data.count, data_size);
     int codepoint_count = 0;
     const int *cps = iron_rl_codepoints(codepoints, &codepoint_count);
-    /* raylib's answer for data it cannot read is its default font. */
     Font rl = size > 0
         ? LoadFontFromMemory(cft ? cft : "", (const unsigned char *)data.items, size,
                              (int)font_size, cps, codepoint_count)
-        : GetFontDefault();
-    return hold_font(rl);
+        : (Font){ 0 };
+    return hold_loaded_font(rl);
 }
 
 /* Font.load_data — returns GlyphInfo array via raylib RL_MALLOC.

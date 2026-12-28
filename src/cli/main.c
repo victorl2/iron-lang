@@ -19,6 +19,8 @@
 #include "analyzer/borrow_ratchet.h"
 #include "cli/target.h"
 #include "cli/check.h"
+#include "cli/diag_report.h"
+#include "cli/json_summary.h"
 #include "cli/fmt.h"
 #include "cli/test_runner.h"
 #include "cli/cc_cache.h"
@@ -72,6 +74,7 @@ static int argv_contains_help(int argc, char **argv, int start) {
 }
 
 static int ironc_main(int argc, char **argv);
+static int ironc_command(int argc, char **argv);
 
 /* The compiler runs on a thread with a large stack. A sanitizer build's
  * frames are far larger than a release build's, and the main thread's 8 MB
@@ -127,7 +130,15 @@ int main(int argc, char **argv) {
 }
 #endif
 
+/* The command, and with --format=json the last line of its output, which
+ * says how it ended also when it failed before it read a file. */
 static int ironc_main(int argc, char **argv) {
+    if (!iron_json_stream_asked(argc, argv)) return ironc_command(argc, argv);
+    if (!iron_json_report_begin()) return 1;
+    return iron_json_report_end(ironc_command(argc, argv));
+}
+
+static int ironc_command(int argc, char **argv) {
     /* The measurement build's switch (elide_force.c); nothing in ironc. */
     iron_cli_elide_force_init();
     if (argc < 2) {
@@ -217,6 +228,8 @@ static int ironc_main(int argc, char **argv) {
     bool emit_c = false;
     bool test_build = false;
     const char *test_filter = NULL;
+    const char *test_fuzz = NULL, *test_replay = NULL;   /* --fuzz, --replay */
+    bool in_package = false;
     bool force_comptime = false;
     bool dump_ir_passes = false;
     bool no_optimize = false;
@@ -227,7 +240,7 @@ static int ironc_main(int argc, char **argv) {
     bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
-    bool format_json = false; /* check --format=json */
+    bool format_json = false; /* check, build and test --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
     bool emit_witness = false;          /* check --emit-witness[=DIR] */
@@ -368,6 +381,18 @@ static int ironc_main(int argc, char **argv) {
                 fprintf(stderr, "%s: --pkg-name requires a value\n", IRON_BINARY_NAME);
                 return 1;
             }
+        } else if (strcmp(cmd, "test") == 0 && (strcmp(argv[i], "--fuzz") == 0 ||
+                                                strcmp(argv[i], "--replay") == 0)) {
+            if (i + 1 == argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "error: %s requires a value\n", argv[i]);
+                return 1;
+            }
+            const char **slot = argv[i][2] == 'f' ? &test_fuzz : &test_replay;
+            *slot = argv[++i];
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--fuzz=", 7) == 0) {
+            test_fuzz = argv[i] + 7;
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--replay=", 9) == 0) {
+            test_replay = argv[i] + 9;
         } else if (strcmp(argv[i], "--packed-source") == 0) {
             /* Internal (iron): the source is a package packed into one
              * file (target/combined.iron, target/tests.iron), whose files
@@ -378,6 +403,7 @@ static int ironc_main(int argc, char **argv) {
              * combined package source are relative to. */
             if (i + 1 < argc) {
                 iron_comptime_set_package_root(argv[++i]);
+                in_package = true;
             } else {
                 fprintf(stderr, "%s: --package-root requires a value\n", IRON_BINARY_NAME);
                 return 1;
@@ -459,6 +485,14 @@ static int ironc_main(int argc, char **argv) {
             if (!iron_caps_config_add_path_arg(argv[i] + 12)) {
                 fprintf(stderr, "error: --caps-path takes <prefix>=<capabilities>, not '%s'\n",
                         argv[i] + 12);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--caps-limit=", 13) == 0) {
+            /* Written by `iron` from the [vendor.NAME] tables of iron.toml:
+             * vendor/<name>/=<list>. */
+            if (!iron_caps_config_add_limit_arg(argv[i] + 13)) {
+                fprintf(stderr, "error: --caps-limit takes vendor/<name>/=<capabilities>, not '%s'\n",
+                        argv[i] + 13);
                 return 1;
             }
         } else if (strcmp(argv[i], "--borrow-check") == 0) {
@@ -626,8 +660,9 @@ static int ironc_main(int argc, char **argv) {
         }
     }
 
-    if (format_json && strcmp(cmd, "check") != 0) {
-        fprintf(stderr, "error: --format belongs to the check command: "
+    if (format_json && strcmp(cmd, "check") != 0 && strcmp(cmd, "build") != 0 &&
+        strcmp(cmd, "test") != 0) {
+        fprintf(stderr, "error: --format=json belongs to the check, build and test commands: "
                         "%s check --format=json\n", IRON_BINARY_NAME);
         return 1;
     }
@@ -864,8 +899,18 @@ static int ironc_main(int argc, char **argv) {
          * run every test_*.iron program in it (a file with its own main). */
         const char *path = source_file ? source_file : ".";
         size_t pl = strlen(path);
-        if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0)
-            return iron_test_file(path, test_filter);
+        if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0) {
+            char command[1100];
+            snprintf(command, sizeof(command), "ironc test %s", path);
+            IronTestOpts topts = { test_filter, test_fuzz, test_replay,
+                                   in_package ? "iron test" : command };
+            return iron_test_file(path, &topts);
+        }
+        if (test_fuzz || test_replay) {
+            fprintf(stderr, "error: %s takes a .iron file with `test` blocks, not a directory\n",
+                    test_fuzz ? "--fuzz" : "--replay");
+            return 1;
+        }
         return iron_test(path);
     }
 
