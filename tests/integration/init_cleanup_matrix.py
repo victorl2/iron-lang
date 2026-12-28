@@ -93,6 +93,11 @@ WAYS = {
     "suffix": ("func note_init(n: Int) -> Int { return n + 1 }\n"
                + PLAIN % "        self.f = $1\n        println(\"note {note_init(b)}\")\n        boom(b)\n" + MAIN,
                ["note 2", "drop 1"]),
+    # The init is given a list to keep: it is compiled in a variant that takes
+    # the list over, under a name of its own.
+    "own": ("object H {\n    var f: $T\n    var xs: [Int]\n    var n: Int\n    init(b: Int, xs: [Int]) {\n"
+            "        self.n = b\n        self.f = $1\n        self.xs = xs.copy()\n        boom(b)\n    }\n}\n"
+            + MAIN.replace("H(1)", "H(1, [4, 5])"), ["drop 1"]),
     "after": (PLAIN % "        self.f = $1\n" + "func main() {\n    val h = H(1)\n    boom(h.n)\n}\n", []),
     "dropinit": ("object D {\n    var i: Int\n    init(i: Int) { self.i = i }\n"
                  "    drop {\n        val q = Q(8)\n        println(\"drop D {q.i}\")\n    }\n}\n"
