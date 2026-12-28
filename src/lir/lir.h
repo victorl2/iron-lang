@@ -394,6 +394,11 @@ struct IronLIR_Instr {
              * site in a non-debug build is UB, like C. Default false via
              * alloc_instr's memset. */
             bool            bounds_unchecked;
+            /* A Bool computed before the loop this access is in, or
+             * IRON_LIR_VALUE_INVALID: when it is true every index of the loop
+             * is in range and the check of a round is not asked (#3479,
+             * bce_ask_before_loop). Ignoring it is always correct. */
+            IronLIR_ValueId bounds_ok;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
@@ -1359,7 +1364,7 @@ bool iron_lir_is_terminator(IronLIR_InstrKind kind);
 /* Fixed operands followed by the instruction's variable-length operands.
  * Both the optimizer and verifier must see every use of a value. */
 typedef struct {
-    IronLIR_ValueId fixed[3];
+    IronLIR_ValueId fixed[4];
     int count, index;
     const IronLIR_ValueId *tail;
     int remaining;

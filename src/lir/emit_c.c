@@ -1409,6 +1409,15 @@ static bool emit_val_is_checked_ptr_typed(IronLIR_Func *fn,
     Iron_Type *t = emit_get_value_type(fn, vid);
     return t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked;
 }
+
+/* `<open>iron_bounds_idx(`: the start of the checked index of `in`, with the
+ * answer the loop already has when it asked before its first round. */
+static void emit_bounds_call(Iron_StrBuf *sb, const IronLIR_Instr *in, const char *open) {
+    iron_strbuf_appendf(sb, "%s%s(", open, in->index.bounds_ok ? "iron_bounds_idx_unless" : "iron_bounds_idx");
+    if (!in->index.bounds_ok) return;
+    emit_val(sb, in->index.bounds_ok);
+    iron_strbuf_appendf(sb, ", ");
+}
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid);
 static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in);
 static bool emit_is_iface_object_view(IronLIR_Func *fn, IronLIR_Instr *in,
@@ -2338,7 +2347,7 @@ static void emit_view_elem(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         iron_strbuf_appendf(sb, "]");
         return;
     }
-    iron_strbuf_appendf(sb, ".ptr[iron_bounds_idx(");
+    emit_bounds_call(sb, instr, ".ptr[");
     emit_expr_to_buf(sb, instr->index.index, fn, ctx, bid, depth);
     iron_strbuf_appendf(sb, ", ");
     emit_expr_to_buf(sb, instr->index.array, fn, ctx, bid, depth);
@@ -6476,7 +6485,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                 iron_strbuf_appendf(sb, "]");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -6543,7 +6552,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                     iron_strbuf_appendf(sb, "]");
                 } else {
-                    iron_strbuf_appendf(sb, ".items[iron_bounds_idx(");
+                    emit_bounds_call(sb, instr, ".items[");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                     iron_strbuf_appendf(sb, ", (int64_t)");
                     emit_expr_to_buf(sb, instr->index.array, fn, ctx, use_block_id, depth+1);
@@ -9914,7 +9923,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, "];\n");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -9985,7 +9994,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * sites (UNCHK-IDX). */
                 if (!instr->index.bounds_elide && !instr->index.bounds_unchecked) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if ((uint64_t)");
+                iron_strbuf_appendf(sb, "if (");
+                if (instr->index.bounds_ok) {
+                    iron_strbuf_appendf(sb, "!");
+                    emit_val(sb, instr->index.bounds_ok);
+                    iron_strbuf_appendf(sb, " && ");
+                }
+                iron_strbuf_appendf(sb, "(uint64_t)");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, " >= (uint64_t)");
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -10069,7 +10084,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, "] = ");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -10195,7 +10210,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * sites (UNCHK-IDX). */
                 if (!instr->index.bounds_elide && !instr->index.bounds_unchecked) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if ((uint64_t)");
+                iron_strbuf_appendf(sb, "if (");
+                if (instr->index.bounds_ok) {
+                    iron_strbuf_appendf(sb, "!");
+                    emit_val(sb, instr->index.bounds_ok);
+                    iron_strbuf_appendf(sb, " && ");
+                }
+                iron_strbuf_appendf(sb, "(uint64_t)");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, " >= (uint64_t)");
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -20390,10 +20411,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
                 case IRON_LIR_GET_INDEX:
                     TRACK_USE(in->index.array, lexical_bi);
                     TRACK_USE(in->index.index, lexical_bi);
+                    TRACK_USE(in->index.bounds_ok, lexical_bi);
                     break;
                 case IRON_LIR_SET_INDEX:
                     TRACK_USE(in->index.array, lexical_bi);
                     TRACK_USE(in->index.index, lexical_bi);
+                    TRACK_USE(in->index.bounds_ok, lexical_bi);
                     TRACK_USE(in->index.value, lexical_bi);
                     break;
                 case IRON_LIR_ADD: case IRON_LIR_SUB: case IRON_LIR_MUL:
