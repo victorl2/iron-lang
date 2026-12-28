@@ -873,7 +873,7 @@ static Iron_String fh_read_open(int fd, int64_t offset, int64_t max_bytes) {
         length += (size_t)got;
         if (!regular) break;
     }
-    iron_string_seal_text(&slot[cur], length);
+    iron_string_seal_bytes(&slot[cur], length);
     return slot[cur];
 }
 

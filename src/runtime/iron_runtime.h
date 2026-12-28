@@ -2761,8 +2761,9 @@ const char  *iron_string_cstr(const Iron_String *s);
 const char  *(iron_string_extern_arg)(const Iron_String *s, const char *site_file, int site_line);
 #define iron_string_extern_arg(s) (iron_string_extern_arg)((s), IRON_SITE)
 size_t       iron_string_byte_len(const Iron_String *s);
-/* Reads the string only (the count of a string whose count is not cached
- * is computed, never stored), so clang may hoist it out of a loop. */
+/* The number of characters. It is counted once and kept in the string's own
+ * block, a word that only this function uses, so a caller sees no change and
+ * clang may hoist the call out of a loop. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((pure))
 #endif
@@ -2788,7 +2789,6 @@ void         iron_string_retain(const Iron_String *s);
  * first `byte_len` once they are written. *s must not move in between. */
 void         iron_string_alloc_bytes(Iron_String *s, size_t byte_len, char **bytes);
 void         iron_string_seal_bytes(Iron_String *s, size_t byte_len);
-void         iron_string_seal_text(Iron_String *s, size_t byte_len);
 
 /* UTF-16 for foreign boundaries: for C adapters, not reachable from Iron
  * code (iron_string.c). Invalid input is an error result; nothing is ever
@@ -4331,8 +4331,8 @@ static inline int64_t Iron_string_byte_at_or(Iron_String self, int64_t i, int64_
     return iron_string_byte_at_or_p(&self, i, dflt);
 }
 
-/* Length in characters (code points): the cached count of a heap string,
- * otherwise counted. */
+/* Length in characters (code points): the count a string carries, or else
+ * the one iron_string_codepoint_count takes once and keeps. */
 static inline int64_t iron_string_len_p(const Iron_String *s) {
     if ((s->heap.flags & 0x01) && s->heap.codepoint_count != IRON_STRING_COUNT_UNKNOWN)
         return (int64_t)s->heap.codepoint_count;
