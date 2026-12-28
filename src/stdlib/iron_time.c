@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "runtime/iron_sched.h"
 #include "util/os.h"   /* clock_gettime / nanosleep on Windows */
 
 /* ── Reading a clock ─────────────────────────────────────────────────────── */
@@ -15,6 +16,12 @@
  * supported systems, so this is a guard, not a path a program can recover
  * from; the Windows shim in util/os.h always returns 0. */
 void iron_time_read_clock(int clock_id, struct timespec *out) {
+    uint64_t ns;
+    if (iron_sched_clock(clock_id == (int)CLOCK_REALTIME, &ns)) {
+        out->tv_sec = (time_t)(ns / 1000000000u);
+        out->tv_nsec = (long)(ns % 1000000000u);
+        return;
+    }
     if (clock_gettime((clockid_t)clock_id, out) == 0) return;
     int code = errno;
     const char *name = clock_id == (int)CLOCK_REALTIME  ? "CLOCK_REALTIME"
@@ -78,6 +85,7 @@ int64_t Iron_time_now_ns(void) {
 void iron_os_sleep_ms(int64_t ms);
 #endif
 void Iron_time_sleep(int64_t ms) {
+    if (iron_sched_sleep_ms(ms)) return;
     if (ms <= 0) return;
 #ifdef _WIN32
     iron_os_sleep_ms(ms);

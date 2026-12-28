@@ -25,7 +25,6 @@ Exit status: 0 when it passes, 1 on a failure, 2 when the only failures
 are traps that could not run in time.
 """
 import concurrent.futures
-import json
 import os
 import re
 import shutil
@@ -33,12 +32,14 @@ import subprocess
 import sys
 import tempfile
 
+import diag_json
+
 
 def check(ironc, path, extra=()):
     p = subprocess.run([ironc, "check", "--emit-witness", "--format=json", *extra,
                         os.path.basename(path)], cwd=os.path.dirname(path),
                        capture_output=True, text=True, timeout=600)
-    return json.loads(p.stdout)
+    return diag_json.parse(p.stdout)
 
 
 def run_stops(ironc, path):

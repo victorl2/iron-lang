@@ -30,7 +30,7 @@
 #include <stddef.h>
 
 #include "diagnostics/diagnostics.h"
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/facade/types.h"
 #include "util/arena.h"
 

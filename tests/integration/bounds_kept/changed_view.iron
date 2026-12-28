@@ -1,0 +1,18 @@
+-- A view the loop replaces is checked in every round.
+func f(v: View[Int], w: View[Int], n: Int) -> Int {
+    var u = v
+    if n == 1 { u = w }
+    var total = 0
+    while u[2] < n {
+        total += u[2]
+        u = w
+    }
+    return total
+}
+
+func main() {
+    var a: [Int] = []
+    for k in range(3) { a.push(k + 1) }
+    var b: [Int] = [1]
+    println("{f(a.view(), b.view(), 9)}")
+}
