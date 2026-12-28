@@ -13,6 +13,7 @@
 /* What `check` prints besides the diagnostics. */
 typedef struct {
     int  report_borrow;   /* --report-borrow: 1 text, 2 json */
+    const char *borrow_entry;   /* --borrow-entry, or NULL for `main` */
     int  report_caps;     /* --report-caps: 1 text, 2 json */
     bool json;            /* --format=json: the diagnostics as JSON lines on
                              stdout (diag_report.h); with --why, its answer */
