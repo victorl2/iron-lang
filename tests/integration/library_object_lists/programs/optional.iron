@@ -1,0 +1,6 @@
+func main() {
+    val b = maybe_rows(1)
+    if b != null { println("{b.len()}") }
+    val c = maybe_rows(0)
+    println("{c == null}")
+}
