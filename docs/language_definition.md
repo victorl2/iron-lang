@@ -8990,6 +8990,41 @@ function writes, unless the global is a lock, a channel or an atomic
 because the callee can mutate its storage. A global only its
 initializer writes is free to read.
 
+<!-- unreleased -->One write is not one of these: a turn of a parallel `for` over a range,
+outside every task, may write its own element of a global list (`G[i] = ...`
+with `i` the variable of the loop, `b.xs[i] = ...` for a list in a global
+object), as it may of a local one (7.4). Three things must hold. The value
+the global holds has no handle, pointer, view, function or interface value
+in it, at any depth. No code a turn runs besides the body uses the global:
+no function, no `drop` or `copy` block, and every function a turn runs is
+in view. And the program does not give the global, or a part of it that is
+no number, `Bool` or `String`, another name under which a task could reach
+it while the loop runs: a checked pointer to it, a `val` or a loop variable
+that names an element in place around code that starts a task or writes the
+global, an argument or a receiver of a function that keeps or returns it,
+that writes the global itself or through what it calls, or that runs a
+function it is given. Lending the list to a function that only reads it
+(`total(G)`) is no such name. The write still counts as one for every other
+task: a task that uses `G`, or runs a function that does, is `E0380`, and so
+is one that runs a function with the loop in it.
+
+```iron
+var squares: [Int] = [0, 0, 0, 0]
+
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        squares[i] = i * i
+    }
+    println("{squares[3]}")
+}
+```
+
+```output
+9
+```
+<!-- /unreleased -->
+
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
 functions it calls, and the call is reported as the write or the read
