@@ -6298,6 +6298,17 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_given_view_change_matrix PROPERTIES
             LABELS "borrow" PROCESSORS 4 TIMEOUT 900
             PASS_REGULAR_EXPRESSION "given_view_change (OK|SKIPPED)")
+        # A view taken through another view after a write that ended only the
+        # views of what was written (#2889): who writes and how the view is
+        # taken, each beside the same view taken before the write. The
+        # verdicts of all the programs, and one in 19 in every mode, built
+        # and run under valgrind.
+        add_test(NAME test_view_taken_after_write_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/view_taken_after_write/matrix.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/view_taken_after_write_matrix -j 4 --stride 19)
+        set_tests_properties(test_view_taken_after_write_matrix PROPERTIES
+            LABELS "borrow" PROCESSORS 4 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "view_taken_after_write (OK|SKIPPED)")
         # A view read after a function of a library changed what it is of: the
         # verdict against the library's stub is that with its source (#2966).
         add_test(NAME test_view_in_lent_stub
