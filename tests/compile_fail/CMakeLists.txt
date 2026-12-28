@@ -113,6 +113,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_view_enum_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A view under `heap`, and a list or a Box of views that only a call makes
+    # (#2641): the marked error on each marked line of
+    # view_made_shapes.iron and nothing else, in every mode.
+    add_test(
+        NAME test_view_made_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc view_made_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_view_made_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # A lambda is held to the view rules of a signature and of a function
     # body (#2640): the marked error on each marked line of the
     # view_lambda_shapes* fixtures and nothing else, in every mode.
