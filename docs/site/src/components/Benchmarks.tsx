@@ -1,67 +1,68 @@
 import {useState} from 'react';
-import sampleFile from '../../content/benchmarks/samples.csv?url';
+import type {Run} from '../../scripts/benchmarks.mjs';
 import {GITHUB_REPO} from '../site';
 
-// These versions describe a single recorded run, independent of the current installer.
-const medians = __IRON_MEDIANS__;
-const version = '9.0.0-alpha';
-const implementations: Record<string, [string, string]> = {
-  iron: ['Iron', version],
-  simdjson_dom: ['simdjson DOM', '5.6.0'],
-  simdjson_od: ['simdjson On-Demand', '5.6.0'],
-  yyjson: ['yyjson', '0.13.0'],
-  rapidjson: ['RapidJSON', '297637b'],
-  jq: ['jq', '1.8.2'],
-  memchr: ['memchr', '2.8.4'],
-  ripgrep: ['ripgrep', '16.0.0'],
+// Every name and number below comes from the receipts (bench/site/export.py).
+// The build stops when the page shows a number they do not hold.
+const all = __IRON_BENCHMARKS__;
+const iron = (run: Run) => run.rows.find((row) => row.iron)!;
+const inC = (run: Run) => iron(run).hot_path.written_in === 'runtime-c';
+// What Iron code does comes first; the C of the standard library is a group of its own.
+const runs = [...all.filter((run) => !inC(run)), ...all.filter(inC)];
+const groupOf = (run: Run) => run.suite + (inC(run) ? '.c' : '');
+const groups = [...new Map(runs.map((run) => [groupOf(run), run])).values()];
+const machineOf = ({machine}: Run) => `${machine.cpu}, ${machine.system} ${machine.system_version}`;
+const ms = (ns: number) => (ns / 1e6).toFixed(2);
+
+const writtenIn: Record<string, string> = {
+  'iron-safe': 'safe Iron',
+  'iron-unchecked': 'Iron with unchecked code',
+  'runtime-c': 'C of the standard library',
 };
 
-const tasks = {
-  serialize: ['Write JSON', 'wrote JSON'],
-  parse: ['Parse JSON', 'parsed JSON'],
-  traverse: ['Walk JSON', 'traversed JSON'],
-  filter: ['Filter JSON', 'filtered 35,000 accounts'],
-  count: ['Search logs', 'searched 500,000 lines'],
-};
-type Task = keyof typeof tasks;
-const jsonFiles = medians.filter((row) => row.task === 'parse' && row.implementation === 'iron');
-
-function Method({task}: {task: Task}) {
-  const cli = task === 'filter' || task === 'count';
+function Method({run}: {run: Run}) {
+  const missed = run.gates.filter((gate) => !gate.ok);
   return (
     <details className="method">
       <summary>Method and data</summary>
       <p>
-        Apple M5, macOS 26.5.1, December 28, 2026 UTC. Iron used the release build.{' '}
-        {task === 'count'
-          ? 'The Rust program used rustc 1.99.0 with Cargo’s release profile.'
-          : 'C and C++ used clang 23.1.2 with -O3.'}{' '}
-        Bars show the original input size divided by median time.
+        All programs of a workload are measured in one session on one machine, in alternating order, after{' '}
+        {run.session.warmup} warm-up rounds. Before anything is timed they have to print the same bytes, and every timed
+        run is checked again. The time is that of the whole process, over{' '}
+        {run.repeat === 1 ? 'one pass' : `${run.repeat} passes`} of the input. Bars show input
+        size divided by median time. The speed is the median time of the reference divided by that of Iron: below one, Iron
+        is slower.
       </p>
-      {cli ? (
-        <p>
-          {task === 'filter'
-            ? 'The filter prints the email of each active account with a score of at least 0.9. Iron parses the full JSON tree. The C++ program uses simdjson On-Demand to skip unused fields. jq runs a query supplied on the command line.'
-            : 'Iron counts the literal “status=503” in a string. The Rust program uses memchr on bytes. ripgrep uses fixed-string matching. The search term includes a trailing space. All three found 5,155 matches.'}{' '}
-          Each program had six warmups and 30 measured runs in rotating order. Timing includes startup, reading a cached
-          file and writing output. Every result matched the expected bytes.
+      <p>
+        A result is publishable when the machine was quiet, with at least ten rounds and, where the system allows it,
+        pinned to one processor.{' '}
+        {missed.length === 0
+          ? 'This one is.'
+          : 'This one is exploratory. Not met: ' +
+            missed.map((gate) => `${gate.name} (${String(gate.observed)}, required ${String(gate.required)})`).join('; ') +
+            '.'}
+      </p>
+      <p>
+        “Idiomatic safe” means that the code that does the work is written in the safe part of the language. Everything
+        else is “unchecked”, C of the standard library included.
+      </p>
+      {run.rows.map((row) => (
+        <p key={row.id}>
+          {row.name} {row.version}: {row.flags}
+          {row.cpu_target ? `, for ${row.cpu_target}` : ''}. Work done in {writtenIn[row.hot_path.written_in] ?? row.hot_path.written_in}
+          {row.hot_path.files.length > 0 && ` (${row.hot_path.files.join(', ')})`}. Median {ms(row.wall_ns_median)} ms, 95 %
+          interval {ms(row.wall_ns_ci95[0])} to {ms(row.wall_ns_ci95[1])}.
+          {row.coded_bytes ? ` Compressed size ${(row.coded_bytes / 1e6).toFixed(2)} MB.` : ''}
         </p>
-      ) : (
-        <p>
-          Each library starts with the input in memory. The order rotates between rounds, with five warmups per process
-          and 100 timed operations per library in total.{' '}
-          {task === 'serialize'
-            ? 'Each writer converts a pre-parsed tree to compact JSON. The timer excludes parsing.'
-            : task === 'traverse'
-              ? 'Timing includes parsing. On-Demand reads values lazily. All five implementations visit every value and produce the same checksum.'
-              : 'Each parser builds its own tree. simdjson reuses its parser and receives pre-padded input.'}
-        </p>
-      )}
+      ))}
+      {run.caveats.map((caveat) => (
+        <p key={caveat}>{caveat}.</p>
+      ))}
       <p>
         <a href={GITHUB_REPO + '/tree/main/bench/site'}>Reproduce the run</a>
         {' · '}
-        <a href={sampleFile} download="iron-samples.csv">
-          Raw samples (CSV)
+        <a href="/benchmarks.json" download="iron-benchmarks.json">
+          All samples (JSON)
         </a>
       </p>
     </details>
@@ -69,60 +70,60 @@ function Method({task}: {task: Task}) {
 }
 
 export function Benchmarks() {
-  const [task, setTask] = useState<Task>('serialize');
-  const [fixture, setFixture] = useState('gsoc-2018.json');
+  const [id, setId] = useState(runs[0].id);
   const [reference, setReference] = useState('');
-  const cli = task === 'filter' || task === 'count';
-  const samples = medians.filter((row) => row.task === task && (cli || row.fixture === fixture));
-  const others = samples.filter((row) => row.implementation !== 'iron');
-  const baseline = others.find((row) => row.implementation === reference) ?? others[0];
+  const run = runs.find((item) => item.id === id)!;
+  const group = runs.filter((item) => groupOf(item) === groupOf(run));
+  const here = group.filter((item) => machineOf(item) === machineOf(run));
+  const machines = group.filter((item) => item.workload === run.workload);
+  const others = run.rows.filter((row) => !row.iron);
+  const baseline = others.find((row) => row.id === reference) ?? others[0];
+  const {ratio, verdict} = baseline.iron_against_it!;
   // All programs receive the same input. Speed is inversely proportional to time.
-  const relative = baseline.ns / samples.find((row) => row.implementation === 'iron')!.ns;
-  const bars = samples.map(({implementation, ns, bytes}) => ({
-    implementation,
-    value: bytes / ns,
-    time: cli ? (ns / 1e6).toFixed(2) + ' ms' : (ns / 1e3).toFixed(1) + ' μs',
-  }));
-  const max = Math.max(...bars.map((bar) => bar.value));
+  const speed = (ns: number) => run.bytes / ns;
+  const max = Math.max(...run.rows.map((row) => speed(row.wall_ns_median)));
+  const size = (item: Run) => (item.bytes / item.repeat / 1e6).toFixed(2) + ' MB';
   return (
     <section id="benchmarks" className="chapter" tabIndex={-1} aria-labelledby="benchmark-title">
       <h2 id="benchmark-title">benchmarks</h2>
-      <div className="workloads" role="group" aria-label="Benchmark workload">
-        {(Object.keys(tasks) as Task[]).map((key) => (
-          <button key={key} type="button" aria-pressed={task === key} onClick={() => setTask(key)}>
-            {tasks[key][0]}
+      <div className="workloads" role="group" aria-label="Benchmark suite">
+        {groups.map((first) => (
+          <button
+            key={groupOf(first)}
+            type="button"
+            aria-pressed={groupOf(first) === groupOf(run)}
+            onClick={() => setId(first.id)}>
+            {first.suite_title}
           </button>
         ))}
       </div>
+      <p className="origin">
+        {inC(run) ? 'Standard library implemented in C' : 'Work written in Iron'}
+        {!runs.some((item) => !inC(item)) && '. No workload here does its work in Iron code yet.'}
+      </p>
       <div className="scenario">
         <p>
-          Iron {tasks[task][1]} at <output>{relative.toFixed(2)}×</output> the speed of{' '}
-          <noscript>{implementations[baseline.implementation][0]}</noscript>
+          {verdict === 'inconclusive' ? 'No measurable difference' : verdict === 'faster' ? 'Faster' : 'Slower'}: Iron runs at{' '}
+          <output>{ratio.toFixed(2)}×</output> the speed of <noscript>{baseline.name}</noscript>
           <select
             aria-label="Reference implementation"
-            value={baseline.implementation}
+            value={baseline.id}
             onChange={(e) => setReference(e.target.value)}>
             {others.map((row) => (
-              <option key={row.implementation} value={row.implementation}>
-                {implementations[row.implementation][0]}
+              <option key={row.id} value={row.id}>
+                {row.name}
               </option>
             ))}
           </select>
         </p>
-        {cli ? (
-          <span>{(samples[0].bytes / 1e6).toFixed(2)} MB</span>
-        ) : (
-          <>
-            <noscript>{fixture + ' · ' + (samples[0].bytes / 1e6).toFixed(2) + ' MB'}</noscript>
-            <select aria-label="JSON document" value={fixture} onChange={(e) => setFixture(e.target.value)}>
-              {jsonFiles.map((row) => (
-                <option key={row.fixture} value={row.fixture}>
-                  {row.fixture} · {(row.bytes / 1e6).toFixed(2)} MB
-                </option>
-              ))}
-            </select>
-          </>
-        )}
+        <noscript>{run.title + ' · ' + size(run)}</noscript>
+        <select aria-label="Workload" value={run.id} onChange={(e) => setId(e.target.value)}>
+          {here.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.title} · {size(item)}
+            </option>
+          ))}
+        </select>
       </div>
       <div className="timings" aria-live="polite" aria-atomic="true">
         <div className="axes" aria-hidden="true">
@@ -130,31 +131,50 @@ export function Benchmarks() {
           <span>Throughput ↑</span>
           <span>Median ↓</span>
         </div>
-        {bars.map(({implementation, value, time}) => {
-          const [name, release] = implementations[implementation];
-          return (
-            <div
-              className="result"
-              key={implementation}
-              data-impl={implementation}
-              data-reference={implementation === baseline.implementation}>
-              <div className="impl">
-                {name} <span>{release}</span>
-              </div>
-              <div className="scale" aria-hidden="true">
-                <div style={{transform: 'scaleX(' + value / max + ')'}} />
-              </div>
-              <strong>{value.toFixed(2)} GB/s</strong>
-              <span className="duration">
-                <span className="visually-hidden">Median time </span>
-                {time}
+        {run.rows.map((row) => (
+          <div
+            className="result"
+            key={row.id}
+            data-id={row.id}
+            data-impl={row.iron ? 'iron' : row.id}
+            data-reference={row.id === baseline.id}>
+            <div className="impl">
+              {row.name}{' '}
+              <span className="kind">
+                {writtenIn[row.hot_path.written_in] ?? row.hot_path.written_in}, {row.tier}
               </span>
             </div>
-          );
-        })}
+            <div className="scale" aria-hidden="true">
+              <div style={{transform: 'scaleX(' + speed(row.wall_ns_median) / max + ')'}} />
+            </div>
+            <strong>{speed(row.wall_ns_median).toFixed(2)} GB/s</strong>
+            <span className="duration">
+              <span className="visually-hidden">Median time </span>
+              {ms(row.wall_ns_median)} ms
+            </span>
+          </div>
+        ))}
       </div>
-      <div className="conditions">Apple M5 · median of {samples[0].count} runs</div>
-      <Method task={task} />
+      <div className="conditions">
+        {machines.length > 1 ? (
+          <>
+            <noscript>{machineOf(run)}</noscript>
+            <select aria-label="Machine" value={run.id} onChange={(e) => setId(e.target.value)}>
+              {machines.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {machineOf(item)}
+                </option>
+              ))}
+            </select>
+            <span className="visually-hidden">{machineOf(run)}</span>
+          </>
+        ) : (
+          machineOf(run)
+        )}
+        {' · '}Iron {run.iron_version.split('+')[0]} · median of {run.session.runs} runs · {run.captured_at.slice(0, 10)} ·{' '}
+        {run.measurement_tier}
+      </div>
+      <Method run={run} />
     </section>
   );
 }

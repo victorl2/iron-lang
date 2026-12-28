@@ -3,7 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import react from '@vitejs/plugin-react';
 import {defineConfig, type Plugin} from 'vite';
-import {benchmarkMedians} from './scripts/benchmarks.mjs';
+import {benchmarkData, withoutSamples} from './scripts/benchmarks.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -56,11 +56,23 @@ function releasedDocs(): Plugin {
   };
 }
 
+const benchmarks = benchmarkData(path.join(repo, 'bench/site/export.py'));
+
+/** The data of the benchmark section with every sample, as a file to download. */
+function benchmarkDownload(): Plugin {
+  return {
+    name: 'iron-benchmark-data',
+    generateBundle() {
+      this.emitFile({type: 'asset', fileName: 'benchmarks.json', source: JSON.stringify(benchmarks, null, 1)});
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [releasedDocs(), react()],
+  plugins: [releasedDocs(), benchmarkDownload(), react()],
   define: {
     __IRON_VERSION__: JSON.stringify(ironVersion()),
-    __IRON_MEDIANS__: JSON.stringify(benchmarkMedians(path.join(here, 'content/benchmarks/samples.csv'))),
+    __IRON_BENCHMARKS__: JSON.stringify(withoutSamples(benchmarks.runs)),
   },
   resolve: {alias: {'@repo': repo}},
   server: {fs: {allow: [repo]}},

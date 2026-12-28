@@ -1,11 +1,46 @@
 # Homepage benchmarks
 
-These measurements describe specific programs and inputs on one machine.
-The site builds offline from the [recorded samples](../../docs/site/content/benchmarks/samples.csv).
+The benchmark section of the site is made from the receipts of the benchmark
+suites when the site is built. [export.py](export.py) reads Iron and its
+references from them, one receipt for each suite and machine: the newest
+publishable one, or the newest exploratory one while there is none. No number
+on the page is written by hand.
 
-## JSON libraries and command lines
+```sh
+python3 bench/site/export.py             # what the page gets
+cd docs/site && npm run build
+```
 
-The December 28, 2026 UTC run used an Apple M5 (arm64), macOS 26.5.1, Python 3.11.17
+The build stops when the first view of the section shows a ratio, a time, a
+machine or any other number that is not in the receipt, or when a name that is
+kept off the site is in a built file. `node scripts/hydration_check.mjs dist`
+checks every other view, with each suite, workload and reference chosen.
+
+## Reproduce a run
+
+```sh
+IRONC=build/ironc BLOOD=/path/to/blood bench/blood/run.sh --out /tmp/receipts
+python3 bench/site/export.py /tmp/receipts
+```
+
+That fetches the inputs and the references by checksum, builds every program,
+checks that all print the same bytes, and measures. [METHOD.md](../blood/METHOD.md)
+says how, what makes a run publishable, and what a tier is.
+
+## What the section says
+
+- The speed is the median time of the reference divided by that of Iron. Below
+  1, Iron is slower, and the page says so.
+- Each row says what its work is written in, and its tier. Workloads whose work
+  is C of Iron's standard library are a group of their own, after those in Iron.
+- Every workload names its machine. Two machines are never in one comparison.
+- `benchmarks.json`, linked from the section, holds every sample.
+
+## The programs of the first homepage
+
+The page showed another set of workloads before, measured with
+`measure.py` and the programs here. They can still be run. The December 28,
+2026 UTC run used an Apple M5 (arm64), macOS 26.5.1, Python 3.11.17
 and [Iron 9.0.0-alpha](https://github.com/victorl2/iron-lang/releases/tag/v9.0.0-alpha).
 Iron programs used `ironc build --release`. C and C++ used Iron's Clang 23.1.2
 (bundle 2) with `-O3` and the system SDK. The Rust program used rustc 1.99.0
@@ -80,17 +115,3 @@ the exact output computed independently by the generator.
 jq -r '.[] | select(.active and .score >= 0.9) | .email' "$scratch/run/accounts.json"
 rg --no-config --count-matches -F 'status=503 ' "$scratch/run/access.log"
 ```
-
-### Reading the results
-
-Each row of [samples.csv](../../docs/site/content/benchmarks/samples.csv)
-contains the task, fixture, original byte count, implementation and a
-space-separated list of nanoseconds in measurement order. There are 5,380
-measurements across 58 rows. The site computes the median before rounding.
-Decimal GB/s equals original input bytes divided by median nanoseconds,
-including on the write test. The relative speed is reference time divided
-by Iron time on that same input. A value below 1 means Iron was slower.
-
-When refreshing the snapshot, review the raw data and update the versions,
-dates and regression expectations together. Build in `docs/site` with
-`npm run build`, then run `node scripts/hydration_check.mjs dist`.

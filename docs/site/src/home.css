@@ -311,6 +311,7 @@
   height:2px;
   background:currentColor;
 }
+.origin {color:var(--quiet);font:inherit;font-size:.82em;margin:1.2em 0 0}
 .scenario {
   display:flex;
   justify-content:space-between;
@@ -352,6 +353,8 @@
 .result[data-impl=iron] {color:var(--heat)}
 .impl span,.duration {color:var(--quiet)}
 .impl span {font-size:.84em;margin-left:.38em}
+.impl .kind {display:block;margin-left:0}
+.conditions select {font:inherit;color:inherit;background:var(--ink);border:0;border-bottom:1px dotted #635145;cursor:pointer}
 .result strong {font-weight:inherit;text-align:right;white-space:nowrap}
 .scale {height:.62em;background:#ffffff09}
 .scale div {height:100%;transform-origin:left;background:#a19b93}
@@ -360,8 +363,8 @@
 .duration {text-align:right;font-size:.93em;white-space:nowrap}
 .conditions,.method {color:var(--quiet);font-size:.82em}
 .conditions {margin-top:1.55em}
-.method {margin-top:-1.72em}
-.method summary {width:fit-content;cursor:pointer;margin-left:auto}
+.method {margin-top:.4em}
+.method summary {width:fit-content;cursor:pointer}
 .method summary:hover {color:var(--heat)}
 .method p {margin:.9em 0 0;font:inherit;text-wrap:pretty}
 .method a {color:var(--heat);text-decoration:underline;text-underline-offset:.2em}
@@ -383,7 +386,7 @@
   .axes {min-height:1.6em}
   .conditions {margin-bottom:.5em}
   .method {margin-top:0}
-  .method summary {margin-left:0;min-height:2.65em}
+  .method summary {min-height:2.65em}
 }
 @media (max-width:34rem) {
   .axes {display:none}
