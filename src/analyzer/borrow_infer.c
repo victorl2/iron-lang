@@ -13,6 +13,7 @@
  * Facts are only ever added and there are finitely many, so it ends. */
 
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/generics.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
@@ -282,6 +283,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
     /* Pop callees first on the initial walk. Only pending nodes occupy
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
+    bool handles = iron_borrow_handles_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);
@@ -290,6 +292,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         iron_borrow_summaries_set_caller(table, x.nodes[at].decl);
         bool changed = !x.nodes[at].symbolic && iron_borrow_loans_infer(x.nodes[at].decl, program, table, arena, &scratch,
                                                cancel_flag);
+        if (handles && !x.nodes[at].symbolic)
+            changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
+                                                 iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);

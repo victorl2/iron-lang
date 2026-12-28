@@ -902,6 +902,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
+        h = mix(h, p->shared_writes);
+        h = mix(h, p->hands);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -929,6 +931,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->changed_globals[i].name);
         h = mix_str(h, s->changed_globals[i].in);
         h = mix(h, s->changed_globals[i].decl ? 1u : 0u);
+    }
+    h = mix(h, (uint64_t)s->handed_global_count);
+    for (int i = 0; i < s->handed_global_count; i++) {
+        h = mix_str(h, s->handed_globals[i].name);
+        h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
+        h = mix(h, s->handed_globals[i].hands);
     }
     return h;
 }
