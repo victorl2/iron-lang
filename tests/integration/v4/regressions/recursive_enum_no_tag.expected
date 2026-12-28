@@ -16,6 +16,15 @@ Node Empty
 Node true
 1722
 70792 1722 false true
+node 0 1
+node 2 3
+chain 56
+chain 0
+node 0 1
+node 2 3
+chain 56
+chain 27
+Empty Empty 56 27
 On
 end of probe 3
 end of probe 2

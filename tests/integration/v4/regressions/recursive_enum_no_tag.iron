@@ -70,6 +70,44 @@ object Park {
     }
 }
 
+-- The loop copies the array when it starts: a stored function, which the
+-- checker does not follow, replaces elements while the loop runs.
+object Walk {
+    var row: [Tree; 2]
+    var chains: [Chain; 2]
+    var hook: func(Int) -> Void
+    init() {
+        self.row = [full(1), full(2)]
+        self.chains = [chain(2), Chain.End]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for t in self.row {
+            self.hook(i)
+            match t {
+                Tree.Node(l, r) -> {
+                    self.hook(1 - i)
+                    println("node {count(l) + count(r)} {count(t)}")
+                }
+                Tree.Empty -> println("empty")
+            }
+            i += 1
+        }
+        i = 0
+        for c in self.chains {
+            self.hook(i)
+            println("chain {total(c)}")
+            i += 1
+        }
+    }
+}
+var walk = Walk()
+func change_walk(i: Int) {
+    walk.row[i] = Tree.Empty
+    walk.chains[1 - i] = chain(i + 1)
+}
+
 func full(depth: Int) -> Tree {
     if depth == 0 { return Tree.Empty }
     return Tree.Node(full(depth - 1), full(depth - 1))
@@ -164,6 +202,11 @@ func main() {
     park.beds[0].tree = Tree.Empty
     park.more[0].tree = full(2)
     println("{park.size()} {other.size()} {park.row[0] == other.row[0]} {park.row[1] == Tree.Empty}")
+
+    walk.run()
+    walk.hook = change_walk
+    walk.run()
+    println("{walk.row[0]} {walk.row[1]} {total(walk.chains[0])} {total(walk.chains[1])}")
 
     var w = watch(3)
     println("{w}")
