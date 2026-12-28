@@ -19,6 +19,8 @@
 #include "analyzer/borrow_ratchet.h"
 #include "cli/target.h"
 #include "cli/check.h"
+#include "cli/diag_report.h"
+#include "cli/json_summary.h"
 #include "cli/fmt.h"
 #include "cli/test_runner.h"
 #include "cli/cc_cache.h"
@@ -74,6 +76,7 @@ static int argv_contains_help(int argc, char **argv, int start) {
 }
 
 static int ironc_main(int argc, char **argv);
+static int ironc_command(int argc, char **argv);
 
 /* The compiler runs on a thread with a large stack. A sanitizer build's
  * frames are far larger than a release build's, and the main thread's 8 MB
@@ -133,6 +136,8 @@ static int run_command(int argc, char **argv);
 
 /* A command whose kept result still holds is done with that result
  * (result_cache.h); any other runs, and may keep its own. */
+/* The command, and with --format=json the last line of its output, which
+ * says how it ended also when it failed before it read a file. */
 static int ironc_main(int argc, char **argv) {
     int rc = 0;
     if (iron_result_cache_begin(argc, argv, &rc)) return rc;
@@ -142,6 +147,12 @@ static int ironc_main(int argc, char **argv) {
 }
 
 static int run_command(int argc, char **argv) {
+    if (!iron_json_stream_asked(argc, argv)) return ironc_command(argc, argv);
+    if (!iron_json_report_begin()) return 1;
+    return iron_json_report_end(ironc_command(argc, argv));
+}
+
+static int ironc_command(int argc, char **argv) {
     /* The measurement build's switch (elide_force.c); nothing in ironc. */
     iron_cli_elide_force_init();
     /* IRON_NO_CACHE is --no-cache; cc_cache.c reads it itself. */
@@ -246,7 +257,7 @@ static int run_command(int argc, char **argv) {
     bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
-    bool format_json = false; /* check --format=json */
+    bool format_json = false; /* check, build and test --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
     bool emit_witness = false;          /* check --emit-witness[=DIR] */
@@ -665,8 +676,9 @@ static int run_command(int argc, char **argv) {
         }
     }
 
-    if (format_json && strcmp(cmd, "check") != 0) {
-        fprintf(stderr, "error: --format belongs to the check command: "
+    if (format_json && strcmp(cmd, "check") != 0 && strcmp(cmd, "build") != 0 &&
+        strcmp(cmd, "test") != 0) {
+        fprintf(stderr, "error: --format=json belongs to the check, build and test commands: "
                         "%s check --format=json\n", IRON_BINARY_NAME);
         return 1;
     }

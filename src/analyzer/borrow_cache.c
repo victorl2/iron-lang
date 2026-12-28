@@ -1130,12 +1130,23 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
     }
-    /* Those of the value an assignment ends: for an interface value the
-     * blocks of its implementors, which another object may join without a
-     * change of anything named here (#2614). */
-    if (node->kind == IRON_NODE_ASSIGN) {
+    /* Those of the value an assignment or the end of a block ends: for an
+     * interface value the blocks of its implementors, which another object
+     * may join without a change of anything named here (#2614). */
+    if (node->kind == IRON_NODE_ASSIGN || node->kind == IRON_NODE_VAL_DECL ||
+        node->kind == IRON_NODE_VAR_DECL) {
         const Iron_Node **ends = NULL;
         iron_borrow_blocks_replaced(k->funcs[k->cur].decl, node, &ends);
+        /* (And of a local, which ends with its block, #3130.) */
+        int names = node->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)node)->binding_count : 0;
+        for (int i = 0; i == 0 || i < names; i++) {
+            Iron_EndBlocks local = { NULL, NULL };
+            iron_borrow_blocks_of_local(node, i, &local);
+            for (int b = 0; b < (int)arrlen(local.owned); b++) arrput(ends, local.owned[b]);
+            for (int b = 0; b < (int)arrlen(local.late); b++) arrput(ends, local.late[b]);
+            arrfree(local.owned);
+            arrfree(local.late);
+        }
         k->h = mix(k->h, (uint64_t)arrlen(ends));
         for (int i = 0; i < (int)arrlen(ends); i++)
             if (ends[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, ends[i]));

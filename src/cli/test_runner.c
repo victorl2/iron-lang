@@ -1,5 +1,6 @@
 #include "cli/test_runner.h"
 #include "cli/build.h"
+#include "cli/diag_report.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,6 +259,7 @@ int iron_test(const char *dir_path) {
     int total = pass_count + fail_count;
     printf("\nResults: %d passed, %d failed, %d total\n",
            pass_count, fail_count, total);
+    iron_json_report_tests(pass_count, fail_count, 0);
 
     strvec_free(&test_files);
     return (fail_count > 0) ? 1 : 0;
@@ -1099,6 +1101,7 @@ static int run_tests(TestRun *t, const IronTestOpts *o, uint64_t fuzz_count, dou
     int failed = 0;
     if (nsel == 0) {
         printf("%s\n", total == 0 ? "no tests found" : "no test matches the filter");
+        iron_json_report_tests(0, 0, total);
         goto done;
     }
 
@@ -1155,6 +1158,7 @@ static int run_tests(TestRun *t, const IronTestOpts *o, uint64_t fuzz_count, dou
     printf("\n%d passed, %d failed", passed, failed);
     if (nsel < total) printf(", %d filtered out", total - nsel);
     printf("\n");
+    iron_json_report_tests(passed, failed, total - nsel);
     /* docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle" */
     if (t->audited > 0)
         printf("%d of the failed tests stopped at a run-time check in code the borrow checker "

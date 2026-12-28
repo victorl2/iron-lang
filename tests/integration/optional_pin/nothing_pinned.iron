@@ -1,0 +1,22 @@
+-- #3321: no call of this program pins an optional or an element of a bounded
+-- vector, so a write has no pins to ask (IRON_OPT_PIN_CHECK does nothing).
+-- A native of the library, prepare_members in json.iron, is given its `var`
+-- arguments without their generations, which only generated code reads.
+import json
+
+object Slot {
+    var note: String?
+    init() { self.note = null }
+    func set(n: Int) { if n % 2 == 0 { self.note = null } else { self.note = "note {n}" } }
+}
+
+func main() {
+    var s = Slot()
+    var bytes = 0
+    for i in range(5) {
+        s.set(i)
+        if s.note != null { bytes += s.note.bytes().len() }
+    }
+    val doc = Json.parse("\{\"a\": 1, \"b\": [true, \"c\"]}").expect("a constant document")
+    println("{bytes} {doc.to_string()}")
+}
