@@ -58,11 +58,9 @@ the parameter and for every place the list can have.
 
 It builds each without the checker and runs it under valgrind. A program
 
-  - never makes a memory error and loses no memory (a large implementor
-    read through a `var` parameter still leaks its copy, #2051: the
-    `big_*` programs of the way `reads`, where a lambda reads the
-    parameter, and of the way `narrows` on an element of a list of
-    interface values are held to no invalid read only);
+  - never makes a memory error and loses no memory (a read of a large
+    implementor through a `var` parameter made a block nothing freed,
+    #2051, and so did the assignment of one, #2478);
   - ends normally, or is stopped by one of the stops the language has;
   - where a method changes an implementor that is or holds an object
     declared nocopy, or writes into its list, while the callee reads its
@@ -319,7 +317,7 @@ def run_one(ironc, workdir, case):
     if 'iron:' in err or r.returncode not in (0, 99):
         first = next((ln for ln in err.splitlines() if ln.startswith('iron:')), f'exit {r.returncode}')
         return name, 'ABORT', first
-    if lost and not (IMPLS[case[0]][2] and (case[2] == 'reads' or (case[2] == 'narrows' and case[1] in ('row', 'row_field')))):
+    if lost:
         return name, 'LEAK', ''
     callee = next((ln[8:-1] for ln in out.splitlines() if ln.startswith('callee <')), None)
     after = next((ln[7:-1] for ln in out.splitlines() if ln.startswith('after <')), None)

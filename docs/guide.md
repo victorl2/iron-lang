@@ -417,6 +417,38 @@ program, and the program's `main` is not run by the tests.
 A `tests/test_*.iron` file with its own `func main` is a standalone test
 program, run as a whole: it passes when it exits with status 0.
 
+<!-- unreleased -->
+A test can take generated input: it makes a `Gen` (`import testing`) and
+draws its values from it.
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func clamp_percent(x: Int) -> Int {
+    if x < 0 {
+        return 0
+    }
+    if x > 100 {
+        return 100
+    }
+    return x
+}
+
+test "a percentage stays in range" {
+    val g = Gen()
+    val p = clamp_percent(g.int(-1000, 1000))
+    assert(p >= 0 and p <= 100)
+}
+```
+
+`iron test` runs it on a fixed set of 16 cases. `iron test --fuzz 5000`, or
+`--fuzz 30s`, goes on with new ones. A failing case is made smaller, and the
+report shows its values and a line `replay: iron test --replay <token>` that
+runs exactly that case again. The manual has the methods of `Gen` (section
+9.16) and the details (section 10.2.1).
+<!-- /unreleased -->
+
 `ironc test file.iron [filter]` runs the test blocks of a single file, and
 `ironc build --test` builds the test program itself (`--iron-list` prints
 the test names, `--iron-test <n>` runs one).

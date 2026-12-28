@@ -449,8 +449,7 @@ MOVES = {
 }
 MOVE_KINDS = ('holder', 'desk', 'slot', 'wslot', 'optslot', 'farr', 'keeper')
 # (no enum payload of an optional type is written here)
-# (`heap` of an interface value does not build, with or without the move: #2939)
-MOVE_SKIP = {('optslot', 'match_fresh'), ('keeper', 'take_heap')}
+MOVE_SKIP = {('optslot', 'match_fresh')}
 
 # The explicit copies a value that can be copied is given.
 CONTROL_WAYS = ('mutex_get', 'read_get', 'write_get', 'mutex_get_copy', 'read_get_copy',

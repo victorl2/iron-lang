@@ -24,10 +24,7 @@ all; and `free` gave an arena's memory to free().
 Each cell is a function of a program, chosen by its argument, that is
 built without the checker, with --release and with --no-optimize: exactly
 the stop of the table, with its place in the program, and in the default
-build, under valgrind, no invalid access and no uninitialised read. An element, a loop or an argument of a heap list, any
-read of a heap String, enum, tuple, optional or fixed array, and most uses
-of a heap interface value do not build yet (#2393, #2939): the matrix has
-the rows that do.
+build, under valgrind, no invalid access and no uninitialised read.
 Usage: heap_cell_matrix.py IRONC [--jobs N]
 """
 import argparse, concurrent.futures, os, re, resource, shutil, subprocess, sys, tempfile
@@ -91,6 +88,19 @@ func by_pointer(p: *Num) -> Int { return p.x }
 func grow(var xs: [String]) { xs.push("b") }
 func put_one(var m: Map[String, String]) { m.put("b", "c") }
 func wipe(a: Arena) { a.reset() }
+func run(f: func() -> Void) { f() }
+func first(xs: [String]) -> String { return xs[0] }
+func size(s: String) -> Int { return s.len() }
+func text_of(p: Pick) -> String {
+    return match p {
+        Pick.One(s) -> s
+        else -> "none"
+    }
+}
+func second(t: (String, Int)) -> Int {
+    val (a, b) = t
+    return b
+}
 func made_in(a: Arena, ends: Bool) -> Shape {
     val k = heap(in: a) Num(5)
     if ends { a.reset() }
@@ -129,9 +139,13 @@ KINDS = {
         'copy': 'val c = k.copy()\n    println("{c.len()}")', 'take': 'val c = k.take()\n    println("{c.len()}")',
         'clear': 'k.clear()', 'view': show('k.view().len()'),
         'view_loop': 'for s in k.view() { println(s) }', 'view_mut': 'for s in k.view_mut() { println(s) }',
-        'var_argument': 'grow(k)'}),
+        'var_argument': 'grow(k)', 'element': show('k[0]'), 'set': 'k[0] = long(7)', 'loop': 'for s in k { println(s) }',
+        'argument': show('first(k)'), 'assign': f'k = [{LONG}, "b"]', 'slice': show('k[0..1].len()'),
+        'in_lambda': 'run(func() -> Void { println(first(k)) })',
+        'assign_in_lambda': 'run(func() -> Void { k = [long(8)] })'}),
     'ints': ('[3, 1, 2]', {
         'sum': show('k.sum()'), 'sort': 'k.sort()', 'reverse': 'k.reverse()',
+        'add': 'k[1] += 4', 'stages': show('k.map(func(v: Int) -> Int { return v + 1 }).sum()'),
         'push_loop': 'for i in range(3) { k.push(i) }'}),
     'map': ('table()', {
         'len': show('k.len()'), 'get': show('k.get("key")'), 'put': 'k.put("a", "b")', 'has': show('k.has("a")'),
@@ -142,18 +156,34 @@ KINDS = {
     'set': ('names()', {
         'len': show('k.len()'), 'has': show('k.has("a")'), 'add': 'k.add("b")', 'loop': 'for a in k { println(a) }',
         'values': 'val c = k.values()\n    println("{c.len()}")', 'remove': 'k.remove("key")'}),
-    'interface': ('shape()', {'method': show('k.step()')}),
+    'interface': ('shape()', {
+        'method': show('k.step()'), 'argument': show('as_shape(k)'), 'assign': 'k = Num(8)',
+        'match': 'match k {\n        Num(n) -> { println("{n.x}") }\n    }',
+        'narrowed': 'if k is Num { println("{k.x}") }', 'copy': 'val c = k.copy()\n    println("{c.area()}")'}),
     'arena': ('Arena(4096)', {
         'used': show('k.used()'), 'reset': 'k.reset()',
         'heap_in': 'val z = heap(in: k) Num(3)\n    println("{z.x}")',
         'in_block': 'in k {\n        val z = heap Num(3)\n        println("{z.x}")\n    }'}),
-    'text': ('long(1)', {}),
+    'text': ('long(1)', {
+        'len': show('k.len()'), 'print': 'println(k)', 'join': 'println(k + "c")', 'equal': show('k == "c"'),
+        'argument': show('size(k)'), 'binding': 'val c = k\n    println(c)', 'assign': 'k = long(9)',
+        'append': 'k += "c"', 'in_lambda': 'val f = func() -> Int { return k.len() }\n    println("{f()}")',
+        'assign_in_lambda': 'val f = func() -> Void { k = long(8) }\n    f()'}),
     'owner': ('Own(long(1))', {'field': show('k.s')}),
-    'enum': ('Pick.One(long(1))', {}),
-    'tuple': ('(long(1), 1)', {}),
-    'optional': ('maybe(true)', {}),
-    'fixed': ('fixed()', {}),
-    'closure': ('call()', {}),
+    'enum': ('Pick.One(long(1))', {
+        'match': 'match k {\n        Pick.One(s) -> { println(s) }\n        else -> { println("none") }\n    }',
+        'argument': 'println(text_of(k))', 'binding': 'val c = k\n    println(text_of(c))',
+        'assign': 'k = Pick.One(long(9))'}),
+    'tuple': ('(long(1), 1)', {
+        'parts': 'val (s, n) = k\n    println("{s} {n}")', 'argument': show('second(k)'),
+        'binding': 'val c = k\n    println("{second(c)}")', 'assign': 'k = (long(9), 2)'}),
+    'optional': ('maybe(true)', {
+        'test': show('k == null'), 'narrowed': 'if k != null { println(k) }',
+        'binding': 'val c = k\n    println("{c == null}")', 'assign': 'k = null'}),
+    'fixed': ('fixed()', {
+        'element': show('k[0]'), 'set': 'k[1] = long(9)', 'loop': 'for s in k { println(s) }',
+        'binding': 'val c = k\n    println("{c[0]}")', 'assign': 'k = fixed()'}),
+    'closure': ('call()', {'call': show('k()'), 'binding': 'val f = k\n    println("{f()}")', 'assign': 'k = call()'}),
     'box': ('Box(Own(long(1)))', {}),
 }
 PART = 25   # cells in one program: the C compiler is slow on one with all of them
@@ -201,8 +231,6 @@ def cells():
                     f'{made}\n        free k\n    }}', IN_ARENA, ''))
         rows.append((f'{kind}.arena_reset', f'{first}    a.reset()\n    println("reset")\n    free k', STALE_ARENA,
                     dropped + 'reset\n'))
-        if kind == 'box':   # (a `var` that holds a heap Box cannot be given another, #2865)
-            rows = [r for r in rows if not r[0].endswith(('arena_var', 'arena_reset'))]
         if whole: out += rows
         for use, stmt in uses.items():
             out.append((f'{kind}.live_{use}', f'var k = heap {made}\n    {stmt}\n    free k', None, None))

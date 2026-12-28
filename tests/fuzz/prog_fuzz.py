@@ -41,6 +41,10 @@ Areas:
               kept in a hub and read after the place (a local, a global, a
               field, a heap field, an array element, a `var` parameter) was
               replaced, by any route, or ended (#2105)
+    jsontargets  COUNT documents given to the json module built with scalar
+              code, with SIMD and, where emcc is on PATH, for WebAssembly:
+              the same values, errors and positions (#3343,
+              tests/json/targets/targets.py)
     ctedge    comptime Float, String and list computation, read_file, comptime
               results as constants, E0230 / E0231 / E0232
     dropord   destruction order of objects, interfaces, lists, closures, rc;
@@ -1046,6 +1050,12 @@ def main(argv):
         seed = int(os.environ.get('PF_BORROW_SEED', seed))
         count = int(os.environ.get('PF_BORROW_COUNT', count))
         return 1 if run_borrow(ironc, outdir, range(seed, seed + count), jobs, rtlib) else 0
+    if area == 'jsontargets':
+        # COUNT documents, not programs: the json module built with and
+        # without SIMD and for the web (tests/json/targets/targets.py)
+        sys.path.insert(0, os.path.join(HERE, '..', 'json', 'targets'))
+        import targets
+        return targets.run(ironc, outdir, seed, count)
     if reduce:
         return reduce_program(ironc, outdir, area, seed, mode, rtlib, jobs=max(jobs, 8))
     bad = run(ironc, outdir, area, range(seed, seed + count), mode, rtlib,

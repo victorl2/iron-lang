@@ -49,6 +49,8 @@ KNOWN = {
     # of a method without a body as lent.
     'operand_deep_plain_type': 'on', 'structural_clash_near_misses': 'on',
     'view_beside_near_misses': 'on',
+    # The same for a function value that is given a view beside a function (#3218).
+    'view_given_near_misses': 'on',
 }
 
 
