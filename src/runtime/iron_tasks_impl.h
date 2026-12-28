@@ -1478,6 +1478,7 @@ typedef struct {
     _Atomic uint32_t state;
     /* Under a schedule: who has it. */
     char             holder[40];
+    const void      *holder_id;
 } VtMutex;
 _Static_assert(sizeof(VtMutex) <= sizeof(iron_mutex_t), "fits");
 typedef struct { _Atomic uint32_t waiters; } VtCond;
@@ -1486,6 +1487,11 @@ typedef struct { _Atomic uint32_t waiters; } VtCond;
 
 void iron_mutex_init(iron_mutex_t *m) { atomic_store(&VT_MUTEX(m)->state, 0); }
 void iron_mutex_destroy(iron_mutex_t *m) { (void)m; }
+
+static const void *mutex_who(void) {
+    const IronVt *v = vt_here();
+    return v ? (const void *)v : t_sched;
+}
 
 /* The name of the caller, as the report gives it. */
 static void mutex_name(char *out, size_t cap) {
@@ -1521,9 +1527,7 @@ static __attribute__((noinline)) void mutex_lock_slow(VtMutex *m) {
         vt_unlock(&q->lock);
         if (wait) {
             if (iron_sched_on) {
-                char me[40];
-                mutex_name(me, sizeof(me));
-                iron_sched_why(SCHED_LOCK_OF, strcmp(me, m->holder) == 0 ? "itself" : m->holder);
+                iron_sched_why(SCHED_LOCK_OF, m->holder_id == mutex_who() ? "itself" : m->holder);
             }
             waiter_sleep(&w, VT_NEVER);
         }
@@ -1536,7 +1540,10 @@ void iron_mutex_lock(iron_mutex_t *lock) {
     uint32_t free_ = 0;
     if (!atomic_compare_exchange_strong_explicit(&m->state, &free_, 1, memory_order_acquire,
                                                  memory_order_relaxed)) mutex_lock_slow(m);
-    if (__builtin_expect(iron_sched_on, 0)) mutex_name(m->holder, sizeof(m->holder));
+    if (__builtin_expect(iron_sched_on, 0)) {
+        mutex_name(m->holder, sizeof(m->holder));
+        m->holder_id = mutex_who();
+    }
     VT_TAKES(m);
 }
 
