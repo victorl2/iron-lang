@@ -1,0 +1,78 @@
+-- fannkuch_redux.iron -- the flips of every permutation of n numbers, as
+-- Blood's benches/clbg-kernels/fannkuch-redux/main.blood and its c/main.c.
+--
+-- usage: fannkuch_redux [n]
+
+object Outcome {
+    val checksum: Int
+    val max_flips: Int
+}
+
+func fannkuch(n: Int) -> Outcome {
+    if n == 0 { return Outcome(0, 0) }
+    var perm = fill(n, 0)
+    var perm1 = fill(n, 0)
+    var count = fill(n, 0)
+    for i in range(n) {
+        perm1[i] = i
+    }
+    var max_flips = 0
+    var perm_count = 0
+    var checksum = 0
+    var r = n
+
+    while true {
+        while r != 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        for i in range(n) {
+            perm[i] = perm1[i]
+        }
+        var flips = 0
+        while true {
+            val k = perm[0]
+            if k == 0 { break }
+            val k2 = (k + 1) >> 1
+            for i in range(k2) {
+                val tmp = perm[i]
+                perm[i] = perm[k - i]
+                perm[k - i] = tmp
+            }
+            flips += 1
+        }
+        if flips > max_flips {
+            max_flips = flips
+        }
+        if (perm_count & 1) == 0 {
+            checksum += flips
+        } else {
+            checksum -= flips
+        }
+        while true {
+            if r == n {
+                return Outcome(checksum, max_flips)
+            }
+            val perm0 = perm1[0]
+            var i = 0
+            while i < r {
+                val j = i + 1
+                perm1[i] = perm1[j]
+                i = j
+            }
+            perm1[r] = perm0
+            count[r] -= 1
+            if count[r] > 0 { break }
+            r += 1
+        }
+        perm_count += 1
+    }
+    return Outcome(checksum, max_flips)
+}
+
+func main(args: [String]) {
+    var n = 10
+    if args.len() > 0 { n = args[0].to_int().expect("N is a number") }
+    val res = fannkuch(n)
+    println("{res.checksum}\nPfannkuchen({n}) = {res.max_flips}")
+}

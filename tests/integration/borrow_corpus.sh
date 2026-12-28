@@ -30,7 +30,7 @@ python3 "${TESTS}/integration/run_iron_fixtures.py" "${IRONC}" "${TESTS}/integra
 
 for f in "${TESTS}"/integration/borrow_stdlib/*.iron; do
     out="$("${IRONC}" check "${f}" --report-borrow=json 2>/dev/null)" || fail "check failed: ${f}"
-    grep -q '"version": 1' <<< "${out}" || fail "no report for: ${f}"
+    grep -q '"version": 2' <<< "${out}" || fail "no report for: ${f}"
     bad="$(grep '"group": "stdlib"' <<< "${out}" | grep '"stamp": "unverified"')"
     [ -z "${bad}" ] || { echo "${bad}"; fail "unverified standard library functions (${f})"; }
 done
