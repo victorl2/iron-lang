@@ -194,6 +194,37 @@ jq is the system's, linked to a shared library, so its size is left out.
 Sizes at level 6: Iron 68.22 MB, Blood 66.79 MB, libdeflate 67.51 MB, of
 211.94 MB.
 
+## Inflate and deflate for whole buffers
+
+Measured later the same day on the same Apple M5, 15 runs after 1 warm-up,
+load 6 to 8. Iron is 9.0.0-alpha.dev.199 (93308384) with the runtime files of
+the character count (#3287, #3322) and of the gzip decoder and encoder for
+whole buffers (#3279). The gzip archives are the new encoder's. Iron's program
+now keeps the sizes of the original files instead of their contents, as
+Blood's does.
+
+| Case | Blood | Iron with fixes above | Iron now | Ratio now | Faster |
+|---|---:|---:|---:|---:|---|
+| inflate silesia x3 | 549.08 (gzip) | 1547.50 | 564.01 | 0.97 | Blood |
+| deflate silesia level 6 | 844.36 (zlib) | 4030.44 | 747.85 | 1.13 | Iron |
+
+| Case | Program | Wall min | Wall median | Noise | CPU median | M instr | M cycles | Peak MB | Binary KB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| inflate silesia x3 | Blood zlib | 542.22 | 553.75 | 0.3% | 550.03 | 6334.7 | 2335.6 | 349.1 | 401 |
+| inflate silesia x3 | Blood gzip | 538.45 | 549.08 | 0.5% | 546.58 | 6297.2 | 2324.2 | 154.8 | 318 |
+| inflate silesia x3 | Iron gzip | 554.89 | 564.01 | 0.3% | 561.66 | 6017.5 | 2391.7 | 160.0 | 1431 |
+| inflate silesia x3 | libdeflate zlib | 623.98 | 638.19 | 0.6% | 633.34 | 5659.6 | 2696.2 | 348.7 | 105 |
+| deflate silesia level 6 | Blood zlib | 834.31 | 844.36 | 0.8% | 839.94 | 16441.5 | 3581.9 | 282.2 | 401 |
+| deflate silesia level 6 | Iron gzip | 735.16 | 747.85 | 0.7% | 742.11 | 15062.4 | 3134.3 | 279.6 | 1431 |
+| deflate silesia level 6 | libdeflate zlib | 1076.48 | 1090.98 | 0.5% | 1087.46 | 17610.3 | 4621.9 | 281.8 | 105 |
+
+Sizes at level 6: Iron 66.78 MB (68.22 before), Blood 66.79 MB.
+
+One pass of decompression takes the two about the same number of cycles. Iron
+spends about 90 million more on reading the files, most of it on counting
+their characters. About 850 million of either total is the digest that both
+programs compute over the output.
+
 ## Where the time goes
 
 | Case | Cause | Issue |

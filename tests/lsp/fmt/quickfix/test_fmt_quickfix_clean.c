@@ -5,7 +5,7 @@
  *   1. Read source.iron.
  *   2. Run iron_analyze_buffer to obtain Iron_Diagnostic[].
  *   3. Locate the diagnostic this fixture targets (by code).
- *   4. Invoke the corresponding quickfix handler via ilsp_quickfix_lookup
+ *   4. Ask for its quick fix through ilsp_quickfix_actions
  *      to produce a single-edit IronLsp_CodeAction.
  *   5. Apply the single TextEdit in memory to source.iron.
  *   6. Read expected_post_apply.iron.
@@ -23,7 +23,7 @@
 #include "diagnostics/diagnostics.h"
 #include "fmt/format.h"
 #include "fmt/options.h"
-#include "lsp/facade/edit/codeaction/registry.h"
+#include "lsp/facade/edit/codeaction/quickfix.h"
 #include "lsp/store/document.h"
 #include "util/arena.h"
 
@@ -153,13 +153,6 @@ static void run_fixture(const char *fixture_name, int diag_code) {
         TEST_FAIL_MESSAGE(msg);
     }
 
-    /* Look up the quickfix handler from the public registry API. */
-    IronLsp_QuickfixFn handler = ilsp_quickfix_lookup(diag_code);
-    snprintf(msg, sizeof(msg),
-             "fixture %s: no quickfix handler registered for code %d",
-             fixture_name, diag_code);
-    TEST_ASSERT_NOT_NULL_MESSAGE(handler, msg);
-
     /* Synthesize a real IronLsp_Document (not a stack stub). The
      * missing_return + unused_import handlers read doc->text +
      * doc->line_idx to derive indent / blank-line state. */
@@ -169,15 +162,10 @@ static void run_fixture(const char *fixture_name, int diag_code) {
              "fixture %s: ilsp_document_create returned NULL", fixture_name);
     TEST_ASSERT_NOT_NULL_MESSAGE(doc, msg);
 
-    /* Invoke the handler. Output is a single-file single-edit shape
-     * (IronLsp_CodeAction.edit_{start,end}_{line,char} + edit_new_text
-     * per registry.h). Phase 12 D-12: handler signature is
-     * (out_arr, out_cap, out_n); the 5 existing fmt-quickfix handlers
-     * still emit exactly 1 action each. */
+    /* One edit: the edit_* fields. */
     IronLsp_CodeAction action;
     memset(&action, 0, sizeof(action));
-    size_t action_n = 0;
-    handler(target, doc, /* wi */ NULL, &arena, &action, 1, &action_n);
+    size_t action_n = ilsp_quickfix_actions(target, doc, NULL, ILSP_ENC_UTF8, &arena, &action, 1);
 
     snprintf(msg, sizeof(msg),
              "fixture %s: quickfix produced no action (out_n == 0)",
