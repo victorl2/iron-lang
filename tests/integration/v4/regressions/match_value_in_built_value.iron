@@ -1,0 +1,189 @@
+-- The value of a `match` with an arm that leaves the function, used only
+-- in what is built after it: the object, tuple, variant, list, closure or
+-- handle named a C variable that was declared further down (#2189).
+enum Bad { Big, Small(Int) }
+object Pair {
+    val a: Int
+    val b: String
+}
+object Row {
+    val name: String
+    val pair: Pair
+    val more: [Int]
+}
+func num(t: String) -> Result[Int, String] {
+    val n = match t.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return Result.Err("bad")
+    }
+    return Result.Ok(n)
+}
+func tup(x: String, y: String) -> Result[(Int, Int), ParseError] {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(e) -> return Result.Err(e)
+    }
+    val b = match y.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(e) -> return Result.Err(e)
+    }
+    return Result.Ok((a, b))
+}
+func bound(x: String) -> Result[Pair, ParseError] {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(e) -> return Result.Err(e)
+    }
+    val k = a
+    val p = Pair(k, "t")
+    return Result.Ok(p)
+}
+func opt(x: String) -> Int? {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return null
+    }
+    return a
+}
+func lst(x: String) -> [Int] {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return []
+    }
+    return [a]
+}
+func arr(x: String) -> [Int; 2] {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return [0, 0]
+    }
+    return [a, 7]
+}
+func clo(x: String) -> func() -> Int {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return func() -> Int { return -1 }
+    }
+    return func() -> Int { return a }
+}
+func en(x: String) -> Bad {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return Bad.Big
+    }
+    return Bad.Small(a)
+}
+func fl(x: String) -> Result[Float, String] {
+    val a = match x.to_float() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return Result.Err("f")
+    }
+    return Result.Ok(a)
+}
+func pr(x: Int) -> Result[Pair, String] {
+    if x > 5 { return Result.Err("big") }
+    return Result.Ok(Pair(x, "p{x}"))
+}
+func row(x: Int) -> Result[Row, String] {
+    val p = match pr(x) {
+        Result.Ok(v) -> v
+        Result.Err(e) -> return Result.Err(e)
+    }
+    return Result.Ok(Row("r", p, [x]))
+}
+func sh(x: String) -> shared Pair {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return shared Pair(0, "no")
+    }
+    return shared Pair(a, "s")
+}
+func looped(xs: [String]) -> Result[[Pair], String] {
+    var out: [Pair] = []
+    for x in xs {
+        val a = match x.to_int() {
+            Result.Ok(v) -> v
+            Result.Err(_) -> return Result.Err("at {x}")
+        }
+        out.push(Pair(a, x))
+    }
+    return Result.Ok(out.take())
+}
+func kind(x: String) -> Int {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    match a {
+        1 -> { return 10 }
+        2 -> { return 20 }
+        else -> { return 30 }
+    }
+}
+func task(x: String) -> Int {
+    val a = match x.to_int() {
+        Result.Ok(v) -> v
+        Result.Err(_) -> return -1
+    }
+    val h = spawn("t") { return a }
+    return await h
+}
+func boolean(x: Int) -> Result[Bool, String] {
+    val a = match x {
+        1 -> true
+        2 -> false
+        else -> return Result.Err("neither")
+    }
+    return Result.Ok(a)
+}
+func main() {
+    println("{num("4").value_or(0)} {num("x").value_or(-1)}")
+    match tup("1", "2") {
+        Result.Ok(t) -> {
+            val (a, b) = t
+            println("{a} {b}")
+        }
+        Result.Err(_) -> println("no")
+    }
+    match tup("1", "z") {
+        Result.Ok(t) -> {
+            val (a, b) = t
+            println("{a} {b}")
+        }
+        Result.Err(_) -> println("no")
+    }
+    match bound("8") {
+        Result.Ok(p) -> println("{p.a} {p.b}")
+        Result.Err(_) -> println("no")
+    }
+    val o = opt("9")
+    if o != null { println("{o}") }
+    println("{lst("3").len()} {lst("w").len()} {arr("5")[0]}")
+    val c = clo("6")
+    println("{c()}")
+    match en("11") {
+        Bad.Big -> println("big")
+        Bad.Small(n) -> println("small {n}")
+    }
+    println("{fl("1.5").value_or(0.0)}")
+    match row(3) {
+        Result.Ok(r) -> println("{r.name} {r.pair.b} {r.more[0]}")
+        Result.Err(e) -> println(e)
+    }
+    match row(30) {
+        Result.Ok(r) -> println("{r.name} {r.pair.b} {r.more[0]}")
+        Result.Err(e) -> println(e)
+    }
+    println("{sh("12").a}")
+    match looped(["1", "2"]) {
+        Result.Ok(l) -> println("{l.len()} {l[1].b}")
+        Result.Err(e) -> println(e)
+    }
+    match looped(["1", "q"]) {
+        Result.Ok(l) -> println("{l.len()}")
+        Result.Err(e) -> println(e)
+    }
+    println("{boolean(1).value_or(false)} {boolean(9).is_err()}")
+    println("{kind("2")} {kind("8")} {kind("z")}")
+    println("{task("7")} {task("z")}")
+}

@@ -5,7 +5,8 @@
 -- an error, never a number filled up with zeros. A write appends the
 -- exact bits of the number to a StringBuilder. Nothing here does file
 -- I/O. The name of a function says the type, its width in bits and the
--- order of the bytes: `le` has the least significant byte first.
+-- order of the bytes: `le` has the least significant byte first, `be` the
+-- most significant.
 --
 -- Written in Iron, with no C behind it (#3267).
 
@@ -21,6 +22,7 @@ enum BinaryError {
 
 -- The error of a read of `required` bytes at `offset`, which do not lie in
 -- a record of `length` bytes.
+//iron:caps none
 func __binary_error(length: Int, offset: Int, required: Int) -> BinaryError {
     if offset < 0 { return BinaryError.NegativeOffset(offset, required) }
     if offset >= length { return BinaryError.Truncated(offset, required, 0) }
@@ -28,10 +30,57 @@ func __binary_error(length: Int, offset: Int, required: Int) -> BinaryError {
 }
 
 //iron:caps none
+func __binary_push_le(var out: StringBuilder, bits: UInt64, size: Int) {
+    var rest = bits
+    for i in range(size) {
+        out.push_byte(UInt8(rest & 255))
+        rest = rest >> 8
+    }
+}
+
+//iron:caps none
+func __binary_push_be(var out: StringBuilder, bits: UInt64, size: Int) {
+    var shift = 8 * size
+    for i in range(size) {
+        shift -= 8
+        out.push_byte(UInt8((bits >> shift) & 255))
+    }
+}
+
+//iron:caps none
 object Binary {}
 
 patch object Binary {
-    -- The 32-bit signed integer at `offset`, two's complement.
+    -- Integers: the number at `offset`, two's complement when signed.
+
+    static func read_i16_le(bytes: Bytes, offset: Int) -> Result[Int16, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 2 {
+            return Result.Err(__binary_error(bytes.len(), offset, 2))
+        }
+        return Result.Ok(Int16.from_bits(UInt16(bytes.load_u64_le_or(offset, 0) & 65535)))
+    }
+
+    static func read_i16_be(bytes: Bytes, offset: Int) -> Result[Int16, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 2 {
+            return Result.Err(__binary_error(bytes.len(), offset, 2))
+        }
+        return Result.Ok(Int16.from_bits(UInt16(bytes.load_u64_le_or(offset, 0) & 65535).byte_swap()))
+    }
+
+    static func read_u16_le(bytes: Bytes, offset: Int) -> Result[UInt16, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 2 {
+            return Result.Err(__binary_error(bytes.len(), offset, 2))
+        }
+        return Result.Ok(UInt16(bytes.load_u64_le_or(offset, 0) & 65535))
+    }
+
+    static func read_u16_be(bytes: Bytes, offset: Int) -> Result[UInt16, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 2 {
+            return Result.Err(__binary_error(bytes.len(), offset, 2))
+        }
+        return Result.Ok(UInt16(bytes.load_u64_le_or(offset, 0) & 65535).byte_swap())
+    }
+
     static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError] {
         if offset < 0 or bytes.len() - offset < 4 {
             return Result.Err(__binary_error(bytes.len(), offset, 4))
@@ -39,7 +88,13 @@ patch object Binary {
         return Result.Ok(Int32.from_bits(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295)))
     }
 
-    -- The 32-bit unsigned integer at `offset`.
+    static func read_i32_be(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 4 {
+            return Result.Err(__binary_error(bytes.len(), offset, 4))
+        }
+        return Result.Ok(Int32.from_bits(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295).byte_swap()))
+    }
+
     static func read_u32_le(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError] {
         if offset < 0 or bytes.len() - offset < 4 {
             return Result.Err(__binary_error(bytes.len(), offset, 4))
@@ -47,8 +102,58 @@ patch object Binary {
         return Result.Ok(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295))
     }
 
-    -- The 64-bit float at `offset`, with the bits the record holds: the
+    static func read_u32_be(bytes: Bytes, offset: Int) -> Result[UInt32, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 4 {
+            return Result.Err(__binary_error(bytes.len(), offset, 4))
+        }
+        return Result.Ok(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295).byte_swap())
+    }
+
+    static func read_i64_le(bytes: Bytes, offset: Int) -> Result[Int, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 8 {
+            return Result.Err(__binary_error(bytes.len(), offset, 8))
+        }
+        return Result.Ok(Int.from_bits(UInt(bytes.load_u64_le_or(offset, 0))))
+    }
+
+    static func read_i64_be(bytes: Bytes, offset: Int) -> Result[Int, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 8 {
+            return Result.Err(__binary_error(bytes.len(), offset, 8))
+        }
+        return Result.Ok(Int.from_bits(UInt(bytes.load_u64_le_or(offset, 0).byte_swap())))
+    }
+
+    static func read_u64_le(bytes: Bytes, offset: Int) -> Result[UInt64, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 8 {
+            return Result.Err(__binary_error(bytes.len(), offset, 8))
+        }
+        return Result.Ok(bytes.load_u64_le_or(offset, 0))
+    }
+
+    static func read_u64_be(bytes: Bytes, offset: Int) -> Result[UInt64, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 8 {
+            return Result.Err(__binary_error(bytes.len(), offset, 8))
+        }
+        return Result.Ok(bytes.load_u64_le_or(offset, 0).byte_swap())
+    }
+
+    -- Floats: the number at `offset`, with the bits the record holds. The
     -- sign of a zero and the payload of a NaN are kept.
+
+    static func read_f32_le(bytes: Bytes, offset: Int) -> Result[Float32, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 4 {
+            return Result.Err(__binary_error(bytes.len(), offset, 4))
+        }
+        return Result.Ok(Float32.from_bits(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295)))
+    }
+
+    static func read_f32_be(bytes: Bytes, offset: Int) -> Result[Float32, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 4 {
+            return Result.Err(__binary_error(bytes.len(), offset, 4))
+        }
+        return Result.Ok(Float32.from_bits(UInt32(bytes.load_u64_le_or(offset, 0) & 4294967295).byte_swap()))
+    }
+
     static func read_f64_le(bytes: Bytes, offset: Int) -> Result[Float, BinaryError] {
         if offset < 0 or bytes.len() - offset < 8 {
             return Result.Err(__binary_error(bytes.len(), offset, 8))
@@ -56,12 +161,76 @@ patch object Binary {
         return Result.Ok(Float.from_bits(bytes.load_u64_le_or(offset, 0)))
     }
 
-    -- Appends the 8 bytes of `value`, bit for bit.
-    static func write_f64_le(var out: StringBuilder, value: Float) {
-        var bits = value.to_bits()
-        for i in range(8) {
-            out.push_byte(UInt8(bits & 255))
-            bits = bits >> 8
+    static func read_f64_be(bytes: Bytes, offset: Int) -> Result[Float, BinaryError] {
+        if offset < 0 or bytes.len() - offset < 8 {
+            return Result.Err(__binary_error(bytes.len(), offset, 8))
         }
+        return Result.Ok(Float.from_bits(bytes.load_u64_le_or(offset, 0).byte_swap()))
+    }
+
+    -- Writers: append the bytes of `value`, bit for bit.
+
+    static func write_i16_le(var out: StringBuilder, value: Int16) {
+        __binary_push_le(out, UInt64(value.to_bits()), 2)
+    }
+
+    static func write_i16_be(var out: StringBuilder, value: Int16) {
+        __binary_push_be(out, UInt64(value.to_bits()), 2)
+    }
+
+    static func write_u16_le(var out: StringBuilder, value: UInt16) {
+        __binary_push_le(out, UInt64(value), 2)
+    }
+
+    static func write_u16_be(var out: StringBuilder, value: UInt16) {
+        __binary_push_be(out, UInt64(value), 2)
+    }
+
+    static func write_i32_le(var out: StringBuilder, value: Int32) {
+        __binary_push_le(out, UInt64(value.to_bits()), 4)
+    }
+
+    static func write_i32_be(var out: StringBuilder, value: Int32) {
+        __binary_push_be(out, UInt64(value.to_bits()), 4)
+    }
+
+    static func write_u32_le(var out: StringBuilder, value: UInt32) {
+        __binary_push_le(out, UInt64(value), 4)
+    }
+
+    static func write_u32_be(var out: StringBuilder, value: UInt32) {
+        __binary_push_be(out, UInt64(value), 4)
+    }
+
+    static func write_i64_le(var out: StringBuilder, value: Int) {
+        __binary_push_le(out, UInt64(value.to_bits()), 8)
+    }
+
+    static func write_i64_be(var out: StringBuilder, value: Int) {
+        __binary_push_be(out, UInt64(value.to_bits()), 8)
+    }
+
+    static func write_u64_le(var out: StringBuilder, value: UInt64) {
+        __binary_push_le(out, value, 8)
+    }
+
+    static func write_u64_be(var out: StringBuilder, value: UInt64) {
+        __binary_push_be(out, value, 8)
+    }
+
+    static func write_f32_le(var out: StringBuilder, value: Float32) {
+        __binary_push_le(out, UInt64(value.to_bits()), 4)
+    }
+
+    static func write_f32_be(var out: StringBuilder, value: Float32) {
+        __binary_push_be(out, UInt64(value.to_bits()), 4)
+    }
+
+    static func write_f64_le(var out: StringBuilder, value: Float) {
+        __binary_push_le(out, value.to_bits(), 8)
+    }
+
+    static func write_f64_be(var out: StringBuilder, value: Float) {
+        __binary_push_be(out, value.to_bits(), 8)
     }
 }

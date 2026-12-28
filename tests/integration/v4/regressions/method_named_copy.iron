@@ -1,0 +1,107 @@
+-- A method named `copy` is an ordinary method: the copy glue of the object
+-- called it as if it were the body of a `copy` block, and the C did not
+-- compile once a list, a field or an optional held the object (#2276). A
+-- method that may change its object did compile: the copy ran it and lost
+-- what it returned (#2313). An object may have a block and a method.
+interface Shape {
+    readonly func size() -> Int
+}
+object Own impl Shape {
+    var id: Int
+    var cells: [Int]
+    init(id: Int) {
+        self.id = id
+        self.cells = [id]
+    }
+    readonly func copy() -> Int { return self.id + 100 }
+    readonly func size() -> Int { return self.copy() }
+}
+-- A block and a method of the name in one object.
+object Both {
+    var id: Int
+    var name: String
+    init(id: Int) {
+        self.id = id
+        self.name = "b{id}"
+    }
+    readonly func copy() -> Both { return Both(self.id + 7) }
+    copy { self.id += 1000 }
+}
+object Block {
+    var id: Int
+    var name: String
+    init(id: Int) {
+        self.id = id
+        self.name = "k{id}"
+    }
+    copy { self.id += 1 }
+}
+object Cell[T] {
+    val v: T
+    val names: [String]
+    readonly func copy() -> Cell[T] { return Cell(self.v, ["fresh"]) }
+}
+object lambda_x {
+    var n: Int
+    init(n: Int) { self.n = n }
+    copy { self.n += 1 }
+}
+object Tag {
+    var name: String
+    var parts: [Int]
+    init(name: String) {
+        self.name = name
+        self.parts = [1, 2, 3]
+    }
+    func copy() -> Tag {
+        println("the method of {self.name}")
+        return Tag("{self.name}{self.name}")
+    }
+}
+enum Slot { Plain(Int), Tagged(Tag) }
+object Hold {
+    val o: Own
+    val b: Both
+}
+func main() {
+    var owns: [Own] = [Own(1), Own(2)]
+    owns.push(Own(3))
+    println("{owns[2].copy()} {owns.len()}")
+    val dup = owns.copy()
+    println("{dup[1].id} {dup[1].cells[0]}")
+    var both: [Both] = []
+    both.push(Both(1))
+    println("{both[0].id} {both[0].copy().id}")
+    val again = both.copy()
+    println("{again[0].id} {again[0].name}")
+    val bl: [Block] = [Block(5)]
+    val c = bl[0]
+    println("{c.id} {bl[0].copy().id}")
+    val bl2 = bl.copy()
+    println("{bl2[0].id}")
+    val cells: [Cell[Int]] = [Cell(4, ["a"])]
+    println("{cells[0].copy().names[0]} {cells.copy()[0].names[0]}")
+    val l = [lambda_x(1)]
+    val l2 = l.copy()
+    println("{l2[0].n}")
+    val h = Hold(Own(9), Both(9))
+    val g = h.copy()
+    println("{g.o.id} {g.b.id} {h.o.copy()}")
+    val s: Shape = Own(40)
+    println("{s.size()}")
+    val sh = shared Own(50)
+    println("{sh.copy()}")
+    var bm: Map[String, Own] = Map()
+    bm.put("x", Own(60))
+    println("{bm.get("x").copy()}")
+    val o: Own? = Own(70)
+    if o != null { println("{o.copy()}") }
+    val slot = Slot.Tagged(Tag("t"))
+    val slots = [slot.copy()]
+    match slots[0] {
+        Slot.Tagged(t) -> println("{t.name} {t.parts.len()}")
+        Slot.Plain(_) -> println("plain")
+    }
+    var tag = Tag("u")
+    println(tag.copy().name)
+}
