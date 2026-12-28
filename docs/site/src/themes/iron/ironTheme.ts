@@ -5,23 +5,21 @@ import {neutralTheme} from '@astryxdesign/theme-neutral';
 /** ironlang.dev is drawn in one mode: the dark page the site has always had. */
 export const colorModes = ['dark'];
 
-// A machine shop at night: warm graphite surfaces, bone-coloured text, and
-// one hot-metal orange. The light halves repeat the dark ones because the
-// theme only ever draws dark.
-const BODY = '#161513';
-const CARD = '#1c1a18';
-const RAISED = '#262421';
-const DEEP = '#12110f';
-const TEXT = '#efe9de';
-const SECONDARY = '#aaa398';
-const IRON = '#e8590c';
+// The two halves match because the site always uses the dark theme.
+const BODY = '#0c0b0a';
+const CARD = '#191816';
+const RAISED = '#262320';
+const DEEP = '#141311';
+const TEXT = '#f4efed';
+const SECONDARY = '#afa9a4';
+const IRON = '#ff642e';
 
 const both = (value: string): [string, string] => [value, value];
 
 export const ironTheme = defineTheme({
   name: 'iron',
   extends: neutralTheme,
-  palette: themePalette({accent: IRON, neutral: '#8a847a', recipe: 'astryx-oklch-v2'}),
+  palette: themePalette({accent: IRON, neutral: '#8d8782', recipe: 'astryx-oklch-v2'}),
   typography: {
     scale: {base: 16, ratio: 1.2},
     body: {
@@ -45,7 +43,7 @@ export const ironTheme = defineTheme({
     '--color-text-secondary': both(SECONDARY),
     '--color-icon-primary': both(TEXT),
     '--color-icon-secondary': both(SECONDARY),
-    '--color-border': both('#efe9de14'),
+    '--color-border': both('#ffffff21'),
     '--color-accent': both(IRON),
     // The tint behind a highlighted code line: the accent at low strength, so the code stays readable.
     '--color-accent-muted': both(`${IRON}1f`),

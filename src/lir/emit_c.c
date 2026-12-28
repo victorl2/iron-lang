@@ -2438,6 +2438,10 @@ static void emit_lent_list_check(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn
 }
 
 /* A lent SoA row is materialized from its columns at the point of a value read. */
+static bool emit_field_is_boxed_payload(IronLIR_Func *fn, IronLIR_Instr *instr);
+static void emit_value_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot);
+
 static void emit_read_place(Iron_StrBuf *sb, EmitCtx *ctx, Iron_Type *type,
                             IronLIR_ValueId pointer) {
     const char *row = column_object(ctx, type);
@@ -2540,13 +2544,13 @@ static const char *emit_lent_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Va
     return NULL;
 }
 
-/* The address of an argument or a capture that is lent: emit_place_addr,
+/* The address of an argument or a capture that is lent: emit_value_addr,
  * but of such a parameter the address it was given. */
 static void emit_given_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                             IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
     const char *lent = emit_lent_optional(fn, ctx, vid);
     if (lent) iron_strbuf_appendf(sb, "%s", lent);
-    else emit_place_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
+    else emit_value_addr(sb, fn, ctx, vid, use_block_id, pointer_slot);
 }
 
 static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
@@ -2590,7 +2594,7 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         if (emit_is_optional_unwrap(fn, uw) &&
             emit_vid_is_storage_path(fn, uw->cast.value)) {
             iron_strbuf_appendf(sb, "&((*");
-            emit_receiver_addr(sb, fn, ctx, uw->cast.value, use_block_id);
+            emit_value_addr(sb, fn, ctx, uw->cast.value, use_block_id, false);
             iron_strbuf_appendf(sb, ").value)");
             return;
         }
@@ -2785,14 +2789,14 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             bool raw = ctx->place_addr_checked <= 0 ||
                        (in->index.bounds_elide && !in->index.bounds_unchecked);
             iron_strbuf_appendf(sb, "&((*");
-            emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
+            emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
             iron_strbuf_appendf(sb, ").data[%s", raw ? "" :
                                 in->index.bounds_unchecked ? "IRON_UNCHECKED_IDX("
                                                            : "iron_bounds_idx(");
             emit_expr_to_buf(sb, in->index.index, fn, ctx, use_block_id, 0);
             if (!raw) {
                 iron_strbuf_appendf(sb, ", (int64_t)(*");
-                emit_receiver_addr(sb, fn, ctx, in->index.array, use_block_id);
+                emit_value_addr(sb, fn, ctx, in->index.array, use_block_id, false);
                 iron_strbuf_appendf(sb, ").len, IRON_SITE)");
             }
             iron_strbuf_appendf(sb, "])");
@@ -2832,7 +2836,7 @@ static void emit_place_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
             iron_strbuf_appendf(sb, "->%s", field_c);
         } else {
             iron_strbuf_appendf(sb, "(*");
-            emit_receiver_addr(sb, fn, ctx, obj, use_block_id);
+            emit_value_addr(sb, fn, ctx, obj, use_block_id, false);
             iron_strbuf_appendf(sb, ").%s", field_c);
         }
         iron_strbuf_appendf(sb, ")");
@@ -2849,6 +2853,20 @@ static void emit_receiver_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         return;
     }
     emit_place_addr(sb, fn, ctx, vid, use_block_id, false);
+}
+
+/* The address of the value of place `vid`. It is that of the place, but for
+ * a boxed payload of a recursive enum: its place is the slot in the enum,
+ * which a hold of the payload is named by and an assignment to the enum
+ * covers, and the slot holds the address of the value (#2374). */
+static void emit_value_addr(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
+                            IronLIR_ValueId vid, IronLIR_BlockId use_block_id, bool pointer_slot) {
+    IronLIR_Instr *in = emit_def_instr(fn, vid);
+    bool boxed = in && in->kind == IRON_LIR_GET_FIELD && emit_field_is_boxed_payload(fn, in);
+    if (boxed) iron_strbuf_appendf(sb, "(*");
+    if (pointer_slot) emit_place_addr(sb, fn, ctx, vid, use_block_id, true);
+    else emit_receiver_addr(sb, fn, ctx, vid, use_block_id);
+    if (boxed) iron_strbuf_appendf(sb, ")");
 }
 
 /* The type of the bytes a guard of a lent value is taken on
@@ -13071,7 +13089,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                             emit_indent(sb, ind);
                             if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_SplitList_%s ", sp_iface);
                             emit_val(sb, instr->id);
-                            iron_strbuf_appendf(sb, " = {0};\n");
+                            /* (Inside a loop the result is declared at the
+                             * top of the function and assigned here.) */
+                            iron_strbuf_appendf(sb, " = (Iron_SplitList_%s){0};\n", sp_iface);
                             /* Track result as split collection */
                             hmput(ctx->split_collection_ids, instr->id, sp_iface);
                             emit_indent(sb, ind);
@@ -21452,6 +21472,17 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
 }
 
 /* The package whose archive is being written; NULL for a program. */
+/* Whether any emitted code pins the place of an optional's value or an
+ * element of a bounded vector. */
+static bool emit_pins_optional(EmitCtx *ctx) {
+    Iron_StrBuf *code[] = {&ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
+    for (size_t i = 0; i < sizeof(code) / sizeof(code[0]); i++) {
+        const char *text = iron_strbuf_get(code[i]);
+        if (text && (strstr(text, "iron_opt_pin(") || strstr(text, "iron_bvec_pin("))) return true;
+    }
+    return false;
+}
+
 static const char *g_emit_library_package = NULL;
 
 void iron_lir_emit_set_library_package(const char *package) {
@@ -22280,6 +22311,15 @@ const char *iron_lir_emit_c(IronLIR_Module *module, Iron_Arena *arena,
     if (g_emit_library_package && !has_main && !module->test_mode) {
         emit_library_init(&ctx);
     }
+
+    /* A write asks the pins of its thread whether it took the value of an
+     * optional, or an element of a bounded vector, from under a call
+     * (IRON_OPT_PIN_CHECK, #2336). Only generated code pins one: in a program
+     * that never does there is nothing to ask. A library cannot tell what
+     * the program that calls it pins. */
+    if (!g_emit_library_package && !emit_pins_optional(&ctx))
+        iron_strbuf_appendf(&ctx.includes, "#undef IRON_OPT_PIN_CHECK\n"
+                                           "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */
     Iron_StrBuf output = iron_strbuf_create(8192);
