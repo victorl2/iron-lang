@@ -6597,6 +6597,14 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_receiver_behind_handle_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "receiver_behind_handle_matrix (OK|SKIPPED)")
+        # The same guard where another thread asks for it (#3558), in every
+        # kind of build, under valgrind and the sanitizers.
+        add_test(NAME test_lent_guard_threads
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/lent_guard_threads.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests)
+        set_tests_properties(test_lent_guard_threads PROPERTIES
+            LABELS "codegen;borrow;tsan" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "lent_guard_threads OK")
         # The places a value lent by value is guarded in (#2390, #2580): a
         # part with a drop block, a nocopy object or a lock, by the place
         # the value lies in and the way the operand reaches it, by the
