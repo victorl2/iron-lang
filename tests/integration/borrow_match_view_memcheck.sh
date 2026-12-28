@@ -4,19 +4,15 @@
 #   compile_fail/borrow/match_view_*.iron   each is rejected (E0377) in the
 #       default mode, with --borrow-check=on and with strict. What the same
 #       program does when it is built without the rule:
-#     unkept (the others)   carry no hint: an error on every build. The
-#       subject is private to the function (a local, a part of one), so the
-#       generated code does not hold it, and built with --no-borrow-check
-#       the program reads freed memory: the rejection stands for a real
-#       failure. If code generation comes to hold or copy such a payload,
-#       this fails and the rule can be relaxed.
-#     kept (KEPT below)     carry no hint: an error on every build. The
-#       subject is a place other code can reach (a field of the receiver or
-#       of a handle, a global, a `var` parameter, a variable a closure
-#       shares), which the generated code holds for the arm (#1994): built
-#       with --no-borrow-check the release of the replaced subject waits
-#       for the end of the arm, and the program runs to its end without a
-#       memory error or a leak.
+#     the others            carry no hint: an error on every build. The
+#       generated code holds the subject for the arm, whether other code can
+#       reach it (a field of the receiver or of a handle, a global, a `var`
+#       parameter, a variable a closure shares, #1994) or only this function
+#       can (a local, a part of one, #3429): built with --no-borrow-check
+#       the release of the replaced subject waits for the end of the arm,
+#       and the program runs to its end without a memory error or a leak.
+#       A change of the list the subject is an element of stops the program
+#       at the pin of the list.
 #     match_view_pinned_*   carry //iron:borrow. Without it the default mode
 #       accepts them, and the program stops at the pin of the list the
 #       subject is an element of.
@@ -32,6 +28,9 @@
 #       Built in the default mode and with --release, each prints its
 #       expected output and runs without a memory error or a leak: the
 #       release of the replaced subject waits for the end of the arm.
+#   match_held_unchecked/*.iron             programs the checker refuses:
+#       built with --no-borrow-check in every mode, each prints its expected
+#       output and runs without a memory error or a leak (#3429).
 #   match_held_private.iron                 subjects nothing else can reach:
 #       the generated code takes no hold.
 #   match_held_quiet.iron                   subjects other code could
@@ -49,8 +48,6 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 PIN='list changed while a pointer to one of its elements is in use'
 
-KEPT="closure field_by_method for_over_payload global_by_callee holder_freed"
-KEPT=" ${KEPT} later_operand lent_to_function lent_to_method var_parameter "
 always=0
 pinned=0
 may=0
@@ -80,13 +77,15 @@ for f in "${TESTS}"/compile_fail/borrow/match_view_*.iron; do
         (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build with the checker off: ${f}"; }
     fi
-    held=no
-    case "${KEPT}" in *" ${name#match_view_} "*) held=yes ;; esac
-    [ "${kind}" = may ] && held=yes
     valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
         "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
     rc=$?
-    if [ "${held}" = yes ]; then
+    if [ "${kind}" != may ] && [ "${rc}" -eq 134 ] && grep -q "${PIN}" "${work}/${name}.vg"; then
+        # A run-time pin stops the program at the change: of the list the
+        # subject is an element of.
+        pinned=$((pinned + 1))
+    else
+        [ "${kind}" = pinned ] && { cat "${work}/${name}.vg"; fail "not stopped by the pin (exit ${rc}): ${f}"; }
         # The place of the subject is held for the arm: nothing is read
         # after it was freed, and what was parked is released.
         [ "${rc}" -eq 0 ] ||
@@ -94,14 +93,6 @@ for f in "${TESTS}"/compile_fail/borrow/match_view_*.iron; do
         [ -s "${work}/${name}.vg" ] &&
             { cat "${work}/${name}.vg"; fail "held subject, but valgrind reports: ${f}"; }
         if [ "${kind}" = may ]; then may=$((may + 1)); else kept=$((kept + 1)); fi
-    elif [ "${rc}" -eq 134 ] && grep -q "${PIN}" "${work}/${name}.vg"; then
-        # A run-time pin stops the program at the change: of the list the
-        # subject is an element of.
-        pinned=$((pinned + 1))
-    else
-        [ "${kind}" = pinned ] && { cat "${work}/${name}.vg"; fail "not stopped by the pin (exit ${rc}): ${f}"; }
-        grep -qE 'Invalid (read|write)' "${work}/${name}.vg" ||
-            { cat "${work}/${name}.vg"; fail "no invalid access at run time (exit ${rc}): ${f}"; }
     fi
     [ "${kind}" = always ] && always=$((always + 1))
 done
@@ -109,7 +100,7 @@ done
 # since then, and its fixture, view_of_payload_subject_replaced, is E0370.)
 [ "${always}" -ge 23 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${pinned}" -ge 6 ] || fail "only ${pinned} fixtures stopped by a pin"
-[ "${kept}" -ge 9 ] || fail "only ${kept} fixtures whose subject is held"
+[ "${kept}" -ge 23 ] || fail "only ${kept} fixtures whose subject is held"
 [ "${may}" -ge 2 ] || fail "only ${may} fixtures of the default mode's limit"
 
 accepted=0
@@ -148,6 +139,24 @@ for f in "${TESTS}"/integration/match_held/*.iron; do
 done
 [ "${held}" -ge 24 ] || fail "only ${held} held fixtures found"
 
+unchecked=0
+for f in "${TESTS}"/integration/match_held_unchecked/*.iron; do
+    name="$(basename "${f}" .iron)"
+    for flavor in "" "--release" "--debug" "--no-optimize" "--release --elide-checks"; do
+        (cd "${work}" && "${IRONC}" build --no-borrow-check ${flavor} "${f}" -o "un_${name}.bin" > "un_${name}.log" 2>&1) ||
+            { cat "${work}/un_${name}.log"; fail "does not build without the checker (${flavor:-default}): ${f}"; }
+        valgrind -q --error-exitcode=77 --leak-check=full --errors-for-leak-kinds=definite \
+            "${work}/un_${name}.bin" > "${work}/un_${name}.out" 2> "${work}/un_${name}.vg"
+        rc=$?
+        [ "${rc}" -eq 0 ] && [ ! -s "${work}/un_${name}.vg" ] ||
+            { cat "${work}/un_${name}.vg"; fail "memory error without the checker (${flavor:-default}, exit ${rc}): ${f}"; }
+        cmp -s "${work}/un_${name}.out" "${f%.iron}.expected" ||
+            { diff "${work}/un_${name}.out" "${f%.iron}.expected"; fail "unexpected output without the checker (${flavor:-default}): ${f}"; }
+    done
+    unchecked=$((unchecked + 1))
+done
+[ "${unchecked}" -ge 1 ] || fail "no fixture of a build without the checker found"
+
 private="${TESTS}/integration/match_held_private.iron"
 (cd "${work}" && cp "${private}" private.iron && "${IRONC}" build --emit-c private.iron > private.log 2>&1) ||
     { cat "${work}/private.log"; fail "does not build: ${private}"; }
@@ -171,4 +180,4 @@ for flags in "" "--release"; do
         fail "wrong output: ${quiet} ${flags}"
 done
 
-echo "borrow_match_view_memcheck OK (${always} errors on every build, ${kept} of them held at run time, ${pinned} stopped by a pin, ${may} only with the checker and held, ${accepted} accepted, ${held} held shapes of a default build run clean)"
+echo "borrow_match_view_memcheck OK (${always} errors on every build, ${kept} of them held at run time, ${pinned} stopped by a pin, ${may} only with the checker and held, ${accepted} accepted, ${held} held shapes of a default build and ${unchecked} without the checker run clean)"

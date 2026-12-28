@@ -1748,7 +1748,8 @@ static void ask_nocopy_place(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_Valu
 static IronHIR_Expr *index_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *ix);
 static IronHIR_Expr *place_indexes_lowered(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, int depth);
 static int match_subject_lists(IronHIR_Expr *e, IronHIR_Expr **out, int max);
-static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject);
+static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject,
+                                     const IronHIR_Stmt *match);
 static bool match_place_reads_only(const IronHIR_Expr *e);
 static bool match_growable_list(const Iron_Type *t);
 
@@ -3369,7 +3370,7 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
     /* (The hold of the place a view was read out of parks what is released
      * there; it does not keep the callee from reading a number written
      * there.) */
-    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e))
+    if (!by_copy && !beside_view && !reached && !in_round && !match_subject_needs_hold(ctx, e, NULL))
         return HOLD_NO;
     if (kind == HOLD_PLACE || kind == HOLD_LENT || guarded) return HOLD_YES;
     /* An object converted to an interface at the call (#2572): the callee
@@ -12911,6 +12912,205 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
     return false;
 }
 
+/* ── Statements that may replace a private place ───────────────────────────
+ * A private place (place_is_private) changes only where this function names
+ * its binding. With the borrow checker on, an arm of a match that reads its
+ * view of the subject after such a statement is E0377; without it the
+ * subject has to be held as any other place is (#3429). These say whether
+ * code names the binding `vid` where that could release a part of its
+ * value. Reading a part of it as a value (an operand, the value of a
+ * binding or an assignment, an index, an argument of a type that owns
+ * nothing) and asking a list or a String for its length or an element
+ * release nothing, and neither does writing a part that owns nothing.
+ * Everything else that names it counts. `uses` are identifiers that stand
+ * for the arm's own view of the subject, which are not looked at. */
+typedef struct {
+    HIR_to_LIR_Ctx        *ctx;
+    IronHIR_VarId          vid;
+    const IronHIR_ViewUse *uses;
+} ReplaceWalk;
+
+static bool block_may_replace(const ReplaceWalk *w, const IronHIR_Block *b);
+static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool read);
+
+static bool exprs_may_replace(const ReplaceWalk *w, IronHIR_Expr *const *es, int n, bool read) {
+    for (int i = 0; es && i < n; i++)
+        if (expr_may_replace(w, es[i], read)) return true;
+    return false;
+}
+
+static bool captures_may_replace(const ReplaceWalk *w, const IronHIR_VarId *ids, int n) {
+    for (int i = 0; ids && i < n; i++)
+        if (ids[i] == w->vid) return true;
+    return false;
+}
+
+/* `read`: `e` stands where its value is only read. */
+static bool expr_may_replace(const ReplaceWalk *w, const IronHIR_Expr *e, bool read) {
+    if (!e) return false;
+    switch (e->kind) {
+    case IRON_HIR_EXPR_INT_LIT:
+    case IRON_HIR_EXPR_FLOAT_LIT:
+    case IRON_HIR_EXPR_STRING_LIT:
+    case IRON_HIR_EXPR_BOOL_LIT:
+    case IRON_HIR_EXPR_NULL_LIT:
+    case IRON_HIR_EXPR_FUNC_REF:
+    case IRON_HIR_EXPR_PATTERN:
+    case IRON_HIR_EXPR_WEAK_RC_NULL:
+        return false;
+    case IRON_HIR_EXPR_INTERP_STRING:
+        return exprs_may_replace(w, e->interp_string.parts, e->interp_string.part_count, true);
+    case IRON_HIR_EXPR_IDENT:
+        if (e->ident.var_id != w->vid) return false;
+        for (const IronHIR_ViewUse *u = w->uses; u; u = u->next)
+            if (u->expr == e) return false;
+        return !read && (!e->type || type_needs_drop(e->type, w->ctx->program));
+    case IRON_HIR_EXPR_FIELD_ACCESS:
+    case IRON_HIR_EXPR_INDEX:
+    case IRON_HIR_EXPR_CAST: {
+        /* A part of a value that owns nothing releases nothing, however it
+         * is named. */
+        bool quiet = read || (e->type && !type_needs_drop(e->type, w->ctx->program) &&
+                              e->type->kind != IRON_TYPE_VIEW && e->type->kind != IRON_TYPE_PTR);
+        if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS)
+            return expr_may_replace(w, e->field_access.object, quiet);
+        if (e->kind == IRON_HIR_EXPR_CAST) return expr_may_replace(w, e->cast.value, quiet);
+        return expr_may_replace(w, e->index.array, quiet) || expr_may_replace(w, e->index.index, true);
+    }
+    case IRON_HIR_EXPR_BINOP:
+        return expr_may_replace(w, e->binop.left, true) || expr_may_replace(w, e->binop.right, true);
+    case IRON_HIR_EXPR_UNOP:
+        return expr_may_replace(w, e->unop.operand, true);
+    case IRON_HIR_EXPR_CALL:
+        return expr_may_replace(w, e->call.callee, false) ||
+               exprs_may_replace(w, e->call.args, e->call.arg_count, false);
+    case IRON_HIR_EXPR_METHOD_CALL: {
+        const IronHIR_Expr *o = e->method_call.object;
+        const Iron_Type *ot = o ? o->type : NULL;
+        const char *m = e->method_call.method;
+        bool builtin = m && ot && (ot->kind == IRON_TYPE_ARRAY || ot->kind == IRON_TYPE_STRING);
+        /* An element that is lent is read as the element is. */
+        if (builtin && (strcmp(m, "get") == 0 || strcmp(m, "get_unchecked") == 0))
+            return expr_may_replace(w, o, read) ||
+                   exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, true);
+        bool asks = builtin && (strcmp(m, "len") == 0 || strcmp(m, "is_empty") == 0);
+        return expr_may_replace(w, o, asks) ||
+               exprs_may_replace(w, e->method_call.args, e->method_call.arg_count, asks);
+    }
+    case IRON_HIR_EXPR_SLICE:
+        return expr_may_replace(w, e->slice.array, false) || expr_may_replace(w, e->slice.start, true) ||
+               expr_may_replace(w, e->slice.end, true);
+    case IRON_HIR_EXPR_CLOSURE:
+        return captures_may_replace(w, e->closure.capture_var_ids, e->closure.capture_count);
+    case IRON_HIR_EXPR_PARALLEL_FOR:
+        return captures_may_replace(w, e->parallel_for.capture_var_ids, e->parallel_for.capture_count) ||
+               expr_may_replace(w, e->parallel_for.range, true) ||
+               expr_may_replace(w, e->parallel_for.pool, false);
+    case IRON_HIR_EXPR_COMPTIME:
+        return expr_may_replace(w, e->comptime.inner, false);
+    case IRON_HIR_EXPR_HEAP:
+        return expr_may_replace(w, e->heap.inner, false);
+    case IRON_HIR_EXPR_RC:
+        return expr_may_replace(w, e->rc.inner, false);
+    case IRON_HIR_EXPR_ARENA_ALLOC:
+        return expr_may_replace(w, e->arena_alloc.inner, false) ||
+               expr_may_replace(w, e->arena_alloc.arena, false);
+    case IRON_HIR_EXPR_WEAK_RC_DOWNGRADE:
+        return expr_may_replace(w, e->weak_rc_downgrade.strong_rc_val, false);
+    case IRON_HIR_EXPR_WEAK_RC_UPGRADE:
+        return expr_may_replace(w, e->weak_rc_upgrade.weak_rc_val, false);
+    case IRON_HIR_EXPR_CONSTRUCT:
+        return exprs_may_replace(w, e->construct.field_values, e->construct.field_count, true);
+    case IRON_HIR_EXPR_ARRAY_LIT:
+        return exprs_may_replace(w, e->array_lit.elements, e->array_lit.element_count, true);
+    case IRON_HIR_EXPR_ENUM_CONSTRUCT:
+        return exprs_may_replace(w, e->enum_construct.args, e->enum_construct.arg_count, true);
+    case IRON_HIR_EXPR_AWAIT:
+        return expr_may_replace(w, e->await_expr.handle, false);
+    case IRON_HIR_EXPR_IS_NULL:
+    case IRON_HIR_EXPR_IS_NOT_NULL:
+        return expr_may_replace(w, e->null_check.value, true);
+    case IRON_HIR_EXPR_IS:
+        return expr_may_replace(w, e->is_check.value, true);
+    case IRON_HIR_EXPR_ADDR_OF:
+        return expr_may_replace(w, e->addr_of.target, false);
+    case IRON_HIR_EXPR_DEREF:
+        return expr_may_replace(w, e->deref.target, read);
+    case IRON_HIR_EXPR_TRY:
+        return expr_may_replace(w, e->try_expr.operand, false);
+    }
+    return true;
+}
+
+static bool stmt_may_replace(const ReplaceWalk *w, const IronHIR_Stmt *st) {
+    if (!st) return false;
+    switch (st->kind) {
+    case IRON_HIR_STMT_LET: {
+        /* A view or a pointer keeps the place reachable under another name. */
+        const Iron_Type *t = st->let.type ? st->let.type : st->let.init ? st->let.init->type : NULL;
+        bool alias = !t || t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_PTR;
+        return expr_may_replace(w, st->let.init, !alias);
+    }
+    case IRON_HIR_STMT_ASSIGN:
+        return expr_may_replace(w, st->assign.target, false) || expr_may_replace(w, st->assign.value, true);
+    case IRON_HIR_STMT_IF:
+        return expr_may_replace(w, st->if_else.condition, true) ||
+               block_may_replace(w, st->if_else.then_body) || block_may_replace(w, st->if_else.else_body);
+    case IRON_HIR_STMT_WHILE:
+        return expr_may_replace(w, st->while_loop.condition, true) ||
+               block_may_replace(w, st->while_loop.body) || block_may_replace(w, st->while_loop.step);
+    case IRON_HIR_STMT_FOR:
+        return expr_may_replace(w, st->for_loop.iterable, true) || block_may_replace(w, st->for_loop.body);
+    case IRON_HIR_STMT_MATCH:
+        if (expr_may_replace(w, st->match_stmt.scrutinee, true)) return true;
+        for (int i = 0; i < st->match_stmt.arm_count; i++)
+            if (expr_may_replace(w, st->match_stmt.arms[i].guard, true) ||
+                block_may_replace(w, st->match_stmt.arms[i].body))
+                return true;
+        return false;
+    case IRON_HIR_STMT_RETURN:
+        return expr_may_replace(w, st->return_stmt.value, true);
+    case IRON_HIR_STMT_DEFER:
+        return block_may_replace(w, st->defer.body);
+    case IRON_HIR_STMT_BLOCK:
+        return block_may_replace(w, st->block.block);
+    case IRON_HIR_STMT_EXPR:
+        return expr_may_replace(w, st->expr_stmt.expr, true);
+    case IRON_HIR_STMT_FREE:
+        return expr_may_replace(w, st->free_stmt.value, false);
+    case IRON_HIR_STMT_SPAWN:
+        return captures_may_replace(w, st->spawn.capture_var_ids, st->spawn.capture_count) ||
+               expr_may_replace(w, st->spawn.pool, false);
+    case IRON_HIR_STMT_LEAK:
+        return expr_may_replace(w, st->leak.value, false);
+    case IRON_HIR_STMT_IN_ARENA:
+        return expr_may_replace(w, st->in_arena.arena, false) || block_may_replace(w, st->in_arena.body);
+    case IRON_HIR_STMT_BREAK:
+    case IRON_HIR_STMT_CONTINUE:
+        return false;
+    }
+    return true;
+}
+
+static bool block_may_replace(const ReplaceWalk *w, const IronHIR_Block *b) {
+    for (int i = 0; b && i < b->stmt_count; i++)
+        if (stmt_may_replace(w, b->stmts[i])) return true;
+    return false;
+}
+
+/* Whether an arm of the enum match `stmt` that views its payload may
+ * replace the private subject, a part of the binding `root`. */
+static bool match_arm_replaces(HIR_to_LIR_Ctx *ctx, const IronHIR_Stmt *stmt, IronHIR_VarId root) {
+    ReplaceWalk w = { ctx, root, NULL };
+    for (int i = 0; i < stmt->match_stmt.arm_count; i++) {
+        const IronHIR_MatchArm *arm = &stmt->match_stmt.arms[i];
+        if (match_arm_views_payload(arm) &&
+            (expr_may_replace(&w, arm->guard, true) || block_may_replace(&w, arm->body)))
+            return true;
+    }
+    return false;
+}
+
 /* Whether the subject of a match is held while an arm that views its
  * payload runs (#1994). The arm reads the payload where the subject keeps
  * it, so a release of the subject under the arm (an assignment through
@@ -12921,9 +13121,11 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *
  * Not held, each a fact of the source alone:
  *   - a subject that is no place (a call's result: the match owns it);
- *   - a private place (place_is_private): only a statement of this
- *     function that names the binding can change it, and reading the
- *     payload after such a statement is E0377 on every build;
+ *   - a private place (place_is_private) that no arm may replace: only a
+ *     statement of this function that names the binding can change it
+ *     (match_arm_replaces). Reading the payload after such a statement is
+ *     E0377 where the borrow checker is on; without it the hold keeps what
+ *     the arm reads (#3429);
  *   - a part of a view (a binding of an outer arm) reached through no
  *     handle or pointer: it lies in the place the view was read out of,
  *     and the hold of that place covers it. A `for` variable is a view of
@@ -12936,10 +13138,11 @@ static bool match_arm_views_payload(const IronHIR_MatchArm *arm) {
  *     the element (`x.items[0]` in a loop over a view or an array) is no
  *     part of the bytes that were copied: it lies in the buffer of that
  *     list, at one address whoever names it, and is held there (#2653). */
-static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject) {
+static bool match_subject_needs_hold(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *subject,
+                                     const IronHIR_Stmt *match) {
     IronHIR_VarId root = IRON_HIR_VAR_INVALID;
     if (!subject || !iron_hir_expr_is_place(subject)) return false;
-    if (place_is_private(ctx, subject, &root)) return false;
+    if (place_is_private(ctx, subject, &root)) return match && match_arm_replaces(ctx, match, root);
     const IronHIR_Expr *e = subject;
     bool in_list = false;       /* in the buffer of a list on the way */
     for (int guard = 0; e && guard < 256; guard++) {
@@ -13135,8 +13338,8 @@ static IronHIR_Expr *match_subject_index_once(HIR_to_LIR_Ctx *ctx, IronHIR_Expr 
  * it and in a closure that captured it; a binding whose address is taken)
  * would be read as the old type after the replacement. Each a fact of the
  * source alone, none of the checker's result. A subject that only a
- * statement of this function that names it can replace needs no view:
- * reading the binding after such a statement is E0377 on every build. */
+ * statement of this function that names it can replace needs a view only
+ * where the arm has such a statement (type_view_replaced). */
 static bool type_view_needed(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
     if (vid == IRON_HIR_VAR_INVALID || (ptrdiff_t)vid >= arrlen(ctx->hir->name_table)) return false;
     return hmgeti(ctx->var_param_ids, vid) >= 0 || ctx->hir->name_table[vid].is_boxed ||
@@ -13237,6 +13440,15 @@ static IronLIR_ValueId type_view_for_element(HIR_to_LIR_Ctx *ctx, IronHIR_VarId 
     return iron_lir_get_index(ctx->current_func, ctx->current_block, list, at, et, span)->id;
 }
 
+/* Whether the arm of the type match view `view` has a statement that may
+ * replace the subject by its name. Reading the arm's binding after it is
+ * E0377 where the borrow checker is on; without it the arm goes on with
+ * the value it matched (#3429). */
+static bool type_view_replaced(HIR_to_LIR_Ctx *ctx, const IronHIR_Stmt *view) {
+    ReplaceWalk w = { ctx, view->let.init->ident.var_id, view->let.view_uses };
+    return block_may_replace(&w, view->let.view_arm);
+}
+
 /* The view an arm of a type match has of its subject (IronHIR_Stmt
  * let.type_view). Where one is needed the arm reads its binding through a
  * pointer of its own, which starts at the subject and which the runtime
@@ -13257,7 +13469,9 @@ static void lower_type_view(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
     /* The view of a `for` variable is held at the element the variable
      * copied, which is the second operand (type_view_for_element). */
     IronLIR_ValueId element = type_view_for_element(ctx, subj->ident.var_id, span);
-    if (element == IRON_LIR_VALUE_INVALID && !type_view_needed(ctx, subj->ident.var_id)) return;
+    if (element == IRON_LIR_VALUE_INVALID && !type_view_needed(ctx, subj->ident.var_id) &&
+        !type_view_replaced(ctx, stmt))
+        return;
     if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
     IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block,
                                            "$match_view", NULL, span);
@@ -15889,7 +16103,7 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         /* The place the subject was read from is held for each arm that
          * views its payload (match_subject_needs_hold, #1994). */
         bool hold_subject = !subject_is_copy && match_views_payload(stmt) &&
-                            match_subject_needs_hold(ctx, subject_place);
+                            match_subject_needs_hold(ctx, subject_place, stmt);
         IronLIR_ValueId hold_place = subj;
         if (hold_subject) {
             IronHIR_Expr *place = match_hold_place(ctx, subject_place, 0);
