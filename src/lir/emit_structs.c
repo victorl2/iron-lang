@@ -537,7 +537,6 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
  * _get, _set, _remove and _insert check it and name themselves with line
  * 0, like the runtime list bodies, so the panic shows the line the emitter
  * recorded for the call. */
-static bool ir_has_subtype(IronLIR_Module *module, const char *type_name);
 
 typedef struct {
     const char *name;      /* C member name */
@@ -675,6 +674,15 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     EACH iron_strbuf_appendf(sb,
         "  iron_lent_guard_object(key, Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s));\n",
         m, ms[f].name, m, ms[f].name);
+    SOA("}\n");
+
+    /* A round of a loop over the list notes where the element at index i
+     * is (iron_lent_track_row, #3106): member by member in columns. */
+    SOA("static inline void @_lent_track(@ self, int64_t i, const void *key, IronLentParts parts) {\n"
+        "  if (!self.soa) { iron_lent_track_span(key, (const void *)&self.items[i], sizeof($), 1, (const void *)self.items, parts); return; }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  iron_lent_track_row(key, (const void *)Iron_List_%s_field_%s(self, i), sizeof(((%s *)0)->%s), offsetof(%s, %s), sizeof(%s), (const void *)self.items, parts);\n",
+        m, ms[f].name, m, ms[f].name, m, ms[f].name, m);
     SOA("}\n");
 
     /* Does the element at index i lie inside bytes an operation reads a
@@ -1627,7 +1635,7 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
 }
 
 /* Check if any type_decl's object extends the given name */
-static bool ir_has_subtype(IronLIR_Module *module, const char *name) {
+bool ir_has_subtype(IronLIR_Module *module, const char *name) {
     for (int i = 0; i < module->type_decl_count; i++) {
         IronLIR_TypeDecl *td = module->type_decls[i];
         if (td->kind != IRON_LIR_TYPE_OBJECT) continue;

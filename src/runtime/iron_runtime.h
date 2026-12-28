@@ -40,11 +40,18 @@
  * (byval) to a recursive call while the caller still reads its own copy
  * after the call (clang 18 and 23 at -O1 and above; a call whose result is
  * unused is enough). A function that calls itself with such arguments is
- * marked to opt out. */
+ * marked to opt out. A struct passed in registers is not byval, and its
+ * function keeps the loop; IRON_NO_TRE_WASM is for one that only WebAssembly
+ * passes in memory (emit_func_tre in emit_c.c). */
 #if defined(__clang__)
 #define IRON_NO_TRE __attribute__((disable_tail_calls))
 #else
 #define IRON_NO_TRE
+#endif
+#if defined(__wasm__)
+#define IRON_NO_TRE_WASM IRON_NO_TRE
+#else
+#define IRON_NO_TRE_WASM
 #endif
 
 /* ── Debug traps: a panic stops the debugger on the Iron line (#388) ───────
@@ -836,6 +843,7 @@ void   iron_lent_copy_guard(const void *key, const void *addr, size_t size);
  * that replaces a value which holds such an object asks whether recorded
  * bytes of one lie in its target (IRON_LENT_REPLACE_CHECK, #2420). */
 void   iron_lent_copy_guard_object(const void *key, const void *addr, size_t size);
+void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
@@ -1092,6 +1100,9 @@ typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
 bool   iron_lent_gone_changes(const void *object, size_t size);
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
                             const void *home, IronLentParts parts);
+/* `whole` is the size of the element the member is at `off` of. */
+void   iron_lent_track_row(const void *key, const void *addr, size_t size, size_t off, size_t whole,
+                           const void *home, IronLentParts parts);
 void   iron_lent_track_part(const void *span, const void *addr, size_t size, size_t count,
                             const void *base, const void *round, IronLentParts parts);
 void   iron_lent_track_next(const void *span, size_t index, const void *key);
