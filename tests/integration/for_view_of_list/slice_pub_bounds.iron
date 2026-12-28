@@ -1,0 +1,44 @@
+-- #2968: the bounds of the slice are read out of `pub` fields, which are
+-- read in place as any field is: the loop is the loop over the list from
+-- the one bound to the other. Before, it stayed a loop over the view, and
+-- the checker refused the call of the function value in it (E0377).
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Span {
+    pub var lo: Int
+    pub val hi: Int
+    init(lo: Int, hi: Int) {
+        self.lo = lo
+        self.hi = hi
+    }
+}
+object Store {
+    pub var xs: [String]
+    pub val span: Span
+    var hook: func() -> Void
+    init() {
+        self.xs = [name(1), name(2), name(3), name(4)]
+        self.span = Span(1, 3)
+        self.hook = func() {}
+    }
+    func run() {
+        for x in self.xs.view().slice(self.span.lo, self.span.hi) {
+            self.hook()
+            println(x.upper())
+        }
+        for x in self.xs.view().slice(self.span.lo + 1, self.xs.len()) {
+            self.hook()
+            println(x)
+        }
+    }
+}
+var store = Store()
+var count = 10
+func change() {
+    count += 1
+    for i in range(4) { store.xs[i] = name(count * 10 + i) }
+}
+func main() {
+    store.run()
+    store.hook = change
+    store.run()
+}

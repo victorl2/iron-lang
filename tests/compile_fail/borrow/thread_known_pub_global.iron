@@ -1,0 +1,18 @@
+-- B7 (#2968): thread_known_global with `pub` on the fields. A `pub` field is read and
+-- written in place, so the access is the one of a field without `pub`.
+object Counter {
+    pub var n: Int
+    init(n: Int) { self.n = n }
+}
+var count = Counter(0)
+//iron:noborrow
+func bump() {
+    val p = Ptr.cast[Counter](Ptr.of(count))
+    p.n += 1
+}
+//iron:borrow
+func main() {
+    val t = spawn("reader") { return count.n }
+    bump()
+    println("{await t}")
+}
