@@ -187,6 +187,9 @@ static void call_of(const Handles *h, const Iron_Node *n, Call *c) {
     memset(c, 0, sizeof(*c));
     c->decl = iron_borrow_call_target(h->table, n);
     if (!c->decl) c->decl = iron_borrow_bound_callee(n);
+    /* `val f = poke` of the program, called by its name (#3673). */
+    if (!c->decl && n->kind == IRON_NODE_CALL)
+        c->decl = iron_borrow_global_callee(h->table, ((const Iron_CallExpr *)n)->callee);
     c->s = c->decl ? iron_borrow_summary_of(h->table, c->decl) : NULL;
     c->told = c->s && (!iron_borrow_decl_is_foreign(c->decl) ||
                        iron_origin_is_library_stub(c->decl->span.filename));
@@ -406,6 +409,38 @@ static bool is_var_param(const Iron_Node *decl, int i) {
            ((const Iron_Param *)params[i])->is_var;
 }
 
+static int slot_of(const Handles *h, const Iron_Symbol *sym);
+
+/* The parameter of this function that `e`, a function value, is. */
+static const Iron_Node *function_param(const Handles *h, const Iron_Node *e) {
+    const Iron_Type *t = bare(type_of(e));
+    const Iron_Node *f = t && t->kind == IRON_TYPE_FUNC ? iron_borrow_function_value(e) : NULL;
+    if (!f || f->kind != IRON_NODE_PARAM) return NULL;
+    Iron_Symbol sym;
+    memset(&sym, 0, sizeof(sym));
+    sym.decl_node = (Iron_Node *)f;
+    return slot_of(h, &sym) >= 0 ? f : NULL;
+}
+
+/* A function the caller gave is run here, or by a callee it is handed to:
+ * what it is given then is stored under that parameter, as far as the
+ * caller is concerned, who knows which function it is (#3673). */
+static void given_to_function(Handles *h, const Iron_Node *n, const Call *c) {
+    if (!h->own) return;
+    ptrdiff_t count = arrlen(c->args);
+    const Iron_Node *run = n->kind == IRON_NODE_CALL ? function_param(h, ((const Iron_CallExpr *)n)->callee) : NULL;
+    for (ptrdiff_t f = run ? -1 : 0; f < count; f++) {
+        const Iron_Node *to = f < 0 ? run : function_param(h, c->args[f].expr);
+        if (!to || (f >= 0 && c->told && !iron_borrow_summary_param(c->s, c->args[f].slot)->calls)) continue;
+        for (ptrdiff_t i = 0; i < count; i++)
+            if (i != f && !orders(type_of(c->args[i].expr)))
+                add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .expr = c->args[i].expr });
+        for (int g = 0; f >= 0 && c->told && g < c->s->handed_global_count; g++)
+            if (iron_borrow_global_given_to(&c->s->handed_globals[g], c->args[f].slot))
+                add_value(h, to, (Value){ .how = VALUE_INTO, .shared = true, .global = &c->s->handed_globals[g] });
+    }
+}
+
 static void call_values(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
@@ -444,11 +479,17 @@ static void call_values(Handles *h, const Iron_Node *n) {
     }
     for (ptrdiff_t f = 0; f < count; f++) {
         const Iron_LambdaExpr *l = lambda_of(c.args[f].expr);
-        for (int p = 0; l && p < l->param_count; p++)
+        for (int p = 0; l && p < l->param_count; p++) {
             for (ptrdiff_t i = 0; i < count; i++)
                 if (i != f && !orders(type_of(c.args[i].expr)))
                     add_value(h, l->params[p], (Value){ .how = VALUE_PART, .expr = c.args[i].expr });
+            /* And the handles of globals the callee gives it. */
+            for (int g = 0; c.told && g < c.s->handed_global_count; g++)
+                if (iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot))
+                    add_value(h, l->params[p], (Value){ .how = VALUE_PART, .shared = true, .global = &c.s->handed_globals[g] });
+        }
     }
+    given_to_function(h, n, &c);
     arrfree(c.args);
 }
 
@@ -1024,6 +1065,19 @@ static void write_shared(Handles *h, const Iron_Node *e, uint8_t shared) {
     }
 }
 
+bool iron_borrow_function_writes_given(const Iron_BorrowSummaries *table, const Iron_Node *f) {
+    const Iron_Node *fn = iron_borrow_function_value(f);
+    if (!fn) fn = iron_borrow_global_callee(table, f);
+    if (!fn) return true;
+    if (fn->kind != IRON_NODE_FUNC_DECL) return false;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(table, fn);
+    for (int k = 0; s && k < s->param_count; k++)
+        if (s->params[k].shared_writes || s->params[k].writes || s->params[k].changes) return true;
+    return !s;
+}
+
+bool iron_borrow_global_given_to(const Iron_BorrowGlobal *g, int slot) { return (g->hands & slot_bit(slot)) != 0; }
+
 static void call_writes(Handles *h, const Iron_Node *n) {
     Call c;
     call_of(h, n, &c);
@@ -1049,19 +1103,27 @@ static void call_writes(Handles *h, const Iron_Node *n) {
             write_storage(h, x);
         if (p->shared_writes) write_shared(h, x, p->shared_writes);
     }
+    /* `for f in HANDLERS { f(g) }`: nothing shows which function runs. */
+    const Iron_Node *held = NULL;
+    if (n->kind == IRON_NODE_CALL && !c.decl && iron_borrow_value_call(h->table, n, &held) && !held) {
+        for (ptrdiff_t i = 0; i < count; i++)
+            if (!orders(type_of(c.args[i].expr))) write_shared(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN);
+    }
     /* A function given by name is called with what the call is given. */
     for (ptrdiff_t f = 0; f < count; f++) {
         const Iron_Type *ft = bare(type_of(c.args[f].expr));
         if (!ft || ft->kind != IRON_TYPE_FUNC) continue;
-        const Iron_Node *fn = iron_borrow_function_value(c.args[f].expr);
-        const Iron_BorrowSummary *s = fn && fn->kind == IRON_NODE_FUNC_DECL
-                                          ? iron_borrow_summary_of(h->table, fn) : NULL;
-        bool writes = false;
-        for (int k = 0; s && k < s->param_count; k++)
-            writes = writes || s->params[k].shared_writes || s->params[k].writes || s->params[k].changes;
-        for (ptrdiff_t i = 0; writes && i < count; i++)
+        if (!iron_borrow_function_writes_given(h->table, c.args[f].expr)) continue;
+        for (ptrdiff_t i = 0; i < count; i++)
             if (i != f && !orders(type_of(c.args[i].expr)))
                 write_shared(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN);
+        /* And with the handles of globals the callee gives it. */
+        for (int g = 0; c.told && g < c.s->handed_global_count; g++) {
+            if (!iron_borrow_global_given_to(&c.s->handed_globals[g], c.args[f].slot)) continue;
+            begin(h, NULL);
+            found(h, (Origin){ .slot = -1, .global = &c.s->handed_globals[g] });
+            written(h);
+        }
     }
     arrfree(c.args);
 }

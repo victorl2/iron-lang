@@ -641,6 +641,8 @@ static bool scan_writes_visit(Iron_Visitor *v, Iron_Node *node) {
 static const char *decl_name(const Iron_Node *d) {
     if (d->kind == IRON_NODE_FUNC_DECL) return ((const Iron_FuncDecl *)d)->name;
     if (d->kind == IRON_NODE_METHOD_DECL) return ((const Iron_MethodDecl *)d)->method_name;
+    if (d->kind == IRON_NODE_VAL_DECL) return ((const Iron_ValDecl *)d)->name;
+    if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->name;
     return NULL;
 }
 
@@ -697,6 +699,20 @@ static bool library_var(const Iron_Node *d) {
     return !type_inert(global_type(d, NULL));
 }
 
+/* The lambdas in the initializer of a global: a task or the code beside it
+ * may run them, unlike the rest of an initializer (#3673). */
+static bool held_lambdas_visit(Iron_Visitor *v, Iron_Node *n) {
+    if (n->kind != IRON_NODE_LAMBDA) return true;
+    iron_ast_walk(((Iron_LambdaExpr *)n)->body, v->ctx);
+    return false;
+}
+
+static void walk_held_lambdas(Iron_Node *d, Iron_Visitor *scan) {
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return;
+    Iron_Visitor v = { scan, held_lambdas_visit, NULL };
+    iron_ast_walk(d, &v);
+}
+
 /* What build_written reads, as one number: the result cache keys every
  * function that starts a task on it. */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
@@ -704,10 +720,11 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
-        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL)) continue;
+        if (!d) continue;
         s.writer = decl_name(d);
         Iron_Visitor v = { &s, hash_writes_visit, NULL };
-        iron_ast_walk(d, &v);
+        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) iron_ast_walk(d, &v);
+        else walk_held_lambdas(d, &v);
     }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = program->decls[i];
@@ -724,18 +741,20 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
     return s.h;
 }
 
-/* Every global some function or method writes. An initializer is not
- * counted: it runs before any task exists. */
+/* Every global some function or method writes, or a lambda a global holds.
+ * The rest of an initializer is not counted: it runs before any task
+ * exists. */
 static void build_written(Ctx *c) {
     if (c->written_built) return;
     c->written_built = true;
     int total = c->program->decl_count + c->program->prelude_decl_count;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = c->program->decls[i];
-        if (!d || (d->kind != IRON_NODE_FUNC_DECL && d->kind != IRON_NODE_METHOD_DECL)) continue;
+        if (!d) continue;
         WriteScan s = { c, decl_name(d) };
         Iron_Visitor v = { &s, scan_writes_visit, NULL };
-        iron_ast_walk(d, &v);
+        if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) iron_ast_walk(d, &v);
+        else walk_held_lambdas(d, &v);
     }
     for (int i = 0; i < total; i++) {
         const Iron_Node *d = c->program->decls[i];
@@ -1928,6 +1947,62 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
+/* What the functions a value of type `t` holds captured (hidden_row), and
+ * nothing else the value reaches. */
+static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth) {
+    if (!t || depth > 64) return;
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC:     reach_types_in(t, out, seen, false, depth); return;
+        case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, out, seen, depth + 1); return;
+        case IRON_TYPE_RC:       functions_reach(t->rc.inner, out, seen, depth + 1); return;
+        case IRON_TYPE_WEAK_RC:  functions_reach(t->weak_rc.inner, out, seen, depth + 1); return;
+        case IRON_TYPE_PTR:      functions_reach(t->ptr.pointee, out, seen, depth + 1); return;
+        case IRON_TYPE_ARRAY:    functions_reach(t->array.elem, out, seen, depth + 1); return;
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                functions_reach(t->tuple.elem_types[i], out, seen, depth + 1);
+            return;
+        case IRON_TYPE_ENUM:
+            for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    functions_reach(t->enu.variant_payload_types[v][k], out, seen, depth + 1);
+            }
+            return;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            functions_reach(t->object.elem, out, seen, depth + 1);
+            functions_reach(t->object.elem2, out, seen, depth + 1);
+            for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+                if ((*seen)[i] == (const void *)od) return;
+            arrput(*seen, (const void *)od);
+            for (int i = 0; od && i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f) functions_reach(f->resolved_type, out, seen, depth + 1);
+            }
+            return;
+        }
+        default: return;
+    }
+}
+
+/* A callee that runs a function value nothing names may have it from a
+ * global it reads, a list of handlers say: the function reaches what it
+ * captured where it was made (#3673). */
+static void global_function_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    if (!s || !s->runs_any || !g_hidden_on) return;
+    const void **types = NULL, **seen = NULL;
+    for (int i = 0; i < s->read_global_count; i++)
+        if (s->read_globals[i].decl)
+            functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), &types, &seen, 0);
+    for (ptrdiff_t i = 0; i < arrlen(types); i++)
+        arrput(*out, ((CallAccess){ NULL, types[i], NULL, false, NULL, NULL }));
+    arrfree(types);
+    arrfree(seen);
+}
+
 /* A `readonly` or `pure` method, or a signature of an interface that asks
  * for one: it assigns no field of the object it is called on. */
 static bool reading_method(const Iron_Node *d) {
@@ -2030,6 +2105,7 @@ static void call_accesses(const Ctx *c, const Iron_Node *n, CallAccess **out) {
             (*out)[first].reads = true;
     }
     global_lock_accesses(c, n, out);
+    global_function_accesses(c, n, out);
 }
 
 static bool rebound(Ctx *c, const Iron_Node *decl);
@@ -4921,10 +4997,18 @@ static const Iron_Node *started_by(const Iron_BorrowSummaries *table, const Iron
         d = iron_borrow_call_target(table, n);
         /* `val f = go`, then `f(h)`. */
         const Iron_Node *held = NULL;
-        if (!d && iron_borrow_value_call(table, n, &held)) d = held;
+        if (!d && iron_borrow_value_call(table, n, &held)) {
+            /* `val f = go` of the program, or a list of such functions,
+             * or a `var`: what the global may hold (#3673). */
+            const Iron_Node *callee = n->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)n)->callee : NULL;
+            if (!held) held = iron_borrow_global_callee(table, callee);
+            if (!held) held = iron_borrow_global_code(table, callee);
+            d = held;
+        }
     } else if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION) d = sym->decl_node;
+        else if (sym) d = iron_borrow_code_of_global(table, sym->decl_node);
     }
     return d && (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL) ? d : NULL;
 }
@@ -4965,12 +5049,19 @@ static void bound_name(Ctx *c, const Iron_Node *decl) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)decl;
     if (vd->is_global || vd->binding_count || !vd->init || vd->init->kind != IRON_NODE_IDENT ||
         !((const Iron_Ident *)vd->init)->resolved_sym ||
-        ((const Iron_Ident *)vd->init)->resolved_sym->sym_kind != IRON_SYM_FUNCTION)
+        (((const Iron_Ident *)vd->init)->resolved_sym->sym_kind != IRON_SYM_FUNCTION &&
+         !iron_borrow_global_code(c->summaries, vd->init)))
         return;
     OnlyCalled o = { .decl = decl };
     Iron_Visitor v = { &o, only_called_visit, NULL };
     iron_ast_walk((Iron_Node *)c->fn->decl, &v);
-    if (o.named == (int)arrlen(o.callees)) called_name(c, vd->init);
+    /* What stands for a global (iron_borrow_global_code) is its declaration
+     * alone: whoever reads the global has the function. */
+    const Iron_Node *body = c->fn->decl->kind == IRON_NODE_FUNC_DECL
+                                ? ((const Iron_FuncDecl *)c->fn->decl)->body : NULL;
+    bool alone = body && body->kind == IRON_NODE_BLOCK && ((const Iron_Block *)body)->stmt_count == 1 &&
+                 ((const Iron_Block *)body)->stmts[0] == decl;
+    if (!alone && o.named == (int)arrlen(o.callees)) called_name(c, vd->init);
     arrfree(o.callees);
 }
 

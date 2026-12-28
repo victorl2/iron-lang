@@ -875,7 +875,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) | (s->all_in_view ? 32768u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 65536u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -1206,6 +1206,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 if (at >= 0) name_unit(k, k->unit_of[at].value);
                 else k->h = mix(k->h, callee_sig(k, sym->decl_node));
                 if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
+            }
+            /* A global that holds functions: what they do. */
+            const Iron_Node *code = iron_borrow_global_code(k->summaries, node);
+            if (code) {
+                k->h = mix(k->h, callee_sig(k, code));
+                if (callee_gives_to_task(k, code)) k->cur_has_task = true;
             }
             break;
         }

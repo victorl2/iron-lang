@@ -37,6 +37,7 @@
 
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_handles.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_stub.h"
@@ -153,6 +154,7 @@ typedef struct {
     int                         pair_count;
     NodeSet                    *reported;
     NodeSet                    *written;     /* globals some function writes */
+    Iron_BorrowGlobal          *written_names; /* stb_ds: the same, by name */
     bool                        written_built;
     NodeSet                    *copied;      /* globals whose handle gets another name */
     bool                        copied_built;
@@ -1053,31 +1055,50 @@ static void use_held(Doing *d, const Iron_Node *e) {
     add_places(d, e, ps, false, false);
 }
 
-static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
-    if (!s) return;
+/* The global `g`, and when it is written what the handles it holds share. */
+static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write) {
+    add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g->decl, .name = g->name, .open = true }, write, false);
+    if (!write) return;
+    const void **objects = NULL;
+    hidden_on(d->c);
+    iron_borrow_type_shared_objects(iron_borrow_global_type(g->decl, g->name), &objects);
+    for (ptrdiff_t k = 0; k < arrlen(objects); k++)
+        add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k], .name = g->name, .open = true,
+                            .global = g->decl, .renamed = true, .by_pointer = true },
+                true, false);
+    arrfree(objects);
+}
+
+static void use_own_globals(Doing *d, const Iron_BorrowSummary *s) {
     for (int pass = 0; pass < 3; pass++) {
         const Iron_BorrowGlobal *g = pass == 0 ? s->written_globals : pass == 1 ? s->changed_globals
                                                                                 : s->read_globals;
         int n = pass == 0 ? s->written_global_count : pass == 1 ? s->changed_global_count
                                                                 : s->read_global_count;
         for (int i = 0; i < n; i++) {
-            if (!g[i].decl) continue;
-            add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g[i].decl, .name = g[i].name, .open = true },
-                    pass < 2, false);
-            /* What a handle the global holds shares, written through it. */
-            const void **objects = NULL;
-            if (pass < 2) {
-                hidden_on(d->c);
-                iron_borrow_type_shared_objects(iron_borrow_global_type(g[i].decl, g[i].name), &objects);
-            }
-            for (ptrdiff_t k = 0; k < arrlen(objects); k++)
-                add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k], .name = g[i].name, .open = true,
-                                    .global = g[i].decl, .renamed = true, .by_pointer = true },
-                        true, false);
-            arrfree(objects);
+            if (g[i].decl) use_changed_global(d, &g[i], pass < 2);
         }
     }
     if (s->writes_globals) add_use(d, (Place){ .root = ROOT_ANY, .name = "a global" }, true, false);
+    if (s->runs_any) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value" }, true, false);
+}
+
+/* What the summary `s` says of globals, and what the functions held by the
+ * globals it reads do: whoever reads such a global may call them (#3673). */
+static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
+    const Iron_BorrowSummary **all = NULL;
+    if (s) arrput(all, s);
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        use_own_globals(d, all[i]);
+        for (int k = 0; k < all[i]->read_global_count; k++) {
+            const Iron_Node *code = iron_borrow_code_of_global(d->c->summaries, all[i]->read_globals[k].decl);
+            const Iron_BorrowSummary *held = code ? iron_borrow_summary_of(d->c->summaries, code) : NULL;
+            bool had = !held;
+            for (ptrdiff_t j = 0; !had && j < arrlen(all); j++) had = all[j] == held;
+            if (!had) arrput(all, held);
+        }
+    }
+    arrfree(all);
 }
 
 /* What running the function value `f` may do. A `threadsafe func` was held
@@ -1088,6 +1109,7 @@ static void use_function_value(Doing *d, const Iron_Node *f) {
     if (t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe) return;
     const Iron_Node *held = iron_borrow_function_value(f);
     if (held && held->kind == IRON_NODE_LAMBDA) return;
+    if (!held) held = iron_borrow_global_callee(d->c->summaries, f);
     if (held && held->kind == IRON_NODE_FUNC_DECL) {
         use_globals(d, iron_borrow_summary_of(d->c->summaries, held));
     } else if (held && held->kind == IRON_NODE_PARAM) {
@@ -1331,6 +1353,11 @@ static void use_call(Doing *d, const Iron_Node *n) {
         else if (is_shared(t) && !iron_sync_type(behind(t))) use_value(d, args[i], false, false);
         else if (t && t->kind == IRON_TYPE_FUNC && (value || (slot >= 0 && iron_borrow_summary_param(s, slot)->calls)))
             use_function_value(d, args[i]);
+        /* `apply(poke)`, where `apply` gives it the handle of a global. */
+        for (int g = 0; s && t && t->kind == IRON_TYPE_FUNC && g < s->handed_global_count; g++)
+            if (s->handed_globals[g].decl && iron_borrow_global_given_to(&s->handed_globals[g], slot) &&
+                iron_borrow_function_writes_given(c->summaries, args[i]))
+                use_changed_global(d, &s->handed_globals[g], true);
     }
 }
 
@@ -1450,18 +1477,39 @@ static void body_uses(Lent *c, Iron_Node *root, Use **out) {
 
 /* ── Two places ──────────────────────────────────────────────────────────── */
 
-static bool global_written(Lent *c, const Iron_Node *g) {
-    if (!c->written_built) {
-        c->written_built = true;
-        int total = c->program->decl_count + c->program->prelude_decl_count;
-        for (int i = 0; i < total; i++) {
-            const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, c->program->decls[i]);
-            for (int k = 0; s && k < s->written_global_count; k++)
-                if (s->written_globals[k].decl) hmput(c->written, s->written_globals[k].decl, 1);
-            for (int k = 0; s && k < s->changed_global_count; k++)
-                if (s->changed_globals[k].decl) hmput(c->written, s->changed_globals[k].decl, 1);
-        }
+static void written_of(Lent *c, const Iron_BorrowGlobal *g, int n) {
+    for (int k = 0; k < n; k++) {
+        if (!g[k].decl) continue;
+        hmput(c->written, g[k].decl, 1);
+        bool had = false;
+        for (ptrdiff_t i = 0; !had && i < arrlen(c->written_names); i++)
+            had = c->written_names[i].decl == g[k].decl && strcmp(c->written_names[i].name, g[k].name) == 0;
+        if (!had) arrput(c->written_names, g[k]);
     }
+}
+
+static void build_written(Lent *c) {
+    if (c->written_built) return;
+    c->written_built = true;
+    int total = c->program->decl_count + c->program->prelude_decl_count;
+    for (int i = 0; i < total; i++) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, c->program->decls[i]);
+        if (!s) continue;
+        written_of(c, s->written_globals, s->written_global_count);
+        written_of(c, s->changed_globals, s->changed_global_count);
+    }
+    int codes = 0;
+    const Iron_Node *const *code = iron_borrow_global_codes(c->summaries, &codes);
+    for (int i = 0; i < codes; i++) {
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, code[i]);
+        if (!s) continue;
+        written_of(c, s->written_globals, s->written_global_count);
+        written_of(c, s->changed_globals, s->changed_global_count);
+    }
+}
+
+static bool global_written(Lent *c, const Iron_Node *g) {
+    build_written(c);
     return hmgeti(c->written, g) >= 0;
 }
 
@@ -1552,10 +1600,32 @@ static bool one_object(Lent *c, const Place *a, const Place *b) {
     return a->type && b->type ? same_type(a->type, b->type) : a->id == b->id;
 }
 
+/* May a function that nothing shows write the object `p`? Such a function
+ * reaches it through a global that some function of the program writes. */
+static bool object_written(Lent *c, const Place *p) {
+    if (p->fresh) return false;
+    build_written(c);
+    hidden_on(c);
+    bool met = false;
+    for (ptrdiff_t i = 0; !met && i < arrlen(c->written_names); i++) {
+        const Iron_BorrowGlobal *g = &c->written_names[i];
+        const void **objects = NULL;
+        iron_borrow_type_shared_objects(iron_borrow_global_type(g->decl, g->name), &objects);
+        for (ptrdiff_t k = 0; !met && k < arrlen(objects); k++) {
+            Place at = { .root = ROOT_SHARED, .id = objects[k], .name = g->name, .open = true,
+                         .global = g->decl, .renamed = true, .by_pointer = true };
+            met = one_object(c, &at, p) && !other_object(c, &at, p) && !other_object(c, p, &at);
+        }
+        arrfree(objects);
+    }
+    return met;
+}
+
 static bool one_root(Lent *c, const Place *a, const Place *b) {
     if (a->root == ROOT_LOST || b->root == ROOT_LOST) return true;
     if (a->root == ROOT_ANY && b->root == ROOT_ANY) return true;
-    if (a->root == ROOT_ANY) return b->root == ROOT_GLOBAL && global_written(c, b->id);
+    if (a->root == ROOT_ANY)
+        return b->root == ROOT_SHARED ? object_written(c, b) : b->root == ROOT_GLOBAL && global_written(c, b->id);
     if (b->root == ROOT_ANY) return one_root(c, b, a);
     if (a->root != b->root) return false;
     if (a->root == ROOT_SHARED)
@@ -1593,7 +1663,8 @@ static bool uses_meet(Lent *c, const Use *a, const Use *b) {
 static bool same_binding(const Use *a, const Use *b) {
     if (a->at.by_handle && b->at.by_handle) return true;
     if (a->at.renamed || b->at.renamed) return false;
-    if (a->at.root == ROOT_ANY || b->at.root == ROOT_ANY) return true;
+    if (a->at.root == ROOT_ANY || b->at.root == ROOT_ANY)
+        return a->at.root != ROOT_SHARED && b->at.root != ROOT_SHARED;
     return a->at.root == b->at.root && (a->at.root == ROOT_SHARED || a->at.id == b->at.id);
 }
 
@@ -2130,6 +2201,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     hmfree(c.block_reads);
     hmfree(c.reported);
     hmfree(c.written);
+    arrfree(c.written_names);
     hmfree(c.copied);
     arrfree(c.following);
     forget_followed(&c);

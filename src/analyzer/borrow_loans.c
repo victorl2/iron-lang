@@ -4898,6 +4898,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
         own_flag(c, &c->own->runs_unknown);
+    if (c->infer && c->own && !c->own->runs_any && iron_borrow_call_runs_any(c->summaries, n, c->root))
+        own_flag(c, &c->own->runs_any);
     bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
     if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
         Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
@@ -4921,6 +4923,7 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+        if (k.s->runs_any) own_flag(c, &c->own->runs_any);
         /* Not through `AtomicInt` and `AtomicBool`: what orders two
          * threads there is the object, which its type shows where it is
          * shared, and one a function makes for itself orders nothing. */
@@ -5704,6 +5707,7 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl) {
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+    if (s->runs_any) own_flag(c, &c->own->runs_any);
     if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;

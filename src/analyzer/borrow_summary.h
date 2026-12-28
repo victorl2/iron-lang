@@ -259,6 +259,12 @@ typedef struct Iron_BorrowSummary {
      * `calls-unfollowed`. B7 reads it: a task may not make such a call
      * (#1763). */
     const char              *unfollowed_call;
+    /* One of those calls runs a function nothing in the program names at the
+     * call: not only the function a global `val` is bound to
+     * (iron_borrow_global_callee), whose summary says what it does. What it
+     * runs may write any global (#3673). A stub that says `calls-unfollowed`
+     * says this too. */
+    bool                     runs_any;
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
@@ -494,6 +500,30 @@ const Iron_Node *iron_borrow_interface_signature(const struct Iron_Type *t, cons
  * function wherever it is named. NULL for anything else: a `var`, a
  * global, a field, an element, the result of a call. */
 const Iron_Node *iron_borrow_function_value(const Iron_Node *e);
+/* ── Functions held by globals (#3673) ───────────────────────────────────── */
+
+/* A global that holds functions has a declaration of its own in the table,
+ * made when it is built, and a summary: what the functions its initializer
+ * names or writes do, as for a function that names them. For
+ * `val f = func(c: shared Cell) {..}` it has the parameters and the body of
+ * the lambda. `e` names the global, or a local `val` bound to it; NULL when
+ * it names none that holds functions. */
+const Iron_Node *iron_borrow_global_code(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* The same for the global itself, by its declaration. */
+const Iron_Node *iron_borrow_code_of_global(const Iron_BorrowSummaries *table, const Iron_Node *global);
+/* The function `e` is when it is held by a global `val` bound to one: the
+ * function named, or the declaration above for a lambda. NULL for a `var`, a
+ * list, a field: which function that is depends on the run. */
+const Iron_Node *iron_borrow_global_callee(const Iron_BorrowSummaries *table, const Iron_Node *e);
+/* What inference runs over: the declarations, `*count` of them. */
+const Iron_Node *const *iron_borrow_global_codes(const Iron_BorrowSummaries *table, int *count);
+/* Can a value of the type hold a function? */
+bool iron_borrow_type_holds_function(const struct Iron_Type *t);
+/* Does the call, whose `calls-unfollowed` is known, run a function that no
+ * name in the program shows (Iron_BorrowSummary.runs_any)? */
+bool iron_borrow_call_runs_any(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               const Iron_Node *owner);
+
 /* The function a value made a `threadsafe func` is (#2175): what
  * iron_borrow_function_value shows, and also the function or the lambda a
  * global `val` of a plain function type is bound to, itself or through

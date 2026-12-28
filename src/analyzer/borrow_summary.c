@@ -460,6 +460,7 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
     if (src->runs_unknown && !dst->runs_unknown) { dst->runs_unknown = true; changed = true; }
     if (src->calls_foreign && !dst->calls_foreign) { dst->calls_foreign = true; changed = true; }
     if (src->main_thread && !dst->main_thread) { dst->main_thread = src->main_thread; changed = true; }
+    if (src->runs_any && !dst->runs_any) dst->runs_any = changed = true;
     if (src->unfollowed_call && !dst->unfollowed_call) {
         dst->unfollowed_call = src->unfollowed_call;
         changed = true;
@@ -713,6 +714,8 @@ typedef struct {
     ContractView     value;
 } ViewEntry;
 
+typedef struct { const Iron_Node *key; const Iron_Node *value; } CodeEntry;
+
 struct Iron_BorrowSummaries {
     Entry       *entries;   /* keyed by declaration identity */
     MethodEntry *methods;   /* sorted by type name, then method name */
@@ -723,6 +726,9 @@ struct Iron_BorrowSummaries {
     const Iron_Node *caller;
     int              caller_package;
     const char      *caller_file;
+    /* A global that holds functions -> what stands for them. */
+    CodeEntry *codes;
+    const Iron_Node **code_list;   /* stb_ds: the values, in program order */
 };
 
 static int cmp_methods(const void *a, const void *b) {
@@ -930,6 +936,155 @@ const Iron_Node *iron_borrow_function_value(const Iron_Node *e) {
     return NULL;
 }
 
+/* ── Functions held by globals (#3673) ───────────────────────────────────── */
+
+static bool holds_function(const Iron_Type *t, const void ***seen, int depth) {
+    if (!t) return false;
+    if (depth > 64) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC:     return true;
+        case IRON_TYPE_NULLABLE: return holds_function(t->nullable.inner, seen, depth + 1);
+        case IRON_TYPE_RC:       return holds_function(t->rc.inner, seen, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return holds_function(t->weak_rc.inner, seen, depth + 1);
+        case IRON_TYPE_PTR:      return holds_function(t->ptr.pointee, seen, depth + 1);
+        case IRON_TYPE_ARRAY:    return holds_function(t->array.elem, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (holds_function(t->tuple.elem_types[i], seen, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            if (!t->enu.decl || !t->enu.variant_payload_types) return false;
+            for (int v = 0; v < t->enu.decl->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    if (holds_function(t->enu.variant_payload_types[v][k], seen, depth + 1)) return true;
+            }
+            return false;
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (holds_function(t->object.elem, seen, depth + 1) ||
+                holds_function(t->object.elem2, seen, depth + 1)) return true;
+            if (!od) return false;
+            for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+                if ((*seen)[i] == (const void *)od) return false;
+            arrput(*seen, (const void *)od);
+            for (int i = 0; i < od->field_count; i++) {
+                const Iron_Field *f = (const Iron_Field *)od->fields[i];
+                if (f && f->kind == IRON_NODE_FIELD && holds_function(f->resolved_type, seen, depth + 1))
+                    return true;
+            }
+            return false;
+        }
+        default: return false;
+    }
+}
+
+bool iron_borrow_type_holds_function(const Iron_Type *t) {
+    const void **seen = NULL;
+    bool holds = holds_function(t, &seen, 0);
+    arrfree(seen);
+    return holds;
+}
+
+static void add_global_code(Iron_BorrowSummaries *table, const Iron_Node *d, Iron_Arena *arena) {
+    if (!d || (d->kind != IRON_NODE_VAL_DECL && d->kind != IRON_NODE_VAR_DECL)) return;
+    bool is_val = d->kind == IRON_NODE_VAL_DECL;
+    const Iron_ValDecl *vd = is_val ? (const Iron_ValDecl *)d : NULL;
+    const Iron_VarDecl *rd = is_val ? NULL : (const Iron_VarDecl *)d;
+    Iron_Node *init = is_val ? vd->init : rd->init;
+    if (!init) return;
+    bool holds = false;
+    for (int i = 0; !holds && i < (is_val && vd->binding_count ? vd->binding_count : 1); i++)
+        holds = iron_borrow_type_holds_function(iron_borrow_type_of_global(
+            d, !is_val ? rd->name : vd->binding_count ? vd->binding_names[i] : vd->name));
+    if (!holds) return;
+    Iron_FuncDecl *fd = BORROW_ARRAY(arena, Iron_FuncDecl, 1);
+    memset(fd, 0, sizeof(*fd));
+    fd->span = d->span;
+    fd->kind = IRON_NODE_FUNC_DECL;
+    fd->name = !is_val ? rd->name : vd->binding_count ? vd->binding_names[0] : vd->name;
+    if (!fd->name) fd->name = "_";
+    if (is_val && !vd->binding_count && init->kind == IRON_NODE_LAMBDA) {
+        const Iron_LambdaExpr *l = (const Iron_LambdaExpr *)init;
+        fd->params = l->params;
+        fd->param_count = l->param_count;
+        fd->body = l->body;
+        if (l->resolved_type && l->resolved_type->kind == IRON_TYPE_FUNC)
+            fd->resolved_return_type = l->resolved_type->func.return_type;
+    } else {
+        /* `{ val name = <the initializer> }` */
+        Iron_Block *b = BORROW_ARRAY(arena, Iron_Block, 1);
+        memset(b, 0, sizeof(*b));
+        b->span = d->span;
+        b->kind = IRON_NODE_BLOCK;
+        b->stmts = BORROW_ARRAY(arena, Iron_Node *, 1);
+        b->stmt_count = 1;
+        if (is_val) {
+            Iron_ValDecl *copy = BORROW_ARRAY(arena, Iron_ValDecl, 1);
+            *copy = *vd;
+            copy->is_global = false;
+            b->stmts[0] = (Iron_Node *)copy;
+        } else {
+            Iron_VarDecl *copy = BORROW_ARRAY(arena, Iron_VarDecl, 1);
+            *copy = *rd;
+            copy->is_global = false;
+            b->stmts[0] = (Iron_Node *)copy;
+        }
+        fd->body = (Iron_Node *)b;
+    }
+    Iron_BorrowSummary *s = iron_borrow_summary_default((const Iron_Node *)fd, arena);
+    if (!s) return;
+    hmput(table->entries, (const Iron_Node *)fd, s);
+    hmput(table->codes, d, (const Iron_Node *)fd);
+    arrput(table->code_list, (const Iron_Node *)fd);
+}
+
+const Iron_Node *const *iron_borrow_global_codes(const Iron_BorrowSummaries *table, int *count) {
+    *count = table ? (int)arrlen(table->code_list) : 0;
+    return table ? table->code_list : NULL;
+}
+
+const Iron_Node *iron_borrow_code_of_global(const Iron_BorrowSummaries *table, const Iron_Node *global) {
+    if (!table || !table->codes || !global) return NULL;
+    ptrdiff_t at;
+    CodeEntry *codes = table->codes;   /* read by several threads */
+    (void)hmgeti_ts(codes, global, at);
+    return at >= 0 ? codes[at].value : NULL;
+}
+
+/* The global `e` names, through local `val`s bound to one. */
+static const Iron_Node *named_global(const Iron_Node *e) {
+    for (int depth = 0; e && e->kind == IRON_NODE_IDENT && depth < 64; depth++) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        if (!d) return NULL;
+        if (d->kind == IRON_NODE_VAR_DECL) return ((const Iron_VarDecl *)d)->is_global ? d : NULL;
+        if (d->kind != IRON_NODE_VAL_DECL) return NULL;
+        const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+        if (vd->is_global) return d;
+        if (vd->binding_count) return NULL;
+        e = vd->init;
+    }
+    return NULL;
+}
+
+const Iron_Node *iron_borrow_global_code(const Iron_BorrowSummaries *table, const Iron_Node *e) {
+    return iron_borrow_code_of_global(table, named_global(e));
+}
+
+const Iron_Node *iron_borrow_global_callee(const Iron_BorrowSummaries *table, const Iron_Node *e) {
+    for (int depth = 0; depth < 64; depth++) {
+        const Iron_Node *g = named_global(e);
+        const Iron_ValDecl *vd = g && g->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)g : NULL;
+        if (!vd || vd->binding_count || !vd->init) return NULL;
+        if (vd->init->kind == IRON_NODE_LAMBDA) return iron_borrow_code_of_global(table, g);
+        const Iron_Node *f = iron_borrow_function_value(vd->init);
+        if (f) return f->kind == IRON_NODE_FUNC_DECL ? f : NULL;
+        e = vd->init;
+    }
+    return NULL;
+}
+
 const Iron_Node *iron_borrow_promised_function(const Iron_Node *e) {
     for (int depth = 0; e && depth < 64; depth++) {
         const Iron_Node *fn = iron_borrow_function_value(e);
@@ -1132,6 +1287,32 @@ bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_N
         if (what) *what = args[i];
         return true;
     }
+    return false;
+}
+
+bool iron_borrow_call_runs_any(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                               const Iron_Node *owner) {
+    const Iron_Node *what = NULL;
+    if (!iron_borrow_call_unfollowed(table, call, owner, &what)) return false;
+    if (!what || what == call || !iron_borrow_global_callee(table, what)) return true;
+    /* The function a global is bound to: one of the others the call is given
+     * may still be one nothing shows. */
+    Iron_Node **args = NULL;
+    int argc = 0;
+    if (call->kind == IRON_NODE_CALL) {
+        args = ((const Iron_CallExpr *)call)->args;
+        argc = ((const Iron_CallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_METHOD_CALL) {
+        args = ((const Iron_MethodCallExpr *)call)->args;
+        argc = ((const Iron_MethodCallExpr *)call)->arg_count;
+    } else if (call->kind == IRON_NODE_CONSTRUCT) {
+        args = ((const Iron_ConstructExpr *)call)->args;
+        argc = ((const Iron_ConstructExpr *)call)->arg_count;
+    }
+    for (int i = 0; i < argc; i++)
+        if (args[i] != what && iron_borrow_unfollowed_value(args[i], owner) &&
+            !iron_borrow_global_callee(table, args[i]))
+            return true;
     return false;
 }
 
@@ -1368,6 +1549,8 @@ static void free_summary_index(void *ctx) {
     Iron_BorrowSummaries *table = ctx;
     hmfree(table->entries);
     hmfree(table->views);
+    hmfree(table->codes);
+    arrfree(table->code_list);
 }
 
 Iron_BorrowSummary *iron_borrow_summary_mut(Iron_BorrowSummaries *table,
@@ -1717,6 +1900,7 @@ static void read_item(Hint *h, const char *s, size_t len) {
         char label[256];
         decl_label(&h->shape, label, sizeof(label));
         sum->unfollowed_call = iron_arena_strdup(h->arena, label, strlen(label));
+        sum->runs_any = true;
         return;
     }
     const char *open = memchr(s, '(', len);
@@ -2165,6 +2349,8 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
     table->caller = NULL;
     table->caller_package = 0;
     table->caller_file = NULL;
+    table->codes = NULL;
+    table->code_list = NULL;
     if (!program) return table;
 
     int total = program->decl_count + program->prelude_decl_count;
@@ -2226,5 +2412,6 @@ Iron_BorrowSummaries *iron_borrow_summaries_build(Iron_Program *program, Iron_Ar
         }
     }
     qsort(table->methods, (size_t)table->method_count, sizeof(MethodEntry), cmp_methods);
+    for (int i = 0; i < total; i++) add_global_code(table, program->decls[i], arena);
     return table;
 }
