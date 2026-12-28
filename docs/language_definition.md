@@ -3855,6 +3855,17 @@ the enclosing function the capabilities of that function or lambda body,
 and a call through a function value adds none. So a function that only
 calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
+<!-- unreleased -->
+An interface value has the blocks of every object that implements the
+interface, and a function value those of what it may have captured: of the
+values that the program's closures with as many parameters own. Both end
+with the value's owner, so a function that is only lent one, as a parameter
+that is not `var`, runs none of them by calling it or handing it on; it runs
+them when it copies the value, replaces one, or ends a list, an object or an
+optional that holds one. The stub of a library does not say what such a
+value from the library holds: with a library linked, ending a function value
+or a value of an interface the library declares counts as every capability.
+<!-- /unreleased -->
 
 Allocation is not a capability: nearly every function allocates.
 <!-- unreleased -->
@@ -10163,11 +10174,19 @@ it; a `--release` build never carries it.
 
 #### 6.9.14 Diagnostics for tools: `--format=json`
 
+<!-- unreleased -->
+`--format=json`, accepted by `iron check`, `iron build` and `iron test`,
+prints each diagnostic as a JSON object on a line of its own, for editors
+and coding agents. Section 10.7 has the format. A borrow-check error also
+has:
+<!-- /unreleased -->
+<!-- released:
 `iron check --format=json` prints the diagnostics on standard output as one
 JSON document instead of the text form, for editors and coding agents. Each
 diagnostic has its `severity`, its `code`, its `message` and `span`, and the
 `label`, `related` location, `note` and `help` of the text form. A
 borrow-check error also has:
+-->
 
 - `rule`, the rule it breaks (`B1` to `B5`, `B7`), and `function`, the
   function it is in;
@@ -10178,7 +10197,8 @@ borrow-check error also has:
   (`end`), and the later use (`use`), as far as they apply. For a list
   changed while it is iterated (6.9.7) the loan is the loop or the call that
   holds the list, and the change is the event that ends it;
-- `fixes`, the edits known to make the error go away. Every fix is applied
+- <!-- unreleased -->`fix` and `other_fixes`, the best edit known to make the error go away and the
+  others<!-- /unreleased --><!-- released: `fixes`, the edits known to make the error go away-->. Every fix is applied
   to the file in memory and the whole program is checked again, types
   included, so the functions whose results depend on the edited one's
   summary are checked too. A fix is listed only when the error is gone, no
@@ -10249,8 +10269,9 @@ check analyzes the whole program again. Only `--format=json`, `--emit-witness`
 and the language server look for fixes; a plain `iron check` does not.
 
 Lines and columns are 1-based and count bytes; the end of a span or an edit
-is exclusive, and an insertion has its end equal to its start. The document
-ends with the error and warning counts and `fixes`, how many candidate
+is exclusive, and an insertion has its end equal to its start. The <!-- unreleased -->last line
+has<!-- /unreleased --><!-- released: document
+ends with--> the error and warning counts and `fixes`, how many candidate
 fixes were tried, how many passed, and how many of those keep the
 program's behaviour (`keeps_behaviour`).
 
@@ -12359,6 +12380,45 @@ true 2 1024 -1
 true 3 5
 ```
 
+<!-- unreleased -->
+`Math.select_kth(xs: ViewMut[Int], k: Int) -> Int` finds the element that a
+full sort would put at index `k`, 0 for the smallest, without sorting. It
+works in place on a writable view: `scores.view_mut()` for a whole list,
+`scores.view_mut().slice(a, b)` for a part of one, with `k` counted from
+the start of the part. Afterwards `xs[k]` is the element it returns, no
+element before it is larger and no element after it is smaller. Any
+element of the view may move, and the order on each side of `k` is not
+specified; elements outside the view stay where they are. The same input
+always gives the same result and the same arrangement. To keep the
+original order, select from a copy.
+
+The result is an element of the data and never a value between two of
+them, as an interpolated percentile is. `k` outside `0 ..< xs.len()` is an
+index out of bounds panic, as for `xs[k]`, and so is every `k` of an empty
+view; nothing has moved then. The work grows with the length of the view on
+ordinary input, and with `n log n` at worst.
+
+```iron
+import math
+
+func main() {
+    var scores = [3, 10, 1, 7, 5, 9, 2, 8, 6, 4]
+    -- The score at index floor(0.9 n) of the sorted scores.
+    val k = Int(Math.floor(0.9 * Float(scores.len())))
+    val threshold = Math.select_kth(scores.view_mut(), k)
+    println("index {k}: {threshold}")
+    -- The second smallest of the first four; the last two do not move.
+    var part = [9, 1, 5, 3, 0, 7]
+    println("{Math.select_kth(part.view_mut().slice(0, 4), 1)} {part[4]} {part[5]}")
+}
+```
+
+```output
+index 9: 10
+3 0 7
+```
+<!-- /unreleased -->
+
 ### 9.5 `io` (import)
 
 Files, directories, paths and the standard streams, as functions on `IO`.
@@ -14324,7 +14384,9 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16). `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
+build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--format=json`,
+accepted by `iron check`, `build` and `test`, prints the diagnostics as
+JSON (section 10.7).<!-- /unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
 `warnings_as_errors` (section 10.2). `iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
@@ -14501,6 +14563,91 @@ frameworks it uses (AppKit, Foundation, CoreFoundation, CoreGraphics,
 IOKit, `libobjc`). A Linux cross build cannot use raylib, because a
 static executable cannot load the system's OpenGL; such a program is
 built on the target, natively.
+
+<!-- unreleased -->
+### 10.7 Diagnostics as JSON
+
+`--format=json` makes `iron check`, `iron build` and `iron test`, and the
+same commands of `ironc`, print their diagnostics for a program to read
+instead of as text (`--format=text`, the default): one JSON object per line
+on standard output, in the order of the text form. The last line gives the
+totals and whether the command succeeded. Everything else goes to standard
+error: the status lines of `iron`, what the tests print, and the messages
+that are not about a place in the source and have no code (a file that
+cannot be read, a flag that does not exist, a program without `main`, an
+error of the C compiler or the linker).
+
+```text
+$ iron check --format=json
+{"schema_version": 1, "type": "diagnostic", "code": "E0200", "severity": "error", "message": "undefined identifier 'totl'", "file": "src/main.iron", "span": {"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19}, "label": null, "notes": [{"kind": "help", "message": "did you mean 'total'?", "span": null}], "fix": {"kind": "replace", "title": "Replace with 'total'", "preferred": true, "effect": null, "behaviour": null, "order": null, "cost": 0, "edits": [{"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19, "new_text": "total"}]}, "other_fixes": [], "explain": "iron explain E0200"}
+{"schema_version": 1, "type": "summary", "success": false, "errors": 1, "warnings": 0, "fixes": {"tried": 0, "verified": 0, "keeps_behaviour": 0}, "tests": null}
+```
+
+Every line has:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | the version of the format, `1`. It goes up when a field is taken away or changes its meaning; a new field does not raise it, so ignore the fields you do not know |
+| `type` | `"diagnostic"`, or `"summary"` for the last line |
+
+A diagnostic has:
+
+| Field | Meaning |
+|---|---|
+| `code` | the code as section 11 lists it: `"E0377"`, `"W0613"` |
+| `severity` | `"error"`, `"warning"` or `"note"` |
+| `message` | the first line of the text form, without the code |
+| `file` | the file, as the text form names it; in a package, relative to its root |
+| `span` | the place, or `null` when the diagnostic is about a file as a whole |
+| `label` | what the text form writes under the place, or `null` |
+| `notes` | the secondary lines, in order: each has a `kind` (`"related"` for another place the message refers to, `"note"`, `"help"`), a `message`, and a `span`, `null` when the line is not about a place of its own |
+| `fix` | the best edit the compiler knows for this diagnostic, or `null` |
+| `other_fixes` | the other edits it knows, best first; one of them replaces `fix`, they are not applied together |
+| `explain` | the command that prints the entry of the code |
+| `rule`, `function`, `path` | of a borrow-check error only (section 6.9.14) |
+| `witness` | with `--emit-witness` only, of a borrow-check error (section 6.9.17) |
+
+A span has `file`, `line`, `col`, `end_line` and `end_col`. Lines and
+columns start at 1, columns count bytes, and the end is exclusive.
+`char_col` and `end_char_col` are the same two columns counted in characters
+(Unicode code points); they are `null` when the line is not in the source
+that was compiled.
+
+A fix has:
+
+| Field | Meaning |
+|---|---|
+| `kind` | what sort of edit it is: `"replace"`, `"insert"`, `"remove"`, or a kind of section 6.9.14 |
+| `title` | the edit in a few words |
+| `preferred` | whether it can be applied without choosing: the obvious one, and one that keeps the program's behaviour |
+| `edits` | the edits to apply together: each has the fields of a span, the text it replaces, and `new_text`, the text to put there. An insertion has its end equal to its start |
+| `effect`, `behaviour`, `order`, `cost` | what a verified fix of a borrow-check error changes (section 6.9.14); `null`, and `0` for `cost`, for the other fixes |
+
+These are the quick fixes the language server offers for the same
+diagnostic. A fix of a borrow-check error was checked by analyzing the
+edited program; the others are made from the diagnostic and its line, so
+check the program again after applying one.
+
+The last line has:
+
+| Field | Meaning |
+|---|---|
+| `success` | whether the command succeeded: `true` when the exit status is 0 |
+| `errors`, `warnings` | how many diagnostics of each severity were printed. A command can fail with `errors` at 0: a warning under `--warnings-as-errors`, a failed test, or a message on standard error |
+| `fixes` | the borrow checker's candidate fixes: how many were `tried`, how many were `verified`, how many of those `keeps_behaviour` |
+| `tests` | `null`, or for `iron test` that ran its tests, how many `passed`, `failed` and were `filtered_out` |
+
+The last line is printed also when the command fails before it reads the
+program. When it is missing, the compiler itself was stopped: do not take
+the lines before it as the whole answer.
+
+A run-time stop is not a diagnostic of the compiler and is not part of this
+format: a program that panics, or a test that fails, reports it on standard
+error (with `IRON_PANIC_FORMAT=json`, as JSON of its own, section 6.9.13).
+`iron run` does not accept `--format=json`, since its standard output is the
+program's. `--why` and `--why-summary` (section 6.9.15) with `--format=json`
+print one JSON object of their own.
+<!-- /unreleased -->
 
 ---
 
