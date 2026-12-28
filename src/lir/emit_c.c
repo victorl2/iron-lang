@@ -17702,6 +17702,20 @@ static bool emit_param_is_value(IronLIR_Func *fn, int i) {
            !(fn->is_mut_receiver_method && i == 0);
 }
 
+static bool emit_func_calls_itself(IronLIR_Func *fn) {
+    if (fn->is_extern || !fn->name) return false;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_CALL) continue;
+            const char *callee = emit_direct_callee_name(fn, in);
+            if (callee && strcmp(callee, fn->name) == 0) return true;
+        }
+    }
+    return false;
+}
+
 /* Whether LLVM may turn the calls that `fn` makes to itself into a loop (see
  * IRON_NO_TRE in iron_runtime.h). It must not when an argument is a struct
  * that clang passes in memory (`byval`). Of the targets Iron has, x86-64
@@ -17716,18 +17730,7 @@ static bool emit_param_is_value(IronLIR_Func *fn, int i) {
  *
  * AArch64 and 64-bit Windows give the address of a copy, not `byval`. */
 static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
-    if (fn->is_extern || !fn->name) return EMIT_TRE_ALLOWED;
-    bool calls_itself = false;
-    for (int bi = 0; bi < fn->block_count && !calls_itself; bi++) {
-        IronLIR_Block *blk = fn->blocks[bi];
-        for (int ii = 0; ii < blk->instr_count && !calls_itself; ii++) {
-            IronLIR_Instr *in = blk->instrs[ii];
-            if (in->kind != IRON_LIR_CALL) continue;
-            const char *callee = emit_direct_callee_name(fn, in);
-            calls_itself = callee && strcmp(callee, fn->name) == 0;
-        }
-    }
-    if (!calls_itself) return EMIT_TRE_ALLOWED;
+    if (!emit_func_calls_itself(fn)) return EMIT_TRE_ALLOWED;
 
     /* (A result returned in memory takes an integer register.) */
     int ints = 1, floats = 0;
@@ -17757,7 +17760,7 @@ static EmitTre emit_func_tre(IronLIR_Func *fn, EmitCtx *ctx) {
 /* The layouts emit_func_tre relied on, checked by the C compiler: a struct
  * that grows without it must stop the build, not bring the fault back. */
 static void emit_tre_layout_checks(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx) {
-    if (emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
+    if (!emit_func_calls_itself(fn) || emit_func_tre(fn, ctx) == EMIT_TRE_FORBIDDEN) return;
     for (int i = 0; i < fn->param_count; i++) {
         const Iron_Type *pt = fn->params[i].type;
         EmitSmallLayout l;
