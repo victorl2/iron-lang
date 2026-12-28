@@ -54,6 +54,10 @@ typedef struct {
     /* The capabilities of the package's functions (analyzer/caps.h), for
      * `--report-caps`. Arena-owned; NULL when analysis stopped before. */
     struct Iron_CapsResult *caps;
+    /* What the functions of the package may allocate and what may stop
+     * them, for `--report-allocs` and `--report-panics` (analyzer/may.h).
+     * Arena-owned; NULL unless iron_may_request asked for it. */
+    struct Iron_MayResult *may;
 } Iron_AnalyzeResult;
 
 /* Run the complete semantic analysis pipeline on the given program:
