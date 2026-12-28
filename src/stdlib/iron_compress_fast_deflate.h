@@ -868,6 +868,8 @@ static uint8_t *cz_deflate(const uint8_t *data, size_t len, int level, uint8_t *
     memset(z->head, 0, ((size_t)1 << bits) * sizeof(uint16_t));
     cz_mark(z, 0);
     cz_learn_first(z, data, len);
+    /* A link reads eight bytes: none starts later than this. */
+    const size_t links_end = len < 8 ? 0 : len - 8;
     size_t at = 0;
     for (size_t from = 0; from < len; from += CZ_PART) {
         size_t n = len - from < CZ_PART ? len - from : CZ_PART;
@@ -880,16 +882,15 @@ static uint8_t *cz_deflate(const uint8_t *data, size_t len, int level, uint8_t *
                 z->linked = from > CZ_WINDOW ? from - CZ_WINDOW : 0;
             }
         }
-        size_t linked = len - from <= 8 ? 0 : len - from - 8 < n ? len - from - 8 : n;
+        size_t linked = links_end <= from ? 0 : links_end - from < n ? links_end - from : n;
         if (at < from + n) {
-            cz_link(z, data, from + linked);
+            cz_link(z, data, links_end < from ? links_end : from + linked);
             cz_lay_out(z, from, linked);
             cz_make_prices(z);
             if (from >= CZ_WINDOW + 8) cz_plan_inner(z, data, len, from, n, linked);
             else cz_plan_edge(z, data, len, from, n, linked);
             if (CZ_TOKENS - z->tokens < 2 * CZ_PART) cz_put_blocks(z, data, at, false);
-            size_t next = len < 8 ? 0 : len - 8;
-            if (next > from + n + CZ_PART) next = from + n + CZ_PART;
+            size_t next = links_end < from + n + CZ_PART ? links_end : from + n + CZ_PART;
             at = cz_follow(z, data, at, from, from + n, next);
             cz_learn(z);
         }
