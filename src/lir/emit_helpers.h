@@ -17,10 +17,10 @@
 #include "util/strbuf.h"
 #include "util/arena.h"
 #include "analyzer/iface_collect.h"
+#include "lir/self_calls.h"
 #include "analyzer/types.h"
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
-#include "lir/self_calls.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
