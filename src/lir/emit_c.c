@@ -5473,6 +5473,11 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         snprintf(body, sizeof(body),
                  "if (((%s *)p)->has_value) iron_rc_release((void *)((%s *)p)->value);", tc, tc);
     } else if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded) {
+        /* (`Box[[Node]]` in Node: the functions of the list come after the
+         * struct of its element. The list of an interface comes first.) */
+        if (t->array.elem && t->array.elem->kind != IRON_TYPE_INTERFACE &&
+            emit_type_waits_for_union(ctx, t->array.elem))
+            snprintf(proto, sizeof(proto), "IRON_ARCHIVE_LOCAL void %s_free(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_free((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_ARRAY && t->array.is_bounded &&
                bvec_needs_glue(ctx, t, false)) {
@@ -5484,6 +5489,7 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         snprintf(proto, sizeof(proto), "static void %s_drop(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_ENUM && enum_needs_glue(ctx, t, false)) {
+        snprintf(proto, sizeof(proto), "static void %s_drop(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_TUPLE && tuple_needs_glue(ctx, t, false)) {
         /* A tuple that owns something: a map's value `([Int], Int)` (the

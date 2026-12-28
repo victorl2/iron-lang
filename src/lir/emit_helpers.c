@@ -1185,8 +1185,11 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
      * lifted_funcs for helpers — forward-reference is safe). */
     iron_strbuf_appendf(&ctx->struct_bodies,
         "/* Phase 25 UNCK-01/02: Box[%s] per-T synthesis */\n"
-        "typedef struct { Iron_FatPtr inner; } %s;\n",
-        elem_c, struct_name);
+        "typedef struct { Iron_FatPtr inner; } %s;\n"
+        /* (called by the drop of a value that holds a box of its own type,
+         * `Box[Node]` in Node, which comes first, #2868) */
+        "static void %s_free(%s *box);\n",
+        elem_c, struct_name, struct_name, struct_name);
 
     /* Phase 37 (4.3 Box completion): a Box[T] owning a droppable T must run
      * T's destructor before releasing the heap cell — on the explicit
@@ -1196,6 +1199,11 @@ void emit_ensure_box(EmitCtx *ctx, const Iron_Type *elem_type) {
      * the rc arm below stays defensive-correct should that ever loosen. */
     bool box_elem_drop = emit_container_elem_drop_need(ctx, elem_type);
     if (box_elem_drop) emit_container_elem_ensure_dtor(ctx, elem_type, elem_c);
+    /* (the destructor being written may be what asked for this box) */
+    if (box_elem_drop && elem_type->kind == IRON_TYPE_OBJECT &&
+        strcmp(elem_type->object.decl->name, "FileHandle") != 0)
+        iron_strbuf_appendf(&ctx->struct_bodies, "static void %s_drop(%s *self);\n",
+                            elem_c, elem_c);
 
     /* Emit helpers into lifted_funcs (NOT struct_bodies — Pitfall 3). */
     iron_strbuf_appendf(&ctx->lifted_funcs,
@@ -2788,6 +2796,7 @@ void emit_ensure_copy_fixup(EmitCtx *ctx, const char *obj_c_name,
 
     for (int i = 0; i < od->field_count; i++) {
         Iron_Type *ft = emit_field_type((Iron_Field *)od->fields[i]);
+        if (ft) (void)emit_type_to_c(ft, ctx);   /* as in emit_ensure_drop */
         if (ft && ft->kind == IRON_TYPE_INTERFACE) emit_ensure_iface_glue(ctx, ft, false);
         if (emit_type_is_bvec(ft)) emit_ensure_bvec_glue(ctx, ft, false);
         if (ft && ft->kind == IRON_TYPE_NULLABLE) emit_ensure_optional_glue(ctx, ft, false);
@@ -5575,6 +5584,10 @@ void emit_ensure_drop(EmitCtx *ctx, const char *obj_c_name,
      * Check via od_has_drop_lir — methods are LIR top-level functions, NOT od->methods. */
     for (int i = 0; i < od->field_count; i++) {
         Iron_Type *ft = emit_field_type((Iron_Field *)od->fields[i]);
+        /* What the type of the field brings with it comes now, not while
+         * the function is being written: the glue of a `Box[B]` whose B
+         * holds a `Box` of this type (#2868). */
+        if (ft) (void)emit_type_to_c(ft, ctx);
         if (ft && ft->kind == IRON_TYPE_INTERFACE) {
             emit_ensure_iface_glue(ctx, ft, true);
             continue;
