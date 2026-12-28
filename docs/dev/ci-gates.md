@@ -23,7 +23,7 @@ Quoting CONTEXT §D-11 verbatim:
 
 | Event | What runs |
 |---|---|
-| Pull request | `quick` only (`.github/workflows/quick.yml`), on a GitHub-hosted runner, at most ten minutes |
+| Pull request | `quick` only (`.github/workflows/quick.yml`), on a GitHub-hosted runner, at most 15 minutes |
 | Push to `main` | Delivery only: the development build of `release.yml` and its publication, the site (`pages.yml`), and what follows a Release run (`recover-development-release.yml`, `publish-extension.yml`) |
 | By hand | Any test workflow, with its whole suite; Full CI (`full-ci.yml`) starts all of them |
 | Release | Full CI on the commit to release, then the published release runs `release.yml` with its own `test` job and package checks ([release-runbook.md](release-runbook.md)) |
@@ -106,7 +106,7 @@ selection of their own.
 
 Every pull request runs the quick subset: the check `quick` of the workflow
 `Quick` (`.github/workflows/quick.yml`, since #1791), on a GitHub-hosted
-Linux runner, with a job limit of ten minutes. The subset is held to five
+Linux runner, with a job limit of 15 minutes. The subset is held to five
 minutes by its record (`test_quick_budget`); the run being checked fails
 only when its tests took more than twice their recorded time (#2104).
 That ratio is the one comparison with a time left in what a pull request
