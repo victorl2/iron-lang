@@ -1,0 +1,15 @@
+-- #3639: `Bag.grow(bag, v)` is `bag.grow(v)`, in every build: it grows the
+-- list whose view it was given and then reads the view.
+object Bag {
+    var xs: [Int]
+    init() { self.xs = [41, 42] }
+    func grow(v: View[Int]) -> Int {
+        for i in range(5000) { self.xs.push(i) }
+        return v[0]
+    }
+}
+
+func main() {
+    var bag = Bag()
+    println("{Bag.grow(bag, bag.xs.view())}")
+}

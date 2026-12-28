@@ -77,7 +77,8 @@ Areas:
               every function is stamped `verified` fails (pf_borrow.py,
               docs/dev/BORROW-CHECK.md). PF_BORROW_COUNT and PF_BORROW_SEED
               replace COUNT and SEED (the long mode); --reduce shrinks a
-              disagreement
+              disagreement. With PF_BORROW_NAMED=1 the same programs call
+              the methods of their `Hub` through its type (#3635)
 
     prog_fuzz.py AREA IRONC OUTDIR SEED [COUNT] [--valgrind | --helgrind [RTDIR] |
                  --drd [RTDIR] | --asan RTDIR | --tsan RTDIR | --opts] [--runs N]
@@ -730,6 +731,9 @@ def _borrow_job(a):
     try:
         g = make_gen('borrow', seed)
         src = g.render()
+        if os.environ.get('PF_BORROW_NAMED'):
+            src = pf_borrow.named_calls(src)
+            g.render = lambda: src
     except RuntimeError as e:
         return seed, {'status': 'nogen', 'detail': str(e)}
     build = (lambda src_, d_, exe_: asan_build(ironc, src_, d_, exe_, rtlib, 'plain')) \

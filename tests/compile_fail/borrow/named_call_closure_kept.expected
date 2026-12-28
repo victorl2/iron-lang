@@ -1,0 +1,1 @@
+error[E0376]: the `var` parameter `store` still borrows from `gain` when the function returns, and its final value is the caller's

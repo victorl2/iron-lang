@@ -1,0 +1,40 @@
+-- #3635: the correct neighbours of a method named through its type: a
+-- closure that is run and not kept, one kept by a local that ends with what
+-- it borrows, a view of another list, a view read before the change.
+object Gain {
+    var level: Int
+    init(level: Int) { self.level = level }
+}
+object Store {
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+    func keep(cb: func() -> Void) { self.f = cb }
+    readonly func ran(cb: func() -> Int) -> Int { return cb() + 1 }
+}
+object Bag {
+    var xs: [Int]
+    init() { self.xs = [41, 42] }
+    func add(k: Int) { self.xs.push(k) }
+    func grow(v: View[Int]) -> Int {
+        for i in range(100) { self.xs.push(i) }
+        return v[0]
+    }
+}
+
+//iron:borrow
+func main() {
+    var gain = Gain(3)
+    val g: *Gain = gain
+    var store = Store(func() { println("none") })
+    println("{Store.ran(store, func() -> Int { return g.level })}")
+    Store.keep(store, func() { println("{g.level}") })
+    store.f()
+    var bag = Bag()
+    var other = Bag()
+    println("{Bag.grow(other, bag.xs.view())}")
+    for x in bag.xs { Bag.add(other, x) }
+    val first = bag.xs.view()
+    println("{first[0]}")
+    Bag.add(bag, 1)
+    println("{bag.xs.len()} {other.xs.len()}")
+}

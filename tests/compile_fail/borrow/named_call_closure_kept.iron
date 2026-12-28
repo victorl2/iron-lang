@@ -1,0 +1,24 @@
+-- #3635: `Store.keep(store, cb)` is `store.keep(cb)`: the closure it keeps
+-- borrows from a local of the caller.
+object Gain {
+    var level: Int
+    init() { self.level = 1 }
+}
+object Store {
+    var f: func() -> Void
+    init(f: func() -> Void) { self.f = f }
+    func keep(cb: func() -> Void) { self.f = cb }
+}
+
+//iron:borrow
+func install(var store: Store) {
+    var gain = Gain()
+    val g: *Gain = gain
+    Store.keep(store, func() { println("{g.level}") })
+}
+
+func main() {
+    var store = Store(func() { println("none") })
+    install(store)
+    store.f()
+}
