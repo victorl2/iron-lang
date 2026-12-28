@@ -1,0 +1,14 @@
+-- B3 (#3081): the same with the change made by an argument that is evaluated
+-- after the element was lent.
+func s(i: Int) -> String { return "s{i}" }
+func text_of(t: String, n: Int) -> View[UInt8] { return t.bytes() }
+func turned(var q: [String]) -> Int {
+    q.reverse()
+    return 1
+}
+//iron:borrow
+func main() {
+    var l = [s(1), s(2)]
+    val v = text_of(l[0], turned(l))
+    println("{v[1]}")
+}

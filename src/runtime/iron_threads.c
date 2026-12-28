@@ -76,7 +76,7 @@ typedef struct {
     void           *arg;
     Iron_PoolWait  *wait;  /* optional — Iron_pool_submit_wait binds this */
     Iron_PoolGroup *group; /* optional — Iron_pool_submit_group binds this */
-    void           *lent;  /* a task without a handle: its starter's lent bytes (#3029) */
+    void           *lent;  /* a task without a handle: what its starter told (iron_lent_tell) */
     uint64_t        ticket; /* which submit it is: Iron_pool_mark_leaked names it */
 } Iron_WorkItem;
 
@@ -124,9 +124,9 @@ struct Iron_Pool {
     Iron_PoolRunning *running;     /* elastic: what the workers are running */
     uint64_t         last_ticket;  /* of the newest submit */
 
-    /* What the thread that opened the pool was lent then (#3029), or NULL:
-     * a task of the pool that writes there says so here, for the thread
-     * that ends the pool and waits for it. */
+    /* What the tasks of the pool that are done tell whoever ends the pool
+     * and so waits for them (iron_lent_told_add, under `lock`), or NULL.
+     * Only the program's own pools end. */
     void            *lent;
 };
 
@@ -317,6 +317,29 @@ static Iron_WorkItem pool_take_queued_locked(Iron_Pool *pool, int k) {
  * caller must not run queued tasks on its thread. */
 static _Thread_local Iron_Pool *current_worker_pool;
 
+/* What a task of `pool` that is done tells who ends the pool; `told` is
+ * given up. */
+static void pool_lent_add(Iron_Pool *pool, void *told) {
+    if (!told) return;
+    IRON_MUTEX_LOCK(pool->lock);
+    iron_lent_told_add(&pool->lent, told);
+    IRON_MUTEX_UNLOCK(pool->lock);
+}
+
+/* A task with a handle and a turn of a parallel `for` say themselves what
+ * they were given and what they have to tell. */
+static void pool_item_run(Iron_Pool *pool, Iron_WorkItem *item) {
+    if (item->fn == run_pool_handle || item->group) {
+        item->fn(item->arg);
+        return;
+    }
+    IronLentTask was = iron_lent_task_begin(item->lent, false);
+    item->fn(item->arg);
+    void *told = iron_lent_task_end(was, item->lent);
+    if (pool_is_own(pool)) pool_lent_add(pool, told);
+    else iron_lent_told_free(told);
+}
+
 /* Worker thread entry point (fixed-size pools) */
 static void *pool_worker(void *arg) {
     Iron_Pool *pool = (Iron_Pool *)arg;
@@ -354,13 +377,7 @@ static void *pool_worker(void *arg) {
 
         /* Execute the work item (a named task renames the thread) */
         if (item.fn != run_pool_handle) iron_thread_set_name(pool->name);
-        const void *lent_was = item.lent ? iron_lent_ranges_take(item.lent) : NULL;
-        item.fn(item.arg);
-        if (item.lent) {
-            iron_lent_ranges_take(lent_was);
-            iron_lent_ranges_pass(item.lent, pool->lent);
-            iron_lent_ranges_free(item.lent);
-        }
+        pool_item_run(pool, &item);
         if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         if (item.wait) {
             /* Treat ordinary submit on fixed pool as "worker finished the
@@ -451,9 +468,12 @@ static void pool_start_locked(Iron_Pool *pool) {
 uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
     iron_elem_pins_share();
     if (!pool || !fn) return 0;
-    /* (a task with a handle carries its own; one nobody can wait for has
-     * nobody to tell) */
-    void *lent = pool->lent && fn != run_pool_handle ? iron_lent_ranges_share_task() : NULL;
+    /* (a task with a handle carries its own) */
+    void *lent = NULL;
+    if (fn != run_pool_handle) {
+        (void)iron_lent_awaited_take();
+        lent = iron_lent_tell();
+    }
 
     IRON_MUTEX_LOCK(pool->lock);
 
@@ -802,7 +822,7 @@ static void *pool_worker_elastic(void *arg) {
         IRON_MUTEX_UNLOCK(pool->lock);
 
         /* Execute the work item (a named task renames the thread) */
-        item.fn(item.arg);
+        pool_item_run(pool, &item);
         if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
         iron_thread_set_name(pool->name);
         if (item.wait) {
@@ -1086,18 +1106,19 @@ static void destroy_unread_task(Iron_Handle *h) {
 
 static void *handle_thread_fn(void *arg) {
     Iron_Handle *h = (Iron_Handle *)arg;
-    bool own_pool = pool_is_own(h->pool);
+    Iron_Pool *pool = h->pool;
+    bool own_pool = pool_is_own(pool);
 
-    /* The task asks about the bytes the code that started it was lent
-     * (#3029). */
-    IronLentTask lent_was = iron_lent_task_begin(h->lent);
+    /* The task asks about the bytes the code that started it was lent, and
+     * tells who waits for it what it wrote there (#3029). */
+    IronLentTask lent_was = iron_lent_task_begin(h->lent, h->lent_stop);
     RunningTask self = {h, running_task};
     running_task = &self;
     if (h->result_fn) h->result_fn(h->arg, h);
     else h->fn(h->arg);
     running_task = self.outer;
-    iron_lent_task_end(lent_was);
-    if (h->pool && h->pool->lent) iron_lent_ranges_pass(h->lent, h->pool->lent);
+    h->lent = iron_lent_task_end(lent_was, h->lent);
+    if (own_pool) pool_lent_add(pool, iron_lent_told_again(h->lent));
 
     /* The task has ended once nothing of it can run any more (#1929):
      * before the code that waits for it is woken, or, when the task has
@@ -1105,7 +1126,13 @@ static void *handle_thread_fn(void *arg) {
      * block may read a global). */
     iron_sched_point();
     if (task_state_add(h, TASK_FINISHING) & TASK_ABANDONED) {
+        /* (the pool waits for the `drop` of the result as well) */
+        lent_was = iron_lent_task_begin(h->lent, false);
+        void *lent = iron_lent_told_again(h->lent);
         destroy_unread_task(h);
+        lent = iron_lent_task_end(lent_was, lent);
+        if (own_pool) pool_lent_add(pool, lent);
+        else iron_lent_told_free(lent);
         task_end(own_pool);
         return NULL;
     }
@@ -1130,20 +1157,20 @@ uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers) {
     char *owned_name = malloc(bytes);
     if (!owned_name) iron_oom_abort("worker pool name");
     memcpy(owned_name, name, bytes);
-    Iron_Pool *pool = Iron_pool_create(owned_name, (int)workers);
-    if (pool) pool->lent = iron_lent_ranges_share_task();
-    return (uint8_t *)pool;
+    return (uint8_t *)Iron_pool_create(owned_name, (int)workers);
 }
 
 void IronWorkerPoolClose(uint8_t *handle) {
     if (!handle) return;
     Iron_Pool *pool = (Iron_Pool *)handle;
     const char *name = pool->name;
-    void *lent = pool->lent;
     Iron_pool_barrier(pool);
+    void *lent = pool->lent;                /* (every task is done) */
     Iron_pool_destroy(pool);
     free((void *)name);
-    iron_lent_ranges_unshare(lent);
+    bool stop = iron_lent_learn(lent);
+    iron_lent_told_free(lent);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_TASK);
 }
 
 static void run_pool_handle(void *work) {
@@ -1162,7 +1189,8 @@ static Iron_Handle *handle_start(Iron_Pool *pool, void (*fn)(void *),
     h->fn = fn;
     h->result_fn = result_fn;
     h->arg = pass_handle ? h : arg;
-    h->lent = iron_lent_ranges_share_task();
+    h->lent_stop = iron_lent_awaited_take();
+    h->lent = iron_lent_tell();
     task_begin(pool_is_own(pool));
     if (pool) {
         Iron_pool_submit(pool, run_pool_handle, h);
@@ -1212,7 +1240,7 @@ void Iron_handle_wait(Iron_Handle *handle) {
 
 void Iron_handle_destroy(Iron_Handle *handle) {
     if (!handle) return;
-    iron_lent_ranges_free(handle->lent);
+    iron_lent_told_free(handle->lent);
     if ((task_state(handle) & TASK_BY_WAITER) &&
         !(task_state_add(handle, TASK_FREED) & TASK_UNQUEUED)) return;
     free(handle);
@@ -1222,8 +1250,9 @@ void *iron_future_await(Iron_Handle *handle) {
     if (!handle) return NULL;
     Iron_handle_wait(handle);       /* blocks until done, joins thread */
     void *result = handle->result;  /* capture before destroy */
-    iron_lent_ranges_joined(handle->lent);
+    bool stop = iron_lent_learn(handle->lent);
     Iron_handle_destroy(handle);    /* free mutex/cond/handle */
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_TASK);
     return result;
 }
 
@@ -1262,8 +1291,9 @@ static void drop_ticket(void *value) {
         return;
     }
     Iron_handle_wait(h);
-    iron_lent_ranges_joined(h->lent);
+    bool stop = iron_lent_learn(h->lent);   /* as an `await` does */
     destroy_unread_task(h);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_TASK);
 }
 
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle) {
@@ -1308,6 +1338,17 @@ struct Iron_Channel {
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
     iron_atomic_u64 refs;       /* the owner's and each spawned task's */
+    /* Beside each place of `ring` (#3088): with an item, what its sender
+     * told (iron_lent_tell); in a free place, what the task that took the
+     * item out told, for the one that sends into it next, which could not
+     * have gone on before. NULL until somebody tells something. The second
+     * holds only between two: with one more task at either end, whose place
+     * became free is a matter of speed (two workers that report on one
+     * channel do not wait for each other). `sender` and `receiver` are the
+     * first ones (iron_lent_self), `more` says that there was another. */
+    void          **lent;
+    uint64_t        sender, receiver;
+    bool            more;
 };
 
 /* A capacity below 1, or above what the ring's `int` indexes can count, is
@@ -1335,6 +1376,10 @@ Iron_Channel *Iron_channel_create(int capacity) {
     ch->head     = 0;
     ch->tail     = 0;
     ch->count    = 0;
+    ch->lent     = NULL;
+    ch->sender   = 0;
+    ch->receiver = 0;
+    ch->more     = false;
     IRON_ATOMIC_U64_INIT(ch->refs, 1);
 
     IRON_MUTEX_INIT(ch->lock);
@@ -1354,6 +1399,33 @@ static IRON_NORETURN void channel_gone(const char *what) {
     abort();
 }
 
+/* This thread goes on from what stands beside the place `at` and leaves
+ * there what it knows then. Called with the lock held; answers whether the
+ * program stops, for the caller to do once it has let go of the lock. */
+static bool channel_lent(Iron_Channel *ch, int at, bool sends) {
+    bool stop = false;
+    void *was = ch->lent ? ch->lent[at] : NULL;
+    if (was && !(sends && ch->more)) stop = iron_lent_learn(was);
+    void *told = sends || !ch->more ? iron_lent_tell() : NULL;
+    if (told && !ch->lent) {
+        ch->lent = (void **)calloc((size_t)ch->capacity, sizeof(void *));
+        if (!ch->lent) iron_oom_abort("iron_threads.c:channel_lent");
+    }
+    if (ch->lent) ch->lent[at] = told;
+    iron_lent_told_free(was);
+    return stop;
+}
+/* (no bounds, no entry: nothing to say, as in most programs) */
+#define CHANNEL_LENT(ch, at, sends) \
+    (((ch)->lent || iron_lent_range_span != 0) && channel_lent((ch), (at), (sends)))
+
+static void channel_party(Iron_Channel *ch, uint64_t *first) {
+    uint64_t self = iron_lent_self();
+    if (*first == self) return;
+    if (*first == 0) *first = self;
+    else ch->more = true;
+}
+
 void Iron_channel_send(Iron_Channel *ch, void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
@@ -1361,11 +1433,14 @@ void Iron_channel_send(Iron_Channel *ch, void *item) {
         iron_sched_why("room in a full channel (send)", NULL);
         IRON_COND_WAIT(ch->not_full, ch->lock);
     }
+    channel_party(ch, &ch->sender);
+    bool stop = CHANNEL_LENT(ch, ch->tail, true);
     ch->ring[ch->tail] = item;
     ch->tail = (ch->tail + 1) % ch->capacity;
     ch->count++;
     IRON_COND_SIGNAL(ch->not_empty);
     IRON_MUTEX_UNLOCK(ch->lock);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
 }
 
 void *Iron_channel_recv(Iron_Channel *ch) {
@@ -1375,11 +1450,14 @@ void *Iron_channel_recv(Iron_Channel *ch) {
         iron_sched_why("an item in an empty channel (recv)", NULL);
         IRON_COND_WAIT(ch->not_empty, ch->lock);
     }
+    channel_party(ch, &ch->receiver);
+    bool stop    = CHANNEL_LENT(ch, ch->head, false);
     void *item   = ch->ring[ch->head];
     ch->head     = (ch->head + 1) % ch->capacity;
     ch->count--;
     IRON_COND_SIGNAL(ch->not_full);
     IRON_MUTEX_UNLOCK(ch->lock);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
     return item;
 }
 
@@ -1390,11 +1468,14 @@ bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
         IRON_MUTEX_UNLOCK(ch->lock);
         return false;
     }
+    channel_party(ch, &ch->receiver);
+    bool stop = CHANNEL_LENT(ch, ch->head, false);
     *out     = ch->ring[ch->head];
     ch->head = (ch->head + 1) % ch->capacity;
     ch->count--;
     IRON_COND_SIGNAL(ch->not_full);
     IRON_MUTEX_UNLOCK(ch->lock);
+    if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
     return true;
 }
 
@@ -1426,6 +1507,8 @@ void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
         if (box && elem_drop) elem_drop(box);
         free(box);
     }
+    for (int i = 0; ch->lent && i < ch->capacity; i++) iron_lent_told_free(ch->lent[i]);
+    free(ch->lent);
     free(ch->ring);
     IRON_MUTEX_DESTROY(ch->lock);
     IRON_COND_DESTROY(ch->not_full);

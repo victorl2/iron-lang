@@ -35,4 +35,37 @@ printf '# t\n\n<!-- doctest-expect-error: E0384 -->\n%s\n' "${caps_block}" > "${
 out="$(cd "${SRC}" && MD_FILE="${work}/good.md" bash scripts/test_doc_examples.sh "${IRON}" 2>&1)" ||
     { echo "${out}"; fail "the E0384 example does not fail with E0384"; }
 
+# expect-warning builds, runs and wants the code; expect-stop wants a program
+# that builds and then stops with the text; doctest-flags reach the compiler.
+run() { (cd "${SRC}" && MD_FILE="$1" bash scripts/test_doc_examples.sh "${IRON}" 2>&1); }
+unused='```iron
+func f() -> Result[Int, String] { return Result.Ok(1) }
+func main() { f() }
+```'
+stops='```iron
+func main() {
+    val xs = [1, 2]
+    println("{xs[xs.len()]}")
+}
+```'
+quiet='```iron
+func main() { println("x") }
+```'
+extern='```iron
+extern func llabs(x: Int) -> Int
+func main() { println("{llabs(-5)}") }
+```'
+printf '# t\n\n<!-- doctest-expect-warning: W0620 -->\n%s\n\n<!-- doctest-expect-stop: out of bounds -->\n%s\n' \
+    "${unused}" "${stops}" > "${work}/run.md"
+out="$(run "${work}/run.md")" || { echo "${out}"; fail "expect-warning or expect-stop fails on a right example"; }
+printf '# t\n\n<!-- doctest-expect-warning: W0620 -->\n%s\n' "${quiet}" > "${work}/nowarn.md"
+out="$(run "${work}/nowarn.md")" && { echo "${out}"; fail "expect-warning passed without the warning"; }
+printf '# t\n\n<!-- doctest-expect-stop: out of bounds -->\n%s\n' "${quiet}" > "${work}/nostop.md"
+out="$(run "${work}/nostop.md")" && { echo "${out}"; fail "expect-stop passed on a program that ends well"; }
+printf '# t\n\n<!-- doctest-flags: --borrow-check=on -->\n\n<!-- doctest-expect-error: E0374 -->\n%s\n' \
+    "${extern}" > "${work}/flags.md"
+out="$(run "${work}/flags.md")" || { echo "${out}"; fail "doctest-flags did not reach the compiler"; }
+printf '# t\n\n<!-- doctest-check-only: no build -->\n\n%s\n' "${stops}" > "${work}/check.md"
+out="$(run "${work}/check.md")" || { echo "${out}"; fail "doctest-check-only ran the program"; }
+
 echo "doc_examples_directives_smoke OK"

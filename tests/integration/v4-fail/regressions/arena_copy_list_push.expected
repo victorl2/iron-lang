@@ -1,0 +1,1 @@
+'p' holds a nocopy Arena; storing it in a list would copy it

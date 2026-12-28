@@ -840,6 +840,13 @@ static void method_hir_name(char *out, size_t cap, const char *type_name,
         if (out[ci] >= 'A' && out[ci] <= 'Z') out[ci] = (char)(out[ci] + ('a' - 'A'));
 }
 
+/* The HIR name of the function of `md`, a method or a block. */
+static void method_decl_hir_name(char *out, size_t cap, const Iron_MethodDecl *md) {
+    /* (The suffix begins with the `_` that method_hir_name writes.) */
+    method_hir_name(out, cap, md->type_name,
+                    md->is_copy ? &IRON_COPY_BLOCK_SUFFIX[1] : md->method_name);
+}
+
 typedef struct { char *key; int value; } NameSet;
 
 static bool user_func_name_reserved(const char *n, NameSet *methods, NameSet *users) {
@@ -4243,12 +4250,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
             /* Build mangled name: typeName_methodName (lowercase type name
              * to match Iron's C convention: Iron_io_read_file, not Iron_IO_read_file) */
             char mangled[256];
-            snprintf(mangled, sizeof(mangled), "%s_%s",
-                     md->type_name, md->method_name);
-            for (int ci = 0; mangled[ci] && mangled[ci] != '_'; ci++) {
-                if (mangled[ci] >= 'A' && mangled[ci] <= 'Z')
-                    mangled[ci] = (char)(mangled[ci] + ('a' - 'A'));
-            }
+            method_decl_hir_name(mangled, sizeof(mangled), md);
 
             /* For empty-body stubs (C-implemented methods), skip self param
              * to match the C runtime signature. Instance methods with bodies
@@ -4603,11 +4605,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
     if (!md->body) return;
 
     char mangled[256];
-    snprintf(mangled, sizeof(mangled), "%s_%s", md->type_name, md->method_name);
-    for (int ci = 0; mangled[ci] && mangled[ci] != '_'; ci++) {
-        if (mangled[ci] >= 'A' && mangled[ci] <= 'Z')
-            mangled[ci] = (char)(mangled[ci] + ('a' - 'A'));
-    }
+    method_decl_hir_name(mangled, sizeof(mangled), md);
 
     IronHIR_Func *fn = find_hir_func(ctx->module, mangled);
     if (!fn) return;
