@@ -63,9 +63,10 @@ def test(work):
             # (tls.iron comes with http and websocket only; decimal.iron and
             # binary.iron have helpers that only a program importing them holds)
             excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary"}
-            # (so have time.iron and its zone table, which comes with time)
+            # (so have time.iron and its zone table, which comes with time,
+            # and the engine of regex)
             if file != "all_modules.iron":
-                excluded = excluded | {"time", "time_zones"}
+                excluded = excluded | {"time", "time_zones"} | {k for k in helpers if k.startswith("regex")}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):

@@ -63,5 +63,6 @@ def module_of(stem):
     # tls.iron (TlsError) has no import of its own: it comes with http, and
     # time_zones.iron (the zone table) with time.
     module = ("ml" if stem.startswith("ml") else "http" if stem == "tls"
-              else "time" if stem == "time_zones" else stem)
+              else "time" if stem == "time_zones"
+              else "regex" if stem.startswith("regex_") else stem)
     return module if module in MODULES else None
