@@ -1,0 +1,8 @@
+-- stops: 2 4294967295 + 1 does not fit in UInt32
+func next(n: UInt32) -> UInt32 { return n + 1 }
+
+func main() {
+    val t = spawn("next") { return next(4294967295) }
+    val n = await t
+    println("not reached {n}")
+}

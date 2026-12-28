@@ -214,7 +214,16 @@ void emit_fused_chain(EmitCtx *ctx, Iron_StrBuf *sb, IronLIR_Func *fn,
             } else if (strcmp(node->method, "sum") == 0) {
                 emit_indent(sb, inner_ind);
                 emit_val(sb, terminal_instr->id);
-                iron_strbuf_appendf(sb, " += %s;\n", cur_var);
+                const char *type = NULL;
+                const char *check = ctx->module->check_overflow
+                                        ? iron_int_check_suffix(terminal_instr->type, &type) : NULL;
+                if (check) {
+                    iron_strbuf_appendf(sb, " = iron_ck_add_%s(", check);
+                    emit_val(sb, terminal_instr->id);
+                    iron_strbuf_appendf(sb, ", %s, \"%s\", IRON_SITE);\n", cur_var, type);
+                } else {
+                    iron_strbuf_appendf(sb, " += %s;\n", cur_var);
+                }
             } else if (strcmp(node->method, "forEach") == 0) {
                 emit_indent(sb, inner_ind);
                 iron_strbuf_appendf(sb, "_fuse_fn_%d(_fuse_env_%d, %s);\n",

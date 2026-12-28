@@ -66,7 +66,7 @@ UBSAN = '-fsanitize=undefined -fno-sanitize-recover=undefined'
 MODES = {
     'base': ([], None, None),
     'release': (['--release'], None, None),
-    'debug': (['--debug'], None, None),
+    'debug': (['--debug', '--no-check-overflow'], None, None),
     'debugbuild': (['--debug-build'], None, None),
     'noopt': (['--no-optimize'], None, None),
     'O0': ([], '-O0', None),

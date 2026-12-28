@@ -1,0 +1,11 @@
+-- stops: 4 9223372036854775807 * 2 does not fit in Int
+func twice(x: Int) -> Int {
+    -- The result is never used: the program stops all the same.
+    val y = x * 2
+    return 1
+}
+
+func main() {
+    twice(9223372036854775807)
+    println("not reached")
+}

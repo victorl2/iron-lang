@@ -559,6 +559,11 @@ static int ironc_command(int argc, char **argv) {
             iron_warnings_as_errors_set(true);
         } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
             iron_warnings_as_errors_set(false);
+        } else if (strcmp(argv[i], "--check-overflow") == 0) {
+            /* The last of the two wins, as above. */
+            iron_check_overflow_set(true);
+        } else if (strcmp(argv[i], "--no-check-overflow") == 0) {
+            iron_check_overflow_set(false);
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();

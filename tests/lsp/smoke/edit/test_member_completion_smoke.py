@@ -23,7 +23,7 @@ CASES = [
     ('func g() -> [Int] { return [1] }\nfunc main() {\n    val n = g().|\n}\n', {"len", "push"}, set()),
     ('func main() {\n    println("x".|)\n}\n', {"upper", "len"}, set()),
     ('func main() {\n    val x = UInt32(7)\n    val y = x.|\n}\n',
-     {"leading_zeros", "rotate_left", "mul_wide", "add_overflow"}, {"from_bits"}),
+     {"leading_zeros", "rotate_left", "mul_wide", "add_overflow", "wrapping_add", "wrapping_neg"}, {"from_bits"}),
     ('func f(v: View[Int]) -> Int {\n    return v.|\n}\n',
      {"len", "slice", "index_of", "to_list"}, {"fill"}),
     ('func f(v: ViewMut[Int]) {\n    v.|\n}\n',
