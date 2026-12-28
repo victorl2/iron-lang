@@ -1,5 +1,6 @@
 #include "cli/borrow_audit.h"
 #include "cli/build.h"
+#include "cli/diag_report.h"
 #include "cli/debug_locations.h"
 #include "cli/toolchain.h"
 #include "cli/target.h"
@@ -2348,6 +2349,7 @@ int iron_build(const char *source_path, const char *output_path,
     long src_size = 0;
     char *source = read_file(source_path, &src_size);
     if (!source) { free(base_dir); return 1; }
+    size_t original_len = strlen(source);
 
     /* 1c–1g. Detect stdlib imports and prepend .iron wrappers.
      * Use a temporary arena for the token-level import detection so the
@@ -2767,6 +2769,13 @@ int iron_build(const char *source_path, const char *output_path,
     /* 2. Set up arena and diagnostics */
     Iron_Arena arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags = iron_diaglist_create();
+    /* The prelude stands above the source as read, which is still the end of
+     * the text. */
+    IronRecheck recheck = { source_path, source + strlen(source) - original_len, original_len,
+                            iron_file_markers_packed_source(), base_dir,
+                            opts.strict_v3 ? IRON_ANALYSIS_MODE_CLI : IRON_ANALYSIS_MODE_CLI_LENIENT,
+                            opts.target };
+    IronDiagReport report = { .diags = &diags, .source = source, .recheck = &recheck };
 
     /* 3. Lex */
     Iron_Lexer lexer = iron_lexer_create(source, source_path, &arena, &diags);
@@ -2778,7 +2787,7 @@ int iron_build(const char *source_path, const char *output_path,
     Iron_Token *tokens = iron_lex_all(&lexer);
 
     if (diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -2866,9 +2875,11 @@ int iron_build(const char *source_path, const char *output_path,
     /* What a library and its consumer both lay out follows from the
      * declarations, not from what this build's code does (#1684). */
     iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
+    report.program = (Iron_Program *)ast;
+    report.borrow = analysis.borrow;
 
     if (diags.error_count > 0 || analysis.has_errors) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
         free(source);
@@ -2938,7 +2949,7 @@ int iron_build(const char *source_path, const char *output_path,
                                                analysis.global_scope,
                                                NULL, &diags);
     if (!hir_module || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
         free(source);
@@ -2984,7 +2995,7 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     if (!ir_module || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_hir_module_destroy(hir_module);
         iron_arena_free(&ir_arena);
@@ -3050,7 +3061,7 @@ int iron_build(const char *source_path, const char *output_path,
      */
     iron_lir_web_main_loop_split(ir_module, &arena, &diags, opts.target);
     if (diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_lir_optimize_info_free(&optimize_info);
         iron_lir_module_destroy(ir_module);
@@ -3136,7 +3147,7 @@ int iron_build(const char *source_path, const char *output_path,
     iron_hir_module_destroy(hir_module);
 
     if (!c_src || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_lir_optimize_info_free(&optimize_info);
         iron_arena_free(&arena);
@@ -3148,7 +3159,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* --warnings-as-errors: every pass that warns has run; nothing is
      * compiled or written for a program that has a warning. */
     if (diags.warning_count > 0 && g_warnings_as_errors) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         if (iron_warnings_as_errors_count(&diags) > 0) {
             iron_diaglist_free(&diags);
             iron_lir_optimize_info_free(&optimize_info);
@@ -3259,7 +3270,7 @@ int iron_build(const char *source_path, const char *output_path,
     if (opts.emit_c) {
         if (opts.verbose) fprintf(stderr, "Emitted: %s\n", c_file_path);
         /* (Warnings are part of every build, also one that stops at C.) */
-        if (diags.warning_count > 0) iron_diag_print_all(&diags, source);
+        if (diags.warning_count > 0) iron_diag_report(&report);
         free(c_file_path);
         free(derived_output);
         iron_diaglist_free(&diags);
@@ -3411,7 +3422,7 @@ int iron_build(const char *source_path, const char *output_path,
         free(c_file_path);
 
         if (diags.warning_count > 0) {
-            iron_diag_print_all(&diags, source);
+            iron_diag_report(&report);
         }
 
         iron_diaglist_free(&diags);
@@ -3484,7 +3495,7 @@ int iron_build(const char *source_path, const char *output_path,
 
     /* 15. Print any compiler warnings (before cleanup) */
     if (diags.warning_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
     }
 
     /* Clean up compiler resources */
