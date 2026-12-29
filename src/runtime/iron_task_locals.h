@@ -111,7 +111,13 @@ static inline __attribute__((always_inline)) IronTaskLocals *iron_tl_os(void) {
 /* State that is used rarely, or belongs to one module of the library: `size`
  * zeroed bytes for each task that asks, freed when it ends. */
 typedef struct { _Atomic uint32_t index; } IronTaskSlot;
-void *iron_task_slot(IronTaskSlot *slot, size_t size);
+void *iron_task_slot_make(IronTaskSlot *slot, size_t size);
+static inline void *iron_task_slot(IronTaskSlot *slot, size_t size) {
+    const IronTaskLocals *l = iron_tl();
+    uint32_t i = atomic_load_explicit(&slot->index, memory_order_acquire) - 1;    /* (0: none yet) */
+    void *at = __builtin_expect(i < l->nslots, 1) ? l->slots[i] : NULL;
+    return __builtin_expect(at != NULL, 1) ? at : iron_task_slot_make(slot, size);
+}
 
 /* A place in the program that calls C code. The monitor writes down that a
  * task was found asleep there while others had to wait; from then on the
@@ -189,6 +195,7 @@ bool iron_task_sleep_ns(int64_t ns);
  * keeps `fd` open for the whole wait. */
 enum {
     IRON_FD_SYSTEM,     /* no virtual task, or not such a descriptor: ask poll */
+    IRON_FD_READY,      /* poll said so a moment ago */
     IRON_FD_LOOK,       /* it is probably ready: try, and wait again if not */
     IRON_FD_LATE,       /* the time is over */
     IRON_FD_OVER        /* `over`, or the task was asked to stop */
