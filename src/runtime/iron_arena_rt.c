@@ -364,7 +364,8 @@ void iron_arena_rt_destroy(Iron_Arena_RT *a) {
  * wrong arena on top, or one already destroyed. The first entries live in
  * a fixed array; deeper nesting (recursion through `in` blocks) spills to
  * the heap, freed once the nesting unwinds. Push and pop always pair, a
- * NULL arena included. */
+ * NULL arena included. A block keeps its arena: the binding it was entered
+ * with may be given another one while the block runs (#3168). */
 _Thread_local Iron_Arena_RT *iron_arena_rt_tls_top = NULL;
 
 #define ARENA_STACK_FIXED 64
@@ -374,6 +375,7 @@ static _Thread_local int arena_saved_more_cap = 0;
 static _Thread_local int arena_saved_depth = 0;
 
 void iron_arena_rt_push(Iron_Arena_RT *a) {
+    iron_arena_rt_retain(a);
     int d = arena_saved_depth;
     if (d < ARENA_STACK_FIXED) {
         arena_saved_fixed[d] = iron_arena_rt_tls_top;
@@ -398,6 +400,7 @@ void iron_arena_rt_pop(void) {
         iron_arena_rt_tls_top = NULL;
         return;
     }
+    Iron_Arena_RT *left = iron_arena_rt_tls_top;
     int d = --arena_saved_depth;
     if (d < ARENA_STACK_FIXED) {
         iron_arena_rt_tls_top = arena_saved_fixed[d];
@@ -409,6 +412,7 @@ void iron_arena_rt_pop(void) {
     } else {
         iron_arena_rt_tls_top = arena_saved_more[d - ARENA_STACK_FIXED];
     }
+    iron_arena_rt_destroy(left);
 }
 
 Iron_Arena_RT *iron_arena_rt_current(void) {

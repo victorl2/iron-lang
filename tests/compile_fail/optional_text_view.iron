@@ -1,0 +1,20 @@
+-- `"{a}"` for a `T?` runs T.to_string() when there is a value: every rule reads
+-- the call, as for a `T` (issue 3686). Here it replaces the list of a view.
+object T {
+    var n: Int
+    init() { self.n = 1 }
+    readonly func to_string() -> String {
+        clear_all()
+        return "x"
+    }
+}
+var names: [String] = []
+func name(i: Int) -> String { return "built {i} string long enough to be on the heap" }
+func clear_all() { names = [name(7)] }
+func main() {
+    val a: T? = T()
+    names = [name(1), name(2)]
+    val v = names.view()
+    println("{a}")
+    println("<{v[0]}>")
+}

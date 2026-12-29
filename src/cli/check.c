@@ -8,6 +8,7 @@
 #include <string.h>
 #include <errno.h>
 
+#include "analyzer/check_reuse.h"
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_entry.h"
@@ -20,6 +21,7 @@
 #include "cli/borrow_witness.h"
 #include "cli/extern_header.h"
 #include "analyzer/caps.h"
+#include "analyzer/may.h"
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
@@ -521,6 +523,8 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     int report_borrow = opts ? opts->report_borrow : 0;
     bool json = opts && opts->json;
     int report_caps = opts ? opts->report_caps : 0;
+    int report_allocs = opts ? opts->report_allocs : 0;
+    int report_panics = opts ? opts->report_panics : 0;
     /* Phase 9 D-11 (Option A): the strict_v3 flag is now threaded into
      * iron_analyze_buffer via the IronAnalysisMode enum. CLI mode keeps
      * the legacy strict-v3 grammar enforcement; CLI_LENIENT honors
@@ -560,14 +564,22 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
      * of the functions the program reaches. */
     const char *elide_report = getenv("IRON_STDLIB_ELIDE_REPORT");
     bool report_anyway = elide_report && strcmp(elide_report, "1") == 0;
-    iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps)) &&
+    iron_stdlib_elide_request((report_anyway || (!report_borrow && !report_caps && !report_allocs &&
+                                                !report_panics)) &&
                               !witness && !why);
+    iron_may_request(report_allocs || report_panics);
     /* IRON_CHECK_EVERY_PASS=1 (internal): run the passes whose results only
      * code generation and the reports read too, so the parity test can
      * compare. */
     const char *every_pass = getenv("IRON_CHECK_EVERY_PASS");
     iron_analysis_set_diagnostics_only(!report_borrow && !witness && !why &&
                                        !(every_pass && strcmp(every_pass, "1") == 0));
+    if (iron_analysis_diagnostics_only()) {
+        size_t library = 0;
+        for (int line = 0; line < stdlib_prepended_lines && source[library]; library++)
+            if (source[library] == '\n') line++;
+        iron_check_reuse_open(source_path, source, library);
+    }
     iron_borrow_entry_request(report_borrow != 0, opts ? opts->borrow_entry : NULL);
     Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
         source, strlen(source), source_path,
@@ -607,6 +619,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         free(source);
         free(original);
         free(base_dir);
+        iron_may_request(false);
         iron_stdlib_elide_request(false);
         iron_analysis_set_diagnostics_only(false);
         iron_stdlib_prelude_release();
@@ -633,6 +646,12 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     /* `--report-caps`: the capabilities of the package's functions. */
     if (report_caps && result.caps)
         iron_caps_report(result.caps, stdout, report_caps == 2);
+    /* `--report-allocs`, `--report-panics` (analyzer/may.h). */
+    iron_may_request(false);
+    if (report_allocs && result.may)
+        iron_may_report(result.may, IRON_MAY_ALLOCATE, stdout, report_allocs == 2);
+    if (report_panics && result.may)
+        iron_may_report(result.may, IRON_MAY_PANIC, stdout, report_panics == 2);
 
     /* 5. Verbose: print analysis summary */
     if (verbose) {
@@ -670,6 +689,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
     if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;
     iron_stdlib_elide_request(false);
     iron_analysis_set_diagnostics_only(false);
+    if (!iron_check_reuse_close(&diags)) exit_code = 1;
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

@@ -270,6 +270,73 @@ static int64_t ct_wrap(int64_t v, const Iron_Type *t) {
     return (int64_t)x;
 }
 
+static bool g_check_overflow = false;
+void iron_comptime_set_check_overflow(bool on) { g_check_overflow = on; }
+
+/* In a build with --check-overflow an integer `+`, `-`, `*` (or negation: 0
+ * minus the operand) whose result does not fit in `t` is an error: there is
+ * no run time to stop at (#3613). True when it was reported. */
+static IRON_COMPTIME_NOINLINE bool ct_overflow_error(Iron_ComptimeCtx *ctx, Iron_OpKind op,
+                                                     int64_t a, int64_t b, const Iron_Type *t,
+                                                     Iron_Node *node) {
+    if (!g_check_overflow) return false;
+    bool uns, over;
+    int w = ct_int_width(t, &uns);
+    int64_t s = 0;
+    if (op == IRON_TOK_SLASH) {   /* the smallest value by -1 */
+        over = !uns && b == -1 && a < 0 && (a == INT64_MIN || ct_wrap(-a, t) != -a);
+    } else if (w == 64 && uns) {
+        uint64_t u;
+        over = op == IRON_TOK_PLUS    ? __builtin_add_overflow((uint64_t)a, (uint64_t)b, &u)
+               : op == IRON_TOK_MINUS ? __builtin_sub_overflow((uint64_t)a, (uint64_t)b, &u)
+                                      : __builtin_mul_overflow((uint64_t)a, (uint64_t)b, &u);
+    } else {
+        over = op == IRON_TOK_PLUS    ? __builtin_add_overflow(a, b, &s)
+               : op == IRON_TOK_MINUS ? __builtin_sub_overflow(a, b, &s)
+                                      : __builtin_mul_overflow(a, b, &s);
+        over = over || ct_wrap(s, t) != s;
+    }
+    if (!over) return false;
+    char msg[160];
+    snprintf(msg, sizeof(msg), "comptime: integer overflow: the result does not fit in %s",
+             t ? iron_type_to_string(t, ctx->arena) : "Int");
+    emit_error_help(ctx, IRON_ERR_COMPTIME_ERROR, node->span,
+                    iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                    "this build checks overflow (--check-overflow): use a wider type, or "
+                    "wrapping_add, wrapping_sub, wrapping_mul or wrapping_neg where wrapping "
+                    "is meant");
+    return true;
+}
+
+/* `a.wrapping_add(b)` and the like, the one method calls compile-time
+ * evaluation has. Told by name: the operand of a `comptime` that sizes an
+ * array is evaluated before its types are known. False when `mc` is not one,
+ * with *out unset. */
+static IRON_COMPTIME_NOINLINE bool eval_wrapping_call(Iron_ComptimeCtx *ctx,
+                                                      Iron_MethodCallExpr *mc,
+                                                      Iron_ComptimeVal **out) {
+    static const struct { const char *name; Iron_OpKind op; int args; } calls[] = {
+        { "wrapping_add", IRON_TOK_PLUS, 1 }, { "wrapping_sub", IRON_TOK_MINUS, 1 },
+        { "wrapping_mul", IRON_TOK_STAR, 1 }, { "wrapping_neg", IRON_TOK_MINUS, 0 },
+    };
+    for (size_t i = 0; mc->method && i < sizeof(calls) / sizeof(calls[0]); i++) {
+        if (strcmp(mc->method, calls[i].name) != 0 || mc->arg_count != calls[i].args) continue;
+        Iron_Type *t = ct_type(mc->object);
+        if (t && !ct_is_int_type(t)) return false;
+        Iron_ComptimeVal *a = iron_comptime_eval_expr(ctx, mc->object);
+        if (ctx->had_error) { *out = cval_null(ctx); return true; }
+        Iron_ComptimeVal *b = calls[i].args ? iron_comptime_eval_expr(ctx, mc->args[0]) : a;
+        if (ctx->had_error) { *out = cval_null(ctx); return true; }
+        if (!a || !b || a->kind != IRON_CVAL_INT || b->kind != IRON_CVAL_INT) return false;
+        uint64_t x = calls[i].args ? (uint64_t)a->as_int : 0, y = (uint64_t)b->as_int;
+        uint64_t r = calls[i].op == IRON_TOK_PLUS ? x + y
+                     : calls[i].op == IRON_TOK_MINUS ? x - y : x * y;
+        *out = cval_int(ctx, ct_wrap((int64_t)r, t));
+        return true;
+    }
+    return false;
+}
+
 /* Apply a non-short-circuit binary operator to two evaluated operands.
  * Shared by binary expressions and compound assignment (`x op= v`).
  * `res_t` is the result type (a shift's left operand type), `opnd_t` the
@@ -284,6 +351,10 @@ static Iron_ComptimeVal *eval_binary_vals(Iron_ComptimeCtx *ctx, Iron_OpKind op,
         (void)ct_int_width(ct_is_int_type(opnd_t) ? opnd_t : res_t, &uns);
         Iron_Type *rt = ct_is_int_type(res_t) ? res_t : NULL;
         uint64_t a = (uint64_t)lv->as_int, b = (uint64_t)rv->as_int;
+        if ((op == IRON_TOK_PLUS || op == IRON_TOK_MINUS || op == IRON_TOK_STAR ||
+             op == IRON_TOK_SLASH) &&
+            ct_overflow_error(ctx, op, lv->as_int, rv->as_int, rt, node))
+            return cval_null(ctx);
         switch (op) {
             /* + - * wrap at the type's width, as at run time. */
             case IRON_TOK_PLUS:  return cval_int(ctx, ct_wrap((int64_t)(a + b), rt));
@@ -768,6 +839,12 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
             }
             if (un->op == IRON_TOK_MINUS) {
                 bool neg_uns;
+                /* (A literal is negated as part of it: `-9223372036854775808`.) */
+                if (operand->kind == IRON_CVAL_INT && un->operand->kind != IRON_NODE_INT_LIT &&
+                    ct_overflow_error(ctx, IRON_TOK_MINUS, 0, operand->as_int,
+                                      ct_is_int_type(un->resolved_type) ? un->resolved_type : NULL,
+                                      node))
+                    return cval_null(ctx);
                 if (operand->kind == IRON_CVAL_INT &&
                     ct_is_int_type(un->resolved_type) &&
                     ct_int_width(un->resolved_type, &neg_uns) < 64) {
@@ -1169,7 +1246,12 @@ Iron_ComptimeVal *iron_comptime_eval_expr(Iron_ComptimeCtx *ctx,
             comptime_unavailable_kind(ctx, node);
             return cval_null(ctx);
         }
-        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_METHOD_CALL: {
+            Iron_ComptimeVal *wrapped = NULL;
+            if (eval_wrapping_call(ctx, (Iron_MethodCallExpr *)node, &wrapped)) return wrapped;
+            comptime_unavailable_kind(ctx, node);
+            return cval_null(ctx);
+        }
         case IRON_NODE_SLICE:
         case IRON_NODE_INTERP_STRING:
         case IRON_NODE_LAMBDA:
