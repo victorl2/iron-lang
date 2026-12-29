@@ -9503,6 +9503,11 @@ function makes inside a value is not followed
 *What is not reported.* The matrix is
 `tests/integration/type_match_place_changed/matrix.py`; each program it
 refuses is built with `--no-borrow-check` and prints the stale binding.
+The matrices of #2972 (`iface_layout`) and #3091 (`builder_below_keep`)
+write such arms too: they require the error and then hold a build with
+`--no-borrow-check` to what the run time did before. In the second a builder
+behind a list grows, which the stale binding does show; the summary of a
+method does not say so, and a local is refused there as well.
 
 - An interface whose values can all be copied (the match has a copy), and an
   implementor of numbers and Strings only. One that owns a list is reported:
