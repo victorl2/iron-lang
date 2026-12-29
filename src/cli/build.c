@@ -43,6 +43,7 @@
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/library.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
@@ -246,6 +247,16 @@ static void iron_run_tempfile_cleanup(void) {
 }
 
 /* ── Helper: derive output binary name from source path ──────────────────── */
+
+static Iron_FuncDecl *program_main(Iron_Program *prog) {
+    for (int i = 0; i < prog->decl_count; i++) {
+        Iron_Node *d = prog->decls[i];
+        if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
+        Iron_FuncDecl *f = (Iron_FuncDecl *)d;
+        if (!f->is_test && f->name && !strcmp(f->name, "main")) return f;
+    }
+    return NULL;
+}
 
 /* The name of the library an archive path holds: its file name without
  * the `lib` in front and the `.a` behind. A library with no package name
@@ -973,6 +984,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     /* ...so clang's overflow warnings on the generated C are noise. */
     argv_buf[ai++] = "/clang:-Wno-integer-overflow";
     argv_buf[ai++] = "/clang:-Wno-tautological-compare";
+    argv_buf[ai++] = "/clang:-Wno-psabi";
     /* The runtime uses the standard C library by name; the UCRT's
      * "unsafe" deprecation notes are noise on every build. */
     argv_buf[ai++] = "/D_CRT_SECURE_NO_WARNINGS";
@@ -1088,6 +1100,11 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    /* A vector in a signature is passed another way when the processor is
+     * another. The functions of a program are compiled together, and the
+     * analyzer keeps such signatures inside one copy of a multiversioned
+     * function. */
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
@@ -1446,6 +1463,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
@@ -1814,6 +1832,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-fwrapv";
     cc[ci++] = "-Wno-integer-overflow";
     cc[ci++] = "-Wno-tautological-compare";
+    cc[ci++] = "-Wno-psabi";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
     bool source_debug = opts.debug_info && !opts.release;
@@ -2859,6 +2878,8 @@ static int build_program(const char *source_path, const char *output_path,
     Iron_Node *ast = iron_parse(&parser);
     if (ast) {
         Iron_Program *program = (Iron_Program *)ast;
+        if (opts.emit_archive && !diags.error_count)
+            iron_check_library_signatures(program, &arena, &diags);
         program->simd_off = opts.simd_mode && !strcmp(opts.simd_mode, "off");
         program->target_cpu = opts.target_cpu;
         if (opts.target == IRON_TARGET_WEB) {
@@ -2871,6 +2892,17 @@ static int build_program(const char *source_path, const char *output_path,
         }
     }
     arrfree(tokens);
+
+    /* An archive needs its initializer, not a second program entry
+     * point (#1757). Check the written declaration before analysis drops
+     * unused generic templates. An extern declares no body here. */
+    if (ast && opts.emit_archive) {
+        Iron_FuncDecl *entry = program_main((Iron_Program *)ast);
+        if (entry && !entry->is_extern)
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_TYPE_MISMATCH,
+                           entry->span, "a library cannot define `func main`",
+                           "move `main` to a program that uses the library, or rename the function");
+    }
 
     /* HARD-03 WR-01: do NOT short-circuit on parse errors.
      * Previously the CLI build path bailed here, diverging from `iron check`
@@ -2915,6 +2947,8 @@ static int build_program(const char *source_path, const char *output_path,
                                                opts.force_comptime,
                                                opts.target);
     free(src_path_copy);
+    if (opts.emit_archive && !diags.error_count && !analysis.has_errors)
+        iron_check_library_globals((Iron_Program *)ast, &arena, &diags);
     /* What a library and its consumer both lay out follows from the
      * declarations, not from what this build's code does (#1684). */
     iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
@@ -2930,29 +2964,17 @@ static int build_program(const char *source_path, const char *output_path,
         return 1;
     }
 
-    /* A program starts at `main` (manual 5.1). Without one the C has no
-     * entry point and the link failed with "Undefined symbols: _main". A
-     * library archive and a test build bring their own. */
-    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c) {
-        Iron_Program *prog = (Iron_Program *)ast;
-        bool has_main = false;
-        for (int i = 0; i < prog->decl_count && !has_main; i++) {
-            Iron_Node *d = prog->decls[i];
-            has_main = d && d->kind == IRON_NODE_FUNC_DECL &&
-                       ((Iron_FuncDecl *)d)->name &&
-                       strcmp(((Iron_FuncDecl *)d)->name, "main") == 0 &&
-                       !((Iron_FuncDecl *)d)->is_test;
-        }
-        if (!has_main) {
-            fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
-                            "  = help: add `func main() { ... }`, or build a library package\n",
-                    source_path ? source_path : "the program");
-            iron_diaglist_free(&diags);
-            iron_arena_free(&arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
+    /* A program starts at main (manual 5.1). A test build supplies its own. */
+    if (!opts.emit_archive && !opts.test_mode && !opts.emit_c &&
+        !program_main((Iron_Program *)ast)) {
+        fprintf(stderr, "error: %s has no `func main()`: a program starts at main\n"
+                        "  = help: add `func main() { ... }`, or build a library package\n",
+                source_path ? source_path : "the program");
+        iron_diaglist_free(&diags);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
     }
 
     /* 5b. `test "name" { ... }` functions were checked with the rest; a test
@@ -2985,7 +3007,21 @@ static int build_program(const char *source_path, const char *output_path,
     /* 6. Lower AST to HIR (module creates its own internal arena). From
      * here on a fixed-size array is its bounded-vector representation. */
     iron_type_fixed_arrays_as_bounded();
-    iron_hir_lower_set_archive(opts.emit_archive);
+    /* A library archive defines the initialization its stub declares,
+     * named after the package as the stub names it (#1612). */
+    char library_package[256];
+    library_package[0] = '\0';
+    if (opts.emit_archive) {
+        if (opts.pkg_name) {
+            snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
+        } else {
+            char *derived = output_path ? NULL : derive_output_name(source_path);
+            archive_base_name(output_path ? output_path : derived ? derived : "",
+                              library_package, sizeof(library_package));
+            free(derived);
+        }
+    }
+    iron_hir_lower_set_archive(opts.emit_archive ? library_package : NULL);
     /* (read by the lowering already: iron_lir_prune_round_holds) */
     iron_lir_set_archive_abi(opts.emit_archive);
     IronHIR_Module *hir_module = iron_hir_lower((Iron_Program *)ast,
@@ -3135,20 +3171,6 @@ static int build_program(const char *source_path, const char *output_path,
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
         iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
-        /* A library archive defines the initialization its stub declares,
-         * named after the package as the stub names it (#1612). */
-        char library_package[256];
-        library_package[0] = '\0';
-        if (opts.emit_archive) {
-            if (opts.pkg_name) {
-                snprintf(library_package, sizeof(library_package), "%s", opts.pkg_name);
-            } else {
-                char *derived = output_path ? NULL : derive_output_name(source_path);
-                archive_base_name(output_path ? output_path : derived ? derived : "",
-                                  library_package, sizeof(library_package));
-                free(derived);
-            }
-        }
         iron_lir_emit_set_library_package(opts.emit_archive ? library_package : NULL);
         c_src = iron_lir_emit_c(ir_module, &arena, &diags, &optimize_info,
                                 &analysis.iface_registry,

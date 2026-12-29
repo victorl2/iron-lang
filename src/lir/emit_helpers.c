@@ -233,6 +233,15 @@ void emit_plan_func_renames(IronLIR_Module *module) {
 
 const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
     if (!name) return "NULL";
+    /* Archive functions have a namespace separate from every source
+     * name and method (archive_func_name in hir_lower.c). */
+    if (strncmp(name, "@lib", 4) == 0) {
+        size_t cap = strlen(name) + sizeof("Iron__iron_");
+        char *buf = iron_arena_alloc(arena, cap, 1);
+        if (!buf) iron_oom_abort("emit_helpers.c:emit_mangle_func_name archive");
+        snprintf(buf, cap, "Iron__iron_%s", name + 1);
+        return buf;
+    }
     /* The dispatcher of an interface method. A name of the program that
      * starts with `_iron_` is encoded, and the length tells where the
      * interface's name ends, so nothing else has this C name. */
