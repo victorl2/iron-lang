@@ -445,6 +445,13 @@ test "a percentage stays in range" {
 report shows its values and a line `replay: iron test --replay <token>` that
 runs exactly that case again. The manual has the methods of `Gen` (section
 9.16) and the details (section 10.2.1).
+
+To find out what a part of a test allocates, put it between
+`Region.begin("name")` and `Region.end("name")` (`import testing`), run it a
+few times in a loop, and use `iron test --allocations`. The report lists each
+source line that asked for memory after the first pass, with how often and
+how many bytes, copies the compiler makes among them. Section 10.2.1 of the
+manual explains its lines.
 <!-- /unreleased -->
 
 `ironc test file.iron [filter]` runs the test blocks of a single file, and

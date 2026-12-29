@@ -18,12 +18,7 @@ static bool block_id_valid(const IronLIR_Func *fn, IronLIR_BlockId id) {
 
 /* Find an IronLIR_Func in the module by name. Returns NULL if not found. */
 static const IronLIR_Func *find_func_by_name(const IronLIR_Module *module, const char *name) {
-    if (!module || !name) return NULL;
-    for (int i = 0; i < module->func_count; i++) {
-        if (module->funcs[i]->name && strcmp(module->funcs[i]->name, name) == 0)
-            return module->funcs[i];
-    }
-    return NULL;
+    return iron_lir_module_find_func(module, name);
 }
 
 /* ── Per-function verifier ────────────────────────────────────────────────── */
