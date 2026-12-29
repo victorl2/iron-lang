@@ -322,6 +322,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_raw.c
     src/analyzer/borrow_flow.c
     src/analyzer/borrow_empty.c
+    src/analyzer/borrow_conditions.c
     src/analyzer/borrow_consume.c
     src/analyzer/borrow_rc.c
     src/analyzer/borrow_places.c
@@ -5259,6 +5260,15 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_paths PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=paths")
+    # The same for an object that is released, used and released again
+    # (#3386).
+    add_test(NAME prog_fuzz_borrow_freepaths
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_freepaths 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_freepaths_runtime)
+    set_tests_properties(prog_fuzz_borrow_freepaths PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=freepaths")
     # A channel declared in a task, a closure or a parallel loop body that
     # carries a pointer to a local of a block ending before the receive
     # (#1639): seeds of their own as well.
