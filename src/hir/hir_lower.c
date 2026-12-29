@@ -487,7 +487,14 @@ static Iron_Node *global_decl_init(Iron_Node *decl) {
 static bool g_lower_archive = false;
 static char g_archive_word[256];
 
-void iron_hir_lower_set_archive(const char *package) {
+/* The private globals a generic body in the stub needs. Keep these
+ * per binding: a destructuring can export just one of its names. */
+static struct { char *key; int value; } *g_stub_globals;
+
+void iron_hir_lower_set_archive(const char *package, const char **private_globals) {
+    shfree(g_stub_globals);
+    for (ptrdiff_t i = 0; i < arrlen(private_globals); i++)
+        shput(g_stub_globals, (char *)private_globals[i], 1);
     g_lower_archive = package != NULL;
     iron_origin_package_word(package, g_archive_word, sizeof(g_archive_word));
 }
@@ -506,7 +513,9 @@ static bool global_decl_always_active(Iron_Node *decl) {
     if (global_decl_init(decl)) return true;
     bool is_pub = decl->kind == IRON_NODE_VAR_DECL ? ((Iron_VarDecl *)decl)->is_pub
                                                    : ((Iron_ValDecl *)decl)->is_pub;
-    return g_lower_archive && is_pub;
+    /* A bare var has no initializer and the library may never use it. */
+    return g_lower_archive && (is_pub || (g_stub_globals && decl->kind == IRON_NODE_VAR_DECL &&
+        shgeti(g_stub_globals, ((Iron_VarDecl *)decl)->name) >= 0));
 }
 
 /* Remove module-global names from a capture list (compacts in place; returns
@@ -931,8 +940,9 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             continue;
         const char *word = NULL;
         if (packages && iron_origin_is_library_stub(fd->span.filename)) {
-            /* A generic body instantiated here belongs to this build. */
-            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            /* A generic body instantiated here belongs to this build,
+             * even when it has no statements. */
+            if (!fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0)
                 word = shget(packages, fd->span.filename);
         } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
@@ -4213,7 +4223,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 f->end_span.line = fd->body->span.end_line;
             }
             bool bodiless =
-                fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                !fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0 &&
                 iron_stdlib_origin_is_stub_file(fd->span.filename);
             /* A function of a library stub is an Iron function defined in
@@ -4339,7 +4349,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                  * user method is an ordinary method with a self param.
                  * Treating it as a stub dropped self and left the symbol
                  * undefined at link time. */
-                if (blk->stmt_count == 0 &&
+                if (!md->is_generic_instance && blk->stmt_count == 0 &&
                     iron_stdlib_origin_is_stub_file(md->span.filename))
                     is_stub = true;
             }
@@ -5282,6 +5292,8 @@ static void synthesize_module_init_hir(IronHIR_LowerCtx *ctx) {
         globals[gi].is_pub     = decl->kind == IRON_NODE_VAR_DECL
                                      ? ((Iron_VarDecl *)decl)->is_pub
                                      : vd->is_pub;
+        if (g_stub_globals && shgeti(g_stub_globals, nm) >= 0)
+            globals[gi].is_pub = true;
         {
             ptrdiff_t ci = shgeti(const_inits, nm);
             globals[gi].const_init = ci >= 0 ? const_inits[ci].value : NULL;

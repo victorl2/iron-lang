@@ -276,6 +276,8 @@ static const char *op_str(Iron_OpKind op) {
  * when a value match in it was rewritten into statements (match_value.c,
  * Iron_FuncDecl.source_body). What is printed here is parsed again, as a
  * generic instance or from a library stub. */
+static void stub_scan_global_uses(Iron_Node *node);
+
 #define WRITTEN_BODY(d) ((d)->source_body ? (d)->source_body : (d)->body)
 
 static void print_node(PrintCtx *ctx, Iron_Node *node);
@@ -380,6 +382,7 @@ static void print_type_ann(PrintCtx *ctx, Iron_Node *node) {
             }
             if (t->array_size) {
                 iron_strbuf_appendf(ctx->sb, t->bounded ? "; <=" : "; ");
+                stub_scan_global_uses(t->array_size);
                 print_node(ctx, t->array_size);
             }
             if (t->layout_hint == 1) iron_strbuf_appendf(ctx->sb, ", layout: soa");
@@ -1606,7 +1609,7 @@ static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
 }
 
 /* One name of a global declaration (a destructuring `val (a, b) = e`
- * has several): the stub declares each `pub` global of the library by
+ * has several): the stub declares each global its consumer needs by
  * its name and type, `pub val limit: Int` (#1612). The global is the one
  * of the library's archive, which initializes it, so no initializer is
  * written; only an integer constant keeps its value, since a program may
@@ -1641,7 +1644,8 @@ static bool stub_emit_global(FILE *out, const StubGlobal *g) {
     } else {
         stub_emit_leading(out, "", vd->doc_comment, vd->directives, vd->directive_count);
     }
-    fprintf(out, "pub %s %s: ", is_var ? "var" : "val", g->name);
+    if (is_var ? ((Iron_VarDecl *)g->decl)->is_pub : vd->is_pub) fputs("pub ", out);
+    fprintf(out, "%s %s: ", is_var ? "var" : "val", g->name);
     if (ann && ann->kind == IRON_NODE_TYPE_ANNOTATION) {
         stub_emit_type_ann(out, ann);
     } else {
@@ -1795,6 +1799,7 @@ static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodD
         stub_emit_borrow(out, "    ", (const Iron_Node *)md);
         Iron_StrBuf buf = iron_strbuf_create(256);
         PrintCtx ctx = { .sb = &buf, .indent_level = 1 };
+        stub_scan_global_uses((Iron_Node *)md);
         print_method_in_block(&ctx, md);
         fprintf(out, "    %s\n", iron_strbuf_get(&buf));
         iron_strbuf_free(&buf);
@@ -1810,6 +1815,7 @@ static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodD
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
     stub_emit_comments(out, "", od->doc_comment, od->directives, od->directive_count, od->block_caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
+    if (od->is_generic_instance) fputs("//iron:instance\n", out);
     fprintf(out, "%s%s%sobject %s", od->is_pub ? "pub " : "", od->is_threadsafe ? "threadsafe " : "",
             od->is_nocopy ? "nocopy " : "", od->name ? od->name : "?");
     stub_emit_generic_params(out, od->generic_params, od->generic_param_count);
@@ -1848,6 +1854,7 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)m;
         if (od->generic_param_count && md->is_synth_accessor) continue;
+        if (md->is_generic_instance && !od->is_generic_instance) continue;
         /* What a consumer runs without naming it is declared whether or
          * not it is `pub`: an `init`, which `Name(args)` calls, and the
          * `drop` and `copy` blocks (#1611). Without them the consumer
@@ -1918,6 +1925,7 @@ static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
     for (int m = 0; m < iface->method_count; m++) {
         stub_emit_borrow(out, "    ", iface->method_sigs[m]);
         fputs("    ", out);
+        stub_scan_global_uses(iface->method_sigs[m]);
         iron_print_ast_to_file(iface->method_sigs[m], NULL, out);
         fputc('\n', out);
     }
@@ -1949,7 +1957,8 @@ static void stub_emit_interface(FILE *out, Iron_InterfaceDecl *iface) {
 typedef struct {
     Iron_Node  *decl;
     const char *name;
-    int         rank;    /* 0 enum, 1 interface, 2 object, 3 function: the stub's order */
+    int         rank;    /* 0 enum, 1 interface, 2 object, 3 function, 4 global */
+    int         index;   /* binding of a destructuring, as in StubGlobal */
     bool        taken;
     char       *text;    /* what the stub prints for it, once taken */
     size_t      len;
@@ -1972,6 +1981,19 @@ static int stub_cmp_private(const void *a, const void *b) {
     return x->rank - y->rank;
 }
 
+static void stub_private_binding(StubPrivates *ps, size_t *cap, Iron_Node *d,
+                                 const char *name, int rank, int index) {
+    if (!name || !*name) return;
+    for (size_t i = 0; i < ps->count; i++)
+        if (ps->items[i].decl == d && ps->items[i].index == index) return;
+    if (ps->count == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        ps->items = (StubPrivate *)realloc(ps->items, *cap * sizeof(*ps->items));
+        if (!ps->items) iron_oom_abort("printer.c:stub_private_binding");
+    }
+    ps->items[ps->count++] = (StubPrivate){ .decl = d, .name = name, .rank = rank, .index = index };
+}
+
 static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
     int rank;
     bool is_private;
@@ -1982,7 +2004,10 @@ static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
             rank = 1; is_private = !((Iron_InterfaceDecl *)d)->is_pub; break;
         case IRON_NODE_OBJECT_DECL:
             rank = 2;
-            is_private = !((Iron_ObjectDecl *)d)->is_pub && !((Iron_ObjectDecl *)d)->is_patch;
+            /* An instance is not another public type. Declare it only
+             * if needed for an interface layout or named by the stub. */
+            is_private = (!((Iron_ObjectDecl *)d)->is_pub || ((Iron_ObjectDecl *)d)->is_generic_instance) &&
+                         !((Iron_ObjectDecl *)d)->is_patch;
             break;
         case IRON_NODE_FUNC_DECL: {
             /* An `extern func` is never among the public declarations,
@@ -1992,24 +2017,31 @@ static void stub_private_add(StubPrivates *ps, size_t *cap, Iron_Node *d) {
             is_private = (!fd->is_pub || fd->is_extern) && !fd->is_test;
             break;
         }
+        case IRON_NODE_VAL_DECL: {
+            Iron_ValDecl *vd = (Iron_ValDecl *)d;
+            if (vd->is_pub || iron_stdlib_origin_is_stub_file(d->span.filename)) return;
+            if (!vd->binding_count) stub_private_binding(ps, cap, d, vd->name, 4, -1);
+            for (int i = 0; i < vd->binding_count; i++)
+                stub_private_binding(ps, cap, d, vd->binding_names[i], 4, i);
+            return;
+        }
+        case IRON_NODE_VAR_DECL: {
+            Iron_VarDecl *vd = (Iron_VarDecl *)d;
+            if (!vd->is_pub && !iron_stdlib_origin_is_stub_file(d->span.filename))
+                stub_private_binding(ps, cap, d, vd->name, 4, -1);
+            return;
+        }
         default: return;
     }
-    const char *name = stub_decl_name(d);
-    if (!is_private || !name[0]) return;
-    for (size_t i = 0; i < ps->count; i++)
-        if (ps->items[i].decl == d) return;
-    if (ps->count == *cap) {
-        *cap = *cap ? *cap * 2 : 8;
-        ps->items = (StubPrivate *)realloc(ps->items, *cap * sizeof(*ps->items));
-    }
-    ps->items[ps->count++] = (StubPrivate){ .decl = d, .name = name, .rank = rank };
+    if (is_private) stub_private_binding(ps, cap, d, stub_decl_name(d), rank, -1);
 }
+
 
 /* Take every private type and function named `name` (a name has one, but
  * an object and an enum of one name would both be reported E0201 by the
  * library's own build only after this point), and the private methods of
  * that name. */
-static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
+static void stub_private_take(StubPrivates *ps, const char *name, size_t len, bool global) {
     size_t lo = 0, hi = ps->count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -2020,7 +2052,7 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
     for (size_t i = lo; i < ps->count; i++) {
         StubPrivate *p = &ps->items[i];
         if (strncmp(p->name, name, len) != 0 || p->name[len] != '\0') break;
-        if (p->taken) continue;
+        if (p->taken || ((p->rank == 4) != global)) continue;
         p->taken = true;
         if (ps->qlen == ps->qcap) {
             ps->qcap = ps->qcap ? ps->qcap * 2 : 8;
@@ -2028,6 +2060,7 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
         }
         ps->queue[ps->qlen++] = i;
     }
+    if (global) return;
     for (size_t i = stub_method_first(name, len); i < g_stub_method_count; i++) {
         StubMethod *m = &g_stub_methods[i];
         if (strncmp(m->md->method_name, name, len) != 0 || m->md->method_name[len] != '\0') break;
@@ -2040,6 +2073,88 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len) {
         }
         ps->mqueue[ps->mqlen++] = i;
     }
+}
+
+/* A global is a binding, so a word in a string or the name of a
+ * parameter must not export storage. Templates are resolved only when
+ * instantiated. Follow their expression identifiers, keeping the names
+ * bound between each use and the top level. Scan only bodies and array
+ * sizes actually printed, including those found through private helpers. */
+static _Thread_local StubPrivates *g_stub_uses;
+
+typedef struct {
+    const char **locals;
+    ptrdiff_t   *scopes;
+} StubUses;
+
+static bool stub_use_visit(Iron_Visitor *v, Iron_Node *node) {
+    StubUses *u = v->ctx;
+    switch ((int)node->kind) {
+        case IRON_NODE_IDENT: {
+            const char *name = ((Iron_Ident *)node)->name;
+            if (!name) return false;
+            for (ptrdiff_t i = arrlen(u->locals); i-- > 0;)
+                if (u->locals[i] && strcmp(u->locals[i], name) == 0) return false;
+            stub_private_take(g_stub_uses, name, strlen(name), true);
+            return false;
+        }
+        case IRON_NODE_FOR: {
+            Iron_ForStmt *f = (Iron_ForStmt *)node;
+            iron_ast_walk(f->iterable, v);
+            iron_ast_walk(f->pool_expr, v);
+            ptrdiff_t mark = arrlen(u->locals);
+            arrput(u->locals, f->var_name);
+            arrput(u->locals, f->var_name2);
+            iron_ast_walk(f->body, v);
+            arrsetlen(u->locals, mark);
+            return false;
+        }
+        case IRON_NODE_BLOCK:
+        case IRON_NODE_MATCH_CASE:
+        case IRON_NODE_LAMBDA:
+            arrput(u->scopes, arrlen(u->locals));
+            break;
+        case IRON_NODE_PATTERN: {
+            Iron_Pattern *p = (Iron_Pattern *)node;
+            for (int i = 0; p->binding_names && i < p->binding_count; i++)
+                arrput(u->locals, p->binding_names[i]);
+            break;
+        }
+        default: break;
+    }
+    return true;
+}
+
+static void stub_use_leave(Iron_Visitor *v, Iron_Node *node) {
+    StubUses *u = v->ctx;
+    switch ((int)node->kind) {
+        /* A binding enters scope after its initializer. */
+        case IRON_NODE_VAL_DECL: {
+            Iron_ValDecl *d = (Iron_ValDecl *)node;
+            if (!d->binding_count) arrput(u->locals, d->name);
+            for (int i = 0; i < d->binding_count; i++) arrput(u->locals, d->binding_names[i]);
+            break;
+        }
+        case IRON_NODE_VAR_DECL: arrput(u->locals, ((Iron_VarDecl *)node)->name); break;
+        case IRON_NODE_PARAM: arrput(u->locals, ((Iron_Param *)node)->name); break;
+        case IRON_NODE_BLOCK:
+        case IRON_NODE_MATCH_CASE:
+        case IRON_NODE_LAMBDA: {
+            ptrdiff_t mark = arrpop(u->scopes);
+            if (u->locals) arrsetlen(u->locals, mark);
+            break;
+        }
+        default: break;
+    }
+}
+
+static void stub_scan_global_uses(Iron_Node *node) {
+    if (!g_stub_uses) return;
+    StubUses uses = {0};
+    Iron_Visitor visitor = { &uses, stub_use_visit, stub_use_leave };
+    iron_ast_walk(node, &visitor);
+    arrfree(uses.scopes);
+    arrfree(uses.locals);
 }
 
 static bool stub_word_start(char c) {
@@ -2065,7 +2180,7 @@ static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
         const Iron_Token *t = &toks[i];
         if (!t->value) continue;
         if (t->kind == IRON_TOK_IDENTIFIER) {
-            stub_private_take(ps, t->value, strlen(t->value));
+            stub_private_take(ps, t->value, strlen(t->value), false);
         } else if (t->kind == IRON_TOK_STRING || t->kind == IRON_TOK_INTERP_STRING ||
                    /* `//iron:changes` names the types of the places a
                     * function changes: a consumer resolves them (#1635). */
@@ -2091,7 +2206,7 @@ static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
                 }
                 size_t e = k;
                 while (e < n && stub_word_char(t->value[e])) e++;
-                stub_private_take(ps, t->value + k, e - k);
+                stub_private_take(ps, t->value + k, e - k, false);
                 k = e;
             }
         }
@@ -2105,12 +2220,13 @@ static void stub_private_scan(StubPrivates *ps, const char *text, size_t len) {
 /* The whole content of `f`, written so far, as a malloc'd string. */
 static char *stub_read_back(FILE *f, size_t *len) {
     *len = 0;
-    if (fflush(f) != 0) return NULL;
+    if (fflush(f) != 0 || ferror(f)) return NULL;
     long n = ftell(f);
     if (n < 0 || fseek(f, 0, SEEK_SET) != 0) return NULL;
     char *buf = (char *)malloc((size_t)n + 1);
     if (!buf) return NULL;
     size_t got = fread(buf, 1, (size_t)n, f);
+    if (got != (size_t)n) { free(buf); return NULL; }
     buf[got] = '\0';
     *len = got;
     return buf;
@@ -2121,6 +2237,11 @@ static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
         case 0: stub_emit_enum(out, (Iron_EnumDecl *)p->decl); break;
         case 1: stub_emit_interface(out, (Iron_InterfaceDecl *)p->decl); break;
         case 2: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
+        case 4: {
+            StubGlobal g = { p->decl, p->name, p->index };
+            stub_emit_global(out, &g);
+            break;
+        }
         default: {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)p->decl;
             if (fd->is_extern) {
@@ -2136,6 +2257,7 @@ static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
                 fputs("\n\n", out);
             } else if (fd->generic_param_count) {
                 stub_emit_borrow(out, "", p->decl);
+                stub_scan_global_uses(p->decl);
                 iron_print_ast_to_file(p->decl, NULL, out);
                 fputs("\n\n", out);
             } else {
@@ -2154,11 +2276,11 @@ int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
 /* The package the stub being written is of (for the borrow hints). */
 static const char *g_stub_package;
 
-static int stub_print(Iron_Program *prog, FILE *out);
+static int stub_print(Iron_Program *prog, FILE *out, const char ***globals);
 
-int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
-                                const char *pkg_name, const char *pkg_version,
-                                const Iron_StubBorrow *borrow) {
+static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
+                      const char *pkg_version, const Iron_StubBorrow *borrow,
+                      const char ***globals) {
     /* The first line is unchanged, so a reader that knows nothing of the
      * borrow hints still accepts the file; they are comments to it. */
     fprintf(out, "-- iron-stub: auto-generated from src/lib.iron of %s v%s. Do not edit.\n",
@@ -2167,7 +2289,7 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
     fprintf(out, "\n");
     g_stub_borrow = borrow;
     g_stub_package = pkg_name;
-    int emitted = stub_print(prog, out);
+    int emitted = stub_print(prog, out, globals);
     g_stub_borrow = NULL;
     g_stub_package = NULL;
     /* The initialization of the library, which a program that uses the
@@ -2181,6 +2303,29 @@ int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
     fprintf(out, "func %s%s() {\n}\n\n", IRON_STUB_LIBRARY_INIT, word);
     if (borrow && borrow->finish) borrow->finish(borrow->ctx, out, pkg_name);
     return emitted;
+}
+
+int iron_print_pub_stubs_borrow(Iron_Program *prog, FILE *out,
+                                const char *pkg_name, const char *pkg_version,
+                                const Iron_StubBorrow *borrow) {
+    return stub_write(prog, out, pkg_name, pkg_version, borrow, NULL);
+}
+
+bool iron_prepare_library_stub(Iron_Program *prog, Iron_Arena *arena, Iron_LibraryStub *stub,
+                               const char *package, const char *version, const Iron_StubBorrow *borrow) {
+    FILE *tmp = tmpfile();
+    if (!tmp) return false;
+    stub->public_count = stub_write(prog, tmp, package, version, borrow, &stub->private_globals);
+    char *text = stub_read_back(tmp, &stub->len);
+    fclose(tmp);
+    if (!text) {
+        arrfree(stub->private_globals);
+        return false;
+    }
+    stub->text = iron_arena_strdup(arena, text, stub->len);
+    free(text);
+    if (!stub->text) iron_oom_abort("printer.c:iron_prepare_library_stub");
+    return true;
 }
 
 static int stub_print_public(Iron_Program *prog, FILE *out);
@@ -2214,7 +2359,7 @@ static void stub_private_take_implementors(StubPrivates *ps, Iron_Program *prog)
             if (!od->implements_names[j] ||
                 !stub_declares_interface(ps, prog, od->implements_names[j]))
                 continue;
-            stub_private_take(ps, p->name, strlen(p->name));
+            stub_private_take(ps, p->name, strlen(p->name), false);
             break;
         }
     }
@@ -2282,7 +2427,7 @@ static bool stub_private_scan_method(StubPrivates *ps, Iron_Program *prog, Iron_
 /* The public declarations, then the private types and functions they name
  * (see StubPrivate) and the private implementors of the interfaces
  * declared. */
-static int stub_print(Iron_Program *prog, FILE *out) {
+static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
     if (!prog) return 0;
     StubPrivates ps = {0};
     size_t cap = 0;
@@ -2294,8 +2439,11 @@ static int stub_print(Iron_Program *prog, FILE *out) {
     if (ps.count == 0 && g_stub_method_count == 0) return stub_print_public(prog, out);
     if (ps.count > 1) qsort(ps.items, ps.count, sizeof(*ps.items), stub_cmp_private);
 
+    for (size_t i = 0; i < ps.count; i++)
+        if (ps.items[i].rank == 4) { g_stub_uses = &ps; break; }
+
     /* Without a scratch file to read the printed text back from, every
-     * private type, function and method is declared: more than needed,
+     * private type, function, method and global is declared: more than needed,
      * never less. */
     bool all = false;
     int emitted = 0;
@@ -2334,6 +2482,7 @@ static int stub_print(Iron_Program *prog, FILE *out) {
         }
         stub_private_scan(&ps, p->text, p->len);
     }
+    g_stub_uses = NULL;
     for (size_t i = 0; all && i < g_stub_method_count; i++) g_stub_methods[i].taken = true;
     /* The text read back stands, unless a method was taken after its
      * object was printed: then everything is printed again. */
@@ -2341,10 +2490,11 @@ static int stub_print(Iron_Program *prog, FILE *out) {
     if (again) emitted = stub_print_public(prog, out);
     else fwrite(text, 1, len, out);
     free(text);
-    for (int rank = 0; rank <= 3; rank++) {
+    for (int rank = 0; rank <= 4; rank++) {
         for (size_t i = 0; i < ps.count; i++) {
             StubPrivate *p = &ps.items[i];
             if (p->rank != rank || !(p->taken || all)) continue;
+            if (rank == 4 && globals) arrput(*globals, p->name);
             if (p->text && !again) fwrite(p->text, 1, p->len, out);
             else stub_emit_private(out, p, prog);
         }
@@ -2376,6 +2526,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
         switch ((int)d->kind) {
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
+                if (fd->is_generic_instance) break;
                 if (fd->is_pub && !fd->is_extern) {
                     if (fc == fcap) {
                         fcap = fcap ? fcap * 2 : 8;
@@ -2388,6 +2539,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
             case IRON_NODE_OBJECT_DECL: {
                 Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
                 if (od->is_pub && !od->is_patch) {
+                    if (od->is_generic_instance) break;
                     if (oc == ocap) {
                         ocap = ocap ? ocap * 2 : 8;
                         pub_objects = (Iron_Node **)realloc(pub_objects, ocap * sizeof(*pub_objects));
@@ -2475,6 +2627,7 @@ static int stub_print_public(Iron_Program *prog, FILE *out) {
         }
         if (d->kind != IRON_NODE_FUNC_DECL || !((Iron_FuncDecl *)d)->is_pub) continue;
         stub_emit_borrow(out, "", d);
+        stub_scan_global_uses(d);
         iron_print_ast_to_file(d, NULL, out);
         fputs("\n\n", out);
         emitted++;

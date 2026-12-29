@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Private functions and methods a library stub names (#1614): the stub
+# Private globals, functions and methods a library stub names (#1614): the stub
 # prints the whole source of a public generic function and of the methods
 # of a public generic object, since the consumer instantiates them. What
 # those bodies call is declared in the stub without `pub`: a private
@@ -54,7 +54,30 @@ func via_method[U](var a: Acc, u: U) -> Int { return a.secret(1) }
 -- Named like a parameter of `named`: declared, which is harmless.
 func count(n: Int) -> Int { return n }
 
-pub func twice[T](x: T) -> Int { return helper(2) }
+val table: [Int] = [1, 2, 3]
+var tally: Int = 7
+var bare: Int
+val (tag, unused_part) = ("abc", 100)
+val stride = 4
+val untouched = 17
+val shadow = 33
+val local_number = 66
+val width = 2
+pub func use_width[T](shadow: T, xs: [Int; width]) -> String {
+    val local_number = xs[0]
+    return "untouched {shadow} {local_number}"
+}
+object Datum { pub val n: Int }
+val record = Datum(8)
+pub func twice[T](x: T) -> Int { return helper(2) + table[1] }
+func advance[U](u: U) -> Int {
+    bare = bare + 1
+    tally = tally + stride
+    return tally + bare
+}
+pub func next[T](x: T) -> Int { return advance(x) }
+pub func current_total() -> Int { return tally }
+pub func describe[T](x: T) -> String { return "{tag}" }
 pub func viafn[T](x: T) -> Int { return mid(2) + pgen(x) + leafy(Leaf(5)) }
 pub func values[T](x: T) -> Int {
     val f = cb
@@ -96,6 +119,7 @@ pub object Crate[T] {
     pub init(v: T) { self.v = v }
     func inner() -> Int { return helper(7) }
     pub func get() -> Int { return self.inner() }
+    pub func lookup() -> Int { return record.n }
 }
 IRON
 STUB=target/gen.iron-stub
@@ -114,6 +138,16 @@ for decl in 'func helper(n: Int) -> Int {' 'func deep(n: Int) -> Int {' 'func mi
             '    func last() -> Int {' '    func pmeth[U](u: U) -> Int {'; do
     once "${decl}"
 done
+for line in 'val table: [Int]' 'var tally: Int' 'var bare: Int' 'val stride: Int = 4' \
+            'val width: Int = 2' 'val tag: String' 'val record: Datum' 'object Datum {'; do
+    once "${line}"
+done
+syms="$(nm target/libgen.a)"
+for name in table tally bare stride tag record width; do
+    grep -qE " [BDRSC] _?Iron_g_${name}$" <<< "${syms}" || fail "missing global ${name}"
+done
+grep -qE ' [A-Z] _?Iron_g_(unused_part|untouched|shadow|local_number)$' <<< "${syms}" && fail "exported an unused private binding"
+grep -qE '^(pub )?(val|var) (unused_part|untouched|shadow|local_number):' "${STUB}" && fail "unrelated private global"
 grep -qE 'unseen|hidden|tolower' "${STUB}" && { cat "${STUB}"; fail "a function nothing names is in the stub"; }
 grep -qE '^ *pub (static )?func (helper|deep|mid|tiny|cb|leafy|pgen|via_method|count|secret|make_leaf|last|pmeth|inner)\b' "${STUB}" &&
     { cat "${STUB}"; fail "a private function is declared pub"; }
@@ -163,7 +197,18 @@ func main() {
     println("{a.via_read(1)} {a.via_pure(true)}")
 }
 IRON
-for app in issue shapes; do
+cat > globals.iron <<'IRON'
+func main() {
+    var c = Crate[Int](0)
+    println(use_width(9, [6, 7]))
+    println("{describe(0)} {c.lookup()}")
+    println("{next(1)}")
+    println("{current_total()}")
+    println("{next(true)}")
+    println("{current_total()}")
+}
+IRON
+for app in issue shapes globals; do
     vendor "${app}.iron"
     # The library's source is part of the program here, and one of its
     # functions calls an extern function, which checked code may not.
@@ -184,14 +229,20 @@ done
 # defines every one the stub declares.
 (cd lib && rm -rf target && iron build --release > build.log 2>&1) || { cat lib/build.log; fail "release library build"; }
 cmp -s lib/target/gen.iron-stub first.stub || fail "the stub of a release build differs"
-for app in issue shapes; do
+for app in issue shapes globals; do
     pack "${app}.iron"
     "${IRONC}" build --release --packed-source package.iron -Llib/target -lgen -o "${app}_rel" > build.log 2>&1 ||
         { cat build.log; fail "${app}: linking the consumer to the release library"; }
     [ "$(./"${app}_rel")" = "$(./"${app}_src")" ] || fail "${app}: differs against the release library"
 done
 vendor issue.iron
-[ "$(./issue_src)" = "4" ] || fail "issue: expected 4"
+[ "$(./issue_src)" = "6" ] || fail "issue: expected 6"
+[ "$(./globals_src)" = "untouched 9 6
+abc 8
+12
+11
+17
+15" ] || fail "globals: unexpected output $(./globals_src)"
 [ "$(./shapes_src)" = "49 8 6 1 65
 17 13 2 14
 11 2" ] || fail "shapes: unexpected output $(./shapes_src)"
@@ -213,6 +264,8 @@ expect() {   # $1: name, $2: body of main, $3: expected `codes` output
         [ "${got}" = "$3" ] || { echo "${out}"; fail "$1 (${how}): want \`$3\`, got \`${got}\`"; }
     done
 }
+expect global_read '    println("{table[0]}")' "      1 error[E0320]"
+expect global_write '    tally = 100' "      1 error[E0320]"
 expect func '    println("{helper(1)}")' "      1 error[E0320]"
 expect generic '    println("{pgen(1)}")' "      1 error[E0320]"
 expect extern '    println("{toupper(Int32(98))}")' "      1 error[E0320]"
@@ -236,6 +289,17 @@ for how in pack vendor; do
     "${how}" own.iron
     out="$(check)"
     [ "$(codes <<< "${out}")" = "      1 error[E0201]" ] || { echo "${out}"; fail "own (${how}): want one E0201"; }
+done
+
+# A consumer must never supply the storage a printed body uses.
+cat > shadow.iron <<'IRON'
+val table = [9, 9]
+func main() { println("{twice(3)}") }
+IRON
+for how in pack vendor; do
+    "${how}" shadow.iron
+    out="$(check)"
+    grep -q '^error\[E0201\]' <<< "${out}" || { echo "${out}"; fail "shadow (${how}): want E0201"; }
 done
 
 echo "stub_private_funcs OK"
