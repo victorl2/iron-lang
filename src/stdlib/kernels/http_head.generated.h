@@ -411,8 +411,8 @@ while_exit_2_b4:;
 if_then_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 62
-    uint64_t _v24 = iron_simd_bits(_v19);
-    int64_t _v26 = iron_ctz_u64(_v24);
+    uint64_t _v24 = iron_simd_marks(_v19);
+    int64_t _v26 = iron_simd_first_mark(_v24);
     int64_t _v27 = _v7 + _v26;
     goto drop_cleanup_6_b8;
 if_merge_4_b6:;
@@ -654,8 +654,8 @@ while_exit_2_b4:;
 if_then_3_b5:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 85
-    uint64_t _v37 = iron_simd_bits(_v32);
-    int64_t _v39 = iron_ctz_u64(_v37);
+    uint64_t _v37 = iron_simd_marks(_v32);
+    int64_t _v39 = iron_simd_first_mark(_v37);
     int64_t _v40 = _v5 + _v39;
     goto drop_cleanup_6_b8;
 if_merge_4_b6:;
@@ -781,7 +781,7 @@ drop_cleanup_13_b15:;
 }
 
 int64_t Iron_http_kernel_request_line(Iron_View_uint8_t _v1, int64_t *_v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 123
@@ -1011,7 +1011,7 @@ drop_cleanup_37_b39:;
 #undef _v6
 
 int64_t Iron_http_kernel_status_line(Iron_View_uint8_t _v1, int64_t *_v2) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 138
@@ -1191,7 +1191,7 @@ drop_cleanup_33_b35:;
 #if defined(IRON_SIMD_BASELINE) || !(0 || defined(__x86_64__) || defined(__x86_64__))
 #define IRON_SIMD_CLONE
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
@@ -1358,8 +1358,8 @@ while_exit_5_b7:;
 if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 161
-    uint64_t _v56 = iron_simd_bits(_v51);
-    int64_t _v58 = iron_ctz_u64(_v56);
+    uint64_t _v56 = iron_simd_marks(_v51);
+    int64_t _v58 = iron_simd_first_mark(_v56);
     int64_t _v59 = _v7 + _v58;
     _v7 = _v59;
     _v255 = _v59;
@@ -1695,7 +1695,7 @@ drop_cleanup_69_b71:;
 #define Iron_http_kernel_headers iron__simd_Iron_http_kernel_headers_base
 #define IRON_SIMD_CLONE static
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
@@ -1862,8 +1862,8 @@ while_exit_5_b7:;
 if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 161
-    uint64_t _v56 = iron_simd_bits(_v51);
-    int64_t _v58 = iron_ctz_u64(_v56);
+    uint64_t _v56 = iron_simd_marks(_v51);
+    int64_t _v58 = iron_simd_first_mark(_v56);
     int64_t _v59 = _v7 + _v58;
     _v7 = _v59;
     _v255 = _v59;
@@ -2202,7 +2202,7 @@ drop_cleanup_69_b71:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 3u
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
@@ -2369,8 +2369,8 @@ while_exit_5_b7:;
 if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 161
-    uint64_t _v56 = iron_simd_bits(_v51);
-    int64_t _v58 = iron_ctz_u64(_v56);
+    uint64_t _v56 = iron_simd_marks(_v51);
+    int64_t _v58 = iron_simd_first_mark(_v56);
     int64_t _v59 = _v7 + _v58;
     _v7 = _v59;
     _v255 = _v59;
@@ -2713,7 +2713,7 @@ drop_cleanup_69_b71:;
 #undef IRON_SIMD_LOCAL_FEATURES
 #define IRON_SIMD_LOCAL_FEATURES 7u
 IRON_SIMD_CLONE int64_t Iron_http_kernel_headers(Iron_View_uint8_t _v1, bool _v2, int64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 187
@@ -2880,8 +2880,8 @@ while_exit_5_b7:;
 if_then_6_b8:;
 #undef IRON_SITE
 #define IRON_SITE "http_head.iron", 161
-    uint64_t _v56 = iron_simd_bits(_v51);
-    int64_t _v58 = iron_ctz_u64(_v56);
+    uint64_t _v56 = iron_simd_marks(_v51);
+    int64_t _v58 = iron_simd_first_mark(_v56);
     int64_t _v59 = _v7 + _v58;
     _v7 = _v59;
     _v255 = _v59;
