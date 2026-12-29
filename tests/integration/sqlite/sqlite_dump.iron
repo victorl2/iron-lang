@@ -1,0 +1,154 @@
+-- sqlite_dump.iron: what `import sqlite` reads in a database, in the form
+-- sqlite_read.py makes from SQLite's own answers.
+--
+--   dump PATH          tables, columns, rows, and the entries of the indexes
+--   image PATH         the same from the bytes of the file
+--   immutable PATH     the same without locks
+--   seek PATH TABLE ID...
+--                      each rowid: whether it is there, and the row after
+--   damaged PATH...    reads everything in each file, one line of answer
+--   hold PATH TABLE    reads one row, writes PATH.held, waits for PATH.go,
+--                      then reads the rest
+import encoding
+import io
+import sqlite
+
+func show(value: DbValue) -> String {
+    return match value {
+        DbValue.Null -> "N"
+        DbValue.Int(n) -> "I{n}"
+        DbValue.Float(x) -> "F{x.to_bits()}"
+        DbValue.Text(s) -> "T{Hex.encode(s)}"
+        DbValue.Blob(s) -> "B{Hex.encode(s)}"
+    }
+}
+
+func show_affinity(a: DbAffinity) -> String {
+    return match a {
+        DbAffinity.Integer -> "INTEGER"
+        DbAffinity.Real -> "REAL"
+        DbAffinity.Numeric -> "NUMERIC"
+        DbAffinity.Text -> "TEXT"
+        DbAffinity.Blob -> "BLOB"
+    }
+}
+
+func show_row(var rows: DbRows) -> Result[String, DbError] {
+    var parts: [String] = []
+    for i in range(try rows.column_count()) {
+        match rows.value(i) {
+            Result.Ok(v) -> { parts.push(show(v)) }
+            Result.Err(e) -> {
+                match e {
+                    DbError.Unsupported(_) -> { parts.push("?") }
+                    else -> { return Result.Err(e) }
+                }
+            }
+        }
+    }
+    return Result.Ok(" ".join(parts))
+}
+
+func dump(db: shared Database) -> Result[Void, DbError] {
+    val tables = try db.tables()
+    for table in tables {
+        var kind = "rowid"
+        if table.without_rowid { kind = "without" }
+        println("table {Hex.encode(table.name)} {kind}")
+        for c in table.columns {
+            println("column {Hex.encode(c.name)} [{Hex.encode(c.declared)}] {show_affinity(c.affinity)} {c.not_null} {c.key} {c.field == -2}")
+        }
+        var rows = try db.scan(table.name)
+        while try rows.next() {
+            var id = ""
+            if not table.without_rowid { id = "{rows.rowid()} " }
+            println("row {id}{try show_row(rows)}")
+        }
+    }
+    for index in try db.indexes() {
+        println("index {Hex.encode(index.name)} {Hex.encode(index.table)}")
+        var entries = try db.scan_index(index.name)
+        while try entries.next() { println("entry {try show_row(entries)}") }
+    }
+    return Result.Ok()
+}
+
+func seek(path: String, table: String, ids: [String]) -> Result[Void, DbError] {
+    val db = try Database.open(path)
+    var rows = try db.scan(table)
+    for id in ids {
+        val there = try rows.seek(id.to_int().expect("a rowid"))
+        var line = "{there}"
+        if there { line += " {rows.rowid()} {try show_row(rows)}" }
+        if try rows.next() { line += " then {rows.rowid()}" } else { line += " end" }
+        println(line)
+    }
+    return Result.Ok()
+}
+
+-- Everything `dump` reads, and the number of values instead of the values.
+func count_all(db: shared Database) -> Result[Int, DbError] {
+    var n = 0
+    for table in try db.tables() {
+        var rows = try db.scan(table.name)
+        while try rows.next() { n += (try show_row(rows)).byte_len() }
+    }
+    for index in try db.indexes() {
+        var entries = try db.scan_index(index.name)
+        while try entries.next() { n += (try show_row(entries)).byte_len() }
+    }
+    return Result.Ok(n)
+}
+
+func try_one(path: String) -> Result[Int, DbError] {
+    return count_all(try Database.open_immutable(path))
+}
+
+func hold(path: String, table: String) -> Result[Void, DbError] {
+    val db = try Database.open(path)
+    {
+        var rows = try db.scan(table)
+        var n = 0
+        if try rows.next() { n = 1 }
+        val _ = IO.write_file("{path}.held", "")
+        while not IO.file_exists("{path}.go") { }
+        while try rows.next() { n += 1 }
+        println("rows {n}")
+    }
+    val _ = IO.write_file("{path}.free", "")
+    while not IO.file_exists("{path}.again") { }
+    var rows = try db.scan(table)
+    var n = 0
+    while try rows.next() { n += 1 }
+    println("rows {n}")
+    return Result.Ok()
+}
+
+func run(args: [String]) -> Result[Void, DbError] {
+    val path = args[1]
+    if args[0] == "dump" { try dump(try Database.open(path)) }
+    if args[0] == "immutable" { try dump(try Database.open_immutable(path)) }
+    if args[0] == "image" {
+        val image = IO.read_file(path).expect("the file")
+        try dump(try Database.from_bytes(image.bytes()))
+    }
+    if args[0] == "seek" { try seek(path, args[2], args[3..args.len()]) }
+    if args[0] == "hold" { try hold(path, args[2]) }
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    if args[0] == "damaged" {
+        for path in args[1..args.len()] {
+            match try_one(path) {
+                Result.Ok(n) -> println("read {n}")
+                Result.Err(e) -> println("error {Database.describe(e)}")
+            }
+        }
+        return
+    }
+    match run(args) {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> { println("error {Database.describe(e)}") }
+    }
+}

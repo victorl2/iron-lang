@@ -111,7 +111,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4029 | 433 | 3596 | 138 | |
+| SQLite | 20 | 20 | 0 | 0 | follows the rule from its first version (#3381) |
+| Total (TLS not added) | 4049 | 453 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -890,6 +891,25 @@ The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, Str
 | `readonly func replace(text: String, with: String) -> String`, `readonly func replace_first(text: String, with: String) -> String` (2) | A `$` in `with` that names no group of the pattern panics. | fine: panic on a broken invariant | unchanged |
 | `readonly func get(i: Int) -> RegexMatch?`, `readonly func named(name: String) -> RegexMatch?` on a `RegexCaptures` (2) | `null` when the group took no part in the match. A number or a name the pattern does not have panics. | fine: absence as T?; panic on a broken invariant | unchanged |
 | `readonly func text(source: String) -> String` on a `RegexMatch` | A match that lies outside `source` panics (`byte_slice`). | fine: panic on a broken invariant | unchanged |
+
+### SQLite (`src/stdlib/sqlite.iron`)
+
+Fallible operations: 20. Follow the rule: 20. Do not: 0.
+
+The error type of the module (#3381) is the enum `DbError`: `Io(IOError)`, `NotADatabase(String)`, `Corrupt(Int, String)` with the page and the reason, `Unsupported(String)`, `NeedsRecovery(String)` with the file that has to be played back, `Busy`, `Closed`, `NotFound(String)` and `WrongType(String, String)`; `Database.describe(error)` is the error as one line of text. What a file holds never panics.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func open(path: String) -> Result[shared Database, DbError]`, `static func open_immutable(path: String) -> Result[shared Database, DbError]`, `static func from_bytes(image: Bytes) -> Result[shared Database, DbError]` (3) | `Err` as above. | fine: Result | unchanged |
+| `func tables() -> Result[[DbTable], DbError]`, `func indexes() -> Result[[DbIndex], DbError]` (2) | `Err` as above. | fine: Result | unchanged |
+| `func scan(table: String) -> Result[DbRows, DbError]`, `func scan_index(index: String) -> Result[DbRows, DbError]` (2) | `Err(DbError.NotFound(name))` when there is none, else as above. | fine: Result | unchanged |
+| `func set_cache_size(bytes: Int)` | A negative size panics. | fine: panic on a broken invariant | unchanged |
+| `func next() -> Result[Bool, DbError]` on a `DbRows` | `Ok(false)` after the last row; `Err` for a damaged page. | fine: Result | unchanged |
+| `func seek(rowid: Int) -> Result[Bool, DbError]` | `Ok(false)` when there is no such row. Rows without a rowid panic. | fine: Result; panic on a broken invariant | unchanged |
+| `readonly func rowid() -> Int` | On no row, or on rows without a rowid, panics. | fine: panic on a broken invariant | unchanged |
+| `func column_count() -> Result[Int, DbError]`, `func value(column: Int) -> Result[DbValue, DbError]` (2) | `Err` for a damaged row. A column that does not exist, and a read on no row, panic. | fine: Result; panic on a broken invariant | unchanged |
+| `func int(column: Int) -> Result[Int?, DbError]`, `float`, `text`, `blob` (4) | `Ok(null)` for a NULL, `Err(DbError.WrongType)` for a value of another type, else as `value`. | fine: Result | unchanged |
+| `func int_or(column: Int, fallback: Int) -> Result[Int, DbError]`, `float_or`, `text_or` (3) | `fallback` for a NULL, else as above. | fine: the fallback is asked for by name | unchanged |
 
 ### Compress (`src/stdlib/compress.iron`)
 

@@ -4951,6 +4951,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_locks PROPERTIES
             LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "filehandle locks OK")
+        # Databases SQLite wrote, read by the sqlite module and compared row
+        # for row; damaged files, and files other programs write (#3381).
+        # docs/dev/fuzzing.md has the longer runs.
+        add_test(NAME test_sqlite_read
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_read.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
+        set_tests_properties(test_sqlite_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
         # IO.replace_file: the order of its calls, what is left when each
         # step fails or the process is killed there (a preloaded library
         # injects the fault, on Linux), and several writers at once (#3269).
