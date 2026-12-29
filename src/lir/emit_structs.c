@@ -660,7 +660,21 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     }
     SOA("}\n"
         "static inline void @_store(@ *self, int64_t i, $ v) {\n"
-        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n}\n");
+        "  @_viewed(self, i, 1);\n  @_write(self, i, v);\n");
+    /* And once it is written, for a view of more elements than a bounded
+     * vector in it has now (#3167). */
+    EACH {
+        if (!ms[f].type || !emit_may_run_under_view_pin(ctx)) continue;
+        Iron_StrBuf left = iron_strbuf_create(128);
+        if (emit_view_left_check(&left, 2, ctx, ms[f].type, "(*_c)", 0))
+            iron_strbuf_appendf(sb,
+                "  if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {\n"
+                "    const __typeof__(((%s *)0)->%s) *_c = self->soa ? &Iron_List_%s_col%d(self)[i]"
+                " : &self->items[i].%s;\n%s  }\n",
+                m, ms[f].name, m, f, ms[f].name, iron_strbuf_get(&left));
+        iron_strbuf_free(&left);
+    }
+    SOA("}\n");
 
     /* The address of one member of an element: inside its column. */
     EACH iron_strbuf_appendf(sb,
@@ -1796,6 +1810,13 @@ static void emit_object_struct_body(EmitCtx *ctx, IronLIR_TypeDecl *td,
                                  "    %s %s;\n", c_type, field_c);
         }
     }
+    /* A struct without members has size 0 in the C clang accepts. As the
+     * first member of another one it takes no `0` of a `{0}` (#2628), a
+     * list divides by its size (#3031), and its elements share one address:
+     * it gets a byte, like a variant without a payload. */
+    if (!od || (od->field_count == 0 && !od->extends_name &&
+                !ir_has_subtype(ctx->module, td->name)))
+        iron_strbuf_appendf(&ctx->struct_bodies, "    char _dummy;\n");
 
     iron_strbuf_appendf(&ctx->struct_bodies, "};\n");
     iron_strbuf_appendf(&ctx->struct_bodies,
@@ -2326,6 +2347,36 @@ static bool resolved_embeds_iface(IronLIR_Module *module, const bool *needs_ifac
     return idx >= 0 && needs_iface[idx];
 }
 
+/* Which implementors the union of an interface keeps behind a pointer: when
+ * the largest is over 64 bytes and over twice the smallest, each one of that
+ * size, so that the small ones do not carry its padding. Decided for every
+ * interface before the first type is written: the drop and copy glue of an
+ * interface value, its wrapping and its reads all ask, and a field of an
+ * earlier type can need the glue ahead of the union (#2773). */
+static void record_indirect_variants(EmitCtx *ctx, Iron_IfaceEntry *entry) {
+    int smallest_size = 999999, largest_size = 0;
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->decl) continue;
+        int sz = emit_estimate_type_size(impl->decl);
+        if (sz < smallest_size) smallest_size = sz;
+        if (sz > largest_size)  largest_size = sz;
+    }
+    if (largest_size <= 2 * smallest_size || largest_size <= 64) return;
+    const char *iface_mangled = emit_mangle_name(entry->iface_name, ctx->arena);
+    for (int j = 0; j < entry->impl_count; j++) {
+        Iron_IfaceImpl *impl = &entry->impls[j];
+        if (!impl->is_alive || !impl->decl) continue;
+        int sz = emit_estimate_type_size(impl->decl);
+        if (sz <= 2 * smallest_size || sz <= 64) continue;
+        char ikey_buf[512];
+        snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
+        const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
+        if (!ikey_str) iron_oom_abort("emit_structs.c:record_indirect_variants key");
+        shput(ctx->indirect_variants, ikey_str, true);
+    }
+}
+
 /* An interface's tagged union with its constructors and reference
  * helpers, its split collection and its reduced-storage constructors.
  * Each live implementor's struct is complete by now: the dependency walk
@@ -2355,19 +2406,6 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         iron_strbuf_appendf(sb, "    %s_TAG__NONE = 0,\n", iface_mangled);
     iron_strbuf_appendf(sb, "} %s_Tag;\n\n", iface_mangled);
 
-    /* Phase 48-03: Variant size analysis for large variant indirection.
-     * If the largest variant is >2x the smallest AND >64 bytes, store
-     * it via pointer indirection to avoid union padding waste. */
-    int smallest_size = 999999, largest_size = 0;
-    for (int j = 0; j < entry->impl_count; j++) {
-        Iron_IfaceImpl *impl = &entry->impls[j];
-        if (!impl->is_alive || !impl->decl) continue;
-        int sz = emit_estimate_type_size(impl->decl);
-        if (sz < smallest_size) smallest_size = sz;
-        if (sz > largest_size)  largest_size = sz;
-    }
-    bool has_indirect = (largest_size > 2 * smallest_size && largest_size > 64);
-
     /* Union of concrete types */
     iron_strbuf_appendf(sb, "typedef union {\n");
     iron_strbuf_appendf(sb, "    char _dummy;\n");
@@ -2377,19 +2415,9 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
         if (!impl->is_alive) continue;
         const char *impl_mangled = emit_mangle_name(impl->type_name, ctx->arena);
         const char *impl_c = emit_c_user_identifier(impl->type_name, ctx->arena);
-        bool is_indirect = false;
-        if (has_indirect && impl->decl) {
-            int sz = emit_estimate_type_size(impl->decl);
-            if (sz > 2 * smallest_size && sz > 64) {
-                is_indirect = true;
-                /* Track this variant as indirect (arena-alloc key for stb_ds) */
-                char ikey_buf[512];
-                snprintf(ikey_buf, sizeof(ikey_buf), "%s:%s", iface_mangled, impl->type_name);
-                const char *ikey_str = iron_arena_strdup(ctx->arena, ikey_buf, strlen(ikey_buf));
-                if (!ikey_str) iron_oom_abort("emit_structs.c:emit_type_decls indirect_variant_key");
-                shput(ctx->indirect_variants, ikey_str, true);
-            }
-        }
+        char ikey[512];
+        snprintf(ikey, sizeof(ikey), "%s:%s", iface_mangled, impl->type_name);
+        bool is_indirect = (shgeti(ctx->indirect_variants, ikey) >= 0);
         if (is_indirect) {
             iron_strbuf_appendf(sb, "    %s *%s;\n", impl_mangled, impl_c);
         } else {
@@ -2536,6 +2564,8 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
          * or of an object declared `nocopy` in it, as for an assignment
          * of the place by its name (`$lent_changed_whole`, #2938). */
         if (emit_impl_lent_single(ctx, im)) {
+            /* (one that left its array by value was asked for by the
+             * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
                 iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
@@ -2837,6 +2867,9 @@ void emit_settle_lent_holds(EmitCtx *ctx) {
 
 void emit_type_decls(EmitCtx *ctx) {
     IronLIR_Module *module = ctx->module;
+
+    for (int k = 0; ctx->iface_reg && k < (int)shlen(ctx->iface_reg->map); k++)
+        record_indirect_variants(ctx, &ctx->iface_reg->map[k].value);
 
     /* A `T?` field of a builtin T (String?, Int?): its Iron_Optional_T
      * typedef must precede the object structs (#189). Optionals of user
@@ -3292,9 +3325,13 @@ void emit_extern_prototypes(EmitCtx *ctx) {
                 "static inline %s iron_task_wrap(Iron_Handle *h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_create(h) };\n"
                 "}\n"
+                "static inline %s iron_task_wrap_detached(Iron_Handle *h) {\n"
+                "    iron_handle_detach(h);\n"
+                "    return (%s){ .ticket = iron_task_ticket_create(NULL) };\n"
+                "}\n"
                 "static inline %s iron_task_take(%s h) {\n"
                 "    return (%s){ .ticket = iron_task_ticket_move(h.ticket) };\n"
-                "}\n", handle, handle, handle, handle, handle);
+                "}\n", handle, handle, handle, handle, handle, handle, handle);
             break;
         }
     }

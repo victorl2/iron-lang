@@ -1,0 +1,8 @@
+-- @expect-panic: key not found in map
+-- The get() of a missing key stops the program also when the value is only
+-- compared with null: the call was left out and this printed `present`
+-- (#3472).
+func main() {
+    val m = Map[String, Int]()
+    if m.get("no") == null { println("absent") } else { println("present") }
+}
