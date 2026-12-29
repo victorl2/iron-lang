@@ -282,7 +282,7 @@ static iron_spin_t      s_stacks_lock = IRON_SPIN_INIT;
 static FreeStack       *s_stacks;
 static int              s_nstacks;
 
-static struct { _Atomic uint64_t started, parks, taken; } s_stats;
+static struct { _Atomic uint64_t started, parks, taken, handed; _Atomic int carriers; } s_stats;
 
 /* The carrier under the caller, NULL on another thread. Not inlined: a task
  * may be on another one after its next wait (iron_task_locals.h). */
@@ -803,6 +803,7 @@ void iron_block_begin(IronTaskLocals *l, IronBlockSite *site) {
     if (!c || atomic_load(&s_stopping)) return;
     VT_QUIET_BEGIN();
     c->handed_at = vt_ticks();
+    atomic_fetch_add_explicit(&s_stats.handed, 1, memory_order_relaxed);
     atomic_store_explicit(l->in_call, (uintptr_t)site + 1, memory_order_relaxed);
     atomic_fetch_add(&s_handed, 1);
     if (work_visible()) carrier_wanted();
@@ -1132,6 +1133,7 @@ static void carrier_start(bool searching) {
     if (c->index < 0 && n < s_carriers_max) {
         c->index = n;
         atomic_store(&s_ncarriers, n + 1);
+        atomic_store(&s_stats.carriers, n + 1);
     }
     if (c->index >= 0) {
         c->random = 0x9E3779B9u * (uint32_t)(c->index + 1);
@@ -1398,9 +1400,10 @@ static int vt_setting(const char *name, int low, int high, int otherwise) {
 
 static void vt_print_stats(void) {
     fprintf(stderr, "iron: tasks are virtual threads: %llu started, %llu waits, %llu taken from another carrier, "
-            "%d of %d carriers\n",
+            "%llu calls handed over, up to %d carriers for %d processors\n",
             (unsigned long long)atomic_load(&s_stats.started), (unsigned long long)atomic_load(&s_stats.parks),
-            (unsigned long long)atomic_load(&s_stats.taken), atomic_load(&s_ncarriers), s_carriers_base);
+            (unsigned long long)atomic_load(&s_stats.taken), (unsigned long long)atomic_load(&s_stats.handed),
+            atomic_load(&s_stats.carriers), s_carriers_base);
 }
 
 static void vt_first_start(void) {
