@@ -583,6 +583,43 @@ void     iron_ending_check(const void *place, size_t size, const char *type);
 void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
 void     iron_closure_ended(void *env);
+/* What a handle named that has ended (#2831). An object that ends while the
+ * globals are being released keeps its memory, with empty contents, until
+ * iron_runtime_shutdown, and a handle that lay in a global or in such an
+ * object goes on naming it: a `drop` block that runs later reads an empty
+ * object, or the object as it is when another handle still holds it. */
+extern _Atomic bool iron_ending_any;       /* the globals are being released */
+#define IRON_ENDING_ANY() atomic_load_explicit(&iron_ending_any, memory_order_relaxed)
+typedef struct { uintptr_t at; size_t size; } IronEndingRange;
+IronEndingRange iron_ending_range(IronEndingRange next);
+void     iron_ending_global(const void *place, size_t size);
+bool     iron_handle_left(const void *place, void *object, bool last);
+void     iron_ending_object(void *object, void (*end)(void *), void (*left)(void *), bool runs_code);
+void     iron_ending_object_coded(void *object);
+void     iron_ended_handles_slow(const void *place, size_t size);
+void     iron_ended_handles_reversed_slow(const void *data, size_t count, size_t size);
+bool     iron_rc_in_ended(const void *place, size_t size);
+/* The handle at `place` was released with the value around it, or with a
+ * part of one of which another part is still to end (`last` false). */
+#define IRON_HANDLE_LEFT(place, last)                                               \
+    do {                                                                            \
+        if (!__builtin_expect(IRON_ENDING_ANY(), 0) ||                              \
+            !iron_handle_left((const void *)&(place), (void *)(place), (last)))     \
+            (place) = NULL;                                                         \
+    } while (0)
+/* The `size` bytes at `place` are about to be assigned, which releases
+ * what they own. The handles among them that
+ * have ended own no share of their object, and get one for that. */
+#define IRON_ENDED_HANDLES(place, size)                                             \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_slow((const void *)(place), (size));                 \
+    } while (0)
+#define IRON_ENDED_HANDLES_REVERSED(data, count, size)                              \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_reversed_slow((const void *)(data), (count), (size)); \
+    } while (0)
 #define IRON_ENDING_ENTER(place, type)                                              \
     size_t _ending = __builtin_expect(iron_ending_on, 0)                            \
         ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
@@ -2584,6 +2621,14 @@ IRON_CHECK_FN int64_t iron_bounds_idx(int64_t i, int64_t n,
     return i;
 }
 
+/* The check of a round in a loop that asked before it started whether all its
+ * indices are in range (#3479): with `ok` there is nothing to check. */
+IRON_CHECK_FN int64_t iron_bounds_idx_unless(bool ok, int64_t i, int64_t n,
+                                             const char *site_file, int site_line) {
+    if (!ok && (uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
+    return i;
+}
+
 /* 2026-07 UNCHK-IDX: per-site unchecked indexing (`xs.get_unchecked(i)` /
  * `xs.set_unchecked(i, v)`). The emitter wraps the index of an author-declared
  * unchecked access in IRON_UNCHECKED_IDX instead of iron_bounds_idx:
@@ -3281,10 +3326,11 @@ void iron_net_install_sigpipe_ignore(void);
 void    Iron_print(Iron_String s);
 void    Iron_println(Iron_String s);
 int64_t Iron_len(Iron_String s);
-int64_t Iron_min(int64_t a, int64_t b);
-int64_t Iron_max(int64_t a, int64_t b);
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi);
-int64_t Iron_abs(int64_t val);
+/* Here, so that a call of one is a comparison in the code that makes it. */
+static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
+static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
@@ -3583,6 +3629,7 @@ bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
  * Wraps a value so that all access must go through lock/unlock.
  * Iron_mutex_lock() returns a pointer to the wrapped value.
  */
+IRON_NORETURN void iron_lock_gone(const char *what);
 typedef struct {
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     void           *value;
