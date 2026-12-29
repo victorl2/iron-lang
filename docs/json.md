@@ -541,6 +541,130 @@ A x2
 B x5
 ```
 
+<!-- unreleased -->
+### Reading keys and strings without a copy
+
+`next_key()` and `string()` give a `String` of their own. Where the text is
+only compared or parsed on the spot, two reads lend it instead:
+
+| Method | Effect |
+|---|---|
+| `key_bytes()` | the next key as `Bytes`; the reader goes on to its value |
+| `string_bytes()` | the next value, a string, as `Bytes`; the reader goes on past it |
+
+The bytes are the text of the document where it is, or, for a string with
+an escape, a decoded copy that the reader keeps until its next step. Either
+way they are a view of the reader (section 2.3.1 of the manual): any later
+step ends them, reading them after it is `E0370`, and they cannot be stored
+or returned. Copy what has to live longer with `to_string()`.
+
+A view cannot be `null`, so both are for a place where the token is known
+to be there: ask `next_item()`, which also says whether an object has
+another member, before `key_bytes()`, and `peek()` before `string_bytes()`.
+Where there is no key or no string they stop the program.
+
+```iron
+import json
+
+func main() {
+    var r = JsonReader.parse("""\{"id": 7, "name": "caf\\u00e9", "price": 9.5}""").expect("the text is JSON")
+    var id = 0
+    var name = ""
+    if r.begin_object() {
+        while r.next_item() {
+            val key = r.key_bytes()
+            if key.equals("id".bytes()) {
+                id = r.int_or(0)
+            } elif key.equals("name".bytes()) and r.peek() == JsonKind.String {
+                name = r.string_bytes().to_string()
+            } else {
+                r.skip()
+            }
+        }
+    }
+    println("{id} {name}")
+}
+```
+
+```output
+7 café
+```
+
+### Reading before the whole text is checked: JsonReader.stream
+
+`JsonReader.parse` checks the whole document before it gives the first
+value. That is the default, and the one to use unless you have measured
+that it is too slow: a program never sees a value of a broken document.
+
+`JsonReader.stream(text)` (or `JsonReader.stream_with_limits(text, limits)`)
+is the other mode. It gives a `JsonStream`, which has the methods of a
+`JsonReader` and checks each token when it comes to it. The text is gone
+through once instead of twice, and an error is found where it is, not
+before the start. What it costs is the guarantee:
+
+- **A program may have acted on the first half of a document whose second
+  half is broken.** An order that was cut off in transit gives its first
+  lines as if it were whole. Collect what you read and use it only after
+  `finish()` said the text was good, or be sure that acting on a part does
+  no harm.
+- After an error every read gives the end of its container, or `null`, or
+  the fallback, as at the end of a short document. Only `finish()` tells
+  the two apart.
+
+`finish() -> Result[Void, JsonError]` checks what was not read and ends the
+reader. It takes the same texts as `JsonReader.parse` and gives the same
+error, at the same position, for the others.
+
+```iron
+import json
+
+func total(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text)
+    var sum = 0
+    if r.begin_array() {
+        while r.next_item() { sum += r.int_or(0) }
+    }
+    try r.finish()
+    return Result.Ok(sum)
+}
+
+func main() {
+    for text in ["[1, 2, 3]", "[1, 2, 3"] {
+        match total(text) {
+            Result.Ok(sum) -> println("{sum}")
+            Result.Err(e) -> println(Json.describe(e))
+        }
+    }
+}
+```
+
+```output
+6
+expected ',' or ']', found end of input at line 1, column 9
+```
+
+An error that nobody asks for would look like a short document, so the
+compiler does not let `finish()` be forgotten, in every build and whatever
+`--borrow-check` says:
+
+- a reader in a local has to be finished, or handed on with `return
+  r.take()`, on every way out of its block: the end, `return`, `break`,
+  `continue` and `try` (`E0315`). Nor can it be dropped where it is made,
+  given a new value before it is finished, or put in a `heap` value;
+- the result of `finish()` has to be used: matched, tested, passed on by
+  `try` or `return`, or `expect`ed (`E0316`). `val _ =` is not a use;
+- the reader is not used after `finish()`, and `finish()` is called by the
+  function that owns the reader, not by one it was lent to, nor in a
+  closure or a task that captured it (`E0317`).
+
+A reader in a field, an optional, a list, a payload, a global or behind
+`shared` is not followed. If it ends unfinished, the program stops there:
+`JsonStream: a reader ended without finish(), so an error in its text would
+have gone unnoticed`. Nothing is said when the program is already stopping,
+by a panic or `OS.exit`, nor for a value that never ends (a cycle of
+`shared` handles).
+<!-- /unreleased -->
+
 ## Your own types
 
 Iron has no reflection and `comptime` cannot inspect types, so there is no
@@ -604,9 +728,12 @@ exponents), every escape and UTF-8 byte sequence class, structure, nesting
 and size limits, against an independent model of the behaviour described
 here. `tests/json/fuzz` compares it with Python's `json` and yyjson (and
 simdjson when available) on random and mutated documents.<!-- unreleased -->
-`tests/json/targets` gives the same documents to the module built with
-`--simd=off`, with SIMD and for WebAssembly, and requires the same values,
-errors, positions and written text of each.<!-- /unreleased --> Where the RFC
+Both also read every document with `JsonReader.stream`, which has to give
+the values that `Json.parse` gives or the same error; the first compares
+the position of the error too, and the second runs both readers, with and
+without lent text. `tests/json/targets` gives the same documents to the
+module built with `--simd=off`, with SIMD and for WebAssembly, and requires
+the same values, errors, positions and written text of each.<!-- /unreleased --> Where the RFC
 leaves a choice (JSONTestSuite's `i_` cases), the module:
 
 | Input | Result |

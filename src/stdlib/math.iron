@@ -33,6 +33,178 @@ func __select_heap_sort(xs: ViewMut[Int], low: Int, high: Int) {
     }
 }
 
+-- Elements in one part of parallel_dot and parallel_sum. It is part of
+-- what they promise: another value rounds differently.
+val __REDUCE_PART = 4096
+
+-- The serial sum of a[i] * b[i] for i in from ..< to, from the left.
+//iron:caps none
+func __dot_range(a: View[Float], b: View[Float], from: Int, to: Int) -> Float {
+    var total = 0.0
+    for k in range(to - from) { total += a[from + k] * b[from + k] }
+    return total
+}
+
+-- The serial sum of xs[i] for i in from ..< to, from the left.
+//iron:caps none
+func __sum_range(xs: View[Float], from: Int, to: Int) -> Float {
+    var total = 0.0
+    for k in range(to - from) { total += xs[from + k] }
+    return total
+}
+
+-- Adds neighbours, first with second, third with fourth, and so on, until
+-- one number is left. A last one without a neighbour goes up as it is.
+//iron:caps none
+func __merge_parts(var parts: [Float]) -> Float {
+    var size = parts.len()
+    while size > 1 {
+        val pairs = size / 2
+        for i in range(pairs) { parts[i] = parts[2 * i] + parts[2 * i + 1] }
+        if size % 2 == 1 { parts[pairs] = parts[size - 1] }
+        size = pairs + size % 2
+    }
+    return parts[0]
+}
+
+-- Why Math.cholesky_solve has no solution to give.
+enum CholeskyError {
+    -- The matrix does not have as many rows and columns as the right-hand
+    -- side has elements: the elements of the matrix, and those of the
+    -- right-hand side.
+    Dimensions(Int, Int),
+    -- The matrix is not positive definite: the row of the first pivot that
+    -- is not a finite number above zero, counted from 0, and the pivot.
+    Pivot(Int, Float),
+}
+
+-- Why RandomStream.restore does not take a text.
+enum RandomStateError {
+    -- The state of a version of the stream this library does not have.
+    UnknownVersion(String),
+    -- Not a text that state() gives.
+    Invalid,
+}
+
+-- The four words of a stream that hold word number `position`:
+-- Philox4x64-10 (Salmon et al., SC 2011) with the key (seed, 0) and the
+-- counter (position / 4, replication, trial, 0).
+//iron:caps none
+func __philox(seed: Int, trial: Int, replication: Int, position: Int) -> [UInt; 4] {
+    var c0 = position.to_bits() / 4
+    var c1 = replication.to_bits()
+    var c2 = trial.to_bits()
+    var c3: UInt = 0
+    var k0 = seed.to_bits()
+    var k1: UInt = 0
+    for step in range(10) {
+        val a: UInt = 0xD2E7470EE14C6C93
+        val b: UInt = 0xCA5A826395121157
+        val (high0, low0) = a.mul_wide(c0)
+        val (high1, low1) = b.mul_wide(c2)
+        c0 = high1 ^ c1 ^ k0
+        c1 = low1
+        c2 = high0 ^ c3 ^ k1
+        c3 = low0
+        k0 += 0x9E3779B97F4A7C15
+        k1 += 0xBB67AE8584CAA73B
+    }
+    return [c0, c1, c2, c3]
+}
+
+-- Random numbers that depend only on the seed, the trial and the
+-- replication they are for, and on how many were drawn before (manual
+-- 9.4.2). The numbers of version 1 never change; another way to make them
+-- would be another version, with a constructor of its own.
+//iron:caps none
+object RandomStream {
+    var seed: Int
+    var trial: Int
+    var replication: Int
+    -- How many words were drawn, and the block of four the next lies in
+    -- (when `position` is a multiple of four it is made by the next draw).
+    var position: Int
+    var block: [UInt; 4]
+
+    init v1(seed: Int, trial: Int, replication: Int) {
+        self.seed = seed
+        self.trial = trial
+        self.replication = replication
+        self.position = 0
+        self.block = [UInt(0), UInt(0), UInt(0), UInt(0)]
+    }
+}
+
+patch object RandomStream {
+    -- The next word of the stream: 64 random bits.
+    //iron:caps none
+    func next_uint() -> UInt {
+        val at = self.position % 4
+        if at == 0 { self.block = __philox(self.seed, self.trial, self.replication, self.position) }
+        self.position += 1
+        return self.block[at]
+    }
+
+    -- Uniform in [0, 1): the high 53 bits of one word, divided by 2^53.
+    //iron:caps none
+    func next_float() -> Float {
+        return Float(self.next_uint() >> 11) / 9007199254740992.0
+    }
+
+    -- Uniform over the integers from min to max, both included, each
+    -- exactly as likely as the others. With n integers in the range and w
+    -- the next word, the draw is min + floor(w * n / 2^64); a word whose
+    -- w * n mod 2^64 is below 2^64 mod n is passed over and the next one
+    -- taken. `max` below `min` is a panic.
+    //iron:caps panic
+    func next_int(min: Int, max: Int) -> Int {
+        assert(max >= min, "RandomStream.next_int: max is below min")
+        -- 0 stands for all 2^64 integers.
+        val n = max.to_bits() - min.to_bits() + 1
+        if n == 0 { return Int.from_bits(min.to_bits() + self.next_uint()) }
+        val (first_high, first_low) = self.next_uint().mul_wide(n)
+        var high = first_high
+        var low = first_low
+        if low < n {
+            val uneven = (0 - n) % n
+            while low < uneven {
+                val (next_high, next_low) = self.next_uint().mul_wide(n)
+                high = next_high
+                low = next_low
+            }
+        }
+        return Int.from_bits(min.to_bits() + high)
+    }
+
+    -- The stream as a line of text: "iron-random-1", the seed, the trial,
+    -- the replication and the number of words drawn.
+    //iron:caps none
+    readonly func state() -> String {
+        return "iron-random-1 {self.seed} {self.trial} {self.replication} {self.position}"
+    }
+
+    -- The stream whose state() is `text`: it draws what that one would
+    -- have drawn next.
+    //iron:caps none
+    static func restore(text: String) -> Result[RandomStream, RandomStateError] {
+        val words = text.split(" ")
+        if not words[0].starts_with("iron-random-") { return Result.Err(RandomStateError.Invalid) }
+        if words[0] != "iron-random-1" { return Result.Err(RandomStateError.UnknownVersion(words[0])) }
+        if words.len() != 5 { return Result.Err(RandomStateError.Invalid) }
+        var stream = RandomStream.v1(words[1].to_int_or(0), words[2].to_int_or(0), words[3].to_int_or(0))
+        stream.position = words[4].to_int_or(0)
+        -- Only the text state() gives: no sign, zero or space too many, no
+        -- number out of range, and no more words than a stream has (2^62).
+        if stream.position < 0 or stream.position > 4611686018427387904 or stream.state() != text {
+            return Result.Err(RandomStateError.Invalid)
+        }
+        if stream.position % 4 != 0 {
+            stream.block = __philox(stream.seed, stream.trial, stream.replication, stream.position)
+        }
+        return Result.Ok(stream)
+    }
+}
+
 object Math {
   val PI: Float
   val TAU: Float
@@ -95,11 +267,11 @@ patch object Math {
             -- The median of three elements. Where they lie is drawn from a
             -- fixed sequence, so that an order the input has, or gets from
             -- the exchanges below, does not make each pivot a poor one.
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val a = xs[low + Int(draw >> 20) % (high - low)]
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val b = xs[low + Int(draw >> 20) % (high - low)]
-            draw = draw * 6364136223846793005 + 1442695040888963407
+            draw = draw.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             val c = xs[low + Int(draw >> 20) % (high - low)]
             pivot = max(min(a, b), min(max(a, b), c))
             -- Three parts: below the pivot, equal to it, above it.
@@ -130,5 +302,94 @@ patch object Math {
             }
         }
         return xs[k]
+    }
+
+    -- The dot product in the reference order: 0.0, plus a[0] * b[0], plus
+    -- a[1] * b[1], and so on to the end, each product and each sum rounded
+    -- to a Float by itself. Views of different lengths are a panic.
+    //iron:caps panic
+    static func dot(a: View[Float], b: View[Float]) -> Float {
+        assert(a.len() == b.len(), "Math.dot: the views have different lengths")
+        return __dot_range(a, b, 0, a.len())
+    }
+
+    -- The sum in the reference order: 0.0, plus xs[0], plus xs[1], and so
+    -- on to the end.
+    //iron:caps none
+    static func sum(xs: View[Float]) -> Float {
+        return __sum_range(xs, 0, xs.len())
+    }
+
+    -- The dot product in the order of the parallel reductions, computed by
+    -- the threads of `workers`: `dot` of every part of 4096 elements (the last
+    -- part may be shorter), then neighbours added in pairs until one number
+    -- is left. The result does not depend on how many there are. It may differ from
+    -- `dot` in the last bits.
+    //iron:caps spawn panic
+    static func parallel_dot(a: [Float], b: [Float], workers: Pool) -> Float {
+        assert(a.len() == b.len(), "Math.parallel_dot: the lists have different lengths")
+        val n = a.len()
+        if n <= __REDUCE_PART { return __dot_range(a, b, 0, n) }
+        var parts = fill((n - 1) / __REDUCE_PART + 1, 0.0)
+        for i in range(parts.len()) parallel(workers) {
+            parts[i] = __dot_range(a, b, i * __REDUCE_PART, min(n, (i + 1) * __REDUCE_PART))
+        }
+        return __merge_parts(parts)
+    }
+
+    -- The sum in the order of the parallel reductions (parallel_dot).
+    //iron:caps spawn
+    static func parallel_sum(xs: [Float], workers: Pool) -> Float {
+        val n = xs.len()
+        if n <= __REDUCE_PART { return __sum_range(xs, 0, n) }
+        var parts = fill((n - 1) / __REDUCE_PART + 1, 0.0)
+        for i in range(parts.len()) parallel(workers) {
+            parts[i] = __sum_range(xs, i * __REDUCE_PART, min(n, (i + 1) * __REDUCE_PART))
+        }
+        return __merge_parts(parts)
+    }
+
+    -- The x of a * x = b for a symmetric positive-definite matrix `a`,
+    -- given row after row, with as many rows and columns as `b` has
+    -- elements. Only the diagonal and what lies below it are read. The
+    -- order of the operations is fixed (manual 9.4.1). A pivot that is not
+    -- a finite number above zero is an error; one that is only small is
+    -- not.
+    //iron:caps none
+    static func cholesky_solve(a: View[Float], b: View[Float]) -> Result[[Float], CholeskyError] {
+        val n = b.len()
+        if n == 0 and a.len() != 0 or n > 0 and (a.len() / n != n or a.len() % n != 0) {
+            return Result.Err(CholeskyError.Dimensions(a.len(), n))
+        }
+        -- a = l * l', row by row, each row from the left.
+        var l = fill(n * n, 0.0)
+        for i in range(n) {
+            for j in range(i + 1) {
+                var rest = a[i * n + j]
+                for k in range(j) { rest -= l[i * n + k] * l[j * n + k] }
+                if j < i {
+                    l[i * n + j] = rest / l[j * n + j]
+                } else {
+                    if not (rest > 0.0) or not rest.is_finite() {
+                        return Result.Err(CholeskyError.Pivot(i, rest))
+                    }
+                    l[i * n + i] = Math.sqrt(rest)
+                }
+            }
+        }
+        -- l * y = b from the first row, then l' * x = y from the last.
+        var x = b.to_list()
+        for i in range(n) {
+            var rest = x[i]
+            for k in range(i) { rest -= l[i * n + k] * x[k] }
+            x[i] = rest / l[i * n + i]
+        }
+        for back in range(n) {
+            val i = n - 1 - back
+            var rest = x[i]
+            for d in range(back) { rest -= l[(i + 1 + d) * n + i] * x[i + 1 + d] }
+            x[i] = rest / l[i * n + i]
+        }
+        return Result.Ok(x.take())
     }
 }

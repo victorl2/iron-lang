@@ -220,7 +220,22 @@ func compared_later(a: Int, b: Int) -> Int8 {
     return 0
 }
 
+-- An argument of a StringBuilder or a view method. (The generic instance
+-- has the program checked again: the warning was lost then, #2722.)
+object Cell[T] {
+    val v: T
+}
+
+func method_of_a_builder(cp: Int) -> Int {
+    var out = StringBuilder.new()
+    out.push_byte(UInt8(192 | (cp >> 6)))    -- W0601
+    out.push_byte(UInt8((192 | (cp >> 6)) & 255))
+    return out.finish().len()
+}
+
 func main() {
+    val cell = Cell[Int](3)
+    println("{method_of_a_builder(cell.v)}")
     assigned()
     var_parameter()
     method_argument()

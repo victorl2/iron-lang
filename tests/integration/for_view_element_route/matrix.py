@@ -302,13 +302,13 @@ def one(ironc, work, cell):
         f.write(src)
     verdicts = []
     for mode in ("strict", "on", None):
-        cmd = [ironc, "check"] + ([f"--borrow-check={mode}"] if mode else []) + [path]
+        cmd = [ironc, "check", "--borrow-check=off"] + ([f"--borrow-check={mode}"] if mode else []) + [path]
         rc, out = run(cmd, 300)
         codes = sorted(set(re.findall(r"error\[(E\d+)\]", out)))
         if rc != 0 and codes != ["E0377"]:
             return name, "BAD", f"check {mode}: rc={rc} {codes or out[-300:]}"
         verdicts.append(rc == 0)
-    # the default mode checks the functions marked for it only: none here
+    # the unchecked mode checks the functions marked for it only: none here
     strict, on, default = verdicts
     if strict != on:
         return name, "BAD", f"strict and on differ: {strict} {on}"
@@ -323,7 +323,7 @@ def one(ironc, work, cell):
     if not default:
         return name, "BAD", "accepted with the checker and rejected without"
     exe = os.path.join(work, name + ".bin")
-    rc, out = run([ironc, "build", path, "-o", exe], 600)
+    rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", exe], 600)
     if rc != 0:
         return name, "BAD", f"build: {out[-300:]}"
     rc, out = run(["valgrind", "-q", "--error-exitcode=99", exe], 600)
