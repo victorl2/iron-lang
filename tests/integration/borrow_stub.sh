@@ -11,6 +11,9 @@ IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"
 export PATH="${BIN}:${PATH}"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 WORK="$(mktemp -d -t iron-borrow-stub-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -103,6 +106,26 @@ pub func each(p: *P, f: func() -> Void) -> Int {
     return before + p.hp
 }
 
+-- Hands out a function that is not verified, and calls nothing itself.
+func broken_plus(n: Int) -> Int {
+    return broken() + n
+}
+
+pub func gives() -> func(Int) -> Int {
+    return broken_plus
+}
+
+-- Runs the function it was made with, which only its maker names.
+pub object Job {
+    val step: func(Int, Int) -> Int
+    pub init(step: func(Int, Int) -> Int) {
+        self.step = step
+    }
+    pub func run() -> Int {
+        return self.step(1, 2)
+    }
+}
+
 -- The blocks the compiler runs for a value of a type: a stub has no
 -- bodies, so their stamps stand above the object.
 pub object Clean {
@@ -128,7 +151,7 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 [ -f "${STUB}" ] || fail "no stub written"
 [ "$(sed -n 1p "${STUB}")" = "-- iron-stub: auto-generated from src/lib.iron of shapes v0.1.0. Do not edit." ] \
     || fail "the first line of the stub changed"
-[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 12" ] || fail "no format version on line 2"
+[ "$(sed -n 2p "${STUB}")" = "-- iron-stub-borrow: 13" ] || fail "no format version on line 2"
 expect_above() {   # $1: signature line, $2...: the lines directly above it, top first
     local sig="$1"; shift
     # The capability lines (caps_smoke.sh) and the lists of changes
@@ -156,6 +179,9 @@ expect_above "pub func count(" "//iron:stamp verified full" "//iron:summary glob
 expect_above "pub func served_so_far(" "//iron:stamp verified full" "//iron:summary globals(r: served)"
 # What a rule reads of a function that is given a function.
 expect_above "pub func each(" "//iron:stamp verified full" "//iron:summary calls(f: p)"
+# A function whose value it takes counts as one it calls (#3355).
+expect_above "pub func gives(" "" "//iron:stamp verified"
+expect_above "pub func run(" "//iron:stamp verified full" "//iron:summary calls-unfollowed"
 # The blocks of a type, with the same ` full` as a function.
 expect_above "pub object Clean " "//iron:stamp drop verified full"
 expect_above "pub object Res " "//iron:stamp drop verified"
@@ -338,10 +364,10 @@ has '"name": "trusted", "stamp": "vouched", "library": true, "full": true'
 has '"name": "leans", "stamp": "verified", "library": true, "full": false'
 has '"name": "broken", "stamp": "unverified", "library": true, "full": false'
 has '"name": "Slot.set", "stamp": "verified", "library": true, "full": true, "enforcement": "off", "summary": "writes(self), x>self, replaces(x>self)"'
-has '"library": {"verified": 14, "vouched": 1, "unverified": 1, "foreign": 0}'
+has '"library": {"verified": 17, "vouched": 1, "unverified": 1, "foreign": 0}'
 grep -qF '"group": "package", "file": "app.iron"' <<< "${json}" || fail "report: main is not in the package group"
 text="$(check --report-borrow)"
-grep -q '^libraries: 14 verified, 1 vouched, 1 unverified, 0 foreign$' <<< "${text}" \
+grep -q '^libraries: 17 verified, 1 vouched, 1 unverified, 0 foreign$' <<< "${text}" \
     || { echo "${text}"; fail "report: no library totals"; }
 
 # ── Strict (#966) ────────────────────────────────────────────────────────
@@ -374,7 +400,7 @@ pack lib/target/shapes.iron-stub strict_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a call to a fully verified library function is rejected"; }
 grep -q 'E0381' <<< "${out}" && { echo "${out}"; fail "strict: E0381 on a fully verified library function"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": true' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": true' > /dev/null \
     || { echo "${json}" | grep main; fail "strict: main is not fully verified"; }
 
 pack lib/target/shapes.iron-stub strict_unverified.iron
@@ -383,7 +409,7 @@ out="$(check --borrow-check=strict)" && { echo "${out}"; fail "strict: a call to
 grep -q 'error\[E0381\]: `broken` is not verified' <<< "${out}" || { echo "${out}"; fail "strict unverified: wrong message"; }
 out="$(check --borrow-check=on)" || { echo "${out}"; fail "on: a call to an unverified library function is rejected"; }
 json="$(check --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": false' > /dev/null \
     || { echo "${json}" | grep main; fail "main is fully verified though it calls an unverified library function"; }
 
 pack lib/target/shapes.iron-stub strict_reaches.iron
@@ -394,6 +420,50 @@ grep -q 'error\[E0381\]: `leans` is a library function that can reach code that 
 
 pack lib/target/shapes.iron-stub strict_vouched.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a vouched caller is rejected"; }
+
+# A library runs what it is given (#3355). `Job.run` calls the function the
+# job was made with, and says only that it calls one it cannot name.
+cat > dep.iron <<'IRON'
+pub func stale(a: Int, b: Int) -> Int {
+    val p = heap P(a)
+    free p
+    return p.hp + b
+}
+IRON
+cat > given.iron <<'IRON'
+func make() -> Job { return Job(stale) }
+func use(var j: Job) -> Int { return j.run() }
+func call(f: func(Int) -> Int) -> Int { return f(1) }
+func sum(f: func() -> Int) -> Int { return f() }
+func main() {
+    var j = make()
+    println("{use(j)}")
+}
+IRON
+{
+    printf '%s\n' "-- @file: \"shapes.iron-stub\" @line: 1 @lines: $(wc -l < lib/target/shapes.iron-stub | tr -d ' ')"
+    cat lib/target/shapes.iron-stub
+    printf '%s\n' "-- @file: \"dep/dep.iron\" @line: 1 @lines: $(wc -l < dep.iron | tr -d ' ')"
+    cat dep.iron
+    printf '%s\n' '-- @file: "app.iron" @line: 1'
+    cat given.iron
+} > package.iron
+out="$(check --borrow-check=strict --borrow-check-path=dep/=off)" \
+    && { echo "${out}"; fail "strict: a library is given a function that is not verified"; }
+[ "$(grep -c '^error\[E0381\]' <<< "${out}")" = "2" ] || { echo "${out}"; fail "given: not two E0381"; }
+grep -qF 'error[E0381]: `Job.init` may call `stale`, which is given to it here and is not verified' <<< "${out}" \
+    || { echo "${out}"; fail "given: the call that gives it"; }
+grep -qF 'error[E0381]: the function given to `Job.run` here may be `stale`, which is not verified' <<< "${out}" \
+    || { echo "${out}"; fail "given: the call that runs it"; }
+json="$(check --borrow-check=on --borrow-check-path=dep/=off --report-borrow=json)" || fail "given: rejected under on"
+full() { grep '"group": "package"' <<< "${json}" | grep "\"name\": \"$1\"" | grep "\"fully_verified\": $2" > /dev/null \
+    || { grep '"group": "package"' <<< "${json}"; fail "given: $1 fully verified is not $2"; }; }
+full make false
+full use false
+full main false
+# A function the library hands out may be one of its own that is not verified.
+full call false
+full sum true
 
 # The `drop` block of a library type runs in the consumer's function with
 # no call written: its stamp is in the stub, above the object.
@@ -412,7 +482,7 @@ IRON
 pack lib/target/shapes.iron-stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a library type with a fully verified drop is rejected"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": true' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": true' > /dev/null \
     || { echo "${json}" | grep main; fail "strict drop: main is not fully verified"; }
 pack lib/target/shapes.iron-stub strict_drop_reaches.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "strict: a library type whose drop reaches unverified code is accepted"; }
@@ -421,12 +491,12 @@ grep -qF 'error[E0381]: the compiler runs `Res.drop` of a library type for a val
     || { echo "${out}"; fail "strict drop: wrong message"; }
 out="$(check --borrow-check=on)" || { echo "${out}"; fail "on: a library type whose drop reaches unverified code is rejected"; }
 json="$(check --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": false' > /dev/null \
     || { echo "${json}" | grep main; fail "main is fully verified though it drops a value whose block is not"; }
 
 # A stub of format 1 has stamps but says nothing of the blocks of its
 # types: they are not taken as verified.
-sed -E -e 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
+sed -E -e 's/^-- iron-stub-borrow: 13$/-- iron-stub-borrow: 1/' -e '/^\/\/iron:stamp (drop|copy|hash|equals) /d' \
     lib/target/shapes.iron-stub > older.stub
 pack older.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "format 1: a library type is taken as verified"; }
@@ -450,7 +520,7 @@ for case in good result kept; do
 done
 json="$(check --report-borrow=json)"
 has '"name": "stronger", "stamp": "foreign", "enforcement": "off", "summary": "none"'
-has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 16}'
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 19}'
 # Nor about the blocks of its types.
 pack bare.stub strict_drop_reaches.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a type of a stub with no hints is rejected"; }
@@ -458,7 +528,7 @@ out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a type of
 # ── A stub of format 2 ───────────────────────────────────────────────────
 # It lacks only the items format 3 added to a summary: its stamps, its
 # summaries and the blocks of its types are read as before.
-sed 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
+sed 's/^-- iron-stub-borrow: 13$/-- iron-stub-borrow: 2/' lib/target/shapes.iron-stub > format2.stub
 grep -q '^-- iron-stub-borrow: 2$' format2.stub || fail "format 2: the version line was not rewritten"
 pack format2.stub result.iron
 out="$(check)" && { echo "${out}"; fail "format 2: its summaries are not used"; }
@@ -468,14 +538,14 @@ pack format2.stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "format 2: the blocks of its types are not read"; }
 
 # ── A stub of a newer format ─────────────────────────────────────────────
-sed 's/^-- iron-stub-borrow: 12$/-- iron-stub-borrow: 13/' lib/target/shapes.iron-stub > newer.stub
+sed 's/^-- iron-stub-borrow: 13$/-- iron-stub-borrow: 14/' lib/target/shapes.iron-stub > newer.stub
 pack newer.stub result.iron
 out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
-[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 13' <<< "${out}")" = "1" ] \
+[ "$(grep -c 'warning\[W0617\]: `shapes.iron-stub` states borrow format 14' <<< "${out}")" = "1" ] \
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"
-has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 16}'
+has '"library": {"verified": 0, "vouched": 0, "unverified": 0, "foreign": 19}'
 pack newer.stub strict_drop_reaches.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "newer format: the blocks of its types were used"; }
 
@@ -550,7 +620,7 @@ pub func kept() -> Int {
 IRON
 iron build > build.log 2>&1 || { cat build.log; fail "keeper library build"; }
 KEEPER=target/keeper.iron-stub
-STATED='//iron:summary restructures-shared(shared Wrap), globals(r: registry), globals(w: registry)'
+STATED='//iron:summary hands-part(r>self.r), restructures-shared(shared Wrap), globals(r: registry), globals(w: registry)'
 grep -qxF "    ${STATED}" "${KEEPER}" || { cat "${KEEPER}"; fail "keeper: the stub does not state what \`Leaky.init\` keeps"; }
 cd "${WORK}"
 keeper_app() {   # $1: the type that holds the handle
@@ -664,7 +734,7 @@ func main() {
 }
 IRON
 for format in 2 3 5 6 7; do
-    sed "s/^-- iron-stub-borrow: 12\$/-- iron-stub-borrow: ${format}/" links/target/links.iron-stub > links.stub
+    sed "s/^-- iron-stub-borrow: 13\$/-- iron-stub-borrow: ${format}/" links/target/links.iron-stub > links.stub
     # Before format 6 a stub states no capabilities: the bound is left out.
     grep -v '^//iron:caps none$' link_app.iron > link_unbound.iron
     pack links.stub link_unbound.iron links.iron-stub
@@ -675,7 +745,7 @@ pack links/target/links.iron-stub link_app.iron links.iron-stub
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "links: a function bound to no capability that holds a pointer is rejected"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
 for name in main made peek; do
-    grep "\"name\": \"${name}\"" <<< "${json}" | grep -q '"fully_verified": true' \
+    grep "\"name\": \"${name}\"" <<< "${json}" | grep '"fully_verified": true' > /dev/null \
         || { grep "\"name\": \"${name}\"" <<< "${json}"; fail "links: ${name} is not fully verified"; }
 done
 "${IRONC}" build --borrow-check=strict --packed-source package.iron -Llinks/target -llinks -o link_app > link_app.log 2>&1 \

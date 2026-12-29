@@ -21,6 +21,7 @@ tests/fuzz/pf_mathlib.py 2
 tests/fuzz/pf_net.py 2
 tests/fuzz/pf_ws.py 1
 tests/http/conformance.c 2
+tests/integration/c_cache_smoke.sh 3
 tests/integration/cli_args_smoke.sh 3
 tests/integration/debug/debug_panic_smoke.sh 1
 tests/integration/debug/test_dap_setup.py 1
@@ -39,10 +40,10 @@ tests/integration/v4/regressions/http_close_wakes_accept.iron 1
 tests/integration/v4/regressions/http_failure_causes.iron 1
 tests/integration/v4/regressions/net_close_owns_descriptor.iron 3
 tests/integration/v4/regressions/net_failure_causes.iron 2
-tests/integration/v4/regressions/net_poller_echo.iron 1
-tests/integration/v4/regressions/net_poller_tasks.iron 8
 tests/integration/v4/regressions/task_group_answers.iron 6
 tests/integration/v4/regressions/task_group_waits.iron 2
+tests/integration/v4/regressions/net_poller_echo.iron 1
+tests/integration/v4/regressions/net_poller_tasks.iron 8
 tests/integration/v4/regressions/task_handle_end_once.iron 3
 tests/integration/v4/regressions/task_handle_end_waits.iron 2
 tests/integration/v4/regressions/websocket_close_wakes_receive.iron 1
@@ -72,6 +73,7 @@ tests/mysql/pool.iron 3
 tests/mysql/recovery.iron 2
 tests/perf/sleep_precision.iron 3
 tests/raylib/nowindow/audio_playback.iron 1
+tests/raylib/nowindow/stream_callbacks.iron 1
 tests/raylib/xinject.c 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 3
 tests/unit/test_cancel_latency.c 1

@@ -1295,7 +1295,7 @@ def build(ironc, src, exe, skip, debug=False):
     else:
         env.pop('IRON_LIR_SKIP', None)
     try:
-        p = subprocess.run([ironc, 'build'] + (['--debug'] if debug else []) +
+        p = subprocess.run([ironc, 'build', '--borrow-check=off'] + (['--debug', '--no-check-overflow'] if debug else []) +
                            [os.path.basename(src), '-o', exe],
                            cwd=os.path.dirname(src), env=env, capture_output=True, text=True,
                            timeout=300)

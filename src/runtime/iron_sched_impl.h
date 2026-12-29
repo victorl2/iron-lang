@@ -24,7 +24,12 @@
 #endif
 
 #if defined(__linux__) && !defined(IRON_SCHED_PARK_COND)
-#include <linux/futex.h>
+/* Not <linux/futex.h>: musl, which the runtime bundles are compiled against,
+ * has no kernel headers. The numbers are the kernel's interface. */
+#ifndef FUTEX_WAIT_PRIVATE
+#define FUTEX_WAIT_PRIVATE 128
+#define FUTEX_WAKE_PRIVATE 129
+#endif
 #define SCHED_FUTEX 1
 #else
 #define SCHED_FUTEX 0

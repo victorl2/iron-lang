@@ -48,6 +48,12 @@ int iron_regex_size(const iron_regex *re);
 bool iron_regex_search(iron_regex *re, const uint8_t *text, int64_t len, int64_t from,
                        int64_t *slots, int nslots);
 
+/* The same by one engine, for the tests that compare them. */
+#define IRON_REGEX_BEST       0
+#define IRON_REGEX_SIMULATION 1
+bool iron_regex_search_by(iron_regex *re, int engine, const uint8_t *text, int64_t len, int64_t from,
+                          int64_t *slots, int nslots);
+
 /* The match that follows the match [start, end) in an iteration: an empty
  * match at `end` is passed over. */
 bool iron_regex_search_after(iron_regex *re, const uint8_t *text, int64_t len,

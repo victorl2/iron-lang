@@ -71,6 +71,17 @@ pub object Res {
     pub func twice() -> Int { return self.id * 2 }
 }
 
+-- A field reader, a method missing from the stub and a method only
+-- the consumer declares can each have a free function's name (#1624).
+pub func res_id(r: Res) -> Int { return r.id + 10 }
+pub func ures_id(r: Res) -> Int { return res_id(r) + 20 }
+pub func local_read() -> Int { return 40 }
+object HiddenName {
+    val n: Int
+    readonly func read() -> Int { return self.n }
+}
+pub func hiddenname_read() -> Int { return HiddenName(50).read() + 1 }
+
 -- Names the compiler gives a meaning in the standard library: a type
 -- whose methods are native there, and prefixes of native functions.
 pub object Text {
@@ -222,6 +233,36 @@ pub func first(var xs: [Int]) -> Int {
     return xs[0]
 }
 pub func nop() {}
+
+-- Instances made in a body and in a signature (#1694, #3073).
+pub object Packet[T] {
+    pub val inner: T
+    pub val k: Int
+}
+pub func made() -> Int {
+    val w = Packet[Int](5, 7)
+    return w.k
+}
+pub object Crate[T] {
+    pub var xs: [T]
+    pub init(x: T) { self.xs = [x] }
+    pub readonly func get() -> T { return self.xs[0] }
+    pub func empty() {}
+}
+pub func head(c: Crate[String]) -> String { return c.xs[0] }
+pub func same[T](x: T) -> T { return x }
+pub func local() -> Int { return same(3) }
+pub func ignored[T](x: T) {}
+
+-- The archive must still have the same interface tags as the consumer.
+pub object Fixed[T] impl Counter {
+    pub val x: T
+    pub func next() -> Int { return 11 }
+    pub readonly func peek() -> Int { return 9 }
+}
+pub func as_counter() -> Counter { return Fixed[Int](4) }
+pub val existing = Packet[String]("kept", 13)
+
 IRON
 
 for mode in dev release; do
@@ -270,6 +311,29 @@ for mode in dev release; do
         done < <(grep -E '^[A-Za-z].*[ *]Iron_[A-Za-z0-9_]*\(.*\);$' "lib-${mode}.c" | grep -Ev '^(static|typedef) ')
     }
 
+    if grep -E '^pub (object (Packet__Int|Crate__String)|func same__Int)' lib/target/wares.iron-stub; then
+        fail "${mode}: the stub repeats a template instance"
+    fi
+    grep -q '^pub object Fixed__Int impl Counter' lib/target/wares.iron-stub ||
+        fail "${mode}: missing archive implementor"
+    run_case unused <<'IRON'
+func main() { println("hi") }
+IRON
+    run_case instances <<'IRON'
+func main() {
+    val w = Packet[Int](1, 2)
+    var c = Crate[String]("yes")
+    c.empty()
+    ignored(42)
+    val other = Packet[String]("new", 12)
+    val copy_of_existing: Packet[String] = existing
+    val f = Fixed[Int](5)
+    val v = as_counter()
+    println("{w.k} {made()} {head(c)} {c.get()} {same(4)} {local()} {copy_of_existing.inner} {other.k} {f.peek()} {v.peek()}")
+}
+IRON
+    [ "${got}" = '2 7 yes yes 4 3 kept 12 9 9' ] || fail "${mode} instances: ${got}"
+
     # The program of the issue.
     run_case issue <<'IRON'
 func main() {
@@ -278,6 +342,23 @@ func main() {
 }
 IRON
     [ "${want}" = "false" ] || fail "${mode} issue: expected false, got ${want}"
+
+    # The first case above does not call the colliding functions. Now
+    # call them directly, through a function value and inside the library.
+    run_case collisions <<'IRON'
+object Local {
+    val n: Int
+    readonly func read() -> Int { return self.n }
+}
+func main() {
+    val r = Res(2)
+    val read: func(Res) -> Int = res_id
+    println("{r.id()} {res_id(r)} {read(r)} {ures_id(r)}")
+    println("{local_read()} {Local(7).read()} {hiddenname_read()}")
+}
+IRON
+    [ "${want}" = "2 12 12 32
+40 7 51" ] || fail "${mode} collisions: got ${want}"
 
     run_case methods <<'IRON'
 func main() {
@@ -406,7 +487,7 @@ refused() {   # $1: name, $2: how the error starts, $3: its help; the program is
     } > package.iron
     cat lib/src/lib.iron "$1.iron" > vendored.iron
     "${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "$1: rejected with the source"; }
-    for borrow in "" --borrow-check=on --borrow-check=strict; do
+    for borrow in --borrow-check=off --borrow-check=on --borrow-check=strict; do
         "${IRONC}" check ${borrow} --packed-source package.iron > check.log 2>&1 && fail "$1 ${borrow}: accepted"
         grep -qF "error$2" check.log || { cat check.log; fail "$1 ${borrow}: another error"; }
         grep -qF "$3" check.log || { cat check.log; fail "$1 ${borrow}: another help"; }
@@ -445,5 +526,29 @@ func main() {
     println("{c.peek()}")
 }
 IRON
+
+# A library omits the prelude's code, but its types will be in every
+# consumer. Report the collision here, even for an unused template (#1718).
+cd "${WORK}/lib"
+for decl in \
+    'pub object Box[T] { val v: T
+        pub init(v: T) { self.v = v }
+    }' \
+    'pub object FileHandle { val n: Int }' \
+    'object LineReader { val n: Int }
+     pub object Envelope { val reader: LineReader }' \
+    'pub enum Map { First }' \
+    'pub interface Set { func count() -> Int }' \
+    'pub object Hashable { val n: Int }' \
+    'pub object Result[T] { val v: T }'
+do
+    printf '%s\n' "${decl}" 'pub func one() -> Int { return 1 }' > src/lib.iron
+    if iron build > build.log 2>&1; then fail "library accepted ${decl}"; fi
+    grep -q 'error\[E0201\]' build.log && grep -q 'standard library already declares' build.log ||
+        { cat build.log; fail "wrong error for ${decl}"; }
+done
+# IO is only declared with an import. The bare program gets no such name.
+printf '%s\n' 'pub object IO { val n: Int }' > src/lib.iron
+iron build > build.log 2>&1 || { cat build.log; fail "unimported IO"; }
 
 echo "stub_abi OK"

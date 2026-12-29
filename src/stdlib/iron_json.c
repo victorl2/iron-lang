@@ -3213,6 +3213,7 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 
 #include "iron_json_object_sequence.h"
 #include "iron_json_reader.h"
+#include "iron_json_stream.h"
 
 static int js_number(JsonScan *j, Iron_Json *value) {
     Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};

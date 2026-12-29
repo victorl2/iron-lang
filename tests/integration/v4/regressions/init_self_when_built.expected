@@ -1,0 +1,20 @@
+drop 1
+show 1 11
+drop 11
+whole 2 12 a tag that is long enough for the heap 12
+drop 12
+show 4 13
+parts 4 13
+drop 13
+choice 21 100
+drop 21
+choice 22 200
+drop 22
+choice 24 300
+drop 24
+choice 24 400
+drop 24
+choice 24 500
+drop 24
+choice 23 600
+drop 23

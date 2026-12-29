@@ -12,6 +12,8 @@
 /* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
+#include "analyzer/check_reuse.h"
+#include "cli/build_manifest.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
@@ -31,6 +33,8 @@
 #include "cli/ml_backend.h"
 #include "comptime/comptime.h"
 #include "diagnostics/diagnostics.h"
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef IRON_GIT_HASH
 #define IRON_GIT_HASH "unknown"
@@ -130,9 +134,21 @@ int main(int argc, char **argv) {
 }
 #endif
 
+static int run_command(int argc, char **argv);
+
+/* A command whose kept result still holds is done with that result
+ * (result_cache.h); any other runs, and may keep its own. */
 /* The command, and with --format=json the last line of its output, which
  * says how it ended also when it failed before it read a file. */
 static int ironc_main(int argc, char **argv) {
+    int rc = 0;
+    if (iron_result_cache_begin(argc, argv, &rc)) return rc;
+    rc = run_command(argc, argv);
+    iron_result_cache_end(rc);
+    return rc;
+}
+
+static int run_command(int argc, char **argv) {
     if (!iron_json_stream_asked(argc, argv)) return ironc_command(argc, argv);
     if (!iron_json_report_begin()) return 1;
     return iron_json_report_end(ironc_command(argc, argv));
@@ -141,6 +157,9 @@ static int ironc_main(int argc, char **argv) {
 static int ironc_command(int argc, char **argv) {
     /* The measurement build's switch (elide_force.c); nothing in ironc. */
     iron_cli_elide_force_init();
+    /* IRON_NO_CACHE is --no-cache; cc_cache.c reads it itself. */
+    const char *no_cache = getenv("IRON_NO_CACHE");
+    if (no_cache && *no_cache && strcmp(no_cache, "0") != 0) iron_borrow_cache_config_disable();
     if (argc < 2) {
         print_usage();
         return 1;
@@ -225,6 +244,7 @@ static int ironc_command(int argc, char **argv) {
     bool verbose = false;
     bool debug_build = false;
     bool debug_info = false;
+    bool dev = false;
     bool emit_c = false;
     bool test_build = false;
     const char *test_filter = NULL;
@@ -251,7 +271,11 @@ static int ironc_command(int argc, char **argv) {
     const char *extern_header = NULL;
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
+    int report_allocs = 0;   /* --report-allocs: the same */
+    int report_panics = 0;   /* --report-panics: the same */
     bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
+    bool manifest = false;           /* --build-manifest[=FILE] (build_manifest.h) */
+    const char *manifest_file = NULL, *manifest_check = NULL;
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -296,6 +320,32 @@ static int ironc_command(int argc, char **argv) {
             debug_info = true;
         } else if (strcmp(argv[i], "--test") == 0) {
             test_build = true;
+        } else if (strcmp(argv[i], "--build-manifest") == 0) {
+            manifest = true;
+        } else if (strncmp(argv[i], "--build-manifest=", 17) == 0 ||
+                   strncmp(argv[i], "--check-build-manifest=", 23) == 0) {
+            const char *file = strchr(argv[i], '=') + 1;
+            if (!*file) {
+                fprintf(stderr, "error: %s takes a file\n", argv[i]);
+                return 1;
+            }
+            if (argv[i][2] == 'c') manifest_check = file;
+            else { manifest = true; manifest_file = file; }
+        } else if (strcmp(argv[i], "--check-build-manifest") == 0) {
+            fprintf(stderr, "error: --check-build-manifest takes a file: "
+                            "--check-build-manifest=FILE\n");
+            return 1;
+        } else if (strcmp(argv[i], "--build-manifest-value") == 0) {
+            fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE: "
+                            "--build-manifest-value=NAME=VALUE\n");
+            return 1;
+        } else if (strncmp(argv[i], "--build-manifest-value=", 23) == 0) {
+            if (!iron_build_manifest_add_value(argv[i] + 23)) {
+                fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE, each NAME once "
+                                "and of letters, digits, `_`, `-` and `.`, not '%s'\n",
+                        argv[i] + 23);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--emit-c") == 0) {
             emit_c = true;
         } else if (strcmp(argv[i], "--force-comptime") == 0) {
@@ -361,6 +411,10 @@ static int ironc_command(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--release") == 0) {
             release = true;
+        } else if (strcmp(argv[i], "--dev") == 0) {
+            dev = true;
+        } else if (strcmp(argv[i], "--no-dev") == 0) {
+            dev = false;
         } else if (strcmp(argv[i], "--offline") == 0) {
             /* No automatic downloads (toolchain.h). */
             iron_downloads_set_offline();
@@ -481,6 +535,17 @@ static int ironc_command(int argc, char **argv) {
                 fprintf(stderr, "error: --format takes text or json, not '%s'\n", argv[i] + 9);
                 return 1;
             }
+        } else if (strncmp(argv[i], "--report-allocs", 15) == 0 ||
+                   strncmp(argv[i], "--report-panics", 15) == 0) {
+            int *report = argv[i][9] == 'a' ? &report_allocs : &report_panics;
+            const char *form = argv[i] + 15;
+            if (strcmp(form, "=json") == 0) *report = 2;
+            else if (*form == '\0' || strcmp(form, "=text") == 0) *report = 1;
+            else {
+                fprintf(stderr, "error: %.15s takes text or json, not '%s'\n", argv[i],
+                        *form == '=' ? form + 1 : form);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--report-caps") == 0) {
             report_caps = 1;
         } else if (strncmp(argv[i], "--report-caps=", 14) == 0) {
@@ -586,6 +651,18 @@ static int ironc_command(int argc, char **argv) {
             iron_warnings_as_errors_set(true);
         } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
             iron_warnings_as_errors_set(false);
+        } else if (strcmp(argv[i], "--check-overflow") == 0) {
+            /* The last of the two wins, as above. */
+            iron_check_overflow_set(true);
+        } else if (strcmp(argv[i], "--no-check-overflow") == 0) {
+            iron_check_overflow_set(false);
+        } else if (strncmp(argv[i], "--result-cache-dir=", 19) == 0) {
+            /* Written by `iron`: where the package keeps the results of whole
+             * commands. iron_result_cache_begin has read it. */
+        } else if (strcmp(argv[i], "--no-cache") == 0) {
+            /* No kept result, borrow-check result or C object is used. */
+            iron_borrow_cache_config_disable();
+            iron_cc_cache_disable();
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();
@@ -690,6 +767,21 @@ static int ironc_command(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if ((manifest || manifest_check || iron_build_manifest_value_count() > 0) &&
+        strcmp(cmd, "build") != 0) {
+        fprintf(stderr, "error: a build manifest belongs to the build command: "
+                        "%s build --build-manifest\n", IRON_BINARY_NAME);
+        return 1;
+    }
+    if (manifest && (manifest_check || emit_c)) {
+        fprintf(stderr, "error: --build-manifest describes a program that was built: it does not "
+                        "go with %s\n", manifest_check ? "--check-build-manifest" : "--emit-c");
+        return 1;
+    }
+    if (iron_build_manifest_value_count() > 0 && !manifest) {
+        fprintf(stderr, "error: --build-manifest-value needs --build-manifest\n");
+        return 1;
+    }
     if (update_contracts) {
         if (strcmp(cmd, "check") != 0) {
             fprintf(stderr, "error: --update-contracts belongs to the check command: "
@@ -748,6 +840,17 @@ static int ironc_command(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if (format_json && (report_allocs || report_panics)) {
+        fprintf(stderr, "error: --format=json and %s both write to standard output: run them "
+                        "separately\n", report_allocs ? "--report-allocs" : "--report-panics");
+        return 1;
+    }
+    if ((report_allocs || report_panics) && strcmp(cmd, "check") != 0) {
+        const char *flag = report_allocs ? "--report-allocs" : "--report-panics";
+        fprintf(stderr, "error: %s belongs to the check command: %s check %s\n", flag,
+                IRON_BINARY_NAME, flag);
+        return 1;
+    }
     if (report_caps && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-caps belongs to the check command: "
                         "%s check --report-caps\n", IRON_BINARY_NAME);
@@ -757,6 +860,12 @@ static int ironc_command(int argc, char **argv) {
     if (report_borrow && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-borrow belongs to the check command: "
                         "%s check --report-borrow\n", IRON_BINARY_NAME);
+        return 1;
+    }
+
+    if (dev && release) {
+        fprintf(stderr, "error: --dev and --release exclude each other: --dev compiles the C without "
+                        "optimization\n");
         return 1;
     }
 
@@ -794,6 +903,7 @@ static int ironc_command(int argc, char **argv) {
             .target_cpu     = target_cpu,
             .simd_mode      = simd_mode,
             .release        = release,
+            .dev            = dev,
             .strict_v3      = strict_v3,
             .emit_archive   = emit_archive,
             .pkg_name       = pkg_name_arg,
@@ -801,7 +911,10 @@ static int ironc_command(int argc, char **argv) {
             .extra_link_flags = extra_link_flag_count > 0 ? extra_link_flags_buf : NULL,
             .extra_link_flag_count = extra_link_flag_count,
             .test_mode      = test_build,
-            .borrow_audit   = borrow_audit
+            .borrow_audit   = borrow_audit,
+            .manifest       = manifest,
+            .manifest_file  = manifest_file,
+            .manifest_check = manifest_check
         };
         return iron_build(source_file, output_file, opts);
     }
@@ -839,6 +952,7 @@ static int ironc_command(int argc, char **argv) {
             .target_cpu     = target_cpu,
             .simd_mode      = simd_mode,
             .release        = release,
+            .dev            = dev,
             .strict_v3      = strict_v3,
             .emit_archive   = false,
             .pkg_name       = NULL,
@@ -855,11 +969,14 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
+        iron_check_reuse_command(argc, argv);
         IronCheckOpts check_opts = { .report_borrow = report_borrow,
                                      .borrow_entry = borrow_entry, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
                                      .report_caps = report_caps,
+                                     .report_allocs = report_allocs,
+                                     .report_panics = report_panics,
                                      .extern_header = extern_header };
         char why_file[4096];
         if (why_arg) {
@@ -930,7 +1047,7 @@ static int ironc_command(int argc, char **argv) {
             char command[1100];
             snprintf(command, sizeof(command), "ironc test %s", path);
             IronTestOpts topts = { test_filter, test_fuzz, test_replay, test_allocations, test_warmup,
-                                   in_package ? "iron test" : command };
+                                   in_package ? "iron test" : command, dev };
             return iron_test_file(path, &topts);
         }
         if (test_fuzz || test_replay || test_allocations) {
@@ -938,7 +1055,7 @@ static int ironc_command(int argc, char **argv) {
                     test_fuzz ? "--fuzz" : test_replay ? "--replay" : "--allocations");
             return 1;
         }
-        return iron_test(path);
+        return iron_test(path, dev);
     }
 
     /* A short error, as iron gives: the whole help scrolled it away. */
