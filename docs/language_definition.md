@@ -14297,8 +14297,9 @@ is not available for the web target: `import compress` is an error there.
 ### 9.16 `testing` (import)
 
 `import testing` gives what the `test` blocks of section 10.2.1 use beside
-`assert`: `Gen`, a source of generated values, and `Testing.check_hashable`,
-which checks a key type.
+`assert`: `Gen`, a source of generated values, `Testing.check_hashable`,
+which checks a key type, and `Region`, which marks the part of a test whose
+allocations are counted.
 
 **Generated values.** A test makes one with `Gen()` and draws the values
 it needs; `iron test` runs it on many inputs, and makes a failing input
@@ -14367,6 +14368,14 @@ take values from: `Gen` is not a source of random numbers for a program
 thread, before it hands them to tasks; a draw in a task panics, since the
 order of the draws is what makes a case the same each time. One case draws at
 most 1048576 values, each character and each item of a list counted.
+
+**Regions.** `Region.begin(name: String)` and `Region.end(name: String)`
+mark a part of a test for `iron test --allocations` (section 10.2.1). Each
+pair is one pass of the region of that name. A region belongs to the thread
+that begins it, which must end it. Regions may lie inside each other, at
+most 16 deep; `end` repeats the name of the one begun last. A test marks at
+most 32 different names. Under the option, breaking one of these rules
+panics; in any other run, and in a program, both functions do nothing.
 
 **The laws of `Hashable`.** `Map` and `Set` find a key by its `hash` and then
 by its `equals` (section 9.10). The compiler checks the signatures of the two
@@ -14751,7 +14760,7 @@ lists the files it would change. In a package, `iron build`, `iron run` and `iro
 check` take no file argument (a `.iron` file given to them is compiled on
 its own, as a single file of section 10.1, without the package; program
 arguments follow `--` in `iron run`), and `iron test` takes one, a name filter (`iron test -- -name` for
-a filter that starts with `-`)<!-- unreleased -->, `--fuzz` and `--replay` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
+a filter that starts with `-`)<!-- unreleased -->, `--fuzz`, `--replay` and `--allocations` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
 second file given to `ironc`. Builds and checks of the same package may run
 at the same time. All files of a package share one namespace: a
 `pub` declaration in one file is visible in every other file, and a
@@ -14937,6 +14946,95 @@ Making a case smaller stops after 2000 runs or 30 seconds. With `--fuzz`, a
 case that runs longer than 60 seconds fails; it is printed with its token
 and is not made smaller. The tests of a standalone program with its own
 `main` take no generated input.
+
+**Allocation counts.** `iron test --allocations` reports what the marked
+regions of the tests allocate. The first pass of a region is its warm-up and
+is not counted, so that lists reach their size and tables are filled;
+`--allocations=N` leaves out the first N passes (0 counts them all).
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func read_fields(line: Bytes, fields: ViewMut[Int]) {
+    var field = 0
+    var n = 0
+    for b in line {
+        if b == 44 {
+            fields[field] = n
+            field += 1
+            n = 0
+        } else {
+            n = n * 10 + Int(b) - 48
+        }
+    }
+    fields[field] = n
+}
+
+func split_fields(line: String) -> [Int] {
+    var fields: [Int] = []
+    for part in line.split(",") {
+        fields.push(part.to_int_or(0))
+    }
+    return fields
+}
+
+test "decoding a line" {
+    val line = "101,102,5000"
+    var fields = fill(3, 0)
+    for i in range(10) {
+        Region.begin("in place")
+        read_fields(line.bytes(), fields.view_mut())
+        Region.end("in place")
+
+        Region.begin("split")
+        val made = split_fields(line)
+        Region.end("split")
+        assert_eq(made[2], fields[2])
+    }
+}
+```
+
+The first region is reported with `none` on every line, the second with:
+
+```text
+    region "split": 9 passes after 1 of warm-up
+        heap           18 allocations, 2880 bytes
+          src/decode.iron:20: 9 allocations, 2304 bytes: push
+            | for part in line.split(",") {
+          src/decode.iron:21: 9 allocations, 576 bytes: push
+            | fields.push(part.to_int_or(0))
+        arena          none
+        runtime        none
+        foreign calls  none
+        other threads  none
+```
+
+| Line | What it counts |
+|------|----------------|
+| `heap` | Requests of the program and the standard library: how many, how many of them make an existing block larger (`to grow a block`), and the bytes asked for, which for a heap value leave out its header |
+| `arena` | Values placed in an `Arena` and their bytes; then the blocks arenas took from the heap |
+| `runtime` | The runtime's own tables, and the bookkeeping and threads of tasks |
+| `foreign calls` | Requests of C code outside the runtime: a linked library, or the C library itself, as when a file is opened |
+| `other threads` | Requests of any kind by threads that are in no region, while this one is open |
+
+Each source line that causes requests is listed, with what asked: a `push`, a
+`copy`, a text. The line is always one of the program's. What a function of
+the standard library allocates is charged to the line that calls it, and a
+copy the compiler makes to the line it makes it for: `val kept = message`
+shows up as a `copy` when `message` owns a list inside an enum.
+
+A region without a pass after its warm-up is reported as `not measured`, not
+as zero. The report ends with what the counters do not see: memory that does
+not come from `malloc` (`mmap`, the stack, a GPU). `foreign calls` are seen
+on Linux with glibc, without a sanitizer; elsewhere that line says `not
+observed on this platform`. The counters are in the test program of this
+option only, and they make it slower, so the time of a pass that follows the
+report comes from a second run of the test in an ordinary build. Tests run
+one after the other. The report never fails a test. `--allocations` goes with
+a filter and not with `--fuzz` or `--replay`; a test that takes generated
+input runs on its simplest case. On macOS and Windows the option needs the
+platform's C compiler and headers, since it compiles the runtime.
 <!-- /unreleased -->
 
 ### 10.3 Third-party code
