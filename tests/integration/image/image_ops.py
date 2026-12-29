@@ -169,6 +169,40 @@ def generated(tool, rng):
         compare(tool, png.write(301, 120, colour, 8, rows, filters=lambda n: (n * 7 // 3) % 5), f"301x120 colour {colour}")
 
 
+def one_long_block(count):
+    """The zlib stream of `count` zeros as one block: literals, and matches of
+    258 bytes with distance codes of 11 to 15 bits."""
+    def codes(lengths):
+        out, code = {}, 0
+        for n in range(1, 16):
+            for symbol, length in enumerate(lengths):
+                if length == n:
+                    out[symbol] = format(code, f"0{n}b")
+                    code += 1
+            code <<= 1
+        return out
+
+    literal = [0] * 286
+    literal[285], literal[0], literal[256], literal[1] = 1, 2, 3, 3
+    distance = list(range(1, 16)) + [15]
+    lengths = [4] * 13 + [5] * 6
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    # Numbers go lowest bit first, codes highest first.
+    number = lambda v, n: format(v, f"0{n}b")[::-1]
+    spelled, lit, far = codes(lengths), codes(literal), codes(distance)
+    bits = [number(1, 1), number(2, 2), number(286 - 257, 5), number(16 - 1, 5), number(19 - 4, 4)]
+    bits += [number(lengths[s], 3) for s in order] + [spelled[v] for v in literal + distance]
+    singles = 300 + (count - 300) % 258
+    bits += [lit[0]] * singles
+    for k in range((count - singles) // 258):
+        symbol = 10 + k % 6  # distances 33 to 256
+        bits += [lit[285], far[symbol], number(k % (1 << (symbol // 2 - 1)), symbol // 2 - 1)]
+    text = "".join(bits) + lit[256]
+    text += "0" * (-len(text) % 8)
+    body = int(text[::-1], 2).to_bytes(len(text) // 8, "little")
+    return b"\x78\x9c" + body + struct.pack(">I", zlib.adler32(bytes(count)))
+
+
 def large(tool, rng):
     """Pictures that go through the window of the decoder several times, by
     every kind of block, and what can be wrong with them."""
@@ -240,6 +274,13 @@ def large(tool, rng):
                 ("a wrong filter in the last row", zlib.compress(last, 1), "Corrupt")]:
             got = tool.run("decode", file(width, height, colour, depth, bytes(bad)))
             check(got.split("(")[0] == f"err {error}", f"{what}, {name}: {got}")
+    # A single block over several windows, each match with a distance whose
+    # code is longer than what the table of the decoder holds.
+    packed = one_long_block(900 * 3301)
+    check(zlib.decompress(packed) == bytes(900 * 3301), "the long block is a zlib stream")
+    got = tool.run("decode", file(1100, 900, 2, 8, packed))
+    check(got == "ok 1100 900 Rgb8", f"large, one long block: {got}")
+    check(tool.pixels() == bytes(900 * 3300), "large, one long block: the pixels differ")
     # What the library writes itself.
     rows = rows_of(1000, 700, 4)
     pixels = b"".join(rows)
