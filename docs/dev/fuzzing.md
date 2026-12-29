@@ -79,6 +79,10 @@ with AddressSanitizer and UBSan. For a longer run by hand:
 tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
 ```
 
+`tests/integration/image/jpeg_ops.py` does the same for JPEG
+(`test_jpeg_ops`, `test_jpeg_ops_sanitized`), with changes in the headers as
+often as in the bits.
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no

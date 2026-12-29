@@ -1,8 +1,9 @@
--- image.iron -- pictures in memory, and PNG files.
+-- image.iron -- pictures in memory, and PNG and JPEG files.
 --
--- A Bitmap holds the pixels of a picture; Png reads and writes the format.
--- A program names the format it expects, as with the formats of `compress`:
--- nothing here looks at a file's name. Everything works on whole buffers.
+-- A Bitmap holds the pixels of a picture; Png and Jpeg read and write the
+-- formats. A program names the format it expects, or takes any of them with
+-- Bitmap.decode, which looks at the first bytes: nothing here looks at a
+-- file's name. Everything works on whole buffers.
 --
 -- All of it is written in Iron, with the checks of an ordinary build. Bad
 -- data is never a panic: a file that is cut short, changed or of another
@@ -10,7 +11,8 @@
 -- level or a region that makes no sense is a panic: it is a mistake of the
 -- program and not of the data.
 --
--- The files are image.iron (what every format uses) and image_png.iron.
+-- The files are image.iron (what every format uses), image_png.iron and
+-- image_jpeg.iron.
 -- The deflate data of a PNG is read and written by the codec of `Zlib` in
 -- compress.iron.
 
@@ -165,6 +167,27 @@ patch object Bitmap {
     -- The number of bytes of a pixel.
     static func pixel_bytes(layout: PixelLayout) -> Int {
         return __image_pixel_bytes(layout)
+    }
+
+    -- The format that the first bytes of `data` announce, or null. It says
+    -- nothing about the rest of the file.
+    static func format_of(data: Bytes) -> ImageFormat? {
+        if data.starts_with("\x89PNG\r\n\x1a\n") { return ImageFormat.Png }
+        if data.len() >= 3 and data[0] == 255 and data[1] == 0xd8 and data[2] == 255 { return ImageFormat.Jpeg }
+        return null
+    }
+
+    -- The picture in a file of any of the formats, as the `decode` of its
+    -- format gives it. Data of none of them is ImageError.NotThisFormat.
+    static func decode(data: Bytes) -> Result[Bitmap, ImageError] {
+        if data.len() == 0 { return Result.Err(ImageError.Truncated) }
+        val format = Bitmap.format_of(data)
+        if format == null { return Result.Err(ImageError.NotThisFormat) }
+        match format {
+            ImageFormat.Png -> return Png.decode(data)
+            ImageFormat.Jpeg -> return Jpeg.decode(data)
+        }
+        return Result.Err(ImageError.NotThisFormat)
     }
 
     -- The error as one line of text.

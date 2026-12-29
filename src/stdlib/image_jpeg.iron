@@ -4,6 +4,10 @@
 -- (ITU-T T.81), gray, YCbCr, RGB, CMYK and YCCK, with every sampling factor.
 -- The transform and the enlarging of the colours are those of libjpeg with
 -- its settings unchanged, to the bit.
+--
+-- Writes baseline pictures, gray or YCbCr with 4:4:4 or 4:2:0, with the
+-- tables of T.81 annex K. The files are those that libjpeg writes with the
+-- same quality and sampling, to the byte.
 
 -- How much of the colour a written JPEG keeps.
 enum JpegSampling {
@@ -892,10 +896,13 @@ func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], c
                 word |= __jpeg_next_word(stream, length, pos) >> (UInt64(valid) & 63)
                 pos += (63 - valid) >> 3
                 valid |= 56
-                -- Two steps, of up to 26 bits each.
+                -- Two steps: 11 bits, or up to 31 with a refill of their own.
                 for turn_ in range(2) {
                     var both = table[Int(word >> __JPEG_LOOK_SHIFT)]
                     if Hint.unlikely(both == __JPEG_ALONE) {
+                        word |= __jpeg_next_word(stream, length, pos) >> (UInt64(valid) & 63)
+                        pos += (63 - valid) >> 3
+                        valid |= 56
                         step = __jpeg_long_step(rules, ac, __JPEG_LONG, word)
                         if step == 0 { return (pos, word, valid, false) }
                         both = __jpeg_couple(step, 0)
@@ -1308,8 +1315,11 @@ func __jpeg_turned(r: [Simd[Int16, 16]; 8], last: Bool) -> [Simd[Int16, 16]; 4] 
     val ab2 = Simd.shuffle(a, b, [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[Int64, 4]]()
     val cd0 = Simd.shuffle(c, d, [0, 8, 1, 9, 4, 12, 5, 13]).bitcast[Simd[Int64, 4]]()
     val cd2 = Simd.shuffle(c, d, [2, 10, 3, 11, 6, 14, 7, 15]).bitcast[Simd[Int64, 4]]()
-    return [Simd.shuffle(ab0, cd0, [0, 4, 2, 6]).bitcast[Simd[Int16, 16]](), Simd.shuffle(ab0, cd0, [1, 5, 3, 7]).bitcast[Simd[Int16, 16]](),
-        Simd.shuffle(ab2, cd2, [0, 4, 2, 6]).bitcast[Simd[Int16, 16]](), Simd.shuffle(ab2, cd2, [1, 5, 3, 7]).bitcast[Simd[Int16, 16]]()]
+    val r0 = Simd.shuffle(ab0, cd0, [0, 4, 2, 6]).bitcast[Simd[Int16, 16]]()
+    val r1 = Simd.shuffle(ab0, cd0, [1, 5, 3, 7]).bitcast[Simd[Int16, 16]]()
+    val r2 = Simd.shuffle(ab2, cd2, [0, 4, 2, 6]).bitcast[Simd[Int16, 16]]()
+    val r3 = Simd.shuffle(ab2, cd2, [1, 5, 3, 7]).bitcast[Simd[Int16, 16]]()
+    return [r0, r1, r2, r3]
 }
 
 -- ---- from the strip to the picture -----------------------------------------
