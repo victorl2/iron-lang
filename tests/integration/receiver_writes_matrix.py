@@ -10,9 +10,10 @@ Rows, how the value is named: ROWS below.
 
     truth   each method is run once, and what its receiver holds is printed
             before and after: the table must say that a method changes its
-            receiver exactly when it does.
+            receiver exactly when it does. Built without the checker, which
+            refuses some of these programs.
     turns   a function the turns of a parallel `for` call makes the call on
-            a global: E0380 for a change, in every build (with
+            a global: E0380 for a change, in every mode (with
             --borrow-check=on and strict only where the global is written
             under another name, #3664), and nothing for a read.
     task    a task and the code beside it make the call: an error of the
@@ -154,7 +155,10 @@ VIEWS = {("L", "view"), ("L", "view_mut"), ("L", "spare"), ("L", "commit"), ("SB
 # that is neither `readonly` nor `pure` may change it.
 BY_TIER = {"idle"}
 CTOR = {"M": "Map[Int, Int]()", "S": "Set[Int]()", "O": "Counter()"}
-MODES = ([], ["--borrow-check=on"], ["--borrow-check=strict"])
+# Every mode is named: the first is a build without the checker, whatever the
+# default is.
+OFF = ["--borrow-check=off"]
+MODES = (OFF, ["--borrow-check=on"], ["--borrow-check=strict"])
 
 
 def boxes(kind):
@@ -239,6 +243,7 @@ def check_program(ironc, work, what, row, kind, table):
     path = write(work, name, text)
     failures, count = [], 0
     for mode in MODES:
+        checked = mode != OFF
         found, out = refused(ironc, path, mode)
         left = dict(found)
         for m, (first, last) in cells_of(text).items():
@@ -247,20 +252,20 @@ def check_program(ironc, work, what, row, kind, table):
                 codes |= left.pop(line, set())
             changes = table[kind][m]
             if what == "turns":
-                want = changes and (bool(mode) or not ROWS[row][4])
+                want = changes and (checked or not ROWS[row][4])
                 right = codes == ({"E0380"} if want else set())
             else:
-                want = (changes or (row == "var" and m in BY_TIER)) and bool(mode)
+                want = (changes or (row == "var" and m in BY_TIER)) and checked
                 # A handle both could write through is refused by its type.
-                loose = bool(mode) and not changes and row != "var"
+                loose = checked and not changes and row != "var"
                 right = (codes <= {"E0379"} if loose else codes == ({"E0379"} if want else set()))
             count += 1
             if not right:
-                failures.append(f"{name} {' '.join(mode) or 'default'}: `{m}` "
+                failures.append(f"{name} {mode[0]}: `{m}` "
                                 f"{'changes' if changes else 'only reads'} its receiver, got "
                                 f"{sorted(codes) or 'no error'}")
         if left:
-            failures.append(f"{name} {' '.join(mode) or 'default'}: other errors {left}\n{out[:1500]}")
+            failures.append(f"{name} {mode[0]}: other errors {left}\n{out[:1500]}")
     return failures, count
 
 
@@ -280,7 +285,7 @@ def truth(ironc, work, kind, table):
     out += "func first(r: [Int]) -> Int {\n    if r.len() == 0 { return -1 }\n    return r[0]\n}\n"
     out += "func main() {\n" + "".join(f"    one_{m}()\n" for m in CALLS[kind]) + "}\n"
     path = write(work, f"truth_{kind}", out)
-    rc, text = run([ironc, "build", path, "-o", path[:-5] + ".bin"])
+    rc, text = run([ironc, "build", *OFF, path, "-o", path[:-5] + ".bin"])
     if rc != 0:
         return [f"truth_{kind}: does not build\n{text[:1500]}"], 0
     rc, text = run([path[:-5] + ".bin"])
@@ -336,7 +341,7 @@ def race(other, work, table):
     def one(job):
         row, kind, m = job
         path = write(work, f"race_{row}_{kind}_{m}", pair(row, kind, m))
-        rc, out = run([other, "build", path, "-o", path[:-5] + ".bin"], env)
+        rc, out = run([other, "build", *OFF, path, "-o", path[:-5] + ".bin"], env)
         if rc != 0:
             return job, "not built"
         rc, out = run([path[:-5] + ".bin"], {"TSAN_OPTIONS": "halt_on_error=1"})

@@ -1,0 +1,2 @@
+error[E0208]: cannot call mutating method 'push' on outer variable 'G' in parallel for body; use mutex for shared state (E0208)
+error[E0380]: the parallel `for` writes the global `G` without a lock
