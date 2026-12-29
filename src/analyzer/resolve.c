@@ -1708,6 +1708,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     mc_slot->intrinsic             = 0;
                     mc_slot->is_generated          = false;
                     mc_slot->is_memberwise         = false;
+                    mc_slot->receiver_is_optional  = false;
                     mc_slot->is_value_copy         = false;
                     mc_slot->moves_binding         = false;
                     mc_slot->take_rejected         = false;
@@ -2467,8 +2468,8 @@ static const char *const k_import_modules[] = {
 };
 
 /* The module of k_import_modules that the prelude file `file` belongs to
- * (ml.iron and ml_*.iron are `ml`), or NULL for a file that is always
- * there (string.iron, list.iron). */
+ * (ml.iron and ml_*.iron are `ml`, regex_*.iron are `regex`), or NULL for a
+ * file that is always there (string.iron, list.iron). */
 static const char *prelude_file_module(const char *file) {
     if (!file) return NULL;
     const char *base = file;
@@ -2477,6 +2478,7 @@ static const char *prelude_file_module(const char *file) {
     const char *dot = strrchr(base, '.');
     size_t len = dot ? (size_t)(dot - base) : strlen(base);
     if (len >= 3 && strncmp(base, "ml_", 3) == 0) return "ml";
+    if (len >= 6 && strncmp(base, "regex_", 6) == 0) return "regex";
     for (int i = 0; k_import_modules[i]; i++)
         if (strlen(k_import_modules[i]) == len && strncmp(k_import_modules[i], base, len) == 0)
             return k_import_modules[i];

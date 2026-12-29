@@ -98,7 +98,9 @@ An `[ml]` table chooses the backend of programs that import `ml`
 (`backend = "cpu"`, `"cu132"` or `"auto"`, the default; see
 [ml](ml.md#choosing-the-flavor)). `[package]` also takes `elide_checks` and
 `caps`, and a `[borrow]` table holds the borrow checker's settings (see the
-manual's [packages section](language_definition.md#102-packages)). There is
+manual's [packages section](language_definition.md#102-packages)).<!-- unreleased -->
+`check_overflow = "on"` in `[build]` makes integer overflow stop the program
+(see [integer overflow](language_definition.md#321-integer-overflow)).<!-- /unreleased --> There is
 no dependency table.
 
 ## Commands
@@ -219,7 +221,8 @@ expressions and the debug console take `xs.len() > 2 and not done`,
 `name == "ann"`, `ages.get("ann")`, `xs[i] * 2` or `color == Color.Green`.
 A name or a field (`total`, `p.x`) is read from the debugger, with its
 type and children; anything else is computed by the adapter with Iron's
-rules: integer arithmetic wraps at the width of its operands (a literal
+rules: integer arithmetic wraps at the width of its operands<!-- unreleased -->, also in a
+program that stops on overflow<!-- /unreleased --> (a literal
 takes its partner's type), `Int` and `Float` or two widths do not mix,
 `/` truncates, float division by zero gives `inf` or `NaN` and `%` on
 floats is `fmod`, `s[i]` is `s.char_at(i)` (an error out of range, as `substring` is; `index_of` gives `null` for text that does not occur), string
@@ -637,6 +640,8 @@ on an Iron task. [Calling a C library that calls back on its own threads](langua
 | `IRON_OFFLINE` | `1` downloads nothing on its own (same as `--offline`): a missing toolchain, runtime bundle or ml backend is an error that says how to install it |
 | `IRON_ML_BACKEND` | The ml backend: `cpu`, `cu132`, `auto` or a package directory (see [ml](ml.md#choosing-the-flavor)) |
 | `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
+| <!-- unreleased -->`IRON_NO_CACHE` | `1` does everything again and stores nothing: whole results, borrow checks, C objects (same as `--no-cache`)<!-- /unreleased --> |
+| <!-- unreleased -->`IRON_C_UNITS` | `off` compiles the program C as one file, also when the program is large; `force` cuts every default build into units (for testing the compiler)<!-- /unreleased --> |
 
 ## Errors
 

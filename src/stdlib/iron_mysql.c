@@ -399,6 +399,7 @@ static const char *client_message(int64_t code) {
         case IRON_ERR_NET_CONN_RESET: return "connection reset by the server";
         case IRON_ERR_NET_CONN_ABORTED: return "connection aborted";
         case IRON_ERR_NET_TIMEOUT: return "network timeout";
+        case IRON_ERR_NET_CANCELLED: return "the task was asked to stop";
         case IRON_ERR_NET_UNREACHABLE: return "network unreachable";
         case IRON_ERR_NET_ADDR_NOT_AVAIL: return "host not found or address not available";
         case IRON_ERR_NET_BAD_HOST: return "host not found";
@@ -954,26 +955,31 @@ static int sock_wait(int64_t fd, int for_write, Iron_Deadline dl) {
     for (;;) {
         int remaining = Iron_deadline_remaining_ms(dl);
         if (remaining <= 0) return IRON_ERR_NET_TIMEOUT;
+        if (iron_task_cancelled()) return IRON_ERR_NET_CANCELLED;
+        int slice = iron_task_wait_slice(remaining);
         iron_sched_refuse("a socket");
 #ifdef _WIN32
         WSAPOLLFD p;
         p.fd = (SOCKET)fd;
         p.events = for_write ? POLLOUT : POLLIN;
         p.revents = 0;
-        int rc = WSAPoll(&p, 1, remaining);
+        int rc = WSAPoll(&p, 1, slice);
         if (rc == SOCKET_ERROR) return net_errno_code(WSAGetLastError());
 #else
         struct pollfd p;
         p.fd = (int)fd;
         p.events = for_write ? POLLOUT : POLLIN;
         p.revents = 0;
-        int rc = poll(&p, 1, remaining);
+        int rc = poll(&p, 1, slice);
         if (rc < 0) {
             if (errno == EINTR) continue;
             return net_errno_code(errno);
         }
 #endif
-        if (rc == 0) return IRON_ERR_NET_TIMEOUT;
+        if (rc == 0) {
+            if (slice < remaining) continue;
+            return IRON_ERR_NET_TIMEOUT;
+        }
         return 0;
     }
 }
@@ -1005,15 +1011,19 @@ static int io_sys(MyConn *c, int sys) {
     return net_errno_code(sys);
 }
 
-/* A deadline that passes and memory that runs out inside TLS are reported
- * as they are without TLS (Network with the timeout class, OutOfMemory),
+/* A deadline that passes, a request to stop and memory that runs out
+ * inside TLS are reported as they are without TLS (Network with the
+ * timeout class, Cancelled, OutOfMemory),
  * as http does: the caller handles a timeout in one place. */
 static int tls_is_plain(const Iron_TlsError *t) {
-    return t->kind == IRON_TLS_TIMED_OUT || t->kind == IRON_TLS_OUT_OF_MEMORY;
+    return t->kind == IRON_TLS_TIMED_OUT || t->kind == IRON_TLS_CANCELLED ||
+           t->kind == IRON_TLS_OUT_OF_MEMORY;
 }
 
 static int64_t tls_plain_code(const Iron_TlsError *t) {
-    return t->kind == IRON_TLS_TIMED_OUT ? IRON_ERR_NET_TIMEOUT : IRON_ERR_MYSQL_NO_MEMORY;
+    return t->kind == IRON_TLS_TIMED_OUT ? IRON_ERR_NET_TIMEOUT
+         : t->kind == IRON_TLS_CANCELLED ? IRON_ERR_NET_CANCELLED
+                                         : IRON_ERR_MYSQL_NO_MEMORY;
 }
 
 static int64_t io_tls(MyConn *c, const Iron_TlsError *t) {
@@ -1279,6 +1289,13 @@ static int pkt_send(MyConn *c, size_t at, MyErr *e) {
     return 0;
 }
 
+/* The task was asked to stop before anything was sent (#3348). */
+static int err_cancelled(MyErr *e) {
+    err_set(e, IRON_ERR_NET_CANCELLED);
+    e->undelivered = true;
+    return IRON_ERR_NET_CANCELLED;
+}
+
 /* Begin a command: check the connection, start its deadline, and queue
  * COM_STMT_CLOSE packets for statements released since the last command
  * (they have no response, so they ride along with this write). Returns the
@@ -1288,6 +1305,7 @@ static int cmd_begin(MyConn *c, MyErr *e, size_t *at) {
         err_set(e, IRON_ERR_MYSQL_CLOSED);
         return IRON_ERR_MYSQL_CLOSED;
     }
+    if (iron_task_cancelled()) return err_cancelled(e);
     c->deadline = deadline_after(c->timeout_ms);
     c->cmd_rx = 0;
     c->send_failed = 0;
@@ -1872,6 +1890,10 @@ static MyConn *conn_open(const MyCfg *k) {
         err_setf(&c->err, IRON_ERR_MYSQL_INVALID_ARGUMENT, "invalid host or port");
         return c;
     }
+    if (iron_task_cancelled()) {
+        err_cancelled(&c->err);
+        return c;
+    }
     int64_t connect_ms = k->connect_timeout > 0 ? k->connect_timeout : 0;
     c->deadline = deadline_after(connect_ms);
     Iron_String host = str_c(k->host);
@@ -1905,6 +1927,8 @@ static MyConn *conn_open(const MyCfg *k) {
     }
     err_clear(&c->err);
     if (conn_run_init(c, k, &c->err)) {
+        /* (the caller's command was not sent) */
+        if (c->err.code == IRON_ERR_NET_CANCELLED) c->err.undelivered = true;
         c->broken = 1;
         conn_shutdown(c, 0);
         return c;
@@ -3380,6 +3404,11 @@ static MyConn *pool_take(MyPool *p, MyErr *e, int *reused) {
             err_set(e, IRON_ERR_MYSQL_POOL_CLOSED);
             return NULL;
         }
+        if (iron_task_cancelled()) {
+            iron_mutex_unlock(&p->lock);
+            err_cancelled(e);
+            return NULL;
+        }
         while (p->nidle > 0) {
             MyConn *c = p->idle[--p->nidle];
             uint64_t now = Iron_monotonic_now_ms();
@@ -3439,7 +3468,7 @@ static MyConn *pool_take(MyPool *p, MyErr *e, int *reused) {
             e->b = p->max;
             return NULL;
         }
-        iron_cond_timedwait_ms(&p->cond, &p->lock, remaining);
+        iron_cond_timedwait_ms(&p->cond, &p->lock, iron_task_wait_slice(remaining));
     }
 }
 
