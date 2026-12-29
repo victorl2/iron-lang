@@ -3676,7 +3676,7 @@ from the value being asked about to the handle that is read, and grows at
 each field and element. A way has at most four steps. Past that, and where
 a handle comes out of a call, a tuple, a pattern or a literal, the end is
 `*Cell`, any handle beneath to an object of that name, and `*` when the name
-is not known (a type parameter, an interface value). A parameter keeps eight
+is not known (a type parameter, an interface value). A parameter keeps sixteen
 ways, then `*`. The items cross a library in its stub (borrow format 17).
 
 **At a call** (`use_reads` in `borrow_lent.c`) the types along the way give
@@ -3694,10 +3694,15 @@ is called on, and the objects are those the function reads.
 **Two globals,** each declared `val g = shared T(..)` with nothing in a `T`
 that leads to a handle, are two objects under whatever names (`two_made`).
 
-**Not followed.** What a lock holds, when the object is also named outside
-the lock (#3700), and the `drop`, `copy`, `hash` and `equals` the compiler
-calls (#3684): a write made there is missed too. A stub of an older format
-says nothing, and a call of its functions is accepted, as it was.
+A function that gives back a handle out of a global does not say which one,
+so the end is `*Cell` there too. What a function value returns is looked at
+for a lambda, a function given by name and one a global holds.
+
+**Not followed.** What a function given as a parameter returns (`f().n` in the
+callee, #3699), what a lock holds, when the object is also named outside the
+lock (#3700), and the `drop`, `copy`, `hash` and `equals` the compiler calls
+(#3684): a write made there is missed too. A stub of an older format says
+nothing, and a call of its functions is accepted, as it was.
 
 **Cost.** Nothing for a program with no global that holds a handle. What is
 read through a local that holds nothing of a parameter or a global is not

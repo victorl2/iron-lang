@@ -1113,6 +1113,8 @@ static void objects_in(Lent *c, const Iron_Type *t, Iron_TypeSeen *seen, const I
         case IRON_TYPE_PTR:   objects_in(c, t->ptr.pointee, seen, out, depth + 1); return;
         case IRON_TYPE_VIEW:  objects_in(c, t->view.elem, seen, out, depth + 1); return;
         case IRON_TYPE_ARRAY: objects_in(c, t->array.elem, seen, out, depth + 1); return;
+        /* What it returns when it is called. */
+        case IRON_TYPE_FUNC:  objects_in(c, t->func.return_type, seen, out, depth + 1); return;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++) objects_in(c, t->tuple.elem_types[i], seen, out, depth + 1);
             return;
@@ -1139,9 +1141,11 @@ static void objects_in(Lent *c, const Iron_Type *t, Iron_TypeSeen *seen, const I
             if (!c->methods) c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
             int count = 0;
             Iron_ObjectDecl **impls = iron_method_index_implementors(c->methods, t->interface.decl->name, &count);
-            for (int i = 0; i < count; i++)
-                for (int k = 0; impls[i] && iron_seen_enter(seen, impls[i]) && k < impls[i]->field_count; k++)
+            for (int i = 0; i < count; i++) {
+                if (!impls[i] || !iron_seen_enter(seen, impls[i])) continue;
+                for (int k = 0; k < impls[i]->field_count; k++)
                     objects_in(c, field_type(impls[i]->fields[k]), seen, out, depth + 1);
+            }
             return;
         }
         default: return;

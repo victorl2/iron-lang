@@ -52,7 +52,7 @@ typedef enum {
  * kept of one parameter: past either, anything beneath. */
 #define IRON_BORROW_READ_ITEM  "[]"
 #define IRON_BORROW_READ_STEPS 4
-#define IRON_BORROW_READ_MAX   8
+#define IRON_BORROW_READ_MAX   16
 
 /* The objects behind `shared` handles that a function may read, each by the
  * way from a value to the handle (#3852): `` for the handle it is, `m`,
