@@ -1,0 +1,8 @@
+-- The lock ended before the block that takes it.
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { val r = l.read()
+        println("d {r.get()}") } }
+var d = D()
+val l = RWLock(5)
+func main() { println("end") }
