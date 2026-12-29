@@ -282,8 +282,9 @@ func __jpeg_frame(var file: __JpegFile, body: Bytes) -> Result[Void, ImageError]
 -- ---- the codes -------------------------------------------------------------
 
 -- The bits an entry is looked up with.
-val __JPEG_LOOK = 10
-val __JPEG_LOOK_SIZE = 1024
+val __JPEG_LOOK = 11
+val __JPEG_LOOK_SIZE = 2048
+val __JPEG_LOOK_SHIFT: UInt64 = 53
 -- An entry that says the code is longer than that, or is none.
 val __JPEG_LONG: UInt32 = 0x1e0
 val __JPEG_RULE = 290
@@ -516,7 +517,7 @@ object __JpegBits {
     -- The symbol of the next code of table `t`, or -1.
     func symbol(codes: __JpegCodes, t: Int) -> Int {
         if self.count < 16 { self.refill() }
-        var found = Int(codes.plain[__JPEG_LOOK_SIZE * t + Int(self.word >> 54)])
+        var found = Int(codes.plain[__JPEG_LOOK_SIZE * t + Int(self.word >> __JPEG_LOOK_SHIFT)])
         if found == 0 { found = __jpeg_find(codes.rules.view(), t, Int(self.word >> 48)) }
         if found == 0 { return -1 }
         self.word <<= UInt64(found >> 8) & 63
@@ -857,7 +858,7 @@ func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], c
                 pos += (63 - valid) >> 3
                 valid |= 56
             }
-            var step = steps[__JPEG_LOOK_SIZE * about[1] + Int(word >> 54)]
+            var step = steps[__JPEG_LOOK_SIZE * about[1] + Int(word >> __JPEG_LOOK_SHIFT)]
             if Hint.unlikely((step & 0x1e0) != 0) {
                 step = __jpeg_long_step(rules, about[1], step, word)
                 if step == 0 { return (pos, word, valid, false) }
@@ -873,7 +874,7 @@ func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], c
                     pos += (63 - valid) >> 3
                     valid |= 56
                 }
-                var both = table[Int(word >> 54)]
+                var both = table[Int(word >> __JPEG_LOOK_SHIFT)]
                 if Hint.unlikely(both == __JPEG_ALONE) {
                     step = __jpeg_long_step(rules, ac, __JPEG_LONG, word)
                     if step == 0 { return (pos, word, valid, false) }
