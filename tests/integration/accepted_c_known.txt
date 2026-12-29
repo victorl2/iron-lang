@@ -19,6 +19,3 @@ tests/integration/try_position/var_named_twice_before_try.iron debug #2063
 // Two extern declarations of one C function
 tests/integration/extern_header/shapes.iron default #3428
 tests/integration/extern_header/shapes.iron debug #3428
-
-// A parameter named `linux`, which is a macro in the C
-tests/integration/v4/regressions/net_failure_causes.iron debug #2523

@@ -1,0 +1,18 @@
+-- #3284: a task reads the list through a checked pointer.
+object Board {
+    var cells: [Int]
+    init() { self.cells = [0, 0, 0, 0] }
+}
+var BOARD: Board = Board()
+//iron:borrow
+func main() {
+    val p: *Board = BOARD
+    val t = spawn("t") {
+        println("{p.cells[0]}")
+        return 0
+    }
+    for i in range(4) parallel {
+        BOARD.cells[i] = i
+    }
+    await t
+}

@@ -11,7 +11,7 @@
 #       and the variable was not kept for the round.
 #       The accepted ones (those with an .expected file) are accepted in
 #       the three modes, print their expected output and run without a
-#       memory error or a leak, in the default build and with --release.
+#       memory error or a leak, in the unchecked build and with --release.
 #   for_view_of_list/slice_*.iron   every loop is over a slice of such a
 #       view made in the loop header too, with bounds that only read
 #       (`xs.view().slice(a, b)`): the loop over the list from the one
@@ -95,7 +95,7 @@ ran=0
 for f in "${TESTS}"/integration/for_view_of_list/*.expected; do
     src="${f%.expected}.iron"
     name="$(basename "${src}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${src}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${src}"; }
     done
     for flavor in "" "--release"; do

@@ -113,13 +113,14 @@ unsigned iron_simd_cpu_features(void) {
 /* A request for zero bytes gets one: malloc(0) may return NULL and
  * realloc(p, 0) may free p and return NULL, which every caller reads as
  * out of memory (a list of an object with no fields aborted on push). */
-void  *iron_mem_alloc(size_t size)                        { return malloc(size ? size : 1); }
-void  *iron_mem_calloc(size_t count, size_t size)         { return calloc(count ? count : 1, size ? size : 1); }
+void  *(iron_mem_alloc)(size_t size)                      { return malloc(size ? size : 1); }
+void  *(iron_mem_calloc)(size_t count, size_t size)       { return calloc(count ? count : 1, size ? size : 1); }
 /* A list buffer an element pointer is borrowed from (iron_list_pin) must
  * not move or go away while the borrowing call runs (#543). */
-void  *iron_mem_realloc(void *ptr, size_t size) {
+void  *(iron_mem_realloc)(void *ptr, size_t size) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    IRON_LENT_BLOCK_GONE(ptr);
     return realloc(ptr, size ? size : 1);
 }
 /* (Out of line, and ends in the free, so that a free with nothing pinned
@@ -127,6 +128,7 @@ void  *iron_mem_realloc(void *ptr, size_t size) {
 static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    IRON_LENT_BLOCK_GONE(ptr);
     free(ptr);
 }
 void   iron_mem_free(void *ptr) {
@@ -1241,6 +1243,22 @@ void iron_thread_start_failed(const char *kind, const char *name, int code) {
 
 bool iron_sched_on;
 
+/* What this thread was last called: naming it is a system call, and the
+ * tasks a pool's worker runs one after another often have one name. */
+static _Thread_local iron_thread_name_t t_name;
+
+void iron_thread_get_name(iron_thread_name_t *out) { *out = t_name; }
+
+/* False when it is called that already. */
+static bool thread_name_changes(const char *name) {
+    size_t n = strlen(name);
+    if (n >= sizeof(t_name.text)) n = sizeof(t_name.text) - 1;
+    if (memcmp(t_name.text, name, n) == 0 && t_name.text[n] == 0) return false;
+    memcpy(t_name.text, name, n);
+    t_name.text[n] = 0;
+    return true;
+}
+
 #ifdef _WIN32
 
 /* A schedule chosen by a seed is not there on Windows yet: a program that is
@@ -1254,7 +1272,7 @@ void iron_sched_init_from_env(void) {
 void iron_sched_point_slow(void) {}
 void iron_sched_why_slow(const char *what, const char *name) { (void)what; (void)name; }
 void iron_sched_refuse_slow(const char *what) { (void)what; }
-bool iron_sched_sleep_ms(int64_t ms) { (void)ms; return false; }
+bool iron_sched_sleep_ns(int64_t ns) { (void)ns; return false; }
 bool iron_sched_clock(bool wall, uint64_t *ns) { (void)wall; (void)ns; return false; }
 static bool sched_spin(void) { return false; }
 
@@ -1316,13 +1334,14 @@ bool iron_thread_adopt(void) {
 }
 
 void iron_thread_set_name(const char *name) {
+    if (!name || !thread_name_changes(name)) return;
     /* SetThreadDescription is Windows 10 1607 and later: looked up, so
      * older systems still run the program. */
     typedef HRESULT (WINAPI *set_desc_fn)(HANDLE, PCWSTR);
     HMODULE k = GetModuleHandleW(L"kernel32.dll");
     set_desc_fn set_desc = k ? (set_desc_fn)(void (*)(void))GetProcAddress(k, "SetThreadDescription")
                              : NULL;
-    if (!set_desc || !name) return;
+    if (!set_desc) return;
     wchar_t wide[128];
     if (MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, 128) <= 0) return;
     wide[127] = 0;
@@ -1435,8 +1454,9 @@ uint64_t iron_thread_os_id(void) {
 void iron_thread_set_name(const char *name) {
     if (!name) return;
     sched_set_name(name);
+    if (!thread_name_changes(name)) return;
 #if defined(__APPLE__)
-    pthread_setname_np(name);
+    pthread_setname_np(t_name.text);
 #elif defined(__linux__)
     char buf[16];   /* the kernel keeps 15 bytes and the terminator */
     size_t n = strlen(name);
@@ -1620,21 +1640,43 @@ void iron_rwlock_wrunlock(iron_rwlock_t *l) {
 }
 void iron_rwlock_destroy(iron_rwlock_t *l)  { pthread_rwlock_destroy(RWLOCK(l)); }
 
-/* Bounded wait on CLOCK_REALTIME (may jump during an NTP slew; accepted). */
+/* A wait with a limit. `Time.sleep` in a task of a TaskGroup and its time
+ * limits rest on it, so it does not follow the wall clock where the system
+ * has a wait on another one (glibc 2.30, macOS): a clock set back an hour
+ * would have made it an hour longer. */
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30))
+#define IRON_COND_CLOCKWAIT 1
+#define TIMEDWAIT_CLOCK CLOCK_MONOTONIC
+/* (declared only with _GNU_SOURCE) */
+int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex, clockid_t clock,
+                           const struct timespec *until);
+#elif !defined(__APPLE__)
+#define TIMEDWAIT_CLOCK CLOCK_REALTIME
+#endif
 int iron_cond_timedwait_ms(iron_cond_t *cv, iron_mutex_t *lock, int timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;
     bool expired;
     if (sched_cond_wait(COND(cv), MUTEX(lock), timeout_ms, &expired))
         return expired ? IRON_TIMEDWAIT_EXPIRED : IRON_TIMEDWAIT_OK;
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+#if defined(__APPLE__)
+    ts.tv_sec  = timeout_ms / 1000;
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    int rc = pthread_cond_timedwait_relative_np(COND(cv), MUTEX(lock), &ts);
+#else
+    clock_gettime(TIMEDWAIT_CLOCK, &ts);
     ts.tv_sec  += timeout_ms / 1000;
     ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) {
         ts.tv_sec  += 1;
         ts.tv_nsec -= 1000000000L;
     }
+#ifdef IRON_COND_CLOCKWAIT
+    int rc = pthread_cond_clockwait(COND(cv), MUTEX(lock), TIMEDWAIT_CLOCK, &ts);
+#else
     int rc = pthread_cond_timedwait(COND(cv), MUTEX(lock), &ts);
+#endif
+#endif
     if (rc == 0)          return IRON_TIMEDWAIT_OK;
     if (rc == ETIMEDOUT)  return IRON_TIMEDWAIT_EXPIRED;
     return IRON_TIMEDWAIT_ERROR;
@@ -2027,13 +2069,16 @@ Iron_String Iron_os_env_or(Iron_String name, Iron_String fallback) {
  * Windows UCRT _aligned_malloc blocks need _aligned_free. */
 void *iron_mem_alloc_aligned(size_t size, size_t align) {
     if (align < sizeof(void *)) align = sizeof(void *);
+    iron_alloc_enter(IRON_ALLOC_HEAP, size, false, "aligned block");
     if (size == 0) size = align;
 #ifdef _WIN32
-    return _aligned_malloc(size, align);
+    void *p = _aligned_malloc(size, align);
 #else
     void *p = NULL;
-    return posix_memalign(&p, align, size) == 0 ? p : NULL;
+    if (posix_memalign(&p, align, size) != 0) p = NULL;
 #endif
+    iron_alloc_leave();
+    return p;
 }
 
 void iron_mem_free_aligned(void *p) {
@@ -2044,12 +2089,15 @@ void iron_mem_free_aligned(void *p) {
     _aligned_free(p);
 #else
     IRON_VIEW_FREE_CHECK(p);
+    IRON_LENT_BLOCK_GONE(p);
     free(p);
 #endif
 }
 
 void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t align) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, new_size, p != NULL, "aligned block");
     void *n = iron_mem_alloc_aligned(new_size, align);
+    iron_alloc_leave();
     if (!n) return NULL;
     if (p) {
         memcpy(n, p, old_size < new_size ? old_size : new_size);
@@ -2077,7 +2125,7 @@ void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t
  *   Windows: a console control handler runs in a thread of its own and
  *     interrupts nothing, so the handler sets an event and the sleep of
  *     the main thread waits on that event with the time as its limit
- *     (iron_os_sleep_ms). */
+ *     (iron_os_sleep_ns). */
 /* Written by a handler in any thread and read by any thread: only through
  * the atomic builtins, which are safe in a signal handler. */
 static int os_shutdown_signo = 0;
@@ -2127,7 +2175,7 @@ static BOOL WINAPI os_console_handler(DWORD kind) {
     }
 }
 
-/* Time.sleep on Windows, ms > 0. A sleep of the main thread ends when the
+/* Time.sleep and Time.sleep_ns on Windows, ns > 0. A sleep of the main thread ends when the
  * console handler records a signal during it; every other sleep is whole.
  * As on POSIX, a signal that was recorded while the main thread was awake
  * cuts no later sleep: the event is cleared when the sleep begins.
@@ -2159,7 +2207,7 @@ static bool os_sleep_by_timer(void) {
     }
     return route == 1;
 }
-void iron_os_sleep_ms(int64_t ms) {
+void iron_os_sleep_ns(int64_t ns) {
     HANDLE ev = (HANDLE)InterlockedCompareExchangePointer(&os_wake_event, NULL, NULL);
     if (ev && (LONG)GetCurrentThreadId() != os_main_thread_id) ev = NULL;
     if (ev) {
@@ -2179,7 +2227,7 @@ void iron_os_sleep_ms(int64_t ms) {
      * step is the 0x7fffffff ms of the wait with a limit. */
     const uint64_t unit = 10000u;                      /* 100 ns in a ms */
     const uint64_t longest = (uint64_t)0x7fffffffu * unit;
-    uint64_t whole = (uint64_t)ms > UINT64_MAX / unit ? UINT64_MAX : (uint64_t)ms * unit;
+    uint64_t whole = ((uint64_t)ns + 99u) / 100u;
     LARGE_INTEGER freq, start, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);

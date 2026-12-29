@@ -1,5 +1,6 @@
 -- #2398: the array lies behind nine lists. Every list on the way is
 -- pinned for the loop and the elements are guarded where they lie.
+-- Default build only: the checked modes reject the change (E0377, #1738).
 func name(i: Int) -> String { return "tok {i} long enough for the heap" }
 nocopy object Res {
     var label: String

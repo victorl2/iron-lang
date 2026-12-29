@@ -1,0 +1,26 @@
+-- B3 (#3285): the receiver found in an element is let go only when it is a
+-- `shared` handle the call keeps. The object holds a `nocopy` part: the call pins the list the
+-- handle was read from (#2916).
+nocopy object Con {
+    var k: Int
+    init(k: Int) { self.k = k }
+    drop { println("close {self.k}") }
+}
+object Res {
+    var c: Con
+    init(n: Int) { self.c = Con(n) }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.c.k
+    }
+}
+object Slot {
+    var h: shared Res
+    init(n: Int) { self.h = shared Res(n) }
+}
+var slots: [Slot] = [Slot(10), Slot(20)]
+func wipe() { slots.clear() }
+//iron:borrow
+func main() {
+    println("{slots[1].h.peek(wipe)}")
+}

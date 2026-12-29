@@ -236,6 +236,23 @@ func write(path: String, dev: MlDevice) {
     expect_ok(adw.step())
     show_params("adagrad adamw", c)
 
+    // Adagrad with an added group (#2838).
+    val g = linear(3, 2, dev)
+    val h = linear(2, 1, dev)
+    var go = MlAdagradOptions.defaults()
+    go.lr = 0.1
+    val grouped = must(MlOptimizer.adagrad(g.parameters(), go))
+    go.lr = 0.5
+    expect_ok(grouped.add_param_group_adagrad(h.parameters(), go))
+    for i in range(3) {
+        expect_ok(grouped.zero_grad())
+        val lg = must(loss_fn.forward(must(h.forward(must(g.forward(data_x(dev))))), data_y(dev)))
+        expect_ok(lg.backward())
+        expect_ok(grouped.step())
+    }
+    show_params("adagrad group 0", g)
+    show_params("adagrad group 1", h)
+
     // LBFGS: minimize sum((w - t)^2) from w = 0.
     val w0 = must(must(Ml.from_floats([0.0, 0.0], [2], cpu())).to(dev))
     val w = must(w0.requires_grad_())

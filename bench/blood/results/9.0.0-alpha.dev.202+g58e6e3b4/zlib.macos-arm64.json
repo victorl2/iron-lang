@@ -1,0 +1,881 @@
+{
+ "schema": "iron-bench.receipt.v1",
+ "suite": "zlib",
+ "title": "Deflate on whole buffers",
+ "iron_version": "9.0.0-alpha.dev.202+g58e6e3b4",
+ "captured_at": "2026-12-28T04:27:00Z",
+ "measurement_tier": "exploratory",
+ "gates": [
+  {
+   "name": "parity",
+   "required": "every program prints the same bytes",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "order",
+   "required": "ABBA",
+   "observed": "ABBA",
+   "ok": true
+  },
+  {
+   "name": "runs",
+   "required": ">= 10",
+   "observed": 10,
+   "ok": true
+  },
+  {
+   "name": "lock",
+   "required": "one session at a time",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "instructions and cycles counted",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "load before each workload",
+   "required": "<= 0.5",
+   "observed": 4.23,
+   "ok": false
+  },
+  {
+   "name": "processors busy with other work",
+   "required": "<= 0.5",
+   "observed": 0.61,
+   "ok": false
+  },
+  {
+   "name": "mains power",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "cycles on performance cores",
+   "required": ">= 0.95",
+   "observed": 0.9483,
+   "ok": false
+  }
+ ],
+ "machine": {
+  "cpu": "Apple M5",
+  "architecture": "arm64",
+  "system": "macOS",
+  "system_version": "26.5.1",
+  "processors": 10,
+  "memory_bytes": 34359738368
+ },
+ "session": {
+  "runner": "sampler_macos",
+  "order": "ABBA",
+  "runs": 10,
+  "warmup": 3,
+  "locked": true,
+  "pinned_cpu": null,
+  "mains_power": true,
+  "counters": "user and kernel mode"
+ },
+ "programs": {
+  "libdeflate": {
+   "name": "libdeflate",
+   "role": "reference",
+   "language": "C",
+   "binary": "bin/zlib-libdeflate",
+   "flags": "-O3 -DNDEBUG -mcpu=apple-m1",
+   "allocator": "system",
+   "version": "1.27",
+   "compiler": "clang 23.1.2",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 101240,
+   "sha256": "7dc3fa271582f4e4d401e13c340e4e5017101c83e5016da32794993ac9899fd0"
+  },
+  "blood": {
+   "name": "Blood",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/zlib-blood",
+   "flags": "blood build --release",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 400584,
+   "sha256": "4403ea69f6d33db2181a721703285023642711a21dedce7bb3d5e577b406891a"
+  },
+  "iron": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_gzip_files",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "compiler": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 1303560,
+   "sha256": "8356f993b19efb90701a706320d086d320bab2e1a1a3cf0824041d4f9aa5c167"
+  }
+ },
+ "workloads": [
+  {
+   "id": "decompress",
+   "title": "Decompress the Silesia corpus",
+   "repeat": 3,
+   "inputs": [
+    {
+     "name": "dickens",
+     "bytes": 10192446,
+     "sha256": "b24c37886142e11d0ee687db6ab06f936207aa7f2ea1fd1d9a36763c7a507e6a"
+    },
+    {
+     "name": "mozilla",
+     "bytes": 51220480,
+     "sha256": "657fc3764b0c75ac9de9623125705831ebbfbe08fed248df73bc2dc66e2a963b"
+    },
+    {
+     "name": "mr",
+     "bytes": 9970564,
+     "sha256": "68637ed52e3e4860174ed2dc0840ac77d5f1a60abbcb13770d5754e3774d53e6"
+    },
+    {
+     "name": "nci",
+     "bytes": 33553445,
+     "sha256": "fc63a31770947b8c2062d3b19ca94c00485a232bb91b502021948fee983e1635"
+    },
+    {
+     "name": "ooffice",
+     "bytes": 6152192,
+     "sha256": "e7ee013880d34dd5208283d0d3d91b07f442e067454276095ded14f322a656eb"
+    },
+    {
+     "name": "osdb",
+     "bytes": 10085684,
+     "sha256": "60f027179302ca3ad87c58ac90b6be72ec23588aaa7a3b7fe8ecc0f11def3fa3"
+    },
+    {
+     "name": "reymont",
+     "bytes": 6627202,
+     "sha256": "0eac0114a3dfe6e2ee1f345a0f79d653cb26c3bc9f0ed79238af4933422b7578"
+    },
+    {
+     "name": "samba",
+     "bytes": 21606400,
+     "sha256": "93ba07bc44d8267789c1d911992f40b089ffa2140b4a160fac11ccae9a40e7b2"
+    },
+    {
+     "name": "sao",
+     "bytes": 7251944,
+     "sha256": "c2d0ea2cc59d4c21b7fe43a71499342a00cbe530a1d5548770e91ecd6214adcc"
+    },
+    {
+     "name": "webster",
+     "bytes": 41458703,
+     "sha256": "6a68f69b26daf09f9dd84f7470368553194a0b294fcfa80f1604efb11143a383"
+    },
+    {
+     "name": "x-ray",
+     "bytes": 8474240,
+     "sha256": "7de9fce1405dc44ae5e6813ed21cd5751e761bd4265655a005d39b9685d1c9ad"
+    },
+    {
+     "name": "xml",
+     "bytes": 5345280,
+     "sha256": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c"
+    }
+   ],
+   "caveats": [
+    "Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"
+   ],
+   "load_before": 4.23,
+   "other_cpu": 0.51,
+   "parity": {
+    "ok": true,
+    "sha256": "61350f38e6d1944c79efb0a5ebe8568756dfb479ad2e652a62abdf551810f37e",
+    "stdout_bytes": 51
+   },
+   "results": {
+    "libdeflate": {
+     "command": "bin/zlib-libdeflate zd 3 6 archives data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [620916208, 648737791, 617375125, 616055125, 616547541, 618510708, 619065708, 619526291, 616691500, 616054459],
+      "user_ns": [586438000, 613199000, 583520000, 582712000, 582278000, 583460000, 582610000, 583758000, 582064000, 581989000],
+      "sys_ns": [33764000, 31413000, 29641000, 29035000, 30148000, 30926000, 30004000, 31648000, 30346000, 29690000],
+      "peak_rss_bytes": [348684288, 348667904, 348667904, 348667904, 348651520, 348651520, 348667904, 348667904, 348667904, 348667904],
+      "instructions": [5637441569, 5636895589, 5635856872, 5635343915, 5638511558, 5643352543, 5643517501, 5650786621, 5647489483, 5643281904],
+      "cycles": [2679305510, 2675546966, 2675560774, 2676223237, 2677699931, 2683533090, 2680379141, 2689366457, 2678797950, 2678610995],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 617942916.5,
+     "user_ns_median": 583086000.0,
+     "sys_ns_median": 30247000.0,
+     "peak_rss_bytes_median": 348667904.0,
+     "instructions_median": 5640896731.0,
+     "cycles_median": 2678704472.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [616373312.5, 619990958.0]
+    },
+    "blood": {
+     "command": "bin/zlib-blood zd 3 6 archives data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [560328958, 537258709, 532130625, 534490541, 532360417, 536709708, 534804875, 532542875, 535458042, 537057209],
+      "user_ns": [522694000, 502918000, 499322000, 500960000, 499529000, 502186000, 500783000, 499306000, 501028000, 502570000],
+      "sys_ns": [33364000, 30183000, 31193000, 29483000, 30634000, 30476000, 30231000, 30877000, 30375000, 30385000],
+      "peak_rss_bytes": [349093888, 349093888, 349093888, 349077504, 349093888, 349077504, 349093888, 349077504, 349093888, 349077504],
+      "instructions": [6343115152, 6319675536, 6318713930, 6319649667, 6321504563, 6332300413, 6327253256, 6326794335, 6332971382, 6331472756],
+      "cycles": [2335724016, 2317972082, 2311689893, 2317159171, 2311618570, 2321496321, 2316469577, 2313859806, 2322270050, 2320829397],
+      "performance_core_share": [0.9483, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 535131458.5,
+     "user_ns_median": 500994000.0,
+     "sys_ns_median": 30430500.0,
+     "peak_rss_bytes_median": 349093888.0,
+     "instructions_median": 6327023795.5,
+     "cycles_median": 2317565626.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [532542875.0, 537057209.0]
+    },
+    "iron": {
+     "command": "bin/iron_gzip_files d 3 6 archives data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_compress_zlib.c",
+       "src/stdlib/iron_compress_inffast.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [2612702166, 2588906791, 2586899208, 2596487625, 2575718666, 2584510459, 2617398375, 2583507291, 2592784375, 2629964709],
+      "user_ns": [2540146000, 2524858000, 2523627000, 2530963000, 2512146000, 2517199000, 2554512000, 2517777000, 2525418000, 2560268000],
+      "sys_ns": [65300000, 57779000, 57349000, 59150000, 58647000, 60609000, 57030000, 59154000, 65186000, 63468000],
+      "peak_rss_bytes": [487292928, 487292928, 487292928, 487292928, 487292928, 487292928, 487292928, 487292928, 487292928, 487292928],
+      "instructions": [15157233918, 15133699731, 15137685788, 15134071807, 15135909628, 15100036271, 15102082026, 15143672594, 15157046263, 15170930636],
+      "cycles": [11411281034, 11377929563, 11399793587, 11386516060, 11366585333, 11396161888, 11361654547, 11375149612, 11412101400, 11407385097],
+      "performance_core_share": [0.9999, 1.0, 1.0, 1.0, 1.0, 1.0, 0.999, 1.0, 1.0, 0.9999]
+     },
+     "wall_ns_median": 2590845583.0,
+     "user_ns_median": 2525138000.0,
+     "sys_ns_median": 59152000.0,
+     "peak_rss_bytes_median": 487292928.0,
+     "instructions_median": 15136797708.0,
+     "cycles_median": 11391338974.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [2584510459.0, 2612702166.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "libdeflate",
+     "ratio": 0.2385,
+     "ci95": [0.2371, 0.2396],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.3727
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.2065,
+     "ci95": [0.2051, 0.2075],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.418
+    },
+    {
+     "of": "blood",
+     "against": "libdeflate",
+     "ratio": 1.1547,
+     "ci95": [1.1498, 1.1618],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 0.8916
+    }
+   ]
+  },
+  {
+   "id": "compress-1",
+   "title": "Compress the Silesia corpus, level 1",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "dickens",
+     "bytes": 10192446,
+     "sha256": "b24c37886142e11d0ee687db6ab06f936207aa7f2ea1fd1d9a36763c7a507e6a"
+    },
+    {
+     "name": "mozilla",
+     "bytes": 51220480,
+     "sha256": "657fc3764b0c75ac9de9623125705831ebbfbe08fed248df73bc2dc66e2a963b"
+    },
+    {
+     "name": "mr",
+     "bytes": 9970564,
+     "sha256": "68637ed52e3e4860174ed2dc0840ac77d5f1a60abbcb13770d5754e3774d53e6"
+    },
+    {
+     "name": "nci",
+     "bytes": 33553445,
+     "sha256": "fc63a31770947b8c2062d3b19ca94c00485a232bb91b502021948fee983e1635"
+    },
+    {
+     "name": "ooffice",
+     "bytes": 6152192,
+     "sha256": "e7ee013880d34dd5208283d0d3d91b07f442e067454276095ded14f322a656eb"
+    },
+    {
+     "name": "osdb",
+     "bytes": 10085684,
+     "sha256": "60f027179302ca3ad87c58ac90b6be72ec23588aaa7a3b7fe8ecc0f11def3fa3"
+    },
+    {
+     "name": "reymont",
+     "bytes": 6627202,
+     "sha256": "0eac0114a3dfe6e2ee1f345a0f79d653cb26c3bc9f0ed79238af4933422b7578"
+    },
+    {
+     "name": "samba",
+     "bytes": 21606400,
+     "sha256": "93ba07bc44d8267789c1d911992f40b089ffa2140b4a160fac11ccae9a40e7b2"
+    },
+    {
+     "name": "sao",
+     "bytes": 7251944,
+     "sha256": "c2d0ea2cc59d4c21b7fe43a71499342a00cbe530a1d5548770e91ecd6214adcc"
+    },
+    {
+     "name": "webster",
+     "bytes": 41458703,
+     "sha256": "6a68f69b26daf09f9dd84f7470368553194a0b294fcfa80f1604efb11143a383"
+    },
+    {
+     "name": "x-ray",
+     "bytes": 8474240,
+     "sha256": "7de9fce1405dc44ae5e6813ed21cd5751e761bd4265655a005d39b9685d1c9ad"
+    },
+    {
+     "name": "xml",
+     "bytes": 5345280,
+     "sha256": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c"
+    }
+   ],
+   "caveats": [
+    "Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"
+   ],
+   "load_before": 3.23,
+   "other_cpu": 0.54,
+   "parity": {
+    "ok": true,
+    "sha256": "a2ebfb01589194fd50efef56e0c86ee3d54e5f30f3971fd69a018d094dd28ebb",
+    "stdout_bytes": 16
+   },
+   "results": {
+    "libdeflate": {
+     "command": "bin/zlib-libdeflate zc 1 1 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": 73503064,
+     "samples": {
+      "wall_ns": [593464084, 595263792, 592528416, 592798542, 592755250, 592677042, 593044916, 592425291, 604333875, 603897166],
+      "user_ns": [565405000, 566680000, 564840000, 565078000, 564765000, 564645000, 565523000, 564830000, 573896000, 572514000],
+      "sys_ns": [24842000, 25216000, 25610000, 25413000, 25861000, 25539000, 24849000, 25560000, 27075000, 27913000],
+      "peak_rss_bytes": [281100288, 281100288, 281100288, 281100288, 281100288, 281100288, 281100288, 281100288, 281100288, 281100288],
+      "instructions": [6673621062, 6679608466, 6671951374, 6671672824, 6674368024, 6672622804, 6672926967, 6673197466, 6676014471, 6682818167],
+      "cycles": [2550397516, 2558560840, 2547720386, 2550059699, 2549393001, 2548712343, 2551695406, 2548376916, 2556069951, 2563924272],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 592921729.0,
+     "user_ns_median": 565241500.0,
+     "sys_ns_median": 25549500.0,
+     "peak_rss_bytes_median": 281100288.0,
+     "instructions_median": 6673409264.0,
+     "cycles_median": 2550228607.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [592641833.0, 598680625.0]
+    },
+    "blood": {
+     "command": "bin/zlib-blood zc 1 1 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": 73420052,
+     "samples": {
+      "wall_ns": [389811417, 389702875, 388317459, 388030708, 389307542, 389015209, 388705375, 388869084, 412025667, 400689167],
+      "user_ns": [362718000, 362180000, 361368000, 361065000, 362220000, 362185000, 361201000, 361524000, 382588000, 369305000],
+      "sys_ns": [23615000, 24025000, 23652000, 23636000, 23752000, 23440000, 24057000, 23920000, 27920000, 27716000],
+      "peak_rss_bytes": [281755648, 281755648, 281755648, 281755648, 281755648, 281755648, 281755648, 281755648, 281755648, 281755648],
+      "instructions": [4590602616, 4590788185, 4587657515, 4587874962, 4590806665, 4588464097, 4589235115, 4588821282, 4592126292, 4601110081],
+      "cycles": [1667124133, 1669985920, 1664698468, 1664735585, 1667882137, 1668273123, 1667855066, 1665142334, 1665977603, 1684740027],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 0.9999, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 389161375.5,
+     "user_ns_median": 362182500.0,
+     "sys_ns_median": 23836000.0,
+     "peak_rss_bytes_median": 281755648.0,
+     "instructions_median": 4589918865.5,
+     "cycles_median": 1667489599.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [388593271.5, 395196021.0]
+    },
+    "iron": {
+     "command": "bin/iron_gzip_files c 1 1 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_compress_zlib.c",
+       "src/stdlib/iron_compress_inffast.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": 77246955,
+     "samples": {
+      "wall_ns": [1662565459, 1600274917, 1593662166, 1590639083, 1593976834, 1598990791, 1599590708, 1593473167, 1602488875, 1635867083],
+      "user_ns": [1585604000, 1564309000, 1557351000, 1555771000, 1558401000, 1562255000, 1562694000, 1557843000, 1565534000, 1584879000],
+      "sys_ns": [39848000, 31748000, 31646000, 32235000, 31412000, 32468000, 32906000, 32625000, 32727000, 49038000],
+      "peak_rss_bytes": [300236800, 300253184, 300253184, 300253184, 300253184, 300253184, 300253184, 300253184, 300253184, 300236800],
+      "instructions": [15019341705, 15003709656, 15003024695, 14998248716, 15000276100, 15006272616, 15008141087, 15002300001, 15003755955, 15041007477],
+      "cycles": [6934411626, 6880278501, 6872259343, 6872454153, 6878067013, 6880492391, 6886647931, 6880594033, 6891301157, 6940502732],
+      "performance_core_share": [0.9787, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 1599290749.5,
+     "user_ns_median": 1562474500.0,
+     "sys_ns_median": 32546500.0,
+     "peak_rss_bytes_median": 300253184.0,
+     "instructions_median": 15003732805.5,
+     "cycles_median": 6880543212.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [1593662166.0, 1617728895.5]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "libdeflate",
+     "ratio": 0.3707,
+     "ci95": [0.37, 0.3722],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.4448
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.2433,
+     "ci95": [0.2433, 0.2445],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.3059
+    },
+    {
+     "of": "blood",
+     "against": "libdeflate",
+     "ratio": 1.5236,
+     "ci95": [1.5149, 1.5267],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.4539
+    }
+   ]
+  },
+  {
+   "id": "compress-6",
+   "title": "Compress the Silesia corpus, level 6",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "dickens",
+     "bytes": 10192446,
+     "sha256": "b24c37886142e11d0ee687db6ab06f936207aa7f2ea1fd1d9a36763c7a507e6a"
+    },
+    {
+     "name": "mozilla",
+     "bytes": 51220480,
+     "sha256": "657fc3764b0c75ac9de9623125705831ebbfbe08fed248df73bc2dc66e2a963b"
+    },
+    {
+     "name": "mr",
+     "bytes": 9970564,
+     "sha256": "68637ed52e3e4860174ed2dc0840ac77d5f1a60abbcb13770d5754e3774d53e6"
+    },
+    {
+     "name": "nci",
+     "bytes": 33553445,
+     "sha256": "fc63a31770947b8c2062d3b19ca94c00485a232bb91b502021948fee983e1635"
+    },
+    {
+     "name": "ooffice",
+     "bytes": 6152192,
+     "sha256": "e7ee013880d34dd5208283d0d3d91b07f442e067454276095ded14f322a656eb"
+    },
+    {
+     "name": "osdb",
+     "bytes": 10085684,
+     "sha256": "60f027179302ca3ad87c58ac90b6be72ec23588aaa7a3b7fe8ecc0f11def3fa3"
+    },
+    {
+     "name": "reymont",
+     "bytes": 6627202,
+     "sha256": "0eac0114a3dfe6e2ee1f345a0f79d653cb26c3bc9f0ed79238af4933422b7578"
+    },
+    {
+     "name": "samba",
+     "bytes": 21606400,
+     "sha256": "93ba07bc44d8267789c1d911992f40b089ffa2140b4a160fac11ccae9a40e7b2"
+    },
+    {
+     "name": "sao",
+     "bytes": 7251944,
+     "sha256": "c2d0ea2cc59d4c21b7fe43a71499342a00cbe530a1d5548770e91ecd6214adcc"
+    },
+    {
+     "name": "webster",
+     "bytes": 41458703,
+     "sha256": "6a68f69b26daf09f9dd84f7470368553194a0b294fcfa80f1604efb11143a383"
+    },
+    {
+     "name": "x-ray",
+     "bytes": 8474240,
+     "sha256": "7de9fce1405dc44ae5e6813ed21cd5751e761bd4265655a005d39b9685d1c9ad"
+    },
+    {
+     "name": "xml",
+     "bytes": 5345280,
+     "sha256": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c"
+    }
+   ],
+   "caveats": [
+    "Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"
+   ],
+   "load_before": 2.47,
+   "other_cpu": 0.61,
+   "parity": {
+    "ok": true,
+    "sha256": "a2ebfb01589194fd50efef56e0c86ee3d54e5f30f3971fd69a018d094dd28ebb",
+    "stdout_bytes": 16
+   },
+   "results": {
+    "libdeflate": {
+     "command": "bin/zlib-libdeflate zc 1 6 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": 67510056,
+     "samples": {
+      "wall_ns": [1050509084, 1051231542, 1060422250, 1062012584, 1054076333, 1061879042, 1052923375, 1053628125, 1058038667, 1053239333],
+      "user_ns": [1024184000, 1025103000, 1030386000, 1034389000, 1026339000, 1031007000, 1025409000, 1026321000, 1030178000, 1025703000],
+      "sys_ns": [22429000, 22373000, 26117000, 25484000, 24012000, 28408000, 24879000, 23449000, 24013000, 24589000],
+      "peak_rss_bytes": [281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032],
+      "instructions": [17019601782, 17018375779, 17019762295, 17019926819, 17025795831, 17028665532, 17022209958, 17022715336, 17027085019, 17026514447],
+      "cycles": [4527572987, 4527531272, 4537765468, 4541351649, 4538692885, 4553868250, 4531235897, 4536941914, 4540675957, 4536884174],
+      "performance_core_share": [1.0, 1.0, 0.9998, 0.9959, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 1053852229.0,
+     "user_ns_median": 1026330000.0,
+     "sys_ns_median": 24301000.0,
+     "peak_rss_bytes_median": 281772032.0,
+     "instructions_median": 17022462647.0,
+     "cycles_median": 4537353691.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [1052235437.5, 1060422250.0]
+    },
+    "blood": {
+     "command": "bin/zlib-blood zc 1 6 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": 66789619,
+     "samples": {
+      "wall_ns": [831880792, 831142750, 830134208, 835084000, 834670333, 833632291, 828218417, 828891042, 833172834, 834687000],
+      "user_ns": [805838000, 805383000, 803122000, 809355000, 807171000, 806800000, 802005000, 802684000, 805296000, 807377000],
+      "sys_ns": [22261000, 22097000, 24119000, 22232000, 24042000, 23579000, 22356000, 22489000, 25275000, 25101000],
+      "peak_rss_bytes": [282198016, 282198016, 282198016, 282198016, 282198016, 282198016, 282198016, 282198016, 282198016, 282198016],
+      "instructions": [16428334906, 16427916313, 16429033900, 16428459494, 16436193110, 16431891615, 16431747145, 16431359487, 16438952694, 16437542533],
+      "cycles": [3578987315, 3579040875, 3565076350, 3585843953, 3587499172, 3583940046, 3566639058, 3565785133, 3582018190, 3582780646],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 832526813.0,
+     "user_ns_median": 805610500.0,
+     "sys_ns_median": 23034000.0,
+     "peak_rss_bytes_median": 282198016.0,
+     "instructions_median": 16431553316.0,
+     "cycles_median": 3580529532.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [830016896.0, 834670333.0]
+    },
+    "iron": {
+     "command": "bin/iron_gzip_files c 1 6 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_compress_zlib.c",
+       "src/stdlib/iron_compress_inffast.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": 68220631,
+     "samples": {
+      "wall_ns": [4330659917, 4319104875, 4347219125, 4335418958, 4399039458, 4326952834, 4327157917, 4350350167, 4329479834, 4347132833],
+      "user_ns": [4293161000, 4280602000, 4298400000, 4294623000, 4330088000, 4283189000, 4288257000, 4309451000, 4288998000, 4306615000],
+      "sys_ns": [33720000, 34534000, 38847000, 33464000, 38232000, 36288000, 33669000, 35827000, 35368000, 35554000],
+      "peak_rss_bytes": [276299776, 297549824, 277118976, 276316160, 276299776, 276299776, 276299776, 276283392, 276299776, 276299776],
+      "instructions": [34552156130, 34552831368, 34555210389, 34555519682, 34574284054, 34561523001, 34561785730, 34572976112, 34570282885, 34573691634],
+      "cycles": [18684661775, 18680106900, 18747337029, 18689758774, 18775331324, 18700181791, 18697195055, 18698397776, 18704597096, 18710592972],
+      "performance_core_share": [1.0, 1.0, 0.9997, 1.0, 0.9937, 1.0, 0.9999, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 4333039437.5,
+     "user_ns_median": 4293892000.0,
+     "sys_ns_median": 35461000.0,
+     "peak_rss_bytes_median": 276299776.0,
+     "instructions_median": 34561654365.5,
+     "cycles_median": 18699289783.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [4327157917.0, 4347219125.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "libdeflate",
+     "ratio": 0.2432,
+     "ci95": [0.2423, 0.2444],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.4925
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.1921,
+     "ci95": [0.191, 0.1925],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.4754
+    },
+    {
+     "of": "blood",
+     "against": "libdeflate",
+     "ratio": 1.2658,
+     "ci95": [1.2629, 1.2726],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.036
+    }
+   ]
+  },
+  {
+   "id": "compress-9",
+   "title": "Compress the Silesia corpus, level 9",
+   "repeat": 1,
+   "inputs": [
+    {
+     "name": "dickens",
+     "bytes": 10192446,
+     "sha256": "b24c37886142e11d0ee687db6ab06f936207aa7f2ea1fd1d9a36763c7a507e6a"
+    },
+    {
+     "name": "mozilla",
+     "bytes": 51220480,
+     "sha256": "657fc3764b0c75ac9de9623125705831ebbfbe08fed248df73bc2dc66e2a963b"
+    },
+    {
+     "name": "mr",
+     "bytes": 9970564,
+     "sha256": "68637ed52e3e4860174ed2dc0840ac77d5f1a60abbcb13770d5754e3774d53e6"
+    },
+    {
+     "name": "nci",
+     "bytes": 33553445,
+     "sha256": "fc63a31770947b8c2062d3b19ca94c00485a232bb91b502021948fee983e1635"
+    },
+    {
+     "name": "ooffice",
+     "bytes": 6152192,
+     "sha256": "e7ee013880d34dd5208283d0d3d91b07f442e067454276095ded14f322a656eb"
+    },
+    {
+     "name": "osdb",
+     "bytes": 10085684,
+     "sha256": "60f027179302ca3ad87c58ac90b6be72ec23588aaa7a3b7fe8ecc0f11def3fa3"
+    },
+    {
+     "name": "reymont",
+     "bytes": 6627202,
+     "sha256": "0eac0114a3dfe6e2ee1f345a0f79d653cb26c3bc9f0ed79238af4933422b7578"
+    },
+    {
+     "name": "samba",
+     "bytes": 21606400,
+     "sha256": "93ba07bc44d8267789c1d911992f40b089ffa2140b4a160fac11ccae9a40e7b2"
+    },
+    {
+     "name": "sao",
+     "bytes": 7251944,
+     "sha256": "c2d0ea2cc59d4c21b7fe43a71499342a00cbe530a1d5548770e91ecd6214adcc"
+    },
+    {
+     "name": "webster",
+     "bytes": 41458703,
+     "sha256": "6a68f69b26daf09f9dd84f7470368553194a0b294fcfa80f1604efb11143a383"
+    },
+    {
+     "name": "x-ray",
+     "bytes": 8474240,
+     "sha256": "7de9fce1405dc44ae5e6813ed21cd5751e761bd4265655a005d39b9685d1c9ad"
+    },
+    {
+     "name": "xml",
+     "bytes": 5345280,
+     "sha256": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c"
+    }
+   ],
+   "caveats": [
+    "Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"
+   ],
+   "load_before": 2.0,
+   "other_cpu": 0.55,
+   "parity": {
+    "ok": true,
+    "sha256": "a2ebfb01589194fd50efef56e0c86ee3d54e5f30f3971fd69a018d094dd28ebb",
+    "stdout_bytes": 16
+   },
+   "results": {
+    "libdeflate": {
+     "command": "bin/zlib-libdeflate zc 1 9 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "C",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": 66715157,
+     "samples": {
+      "wall_ns": [2187741625, 2187603042, 2190776875, 2184681208, 2190376375, 2181146333, 2181555625, 2188677417, 2193531042, 2193820042],
+      "user_ns": [2151386000, 2152124000, 2154518000, 2151856000, 2155552000, 2148812000, 2145464000, 2155017000, 2158160000, 2158735000],
+      "sys_ns": [29708000, 30807000, 31735000, 28521000, 31896000, 29787000, 29323000, 29398000, 32400000, 29456000],
+      "peak_rss_bytes": [281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281772032, 281755648],
+      "instructions": [45487132599, 45489585305, 45486141543, 45483385823, 45486653527, 45478759112, 45486388681, 45485266964, 45481152589, 45481128174],
+      "cycles": [9466326064, 9476372802, 9465767817, 9470068505, 9468550652, 9459267710, 9465613241, 9471738548, 9475053995, 9461141000],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 2188209521.0,
+     "user_ns_median": 2153321000.0,
+     "sys_ns_median": 29747500.0,
+     "peak_rss_bytes_median": 281772032.0,
+     "instructions_median": 45485704253.5,
+     "cycles_median": 9467438358.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [2184579333.5, 2191953708.5]
+    },
+    "blood": {
+     "command": "bin/zlib-blood zc 1 9 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": 65153365,
+     "samples": {
+      "wall_ns": [1676357083, 1659118541, 1679119250, 1661336625, 1668651167, 1670830542, 1671074334, 1663830750, 1674582500, 1691847166],
+      "user_ns": [1641605000, 1627565000, 1640348000, 1630772000, 1633477000, 1635855000, 1637844000, 1629654000, 1644246000, 1657878000],
+      "sys_ns": [30512000, 27516000, 33749000, 26523000, 31172000, 28568000, 29020000, 30819000, 26548000, 30308000],
+      "peak_rss_bytes": [282722304, 282722304, 282722304, 282722304, 282722304, 282722304, 282722304, 282722304, 282722304, 282722304],
+      "instructions": [31639297074, 31637210869, 31643964295, 31631887375, 31645897270, 31637667998, 31638998602, 31640054157, 31631071060, 31623601417],
+      "cycles": [7228269984, 7160452678, 7234554985, 7178019816, 7181334737, 7188620682, 7198492587, 7176323817, 7201861565, 7174804604],
+      "performance_core_share": [1.0, 1.0, 0.9998, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 1670952438.0,
+     "user_ns_median": 1636849500.0,
+     "sys_ns_median": 29664000.0,
+     "peak_rss_bytes_median": 282722304.0,
+     "instructions_median": 31638333300.0,
+     "cycles_median": 7184977709.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [1663830750.0, 1676850875.0]
+    },
+    "iron": {
+     "command": "bin/iron_gzip_files c 1 9 - data/silesia/dickens data/silesia/mozilla data/silesia/mr data/silesia/nci data/silesia/ooffice data/silesia/osdb data/silesia/reymont data/silesia/samba data/silesia/sao data/silesia/webster data/silesia/x-ray data/silesia/xml",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_compress_zlib.c",
+       "src/stdlib/iron_compress_inffast.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": 67643417,
+     "samples": {
+      "wall_ns": [9734078666, 9704394042, 9638961000, 9626984250, 9625192458, 9654330625, 9629622667, 9652494042, 9696580333, 9795841875],
+      "user_ns": [9673208000, 9642847000, 9586035000, 9571334000, 9572283000, 9591866000, 9576924000, 9593506000, 9613531000, 9722513000],
+      "sys_ns": [52539000, 52906000, 45401000, 45830000, 44756000, 52032000, 45361000, 48247000, 47059000, 56510000],
+      "peak_rss_bytes": [266878976, 262782976, 262799360, 262799360, 262799360, 266878976, 262799360, 262799360, 262799360, 262799360],
+      "instructions": [84994744057, 84981063522, 84964115218, 84965927203, 84966873735, 84989199663, 84961528138, 84972902649, 84963400393, 84960757002],
+      "cycles": [42779834299, 42795619870, 42768141654, 42751367780, 42762015251, 42781427343, 42742697130, 42773611353, 42768651916, 42846887609],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9984, 0.9994]
+     },
+     "wall_ns_median": 9653412333.5,
+     "user_ns_median": 9592686000.0,
+     "sys_ns_median": 47653000.0,
+     "peak_rss_bytes_median": 262799360.0,
+     "instructions_median": 84966400469.0,
+     "cycles_median": 42771131634.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [9629622667.0, 9704394042.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "libdeflate",
+     "ratio": 0.2267,
+     "ci95": [0.2254, 0.2269],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.5353
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.1731,
+     "ci95": [0.1724, 0.1734],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.3724
+    },
+    {
+     "of": "blood",
+     "against": "libdeflate",
+     "ratio": 1.3096,
+     "ci95": [1.3051, 1.315],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.4377
+    }
+   ]
+  }
+ ]
+}

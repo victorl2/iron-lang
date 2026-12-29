@@ -493,7 +493,7 @@ both() {
     { cat pre.iron; printf '%s\n' '//iron:borrow' 'func main() {'; cat; printf '%s\n' '}'; } > "${name}.iron"
     pack "${STUB}" "${name}"
     cat lib/src/lib.iron "${name}.iron" > vendored.iron
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         for side in stub source; do
             if [ "${side}" = stub ]; then
                 "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1
@@ -504,7 +504,7 @@ both() {
             if [ "${want}" = ok ]; then
                 # Strict mode has reports of its own; the operand rule has none here.
                 grep -q '^error\[E0377\]' check.log && { cat check.log; fail "${name} ${side} ${mode}: E0377"; }
-                [ -n "${mode}" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
+                [ "${mode}" != "--borrow-check=off" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
             else
                 [ "${rc}" != 0 ] || fail "${name} ${side} ${mode}: accepted"
                 grep -q '^error\[E0377\]' check.log || { cat check.log; fail "${name} ${side} ${mode}: not E0377"; }

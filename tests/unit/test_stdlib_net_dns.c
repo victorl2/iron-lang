@@ -16,6 +16,7 @@
 #include "runtime/iron_errors.h"
 #include "stdlib/iron_net.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -33,7 +34,15 @@
 #endif
 
 void setUp(void)    { iron_runtime_init(0, NULL); }
-void tearDown(void) { iron_runtime_shutdown(); }
+
+/* The runtime's end waits for the worker that test 3 holds. A failed
+ * assertion leaves that test before it lets the worker go: this lets it go,
+ * so the log shows the assertion and not a time limit (#3739). */
+static atomic_int g_slow_worker_release;
+void tearDown(void) {
+    atomic_store(&g_slow_worker_release, 1);
+    iron_runtime_shutdown();
+}
 
 static Iron_String make_iron_string(const char *s) {
     return iron_string_from_cstr(s, strlen(s));
@@ -80,8 +89,7 @@ void test_dns_bad_host(void) {
  * times out because the worker is held, not because it is slower than the
  * wait, and the wait struct is destroyed only after the worker has left it
  * (#1825: both were ordered by sleeps before). */
-#include <stdatomic.h>
-static atomic_int g_slow_worker_release;
+static atomic_int g_slow_worker_started;
 
 static void test_pause_ms(int ms) {
 #ifdef _WIN32
@@ -94,6 +102,7 @@ static void test_pause_ms(int ms) {
 
 static void slow_worker_fn(void *arg) {
     (void)arg;
+    atomic_store(&g_slow_worker_started, 1);
     while (!atomic_load(&g_slow_worker_release)) test_pause_ms(1);
 }
 
@@ -105,7 +114,18 @@ void test_dns_timeout_synthetic(void) {
     TEST_ASSERT_NOT_NULL(w);
 
     atomic_store(&g_slow_worker_release, 0);
-    Iron_pool_submit_wait(Iron_io_pool, slow_worker_fn, NULL, w);
+    atomic_store(&g_slow_worker_started, 0);
+    uint64_t ticket = Iron_pool_submit_wait(Iron_io_pool, slow_worker_fn, NULL, w);
+
+    /* Only work that a worker has begun can be marked leaked below, and on a
+     * busy machine a worker may take longer to begin than the wait. */
+    uint64_t s0 = Iron_monotonic_now_ms();
+    while (!atomic_load(&g_slow_worker_started) &&
+           Iron_monotonic_now_ms() - s0 < TEST_IO_TIMEOUT_MS) {
+        test_pause_ms(1);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(atomic_load(&g_slow_worker_started),
+        "hung: the worker did not begin within 120 s");
 
     uint64_t t0 = Iron_monotonic_now_ms();
     int rc = Iron_poolwait_wait_ms(w, 100);
@@ -115,15 +135,16 @@ void test_dns_timeout_synthetic(void) {
      * the wait returns is the scheduler's business: no upper limit. */
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "wait_ms should return 0 (timeout)");
     uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_MESSAGE(elapsed >= 50,
-        "wait_ms returned before its timeout (< 50 ms of 100)");
+    TEST_ASSERT_MESSAGE(elapsed >= 100,
+        "wait_ms returned before its timeout (< 100 ms)");
     if (test_perf_assert()) {   /* perf-manual: an idle machine only */
         TEST_ASSERT_MESSAGE(elapsed <= 400, "wait_ms returned after 400 ms");
     }
 
     /* Caller abandons and marks the worker leaked. */
     Iron_poolwait_set_abandoned(w);
-    Iron_pool_mark_one_leaked(Iron_io_pool);
+    TEST_ASSERT_TRUE_MESSAGE(Iron_pool_mark_leaked(Iron_io_pool, ticket),
+        "the worker is in the work: it can be marked leaked");
 
     int leaked_after = Iron_pool_leaked_count(Iron_io_pool);
     TEST_ASSERT_EQUAL_INT_MESSAGE(leaked_before + 1, leaked_after,

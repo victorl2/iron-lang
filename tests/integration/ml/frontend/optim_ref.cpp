@@ -160,6 +160,25 @@ static void write(const std::string &path, const torch::Device &dev) {
     adw.step();
     show_params("adagrad adamw", c);
 
+    // Two groups given to the constructor: LibTorch's add_param_group makes
+    // no state for the second one of an Adagrad (#2838).
+    torch::nn::Linear g(3, 2);
+    g->to(dev);
+    torch::nn::Linear h(2, 1);
+    h->to(dev);
+    std::vector<torch::optim::OptimizerParamGroup> two;
+    two.emplace_back(g->parameters());
+    two.emplace_back(h->parameters(), std::make_unique<torch::optim::AdagradOptions>(0.5));
+    torch::optim::Adagrad grouped(two, torch::optim::AdagradOptions(0.1));
+    for (int k = 0; k < 3; k++) {
+        grouped.zero_grad();
+        auto lg = loss_fn->forward(h->forward(g->forward(data_x(dev))), data_y(dev));
+        lg.backward();
+        grouped.step();
+    }
+    show_params("adagrad group 0", g);
+    show_params("adagrad group 1", h);
+
     auto w = torch::zeros({2}, torch::kDouble).to(dev).requires_grad_();
     auto t = torch::tensor({3.0, -1.0}, torch::kDouble).to(dev);
     torch::optim::LBFGS lbfgs({w}, torch::optim::LBFGSOptions());

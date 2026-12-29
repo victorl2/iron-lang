@@ -60,6 +60,8 @@ bool iron_caps_config_add_path_arg(const char *arg);
 /* The bound that holds for code in `filename` before hints: false when
  * there is none (the standard library, a library stub, no default). */
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound);
+/* The program's own bound, without the path rules for source files. */
+bool iron_caps_default_bound(uint8_t *bound);
 
 /* ── Limits on vendored libraries ────────────────────────────────────────
  * `--caps-limit=vendor/<name>/=<list>`, which iron writes from the

@@ -1,0 +1,18 @@
+-- #3284: a task reads the list through a function, in another function than the loop.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func work() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+func show() { println("{G[0]}") }
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        show()
+        return 0
+    }
+    work()
+    await t
+}

@@ -10,8 +10,9 @@ place under its own name. This writes one program for every combination of
           one, a list, an optional, an interface value (small and large), an
           enum, a tuple, an array of fixed size, a bounded vector, a map
   place   where it is: a global, a field of a global object, a field behind
-          a handle, behind two handles, of an element of a list, and a
-          global given to a `var` parameter
+          a handle, behind two handles, of an element of a list, an element
+          of an array of fixed size (#2832), and a global given to a `var`
+          parameter
   event   `assign` (the place is assigned) or `end` (the program ends with
           the value in the place)
   block   what the block does, once: `same` assigns the same place, `owner`
@@ -21,12 +22,12 @@ place under its own name. This writes one program for every combination of
 The value may also be one part of a global whose other parts are still
 ending (`part_KIND-HOLDER-BLOCK`, #3213): the block of an object that ends
 later assigns the part that has ended (`same`), reads it (`use`), or does
-neither (`none`), for every kind above but a handle, a list of lists, an optional list, a
+neither (`none`), for every kind above, a list of lists, an optional list, a
 `Box` and a list whose elements run no code. The holder is an object, an
 object inside an object, or an object whose block runs behind a handle (a
 tuple and an array of fixed size: programs/stops_part_*).
 
-builds it in the default mode and runs it under valgrind. A program never
+builds it with --borrow-check=off and runs it under valgrind. A program never
 makes a memory error. One that ends normally has run the `drop` block of
 every object it made exactly once and printed "after" where the place was
 used after the event; as a near miss it ends normally and loses no memory.
@@ -61,7 +62,8 @@ STOPS = ('value assigned while it was ending',
          'index out of bounds',
          # programs/ only: the place is lent while the block changes it
          'list changed while a pointer to one of its elements is in use',
-         'a part of a value that is in use was released')
+         'a part of a value that is in use was released',
+         'that was already released')
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var armed = 0
@@ -150,6 +152,7 @@ PLACES = {
     'handles': ('b.o.f', OWN + 'object Box2 { var o: shared Own\n    init() { self.o = shared Own() } }\n'
                 'var b = shared Box2()\n', 'b = shared Box2()'),
     'element': ('xs[0].f', OWN + 'var xs: [Own] = [Own()]\n', 'xs = [Own()]'),
+    'slot': ('xs[0]', 'var xs: [%(t)s; 2] = [%(new)s, %(new)s]\n', 'xs = [%(new)s, %(new)s]'),
     'given': ('g', 'var g: %(t)s = %(new)s\nfunc put(var p: %(t)s) { p = %(new)s }\n', None),
 }
 
@@ -162,10 +165,12 @@ def programs():
             for event in ('assign', 'end'):
                 if pname == 'given' and event == 'end':
                     continue
+                if pname == 'slot' and kname == 'tuple':
+                    continue    # (an array cannot hold tuples, E0202)
                 acts = {'same': '%s = %s' % (place, new), 'use': use.replace('P', place),
                         'none': 'elsewhere += 1'}
                 if owner:
-                    acts['owner'] = owner
+                    acts['owner'] = owner.replace('%(new)s', new)
                 for aname, act in acts.items():
                     d = {'t': t, 'new': new}
                     step = ('put(%s)' if pname == 'given' else '%s = ' + new) % place
@@ -220,8 +225,6 @@ var w = W()
 def part_programs():
     out = []
     for kname, (t, new, use, decl, impl, methods) in list(KINDS.items()) + list(PART_KINDS.items()):
-        if kname == 'handle':
-            continue   # the assignment of a handle that has ended is not asked yet (#3213)
         iface = 'interface Named { readonly func tell() -> String }\n' if t == 'Named' else ''
         for hname, (hdecl, place) in PART_HOLDERS.items():
             for aname, act in (('same', '%s = %s' % (place, new)), ('use', use.replace('P', place)),
@@ -260,7 +263,7 @@ def run_one(args):
     with open(os.path.join(work, name + '.iron'), 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', name + '.iron', '-o', name + '.bin'], cwd=work,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', name + '.iron', '-o', name + '.bin'], cwd=work,
                            capture_output=True, text=True, timeout=300)
         if b.returncode != 0:
             return name, 'build', (b.stdout + b.stderr)[-700:]

@@ -305,10 +305,6 @@ def combos():
             continue        # the change is the function value the callee runs
         if read == 'match' and KINDS[kind][5] is None:
             continue
-        # A list of optional interface values in a field with an
-        # implementor behind a pointer does not build (#2773).
-        if kind == 'optel' and layout == 'wide':
-            continue
         yield c
 
 
@@ -392,7 +388,7 @@ def run_one(ironc, work, name, source, want, valgrind, classify=classify):
     with open(src, 'w') as f:
         f.write(source)
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return name, 'fail', 'build timed out'
     if b.returncode != 0:

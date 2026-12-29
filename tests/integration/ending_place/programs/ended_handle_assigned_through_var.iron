@@ -1,0 +1,34 @@
+func text(i: Int) -> String { return "name {i} long enough for the heap" }
+object Log { var n: Int
+    var lines: [String]
+    init() { self.n = 0
+        self.lines = [] }
+    func add(s: String) { self.n += 1
+        self.lines.push(s)
+        println("log {self.n} {s}") }
+}
+object H { var a: String
+    var l: shared Log
+    init(l: shared Log) { self.a = text(1)
+        self.l = l } }
+func put(var p: shared Log, x: shared Log) { p = x }
+func seth(var p: H, x: H) { p = x }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { hold[0].add("still whole {hold[0].lines.len()}") } }
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { put(gl, shared Log())
+        put(gl, shared Log())
+        seth(o2, H(shared Log()))
+        o3 = H(shared Log())
+        println("op {op == null}") } }
+var hold: [shared Log] = [shared Log()]
+var last = Last()
+var d = D()
+var gl = hold[0]
+var o2 = H(hold[0])
+var o3 = H(hold[0])
+var op: shared Log? = hold[0]
+func main() { hold[0].add("main")
+    println("end") }

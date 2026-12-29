@@ -38,7 +38,8 @@ for f in "${DIR}"/accept_*.iron; do
     [ -z "${err}" ] || { echo "${err}"; fail "diagnostic in: ${f}"; }
     out="$("${IRONC}" check "${f}" --borrow-check=strict --borrow-check-path=dep/=off \
            --report-borrow=json 2>/dev/null)" || fail "no report: ${f}"
-    # (Not `| grep -q`: it may leave before the first grep has written all.)
+    # Not `| grep -q`: it ends at the first match, and with pipefail the
+    # first grep, still writing, would fail the pipe.
     grep '"name": "main"' <<< "${out}" | grep '"fully_verified": true' > /dev/null \
         || { grep '"name": "main"' <<< "${out}"; fail "main is not fully verified: ${f}"; }
     bad="$(grep '"group": "stdlib"' <<< "${out}" | grep '"stamp": "verified"' | grep '"fully_verified": false')"

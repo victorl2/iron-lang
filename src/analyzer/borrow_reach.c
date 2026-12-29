@@ -54,8 +54,11 @@
  * body. E0381 is not a property of the function's own body, so it does not
  * change its stamp and is not part of a stored result (borrow_cache.h). */
 
+#include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_contract.h"
+#include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_entry.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -138,12 +141,21 @@ typedef struct {
      * signature can carry a pointer, a handle, a list or a function. */
     bool *starts_task;   /* stb_ds, per unit */
     bool *rough_builtin; /* stb_ds, per unit */
+    /* Only whether a kept function reaches a standard library body that was
+     * set aside (stdlib_reach.h) is asked: a unit that was not is no target
+     * and no source. The walk is the same, so the answer is. */
+    bool  only_elided;
     /* For the view of an entry point (borrow_entry.h), only when a report
      * asked for it. */
     bool              entry;
     int             **lambdas;     /* per unit, stb_ds: the parameters of each lambda it writes */
     Iron_Span       **builtin_at;  /* per unit, stb_ds: beside `builtins` */
 } Reach;
+
+/* Is `decl`, a unit of the result, one this walk asks about? */
+static bool asked(const Reach *x, const Iron_Node *decl) {
+    return !x->only_elided || iron_decl_body_elided(decl);
+}
 
 /* reason_message of a unit that stands for the blocks of a type whose stub
  * does not state them. */
@@ -157,14 +169,18 @@ static int unit_index(Reach *x, const Iron_Node *decl) {
     return at >= 0 ? x->unit_of[at].value : -1;
 }
 
-static void add_target(Site *s, int unit) {
+static void add_target(const Reach *x, Site *s, int unit) {
     if (unit < 0) return;
+    /* Blocks of library types, past the units of the result, have no body. */
+    if (x->only_elided && (unit >= x->result->count || !asked(x, x->result->funcs[unit].decl)))
+        return;
     for (int i = 0; i < (int)arrlen(s->targets); i++)
         if (s->targets[i] == unit) return;
     arrput(s->targets, unit);
 }
 
 static void add_source(Reach *x, int unit, int arity) {
+    if (!asked(x, x->result->funcs[unit].decl)) return;
     for (int i = 0; i < (int)arrlen(x->sources); i++)
         if (x->sources[i].unit == unit && x->sources[i].arity == arity) return;
     ValueSource s = { unit, arity };
@@ -182,13 +198,13 @@ static int decl_arity(const Iron_Node *d) {
 static void add_decl_targets(Reach *x, Site *s, const Iron_Node *decl) {
     int unit = unit_index(x, decl);
     if (unit >= 0) {
-        add_target(s, unit);
+        add_target(x, s, unit);
         return;
     }
     ptrdiff_t at = hmgeti(x->impls, decl);
     if (at < 0) return;
     s->iface = true;
-    for (int i = 0; i < (int)arrlen(x->impls[at].value); i++) add_target(s, x->impls[at].value[i]);
+    for (int i = 0; i < (int)arrlen(x->impls[at].value); i++) add_target(x, s, x->impls[at].value[i]);
 }
 
 /* `obj.f(args)` where `f` is a field that holds a function: the number of
@@ -642,7 +658,7 @@ static void give(Reach *x, const Iron_Node *call, int to, const Iron_Type *t, co
         if (lambda || unit >= 0) {
             if (unit >= 0) {
                 Site s = { call, NULL, -1, false, false, to };
-                add_target(&s, unit);
+                add_target(x, &s, unit);
                 arrput(x->sites[x->cur], s);
             }
             t = t->func.return_type;
@@ -741,7 +757,7 @@ static void implicit_site(Reach *x, const Iron_Node *n) {
         /* A block does not insert itself. */
         if (units[i] == x->cur || hmgeti(x->cur_seen, units[i]) >= 0) continue;
         hmput(x->cur_seen, units[i], true);
-        add_target(&s, units[i]);
+        add_target(x, &s, units[i]);
     }
     if (arrlen(s.targets) == 0) return;
     arrput(x->sites[x->cur], s);
@@ -894,7 +910,7 @@ static void collect_blocks(Reach *x) {
         const Iron_Node *d = x->result->funcs[u].decl;
         if (!d || d->kind != IRON_NODE_METHOD_DECL) continue;
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
-        if (!md->type_name) continue;
+        if (!md->type_name || !asked(x, d)) continue;
         if (md->is_drop || md->is_copy) {
             ptrdiff_t at = shgeti(x->blocks, md->type_name);
             int *list = at >= 0 ? x->blocks[at].value : NULL;
@@ -1466,6 +1482,14 @@ static int cmp_foreign(const void *a, const void *b) {
     return c ? c : (int)x->is_extern - (int)y->is_extern;
 }
 
+static bool facts_wanted(const Iron_BorrowResult *result) {
+    if (!iron_analysis_diagnostics_only()) return true;
+    if (iron_borrow_contracts_compare() || iron_borrow_ratchet_counts()) return true;
+    for (int u = 0; u < result->count; u++)
+        if (result->funcs[u].enforcement.mode == IRON_BORROW_STRICT) return true;
+    return false;
+}
+
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag) {
     if (!program || !result || result->count == 0) return;
@@ -1473,8 +1497,14 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     int count = result->count;
     Iron_BorrowFunc *funcs = result->funcs;
 
+    /* The facts are for code generation, the reports, contracts and the
+     * ratchet, and the one error is for strict code. */
+    bool facts = facts_wanted(result);
+    if (!facts && !iron_stdlib_elided_any()) return;
+
     Reach x;
     memset(&x, 0, sizeof(x));
+    x.only_elided = !facts;
     x.result = result;
     x.table = result->summaries;
     x.entry = iron_borrow_entry_requested();
@@ -1489,8 +1519,8 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
     memset(x.rough_builtin, 0, sizeof(bool) * (size_t)count);
     collect_impls(&x, program);
     collect_blocks(&x);
-    collect_stub_blocks(&x, program, arena);
-    collect_holders(&x, program, arena);
+    if (facts) collect_stub_blocks(&x, program, arena);
+    if (facts) collect_holders(&x, program, arena);
     /* The units of the result, then the blocks of library types. Read
      * through `all`; what this pass writes goes to `funcs`, which none of
      * the reads below depends on. */
@@ -1558,6 +1588,7 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
                 for (int k = 0; k < (int)arrlen(s->targets); k++)
                     if (s->targets[k] < real && iron_decl_body_elided(funcs[s->targets[k]].decl))
                         iron_stdlib_elide_reached(funcs[u].decl, funcs[s->targets[k]].decl);
+            if (!facts) continue;
             for (int k = 0; k < (int)arrlen(s->targets); k++) {
                 int t = s->targets[k];
                 /* Units are taken in order: `u` is the last one if it is there. */
@@ -1567,9 +1598,11 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
         }
     }
 
-    bool *seeds = (bool *)iron_arena_alloc(arena, (size_t)count, 1);
-    int *dist = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
-    int *next = (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count, _Alignof(int));
+    bool *seeds = facts ? (bool *)iron_arena_alloc(arena, (size_t)count, 1) : NULL;
+    int *dist = facts ? (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count,
+                                                _Alignof(int)) : NULL;
+    int *next = facts ? (int *)iron_arena_alloc(arena, sizeof(int) * (size_t)count,
+                                                _Alignof(int)) : NULL;
     if (seeds && dist && next) {
         /* Strict. One mistake is reported once: a function that fails
          * where the checker is enforced has its own error, and a strict
