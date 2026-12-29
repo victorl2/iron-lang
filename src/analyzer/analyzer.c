@@ -27,6 +27,7 @@
 #include "analyzer/web_top_level_loader_check.h"
 #include "analyzer/scope.h"
 #include "comptime/comptime.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "parser/parser.h"
 #include "vendor/stb_ds.h"
@@ -215,6 +216,32 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
     /* A message never names the hidden binding of a value match. */
     iron_match_value_present(diags, arena, first);
     return result;
+}
+
+/* Keep check and build in agreement with the web link in build_web.c.
+ * Diagnose the import the program wrote, not the imports of the module
+ * itself (websocket brings in net and http). */
+static void check_web_imports(const Iron_Program *program, Iron_Arena *arena,
+                              Iron_DiagList *diags) {
+    static const char *const unavailable[] = {
+        "compress", "crypto", "http", "ml", "mysql", "net", "regex", "websocket", NULL
+    };
+    for (int i = 0; i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL) continue;
+        if (iron_stdlib_origin_classify(d->span.filename) == 1 &&
+            !iron_origin_is_library_stub(d->span.filename)) continue;
+        const char *path = ((const Iron_ImportDecl *)d)->path;
+        for (int j = 0; path && unavailable[j]; j++) {
+            if (strcmp(path, unavailable[j]) != 0) continue;
+            char message[128];
+            snprintf(message, sizeof(message),
+                     "the %s module is not available for the web target", path);
+            iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_IMPORT_NOT_FOUND,
+                           d->span, message, NULL);
+            break;
+        }
+    }
 }
 
 static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
@@ -419,8 +446,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * and checked capabilities (`//iron:caps`), on the borrow pass's call
      * resolution. */
     result.caps = iron_effects_check(program, result.global_scope,
-                                     result.borrow ? result.borrow->summaries : NULL,
-                                     arena, diags, cancel_flag);
+                                     result.borrow, arena, diags, cancel_flag, &result.may);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -437,6 +463,8 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     iron_check_reuse_end(diags);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+
+    if (target == IRON_TARGET_WEB) check_web_imports(program, arena, diags);
 
     /* Step 5.5: Web target `await` reachability check (WEB-RUNTIME-04).
      * Runs only when target == IRON_TARGET_WEB. No-op on native.

@@ -34,7 +34,7 @@ a literal brace: { and a quote inside: hello Bo, 2 times
 - A `val` object is constant all the way: writing one of its fields, or calling a method that changes it, needs `var`.
 - Types: `Int` (64 bits), `Int8` to `Int64`, `UInt`, `UInt8` to `UInt64`, `Float` (64 bits), `Float32`, `Bool`, `String`.
 - Nothing converts by itself. Convert by name: `Float(n)`, `Int(x)` (truncates), `n.to_string()`. An integer that may not fit a narrower type: `n.to_int32()` is a `Result`, `n.to_int32_or(0)` has a fallback.
-- Integer arithmetic wraps, `/` on integers truncates, and an integer division by zero stops the program.
+- Integer arithmetic wraps<!-- unreleased --> (a build with `--debug` or `--check-overflow` stops the program there; `a.wrapping_mul(b)` always wraps)<!-- /unreleased -->, `/` on integers truncates, and an integer division by zero stops the program.
 - Logic is `and`, `or`, `not`. Bits are `& | ^ ~ << >>`.
 - `x += 1` exists; `x++` does not.
 

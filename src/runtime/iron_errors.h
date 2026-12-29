@@ -104,7 +104,11 @@
 #define IRON_ERR_IO_DISK_FULL              8012
 /* An operation on a FileHandle that was closed (IOError.Closed, #2209). */
 #define IRON_ERR_IO_CLOSED                 8013
-/* 8014..8099 reserved for future file additions */
+/* The file is not the one that was mapped any more (IOError.Changed). */
+#define IRON_ERR_IO_CHANGED                8014
+/* The file, or its file system, cannot do it (IOError.Unsupported). */
+#define IRON_ERR_IO_UNSUPPORTED            8015
+/* 8016..8099 reserved for future file additions */
 
 /* ── MySQL client (7000..7099) ──────────────────────────────────────────
  * Client-side failures of stdlib/mysql. Errors the server reports (ERR

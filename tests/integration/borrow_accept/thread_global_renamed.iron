@@ -1,0 +1,73 @@
+-- Handles that are near a global and are not its object, or are written when no
+-- task runs (#3664). Accepted, and clean under the thread sanitizer.
+object Node {
+    var v: Int
+    var next: shared Node?
+    init(v: Int) {
+        self.v = v
+        self.next = null
+    }
+}
+
+object Pair {
+    var a: shared Node
+    var b: shared Node
+    init(a: shared Node, b: shared Node) {
+        self.a = a
+        self.b = b
+    }
+}
+
+val g = shared Node(1)
+
+func poke(n: shared Node, k: Int) { n.v = k }
+
+-- A new object, though it leads to the global's.
+//iron:borrow
+func holder(k: Int) -> Int {
+    val n = shared Node(0)
+    n.next = g
+    n.v = k
+    return n.v
+}
+
+-- The local held the global's object once, and will again.
+//iron:borrow
+func replaced(k: Int) -> Int {
+    var n = g
+    n = shared Node(0)
+    poke(n, k)
+    val sum = n.v
+    n = g
+    return sum + n.v
+}
+
+-- The other field.
+//iron:borrow
+func other_field(k: Int) -> Int {
+    val p = Pair(g, shared Node(0))
+    p.b.v = k
+    return p.b.v
+}
+
+//iron:borrow
+func set(k: Int) {
+    val n = g
+    n.v = k
+}
+
+//iron:borrow
+func main() {
+    set(5)
+    val t = spawn("t") {
+        var sum = 0
+        for i in range(500) { sum += g.v }
+        return sum
+    }
+    var sum = 0
+    for i in range(500) { sum += holder(i) + replaced(i) + other_field(i) }
+    println("{await t}")
+    println("{sum}")
+    set(6)
+    println("{g.v}")
+}
