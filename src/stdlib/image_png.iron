@@ -43,6 +43,17 @@ patch object Png {
         try __png_pixels(file, data, layout, out.slice(0, bytes))
         return Result.Ok(file.info())
     }
+
+    -- The PNG file of `image`, compressed at `level`: 1, the fastest, to 9,
+    -- the densest, as for `Zlib`. The file has the layout of the picture,
+    -- but an alpha that is opaque everywhere is left out: it reads back as
+    -- the same picture without it. The error is ImageError.TooLarge for a
+    -- picture whose file could pass 2 GiB.
+    static func encode(image: Bitmap, level: Int) -> Result[String, ImageError] {
+        image._check()
+        assert(level >= 1 and level <= 9, "Png.encode: the level must be 1 to 9")
+        return __png_write(image, level)
+    }
 }
 
 -- ---- the chunks ------------------------------------------------------------
@@ -568,4 +579,232 @@ func __png_paeth(a: Int, b: Int, c: Int) -> Int {
     if pa <= pb and pa <= pc { return a }
     if pb <= pc { return b }
     return c
+}
+
+-- ---- writing ---------------------------------------------------------------
+
+func __png_write(image: Bitmap, level: Int) -> Result[String, ImageError] {
+    val channels = __image_channels(image.layout)
+    val wide = __image_is_wide(image.layout)
+    var kept = channels
+    if (channels & 1) == 0 and __png_is_opaque(image.pixels.view(), image.layout) { kept = channels - 1 }
+    val step = kept * (1 + Int(wide))
+    val bytes = image.width * step
+    val raw_bytes = image.height * (bytes + 1)
+    if raw_bytes >= 2147000000 { return Result.Err(ImageError.TooLarge(image.width, image.height)) }
+    var raw = fill(raw_bytes, UInt8(0))
+    var tries = fill(4 * bytes, UInt8(0))
+    if kept == channels and not wide {
+        -- The rows of the file are those of the picture.
+        val none = fill(bytes, UInt8(0))
+        val pixels = image.pixels.view()
+        for y in range(image.height) {
+            val to = raw.view_mut().slice(y * (bytes + 1), (y + 1) * (bytes + 1))
+            val row = pixels.slice(y * bytes, (y + 1) * bytes)
+            if y == 0 { __png_filter(row, none, to, step, tries.view_mut()) }
+            else { __png_filter(row, pixels.slice((y - 1) * bytes, y * bytes), to, step, tries.view_mut()) }
+        }
+    } else {
+        var lines = fill(2 * bytes, UInt8(0))
+        val stride = image.stride()
+        for y in range(image.height) {
+            val at = (y & 1) * bytes
+            __png_wire(image.pixels.view().slice(y * stride, (y + 1) * stride), channels, kept, wide, lines.view_mut().slice(at, at + bytes))
+            val both = lines.view()
+            __png_filter(both.slice(at, at + bytes), both.slice(bytes - at, 2 * bytes - at), raw.view_mut().slice(y * (bytes + 1), (y + 1) * (bytes + 1)), step, tries.view_mut())
+        }
+    }
+    val room = __flate_zlib_bound(raw_bytes)
+    var file = StringBuilder.with_capacity(room + 128)
+    for b in Simd[UInt8, 8](137, 80, 78, 71, 13, 10, 26, 10).to_array() { file.push_byte(b) }
+    var head = fill(13, UInt8(0))
+    __png_put_u32(head.view_mut(), 0, image.width)
+    __png_put_u32(head.view_mut(), 4, image.height)
+    head[8] = 8
+    if wide { head[8] = 16 }
+    head[9] = UInt8((((kept - 1) & 2) | ((kept & 1) ^ 1) << 2) & 7)
+    __png_put_chunk(file, __PNG_IHDR, head)
+    -- The compressed pixels are written where they stay.
+    val chunk = file.spare(room + 12)
+    var state = __FlateDeflater()
+    val packed = __flate_write_zlib(state, raw, level, chunk.slice(8, 8 + room))
+    __png_put_u32(chunk, 0, packed)
+    __png_put_u32(chunk, 4, __PNG_IDAT)
+    __png_put_u32(chunk, 8 + packed, Int(__image_crc32(0, chunk.as_view().slice(4, 8 + packed))))
+    file.commit(packed + 12)
+    __png_put_chunk(file, __PNG_IEND, "")
+    return Result.Ok(file.finish())
+}
+
+func __png_put_u32(out: ViewMut[UInt8], at: Int, value: Int) {
+    for i in range(4) { out[at + i] = UInt8((value >> (24 - 8 * i)) & 255) }
+}
+
+func __png_put_chunk(var file: StringBuilder, kind: Int, body: Bytes) {
+    val chunk = file.spare(body.len() + 12)
+    __png_put_u32(chunk, 0, body.len())
+    __png_put_u32(chunk, 4, kind)
+    chunk.slice(8, 8 + body.len()).copy_from(body)
+    __png_put_u32(chunk, 8 + body.len(), Int(__image_crc32(0, chunk.as_view().slice(4, 8 + body.len()))))
+    file.commit(body.len() + 12)
+}
+
+-- Every alpha of a layout that has one is the largest.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_is_opaque(pixels: Bytes, layout: PixelLayout) -> Bool {
+    val size = __image_pixel_bytes(layout)
+    val alpha = size / __image_channels(layout)
+    var pattern = fill(32, UInt8(0))
+    for i in range(32) {
+        if i % size >= size - alpha { pattern[i] = 255 }
+    }
+    val which = Simd[UInt8, 32].load(pattern, 0)
+    val n = pixels.len()
+    var i = 0
+    while i <= n - 128 {
+        val block = pixels.slice(i, i + 128)
+        val all = Simd[UInt8, 32].load(block, 0) & Simd[UInt8, 32].load(block, 32) & Simd[UInt8, 32].load(block, 64) & Simd[UInt8, 32].load(block, 96)
+        if not ((all & which) == which).all() { return false }
+        i += 128
+    }
+    while i < n {
+        if (pixels[i] & pattern[i & 31]) != pattern[i & 31] { return false }
+        i += 1
+    }
+    return true
+}
+
+-- A row of the picture as the file has it: `kept` of its `channels`, the
+-- high byte of 16 bits first.
+func __png_wire(row: Bytes, channels: Int, kept: Int, wide: Bool, out: ViewMut[UInt8]) {
+    if wide {
+        for x in range(row.len() / (2 * channels)) {
+            for c in range(kept) {
+                out[2 * (x * kept + c)] = row[2 * (x * channels + c) + 1]
+                out[2 * (x * kept + c) + 1] = row[2 * (x * channels + c)]
+            }
+        }
+        return
+    }
+    if channels == 4 {
+        __png_drop_alpha(row, out)
+        return
+    }
+    for x in range(row.len() / channels) {
+        for c in range(kept) { out[x * kept + c] = row[x * channels + c] }
+    }
+}
+
+-- RGBA to RGB.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_drop_alpha(src: Bytes, dst: ViewMut[UInt8]) {
+    val close = Simd[UInt8, 16](0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 3, 7, 11, 15)
+    val count = src.len() / 4
+    var i = 0
+    while i <= count - 6 {
+        Simd[UInt8, 16].load(src, i * 4).lookup(close).store(dst, i * 3)
+        i += 4
+    }
+    while i < count {
+        for c in range(3) { dst[3 * i + c] = src[4 * i + c] }
+        i += 1
+    }
+}
+
+-- Writes `row` filtered into `out`, after the byte that names the filter:
+-- the one that gives the least sum of the sizes of the differences, taken
+-- as numbers from -128 to 127. `tries` is as long as four rows.
+func __png_filter(row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int, tries: ViewMut[UInt8]) {
+    val n = row.len()
+    var kind = 0
+    var least = __png_sizes(row)
+    for k in range(4) {
+        val made = tries.slice(k * n, (k + 1) * n)
+        __png_apply(k + 1, row, above, made, step)
+        val sum = __png_sizes(made.as_view())
+        if sum < least {
+            least = sum
+            kind = k + 1
+        }
+    }
+    out[0] = UInt8(kind & 7)
+    if kind == 0 { out.slice(1, n + 1).copy_from(row) }
+    else { out.slice(1, n + 1).copy_from(tries.as_view().slice((kind - 1) * n, kind * n)) }
+}
+
+-- The sum of the distances of the bytes from 0, the short way round.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_sizes(row: Bytes) -> Int {
+    val n = row.len()
+    var total = 0
+    var i = 0
+    while i <= n - 32 {
+        -- 128 blocks add at most 2 * 128 to a lane each.
+        var sums = Simd[UInt16, 16].splat(0)
+        var turns = 0
+        while turns < 128 and i <= n - 32 {
+            val v = Simd[UInt8, 32].load(row, i)
+            val size = v.min(Simd[UInt8, 32].splat(0) - v).bitcast[Simd[UInt16, 16]]()
+            sums = sums + (size & 255) + (size >> 8)
+            i += 32
+            turns += 1
+        }
+        val pairs = sums.bitcast[Simd[UInt32, 8]]()
+        total += Int(((pairs & 65535) + (pairs >> 16)).reduce_add())
+    }
+    while i < n {
+        total += min(Int(row[i]), 256 - Int(row[i]))
+        i += 1
+    }
+    return total
+}
+
+//iron:inline
+func __png_before(row: Bytes, i: Int) -> Int {
+    if i < 0 { return 0 }
+    return Int(row[i])
+}
+
+-- The differences of `row` from what the filter `kind` guesses, 1 to 4.
+--
+-- For the last one: the distance of the guess to the corner is the sum of
+-- the other two where left and above lie on the same side of the corner,
+-- and their difference where they do not. A sum over 255 is larger than
+-- either of them all the same.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_apply(kind: Int, row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int) {
+    val n = row.len()
+    val up = above.slice(0, n)
+    var i = 0
+    while i < n {
+        if i < step or i > n - 32 {
+            val a = __png_before(row, i - step)
+            val b = Int(up[i])
+            var guess = a
+            if kind == 2 { guess = b }
+            elif kind == 3 { guess = (a + b) >> 1 }
+            elif kind == 4 { guess = __png_paeth(a, b, __png_before(up, i - step)) }
+            out[i] = UInt8((Int(row[i]) - guess) & 255)
+            i += 1
+            continue
+        }
+        val x = Simd[UInt8, 32].load(row, i)
+        val a = Simd[UInt8, 32].load(row, i - step)
+        val b = Simd[UInt8, 32].load(up, i)
+        var guess = a
+        if kind == 2 { guess = b }
+        elif kind == 3 { guess = (a & b) + ((a ^ b) >> 1) }
+        elif kind == 4 {
+            val c = Simd[UInt8, 32].load(up, i - step)
+            val a_over = a.sub_sat(c)
+            val b_over = b.sub_sat(c)
+            val pa = b_over | c.sub_sat(b)
+            val pb = a_over | c.sub_sat(a)
+            val pc = ((b_over == 0) ^ (a_over == 0)).select(pa.max(pb) - pa.min(pb), pa.add_sat(pb))
+            val least = pa.min(pb).min(pc)
+            guess = (pa == least).select(a, (pb == least).select(b, c))
+        }
+        (x - guess).store(out, i)
+        i += 32
+    }
 }

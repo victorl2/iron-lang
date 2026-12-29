@@ -12,10 +12,12 @@ that shares nothing with the library.
      colours, IDAT chunks of every small length.
   3. Every layout into every other one, into a buffer with guard bytes; a
      buffer one byte short is NoRoom.
-  4. Files that break a rule of the format, one for each rule; a file cut at
+  4. Pictures of every layout written at every level: the reference reads the
+     same pixels from the file, and so does the library.
+  5. Files that break a rule of the format, one for each rule; a file cut at
      every byte; a picture over the limits; a small file that asks for a lot
      of memory.
-  5. Files changed at random (fixed seeds), with the checksums put right so
+  6. Files changed at random (fixed seeds), with the checksums put right so
      that the change reaches the code behind them: the library and the
      reference refuse the same files and read the same pixels.
 
@@ -183,6 +185,29 @@ def layouts(tool, rng):
                 check(tool.pixels() == png.lay_out(pixels, native, layout), f"{what}: the pixels differ")
 
 
+def encoded(tool, rng, under):
+    """Writes pictures, and reads the files with the reference."""
+    sizes = [(1, 1), (1, 40), (40, 1), (2, 2), (11, 5), (12, 5), (31, 3), (33, 4), (43, 6), (200, 9), (1500, 3)]
+    for layout, (channels, size) in png.LAYOUTS.items():
+        for k, (width, height) in enumerate(sizes):
+            for opaque in (False, True) if channels in (2, 4) else (False,):
+                rows = picture(rng, width, height, {1: 0, 2: 4, 3: 2, 4: 6}[channels], 8 * size, k % 3 != 0)
+                if opaque:
+                    for row in rows:
+                        row[channels - 1::channels] = [(1 << 8 * size) - 1] * width
+                pixels = b"".join(struct.pack("<H", v) if size == 2 else bytes([v]) for row in rows for v in row)
+                what = f"encode {layout} {width}x{height} opaque {opaque}"
+                got = tool.run("encode", pixels, under if k < 7 else (), layout=layout, width=width, height=height, level=1 + k % 9)
+                file = tool.pixels()
+                check(got == f"ok {len(file)}", f"{what}: {got}")
+                _, _, native, back = png.read(file)
+                alone = all(p == 255 for p in pixels[channels * size - 1::channels * size]) and (size == 1 or all(
+                    p == 255 for p in pixels[channels * size - 2::channels * size]))
+                check(png.LAYOUTS[native] == (channels - int(channels in (2, 4) and alone), size), f"{what}: the file is {native}")
+                check(png.lay_out(back, native, layout) == pixels, f"{what}: the pixels differ")
+                compare(tool, file, what)
+
+
 def head(width=4, height=2, depth=8, colour=2, compression=0, filters=0, interlace=0):
     return png.chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, colour, compression, filters, interlace))
 
@@ -328,6 +353,7 @@ def main():
         suite(tool, under)
         generated(tool, rng)
         layouts(tool, rng)
+        encoded(tool, rng, under)
         rules(tool, rng)
         count, seed = int(option("count", "3000")), int(option("seed", "1"))
         good = changed(tool, count, seed)

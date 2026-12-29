@@ -144,11 +144,24 @@ func decode(data: String) {
     }
 }
 
+func encode(pixels: String) {
+    val layout = layout_named(setting("IM_LAYOUT"))
+    val picture = Bitmap.of(number("IM_WIDTH"), number("IM_HEIGHT"), layout, pixels.bytes().to_list())
+    match Png.encode(picture, number("IM_LEVEL")) {
+        Result.Ok(file) -> {
+            write(file)
+            println("ok {file.byte_len()}")
+        }
+        Result.Err(e) -> println("err {error_name(e)}")
+    }
+}
+
 func main() {
     val op = setting("IM_OP")
     if op == "info" { show_info(input()) }
     elif op == "decode" { decode(input()) }
     elif op == "as" { decode_as(input()) }
+    elif op == "encode" { encode(input()) }
     elif op == "sweep" { sweep(input()) }
     else { println("unknown operation {op}") }
 }
