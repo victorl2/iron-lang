@@ -32,6 +32,11 @@ IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # code uses the list type.
 LIST_DECL = re.compile(r"^IRON_LIST_\w+\((\w+),")
 TYPE_HELPER = re.compile(r"^(?:static )?(?:inline )?[\w ]+?\*? ?(Iron_(?:Optional|List)_\w+_(?:copied|drop|free|clone))\(")
+# A question about calls that are still running, defined away in a program
+# whose code sets none up (emit_pin_questions in emit_c.c). Fewer operators
+# can leave a program with nothing to ask where the whole file has something;
+# test_optional_pin_memcheck holds the definitions to that.
+NO_QUESTION = re.compile(r"^\s*#define (IRON_\w+)\(.*/\* (?:nothing|no call) here .*\*/\s*$")
 # A type's tag is its place among the program's types: the C names it by
 # the macro, whose value moves with the types before it.
 TAG = re.compile(r"^(#define IRON_TAG_\w+) \d+$", re.M)
@@ -131,7 +136,11 @@ def main():
     # calls it) says nothing more the second time.
     ws, ps = set(whole), set(pruned)
     bad = 0
+    unasked = {m.group(1) for m in map(NO_QUESTION.match, ps) if m}
     for c in sorted(ps - ws):
+        undefined = re.match(r"^\s*#undef (\w+)\s*$", c)
+        if NO_QUESTION.match(c) or (undefined and undefined.group(1) in unasked):
+            continue
         bad += 1
         print("only in the pruned C:\n" + c[:1500])
     known = set()
