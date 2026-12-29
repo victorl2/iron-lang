@@ -835,10 +835,18 @@ patch object CsvReader {
                 return false
             }
             val at = 2 * (self.first + k)
-            var from = Int(self.spans[at])
+            val open = Int(self.spans[at])
+            var from = open
             var to = Int(self.spans[at + 1])
+            if self.options.trim and (from == 0 or Int(self.piece[from - 1]) != self.bytes.quote) {
+                while from < to and __csv_is_space(Int(self.piece[from]), self.bytes.delimiter) { from += 1 }
+                while to > from and __csv_is_space(Int(self.piece[to - 1]), self.bytes.delimiter) { to -= 1 }
+                self.spans[at] = __csv_place(from)
+                self.spans[at + 1] = __csv_place(to)
+                self.moved = start
+            }
             if to - from > self.options.max_field_bytes {
-                self._fail(CsvError.TooLarge("max_field_bytes", self.options.max_field_bytes, self._place(self._opened(from))))
+                self._fail(CsvError.TooLarge("max_field_bytes", self.options.max_field_bytes, self._place(self._opened(open))))
                 return false
             }
             if self.pair < self.s.pairs and Int(self.pairs[self.pair]) < to {
@@ -849,12 +857,6 @@ patch object CsvReader {
                 self.spans[at + 1] = __csv_place(end)
                 self.moved = start
                 behind = end
-            } elif self.options.trim and (from == 0 or Int(self.piece[from - 1]) != self.bytes.quote) {
-                while from < to and __csv_is_space(Int(self.piece[from]), self.bytes.delimiter) { from += 1 }
-                while to > from and __csv_is_space(Int(self.piece[to - 1]), self.bytes.delimiter) { to -= 1 }
-                self.spans[at] = __csv_place(from)
-                self.spans[at + 1] = __csv_place(to)
-                self.moved = start
             }
         }
         return true

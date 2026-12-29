@@ -15,6 +15,18 @@ val MIX_SUM_ROW: UInt64 = 0x517cc1b727220a95
 
 func mix(h: UInt64, x: UInt64) -> UInt64 { return (h ^ x) * FNV_PRIME }
 
+func fnv(start: UInt64, value: Bytes) -> UInt64 {
+    var h = start
+    for b in value { h = mix(h, UInt64(b)) }
+    return h
+}
+
+func total(value: Bytes) -> UInt64 {
+    var sum: UInt64 = 0
+    for b in value { sum += UInt64(b) }
+    return sum
+}
+
 object Totals {
     var rows: Int
     var fields: Int
@@ -52,9 +64,7 @@ object Hashes impl CsvSink {
 
     func field(value: Bytes) {
         self.t.bytes += value.len()
-        var h = self.t.hash
-        for b in value { h = mix(h, UInt64(b)) }
-        self.t.hash = mix(h, 0xff)
+        self.t.hash = mix(fnv(self.t.hash, value), 0xff)
     }
     func end_record(fields: Int) {
         self.t.rows += 1
@@ -69,9 +79,7 @@ object Sums impl CsvSink {
 
     func field(value: Bytes) {
         self.t.bytes += value.len()
-        var sum: UInt64 = 0
-        for b in value { sum += UInt64(b) }
-        self.t.hash += sum + UInt64(value.len()) * MIX_ROW
+        self.t.hash += total(value) + UInt64(value.len()) * MIX_ROW
     }
     func end_record(fields: Int) {
         self.t.rows += 1

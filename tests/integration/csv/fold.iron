@@ -123,6 +123,9 @@ func main(args: [String]) {
     o.comment = "#"
     o.delimiter = ";"
     show("# no\n a ;b\n", o)
+    // The limit is one of the field without the spaces around it.
+    o.max_field_bytes = 3
+    show("   abc   ;d\n  ; abcd\n", o)
     println("-- a part")
     match part("a,b\n1,2\n3,4\n5,\"6\"\n") {
         Result.Ok(_) -> {}
