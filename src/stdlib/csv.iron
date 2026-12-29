@@ -644,6 +644,8 @@ nocopy object CsvReader {
     var failed: CsvError?
     // Where the record starts that fold() is in, when that is not in memory.
     var begun: CsvPosition
+    // Whether all of the input is the window: only inside fold().
+    var whole: Bool
 
     init over(source: Int, text: String, map: shared MappedFile?, file: shared FileHandle?, options: CsvOptions) {
         self.options = options
@@ -680,6 +682,7 @@ nocopy object CsvReader {
         self.columns = []
         self.failed = null
         self.begun = CsvPosition(0, 1, 1)
+        self.whole = false
     }
 }
 
@@ -1066,38 +1069,63 @@ patch object CsvReader {
         self.mark_column = place.column
     }
 
-    // Moves the mark to `at`, after a scan from the mark to `end` that found
-    // `lines` line ends. It has not counted a CR before `end` when a LF is
-    // behind it.
-    func _mark_after(at: Int, end: Int, lines: Int) {
-        if at <= self.mark { return }
-        val data = self.piece.view().slice(0, self.filled)
-        var line = self.mark_line + lines
-        if end > 0 and end < data.len() and data[end - 1] == 13 and data[end] == 10 { line += 1 }
-        if at < end { line -= __csv_line_ends(data, at, end) }
-        val place = self._place_in(at, line)
-        self.mark = at
-        self.mark_line = place.line
-        self.mark_column = place.column
+    // What is in memory of the input: a piece, or all of it while `whole`.
+    //iron:lends
+    readonly func _window() -> Bytes {
+        if self.whole { return self._input() }
+        return self.piece.view().slice(0, self.filled)
+    }
+
+    // All of a text or a mapped file.
+    //iron:lends
+    readonly func _input() -> Bytes {
+        val map = self.map
+        if map != null { return map.bytes() }
+        return self.text.bytes()
+    }
+
+    // From the pieces of a text or a mapped file to all of it at once.
+    func _to_whole() {
+        if self.source > 1 or self.whole { return }
+        self.whole = true
+        self.s.after += self.base
+        self.mark += self.base
+        self.base = 0
+        self.filled = self._input().len()
+        self.last = true
+    }
+
+    // And back: the next piece starts at `at`. The mark stays where it is,
+    // which may be before the piece.
+    func _to_pieces(at: Int) {
+        if not self.whole { return }
+        self.whole = false
+        self.base = at
+        self.taken = at
+        self.mark -= at
+        self.filled = 0
+        self.last = false
+        self.s.after = 0
     }
 
     // The place of a byte in memory, at or after the last mark.
     //iron:noinline
     readonly func _place(at: Int) -> CsvPosition {
-        return self._place_in(at, self.mark_line + __csv_line_ends(self.piece.view().slice(0, self.filled), self.mark, at))
+        // fold() leaves the mark behind in a text or a mapped file.
+        if self.mark < 0 { return self._place_in(self._input(), self.base + self.mark, self.base + at, self.base + at) }
+        return self._place_in(self._window(), self.mark, at, self.base + at)
     }
 
-    // The same when the line is known.
-    readonly func _place_in(at: Int, line: Int) -> CsvPosition {
-        val data = self.piece.view().slice(0, self.filled)
+    readonly func _place_in(data: Bytes, mark: Int, at: Int, offset: Int) -> CsvPosition {
+        val line = self.mark_line + __csv_line_ends(data, mark, at)
         var from = at
-        while from > self.mark and data[from - 1] != 10 and data[from - 1] != 13 { from -= 1 }
+        while from > mark and data[from - 1] != 10 and data[from - 1] != 13 { from -= 1 }
         var column = 1
-        if from == self.mark { column = self.mark_column }
+        if from == mark { column = self.mark_column }
         for i in range(at - from) {
             if (data[from + i] & 192) != 128 { column += 1 }
         }
-        return CsvPosition(self.base + at, line, column)
+        return CsvPosition(offset, line, column)
     }
 
     /// The number of fields of the record; 0 before the first `next()` and
@@ -1371,18 +1399,13 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
         // While it has: the start of the field in `decoded`, and the end.
         var start = 0
         var size = 0
-        r._mark_at(from)
-        val data = r.piece.view().slice(0, r.filled)
+        val data = r._window()
         val n = data.len()
         val last = r.last
         // A block has to be whole, and the byte after it there, but for the
         // last of the input.
         var end = n
         if not last { end = n - 64 }
-        // Whether a field of this piece can be too long.
-        val long = n - from > max_field
-        // The line ends of the blocks read.
-        var lines = 0
         // What the block before left open; `pending` when there is any.
         var pending = false
         var inside: UInt64 = 0
@@ -1392,13 +1415,11 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
         var stopped = false
         var base = from
         while base < end and not stopped {
-            if long and base + 64 - from > max_field { break }
             val block = Simd[UInt8, 64].load_or(data, base, 0)
             val line_feed = (block == 10).bits()
             val special = ((block == 13) | (block == quote)).bits()
             var separators = (block == delimiter).bits() | line_feed
             var ends = line_feed
-            lines += line_feed.count_ones()
             if special == 0 and not pending {
                 while ends != 0 {
                     val feed = ends & (UInt64(0) - ends)
@@ -1427,14 +1448,19 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
                     begun = from
                     ends = ends ^ feed
                 }
+                base += 64
+                if separators == 0 {
+                    // No field ended here: is this one too long?
+                    if base + 64 - from > max_field { break }
+                    continue
+                }
                 count += separators.count_ones()
                 while separators != 0 {
-                    val to = base + separators.trailing_zeros()
+                    val to = base - 64 + separators.trailing_zeros()
                     sink.field(data.slice(from, to))
                     from = to + 1
                     separators = separators.clear_lowest_bit()
                 }
-                base += 64
                 continue
             }
             val carriage = (block == 13).bits()
@@ -1449,7 +1475,6 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             val returns = carriage & ~within
             var feeds_after = line_feed >> 1
             if (carriage >> 63) != 0 and base + 64 < n and data[base + 64] == 10 { feeds_after = feeds_after | (UInt64(1) << 63) }
-            lines += (carriage & ~feeds_after).count_ones()
             val two_bytes = returns & feeds_after
             ends = (line_feed & ~within & ~((returns << 1) | returned)) | returns
             separators = ((separators ^ line_feed) & ~within) | ends
@@ -1510,6 +1535,7 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
                     separators = separators.clear_lowest_bit()
                 }
                 base += 64
+                if base + 64 - from > max_field { break }
                 continue
             }
             // The whole block goes to `decoded`, without the second quote of
@@ -1562,18 +1588,13 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             if open != 0 { double = true }
             size += 64 - doubled.count_ones()
             base += 64
+            if base + 64 - from > max_field { break }
         }
         r.expected = shape.expected
         if count > max_fields { return Result.Err(r._uneven(shape.expected, begun, count, from)) }
         if not stopped and not last and base + 64 - from <= max_field {
             // The next piece, from this field on.
-            if count > 0 and begun >= 0 {
-                r._mark_after(begun, base, lines)
-                r._keep_place(begun)
-                r._mark_at(from)
-            } else {
-                r._mark_after(from, base, lines)
-            }
+            if count > 0 { r._keep_place(begun) }
             if not r._refill_fold(from) { return Result.Err(r._failed_fold()) }
             if count > 0 { begun = -1 } else { begun = 0 }
             continue
@@ -1592,6 +1613,7 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             sink.end_record(count)
         }
         count = 0
+        r._to_whole()
         begun = r.s.after
     }
     return Result.Ok(sink.copy())
@@ -1608,11 +1630,12 @@ patch object CsvReader {
     // come from next(), because of an option, or an error before.
     func _begin_fold() -> Bool {
         if self.options.trim or self.bytes.escape < 256 or self.bytes.comment < 256 or self.options.lax_quotes or
-           self.options.max_field_bytes < 64 or self.failed != null { return false }
+           self.options.max_field_bytes < 128 or self.failed != null { return false }
         if self.spans.len() == 0 and not self._begin() { return false }
         // The records of a scan that next() has not read are read again.
         if self.row < self.s.rows { self.s.after = self._opened(Int(self.spans[2 * self.done])) }
         self._no_record()
+        self._to_whole()
         return true
     }
 
@@ -1632,6 +1655,7 @@ patch object CsvReader {
 
     func _end_fold(at: Int) {
         self.s.after = at
+        self._to_pieces(at)
         self._no_record()
     }
 
@@ -1670,10 +1694,15 @@ patch object CsvReader {
         self._keep_place(begun)
         self.s.after = from
         self.s.rows = 0
-        if from >= self.filled and self.last {
+        if self.whole {
+            self._to_pieces(from)
+            if not self._refill() { return false }
+        }
+        val at = self.s.after
+        if at >= self.filled and self.last {
             // The input ends behind a delimiter: an empty field.
-            self.spans[0] = __csv_place(from)
-            self.spans[1] = __csv_place(from)
+            self.spans[0] = __csv_place(at)
+            self.spans[1] = __csv_place(at)
             self.first = 0
             self.count = 1
             return true
