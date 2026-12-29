@@ -9,7 +9,7 @@
 #             gen_corpus.py writes
 #   src/      the Blood sources (v0.0.25) and its benchmark repository, at
 #             the commits below
-#   deps/     libdeflate 1.27, fast_float 9.0.1, simdjson 5.4.1 and yyjson 0.13.0,
+#   deps/     libdeflate 1.27, liblz4 1.10.0, fast_float 9.0.1, simdjson 5.4.1 and yyjson 0.13.0,
 #             the references of Blood's benchmarks, and the release programs
 #             of ripgrep 16.0.0 and jq 1.8.2
 #
@@ -43,6 +43,7 @@ get https://sun.aei.polsl.pl/~sdeor/corpus/silesia.zip "$dir/data/silesia.zip"
 [ -f "$dir/data/silesia/xml" ] || unzip -qo "$dir/data/silesia.zip" -d "$dir/data/silesia"
 [ -f "$dir/data/array15m.json" ] || python3 "$here/gen_corpus.py" "$dir/data"
 get https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.27.tar.gz "$dir/deps/libdeflate-1.27.tar.gz"
+get https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz "$dir/deps/lz4-1.10.0.tar.gz"
 mkdir -p "$dir/deps/fast_float"
 get https://github.com/fastfloat/fast_float/releases/download/v9.0.1/fast_float.h "$dir/deps/fast_float/fast_float.h"
 mkdir -p "$dir/deps/simdjson"
@@ -69,6 +70,7 @@ printf '%s  %s\n' $rg_sum "deps/tools/$rg.tar.gz" $jq_sum "deps/tools/$jq" > "$d
 (cd "$dir" && cat "$here/SHA256SUMS" deps/tools/SHA256SUMS > deps/SHA256SUMS && if command -v sha256sum >/dev/null; then sha256sum -c --quiet deps/SHA256SUMS; else shasum -a 256 -c --quiet deps/SHA256SUMS; fi) ||
     { echo "fetch.sh: checksum mismatch (see $dir/deps/SHA256SUMS)" >&2; exit 1; }
 [ -d "$dir/deps/libdeflate-1.27" ] || tar -xzf "$dir/deps/libdeflate-1.27.tar.gz" -C "$dir/deps"
+[ -d "$dir/deps/lz4-1.10.0" ] || tar -xzf "$dir/deps/lz4-1.10.0.tar.gz" -C "$dir/deps"
 [ -x "$dir/deps/tools/rg" ] || tar -xzf "$dir/deps/tools/$rg.tar.gz" -C "$dir/deps/tools" --strip-components 1 "$rg/rg"
 [ -x "$dir/deps/tools/jq" ] || { cp "$dir/deps/tools/$jq" "$dir/deps/tools/jq"; chmod +x "$dir/deps/tools/jq"; }
 checkout blood 427981f4d5a53da52eaa1f70b75170bd23c2de46 "$dir/src/blood"
