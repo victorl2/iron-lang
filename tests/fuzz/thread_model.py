@@ -1209,6 +1209,15 @@ def lent_elements():
         os.environ.get('THREAD_FUZZ_POINTERS') != '1'
 
 
+def mapped():
+    """`--mapped`, with `--lent` and `--elements` (#2575): each plain list of
+    `--elements`, and each row of a grid, is the value of a map: `xs.get(0)`
+    where the other writings say `xs`, and `for (k, row) in grid` for the
+    loop over the rows. The same trees and the same documented verdict: a
+    list in a map has the elements any list has."""
+    return lent_elements() and os.environ.get('THREAD_FUZZ_MAPPED') == '1'
+
+
 def _lent_element_helper(text):
     out = text.replace('[Int]', '[Tally]').replace('[0, 0]', '[Tally(), Tally()]')
     assert out != text
@@ -1894,6 +1903,9 @@ def render(prog):
     lines = {}
     works = set()   # bindings of interface type: never copied implicitly
     boards = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] in ('board', 'again', 'shelf', 'ptr')}
+    # `--mapped` (#2575): what is kept in a map of lists
+    plain = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'list'}
+    grids = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'grid'}
     # `--pointers` (#2329): the list behind a pointer in a field
     peeks = {s[1] for s in _walk(prog.body) if s[0] == 'slots' and s[2] == 'hold'}
     # `--twins`: a plain list is the field of an object of its own
@@ -2094,6 +2106,10 @@ def render(prog):
                 out.append(pad + f'{s[1]}.lock().set({s[2]})')
             elif k == 'turnlock':
                 out.append(pad + f'val {s[2]} = {s[1]}.lock()')
+            elif k == 'slots' and mapped() and s[2] in ('list', 'grid'):
+                out.append(pad + f'var {s[1]} = Map[Int, [Tally]]()')
+                for key in range(2 if s[2] == 'grid' else 1):
+                    out.append(pad + f'{s[1]}.put({key}, [Tally(), Tally()])')
             elif k == 'slots':
                 out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
                                   else f'var {s[1]}: [Tally] = [Tally(), Tally()]' if lent_elements()
@@ -2106,14 +2122,18 @@ def render(prog):
                                   'grid': f'var {s[1]}: [[Tally]] = [[Tally(), Tally()], [Tally(), Tally()]]'
                                   if lent_elements() else f'var {s[1]}: [[Int]] = [[0, 0], [0, 0]]'}[s[2]])
             elif k == 'each':
-                out.append(pad + f'for {s[3]} in {s[2]} {{')
+                out.append(pad + (f'for (key_{s[3]}, {s[3]}) in {s[2]} {{' if mapped() and s[2] in grids
+                                  else f'for {s[3]} in {s[2]} {{'))
                 block(s[1], ind + 1, depth, task)
                 out.append(pad + '}')
             elif k == 'elem':
                 xs = s[1] + ('.xs' if s[1] in boards or s[1] in held else
                              '.src.xs' if s[1] in peeks else '')
                 if '.' in s[1]:
-                    xs = '{}[{}]'.format(*s[1].split('.'))      # a row of a grid
+                    # a row of a grid
+                    xs = ('{}.get({})' if mapped() else '{}[{}]').format(*s[1].split('.'))
+                elif mapped() and s[1] in plain:
+                    xs += '.get(0)'
                 out.extend(pad + ln for ln in elem_lines(xs, s[2]))
             elif k == 'recv':
                 out.append(pad + f'{s[1]}.recv()')

@@ -374,7 +374,11 @@ bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *n
  * function checked as `strict` reports a call that can reach a function
  * that is not verified and is not enforced itself (E0381). Run by
  * iron_borrow_check; recomputed on every build, never cached
- * (borrow_reach.c). */
+ * (borrow_reach.c). When only diagnostics are asked for
+ * (iron_analysis_set_diagnostics_only) and nothing is checked as `strict`,
+ * no contract is read and there is no ratchet, no fact is set: it only
+ * finds out whether a standard library body that was set aside is reached
+ * (stdlib_reach.h). */
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 

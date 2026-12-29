@@ -253,6 +253,14 @@ consumer's own pass finds the method there and makes no second copy. It makes
 them for the instances of a generic object, which are its own.
 `tests/integration/stub_iface_defaults.sh` runs them.
 
+A free function of an archive has the same name in both builds
+(`plan_user_func_names`, `hir_lower.c`). Its HIR name starts with `@lib`,
+which no source name can do, and its C name with `Iron__iron_lib`.
+A private function also carries the package word from the stub's
+initialization and its length. The methods in either build cannot change
+these names, and two libraries can each define a private helper of the
+same name. An `extern func` keeps its C name.
+
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
 (`Iron_SplitList_<Iface>`), all of which a whole-program build shapes from
@@ -444,6 +452,29 @@ compilation. A `--debug` build compiles the program in the link command
 objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
 an unwritable cache directory, or a failed compilation) the single clang
 command compiles every source as before.
+
+A default build (also with `--dev`) of a program with 2,000 functions or
+more cuts the generated C into units first (`src/cli/c_units.c`), each an
+entry of the object cache: they compile in parallel, and an edit inside one
+function compiles one of them. A source file with 1,000 functions is a unit
+of its own and the others are grouped by a hash of their path. The cut reads
+the finished C text as top-level items. A unit has its own functions and
+what they reach: prototypes, types, static helpers and literals are
+repeated, while module globals are defined in unit 0 and declared hidden
+elsewhere. What the cut cannot read, or units that do not compile or link,
+make the program one file as before. `--release`, `--debug` and
+`--debug-build` builds are always one file. `IRON_C_UNITS=force` cuts every
+default build by function and makes a cut that fails an error, which is how
+the corpus tests it (`tests/integration/c_units`); `IRON_C_UNITS=off` cuts
+none.
+
+Above it, `src/cli/result_cache.c` keeps the result of a whole `check`,
+`build` or `test` of a package. Its key and the argument for why a kept
+result cannot be stale are in `src/cli/result_cache.h`. It rests on
+`src/util/io_record.h`: a source of the compiler that reads a file, asks the
+file system or starts a program includes that header last, so the call is
+recorded (`test_command_cache_sources` fails otherwise), and a new flag of
+`ironc` is not cached until it is added to the list in `result_cache.c`.
 
 ---
 

@@ -1,0 +1,11 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The variable of a loop around this one is a second name of the element.
+//iron:borrow
+func main() {
+    var g: [[[Int]]] = [[[1, 2], [3]], [[4], [5]]]
+    for row in g {
+        for x in g[0][0] {
+            g[0][1].push(x)
+        }
+    }
+}

@@ -256,6 +256,13 @@ void iron_lexer_set_origin(Iron_Lexer *l, uint32_t line, uint32_t col);
  */
 Iron_Token *iron_lex_all(Iron_Lexer *l);
 
+/* The names X of the `import X` in the source, in order: of every `import`
+ * token that iron_lex_all gives an identifier after. Reads the source without
+ * making tokens, for whoever wants nothing else of it (#3675); file markers
+ * are honored as iron_lex_all does. The names are in the lexer's arena; the
+ * caller owns the array (stb_ds). */
+const char **iron_lex_imports(Iron_Lexer *l);
+
 /* Return a human-readable name for the token kind, e.g. "IRON_TOK_VAL". */
 const char *iron_token_kind_str(Iron_TokenKind kind);
 /* Source spelling of a keyword or punctuation token, for messages. */
