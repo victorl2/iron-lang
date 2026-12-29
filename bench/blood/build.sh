@@ -26,10 +26,11 @@ mkdir -p "$dir/bin" "$dir/archives" "$dir/lz4"
 bin=$(cd "$dir/bin" && pwd)
 
 case $(uname -sm) in
-    "Darwin arm64") CPU=${CPU:-apple-m1} march=-mcpu=$CPU lib_arch=arm extra="" IRON_CPU=${IRON_CPU:-$CPU} ;;
-    "Linux x86_64") CPU=${CPU:-x86-64-v3} march=-march=$CPU lib_arch=x86 extra=-mpclmul IRON_CPU=${IRON_CPU:-$CPU} ;;
+    "Darwin arm64") CPU=${CPU:-apple-m1} march=-mcpu=$CPU lib_arch=arm extra="" ;;
+    "Linux x86_64") CPU=${CPU:-x86-64-v3} march=-march=$CPU lib_arch=x86 extra=-mpclmul ;;
     *) echo "build.sh: only macOS on arm64 and Linux on x86-64" >&2; exit 1 ;;
 esac
+IRON_CPU=${IRON_CPU:-$CPU}
 toolchain=$(ls -d "$HOME"/.iron/toolchain/*/bin 2>/dev/null | sort -V | tail -1 || true)
 [ -n "$toolchain" ] || [ -n "${CC:-}" ] || { echo "build.sh: no Iron toolchain (scripts/toolchain/install.sh); set CC and CXX" >&2; exit 1; }
 CC=${CC:-$toolchain/clang}
@@ -42,7 +43,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats zlib_files lz4_files scheduler one_billion_rows; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats zlib_files lz4_files image_files scheduler one_billion_rows; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -83,13 +84,18 @@ if command -v "$BLOOD" >/dev/null; then
     for p in bgrep bjq bdev bbench; do cp -R "$src/apps/$p" "$ws/tools/apps/$p"; done
     workspace controls controls
     cp -R "$here/blood" "$ws/controls/controls"
+    workspace image 'pkg/**' bench
+    mkdir -p "$ws/image/pkg" "$ws/image/bench"
+    for p in image color abi verify; do cp -R "$src/pkg/$p" "$ws/image/pkg/$p"; done
+    cp "$tests"/image/blood/*.blood "$ws/image/bench/"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
-    for w in zlib lz4 rows tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
+    for w in zlib lz4 rows image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
     blood_build json bench_json.main blood-json-thin --lto=thin
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
     blood_build lz4 lz4bench.main lz4-blood
+    blood_build image imgbench.main image-blood
     blood_build sched bench.sched.main sched-blood
     blood_build rows brc.main 1brc-blood --lto=thin
     blood_build tools bgrep.main bgrep
@@ -104,6 +110,20 @@ lib=$deps/libdeflate-1.27
 "$CC" -O3 -DNDEBUG $march -I"$lib" "$tests/zlib/c/main.c" "$lib"/lib/*.c "$lib/lib/$lib_arch"/*.c -o "$bin/zlib-libdeflate"
 lz4=$deps/lz4-1.10.0/lib
 "$CC" -O3 $march -DNDEBUG -I"$lz4" "$tests/lz4/c/main.c" "$lz4"/lz4.c "$lz4"/lz4frame.c "$lz4"/lz4hc.c "$lz4"/xxhash.c -o "$bin/lz4-c"
+# The program for pictures has all of its libraries in it, built here for the
+# same processor as the rest (libjpeg-turbo needs cmake, and nasm on x86-64).
+pic=$deps/picture
+if [ ! -f "$pic/lib/libwebp.a" ]; then
+    (
+        export CC CFLAGS="-O3 $march -DNDEBUG"
+        cd "$deps/zlib-1.3" && ./configure --static --prefix="$pic" && make -j4 install &&
+        cd "$deps/libpng-1.6.43" && CPPFLAGS=-I$pic/include LDFLAGS=-L$pic/lib ./configure --disable-shared --prefix="$pic" && make -j4 install &&
+        cd "$deps/libjpeg-turbo-2.1.5.1" && cmake -S . -B out -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=OFF \
+            -DWITH_JPEG8=ON -DREQUIRE_SIMD=ON -DCMAKE_INSTALL_PREFIX="$pic" -DCMAKE_INSTALL_LIBDIR="$pic/lib" && cmake --build out -j4 --target install &&
+        cd "$deps/libwebp-1.3.2" && ./configure --disable-shared --prefix="$pic" && make -j4 install
+    ) > "$deps/picture.log" 2>&1 || { tail -20 "$deps/picture.log" >&2; exit 1; }
+fi
+"$CC" -O3 -DNDEBUG $march -I"$pic/include" "$tests/image/c/main.c" "$pic"/lib/lib{png16,jpeg,webp,sharpyuv,z}.a -lm -lpthread -o "$bin/image-c"
 $CXX -O3 -std=c++17 $march -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
 $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=0 -I"$deps/simdjson" \
     "$tests/json/cpp/simdjson_bench.cpp" "$deps/simdjson/simdjson.cpp" -o "$bin/simdjson_bench"
@@ -199,6 +219,23 @@ done
 rm -rf "$check"
 "$bin/zlib-libdeflate" zc 1 6 "$dir/archives" "$dir"/data/silesia/*
 
+# The pictures, which Blood's C program draws and writes with the libraries.
+mkdir -p "$dir/image"
+"$bin/image-c" gen "$dir/image" 2> /dev/null
+(cd "$dir/image" && if command -v sha256sum >/dev/null; then sha256sum -c --quiet "$here/IMAGE_SHA256SUMS"; else shasum -a 256 -c --quiet "$here/IMAGE_SHA256SUMS"; fi) ||
+    { echo "build.sh: the pictures are not those of Blood's receipt" >&2; exit 1; }
+# What each program writes as PNG is read by libpng, and has to be the picture.
+for f in photo_4k ui_4k; do
+    want=$("$bin/image-c" dec 1 - "$dir/image/$f.png")
+    "$bin/iron_image_files" png-e 1 "$dir/image/$f.rgba" "$dir/image/iron.out" > /dev/null 2>&1
+    [ ! -x "$bin/image-blood" ] || "$bin/image-blood" enc_png 1 "$dir/image/blood.out" "$dir/image/$f.rgba" > /dev/null 2>&1
+    for p in iron blood; do
+        [ -f "$dir/image/$p.out" ] || continue
+        [ "$("$bin/image-c" dec 1 - "$dir/image/$p.out")" = "$want" ] || { echo "build.sh: the $f.png of $p is another picture" >&2; exit 1; }
+        rm "$dir/image/$p.out"
+    done
+done
+
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
 BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
@@ -207,6 +244,6 @@ e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
                         "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
 PY

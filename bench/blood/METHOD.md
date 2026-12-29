@@ -62,6 +62,7 @@ These rows are `iron-safe` today:
 | `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
+| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
 
 The receipts of a version before one of these was in Iron say `runtime-c` for
 it, which was true then. The others are `runtime-c`:

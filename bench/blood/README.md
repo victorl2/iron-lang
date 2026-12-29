@@ -16,7 +16,7 @@ bench/blood/run.sh --only log- --runs 31                             # some case
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
 `SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
-Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl, unzip, make, cmake and, on x86-64, nasm. It is
 run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
@@ -40,6 +40,7 @@ for Linux x86-64
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
 | one billion rows | `benches/1brc`: the lowest, mean and highest temperature of each station of a file of lines, 10 million on one thread and on eight, and one billion on eight, against Blood's C program and the fastest C program | `one_billion_rows.iron`, `Simd`, `FileHandle`, `spawn` |
+| png | `benches/image`: a photo and a screenshot of 3840 x 2160, read into RGBA 5 times and written once, against libpng 1.6.43 with zlib 1.3 | `image_files.iron`, `Png.decode_into` and `Png.encode` |
 | connections | `benches/http-c10k`: 10,000 and 100,000 connections open at the same moment, HTTP/1.1 and WebSocket, server and client, against C with epoll, Rust and Go | `connections.iron`, `Net.poller` |
 | scheduler | `benches/scheduler`, `s1` to `s6`, `r1` to `r4` and `steady`: tasks, trees of tasks, locks, channels, sockets and timers on eight threads, against Go, C with pthreads and Rust | `scheduler.iron`, `spawn`, `Pool`, `Channel`, `Mutex` |
 
@@ -73,6 +74,11 @@ way, with the standard library where it has the piece.
   `LZ4F_compressFrame` with blocks of 4 MiB; `build.sh` compares them. The
   blocks of the C program, which goes through `LZ4_compress_fast_continue`,
   and of Blood are 176 bytes longer in all.
+- **png.** Reading, the three programs write the same pixels into one buffer
+  that they keep. Writing, each starts from RGBA that is opaque and writes RGB
+  at its default (level 6); `build.sh` reads the three files with libpng and
+  compares the pixels, and the sizes are in the receipt. Blood has the
+  screenshot as PNG only in its table of sizes, not of times.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
@@ -107,8 +113,8 @@ way, with the standard library where it has the piece.
   about the language; the others say what a program that uses the library
   gets. The mode `doc` is there for that: its scan is Iron.
 
-Blood's JPEG decoder and the size of its WebAssembly output, two other
-published figures, are left out: Iron's standard library has no JPEG decoder,
+Blood's JPEG and WebP rows and the size of its WebAssembly output, two other
+published figures, are left out: Iron's standard library reads neither format yet,
 and the two web targets do not produce the same kind of module.
 
 ## Files

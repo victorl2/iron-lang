@@ -22,6 +22,7 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # Iron changes the entry here.
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
@@ -35,6 +36,7 @@ HOT_PATHS = {
     "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
     **{f"1brc-{row}": (IRON_SAFE, ["bench/blood/one_billion_rows.iron"]) for row in ("10m-1", "10m-8", "1b-8")},
+    "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
 }
 
@@ -108,6 +110,18 @@ def lz4_workload(name, title, iters, mode):
     return workload(name, title, SILESIA, {
         p: [binary, mode, str(iters), archives, *SILESIA]
         for p, binary in (("liblz4", "bin/lz4-c"), ("blood", "bin/lz4-blood"), ("iron", "bin/iron_lz4_files"))}, iters)
+
+
+def image_workload(name, title, iters, file, reference, modes, caveats=()):
+    # The passes are those of Blood's run.sh; it has none for the screenshot as
+    # PNG that is written, which it only compares.
+    theirs, iron_mode = modes
+    path = f"image/{file}"
+    return workload(name, title, [path], {
+        reference: ["bin/image-c", theirs, str(iters), "-", path],
+        "blood": ["bin/image-blood", theirs, str(iters), "-", path],
+        "iron": ["bin/iron_image_files", iron_mode, str(iters), path],
+    }, iters, caveats)
 
 
 def sched_workload(row, title, argument, caveats=()):
@@ -255,6 +269,20 @@ SUITES = {
             rows_workload("10m-1", "10 million rows, one thread", "data/1brc-10m.txt", 1),
             rows_workload("10m-8", "10 million rows, eight threads", "data/1brc-10m.txt", 8),
             rows_workload("1b-8", "One billion rows, eight threads", "data/1brc-1b.txt", 8),
+        ],
+    },
+    "image": {
+        "title": "Pictures of 3840 x 2160",
+        "programs": {
+            "libpng": c_library("libpng", "image-c", "-O3 -DNDEBUG {march}"),
+            "blood": blood("Blood", "image-blood"),
+            "iron": iron("iron_image_files"),
+        },
+        "workloads": [
+            image_workload("png-photo-decode", "Decode a photo from PNG", 5, "photo_4k.png", "libpng", ("dec", "png")),
+            image_workload("png-ui-decode", "Decode a screenshot from PNG", 5, "ui_4k.png", "libpng", ("dec", "png")),
+            image_workload("png-photo-encode", "Encode a photo as PNG", 1, "photo_4k.rgba", "libpng", ("enc_png", "png-e")),
+            image_workload("png-ui-encode", "Encode a screenshot as PNG", 1, "ui_4k.rgba", "libpng", ("enc_png", "png-e")),
         ],
     },
     "scheduler": {

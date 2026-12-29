@@ -72,6 +72,7 @@ closed nothing
 returned
 exit 0
 == no_display
+opened false
 ready false
 frames 0
 returned
@@ -79,15 +80,15 @@ exit 0
 == queries
 ready false should_close true
 size 0x0 fps 0 time 0 frame 0
-monitors 0 current 0 width 0 name '' rate 0
-clipboard '' dpi 1
+monitors 0 current 0 width null name 'null' rate null
+clipboard 'null' dpi 1
 focused false fullscreen false cursor hidden false
 returned
 exit 0
 == input
 key false false char 0
 mouse 0,0 button false wheel 0
-gamepad false '' touch 0 hold 0
+gamepad false 'null' touch 0 hold 0
 returned
 exit 0
 == fonts
@@ -100,7 +101,7 @@ exit 0
 == cpu_only
 image 16x16 pixel 0 121 241
 wave true
-text 'ABC' 4
+text 'Abc' 4
 length 5 collide true
 file true
 returned
