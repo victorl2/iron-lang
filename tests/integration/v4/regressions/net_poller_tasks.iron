@@ -1,0 +1,137 @@
+-- A NetPoller used from several tasks (#3609): what a task changes while
+-- another one waits takes effect in that wait; a socket that was removed or
+-- closed is not given again; wake ends one wait and close ends all. The
+-- sleeps give the other task time to be in its wait; what is printed is the
+-- same when it is not there yet.
+import atomic
+import net
+import time
+
+val WAIT = 120000
+
+func listen() -> (TcpListener, Int) {
+    for offset in range(12000) {
+        match Net.tcp_listen("127.0.0.1", 20000 + offset) {
+            Result.Ok(l) -> return (l, 20000 + offset)
+            Result.Err(_) -> {}
+        }
+    }
+    println("no free port")
+    return (TcpListener(-1, 0), 0)
+}
+
+func seen(poller: NetPoller, timeout: Int) -> String {
+    match poller.wait(timeout) {
+        Result.Ok(ready) -> {
+            var out = "["
+            for r in ready { out = out + "{r.token}" }
+            return out + "]"
+        }
+        Result.Err(e) -> return "{e}"
+    }
+    return ""
+}
+
+func main() {
+    val (listener, port) = listen()
+    val poller = Net.poller().expect("a poller")
+    val a = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    val b = TcpListener.accept(listener, WAIT).expect("a connection")
+    val c = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    val d = TcpListener.accept(listener, WAIT).expect("a connection")
+
+    -- Added while another task waits on an empty poller.
+    val added = spawn("added") { return seen(poller, WAIT) }
+    Time.sleep(30)
+    TcpSocket.write(a, "x", WAIT).expect("a byte fits")
+    poller.add(b, 1, NetInterest.Read).expect("an open socket")
+    println("added: {await added}")
+
+    -- Changed: b stops, then d is what ends the wait.
+    poller.change(b, NetInterest.Neither).expect("a watched socket")
+    poller.add(d, 2, NetInterest.Neither).expect("an open socket")
+    TcpSocket.write(c, "x", WAIT).expect("a byte fits")
+    val changed = spawn("changed") { return seen(poller, WAIT) }
+    Time.sleep(30)
+    poller.change(d, NetInterest.Read).expect("a watched socket")
+    println("changed: {await changed}")
+
+    -- Removed, then made ready: the wait does not see it.
+    poller.remove(d)
+    val removed = spawn("removed") { return seen(poller, 100) }
+    Time.sleep(30)
+    TcpSocket.write(c, "y", WAIT).expect("a byte fits")
+    println("removed: {await removed}, watched {poller.count()}")
+
+    -- Closed by another task: gone, and the wait goes on until it is woken.
+    poller.change(b, NetInterest.Read).expect("a watched socket")
+    TcpSocket.read(b, 10, WAIT).expect("the first byte")
+    val closed = spawn("closed") { return seen(poller, WAIT) }
+    Time.sleep(30)
+    TcpSocket.close(b)
+    println("watched after the close: {poller.count()}")
+    poller.wake()
+    println("closed: {await closed}")
+
+    -- One wake ends one of two waits, the next the other.
+    val ended = AtomicInt.new(0)
+    val first = spawn("first") {
+        val s = seen(poller, WAIT)
+        ended.add(1)
+        return s
+    }
+    val second = spawn("second") {
+        val s = seen(poller, WAIT)
+        ended.add(1)
+        return s
+    }
+    Time.sleep(30)
+    poller.wake()
+    while ended.get() == 0 { Time.sleep(1) }
+    Time.sleep(30)
+    println("ended by one wake: {ended.get()}")
+    poller.wake()
+    println("woken: {await first} {await second}")
+
+    -- Work from another task beside the sockets: leave it, count it, wake.
+    val work = Channel[Int](4)
+    val waiting = AtomicInt.new(0)
+    val worker = spawn("loop") {
+        var sum = 0
+        while sum < 6 {
+            match poller.wait(WAIT) {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> println("{e}")
+            }
+            for k in range(waiting.swap(0)) { sum += work.recv() }
+        }
+        return sum
+    }
+    for i in range(3) {
+        work.send(i + 1)
+        waiting.add(1)
+        poller.wake()
+    }
+    println("work: {await worker}")
+
+    -- The worker may have its sum before the last wake: that wake is left
+    -- for the next wait, so take it here (#3816).
+    while seen(poller, 1) != "TimedOut" {}
+
+    -- close ends every wait.
+    poller.add(d, 2, NetInterest.Neither).expect("an open socket")
+    val w1 = spawn("w1") { return seen(poller, WAIT) }
+    val w2 = spawn("w2") { return seen(poller, WAIT) }
+    val w3 = spawn("w3") { return seen(poller, WAIT) }
+    Time.sleep(30)
+    poller.close()
+    println("close: {await w1} {await w2} {await w3}, then {seen(poller, WAIT)}")
+
+    -- The socket is still open after its poller ended.
+    val left = TcpSocket.read(d, 10, WAIT).expect("what c wrote")
+    if left != null { println("left: {left}") }
+    TcpSocket.close(a)
+    TcpSocket.close(c)
+    TcpSocket.close(d)
+    TcpListener.close(listener)
+}
