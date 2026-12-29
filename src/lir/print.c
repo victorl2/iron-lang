@@ -269,12 +269,15 @@ static void print_instr(Iron_StrBuf *sb, const IronLIR_Instr *instr,
         iron_strbuf_appendf(sb, "  %%%u = get_index %%%u[%%%u] : ",
                             instr->id, instr->index.array, instr->index.index);
         append_type(sb, instr->type, tmp);
+        if (instr->index.bounds_ok) iron_strbuf_appendf(sb, " unless_ok %%%u", instr->index.bounds_ok);
         iron_strbuf_appendf(sb, "\n");
         break;
 
     case IRON_LIR_SET_INDEX:
-        iron_strbuf_appendf(sb, "  set_index %%%u[%%%u], %%%u\n",
+        iron_strbuf_appendf(sb, "  set_index %%%u[%%%u], %%%u",
                             instr->index.array, instr->index.index, instr->index.value);
+        if (instr->index.bounds_ok) iron_strbuf_appendf(sb, " unless_ok %%%u", instr->index.bounds_ok);
+        iron_strbuf_appendf(sb, "\n");
         break;
 
     /* ── Call ───────────────────────────────────────────────────────────── */

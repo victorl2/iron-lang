@@ -900,12 +900,14 @@ IronLIR_Operands iron_lir_operands(const IronLIR_Instr *instr) {
     case IRON_LIR_GET_INDEX:
         ops.fixed[ops.count++] = instr->index.array;
         ops.fixed[ops.count++] = instr->index.index;
+        ops.fixed[ops.count++] = instr->index.bounds_ok;
         break;
 
     case IRON_LIR_SET_INDEX:
         ops.fixed[ops.count++] = instr->index.array;
         ops.fixed[ops.count++] = instr->index.index;
         ops.fixed[ops.count++] = instr->index.value;
+        ops.fixed[ops.count++] = instr->index.bounds_ok;
         break;
 
     case IRON_LIR_CALL:
