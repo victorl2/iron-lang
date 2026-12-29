@@ -53,6 +53,7 @@ typedef struct {
     const char        *enclosing_func;  /* name of the function containing this */
     /* Capture info for spawn/pfor: populated in Pass 2 while outer scope is live */
     IronHIR_VarId     *capture_var_ids; /* stb_ds array: outer-scope VarIds */
+    IronHIR_CaptureReads capture_reads; /* captures that are a read of the variable, or NULL */
     Iron_CaptureEntry *captures;        /* capture metadata (name, type, is_mutable) */
     int                capture_count;
     /* Phase 22 OQ-04 / READ-08: carries the enclosing readonly context bit
@@ -305,6 +306,13 @@ static IronHIR_Expr *narrowed_iface_read(IronHIR_LowerCtx *ctx, Iron_CaptureEntr
                               cap->type, span);
 }
 
+/* The variable `id` is captured: what reads it by its address in another
+ * function is not seen where it is declared (hir_to_lir.c, loop_track_captured). */
+static void note_captured_var(IronHIR_LowerCtx *ctx, IronHIR_VarId id) {
+    if (id != IRON_HIR_VAR_INVALID && (ptrdiff_t)id < arrlen(ctx->module->name_table))
+        ctx->module->name_table[id].is_captured = true;
+}
+
 /* The bindings of the enclosing scope that a lambda, a task or a parallel
  * loop captures. The binding of a type match arm has no storage: it is
  * captured as a read of the subject (`*reads`), and the subject is the
@@ -331,6 +339,7 @@ static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry 
             if (arm) vid = hmget(ctx->type_views, vid).subj;
         }
         arrput(ids, vid);
+        note_captured_var(ctx, vid);
     }
     return HIR_ARR(ctx->module, ids);
 }
@@ -1809,6 +1818,7 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     lp.captures         = ss->captures;
     lp.capture_count    = ss->capture_count;
     lp.capture_var_ids  = spawn_s->spawn.capture_var_ids;
+    lp.capture_reads    = spawn_s->spawn.capture_reads;
     arrput(ctx->pending_lifts, lp);
 
     iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, raw_id, raw_type, NULL, false, span));
@@ -2197,6 +2207,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             lp.captures         = fs->pfor_captures;
             lp.capture_count    = fs->pfor_capture_count;
             lp.capture_var_ids  = pfor_expr->parallel_for.capture_var_ids;
+            lp.capture_reads    = pfor_expr->parallel_for.capture_reads;
             arrput(ctx->pending_lifts, lp);
             return NULL;
         }
@@ -2288,6 +2299,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr *one     = iron_hir_expr_int_lit(mod, 1, int_ty, s0);
             IronHIR_Expr *inc     = iron_hir_expr_binop(mod, IRON_HIR_BINOP_ADD,
                                                          i_ref2, one, int_ty, s0);
+            inc->binop.counter = true;
             IronHIR_Expr *i_tgt   = iron_hir_expr_ident(mod, loop_var,
                                                           fs->var_name, int_ty, s0);
             IronHIR_Stmt *inc_stmt = iron_hir_stmt_assign(mod, i_tgt, inc, s0);
@@ -2301,6 +2313,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_VarId loop_var = iron_hir_alloc_var(mod, hir_local_name(ctx, fs->var_name),
                                                          expr_type(fs->iterable),
                                                          false);
+            mod->name_table[loop_var].is_loop_copy = true;
             {   /* the element its slot holds (#2227) */
                 Iron_Type *itt = expr_type(fs->iterable);
                 Iron_Type *el = !itt ? NULL
@@ -2887,6 +2900,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         lp.captures         = ss->captures;
         lp.capture_count    = ss->capture_count;
         lp.capture_var_ids  = s->spawn.capture_var_ids; /* resolved in outer scope above */
+        lp.capture_reads    = s->spawn.capture_reads;
         arrput(ctx->pending_lifts, lp);
         return NULL;
     }
@@ -3106,7 +3120,21 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         Iron_InterpString *is = (Iron_InterpString *)node;
         IronHIR_Expr **parts = NULL;
         for (int i = 0; i < is->part_count; i++) {
-            IronHIR_Expr *p = lower_expr_hir(ctx, is->parts[i]);
+            /* The checker wrote the to_string() call of an interpolated `T?`
+             * and typed its receiver `T` (#3686): the value is the `T?`,
+             * and the call is made below, where there is one. */
+            Iron_Node *part = is->parts[i];
+            Iron_ExprNode *opt = NULL;
+            Iron_Type *payload = NULL;
+            if (part && part->kind == IRON_NODE_METHOD_CALL &&
+                ((Iron_MethodCallExpr *)part)->receiver_is_optional) {
+                part = ((Iron_MethodCallExpr *)part)->object;
+                opt = (Iron_ExprNode *)part;
+                payload = opt->resolved_type;
+                opt->resolved_type = iron_type_make_nullable(mod->arena, payload);
+            }
+            IronHIR_Expr *p = lower_expr_hir(ctx, part);
+            if (opt) opt->resolved_type = payload;
             /* A checked pointer to a scalar interpolates as its pointee,
              * like an unchecked one, through a generation checked load. */
             if (p && p->type && p->type->kind == IRON_TYPE_PTR &&
@@ -3850,6 +3878,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         lp.lifted_name          = name_copy;
         lp.enclosing_func       = ctx->current_func_name;
         lp.is_readonly_context  = ctx->current_func_is_readonly;
+        lp.capture_var_ids      = result->closure.capture_var_ids;
+        lp.capture_reads        = result->closure.capture_reads;
         arrput(ctx->pending_lifts, lp);
 
         return result;
@@ -4779,6 +4809,20 @@ static void lower_func_bodies_hir(IronHIR_LowerCtx *ctx) {
 /* ── Pass 3: Lift pending lambdas/spawn/pfor to top-level HIR functions ─── */
 /* ─────────────────────────────────────────────────────────────────────────── */
 
+/* The variable the lifted body `lp` declares for its capture `c`. The
+ * variable of a loop is a copy of the element for the body as well (#3107);
+ * one captured as a read (`x is T`, the binding of a type match arm) names
+ * the element where it is. */
+static IronHIR_VarId alloc_lifted_capture(IronHIR_LowerCtx *ctx, const LiftPending *lp,
+                                          const Iron_CaptureEntry *cap, int c) {
+    IronHIR_VarId id = iron_hir_alloc_capture(ctx->module, cap, c);
+    IronHIR_VarId of = c < (int)arrlen(lp->capture_var_ids) ? lp->capture_var_ids[c] : IRON_HIR_VAR_INVALID;
+    bool read = lp->capture_reads && lp->capture_reads[c];
+    if (!read && of != IRON_HIR_VAR_INVALID && (ptrdiff_t)of < arrlen(ctx->module->name_table))
+        ctx->module->name_table[id].is_loop_copy = ctx->module->name_table[of].is_loop_copy;
+    return id;
+}
+
 static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
     /* Lifting a lambda lowers its body, which queues the lambdas nested in
      * it: iterate to the live length (they used to be dropped) and work on
@@ -4861,7 +4905,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
 
             if (le->capture_count > 0) {
                 for (int c = 0; c < le->capture_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &le->captures[c], c);
+                    IronHIR_VarId cvid = alloc_lifted_capture(ctx, lp, &le->captures[c], c);
                     declare_var(ctx, le->captures[c].name, cvid);
                     /* Emit a mutable var LET (no initializer) so hir_to_lir creates an
                      * ALLOCA with the captured variable's name_hint. The ALLOCA will be
@@ -4964,7 +5008,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
              * like LIFT_LAMBDA. emit_c redirects accesses to env field reads. */
             if (cap_count > 0 && cap_meta) {
                 for (int c = 0; c < cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &cap_meta[c], c);
+                    IronHIR_VarId cvid = alloc_lifted_capture(ctx, lp, &cap_meta[c], c);
                     declare_var(ctx, cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,
@@ -5043,7 +5087,7 @@ static void lower_lift_pending_hir(IronHIR_LowerCtx *ctx) {
             /* Declare captured variables in scope and emit LET stmts */
             if (pfor_cap_count > 0 && pfor_cap_meta) {
                 for (int c = 0; c < pfor_cap_count; c++) {
-                    IronHIR_VarId cvid = iron_hir_alloc_capture(mod, &pfor_cap_meta[c], c);
+                    IronHIR_VarId cvid = alloc_lifted_capture(ctx, lp, &pfor_cap_meta[c], c);
                     declare_var(ctx, pfor_cap_meta[c].name, cvid);
                     Iron_Span zero_span = {0};
                     IronHIR_Stmt *cap_let = iron_hir_stmt_let(mod, cvid,

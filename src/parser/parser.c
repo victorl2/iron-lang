@@ -1,4 +1,5 @@
 #include "parser/parser.h"
+#include "parser/decl_text_note.h"
 #include "parser/ast.h"
 #include "lexer/lexer.h"
 #include "hir/stdlib_origin.h"
@@ -218,6 +219,7 @@ Iron_Parser iron_parser_create(Iron_Token *tokens, int token_count,
      * prepended stdlib lines. */
     p.user_source_start_line = 0;
     p.generated = false;
+    p.want_text = false;
     return p;
 }
 
@@ -7631,6 +7633,9 @@ Iron_Node *iron_parse(Iron_Parser *p) {
      * appear at program->decls ordered after their enclosing ObjectDecl. The
      * storage is reused across iterations (arrsetlen(..., 0)). */
     Iron_Node **extra_decls = NULL;
+    /* The texts noted (decl_text.h), and where the last one ended. */
+    Iron_DeclText *texts = NULL, *last_text = NULL;
+    int text_from = p->pos;
 
     while (!iron_check(p, IRON_TOK_EOF)) {
         /* HARD-05: cancel poll inside the no-progress-guarded top-level loop
@@ -7805,8 +7810,25 @@ Iron_Node *iron_parse(Iron_Parser *p) {
             decl_count++;
             iron_set_token_hash(p, extra_decls[i], decl_start, p->pos);
         }
+        int noted = decl_count - 1 - (int)arrlen(extra_decls);
         if (arrlen(extra_decls) > 0) arrsetlen(extra_decls, 0);
         iron_skip_newlines(p);
+        if (p->want_text) {
+            /* The comments between two declarations are part of both: a
+             * directive there is about the next one. Not those before the
+             * marker of another file. */
+            Iron_DeclText *t = iron_decl_text_note(p->arena, p->tokens + text_from,
+                                                   p->pos - text_from, p->filename,
+                                                   p->generic_instance, decls + noted,
+                                                   decl_count - noted);
+            if (last_text) last_text->next = t;
+            else texts = t;
+            last_text = t;
+            text_from = p->pos;
+            while (text_from > decl_start && p->tokens[text_from - 1].kind == IRON_TOK_NEWLINE &&
+                   !(p->tokens[text_from - 1].comment & IRON_COMMENT_MARKER))
+                text_from--;
+        }
         /* No-progress guard at the top level: if iron_parse_decl failed to
          * consume any tokens, emit one generic diagnostic and skip one token.
          * This keeps the parser bounded even when a declaration parser leaves
@@ -7922,5 +7944,7 @@ Iron_Node *iron_parse(Iron_Parser *p) {
      * user_source_start_line into Iron_Program so the resolver can pick it
      * up at iron_resolve entry. */
     prog->user_source_start_line = p->user_source_start_line;
+    prog->texts = texts;
+    prog->last_text = last_text;
     return (Iron_Node *)prog;
 }
