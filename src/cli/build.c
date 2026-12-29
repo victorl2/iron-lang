@@ -973,6 +973,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     /* ...so clang's overflow warnings on the generated C are noise. */
     argv_buf[ai++] = "/clang:-Wno-integer-overflow";
     argv_buf[ai++] = "/clang:-Wno-tautological-compare";
+    argv_buf[ai++] = "/clang:-Wno-psabi";
     /* The runtime uses the standard C library by name; the UCRT's
      * "unsafe" deprecation notes are noise on every build. */
     argv_buf[ai++] = "/D_CRT_SECURE_NO_WARNINGS";
@@ -1088,6 +1089,11 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    /* A vector in a signature is passed another way when the processor is
+     * another. The functions of a program are compiled together, and the
+     * analyzer keeps such signatures inside one copy of a multiversioned
+     * function. */
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
@@ -1446,6 +1452,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * itself) is written as such in the C; clang's warning about it names
      * the generated file, not the program. */
     argv_buf[ai++] = "-Wno-tautological-compare";
+    argv_buf[ai++] = "-Wno-psabi";
     argv_buf[ai++] = "-fno-strict-aliasing";
     /* Float arithmetic rounds after every operation (section 10.6): with
      * the default contraction `a * b + c` became one fused multiply-add on
@@ -1814,6 +1821,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-fwrapv";
     cc[ci++] = "-Wno-integer-overflow";
     cc[ci++] = "-Wno-tautological-compare";
+    cc[ci++] = "-Wno-psabi";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
     bool source_debug = opts.debug_info && !opts.release;
