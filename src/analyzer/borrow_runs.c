@@ -34,6 +34,9 @@ typedef struct { const Iron_Node *key; char value; } NodeFlag;
 static _Thread_local RunsOf   *g_runs;
 static _Thread_local NodeFlag *g_read;      /* the bodies read */
 static _Thread_local NodeFlag *g_matters;   /* block -> 1 when it does, 2 when not */
+enum { MATTERS = 1, NOTHING, ASKED, NOT_YET };   /* while asked; no, unless one still asked does */
+static _Thread_local bool      g_circle;    /* the answer rests on one of the last two */
+static _Thread_local const Iron_Node **g_not_yet;
 static _Thread_local Iron_Arena g_arena;
 static _Thread_local bool      g_arena_made;
 
@@ -114,6 +117,12 @@ static bool matters_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node *callee = iron_borrow_call_target(m->table, n);
         if (callee && code_matters(m->table, callee, m->depth + 1)) m->found = true;
     }
+    /* A value it makes, copies or ends may run a block that does. */
+    if (t && !m->found && !(sym && sym->name && strcmp(sym->name, "self") == 0)) {
+        const Iron_Node **blocks = iron_borrow_operand_blocks_of(t);
+        for (ptrdiff_t i = 0; i < arrlen(blocks) && !m->found; i++)
+            m->found = code_matters(m->table, blocks[i], m->depth + 1);
+    }
     return !m->found;
 }
 
@@ -135,7 +144,10 @@ static bool block_is_stated(const Iron_Node *decl) {
 static bool code_matters(const Iron_BorrowSummaries *table, const Iron_Node *decl, int depth) {
     if (depth > 32) return true;
     ptrdiff_t at = hmgeti(g_matters, decl);
-    if (at >= 0) return g_matters[at].value == 1;
+    if (at >= 0) {
+        if (g_matters[at].value >= ASKED) g_circle = true;
+        return g_matters[at].value == MATTERS;
+    }
     const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL     ? ((const Iron_FuncDecl *)decl)->body
                             : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body : NULL;
     bool found;
@@ -150,14 +162,28 @@ static bool code_matters(const Iron_BorrowSummaries *table, const Iron_Node *dec
                        !block_is_stated(decl)));
         for (int i = 0; s && i < s->param_count; i++) found = found || s->params[i].shared_writes;
     } else {
-        /* (A function that calls itself adds nothing by that.) */
-        hmput(g_matters, decl, 2);
+        /* (A function that calls itself adds nothing by that. A no that
+         * rests on one still asked about holds when the first one asked
+         * about does not matter, and is asked again when it does.) */
+        bool outer = g_circle;
+        g_circle = false;
+        hmput(g_matters, decl, ASKED);
         Matters m = { table, depth, false };
         Iron_Visitor v = { &m, matters_visit, NULL };
         iron_ast_walk((Iron_Node *)body, &v);
         found = m.found;
+        bool open = !found && g_circle && depth > 0;
+        if (open) arrput(g_not_yet, decl);
+        g_circle = outer || open;
+        hmput(g_matters, decl, found ? MATTERS : open ? NOT_YET : NOTHING);
+        for (ptrdiff_t i = 0; !depth && i < arrlen(g_not_yet); i++) {
+            if (found) (void)hmdel(g_matters, g_not_yet[i]);
+            else hmput(g_matters, g_not_yet[i], NOTHING);
+        }
+        if (!depth) arrfree(g_not_yet);
+        return found;
     }
-    hmput(g_matters, decl, found ? 1 : 2);
+    hmput(g_matters, decl, found ? MATTERS : NOTHING);
     return found;
 }
 
@@ -201,7 +227,15 @@ static bool is_copy_block(const Iron_Node *b) {
 bool iron_borrow_runs_then(const Iron_BlockRun *a, const Iron_BlockRun *b) {
     const Iron_MethodCallExpr *x = (const Iron_MethodCallExpr *)a->run;
     const Iron_MethodCallExpr *y = (const Iron_MethodCallExpr *)b->run;
-    if (a->when != b->when || x->object != y->object || x->generic_args[1] != y->generic_args[1]) return b > a;
+    if (a->when != b->when || x->object != y->object || x->generic_args[1] != y->generic_args[1]) {
+        const Iron_Type *s = type_of(x->object), *t = type_of(y->object);
+        if (a->when != IRON_RUN_AFTER || b->when != IRON_RUN_AFTER || !s || !t) return b > a;
+        /* The temporaries of one full expression: those that are copied
+         * end in the order they were made, and then the `nocopy` ones from
+         * the last to the first. */
+        bool first = iron_type_nocopy_part(s) != NULL, second = iron_type_nocopy_part(t) != NULL;
+        return first != second ? second : first ? b < a : b > a;
+    }
     return iron_borrow_operand_ends_then(type_of(x->object), x->generic_args[0], y->generic_args[0]);
 }
 
@@ -569,7 +603,6 @@ static bool symbols_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static bool runs_visit(Iron_Visitor *v, Iron_Node *n) {
     Reader *r = v->ctx;
-    if (is_expression(n)) temporary_runs(r, n);
     copy_runs(r, n);
     ended_runs(r, n);
     capture_runs(r, n);
@@ -581,6 +614,8 @@ static bool runs_visit(Iron_Visitor *v, Iron_Node *n) {
 static void runs_post(Iron_Visitor *v, Iron_Node *n) {
     Reader *r = v->ctx;
     if (arrlen(r->parents) && arrlast(r->parents) == n) (void)arrpop(r->parents);
+    /* (In the order they are made: what a value is made from comes first.) */
+    if (is_expression(n)) temporary_runs(r, n);
 }
 
 void iron_borrow_runs_read(const Iron_BorrowSummaries *table, const Iron_Node *decl) {

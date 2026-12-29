@@ -4069,8 +4069,8 @@ pointer stays the same for as long as the tables live. The readers of the
 thread rule see a call of the block and need no case of their own; only the
 order (a scope ends after its last statement) and the wording of a message
 (`iron_borrow_run_text`) ask what it is. A block that starts no task, touches
-no global and reads nothing through a handle is left out at the start
-(`code_matters`), which is nearly all of them, and keeps the cost where it was.
+no global, reads nothing through a handle and makes no value with a block
+that does is left out at the start (`code_matters`), which is nearly all of them, and keeps the cost where it was.
 
 The list of a node is of what may run, not of what does. A function value is
 one closure and an interface value one object: `iron_borrow_operand_ends`
@@ -4079,7 +4079,13 @@ and `iron_borrow_operand_ends_then` says whether one value may run one block
 and then another (its own block first, its fields from the last to the first,
 the parts of a container in any order). `window_runs` takes those that cannot
 follow the block the window starts at before it, so they still meet the task
-of an earlier round. A value whose end leaves a task running does not keep to
+of an earlier round. The temporaries of one full expression end in the order
+they were made, and the `nocopy` ones after the others and from the last to
+the first (`iron_borrow_runs_then`). The flow computes the value of a plain
+assignment before the index and the receiver of its target, as the program
+does (section 4.3 of the manual), and those of `+=` first. A task that ends a value whose block
+leaves another running is not over when it is awaited (`leaves_visit`). A
+value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
 A library's stub states what its blocks do since format 15
@@ -4104,7 +4110,9 @@ only reads what it is given when it comes from a parameter or a list (no
 function can be named, so it writes); a function that starts a task, given to
 another function (the task counts as started where the function is named); a
 value with a handle in it given to a function or read through an interface,
-beside a task, whatever its block does.
+beside a task, whatever its block does; two values of one type, one ended by
+a task and one beside it, each with an object of its own that has another
+name too.
 
 `tests/integration/unnamed_route_matrix.py` holds the three routes by what the
 code does (starts a task, reads, writes), with the neighbours that must pass

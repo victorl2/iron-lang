@@ -115,7 +115,8 @@ STARTER = {
 # nothing names is taken to write what it is given, and a function that starts
 # a task is taken to start it where it is named, so the call it is given to
 # comes after that start. A call that is given a value with a handle in it is
-# taken to use the object, whatever the blocks of the value do.
+# taken to use the object, whatever the blocks of the value do, and a task
+# that is given a handle to keep is taken to write through it.
 OVER = {
     'function.given.global.both_read', 'function.given.list.both_read', 'function.given.list_callee.both_read',
     'function.given.param_arg.both_read', 'function.held.param_lambda.both_read',
@@ -126,7 +127,8 @@ OVER = {
     'function.starter.field.before', 'function.starter.field.both_read',
     'function.starter.list.before', 'function.starter.list.both_read',
     'handle.behind.both_read',
-    'block.copy.push.starts_read', 'block.copy.closure.starts_read', 'block.copy.closure.starts_other',
+    'ends.local.both_read', 'ends.temporary.both_read', 'ends.clear.both_read', 'ends.inner.both_read',
+    'ends.callee.both_read', 'block.copy.push.starts_read', 'block.copy.closure.starts_read', 'block.copy.closure.starts_other',
 } | {f'block.copy.{how}.{cell}' for how in ('argument', 'field', 'push', 'closure', 'returned', 'reduce')
      for cell in ('both_read', 'apart')
 } | {f'block.drop.{how}.{cell}' for how in ('argument', 'nested', 'map', 'map_put', 'field_set', 'interface', 'closure', 'reduce')
@@ -590,6 +592,58 @@ def services():
         mk + 'for i in range(4) {\n    val p = pick(cell, i % 2 == 0)\n    println("{p.id()}")\n}', alone)
     bad['alternatives.interface.two'] = program(
         mk + 'if true {\n    val q = pick(cell, false)\n    val p = pick(cell, true)\n    println("{p.id() + q.id()}")\n}', alone)
+    # A task that ends a value whose block leaves another is not over when it
+    # is awaited; one whose block awaits its own is.
+    leaves = {
+        'captured':  ('val a = Tail(cell)\n', 'println("{a.id()}")'),
+        'local':     ('', 'val a = Tail(cell)\n    println("{a.id()}")'),
+        'temporary': ('', 'println("{Tail(cell).id()}")'),
+        'clear':     ('', 'var l = [Tail(cell)]\n    l.clear()'),
+        'inner':     ('', 'val u = spawn("u") {\n        val a = Tail(cell)\n        println("{a.id()}")\n        return 0\n    }\n    await u'),
+        'callee':    ('', 'ends(cell)'),
+    }
+    joins = alone.replace('spawn("t") { println("{look(e)}") }', 'val t = spawn("t") { println("{look(e)}") }\n        await t')
+    ends = 'func ends(c: shared Cell) {\n    val a = Tail(c)\n    println("{a.id()}")\n}\n'
+    for how, (made, text) in leaves.items():
+        body = mk + made + 'val t = spawn("o") {\n    ' + text + '\n    return 0\n}\nawait t\n'
+        if how == 'captured':
+            body = mk + 'if true {\n' + made + 'val t = spawn("o") {\n    ' + text + '\n    return 0\n}\nawait t\nadd(cell)\n}\n'
+            bad[f'ends.{how}.writes'] = program(body, alone + ends)
+            good[f'ends.{how}.joined'] = program(body, joins + ends)
+            continue
+        bad[f'ends.{how}.writes'] = program(body + 'add(cell)', alone + ends)
+        good[f'ends.{how}.both_read'] = program(body + 'println("{look(cell)}")', alone + ends)
+        good[f'ends.{how}.joined'] = program(body + 'add(cell)', joins + ends)
+    # A block that does nothing itself but make a value whose block does.
+    deep = ('object Q {\n    val n: Int\n    drop { %s }\n}\nobject A {\n    val n: Int\n    drop { %s }\n}\n'
+            'func quiet(n: Int) {\n    val q = Q(n)\n    println("{q.n}")\n}\n')
+    for how, text in {'local': 'val q = Q(self.n)\n        println("{q.n}")', 'temporary': 'println("{Q(self.n).n}")',
+                      'clear': 'var l = [Q(self.n)]\n        l.clear()', 'callee': 'quiet(self.n)'}.items():
+        body = 'if true {\n    val a = A(1)\n    println("{a.n}")\n}\n'
+        bad[f'deep.{how}.starts'] = program(body + 'add(g)', deep % ('spawn("z") { println("{look(g)}") }', text))
+        good[f'deep.{how}.both_read'] = program(body + 'println("{look(g)}")', deep % ('spawn("z") { println("{look(g)}") }', text))
+        good[f'deep.{how}.none'] = program(READER % body, deep % ('println("over")', text))
+        bad[f'deep.{how}.writes'] = program(READER % body, deep % ('g.v += 1', text))
+    # Two temporaries of one expression: the copied ones end in the order they
+    # were made, the `nocopy` ones after them and from the last to the first.
+    nc = ('nocopy object NM { val x: Mark }\nnocopy object NT { val x: Tail }\n'
+          'func two(a: %s, b: %s) -> Int { return a.x.id() + b.x.id() }\nobject CM { val x: Mark }\nobject CT { val x: Tail }\n')
+    m, t = 'M(Mark(cell))', 'T(Tail(cell))'
+    for first, last, races in (('N' + m, 'N' + t, True), ('N' + t, 'N' + m, False), ('C' + t, 'C' + m, True),
+                               ('C' + m, 'C' + t, False), ('N' + m, 'C' + t, True), ('N' + t, 'C' + m, False),
+                               ('C' + t, 'N' + m, True), ('C' + m, 'N' + t, False)):
+        n = f'order.temporaries.{first[:2]}_{last[:2]}'
+        (bad if races else good)[n] = program(mk + f'println("{{two({first}, {last})}}")', alone + nc % (first[:2], last[:2]))
+    # One made from another, which is made before it.
+    nest = ('nocopy object In { val x: %s }\nnocopy object Out { val x: %s val n: Int }\n'
+            'func num(a: In) -> Int { return a.x.id() }\nfunc out(a: Out) -> Int { return a.x.id() + a.n }\n')
+    # `=` computes the value before the index of its target, `+=` after it.
+    for inner, outer, races in (('Mark', 'Tail', True), ('Tail', 'Mark', False)):
+        (bad if races else good)[f'order.nested.{inner}_{outer}'] = program(
+            mk + f'println("{{out(Out({outer}(cell), num(In({inner}(cell)))))}}")', alone + nest % (inner, outer))
+        text = mk + f'var l = [1, 2, 3, 4]\nl[{inner}(cell).id()] %s {outer}(cell).id()\nprintln("{{l[1]}}")'
+        (bad if races else good)[f'order.assigned.{inner}_{outer}'] = program(text % '=', alone)
+        (good if races else bad)[f'order.compound.{inner}_{outer}'] = program(text % '+=', alone)
     call = 'if true {\n    val f = %s\n    println("{f()}")\n}'
     both = 'func hold(c: shared Cell) -> func() -> Int {\n    val a = Tail(c)\n    val b = Mark(c)\n    return func() -> Int { return a.id() + b.id() }\n}\n'
     bad['alternatives.closure.both'] = program(mk + call % 'hold(cell)', alone + both)

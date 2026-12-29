@@ -4202,14 +4202,17 @@ static bool binding_sole(Ctx *c, const Iron_Symbol *sym) {
     return k.homed && !k.escapes;
 }
 
+static bool block_leaves_task(const Ctx *c, const Iron_Node *block) {
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, block);
+    return !s || s->detaches;
+}
+
 /* Does the end or a copy of a value of the type leave a task running? What
  * the value reaches is then that task's too, whatever else is done to it. */
 static bool leaves_task(Ctx *c, const Iron_Type *t) {
     const Iron_Node **blocks = iron_borrow_runs_any(c->summaries) ? iron_borrow_operand_blocks_of(t) : NULL;
     for (ptrdiff_t i = 0; i < arrlen(blocks); i++) {
-        if (!iron_borrow_operand_ends(t, blocks[i])) continue;
-        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, blocks[i]);
-        if (!s || s->task_fact_count || s->detaches) return true;
+        if (iron_borrow_operand_ends(t, blocks[i]) && block_leaves_task(c, blocks[i])) return true;
     }
     return false;
 }
@@ -4454,7 +4457,8 @@ static const Iron_Node *reach_lock(Ctx *c, const Iron_Node *v, bool *read_guard)
  *     closure held by a local `val` that is only called is walked at its
  *     calls, so one never called starts nothing (#1264);
  *   - no call in it goes to a function whose summary `detaches`, or
- *     through a function value whose body is not in view;
+ *     through a function value whose body is not in view, and no value it
+ *     ends or copies has a block that leaves a task running (#3684);
  *   - nothing it sends on a channel holds a `shared` or `weak` handle,
  *     unless the channel stays in the task (channel_stays_local). */
 typedef struct {
@@ -4463,6 +4467,7 @@ typedef struct {
     const Iron_Node **parents;    /* stb_ds */
     const Iron_Node **lambdas;    /* stb_ds: lambda bodies already walked */
     const Iron_Node *entering;    /* the lambda a call of it walks */
+    const Iron_Node *task;
     bool unended;
 } Leaves;
 
@@ -4523,6 +4528,12 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
      * walked at each call. */
     if (n->kind == IRON_NODE_LAMBDA && n != l->entering && lambda_only_called(l->c, n, parent))
         return false;
+    /* A value it ends or copies whose block leaves one, what it captured
+     * included. (The copies a task is given are made by who starts it.) */
+    const Iron_BlockRun *runs = runs_of(l->c, n);
+    for (ptrdiff_t i = 0; i < arrlen(runs) && !l->unended; i++)
+        if (n != l->task || runs[i].when == IRON_RUN_TASK)
+            l->unended = block_leaves_task(l->c, iron_borrow_run_block(runs[i].run));
     if (n->kind == IRON_NODE_SPAWN && arrlen(l->closures)) {
         const Iron_SpawnStmt *sp = (const Iron_SpawnStmt *)n;
         const Iron_Node *handle = parent && parent->kind == IRON_NODE_VAL_DECL &&
@@ -4586,7 +4597,7 @@ static bool task_unended(Ctx *c, const Iron_Node *task) {
     if (!task || task->kind != IRON_NODE_SPAWN) return false;
     ptrdiff_t at = hmgeti(c->unended, task);
     if (at >= 0) return c->unended[at].value != 0;
-    Leaves l = { .c = c };
+    Leaves l = { .c = c, .task = task };
     leaves_walk(&l, (Iron_Node *)task);
     arrfree(l.closures);
     arrfree(l.parents);
