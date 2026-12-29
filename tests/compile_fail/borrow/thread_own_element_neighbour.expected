@@ -1,0 +1,2 @@
+error[E0208]: cannot use 'G' this way in parallel for body: every turn writes its own element of it, and another turn may be writing the element this reaches (E0208)
+error[E0380]: the parallel `for` writes the global `G` without a lock
