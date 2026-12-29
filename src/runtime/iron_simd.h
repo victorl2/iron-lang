@@ -281,6 +281,22 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
     for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _bits |= (uint64_t)(IRON_SIMD_AT(_v, _j) != 0) << _j; } \
     _bits; })
 #endif
+/* What a search asks of 16 byte lanes: is one set (the marks are not 0),
+ * and which is the first (64 when none is, as trailing_zeros() of the bits
+ * says). NEON: the top four bits of each pair of nibbles, a shift and a
+ * move, where the bits take a table and three additions. */
+#if !defined(IRON_SIMD_SCALAR) && defined(__clang__) && defined(__aarch64__) && defined(__ARM_NEON) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define iron_simd_marks(value) __extension__ ({ \
+    __auto_type _m16 = (value); \
+    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16((uint16x8_t)(_m16 != 0), 4)), 0); })
+static inline __attribute__((always_inline)) int64_t iron_simd_first_mark(uint64_t marks) {
+    return marks ? __builtin_ctzll(marks) >> 2 : 64;
+}
+#else
+#define iron_simd_marks(value) iron_simd_bits(value)
+#define iron_simd_first_mark(marks) iron_ctz_u64(marks)
+#endif
 #define iron_simd_count(value) __extension__ ({ \
     __auto_type _v = (value); int64_t _count = 0; \
     for (int _j = 0; _j < IRON_SIMD_LANES(_v); _j++) { _count += IRON_SIMD_AT(_v, _j) != 0; } \

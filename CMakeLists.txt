@@ -2547,6 +2547,13 @@ if(NOT WIN32)
         set_tests_properties(test_assert_text PROPERTIES
             LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "assert_text OK")
     endif()
+    # The first set lane of a mask of 16 bytes, without its bits (#3519).
+    if(NOT WIN32)
+        add_test(NAME test_first_lane
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/first_lane.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_first_lane PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "first_lane OK")
+    endif()
     # min, max, clamp and abs of Ints are no calls (#3521).
     if(NOT WIN32)
         add_test(NAME test_int_builtins_inline
