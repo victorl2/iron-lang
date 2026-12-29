@@ -598,6 +598,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/image_jpeg.iron",
                                       line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_webp.iron",
+                                      line_markers);
     }
 
     /* regex.iron (#3291): its engine is linked by cli/build.c. */

@@ -2618,6 +2618,9 @@ int iron_build(const char *source_path, const char *output_path,
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/image_jpeg.iron",
                                 line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/image_webp.iron",
+                                line_markers);
     }
 
     /* `import regex` prepends regex.iron and links its engine (#3291). */

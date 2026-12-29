@@ -4962,6 +4962,18 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_jpeg_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "jpeg_ops OK")
         endif()
+        add_test(NAME test_webp_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_webp_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_webp_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/webp_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_webp_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "webp_ops OK")
+        endif()
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once
         # (#2209, #2299).

@@ -1,0 +1,14 @@
+lossy_q80.webp 97 61 Rgb8 a8cfc889ee8088bec88f38e7
+lossy_q5.webp 97 61 Rgb8 e3d237f5be66fb8bd01ae892
+lossy_q100.webp 64 48 Rgb8 eef1cd9b05da87ea7a4cccb8
+lossy_simple.webp 70 50 Rgb8 b2da33d0f3a8381cb486ad20
+lossy_segments.webp 130 90 Rgb8 3ab17562d7608cbcac1ee30f
+lossy_alpha.webp 75 66 Rgba8 d01db63adfcd667b2d59c4d9
+lossy_alpha_raw.webp 33 31 Rgba8 d23a4520a17d4510dde12fab
+lossy_alpha_q.webp 75 66 Rgba8 00ebc602db7e6388e5f26c39
+lossless.webp 97 61 Rgb8 fe98898615f0420514590dec
+lossless_alpha.webp 75 66 Rgba8 a3061a97e3c9ccb13e84aeee
+lossless_mixed.webp 120 80 Rgb8 ae1e74a8838d02ef4c1aecc0
+lossless_few.webp 101 77 Rgb8 a141d15b71c47c3b1c09db05
+lossless_two.webp 83 59 Rgb8 5ec7915e40c4cb97479fc001
+near_lossless.webp 97 61 Rgb8 1eb6b22cfb96a0c4189ed5ac

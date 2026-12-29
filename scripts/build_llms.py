@@ -92,7 +92,7 @@ PRIMARY_MODULES = {
     "compress": "Zstd, Gzip, Zlib and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
-    "image": "Bitmap, Png and Jpeg: pictures in memory in eight pixel layouts, PNG and JPEG files read and written",
+    "image": "Bitmap, Png, Jpeg and Webp: pictures in memory in eight pixel layouts, PNG, JPEG and WebP files read and written",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
@@ -129,6 +129,7 @@ OPTIONAL_MODULES = {
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
     "ml_cuda": "ml: the memory counters of a CUDA device",
     "image_jpeg": "image: Jpeg, which reads and writes JPEG files",
+    "image_webp": "image: Webp, which reads WebP files and writes lossless ones",
     "image_png": "image: Png, which reads and writes PNG files",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
 }

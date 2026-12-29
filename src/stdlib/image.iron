@@ -57,6 +57,7 @@ enum ImageError {
 enum ImageFormat {
     Png,
     Jpeg,
+    Webp,
 }
 
 -- What the header of a file says. `layout` is the one that keeps every
@@ -174,6 +175,7 @@ patch object Bitmap {
     static func format_of(data: Bytes) -> ImageFormat? {
         if data.starts_with("\x89PNG\r\n\x1a\n") { return ImageFormat.Png }
         if data.len() >= 3 and data[0] == 255 and data[1] == 0xd8 and data[2] == 255 { return ImageFormat.Jpeg }
+        if data.len() >= 12 and data.starts_with("RIFF") and data.slice(8, 12).equals("WEBP") { return ImageFormat.Webp }
         return null
     }
 
@@ -186,6 +188,7 @@ patch object Bitmap {
         match format {
             ImageFormat.Png -> return Png.decode(data)
             ImageFormat.Jpeg -> return Jpeg.decode(data)
+            ImageFormat.Webp -> return Webp.decode(data)
         }
         return Result.Err(ImageError.NotThisFormat)
     }
