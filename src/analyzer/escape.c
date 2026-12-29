@@ -14,6 +14,7 @@
 
 #include "analyzer/escape.h"
 #include "analyzer/check_reuse.h"
+#include "analyzer/borrow_conditions.h"
 #include "analyzer/list_ownership.h"
 #include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
@@ -36,6 +37,10 @@ typedef struct {
     const char    *name;        /* variable name that holds the heap value */
     Iron_HeapExpr *heap_node;   /* the IRON_NODE_HEAP expression */
 } HeapBinding;
+
+/* A `free` that is reached with its binding already freed; `deferred`: when
+ * a scope is left. */
+struct Again { const Iron_Node *node; int binding; bool deferred; };
 
 typedef struct {
     Iron_Arena    *arena;
@@ -61,10 +66,20 @@ typedef struct {
 
     /* Phase 31 DBG-06: names that have already had a `free` recorded in
      * lexical order within the current function. A later `free` of a name
-     * already in this set is an unreachable-free (static double-free) → W0607.
-     * Per-function ordered detection (NOT true block-scoping) is the agreed
-     * best-effort granularity (31-RESEARCH Open Question 2). */
+     * already in this set may be a second one (W0607): freed_again() says
+     * whether a path leads from one to the other. */
     const char   **seen_freed_names;  /* stb_ds dynamic array */
+
+    /* W0607: the function, how many `spawn` bodies are open, the names a
+     * `spawn` body frees, and, once a second `free` was met, the ones a
+     * path reaches with the value already freed. */
+    Iron_Node       *function;
+    int              spawn_depth;
+    const char     **task_freed_names;  /* stb_ds dynamic array */
+    struct Again    *again;             /* stb_ds dynamic array */
+    bool             again_known;       /* the paths were followed to the end */
+    bool             again_done;
+    const Iron_FlowBindings *bindings;  /* those `again` numbers */
 
     /* HARD-05: cooperative cancellation flag (NULL means never cancel). */
     const _Atomic bool *cancel_flag;
@@ -343,6 +358,120 @@ static void collect_stmts(EscapeCtx *ctx, Iron_Node **stmts, int count) {
     }
 }
 
+/* ── A second free (W0607) ────────────────────────────────────────────────── */
+
+/* Follows which bindings were freed along the paths of a function, as the
+ * rule on consumed bindings does (borrow_consume.c), on every build. Run
+ * only for a function that frees one name at two places. The state is the
+ * set of freed bindings and what the conditions of the path say of it. */
+typedef struct {
+    Iron_FlowBindings  *table;
+    int                 words;
+    Iron_PathConditions conds;
+    struct Again       *again;   /* stb_ds */
+} Frees;
+
+static size_t frees_bytes(const Frees *c) {
+    return sizeof(uint64_t) * ((size_t)c->words + iron_path_facts_words(&c->conds, c->words));
+}
+static void frees_init(Iron_Flow *f, void *state) { memset(state, 0, frees_bytes(iron_flow_ctx(f))); }
+static void frees_copy(Iron_Flow *f, void *dst, const void *src) {
+    memcpy(dst, src, frees_bytes(iron_flow_ctx(f)));
+}
+static bool frees_join(Iron_Flow *f, void *dst, const void *src) {
+    const Frees *c = iron_flow_ctx(f);
+    uint64_t *d = dst;
+    const uint64_t *s = src;
+    bool changed = iron_path_facts_join(&c->conds, d + c->words, s + c->words, c->words, d, NULL, s, NULL);
+    for (int i = 0; i < c->words; i++) {
+        if (s[i] & ~d[i]) changed = true;
+        d[i] |= s[i];
+    }
+    return changed;
+}
+static void frees_forget(uint64_t *freed, int idx) {
+    if (idx >= 0) freed[idx / 64] &= ~(UINT64_C(1) << (idx % 64));
+}
+static void frees_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron_Node *init) {
+    const Frees *c = iron_flow_ctx(f);
+    (void)init;
+    frees_forget(state, iron_flow_binding_index(c->table, b));
+    iron_path_facts_declared(&c->conds, (uint64_t *)state + c->words, c->words, b);
+}
+static void frees_assume(Iron_Flow *f, void *state, const Iron_Node *condition, bool truth) {
+    const Frees *c = iron_flow_ctx(f);
+    iron_path_facts_hold(&c->conds, (uint64_t *)state + c->words, c->words,
+                         iron_path_conditions_decided(&c->conds, condition, truth), state, NULL);
+}
+
+/* The binding the operand of a `free` starts with, -1 when it is none. */
+static int freed_binding(const Iron_FlowBindings *table, const Iron_Node *e) {
+    while (e && (e->kind == IRON_NODE_FIELD_ACCESS || e->kind == IRON_NODE_INDEX))
+        e = e->kind == IRON_NODE_FIELD_ACCESS ? ((const Iron_FieldAccess *)e)->object
+                                              : ((const Iron_IndexExpr *)e)->object;
+    return e && e->kind == IRON_NODE_IDENT
+               ? iron_flow_binding_index(table, iron_flow_ident_binding(e)) : -1;
+}
+
+static void frees_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
+    Frees *c = iron_flow_ctx(f);
+    uint64_t *freed = state;
+    if (n->kind == IRON_NODE_ASSIGN) {
+        const Iron_AssignStmt *as = (const Iron_AssignStmt *)n;
+        iron_path_facts_declared(&c->conds, freed + c->words, c->words, iron_flow_ident_binding(as->target));
+        if (as->op == (Iron_OpKind)IRON_TOK_ASSIGN && as->target && as->target->kind == IRON_NODE_IDENT)
+            frees_forget(freed, iron_flow_binding_index(c->table, iron_flow_ident_binding(as->target)));
+        return;
+    }
+    if (n->kind != IRON_NODE_FREE) return;
+    int idx = freed_binding(c->table, ((const Iron_FreeStmt *)n)->expr);
+    if (idx < 0) return;
+    if (iron_flow_final(f) && ((freed[idx / 64] >> (idx % 64)) & 1)) {
+        struct Again again = { n, idx, iron_flow_exiting_scope(f) != NULL };
+        arrput(c->again, again);
+    }
+    freed[idx / 64] |= UINT64_C(1) << (idx % 64);
+    iron_path_facts_made(&c->conds, freed + c->words, c->words, idx);
+}
+
+/* The body of a task runs beside the function, and a lambda when it is
+ * called: neither is followed. */
+static Iron_FlowClosureAction frees_closure(Iron_Flow *f, void *state, Iron_Node *n,
+                                            Iron_FlowClosureKind kind) {
+    (void)f; (void)state; (void)n;
+    return kind == IRON_FLOW_CLOSURE_PARALLEL_FOR ? IRON_FLOW_CLOSURE_INLINE : IRON_FLOW_CLOSURE_SKIP;
+}
+
+/* `fs` frees a name that an earlier `free` of the function names: does a
+ * path lead from one to the other with the value already freed? True when
+ * that is not known. A deferred `free` runs after the one written below it,
+ * and is then the second. */
+static bool freed_again(EscapeCtx *ctx, const Iron_FreeStmt *fs, const char *name) {
+    if (ctx->spawn_depth > 0 || name_in_list(ctx->task_freed_names, name)) return true;
+    Frees c;
+    memset(&c, 0, sizeof(c));
+    if (!ctx->again_done) {
+        ctx->again_done = true;
+        c.table = iron_flow_bindings(ctx->function, ctx->arena);
+        c.words = (iron_flow_binding_count(c.table) + 63) / 64;
+        iron_path_conditions_plan(&c.conds, ctx->function, c.table);
+        Iron_FlowClient client = { .ctx = &c, .state_size = frees_bytes(&c), .init = frees_init,
+                                   .copy = frees_copy, .join = frees_join, .declare = frees_declare,
+                                   .stmt = frees_stmt, .closure = frees_closure };
+        ctx->again_known = c.words > 0 && iron_flow_run_assuming(&client, ctx->function, ctx->arena,
+                                                                 ctx->cancel_flag, frees_assume);
+        arrfree(ctx->again);
+        ctx->again = c.again;
+        ctx->bindings = c.table;
+    }
+    int idx = ctx->again_known ? freed_binding(ctx->bindings, fs->expr) : -1;
+    if (idx < 0) return true;
+    for (ptrdiff_t i = 0; i < arrlen(ctx->again); i++)
+        if (ctx->again[i].node == (const Iron_Node *)fs ||
+            (ctx->again[i].deferred && ctx->again[i].binding == idx)) return true;
+    return false;
+}
+
 /* ── Validate pass: free/leak operand checks ──────────────────────────────── */
 
 static void validate_free_leak(EscapeCtx *ctx, Iron_Node **stmts, int count);
@@ -386,25 +515,24 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
                 } else {
                     /* Phase 31 DBG-06 (W0607 unreachable-free): a heap binding
                      * freed a second time in lexical order within the same
-                     * function is a static double-free — the second `free` is
-                     * unreachable (the value is already gone). validate_node
-                     * walks statements in lexical order, so the first `free`
-                     * records the name and a later `free` of the same name
-                     * fires the warning. Best-effort intra-procedural lint
-                     * (WARNING level, never blocks compilation). LIMITATION:
-                     * per-function ordered detection — two frees in
-                     * mutually-exclusive match arms / if-else branches may
-                     * false-positive; accepted for best-effort per CONTEXT
-                     * (31-RESEARCH Open Question 2). */
+                     * function, with a path from the first to the second,
+                     * is a static double-free: the second `free` finds the
+                     * value already gone. validate_node walks statements in
+                     * lexical order, so the first `free` records the name
+                     * and a later one asks freed_again(). A WARNING, never
+                     * an error. */
                     if (name_in_list(ctx->seen_freed_names, name)) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "'free %s' is unreachable: '%s' was already "
-                                 "freed earlier in this function", name, name);
-                        emit_warn(ctx, IRON_WARN_UNREACHABLE_FREE, fs->span, msg);
+                        if (freed_again(ctx, fs, name)) {
+                            char msg[256];
+                            snprintf(msg, sizeof(msg),
+                                     "'free %s' is unreachable: '%s' was already "
+                                     "freed earlier in this function", name, name);
+                            emit_warn(ctx, IRON_WARN_UNREACHABLE_FREE, fs->span, msg);
+                        }
                     } else {
                         arrpush(ctx->seen_freed_names, name);
                     }
+                    if (ctx->spawn_depth > 0) arrpush(ctx->task_freed_names, name);
                 }
             }
             break;
@@ -533,7 +661,9 @@ static void validate_node(EscapeCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
+            ctx->spawn_depth++;
             if (ss->body) validate_node(ctx, ss->body);
+            ctx->spawn_depth--;
             break;
         }
         /* HARD-04: graceful no-op on parser ErrorNode. */
@@ -555,7 +685,7 @@ static void validate_free_leak(EscapeCtx *ctx, Iron_Node **stmts, int count) {
 
 /* ── Per-function analysis ────────────────────────────────────────────────── */
 
-static void analyze_function_body(EscapeCtx *ctx, Iron_Node *body_node) {
+static void analyze_function_body(EscapeCtx *ctx, Iron_Node *function, Iron_Node *body_node) {
     if (!body_node || body_node->kind != IRON_NODE_BLOCK) return;
     /* HARD-05: cancel poll at per-function analysis entry. */
     if (iron_cancel_requested(ctx->cancel_flag)) return;
@@ -569,6 +699,10 @@ static void analyze_function_body(EscapeCtx *ctx, Iron_Node *body_node) {
     arrsetlen(ctx->escaped_names, 0);
     arrsetlen(ctx->seen_freed_names, 0);  /* Phase 31 DBG-06 */
     ctx->defer_depth = 0;
+    ctx->function = function;
+    ctx->spawn_depth = 0;
+    ctx->again_done = false;
+    arrsetlen(ctx->task_freed_names, 0);
 
     /* Collect heap bindings, free/leak targets, and escape sources */
     collect_stmts(ctx, body->stmts, body->stmt_count);
@@ -657,6 +791,13 @@ void iron_escape_analyze(Iron_Program *program, Iron_Scope *global_scope,
     ctx.escaped_names = NULL;
     ctx.seen_freed_names = NULL;  /* Phase 31 DBG-06 */
     ctx.defer_depth   = 0;
+    ctx.function      = NULL;
+    ctx.spawn_depth   = 0;
+    ctx.task_freed_names = NULL;
+    ctx.again         = NULL;
+    ctx.again_known   = false;
+    ctx.again_done    = false;
+    ctx.bindings      = NULL;
     ctx.cancel_flag   = cancel_flag;
 
     for (int i = 0; i < program->decl_count; i++) {
@@ -667,12 +808,12 @@ void iron_escape_analyze(Iron_Program *program, Iron_Scope *global_scope,
         switch ((int)(decl->kind)) {
             case IRON_NODE_FUNC_DECL: {
                 Iron_FuncDecl *fd = (Iron_FuncDecl *)decl;
-                if (fd->body) analyze_function_body(&ctx, fd->body);
+                if (fd->body) analyze_function_body(&ctx, decl, fd->body);
                 break;
             }
             case IRON_NODE_METHOD_DECL: {
                 Iron_MethodDecl *md = (Iron_MethodDecl *)decl;
-                if (md->body) analyze_function_body(&ctx, md->body);
+                if (md->body) analyze_function_body(&ctx, decl, md->body);
                 break;
             }
             /* HARD-04: graceful no-op on parser ErrorNode at top level. */
@@ -694,4 +835,6 @@ void iron_escape_analyze(Iron_Program *program, Iron_Scope *global_scope,
     arrfree(ctx.leaked_names);
     arrfree(ctx.escaped_names);
     arrfree(ctx.seen_freed_names);  /* Phase 31 DBG-06 */
+    arrfree(ctx.task_freed_names);
+    arrfree(ctx.again);
 }

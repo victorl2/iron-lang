@@ -68,7 +68,7 @@ int64_t Iron_mysql_kernel_escape_extra(Iron_View_uint8_t _v1, bool _v2);
 int64_t Iron_mysql_kernel_escape(Iron_View_uint8_t _v1, Iron_View_uint8_t _v2, bool _v3);
 
 __attribute__((always_inline)) int64_t Iron_mysql_kernel_read_length(Iron_View_uint8_t _v1, int64_t _v2, uint64_t *_v3) {
-    const uint64_t *_iron_var_gens = iron_stk.var_gens; iron_stk.var_gens = NULL; (void)_iron_var_gens;
+    const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;
 entry_b1:;
     int8_t _v86;
 #undef IRON_SITE

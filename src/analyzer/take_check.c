@@ -629,7 +629,7 @@ static void check_takes_inside(Tk *c, Iron_Node *root, const char *what, const c
     o.help = help;
     o.stop_at_units = stop_at_units;
     iron_ast_walk(root, &o.base);
-    hmfree(ds.own);
+    hmfree(o.own);   /* (a lookup in an empty table made one there) */
 }
 
 typedef struct {

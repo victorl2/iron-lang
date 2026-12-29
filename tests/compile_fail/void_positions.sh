@@ -5,6 +5,9 @@
 # run_tests.sh cannot tell one diagnostic from a diagnostic and a follow-on.
 # Usage: void_positions.sh IRONC
 IRONC=$1
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 cd "$(dirname "$0")" || exit 2
 fail=0
 count=0

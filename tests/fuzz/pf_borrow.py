@@ -901,7 +901,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
     with open(src, 'w', encoding='utf-8') as f:
         f.write(src_text)
     res = {'status': None}
-    rc, out, err = run_cmd([ironc, 'check', '--report-borrow=json', src])
+    rc, out, err = run_cmd([ironc, 'check', '--borrow-check=off', '--report-borrow=json', src])
     if rc is None or rc >= 128 or rc < 0:
         res.update(status='ironc_crash', detail=err[-2000:])
         return res
@@ -944,7 +944,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
     # the same stamps and summaries with the standard library bodies the
     # program cannot reach left out, as `ironc check` analyzes by default
     # (#1288, stdlib_reach.h): the report itself analyzes the library whole
-    rce, oute, erre = run_cmd([ironc, 'check', '--report-borrow=json', src],
+    rce, oute, erre = run_cmd([ironc, 'check', '--borrow-check=off', '--report-borrow=json', src],
                               env=dict(os.environ, IRON_STDLIB_ELIDE_REPORT='1'))
     if rce != rc or erre != err or package_summaries(oute) != package_summaries(out):
         res.update(status='elide', detail=f'whole rc={rc}, elided rc={rce}: ' +
@@ -970,7 +970,7 @@ def classify(ironc, d, name, src_text, run=True, safe=False, build=None, model=F
         b = build(src, d, exe)
         rc3, out3, err3 = b.returncode, b.stdout, b.stderr
     else:
-        rc3, out3, err3 = run_cmd([ironc, 'build', src, '-o', exe], timeout=300)
+        rc3, out3, err3 = run_cmd([ironc, 'build', '--borrow-check=off', src, '-o', exe], timeout=300)
     if rc3 != 0:
         res.update(status='cfail', detail=(out3 + err3)[-1500:])
         return res
