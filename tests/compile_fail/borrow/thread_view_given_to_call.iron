@@ -1,0 +1,23 @@
+-- B7: a view taken before the `spawn` and given to a function that writes
+-- through it, while the task reads the list by its name (#2440). Built
+-- unchecked, the task reads the bytes of a String that was freed.
+func name(i: Int) -> String { return "a string long enough to be on the heap {i}" }
+
+func put(v: ViewMut[String], i: Int) { v[0] = name(i) }
+
+//iron:borrow
+func main() {
+    var xs: [String] = [name(1), name(2)]
+    val v = xs.view_mut()
+    val reader = spawn("reader") {
+        var bad = 0
+        for i in range(1000) {
+            val x = xs[0]
+            if not x.starts_with("a string long enough") { bad += 1 }
+        }
+        return bad
+    }
+    for i in range(1000) { put(v, i) }
+    val bad = await reader
+    println("bad reads {bad}, len {xs[0].len()}")
+}

@@ -110,6 +110,11 @@ borrow_audit_failed() {
     return 0
 }
 
+# A fixture the borrow checker refuses on purpose is built without it
+# (borrow_flag); every other one is built as a user builds, with it on.
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/support/borrow_mode.sh"
+
 CATEGORY="${1:?usage: run_tests.sh <category> [iron-bin]}"
 IRON_BIN_ARG="${2:-}"
 
@@ -349,7 +354,7 @@ noopt_parity_check() {
     fi
     # shellcheck disable=SC2086
     if ! (cd "${dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
-            "${IRON_BIN}" build --no-optimize ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
+            "${IRON_BIN}" build --no-optimize ${BORROW_FLAG} ${IRON_TEST_BUILD_FLAGS:-} "${file}") \
             2>"${WORK_DIR}/${name}_noopt.err" >/dev/null; then
         echo "[FAIL] (--no-optimize build failed)"
         cat "${WORK_DIR}/${name}_noopt.err" >&2
@@ -407,6 +412,7 @@ run_one_fixture() {
     local xfail_dir build_rc build_dir build_stderr output_bin run_output run_rc actual expected
     echo FAIL > "${RESULT_FILE}"   # a worker that dies mid-way counts as a failure
     test_name=$(basename "${test_file}" .iron)
+    BORROW_FLAG="$(borrow_flag "${test_file}")"
     # v4 fixtures live in §-section subdirs; derive expected_file from the sibling path.
     if [ "${CATEGORY}" = "v4" ] || [ "${CATEGORY}" = "v4-migrated" ]; then
         expected_file="$(dirname "${test_file}")/${test_name}.expected"
@@ -452,7 +458,7 @@ run_one_fixture() {
         xfail_dir="${WORK_DIR}/${test_name}_xfail_$$"
         mkdir -p "${xfail_dir}"
         set +e
-        (cd "${xfail_dir}" && "${IRON_BIN}" build "${test_file}") > "${WORK_DIR}/${test_name}_xfail_$$.log" 2>&1
+        (cd "${xfail_dir}" && "${IRON_BIN}" build ${BORROW_FLAG} "${test_file}") > "${WORK_DIR}/${test_name}_xfail_$$.log" 2>&1
         build_rc=$?
         set -e
         if [ "${build_rc}" -ne 0 ]; then
@@ -480,7 +486,7 @@ run_one_fixture() {
         rc_inputs=$(iron_rc_inputs "run_tests.sh fixture ${CATEGORY}" \
             "file:${BASH_SOURCE[0]}" "file:${SCRIPT_DIR}/support/result_cache.sh" \
             "file:${test_file}" "file:${expected_file}" \
-            "text:phase ${IRON_CURRENT_PHASE}") || rc_inputs=""
+            "text:phase ${IRON_CURRENT_PHASE}" "text:borrow ${BORROW_FLAG}") || rc_inputs=""
         if [ -n "${rc_inputs}" ]; then
             rc_dir=$(iron_rc_dir "${rc_inputs}") || rc_dir=""
         fi
@@ -505,7 +511,7 @@ run_one_fixture() {
     fi
     # shellcheck disable=SC2086
     if ! (cd "${build_dir}" && IRON_BUILD_KEY_FILE="${key_file}" IRON_BUILD_KEY_DIR="${rc_dir}" \
-            "${IRON_BIN}" build ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
+            "${IRON_BIN}" build ${BORROW_FLAG} ${IRON_TEST_BUILD_FLAGS:-} "${test_file}") 2>"${build_stderr}"; then
         echo "[FAIL] (build failed)"
         cat "${build_stderr}" >&2
         echo FAIL > "${RESULT_FILE}"
@@ -793,7 +799,9 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
         if grep -qE '^[[:space:]]*--[[:space:]]*@multi-file' <<< "$(head -n 10 "${test_file}")"; then
             multi_file_mode=1
         fi
-        (cd "${WORK_DIR}" && IRON_MULTI_FILE_TEST="${multi_file_mode}" "${IRON_BIN}" check "${test_file}") > "${build_log}" 2>&1
+        BORROW_FLAG="$(borrow_flag "${test_file}")"
+        # shellcheck disable=SC2086
+        (cd "${WORK_DIR}" && IRON_MULTI_FILE_TEST="${multi_file_mode}" "${IRON_BIN}" check ${BORROW_FLAG} "${test_file}") > "${build_log}" 2>&1
         build_rc=$?
         set -e
 
@@ -829,7 +837,7 @@ if [ "${CATEGORY}" = "v4-fail" ] || [ "${CATEGORY}" = "compile_fail" ]; then
                 mkdir -p "${run_dir}"
                 run_log="${run_dir}/run.log"
                 set +e
-                (cd "${run_dir}" && "${IRON_BIN}" build -o "${run_dir}/b" "${test_file}") > "${run_log}" 2>&1
+                (cd "${run_dir}" && "${IRON_BIN}" build ${BORROW_FLAG} -o "${run_dir}/b" "${test_file}") > "${run_log}" 2>&1
                 build2_rc=$?
                 run_rc=1
                 if [ "${build2_rc}" -eq 0 ]; then

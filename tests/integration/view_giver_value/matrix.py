@@ -7,7 +7,7 @@ through the other, is E0377 since #2734: `ap` says which views it gives
 (IRON_OPW_GIVES) and the call that names both compares. In `call(ap, inner)`
 with `func call(a, g) { a(g) }` no call named both: `call` said nothing of
 running the one with the other, the program was accepted in every mode and
-a default build read freed memory (until #2999, which keeps the value for
+a build without the checker read freed memory (until #2999, which keeps the value for
 the call). Now `call` says it (IRON_OPW_PASSES),
 and a giver that nothing is known of counts as giving any view.
 
@@ -28,10 +28,10 @@ This writes one program for every combination of
 and holds each to this:
 
   - a program that the reference is rejected for is rejected through every
-    route, with `--borrow-check=strict`, and in the default mode when every
+    route, with `--borrow-check=strict`, and without the checker when every
     function carries `//iron:borrow`, with E0377;
-  - a program that is accepted runs clean under valgrind in a default build;
-  - a near miss is accepted in the default mode, with `on` and with
+  - a program that is accepted runs clean under valgrind in a build without the checker;
+  - a near miss is accepted without the checker, with `on` and with
     `strict`, but where the route hides which giver it is (UNKNOWN) and
     the function does hold a value.
 
@@ -221,13 +221,13 @@ def one(ironc, work, prog, memory):
     res = {'name': name, 'ok': ok, 'must': must, 'memory': None}
     rc, out = run([ironc, 'check', '--borrow-check=strict', path])
     res['strict'] = (rc, codes(out))
-    rc2, out2 = run([ironc, 'check', each])
+    rc2, out2 = run([ironc, 'check', '--borrow-check=off', each])
     res['default'] = (rc2, codes(out2))
     if ok:
         res['on'] = run([ironc, 'check', '--borrow-check=on', path])[0]
     if (rc == 0 or memory) and rc != -9:
         exe = os.path.join(work, name + '.bin')
-        brc, _ = run([ironc, 'build', path, '-o', exe], 600)
+        brc, _ = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], 600)
         if brc != 0:
             res['memory'] = 'no build'
         else:

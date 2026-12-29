@@ -47,7 +47,7 @@ def run_stops(ironc, path):
         m = re.search(r"@expect-panic:\s*(.+)", f.read())
     if not m:
         return f"{path}: no @expect-panic marker"
-    p = subprocess.run([ironc, "run", os.path.basename(path)], cwd=os.path.dirname(path),
+    p = subprocess.run([ironc, "run", "--borrow-check=off", os.path.basename(path)], cwd=os.path.dirname(path),
                        capture_output=True, text=True, timeout=300)
     if p.returncode == 0 or m.group(1).strip() not in p.stderr:
         return f"{path}: did not stop with `{m.group(1).strip()}` (exit {p.returncode})"
