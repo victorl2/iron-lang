@@ -779,10 +779,10 @@ struct IronHIR_Module {
 
 /* Module */
 IronHIR_Module *iron_hir_module_create(const char *name);
-/* Whether the modules lowered from now on are library archives: every
+/* Package of the archive being lowered, NULL for a program. Every
  * `pub` global of the package is then defined, read or not, since the
  * programs that use the stub link it by name (#1612). */
-void            iron_hir_lower_set_archive(bool on);
+void            iron_hir_lower_set_archive(const char *package);
 void            iron_hir_module_destroy(IronHIR_Module *mod);
 
 /* Variable allocation */
