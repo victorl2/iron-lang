@@ -1,4 +1,5 @@
 #include "analyzer/analyzer.h"
+#include "analyzer/check_reuse.h"
 #include <string.h>
 #include "analyzer/resolve.h"
 #include "analyzer/typecheck.h"
@@ -26,6 +27,7 @@
 #include "analyzer/web_top_level_loader_check.h"
 #include "analyzer/scope.h"
 #include "comptime/comptime.h"
+#include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
 #include "parser/parser.h"
 #include "vendor/stb_ds.h"
@@ -216,6 +218,32 @@ Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
     return result;
 }
 
+/* Keep check and build in agreement with the web link in build_web.c.
+ * Diagnose the import the program wrote, not the imports of the module
+ * itself (websocket brings in net and http). */
+static void check_web_imports(const Iron_Program *program, Iron_Arena *arena,
+                              Iron_DiagList *diags) {
+    static const char *const unavailable[] = {
+        "compress", "crypto", "http", "ml", "mysql", "net", "regex", "websocket", NULL
+    };
+    for (int i = 0; i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_IMPORT_DECL) continue;
+        if (iron_stdlib_origin_classify(d->span.filename) == 1 &&
+            !iron_origin_is_library_stub(d->span.filename)) continue;
+        const char *path = ((const Iron_ImportDecl *)d)->path;
+        for (int j = 0; path && unavailable[j]; j++) {
+            if (strcmp(path, unavailable[j]) != 0) continue;
+            char message[128];
+            snprintf(message, sizeof(message),
+                     "the %s module is not available for the web target", path);
+            iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_IMPORT_NOT_FOUND,
+                           d->span, message, NULL);
+            break;
+        }
+    }
+}
+
 static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
                                             IronAnalysisMode mode,
                                             Iron_Arena *arena,
@@ -294,11 +322,17 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
         program->thread_site_count = 0;
         iron_typecheck(program, result.global_scope, arena, diags, cancel_flag);
 
-        if (round >= 16) break;   /* runaway recursive instantiation */
+        if (round >= 16) {   /* runaway recursive instantiation */
+            program->texts = NULL;
+            break;
+        }
         int before = diags->count;
         if (iron_generics_materialize(program, arena, diags) == 0) break;
         /* A clone that fails to parse keeps its errors; otherwise redo. */
-        if (diags->count != before) break;
+        if (diags->count != before) {
+            program->texts = NULL;
+            break;
+        }
         iron_diaglist_truncate(diags, diag_mark);
     }
     iron_match_value_flush(&match_diags, diags, arena);
@@ -349,6 +383,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
                                               Iron_AnalyzeResult result) {
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
+    if (g_diagnostics_only) iron_check_reuse_begin(program, diags);
     iron_generics_check_values(program, arena, diags);
 
     /* Mark functions that take the address of local storage after type checking. */
@@ -412,8 +447,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * and checked capabilities (`//iron:caps`), on the borrow pass's call
      * resolution. */
     result.caps = iron_effects_check(program, result.global_scope,
-                                     result.borrow ? result.borrow->summaries : NULL,
-                                     arena, diags, cancel_flag);
+                                     result.borrow, arena, diags, cancel_flag, &result.may);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -427,8 +461,11 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Lock guards: where one may be held, and a lock taken twice. */
     iron_guard_rules_check(program, arena, diags);
+    iron_check_reuse_end(diags);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
+
+    if (target == IRON_TARGET_WEB) check_web_imports(program, arena, diags);
 
     /* Step 5.5: Web target `await` reachability check (WEB-RUNTIME-04).
      * Runs only when target == IRON_TARGET_WEB. No-op on native.
@@ -585,8 +622,12 @@ static Iron_AnalyzeResult analyze_buffer_once(const char         *source,
     parser.v3_strict_mode = (mode != IRON_ANALYSIS_MODE_CLI_LENIENT);
     parser.user_source_start_line = user_source_start_line;
     iron_parser_set_cancel_flag(&parser, cancel_flag); /* HARD-05 */
+    parser.want_text = g_diagnostics_only && iron_check_reuse_wanted();
     Iron_Node *ast = iron_parse(&parser);
     arrfree(tokens);
+    /* What the text of a program that did not parse says is not known. */
+    if (diags->error_count > 0 && ast->kind == IRON_NODE_PROGRAM)
+        ((Iron_Program *)ast)->texts = NULL;
     /* Phase 3 NAV-15: expose the parsed AST in the result even when we
      * bail out to cancellation between passes — NAV consumers can still
      * render partial trees. */

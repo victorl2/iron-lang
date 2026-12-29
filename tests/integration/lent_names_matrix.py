@@ -350,9 +350,155 @@ NEAR = {
     'channel': ('', P + '    val c = Channel[Int](1000)\n' + task('c.send(p.n)') + loop('println("{c.recv()}")') + WAIT),
 }
 
+# What a function writes of the object of the global `S` without naming `S`
+# in the place it writes (#3664): the function's summary names `S` as it
+# does for `S.v = k`. The task reads `S.v`, the function runs beside it.
+NODE = '''object Node {
+    var v: Int
+    var next: shared Node?
+    init(v: Int) {
+        self.v = v
+        self.next = null
+    }
+    func bump() { self.v += 1 }
+    func tail() -> shared Node? { return self.next }
+}
+object Keep {
+    var c: shared Node
+    var d: shared Node
+    init(c: shared Node, d: shared Node) {
+        self.c = c
+        self.d = d
+    }
+    func set_d(x: shared Node) { self.d = x }
+    readonly func get() -> shared Node { return self.c }
+}
+object Crate[T] {
+    var x: T
+    init(x: T) { self.x = x }
+    readonly func get() -> T { return self.x }
+}
+object Weak {
+    var w: weak Node
+    init(c: shared Node) { self.w = c.weak() }
+}
+interface Sink { func put(c: shared Node, k: Int) }
+object W impl Sink { func put(c: shared Node, k: Int) { c.v = k } }
+enum Slot { Has(shared Node), Empty }
+val S = shared Node(0)
+val KEEP = Keep(S, S)
+var LIST: [shared Node] = [S]
+func new() -> shared Node { return shared Node(5) }
+func get() -> shared Node { return S }
+func maybe(k: Int) -> shared Node? {
+    if k >= 0 { return S }
+    return null
+}
+func slot() -> Slot { return Slot.Has(S) }
+func same(c: shared Node) -> shared Node { return c }
+func id[T](x: T) -> T { return x }
+func poke(c: shared Node, k: Int) { c.v = k }
+func poke_deep(c: shared Node, k: Int, n: Int) {
+    if n == 0 { poke(c, k) } else { poke_deep(c, k, n - 1) }
+}
+func poke_weak(w: weak Node, k: Int) {
+    val c = w.shared()
+    if c != null { c.v = k }
+}
+func poke_all(cs: [shared Node], k: Int) { for c in cs { c.v = k } }
+func run(f: func(shared Node, Int) -> Void, c: shared Node, k: Int) { f(c, k) }
+func give(var c: shared Node) { c = S }
+func link(c: shared Node) {
+    val d = c
+    d.next = S
+}
+'''
+RENAMED = {
+    'local': 'val n = S\n n.v = k',
+    'local_method': 'val n = S\n n.bump()',
+    'local_assigned': 'var n = new()\n n = S\n n.v = k',
+    'local_on_one_path': 'var n = new()\n if k > 3 { n = S }\n n.v = k',
+    'local_next_turn': 'var n = new()\n for i in range(2) {\n n.v = k\n n = S\n }',
+    'local_kept_before': 'var n = S\n val m = n\n n = new()\n m.v = k',
+    'local_deferred': 'var n = new()\n defer { n.v = k }\n n = S',
+    'local_destructured': 'val (n, m) = (S, 1)\n n.v = k + m',
+    'field_of_global': 'val n = KEEP.c\n n.v = k',
+    'field_of_local': 'var q = Keep(S, new())\n q.c.v = k',
+    'field_assigned': 'var q = Keep(new(), new())\n q.d = S\n q.d.v = k',
+    'field_by_method': 'var q = Keep(new(), new())\n q.set_d(S)\n q.d.v = k',
+    'field_got': 'val q = Keep(S, new())\n val n = q.get()\n n.v = k',
+    'next_of_new': 'val n = new()\n n.next = S\n val m = n.next\n if m != null { m.v = k }',
+    'next_under_other_name': 'val n = new()\n val o = n\n o.next = S\n val m = n.next\n if m != null { m.v = k }',
+    'next_by_callee': 'val n = new()\n link(n)\n val m = n.tail()\n if m != null { m.v = k }',
+    'element': 'val ns: [shared Node] = [S]\n val n = ns[0]\n n.v = k',
+    'element_pushed': 'var ns: [shared Node] = []\n ns.push(S)\n val n = ns[0]\n n.v = k',
+    'element_of_global': 'val n = LIST[0]\n n.v = k',
+    'loop_variable': 'for n in LIST { n.v = k }',
+    'result': 'get().v = k',
+    'result_kept': 'val n = get()\n n.v = k',
+    'result_optional': 'val n = maybe(k)\n if n != null { n.v = k }',
+    'result_of_argument': 'val n = same(S)\n n.v = k',
+    'result_generic': 'val n = id(S)\n n.v = k',
+    'result_generic_method': 'val q = Crate(S)\n val n = q.get()\n n.v = k',
+    'payload': 'match slot() {\n Slot.Has(n) -> { n.v = k }\n Slot.Empty -> { }\n }',
+    'helper': 'poke(S, k)',
+    'helper_deep': 'poke_deep(S, k, 3)',
+    'helper_of_local': 'val n = S\n poke(n, k)',
+    'helper_of_list': 'poke_all([S], k)',
+    'helper_gives': 'var n = new()\n give(n)\n n.v = k',
+    'weak_local': 'val w = S.weak()\n val n = w.shared()\n if n != null { n.v = k }',
+    'weak_argument': 'poke_weak(S.weak(), k)',
+    'weak_field': 'val q = Weak(S)\n val n = q.w.shared()\n if n != null { n.v = k }',
+    'interface': 'var s: Sink = W()\n s.put(S, k)',
+    'callback': 'run(poke, S, k)',
+    'callback_lambda': 'run(func(c: shared Node, j: Int) { c.v = j }, S, k)',
+    'closure': 'val n = S\n val f = func() { n.v = k }\n f()',
+    'task_result': 'val u = spawn("u") { return S }\n val n = await u\n n.v = k',
+}
+# Correct neighbours: `S` is near, and what is written is not its object.
+OTHER = {
+    'new': 'val n = new()\n n.v = S.v',
+    'given_after': 'var n = new()\n n.v = k\n n = S\n println("{n.v >= 0}")',
+    'replaced': 'var n = S\n n = new()\n n.v = k',
+    'replaced_each_turn': 'var n = S\n for i in range(2) {\n n = new()\n n.v = k\n }',
+    'other_field': 'var q = Keep(S, new())\n q.d.v = k',
+    'other_field_assigned': 'var q = Keep(new(), new())\n q.c = S\n q.d.v = k',
+    'other_field_by_method': 'var q = Keep(new(), new())\n q.set_d(S)\n q.c.v = k',
+    'holder': 'val n = new()\n n.next = S\n n.v = k',
+    'linked_after': 'val n = new()\n val m = n.next\n if m != null { m.v = k }\n n.next = S',
+    'helper': 'poke_deep(new(), k, 3)\n poke_all([new()], k)',
+    'generic': 'val n = id(new())\n n.v = k',
+    'callback': 'run(poke, new(), k)',
+    'weak': 'val n = new()\n poke_weak(n.weak(), k)',
+    'reads': 'val n = same(S)\n println("{n.v >= 0}")',
+}
+
+
+def renamed(stmts):
+    lines = ''.join('    ' + x.strip() + '\n' for x in stmts.split('\n'))
+    return NODE + fn('work(k: Int)', lines), reads('S.v') + loop('work(k)') + WAIT
+
+
+for _name, _stmts in RENAMED.items():
+    RACES['renamed_' + _name] = renamed(_stmts) + (['`S`'],)
+for _name, _stmts in OTHER.items():
+    NEAR['renamed_' + _name] = renamed(_stmts)
+RACES['renamed_beside'] = (NODE, '    val n = S\n' + reads('S.v') + loop('n.v = k') + WAIT, ['`S`'])
+RACES['renamed_beside_helper'] = (NODE, reads('S.v') + loop('poke(S, k)') + WAIT, ['`S`'])
+RACES['renamed_captured'] = (NODE + fn('work(k: Int)', '    poke(S, k)\n'),
+                             '    val h = S\n' + reads('h.v') + loop('work(k)') + WAIT, ['`S`', '`h`'])
+RACES['renamed_captured_weak'] = (NODE + fn('work(k: Int)', '    poke(S, k)\n'),
+                                  '    val h = S.weak()\n    val c = h.shared()\n    if c != null {\n' +
+                                  reads('c.v') + loop('work(k)') + WAIT + '    }\n', ['`S`'])
+NEAR['renamed_after_the_await'] = (NODE + fn('work(k: Int)', '    poke(S, k)\n'),
+                                   reads('S.v') + WAIT + loop('work(k)'))
+NEAR['renamed_before_the_task'] = (NODE + fn('work(k: Int)', '    poke(S, k)\n'),
+                                   loop('work(k)') + reads('S.v') + WAIT)
+
+
 # The sanitizer does not see these in three runs: the write is one, or a
 # lock of its own orders the two threads most of the time.
-QUIET = {'one_path', 'nested_task_reads', 'other_lock', 'pointer_whole'}
+QUIET = {'one_path', 'nested_task_reads', 'other_lock', 'pointer_whole', 'renamed_task_result'}
 
 
 def program(decls, body, marked):
@@ -422,7 +568,7 @@ def one(tool, work, name, entry, sanitize):
 # A library is known by its stub, which says what a function gives to a task
 # and what it writes.
 STUB = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
--- iron-stub-borrow: 12
+-- iron-stub-borrow: 13
 
 pub object Board {
     pub var xs: [Int]
@@ -444,8 +590,62 @@ pub func work(q: [Int], var b: Board) {
 '''
 
 
-def library(tool, work):
+# What a library's functions do with handles crosses in their stubs (#3664).
+HANDLES = '''-- iron-stub: auto-generated from src/lib.iron of gen v0.1.0. Do not edit.
+-- iron-stub-borrow: 13
+
+pub object Cell {
+    pub var v: Int
+    //iron:caps none
+    //iron:stamp verified full
+    //iron:changes self{Cell}.v
+    pub init(v: Int) {
+    }
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary writes-shared(c)
+//iron:changes none
+pub func poke(c: shared Cell) {
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary none
+//iron:changes none
+pub func peek(c: shared Cell) -> Int {
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:summary hands(c>result)
+//iron:changes none
+pub func same(c: shared Cell) -> shared Cell {
+}
+'''
+
+
+def handles_library(tool, work):
     bad = []
+    for name, code, racy in (('stub_poke', 'poke(S)', True), ('stub_same', 'val n = same(S)\n    n.v = 1', True),
+                             ('stub_peek', 'println("{peek(S)}")', False), ('stub_new', 'poke(same(Cell_new()))', False)):
+        path = os.path.join(work, name + '.iron')
+        app = ('val S = shared Cell(0)\nfunc Cell_new() -> shared Cell { return shared Cell(1) }\n' +
+               fn('work(k: Int)', '    ' + code + '\n') + 'func main() {\n' + reads('S.v') + loop('work(k)') + WAIT + '}\n')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {HANDLES.count(chr(10))}\n{HANDLES}'
+                    f'-- @file: "app.iron" @line: 1\n{app}')
+        for mode in ('on', 'strict'):
+            _, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path], work)
+            errors = [x for x in out.split('\n') if x.startswith('error')]
+            if racy != bool(errors) or any('E0379' not in e or '`S`' not in e for e in errors):
+                bad.append(f'{name} ({mode}): {errors or out[-300:]}')
+    return bad
+
+
+def library(tool, work):
+    bad = handles_library(tool, work)
     for name, call, racy in (('stub_one_value', 'work(a.xs, a)', True), ('stub_two_values', 'work(a.xs, b)', False)):
         path = os.path.join(work, name + '.iron')
         with open(path, 'w', encoding='utf-8') as f:

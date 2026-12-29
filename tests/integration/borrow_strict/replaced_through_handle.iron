@@ -1,0 +1,64 @@
+-- #3447: the call is given a handle that leads back to `self`, and replaces
+-- the interface value through it.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) {
+        self.n = k
+        self.xs = [k, k, k]
+    }
+    func go(f: shared Desk) -> Int {
+        f.poke()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+    func wr(f: shared Desk) -> Int {
+        f.side = Other()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+    func add(k: Int) -> Int {
+        self.xs.push(k)
+        self.n += k
+        return self.n + self.xs.sum()
+    }
+    func with(f: func() -> Void) -> Int {
+        f()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    init() { self.a = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object Desk {
+    var shape: Shape
+    var side: Shape
+    var next: shared Desk?
+    init() {
+        self.shape = Sq()
+        self.side = Sq()
+        self.next = null
+    }
+    func poke() { self.shape = Other() }
+    func run() -> Int {
+        val k = self.next
+        if k == null { return 0 }
+        if self.shape is Sq { return self.shape.e.go(k) }
+        return -1
+    }
+}
+func main() {
+    val d = shared Desk()
+    d.next = d
+    println("{d.run()}")
+    d.next = null
+}
