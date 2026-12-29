@@ -19040,6 +19040,17 @@ which stand in the parameter list of `__iron_changes_types_<package>`. A
 line that cannot be read is `E0382` (`iron_borrow_structural_stub_check`),
 never "holds nothing": so is a parameter the function does not have.
 
+<!-- unreleased -->
+A clash on a global of another library names the archive that owns it
+(`extern(hidden)in(low)`, borrow format 13, #3767). The word after `in` is
+the suffix of the archive's initialization function. The reader uses it
+to find the declaring stub even if it was renamed. A private global with
+no declaration gets the same symbol as `global(hidden)` in that stub.
+An intermediate library that has no stub for `low` passes the word on.
+A stub that predates the package word can only identify a global by a
+declaration in another stub.
+<!-- /unreleased -->
+
 The lexer keeps 8 KB of a comment, so a long line is written in parts of
 about 7,000 bytes, each a line of its own (`//iron:clashes 1/3 for(..`), cut
 where no type is open (`clashes_write`); the reader joins them
