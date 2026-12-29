@@ -74,7 +74,7 @@ bool iron_sync_type(const Iron_Type *t) {
     const char *filename = t->object.decl->span.filename;
     if (iron_origin_is_library_stub(filename) || iron_stdlib_origin_classify(filename) == 0) return false;
     static const char *const names[] = {
-        "Mutex", "RWLock", "Channel", "Arena", "Pool", "AtomicInt", "AtomicBool",
+        "Mutex", "RWLock", "Channel", "Arena", "Pool", "TaskGroup", "AtomicInt", "AtomicBool",
         "AtomicCell", "MutexGuard", "RWReadGuard", "RWWriteGuard", "Task", NULL
     };
     for (int i = 0; names[i]; i++)

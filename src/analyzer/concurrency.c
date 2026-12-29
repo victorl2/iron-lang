@@ -10,6 +10,8 @@
  *      flagged as potential data races (W0604).
  */
 
+#include "analyzer/typecheck.h"
+#include "hir/stdlib_origin.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/intrinsics.h"
@@ -5475,6 +5477,10 @@ static void aw_consume(ConcurrencyCtx *ctx, Iron_Node *handle, Iron_Node *n,
                        AwaitState *s, AwaitReported **reported) {
     const char *h = expr_ident_name(handle);
     if (!h) return;
+    /* TaskGroup.all and race await each element of the list they are lent
+     * once, between calls of `push` on another list, which this would take
+     * for code that may reorder it (#3348). */
+    if (iron_stdlib_origin_is_stub_file(n->span.filename)) return;
     int own = aw_place_owner(ctx, handle);
     Iron_StrBuf buf = iron_strbuf_create(64);
     aw_place_text(ctx, handle, &buf, own == AW_OWNER_OTHER);
@@ -5546,6 +5552,11 @@ static void aw_arg_may_change(ConcurrencyCtx *ctx, Iron_Node *arg, AwaitState *s
     if (!root) return;
     aw_root_disturbed(ctx, s, root);
     if (arg->kind == IRON_NODE_IDENT) aw_index_changed(ctx, s, root, false);
+}
+
+/* `g.await_within(ms, task)` of a TaskGroup awaits `task` (#3348). */
+static bool group_awaits_argument(const Iron_MethodCallExpr *mc) {
+    return mc->arg_count == 2 && iron_is_task_group_call((const Iron_Node *)mc, "await_within");
 }
 
 /* Code this body does not see runs: a list that belongs to the caller may
@@ -5634,6 +5645,11 @@ static void aw_expr(ConcurrencyCtx *ctx, Iron_Node *n, AwaitState *s,
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
             aw_expr(ctx, mc->object, s, reported);
             if (mc->is_task_take) aw_consume(ctx, mc->object, n, s, reported);
+            if (group_awaits_argument(mc)) {
+                aw_expr(ctx, mc->args[1], s, reported);
+                aw_consume(ctx, mc->args[1], n, s, reported);
+                break;
+            }
             for (int i = 0; i < mc->arg_count; i++) aw_expr(ctx, mc->args[i], s, reported);
             for (int i = 0; i < mc->arg_count; i++) aw_arg_may_change(ctx, mc->args[i], s);
             /* A user method may rearrange caller-owned lists even when its
