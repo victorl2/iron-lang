@@ -137,6 +137,36 @@ as gone. A count that is not `IRON_RC_ENDING` afterwards means that the
 block kept a handle or replaced the one being released, and the program
 stops (`iron_ending_kept_panic`).
 
+**Once the globals are being released** (`iron_ending_any`, only in a program
+whose globals run a `drop` block) an object that a handle in an ended place
+still names is not freed when it ends. Such a place lies in a global or in
+an object kept this way, and its handle goes on naming the object
+(`IRON_HANDLE_LEFT`), so a block that runs later reads an object with empty
+contents. `rc_hold_ended` keeps the count at `IRON_RC_ENDING` and chains the
+object through `drop_fn`; `iron_runtime_shutdown` frees the chain
+(`iron_rc_free_ended`). What the code of a `drop` block makes and lets go of
+is freed at once: `<TypeName>_drop_code` sets the range of the value that is
+ending aside while that code runs. The flag is one for the process,
+since a task that a block starts and awaits may let go of the last handle.
+
+A handle that ended while another one still holds the object owns no share
+of it. The object is noted before the share is given back, since a task may
+release the other one at any moment (`ending_last_share`); the place is noted
+after it (`iron_handle_left`). An assignment of that place, which releases
+what it held, is given a share first (`IRON_ENDED_HANDLES`), and `reverse()`
+of an array of fixed size moves the notes with the handles.
+
+The glue of a cell is `<name>_end`, which releases what the value owns, and
+`<name>_left`, which writes what it leaves. The runtime calls the second once
+the first has returned (`iron_ending_object`). Glue written in C has no such
+function and leaves the bytes of what it released: the runtime zeroes them.
+
+A chain of objects is released one inside the other, so the frames of this
+path are kept as small as those of an ordinary release, and objects whose
+end runs no `drop` block end one after the other from a list
+(`ending_later`): nothing can tell the difference, and a chain in a global
+needs no stack.
+
 ### Atomic-ordering rationale (Rust Arc canonical)
 
 - **Relaxed-inc on retain** (`memory_order_relaxed`): Copies don't observe

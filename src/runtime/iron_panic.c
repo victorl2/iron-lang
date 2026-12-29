@@ -1630,15 +1630,17 @@ static void ending_panic(const char *what, const char *json, const char *more) {
 /* A place of type `type` is about to be assigned (or taken out of). */
 void iron_ending_check(const void *place, size_t size, const char *type) {
     uintptr_t at = (uintptr_t)place;
+    bool gone = iron_rc_in_ended(place, size);   /* (its object ended before) */
     for (size_t i = 0; i < s_ending_len; i++) {
         const EndingValue *v = &s_ending[i];
         bool hit = v->done ? at < v->at + v->size && v->at < at + size
                            : at == v->at && strcmp(v->type, type) == 0;
-        if (hit)
-            ending_panic("value assigned while it was ending", "assigned_while_ending",
-                "  at the end of the program a `drop` block assigned a global, or a part of\n"
-                "  one, whose value is being released or was released before\n");
+        gone = gone || hit;
     }
+    if (gone)
+        ending_panic("value assigned while it was ending", "assigned_while_ending",
+            "  at the end of the program a `drop` block assigned a global, or a part of\n"
+            "  one, whose value is being released or was released before\n");
 }
 
 /* The glue of an object behind a handle ended with a count it did not
