@@ -1,0 +1,27 @@
+// expect: E0208 every build
+// The accounts of each venue are a list in a map. Every turn of a parallel
+// loop renames its own account and reads the name of the next one, which
+// another turn is replacing at the same time.
+nocopy object Account {
+    var name: String
+    init(n: Int) { self.name = "a long enough initial account name {n}" }
+    func rename(k: Int) { self.name = "a long enough replaced account name {k}" }
+    readonly func ok() -> Bool { return self.name.starts_with("a long enough") }
+}
+
+func main() {
+    var venues = Map[String, [Account]]()
+    var row: [Account] = []
+    for j in range(8) { row.push(Account(j)) }
+    venues.put("main", row.take())
+    var bad = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in range(8) parallel {
+        for k in range(20000) {
+            venues.get("main")[i].rename(k)
+            if not venues.get("main")[(i + 1) % 8].ok() { bad[i] = bad[i] + 1 }
+        }
+    }
+    var broken = 0
+    for b in bad { broken += b }
+    println("{broken}")
+}
