@@ -2447,6 +2447,18 @@ if(NOT WIN32)
             LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "copied_array_view_matrix OK")
     endif()
+    # A value moved out of a variable with take() is read from storage of its
+    # own, not from the variable, whatever is assigned to that next (#3830).
+    if(NOT WIN32)
+        add_test(
+            NAME test_taken_value_matrix
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/taken_value_matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/taken_value_matrix -j 4
+        )
+        set_tests_properties(test_taken_value_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "taken_value_matrix OK")
+    endif()
     # A closure that captures a lock, a channel or an arena holds its own
     # reference to it (#2610): what the handle is, how it is bound, how the
     # closure outlives the block of the binding. The computed output, no

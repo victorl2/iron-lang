@@ -1337,6 +1337,28 @@ static void read_is_a_copy(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v) {
     if (def && def->kind == IRON_LIR_PTR_LOAD) def->ptr_load.names_cell = false;
 }
 
+static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v);
+
+/* The value `v` that `take()` moves out of a variable, stored where nothing
+ * else writes, and read from there (#3830). The read of a variable stands for
+ * the variable wherever the address of the value is wanted: an object that
+ * cannot be copied for a call, a receiver, the capture of a task. `take()`
+ * zeroes the variable and the program may assign it again, so the callee read
+ * zeroes, or the next value. A number and a handle are given by value, and
+ * the binding of a `heap` or an arena object holds a handle. */
+static IronLIR_ValueId moved_value_slot(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v, Iron_Span span) {
+    IronLIR_GenSource source = IRON_LIR_GEN_HEAP;
+    if (!value_names_place(ctx, v) || fat_handle_value_source(ctx, v, &source)) return v;
+    Iron_Type *t = ctx->current_func->value_table[v]->type;
+    if (!t || iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_PTR ||
+        t->kind == IRON_TYPE_WEAK_RC || type_is_rc_like(t))
+        return v;
+    IronLIR_ValueId slot = emit_alloca_in_entry(ctx, t, "__taken", span);
+    ctx->current_func->value_table[slot]->alloca.holds_moved = true;
+    iron_lir_store(ctx->current_func, ctx->current_block, slot, v, span);
+    return iron_lir_load(ctx->current_func, ctx->current_block, slot, t, span)->id;
+}
+
 static bool captured_heap_handle(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid);
 
 /* The type of the values the cells of the binding `vid` hold, when it is
@@ -1355,7 +1377,6 @@ static Iron_Type *handle_cell_type(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid) {
 }
 
 static bool type_keeps_array_inline(const Iron_Type *t, Iron_TypeSeen *seen);
-static bool value_names_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId v);
 
 /* A value about to be owned by a new holder (field, element, return
  * value) that has no slot of its own yet: when it was copied out of a
@@ -9402,7 +9423,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             return iron_lir_load(ctx->current_func, ctx->current_block, tmp, type, span)->id;
         }
         /* `x.take()` that moves a value out of its place (#1473): the
-         * value as it is, with no copy, and the place holds nothing. With
+         * value as it is, with no copy, in storage of its own
+         * (moved_value_slot), and the place holds nothing. With
          * no argument the place is a local binding that ends: its storage
          * is zeroed (a stale unchecked pointer to it then reads zeroes, not
          * the value that moved) and its flag, if it has a scope-exit drop,
@@ -9427,6 +9449,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                                       cargs, 1, NULL, span);
                     }
                 }
+                /* (After the check, which asks about the place itself.) */
+                v = moved_value_slot(ctx, v, span);
                 ptrdiff_t tai = hmgeti(ctx->var_alloca_map, tv);
                 if (tai >= 0) {
                     IronLIR_ValueId slot = ctx->var_alloca_map[tai].value;
@@ -9448,7 +9472,7 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 }
                 return v;
             }
-            return v;
+            return moved_value_slot(ctx, v, span);
         }
         /* `$opt_to_string(p, v.to_string())` (hir_lower, #451): an
          * interpolated T? of an object. p is evaluated once; when it is not
