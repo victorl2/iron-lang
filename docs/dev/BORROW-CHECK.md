@@ -3634,7 +3634,18 @@ of a global and of what a call reaches carry the type of the table now
 here either. A local declared with `shared T(..)` is not the object of a
 global `val` declared with one, also when the global has other names
 (`makes_its_object`); before, one copy of the global's handle was enough to
-refuse it, for objects and lists as well.
+refuse it, for objects and lists as well. That needs a `T` from which no
+handle can be reached, which would lead to other objects of the type:
+`leads_to_handle` also follows pointers, which the question about handles
+alone (`iron_borrow_type_shared_objects`) does not. `sole_handle` asks it
+too: an object the global reaches through a pointer (`G.p.c`) was taken for
+none of the global's.
+
+**Refused without a race,** as for objects and lists: a table made by a
+function (`val c = load()`) beside a write of a global of the same type that
+has a second name, and two sides that hold one lock, where the function
+beside the task takes it itself (`locks_at` sees the locks taken around the
+call).
 
 **Not followed.** What a `readonly` method, or a function, reads through a
 handle that lies in the value it is given (`v.size()`, whose body is

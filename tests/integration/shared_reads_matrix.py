@@ -17,6 +17,7 @@ under another one.
             not that of the global: accepted
     other   the task reads a table of another type, made by a call:
             accepted
+    alone   the programs of ALONE: which object a new one is not
 
 Usage: shared_reads_matrix.py IRONC REPOSITORY [--keep DIR] [--race]
 
@@ -64,6 +65,103 @@ WAYS = {
 }
 # A weak handle to a list does not exist (E0300).
 NOT_FOR = {("weak", "L")}
+
+
+SLOT = """object Slot {
+    var c: shared Node?
+    init() { self.c = null }
+}
+object Node {
+    var n: Int
+    val p: *Slot
+    init(p: *Slot) {
+        self.n = 0
+        self.p = p
+    }
+}
+var S = Slot()
+val G = shared Node(S)
+"""
+READER = """    val t = spawn("t") {
+        var s = 0
+        for i in range(4) { s += %s }
+        return s
+    }
+    change()  -- CELL c
+    println("{await t >= 0}")
+"""
+# name: (does it race, the program)
+ALONE = {
+    # The object a local makes is reached from the global through a pointer.
+    "pointer_to_a_handle": (True, SLOT + """func change() {
+    val c = G.p.c
+    if c != null { for i in range(4) { c.n = i } }
+}
+func main() {
+    val z = G
+    println("{z.n}")
+    val a = shared Node(S)
+    S.c = a
+""" + READER % "a.n" + "}\n"),
+    "pointer_to_a_handle_one_name": (True, SLOT + """func poke(x: shared Node) {
+    val c = x.p.c
+    if c != null { for i in range(4) { c.n = i } }
+}
+func change() { poke(G) }
+func main() {
+    val a = shared Node(S)
+    S.c = a
+""" + READER % "a.n" + "}\n"),
+    "pointer_in_a_table": (True, """object Slot {
+    var c: shared Map[Int, *Slot]?
+    init() { self.c = null }
+}
+var S = Slot()
+val G = shared Map[Int, *Slot]()
+func change() {
+    val h = G
+    val c = h.get(0).c
+    if c != null { for i in range(4) { c.put(i, S) } }
+}
+func main() {
+    G.put(0, S)
+    val a = shared Map[Int, *Slot]()
+    S.c = a
+""" + READER % "a.len()" + "}\n"),
+    # A pointer that leads to no handle.
+    "pointer_to_a_number": (False, """object Node {
+    var n: Int
+    val p: *Int
+    init(p: *Int) {
+        self.n = 0
+        self.p = p
+    }
+}
+var S = 1
+val G = shared Node(S)
+func change() {
+    val h = G
+    for i in range(4) { h.n = i }
+}
+func main() {
+    val a = shared Node(S)
+""" + READER % "a.n" + "}\n"),
+    # A `for` over the global gives its handle no other name.
+    "loop_over_the_global": (False, """val G = shared Set[Int]()
+func change() { for i in range(4) { G.add(i) } }
+func made() -> shared Set[Int] {
+    val s = shared Set[Int]()
+    s.add(1)
+    return s
+}
+func main() {
+    val a = made()
+""" + READER % "a.len()" + """    var n = 0
+    for x in G { n += x }
+    println("{n}")
+}
+"""),
+}
 
 
 def put(text, name):
@@ -126,8 +224,22 @@ def other_types(how):
     return out + "func main() {\n    cell_map()\n    cell_set()\n}\n", ["map", "set"]
 
 
+def alone(ironc, work, name):
+    races, text = ALONE[name]
+    path = methods.write(work, "alone_" + name, text)
+    wrong = []
+    for mode in methods.MODES:
+        found, out = methods.refused(ironc, path, mode)
+        want = {methods.cells_of(text)["c"][0]: {"E0379"}} if races and mode != methods.OFF else {}
+        if found != want:
+            wrong.append(f"alone {name} {mode[0]}: got {found}, not {want}\n{out[:1200]}")
+    return wrong, len(methods.MODES)
+
+
 def check(ironc, work, job, table):
     kind, how, way, when = job
+    if when == "alone":
+        return alone(ironc, work, how)
     text, names = other_types(how) if when == "other" else program(kind, how, way, when, table)
     name = "_".join(job)
     path = methods.write(work, name, text)
@@ -196,6 +308,7 @@ def main():
             and not (when == "fresh" and way not in ("local", "second", "in_task"))
             and not (when == "after" and way.startswith("call") and how == "direct")]
     jobs += [("tables", how, "result", "other") for how in ("direct", "renamed")]
+    jobs += [("tables", name, "", "alone") for name in ALONE]
     with tempfile.TemporaryDirectory() as work:
         if "--keep" in sys.argv:
             work = os.path.abspath(sys.argv[sys.argv.index("--keep") + 1])

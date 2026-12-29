@@ -1528,7 +1528,7 @@ typedef struct {
 } Copies;
 
 /* Every use of a global's name but one that reaches into what it holds may
- * give its handle another name: `g.f`, and `g.m()` of a method of the
+ * give its handle another name: `g.f`, a `for` over it, and `g.m()` of a method of the
  * object, written or built in, which has no handle to it. */
 static bool copies_visit(Iron_Visitor *v, Iron_Node *n) {
     Copies *k = v->ctx;
@@ -1544,6 +1544,7 @@ static bool copies_visit(Iron_Visitor *v, Iron_Node *n) {
         if (target && target->kind == IRON_NODE_METHOD_DECL) return true;
         if (iron_loan_rc_table_call(parent, n)) return true;
     }
+    if (parent && parent->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)parent)->iterable == n) return true;
     hmput(k->c->copied, iron_borrow_global_key(sym->decl_node, sym->name), 1);
     return true;
 }
@@ -1563,10 +1564,73 @@ static const Iron_Node *global_init(const Iron_ValDecl *vd, const char *name) {
     return NULL;
 }
 
+static bool fields_lead_to_handle(Lent *c, const Iron_ObjectDecl *od, bool functions, const void ***seen,
+                                  int depth);
+
+/* May a value of this type lead to a handle: hold one, or a pointer to
+ * something that does? What is not known counts, and so does a function
+ * value unless `functions` says that its captures were asked about. */
+static bool leads_to_handle(Lent *c, const Iron_Type *t, bool functions, const void ***seen, int depth) {
+    t = bare(t);
+    if (!t || depth > 64) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_BOOL: case IRON_TYPE_STRING: case IRON_TYPE_VOID: return false;
+        case IRON_TYPE_FUNC:  return !functions;
+        case IRON_TYPE_PTR:   return leads_to_handle(c, t->ptr.pointee, functions, seen, depth + 1);
+        case IRON_TYPE_VIEW:  return leads_to_handle(c, t->view.elem, functions, seen, depth + 1);
+        case IRON_TYPE_ARRAY: return leads_to_handle(c, t->array.elem, functions, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (leads_to_handle(c, t->tuple.elem_types[i], functions, seen, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM: {
+            const Iron_EnumDecl *ed = t->enu.decl;
+            for (int v = 0; ed && t->enu.variant_payload_types && v < ed->variant_count; v++) {
+                const Iron_EnumVariant *ev = (const Iron_EnumVariant *)ed->variants[v];
+                for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+                    if (leads_to_handle(c, t->enu.variant_payload_types[v][k], functions, seen, depth + 1))
+                        return true;
+            }
+            return false;
+        }
+        case IRON_TYPE_OBJECT: {
+            const Iron_ObjectDecl *od = t->object.decl;
+            if (!od) return true;
+            if (t->object.elem && leads_to_handle(c, t->object.elem, functions, seen, depth + 1)) return true;
+            if (t->object.elem2 && leads_to_handle(c, t->object.elem2, functions, seen, depth + 1)) return true;
+            if (iron_sync_type(t) || named(t, "Map") || named(t, "Set")) return false;
+            return fields_lead_to_handle(c, od, functions, seen, depth);
+        }
+        case IRON_TYPE_INTERFACE: {
+            if (!t->interface.decl || !t->interface.decl->name) return true;
+            if (!c->methods) c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+            int count = 0;
+            Iron_ObjectDecl **impls = iron_method_index_implementors(c->methods, t->interface.decl->name, &count);
+            for (int i = 0; i < count; i++)
+                if (impls[i] && fields_lead_to_handle(c, impls[i], functions, seen, depth)) return true;
+            return false;
+        }
+        default: return !iron_type_is_numeric(t);
+    }
+}
+
+static bool fields_lead_to_handle(Lent *c, const Iron_ObjectDecl *od, bool functions, const void ***seen,
+                                  int depth) {
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == (const void *)od) return false;   /* (asked further out) */
+    arrput(*seen, (const void *)od);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        const Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type : f->field_type_cached) : NULL;
+        if (f && leads_to_handle(c, ft, functions, seen, depth + 1)) return true;
+    }
+    return false;
+}
+
 /* Is the object of the global of `p` one that its declaration makes, and
- * the only one the global reaches? `val g = shared T(..)`, where no part of
- * a `T` is a handle. */
-static bool makes_its_object(Lent *c, const Place *p) {
+ * the only one the global reaches? `val g = shared T(..)`, where nothing in
+ * a `T` leads to a handle. */
+static bool makes_its_object(Lent *c, const Place *p, bool functions) {
     const Iron_ValDecl *vd = (const Iron_ValDecl *)p->global;
     if (!vd || vd->kind != IRON_NODE_VAL_DECL) return false;
     if (vd->span.filename && iron_borrow_is_library_stub(vd->span.filename)) return false;
@@ -1576,7 +1640,9 @@ static bool makes_its_object(Lent *c, const Place *p) {
     Iron_SharedObject *inner = NULL;
     hidden_on(c);
     iron_borrow_type_shared_objects(behind(t), &inner);
-    bool holds = arrlen(inner) > 0;
+    const void **seen = NULL;
+    bool holds = arrlen(inner) > 0 || leads_to_handle(c, behind(t), functions, &seen, 0);
+    arrfree(seen);
     arrfree(inner);
     return !holds;
 }
@@ -1585,7 +1651,7 @@ static bool makes_its_object(Lent *c, const Place *p) {
  * it and whose handle nothing copies. A `pub` one may be copied by a
  * program that uses the library. */
 static bool sole_handle(Lent *c, const Place *p) {
-    if (!makes_its_object(c, p) || ((const Iron_ValDecl *)p->global)->is_pub) return false;
+    if (!makes_its_object(c, p, true) || ((const Iron_ValDecl *)p->global)->is_pub) return false;
     if (!c->copied_built) {
         c->copied_built = true;
         Copies k = { c, NULL };
@@ -1604,7 +1670,7 @@ static bool sole_handle(Lent *c, const Place *p) {
  * was declared with an object it makes. */
 static bool other_object(Lent *c, const Place *a, const Place *b) {
     if (!a->global || !b->by_handle || b->unnamed || global_of(b) == global_of(a)) return false;
-    return b->fresh ? makes_its_object(c, a) : sole_handle(c, a);
+    return (b->fresh && makes_its_object(c, a, false)) || sole_handle(c, a);
 }
 
 static bool one_root(Lent *c, const Place *a, const Place *b) {
