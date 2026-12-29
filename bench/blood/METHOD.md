@@ -68,6 +68,7 @@ it, which was true then. The others are `runtime-c`:
 | Workload | Where the time goes |
 |---|---|
 | `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
+| `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
 code written in Iron does, and are not to be the headline of their suite.
@@ -97,6 +98,22 @@ shows and fails the gate.
 Instructions and cycles are of user mode on Linux and of user and kernel mode
 together on macOS, where the kernel keeps one count per process. They compare
 the programs of one receipt, not two receipts of different systems.
+
+## The scheduler suite
+
+Its programs use eight threads and print their own time, from the first task
+to the last, with the number of operations and a checksum. So `threads.py`
+runs them and not `bbench`, which pins a program to one processor and compares
+every byte: it checks that all programs did the same operations with the same
+checksum, in every run, and takes the time they print. The order, the warm-up
+and the rounds are those of the other suites. The instructions and cycles are
+of the whole process with all its threads, on both kinds of cores where the
+processor has two. `p99` is what the workload measures one by one: how late a
+task woke, or how long a submit took.
+
+There is no receipt of this suite yet: the gate "pinned to one processor" has
+no counterpart for eight threads. A table is indicative, and on a machine with
+other work the times say little; the instructions are steadier.
 
 ## Receipts
 

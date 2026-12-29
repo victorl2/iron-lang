@@ -3,7 +3,7 @@
 [Blood](https://blood-lang.org) is a systems language that publishes
 benchmarks of its standard library and tools. These are the ones it features
 most, with an Iron program for each: the same input, the same work, one
-thread, and the same bytes printed. The figures are the receipts in
+thread (eight for the scheduler), and the same bytes printed. The figures are the receipts in
 `results/`, [METHOD.md](METHOD.md) says how they are taken, and
 [RESULTS.md](RESULTS.md) has the notes of earlier runs.
 
@@ -37,6 +37,7 @@ for Linux x86-64
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
+| scheduler | `benches/scheduler`, `s1` to `s6`, `r1` to `r4` and `steady`: tasks, trees of tasks, locks, channels, sockets and timers on eight threads, against Go, C with pthreads and Rust | `scheduler.iron`, `spawn`, `Pool`, `Channel`, `Mutex` |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
 own runs. Iron's are built with `ironc build --release` and written the plain
@@ -68,6 +69,13 @@ way, with the standard library where it has the piece.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
+- **Scheduler.** The tasks of Go and Blood are not threads of the system, and
+  Iron's are: a task that sleeps or waits for a socket or a channel has a
+  thread of its own (`spawn`), as in the C program, and tasks that compute run
+  on a `Pool` of eight workers. Iron has no way to wait for many sockets at
+  once, so `r1` has a thread for each of its 256 connections. The parts of
+  Blood's suite that limit a control group (`t1` to `t6`) are left out. The
+  suite runs on Linux and also needs Go and cargo.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 
@@ -86,7 +94,8 @@ and the two web targets do not produce the same kind of module.
 ## Files
 
 `suites.py` lists the programs and the commands of every suite; `capture.py`
-runs them and prints the tables or writes the receipts; `stats.py` and
+runs them and prints the tables or writes the receipts, with `threads.py` for
+the programs that use eight threads; `stats.py` and
 `gates.py` hold what it computes, and `validate_receipts.py` checks it.
 `gen_corpus.py` writes the log and the records of Blood's command-line suite
 (`cli-suite-corpus-v3`), byte for byte.
