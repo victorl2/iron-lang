@@ -6131,7 +6131,9 @@ may be used and released under `if not first`. Whether such a binding is null
 counts too. The second test may be written another way: `x == y` and `x != y`
 are opposites, and so are `x < y` and `x >= y` between integers. Between
 floats `x < y` and `x >= y` are not, since both are false for a NaN. A
-condition over a `var`, a field or a call says nothing about its next test.
+local `var` counts while it is not assigned between the tests, if the function
+only assigns it and reads it: does not give it to a function, a method or a
+closure. A condition over a field or a call says nothing about its next test.
 
 ```iron
 object Item {

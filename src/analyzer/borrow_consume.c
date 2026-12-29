@@ -1075,6 +1075,8 @@ static void cs_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_ASSIGN) {
         Iron_AssignStmt *a = (Iron_AssignStmt *)n;
         if (!a->target) return;
+        iron_path_facts_declared(&c->conds, path_facts(c, state), c->words,
+                                 iron_flow_ident_binding(a->target));
         memset(set_of(c, state, CALL_END), 0, sizeof(uint64_t) * (size_t)c->words);
         if (a->target->kind != IRON_NODE_IDENT) {
             /* A write through a field or an index: it may reach any slot. */
@@ -1609,6 +1611,8 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         memset(c.capturer, 0, sizeof(void *) * (size_t)n);
         memset(c.reported, 0, sizeof(uint64_t) * (size_t)c.words);
         iron_path_conditions_plan(&c.conds, root, c.table);
+        if (iron_path_facts_words(&c.conds, c.words) > CONSUME_CONDITION_WORDS + 1)
+            c.conds.count = c.conds.unassigned;
         if (iron_path_facts_words(&c.conds, c.words) > CONSUME_CONDITION_WORDS + 1) c.conds.count = 0;
         Iron_FlowClient client = { &c, sizeof(uint64_t) * state_words(&c),
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,

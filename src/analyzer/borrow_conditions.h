@@ -25,6 +25,7 @@
 typedef struct {
     const Iron_Node *cond[IRON_PATH_CONDITIONS_MAX];
     int              count;
+    int              unassigned;   /* the first ones: over no `var` */
 } Iron_PathConditions;
 
 /* The conditions the `if`s of `root` test more than once and whose value
@@ -36,7 +37,13 @@ typedef struct {
  * integers), are one condition. No such binding can be
  * assigned, given to a `var` parameter or written through a pointer; one
  * that is declared again (the next turn of a loop) asks a new question
- * (iron_path_conditions_declared). */
+ * (iron_path_conditions_declared).
+ *
+ * A local `var` counts too when only assignments change it: no pointer to
+ * it is made, no function, closure or task gets it. A client must then
+ * call the `declared` function at each assignment to a name as well. Such
+ * conditions come last, so that a client short of room can give them up
+ * first (`count = unassigned`). */
 void iron_path_conditions_plan(Iron_PathConditions *out, Iron_Node *root,
                                const Iron_FlowBindings *table);
 
@@ -47,7 +54,8 @@ uint32_t iron_path_conditions_decided(const Iron_PathConditions *p, const Iron_N
                                       bool truth);
 
 /* The literals of the conditions that name `binding`, one bit each: what
- * was known of them is to be forgotten where the binding is declared. */
+ * was known of them is to be forgotten where the binding is declared or
+ * assigned. */
 uint32_t iron_path_conditions_declared(const Iron_PathConditions *p, Iron_FlowBinding binding);
 
 /* ── Facts of a path ─────────────────────────────────────────────────────── */
@@ -69,7 +77,8 @@ void iron_path_facts_made(const Iron_PathConditions *p, uint64_t *facts, int wor
 void iron_path_facts_hold(const Iron_PathConditions *p, uint64_t *facts, int words,
                           uint32_t holds, uint64_t *some, uint64_t *all);
 
-/* The binding is declared: a condition that names it is a new question. */
+/* The binding is declared or assigned: a condition that names it is a new
+ * question. */
 void iron_path_facts_declared(const Iron_PathConditions *p, uint64_t *facts, int words,
                               Iron_FlowBinding binding);
 
