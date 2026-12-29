@@ -129,6 +129,8 @@ typedef struct {
     bool                        changed;
 } Handles;
 
+static int slot_of(const Handles *h, const Iron_Symbol *sym);
+
 static const Iron_Type *type_of(const Iron_Node *e) {
     return e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
 }
@@ -386,6 +388,11 @@ static bool behind_handle(const Iron_Node *place) {
     return through_handle(place);
 }
 
+static bool is_binding(const Iron_Node *e) {
+    while (e && e->kind == IRON_NODE_UNARY) e = ((const Iron_UnaryExpr *)e)->operand;
+    return e && e->kind == IRON_NODE_IDENT;
+}
+
 /* The place is a binding, or a field of one. */
 static bool root_of_field(const Iron_Node *place) {
     while (place && place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
@@ -432,13 +439,6 @@ static bool is_var_param(const Iron_Node *decl, int i) {
     return i >= 0 && i < count && params[i] && params[i]->kind == IRON_NODE_PARAM &&
            ((const Iron_Param *)params[i])->is_var;
 }
-
-static bool is_binding(const Iron_Node *e) {
-    while (e && e->kind == IRON_NODE_UNARY) e = ((const Iron_UnaryExpr *)e)->operand;
-    return e && e->kind == IRON_NODE_IDENT;
-}
-
-static int slot_of(const Handles *h, const Iron_Symbol *sym);
 
 static void call_values(Handles *h, const Iron_Node *n) {
     Call c;
@@ -1168,6 +1168,15 @@ static void written(Handles *h) {
     }
 }
 
+/* A built-in method that writes the element it is told, or hands out a view
+ * to write any: two turns may each have their own. */
+static bool writes_an_element(const char *m) {
+    static const char *const names[] = { "set", "set_unchecked", "view_mut", "spare", NULL };
+    for (int i = 0; m && names[i]; i++)
+        if (strcmp(m, names[i]) == 0) return true;
+    return false;
+}
+
 /* `fixed`: what writes it writes the same part of it each time. */
 static void write_storage(Handles *h, const Iron_Node *e, bool fixed) {
     begin(h, object_behind(type_of(e)));
@@ -1200,8 +1209,13 @@ static void write_place(Handles *h, const Iron_Node *place, bool fixed) {
     written(h);
 }
 
+static void write_given(Handles *h, const Iron_Node *e, uint8_t shared, const Iron_BorrowParamSummary *p);
+
+/* By code that is not known. */
+static void write_shared(Handles *h, const Iron_Node *e, uint8_t shared) { write_given(h, e, shared, NULL); }
+
 /* `p`: the parameter it is given to, or NULL for one that is not known. */
-static void write_shared(Handles *h, const Iron_Node *e, uint8_t shared, const Iron_BorrowParamSummary *p) {
+static void write_given(Handles *h, const Iron_Node *e, uint8_t shared, const Iron_BorrowParamSummary *p) {
     if ((shared & IRON_BORROW_SHARED_OWN) && is_handle(type_of(e))) {
         begin(h, object_behind(type_of(e)));
         h->way.fixed = p && (p->fixed & IRON_BORROW_FIXED_OWN);
@@ -1223,15 +1237,6 @@ static void write_shared(Handles *h, const Iron_Node *e, uint8_t shared, const I
             if (!h->found[i].fixed) arrdel(h->found, i);
         written(h);
     }
-}
-
-/* A built-in method that writes the element it is told, or hands out a view
- * to write any: two turns may each have their own. */
-static bool writes_an_element(const char *m) {
-    static const char *const names[] = { "set", "set_unchecked", "view_mut", "spare", NULL };
-    for (int i = 0; m && names[i]; i++)
-        if (strcmp(m, names[i]) == 0) return true;
-    return false;
 }
 
 static void call_writes(Handles *h, const Iron_Node *n) {
@@ -1258,7 +1263,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
         else if ((iron_borrow_summary_writes_slot(c.s, slot) || p->changes) && !orders(type_of(x)))
             write_storage(h, x, (p->fixed & IRON_BORROW_FIXED_STORAGE) ||
                                     (i < recv && iron_native_method_changes_self(c.decl)));
-        if (p->shared_writes) write_shared(h, x, p->shared_writes, p);
+        if (p->shared_writes) write_given(h, x, p->shared_writes, p);
     }
     /* State that native code keeps for `self` is one place (#2446). The
      * change itself is recorded with the loans. */
@@ -1281,7 +1286,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
             writes = writes || s->params[k].shared_writes || s->params[k].writes || s->params[k].changes;
         for (ptrdiff_t i = 0; writes && i < count; i++)
             if (i != f && !orders(type_of(c.args[i].expr)))
-                write_shared(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN, NULL);
+                write_shared(h, c.args[i].expr, IRON_BORROW_SHARED_WITHIN);
     }
     arrfree(c.args);
 }

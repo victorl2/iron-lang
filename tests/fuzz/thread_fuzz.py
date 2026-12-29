@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--renamed] [--owned] [--pointers]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--renamed] [--owned] [--pointers] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -2626,7 +2626,7 @@ def cases(ironc, outdir, handles=False):
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'OWNED', 'RENAMED')
+             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2677,6 +2677,9 @@ SUITE = [
     (('TURNS',), {'parallel': True}, 300, 'plain'),
     (('TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     (('TURNS', 'DEFAULT', 'WRAPPED'), {'parallel': True}, 300, 'unmarked'),
+    # #3788: the function a turn runs writes the global under another name.
+    (('RENAMED', 'TURNS'), {'parallel': True}, 300, 'plain'),
+    (('RENAMED', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2329: a list under a second name: a pointer, a row in place.
     (('POINTERS',), {}, 300, 'plain'),
     (('POINTERS',), {'parallel': True}, 300, 'plain'),
@@ -2711,10 +2714,8 @@ SUITE = [
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
     (('OWNED', 'WRAPPED'), {'parallel': True}, 200, 'plain'),
-    # #3788: the function a turn runs writes the global under another name.
-    (('RENAMED', 'TURNS'), {'parallel': True}, 300, 'plain'),
-    (('RENAMED', 'TURNS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
+SUITE_ENV += ('RENAMED',)
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).

@@ -6071,6 +6071,25 @@ static void turn_ident(Ctx *c, const Iron_Node *node) {
     t->ordered = true;
 }
 
+/* The globals a function a turn runs writes under another name, where every
+ * turn has the same object (#3788). One that may hold a lock is passed over:
+ * its lock could be the one that orders them. */
+static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary *s, const char *who,
+                                const char *act, const char *name, const char *here) {
+    char in[240], msg[800];
+    Iron_Span none;
+    memset(&none, 0, sizeof(none));
+    for (int i = 0; i < s->changed_global_count; i++) {
+        const Iron_BorrowGlobal *g = &s->changed_globals[i];
+        if (!g->decl || !g->renamed || !g->fixed || !type_lock_free(c, global_type(g->decl, g->name))) continue;
+        in[0] = '\0';
+        if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
+        snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s`%s without a lock", who, act, g->name, in);
+        turn_found(c, global_key(g->decl, g->name), call->span, msg, here, none, NULL,
+                   "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+    }
+}
+
 /* A function a turn runs, by its summary. */
 static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
                         const Iron_BorrowSummary *s, const char *who, const char *act,
@@ -6107,11 +6126,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (!g->decl || (pass == 2 && summary_writes_too(s, g))) continue;
-            /* Under another name: only where every turn has the same object,
-             * and no lock in it could be the one that orders them (#3788). */
-            if (pass == 2 && g->renamed && (!g->fixed || !type_lock_free(c, global_type(g->decl, g->name))))
-                continue;
+            if (!g->decl || (pass == 2 && (g->renamed || summary_writes_too(s, g)))) continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
@@ -6141,6 +6156,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
                        "a turn writes its own element here", TURN_OWN_HELP);
         }
     }
+    turn_callee_renamed(c, call, s, who, act, name, here);
 }
 
 /* The globals whose own element a turn writes: `G[i] = v`, `i` the
