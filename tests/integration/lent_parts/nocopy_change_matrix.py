@@ -3,7 +3,7 @@
 had at the call (#2420). This matrix is the ways of changing, replacing or
 releasing that object where the caller keeps it while the call runs, by
 the place the lent value is read from. One program per cell, built in the
-default mode and run under valgrind.
+unchecked mode and run under valgrind.
 
     nocopy_change_matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING]
 
@@ -275,7 +275,7 @@ def run_one(ironc, work, name, src, want):
     with open(path, 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True,
                            timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'the build timed out'

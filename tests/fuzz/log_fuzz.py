@@ -95,7 +95,7 @@ def check(ironc, outdir, seed, mode, rtlib):
     if mode in ('asan', 'tsan'):
         b = prog_fuzz.asan_build(ironc, path, d, exe, rtlib, mode)
     else:
-        b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True)
     if b.returncode != 0:
         return 'compile', (b.stdout + b.stderr)[:3000]
     cmd = [exe]

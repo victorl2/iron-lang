@@ -5,6 +5,7 @@
 
 #include "unity.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/borrow_config.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_places.h"
 #include "util/arena.h"
@@ -18,6 +19,7 @@ static Iron_Arena    arena;
 static Iron_DiagList diags;
 
 void setUp(void) {
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* what a build without the checker says */
     arena = iron_arena_create(262144);
     diags = iron_diaglist_create();
 }

@@ -95,6 +95,7 @@ pub func mysql_error_text(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(_, _, message) -> message
         MysqlError.Network(_, _, message, _) -> message
+        MysqlError.Cancelled(_) -> "the request was stopped"
         MysqlError.Tls(tls, _) -> tls_error_text(tls)
         MysqlError.Protocol(message) -> message
         MysqlError.PacketTooLarge(size, limit) -> "a packet of {size} bytes from the server exceeds max_allowed_packet ({limit})"
@@ -122,6 +123,7 @@ pub func mysql_error_text(e: MysqlError) -> String {
 pub func db_status(e: MysqlError) -> Int {
     return match e {
         MysqlError.Network(_, _, _, _) -> 503
+        MysqlError.Cancelled(_) -> 503
         MysqlError.Tls(_, _) -> 503
         MysqlError.Protocol(_) -> 503
         MysqlError.PacketTooLarge(_, _) -> 503
@@ -567,25 +569,32 @@ pub func category_report(db: shared MysqlPool, window_s: Int) -> Result[[Categor
 -- one result, computed by one of them; while it recomputes, the others get
 -- the previous result.
 pub object ReportCache {
-    val lock: Mutex[Int]
     val ttl_ms: Int
+    val slot: Mutex[shared ReportSlot]
+
+    pub init(ttl_ms: Int) {
+        self.ttl_ms = ttl_ms
+        self.slot = Mutex(shared ReportSlot())
+    }
+
+    pub readonly func size() -> Int {
+        val g = self.slot.lock()
+        return g.get().rows.len()
+    }
+}
+
+-- The last result, and whether somebody is computing the next one.
+object ReportSlot {
     var window: Int
     var at: Int
     var rows: [CategoryRow]
     var computing: Bool
 
-    pub init(ttl_ms: Int) {
-        self.lock = Mutex(0)
-        self.ttl_ms = ttl_ms
+    init() {
         self.window = 0
         self.at = 0
         self.rows = []
         self.computing = false
-    }
-
-    pub readonly func size() -> Int {
-        val g = self.lock.lock()
-        return self.rows.len()
     }
 }
 
@@ -597,30 +606,32 @@ pub func cached_report(cache: shared ReportCache, db: shared MysqlPool, window_s
     while true {
         var compute = false
         if true {
-            val g = cache.lock.lock()
+            val g = cache.slot.lock()
+            val slot = g.get()
             val now = Time.now_ms()
-            val have = cache.at > 0 and cache.window == window_s
-            if have and now - cache.at < cache.ttl_ms {
-                return Result.Ok(cache.rows.copy())
+            val have = slot.at > 0 and slot.window == window_s
+            if have and now - slot.at < cache.ttl_ms {
+                return Result.Ok(slot.rows.copy())
             }
-            if not cache.computing or waited >= 10000 {
-                cache.computing = true
+            if not slot.computing or waited >= 10000 {
+                slot.computing = true
                 compute = true
             } elif have {
                 -- Someone is recomputing: answer from the previous result
                 -- rather than holding this thread until it is done.
-                return Result.Ok(cache.rows.copy())
+                return Result.Ok(slot.rows.copy())
             }
         }
         if compute {
             val r = category_report(db, window_s)
-            val g = cache.lock.lock()
-            cache.computing = false
+            val g = cache.slot.lock()
+            val slot = g.get()
+            slot.computing = false
             match r {
                 Result.Ok(rows) -> {
-                    cache.rows = rows.copy()
-                    cache.window = window_s
-                    cache.at = Time.now_ms()
+                    slot.rows = rows.copy()
+                    slot.window = window_s
+                    slot.at = Time.now_ms()
                 }
                 Result.Err(_) -> {}
             }

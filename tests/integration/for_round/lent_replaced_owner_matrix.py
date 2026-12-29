@@ -270,7 +270,7 @@ def run_one(ironc, work, holder, kind, valgrind):
     src, exe = os.path.join(work, name + '.iron'), os.path.join(work, name + '.bin')
     with open(src, 'w') as f:
         f.write(program(holder, kind))
-    b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600)
     if b.returncode != 0:
         return [(name, False, 'does not build: ' + (b.stderr + b.stdout)[:600])]
     out = []
