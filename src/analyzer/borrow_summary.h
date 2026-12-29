@@ -48,6 +48,21 @@ typedef enum {
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
 #define IRON_BORROW_HANDS_SLOTS     61
+/* The steps kept of a place that is read through a handle, and the places
+ * kept of one parameter: past either, anything beneath. */
+#define IRON_BORROW_READ_ITEM  "[]"
+#define IRON_BORROW_READ_STEPS 4
+#define IRON_BORROW_READ_MAX   16
+
+/* The objects behind `shared` handles that a function may read, each by the
+ * way from a value to the handle (#3852): `` for the handle it is, `m`,
+ * `book.levels`, `xs.[]` for one in it. `m.*` is any handle at the end of
+ * the way or beneath, `m.*Cell` one of those to an object of that name.
+ * Sorted, none covered by another. */
+typedef struct {
+    const char *const *list;
+    int                count;
+} Iron_BorrowWays;
 
 typedef struct Iron_BorrowParamSummary {
     const char *name;         /* `self` for the receiver */
@@ -104,6 +119,10 @@ typedef struct Iron_BorrowParamSummary {
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
+    /* What is read through the handles in it (borrow_handles.c). The thread
+     * rule's alone. In the hint syntax `reads-shared(a)` for the handle it
+     * is and `reads-within(a.m)` for one in it. */
+    Iron_BorrowWays reads;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -141,6 +160,8 @@ typedef struct Iron_BorrowGlobal {
     bool             renamed;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
+    /* In `through_globals`: the objects read through its handles. */
+    Iron_BorrowWays  reads;
 } Iron_BorrowGlobal;
 
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
@@ -199,6 +220,12 @@ typedef struct Iron_BorrowSummary {
      * `globals(o: g)` for the first and `globals(h: g)` for the others. */
     const Iron_BorrowGlobal *handed_globals;
     int                      handed_global_count;
+    /* Globals through a handle of which an object is read, by the function
+     * or what it calls: the object may have another name, which a write of
+     * it by another function has (#3852). The thread rule's alone. In the
+     * hint syntax `globals(t: g g.m)`. */
+    const Iron_BorrowGlobal *through_globals;
+    int                      through_global_count;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
@@ -228,6 +255,12 @@ typedef struct Iron_BorrowSummary {
      * of a parallel `for` in a default build reads it: such a function
      * may take a lock that orders the turns (#2325). */
     bool                     calls_foreign;
+    /* The signature of an interface method, when every method it can run is
+     * in view: the program has a `main`, the interface and the types that
+     * implement it are its own, and each of their methods has a body here.
+     * The summary is then what those methods do, and the call is not one
+     * of code that is not shown (#2445). */
+    bool                     all_in_view;
     /* It must run on the main thread, itself or through what it calls
      * outside a closure or a task of its own: the label of the function
      * that says so (`Window.init`), NULL when it runs anywhere. A library
@@ -315,6 +348,12 @@ int iron_borrow_summary_slot(const Iron_BorrowSummary *s, const Iron_Node *calle
 /* The facts of one slot; those of the default when `s` is NULL or the slot
  * is out of range. Never NULL. */
 const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummary *s, int slot);
+
+/* Adds a way; false when it is covered already. */
+bool iron_borrow_ways_add(Iron_BorrowWays *ways, const char *way, Iron_Arena *arena);
+/* The same of a global (`through_globals`). */
+bool iron_borrow_summary_read_through(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                      const char *way, Iron_Arena *arena);
 
 /* May the loans of slot `from` end up in something reached from slot `to`? */
 bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);
@@ -548,16 +587,14 @@ const Iron_Node *iron_borrow_called_lambda(const Iron_Node *callee);
  * call that names its function itself. */
 const Iron_Node *iron_borrow_bound_callee(const Iron_Node *call);
 const Iron_Node *iron_borrow_call_target(const Iron_BorrowSummaries *table, const Iron_Node *n);
-/* Does the method change the list, the map or the set it is called on:
- * its elements or entries, in place or by adding and removing them? One
- * list for the thread rule's writes and for what a summary records as a
- * write of the receiver (#2325). */
-bool iron_borrow_collection_method_changes(const struct Iron_Type *t, const char *method);
 /* Is the declaration code that is not in view and may take a lock: code
  * that is not Iron and not the standard library's runtime (an `extern
  * func`, a function or method of a library's `.iron-stub`), or one of the
  * standard library's atomic operations on a bare handle (#2325)? */
-bool iron_borrow_callee_foreign(const Iron_Node *decl);
+bool iron_borrow_callee_foreign(const Iron_BorrowSummary *s, const Iron_Node *decl);
+/* Has the program a `main`? Then every type of it is in view; a library's
+ * interface may be implemented by the program that uses it. */
+bool iron_borrow_whole_program(const Iron_Program *program);
 
 /* The method `type_name.method_name`, or the signature of that name in the
  * interface `type_name`; NULL when there is none. */

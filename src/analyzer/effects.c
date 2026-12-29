@@ -10,7 +10,7 @@
 #include "analyzer/method_index.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
-#include "analyzer/borrow_builtins.h"
+#include "analyzer/borrow_receiver.h"
 #include "vendor/stb_ds.h"
 
 #include <stdatomic.h>
@@ -543,50 +543,22 @@ static Iron_Node *call_receiver_of(Iron_MethodCallExpr *mc, const Iron_Node *tar
     return mc->object;
 }
 
-/* May the call change the value `recv` it is made on? A method of the
- * program says so by its tier, an interface method with no tier by the
- * tiers of its implementations (as E0235 has it); a list, a map, a set
- * and a `StringBuilder` by the operation. */
+/* May the call change the value `recv` it is made on (borrow_receiver.h)? A
+ * handle is taken by its method's tier alone: what it shares is no storage
+ * of the global. */
 static bool receiver_may_change(EffCtx *c, Iron_MethodCallExpr *mc, Iron_Node *recv,
                                 const Iron_Node *target) {
     if (!recv || !mc->method) return false;
     const Iron_Type *t = ((Iron_ExprNode *)recv)->resolved_type;
     while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
-    /* (before the intrinsics: `view_mut()`, `spare()` and `commit()` of a
-     * list are intrinsics too, #2323) */
-    if (t && t->kind == IRON_TYPE_ARRAY) return iron_list_method_changes(mc->method);
-    if (mc->intrinsic) {
-        const Iron_IntrinsicInfo *info = iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic);
-        return info && (info->recv & IRON_INTR_RECV_SB) && !(info->recv & IRON_INTR_RECV_STATIC) &&
-               info->id != IRON_INTR_SB_LEN && info->id != IRON_INTR_SB_BYTES;
-    }
-    if (t && t->kind == IRON_TYPE_INTERFACE && t->interface.decl) {
-        const Iron_InterfaceDecl *iface = t->interface.decl;
-        const Iron_FuncDecl *sig = NULL;
-        for (int i = 0; !sig && i < iface->method_count; i++) {
-            const Iron_Node *m = iface->method_sigs[i];
-            if (m && m->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)m)->name &&
-                strcmp(((const Iron_FuncDecl *)m)->name, mc->method) == 0)
-                sig = (const Iron_FuncDecl *)m;
-        }
-        if (!sig || !iface->name) return true;
-        if (sig->is_readonly || sig->is_pure) return false;
-        if (!c->methods)
-            c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
-        return iron_method_index_iface_may_mutate(c->methods, iface->name, sig->name);
-    }
-    const char *tn = t && t->kind == IRON_TYPE_OBJECT && t->object.decl ? t->object.decl->name : NULL;
-    if (tn && strcmp(tn, "Map") == 0)
-        return strcmp(mc->method, "put") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
-    if (tn && strcmp(tn, "Set") == 0)
-        return strcmp(mc->method, "add") == 0 || strcmp(mc->method, "remove") == 0 ||
-               strcmp(mc->method, "clear") == 0 || strcmp(mc->method, "take") == 0;
-    if (target && target->kind == IRON_NODE_METHOD_DECL) {
+    if (t && t->kind == IRON_TYPE_INTERFACE && !c->methods)
+        c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+    if (t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC || t->kind == IRON_TYPE_PTR)) {
+        if (!target || target->kind != IRON_NODE_METHOD_DECL) return false;
         const Iron_MethodDecl *md = (const Iron_MethodDecl *)target;
         return !md->is_static && !md->is_readonly && !md->is_pure;
     }
-    return false;
+    return iron_call_may_change_receiver(c->methods, (const Iron_Node *)mc, target);
 }
 
 /* Is an argument of the call `n` to `target` that a `var` parameter takes

@@ -9240,7 +9240,10 @@ the program has ("Values that hide state" below).
   constructor is a function given its arguments. Not counted as calls
   that write: methods of lists, maps and sets and of the synchronization
   types (they move handles and write none of the objects the handles
-  share; a list the object itself holds is a place of it, as above), built-in
+  share; a list the object itself holds is a place of it, as above<!-- unreleased -->,
+  and a map or a set behind a handle is itself the object the handle
+  shares: `h.put(k, v)`, `add`, `remove`, `clear` and `take` write it, and
+  its other methods, and a `for` over it, read it<!-- /unreleased -->), built-in
   functions, built-in methods (`copy()`, `to_string()`, `weak()`,
   `shared()`), and a function called on a type name. A function that
   uses a global `Mutex` or `RWLock` holding a handle, itself or through
@@ -9343,7 +9346,8 @@ the program has ("Values that hide state" below).
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
-  what it holds; the loop captures a value that may hold one, or goes
+  what it holds<!-- unreleased --> (an interface of the program shows it when no type that
+  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
   function of a library's stub). A lock a turn makes orders nothing
@@ -9489,9 +9493,13 @@ the program has ("Values that hide state" below).
   function writes a global too when it writes the object the global shares
   under another name: through a local (`val n = g`, then `n.v = 3`), a
   field, an element or a result that holds the handle, or by a function it
-  gives the handle to (`poke(g)`). A part
+  gives the handle to (`poke(g)`). A field,
+  an element, a method that only reads (`m.len()`, `m.has(k)`) and a `for`
+  read the object of a handle, also one that no binding names
+  (`pick().len()`); `h.weak()` and `w.shared()` do not. A part
   of a `shared` object may be that part of any object of the type, unless
-  both are new objects held by locals. Uses under one lock (`val g =
+  both are new objects held by locals, or one is and the other is that of
+  a global `val` declared with a new object. Uses under one lock (`val g =
   m.lock()` before each, on the same `m`) are ordered.
 
   A view is a part of what it was taken of, anywhere in it, so a use of a
@@ -10091,8 +10099,10 @@ given, and the caller is checked against that:
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
+| `reads-shared(a)`, `reads-within(a.m)` | it may read the object the handle `a` shares, or the one of the handle found in `a` on the way `m`: fields and `[]`, `*` for any beneath, `*Cell` for any beneath to a `Cell` (6.9.8) |
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
+| `globals(t: g g.m)` | it may read the object a handle in the global `g` leads to, on the ways named, as for `reads-within` |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |

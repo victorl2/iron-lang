@@ -1,0 +1,19 @@
+-- B7: an object that a function reaches through another of its own type, beside its own handle (#2453).
+object Node {
+    var n: Int
+    var next: shared Node?
+    init(n: Int, next: shared Node?) { self.n = n  self.next = next }
+}
+func stuff(o: shared Node) {
+    val inner = o.next
+    if inner != null { inner.n += 1 }
+}
+//iron:borrow
+func main() {
+    val inner = shared Node(1, null)
+    val outer = shared Node(2, inner)
+    val t = spawn("t") { for i in range(1000) { stuff(outer) } }
+    for i in range(1000) { inner.n += 1 }
+    await t
+    println("{inner.n}")
+}
