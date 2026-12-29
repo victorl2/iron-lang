@@ -10,6 +10,7 @@
 # E0328.
 # pub_setter_nocopy_shapes.iron (#2880) is held the same way, to E0286.
 # return_lent_nocopy.iron (#2784) is held the same way, to E0286.
+# global_nocopy_shapes.iron (#3832) is held the same way, to E0286.
 # json_stream_shapes.iron and json_lent_shapes.iron (#3332) are held the same
 # way, to E0315, E0316 and E0317, and to E0369 and E0370.
 # Usage: keep_nocopy_positions.sh IRONC [FIXTURE_PREFIX]

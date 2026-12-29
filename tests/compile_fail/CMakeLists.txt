@@ -44,6 +44,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_list_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A global is an owner like a local (#3832): naming one nocopy value in
+    # the initializer of another global is the marked error on each marked
+    # line of global_nocopy_shapes.iron and nothing else, in every mode.
+    add_test(
+        NAME test_global_nocopy_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc global_nocopy_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_global_nocopy_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # A JsonStream ends by finish() on every way out and its result is
     # used, and what a reader lends ends with its next step (#3332): the
     # marked error on each marked line and nothing else, in every mode.
