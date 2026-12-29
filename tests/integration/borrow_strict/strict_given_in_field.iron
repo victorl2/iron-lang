@@ -1,0 +1,34 @@
+-- Strict: `filter` and `map` are given a function that only its type is
+-- known of; it may be any whose value is taken (#3355).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read(n: Int) -> Int {
+    val buf = heap Buffer(n)
+    free buf
+    return buf.id
+}
+
+pub func good(n: Int) -> Int {
+    return n + 1
+}
+
+pub func bad_sum(total: Int, n: Int) -> Int {
+    return total + bad_read(n)
+}
+
+-- @file: src/main.iron
+object Step {
+    val run: func(Int) -> Int
+}
+
+func apply(s: Step) -> Int {
+    return len([1, 2].map(s.run))
+}
+
+func main() {
+    println("{apply(Step(bad_read))}")
+}
