@@ -28,6 +28,9 @@ void iron_lir_emit_set_line_directives(bool on);
 /* Tasks are virtual threads (IRON_TASKS=virtual): a call of a C function says
  * so to the scheduler. Off by default. */
 void iron_lir_emit_set_virtual_tasks(bool on);
+/* `iron test --allocations` (runtime/iron_alloc_count.h): every instruction
+ * of the program stores its Iron line, for the allocations it makes. */
+void iron_lir_emit_set_count_allocations(bool on);
 /* The package whose library archive the next modules are emitted for
  * (NULL for a program): the archive then defines the initialization its
  * stub declares, `iron_library_init_<package>` (#1612). */
