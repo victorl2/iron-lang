@@ -3293,6 +3293,44 @@ static bool operand_is_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     return e != ctx->stage_operand;
 }
 
+/* Whether `e` is an element of a view, or a part of one in its bytes. */
+static bool place_in_view_element(const IronHIR_Expr *e) {
+    for (int guard = 0; e && guard < 256; guard++) {
+        const IronHIR_Expr *base = e->kind == IRON_HIR_EXPR_FIELD_ACCESS ? e->field_access.object
+                                   : e->kind == IRON_HIR_EXPR_INDEX ? e->index.array
+                                   : e->kind == IRON_HIR_EXPR_CAST ? e->cast.value : NULL;
+        const Iron_Type *bt = base ? base->type : NULL;
+        if (!bt) return false;
+        if (e->kind == IRON_HIR_EXPR_INDEX) {
+            if (bt->kind == IRON_TYPE_VIEW) return bt->view.elem != NULL;
+            if (bt->kind != IRON_TYPE_ARRAY || (bt->array.size < 0 && !bt->array.is_bounded)) return false;
+        } else if (e->kind == IRON_HIR_EXPR_FIELD_ACCESS) {
+            if (bt->kind != IRON_TYPE_OBJECT && bt->kind != IRON_TYPE_TUPLE) return false;
+        } else if (bt->kind != IRON_TYPE_NULLABLE || !iron_type_equals(bt->nullable.inner, e->type)) {
+            return false;
+        }
+        e = base;
+    }
+    return false;
+}
+
+/* Whether operand `e` is, or holds, an object declared `nocopy` in an
+ * element of a view (#3688). An operation that is lent it where it lies is
+ * lent the loop's copy where the view is of an array in the variable of a
+ * loop. The view does not say what it is of; the address of the element
+ * does, when the code runs. */
+static bool operand_may_be_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    return !ctx->no_guarded_copy && e && e->type && e != ctx->stage_operand && place_in_view_element(e) &&
+           type_holds_declared_nocopy(e->type, 0);
+}
+
+/* The same for a view that is given to a function: what the callee reads
+ * through it is the loop's copy of the elements. */
+static bool operand_is_nocopy_view(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    return !ctx->no_lent_guard && e && e->type && e->type->kind == IRON_TYPE_VIEW &&
+           type_holds_declared_nocopy(e->type->view.elem, 0);
+}
+
 static bool operand_converts(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *ae, const Iron_Type *pt);
 
 static struct ViewRound *view_keep_round_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e);
@@ -3540,7 +3578,12 @@ static int operand_needs_hold_for(HIR_to_LIR_Ctx *ctx, IronHIR_Expr **ops, int n
                                   bool unknown_code, const bool *by_addr, bool callee_runs,
                                   const char *callee) {
     int hold = operand_needs_hold_in(ctx, ops, n, i, unknown_code, by_addr, callee_runs, callee, false);
-    if (hold != HOLD_NO || i < 0 || i >= n || !operand_is_loop_copy(ctx, ops[i])) return hold;
+    if (hold != HOLD_NO || i < 0 || i >= n) return hold;
+    /* A view keeps nothing: what is recorded for it is what the code the
+     * operation runs may change (prune_iter_pins takes it out where that
+     * writes nothing). */
+    if (operand_is_nocopy_view(ctx, ops[i])) return unknown_code || callee_runs ? HOLD_RECORD : HOLD_NO;
+    if (!operand_is_loop_copy(ctx, ops[i]) && !operand_may_be_loop_copy(ctx, ops[i])) return hold;
     hold = operand_needs_hold_in(ctx, ops, n, i, unknown_code, by_addr, callee_runs, callee, true);
     ctx->hold_callee = NULL;
     return hold != HOLD_NO ? HOLD_RECORD : HOLD_NO;
@@ -3686,7 +3729,9 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
      * which is lent where it lies elsewhere: a change of it in the element
      * is recorded, as it is for an object that holds one (#3106). */
     guard->call.of_loop_copy = operand_is_loop_copy(ctx, given);
-    guard->call.records_only = guard->call.of_loop_copy && ctx->guard_records_only;
+    guard->call.of_view = !guard->call.of_loop_copy && !ctx->operand_converted &&
+                          operand_may_be_loop_copy(ctx, given);
+    guard->call.records_only = (guard->call.of_loop_copy || guard->call.of_view) && ctx->guard_records_only;
     if (ctx->operand_converted) {
         guard->call.converted = true;
         ctx->converted_guards++;
@@ -3694,6 +3739,23 @@ static bool note_lent_guard(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr
     TempOwned to = { key, NULL, false, false, false, false, NULL, false, false, true };
     arrput(*temps, to);
     return true;
+}
+
+/* The record of the objects declared `nocopy` in the elements of the view
+ * `view`, which an operation is given (#3688): `$lent_guard(view, key)`. */
+static void note_lent_view(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronLIR_ValueId view, Iron_Span span) {
+    if (view == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return;
+    IronLIR_ValueId args[2] = {
+        view, emit_alloca_in_entry(ctx, iron_type_make_primitive(IRON_TYPE_BOOL), "__guard", span)
+    };
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$lent_guard", NULL, span);
+    IronLIR_Instr *guard = ref ? iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2,
+                                               NULL, span) : NULL;
+    if (!guard) return;
+    guard->call.of_view = guard->call.records_only = true;
+    TempOwned to = { args[1], NULL, false, false, false, false, NULL, false, false, true };
+    arrput(*temps, to);
 }
 
 /* Note operand `ae`, lowered to `av`, for release after the operation:
@@ -4197,6 +4259,10 @@ static IronLIR_ValueId lent_optional_place(HIR_to_LIR_Ctx *ctx, IronLIR_ValueId 
 static IronLIR_ValueId note_operand_for(HIR_to_LIR_Ctx *ctx, TempOwned **temps, IronHIR_Expr *ae,
                                         IronLIR_ValueId av, int hold, IronLIR_ValueId *slot,
                                         const Iron_Type *pt, bool source, Iron_Span span) {
+    if (hold == HOLD_RECORD && operand_is_nocopy_view(ctx, ae)) {
+        note_lent_view(ctx, temps, av, span);
+        hold = HOLD_NO;
+    }
     IronHIR_Expr *place = hold != HOLD_NO && ae ? operand_keep_place(ctx, ae) : NULL;
     /* An array whose elements are or hold an object declared `nocopy`,
      * given to a function that hands out a view of it (#3111): the callee
@@ -11224,7 +11290,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
              * `nocopy`, as a parameter that is lent the variable does. */
             if (pointer_receiver_callee &&
                 (!callee_is_mut_receiver || (callee_tf && callee_tf->is_lent_receiver_method)) &&
-                operand_is_loop_copy(ctx, expr->method_call.object) &&
+                (operand_is_loop_copy(ctx, expr->method_call.object) ||
+                 operand_may_be_loop_copy(ctx, expr->method_call.object)) &&
                 !iron_lir_lent_by_guarded_copy(ctx->lir_module, expr->method_call.object->type) &&
                 self_val != IRON_LIR_VALUE_INVALID && ctx->current_block &&
                 !block_is_terminated(ctx->current_block)) {

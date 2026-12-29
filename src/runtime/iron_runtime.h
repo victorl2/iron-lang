@@ -1038,11 +1038,17 @@ bool   iron_lent_copy_replaced(const void *place, size_t size);
  * leave the operation reading the array as it was arranged
  * (IRON_LENT_REARRANGE_CHECK, #2420). */
 void   iron_lent_copy_guard_place(const void *key, const void *addr, size_t size);
-bool   iron_lent_copy_rearranged(const void *place, size_t size);
-#define IRON_LENT_REARRANGE_CHECK(place, size)                                      \
+/* The same for an operation that is given a view of the `count` elements of
+ * `element` bytes at `addr` (#3688): the bytes are those of elements alone,
+ * or of some of them, and not of the array they lie in. The array whose
+ * elements move holds them, and its elements have that size (`element` of
+ * iron_lent_copy_rearranged). One around it moves them as a whole. */
+void   iron_lent_copy_guard_view(const void *key, const void *addr, size_t element, size_t count);
+bool   iron_lent_copy_rearranged(const void *place, size_t size, size_t element);
+#define IRON_LENT_REARRANGE_CHECK(place, size, element)                             \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
-            iron_lent_copy_rearranged((const void *)(place), (size)))               \
+            iron_lent_copy_rearranged((const void *)(place), (size), (element)))    \
             iron_lent_changed_panic();                                              \
     } while (0)
 bool   iron_lent_copy_holds(const void *place, size_t size);
@@ -1325,6 +1331,14 @@ void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, c
  * round has said what the variable stands for (iron_lent_track_var,
  * iron_lent_track_object); the rest stays. */
 void   iron_lent_guard_to_element(const void *key);
+/* Whether the `size` bytes at `place`, which a view reads, lie in the
+ * variable of a round that has said what it stands for
+ * (iron_lent_track_var): the loop's copy, which a change of the element
+ * does not reach (#3688). */
+bool   iron_lent_in_round(const void *place, size_t size);
+#define IRON_LENT_IN_ROUND(place, size)                                             \
+    (IRON_LENT_GUARDS() &&                                                          \
+     iron_lent_in_round((const void *)(place), (size_t)(size)))
 void   iron_lent_home_gone(const void *home);
 /* The same for a loop over a view (#3105), which reads its elements where
  * they are: each round notes its own, at `addr`. The list or the object

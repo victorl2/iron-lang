@@ -6922,10 +6922,11 @@ if(Python3_EXECUTABLE)
         # object is recorded where the element lies by then (#3042), with
         # those that lend the object itself out of the variable (#3106) and
         # the same through a view (#3105) and out of a lambda or a task that
-        # captured the variable (#3107). Every 211th of the 85838 programs.
+        # captured the variable (#3107), or the object, out of a view of an
+        # array in the variable (#3688). Every 293rd of the 117722 programs.
         add_test(NAME test_for_round_lent_nocopy_matrix
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/for_round/lent_nocopy_matrix.py
-                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 211 --valgrind)
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/for_round_lent_nocopy_matrix -j 4 --stride 293 --valgrind)
         set_tests_properties(test_for_round_lent_nocopy_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "for_round_lent_nocopy_matrix (OK|SKIPPED)")

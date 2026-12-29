@@ -527,19 +527,19 @@ void test_copy_guard_of_a_place_answers_for_an_array_inside_it(void) {
     struct { int64_t n; int64_t arr[4]; int64_t m; } place = { 1, { 2, 3, 4, 5 }, 6 };
     int key = 0;
     iron_lent_copy_guard_place(&key, &place, sizeof(place));
-    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr)));   /* an array in it */
-    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place, sizeof(place)));           /* the value itself */
+    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr), 0));   /* an array in it */
+    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&place, sizeof(place), 0));           /* the value itself */
     /* An array the value is an element of does not lie in it. */
     struct { int64_t before; int64_t all[8]; } around = { 0, { 0 } };
-    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&around, sizeof(around)));
-    TEST_ASSERT_FALSE(iron_lent_copy_rearranged((const char *)&place - 8, sizeof(place) + 16));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&around, sizeof(around), 0));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged((const char *)&place - 8, sizeof(place) + 16, 0));
     /* Such an entry is no record of an object: a method of the value, a
      * store into it and its replacement do not ask it. */
     TEST_ASSERT_FALSE(iron_lent_copy_holds(&place, sizeof(place)));
     TEST_ASSERT_FALSE(iron_lent_copy_holds(&place.n, sizeof(place.n)));
     TEST_ASSERT_FALSE(iron_lent_copy_replaced(&place, sizeof(place)));
     iron_lent_unguard(&key);
-    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr)));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&place.arr, sizeof(place.arr), 0));
 }
 
 void test_many_holds(void) {
@@ -1723,6 +1723,44 @@ void test_guard_of_a_captured_loop_variable(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
+/* Whether what a view reads is the loop's copy (#3688): asked by the address,
+ * and the order of the elements of a view, whose bytes are not those of the
+ * whole array. */
+void test_view_in_the_variable_of_a_round(void) {
+    typedef struct { Val xs[2]; int64_t len; } Vec;
+    typedef struct { int64_t pad; Vec v; } Row;
+    Row rows[2] = { { 0, { { { 1, 1 }, { 2, 2 } }, 2 } }, { 0, { { { 3, 3 }, { 4, 4 } }, 2 } } }, o = rows[0];
+    Val items[1] = { { 5, 5 } };
+    struct { int64_t tag; Val v; } iface = { 0, items[0] };
+    int round = 0, other = 0, call = 0;
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&o.v.xs[0], sizeof(Val)));
+    iron_lent_track_at(&round, &rows[0], sizeof o, NULL);
+    /* a round that has not said what its variable stands for */
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&o.v.xs[0], sizeof(Val)));
+    iron_lent_track_var(&round, &o);
+    TEST_ASSERT_TRUE(IRON_LENT_IN_ROUND(&o.v.xs[1], sizeof(Val)));
+    TEST_ASSERT_TRUE(IRON_LENT_IN_ROUND(o.v.xs, sizeof o.v.xs));
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(o.v.xs, 0));
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&rows[0].v.xs[0], sizeof(Val)));   /* the element itself */
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&o + 1, sizeof(Val)));
+    /* the variable of a loop over interface values follows its element */
+    iron_lent_track_object(&other, &iface.v, &items[0], sizeof(Val));
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&iface.v, sizeof(Val)));
+    /* a view of one element: its array, and no array around it, is changed */
+    iron_lent_copy_guard_view(&call, &o.v.xs[1], sizeof(Val), 1);
+    IRON_LENT_GUARD_OF_VIEW(&call, &o.v.xs[1], sizeof(Val));
+    TEST_ASSERT_TRUE(iron_lent_copy_rearranged(&rows[0].v, sizeof(Vec), sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&rows[1].v, sizeof(Vec), sizeof(Val)));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(rows, sizeof rows, sizeof(Row)));
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&o.v, sizeof(Vec), sizeof(Val)));
+    IRON_LENT_UNGUARD(&call);
+    TEST_ASSERT_FALSE(iron_lent_copy_rearranged(&rows[0].v, sizeof(Vec), sizeof(Val)));
+    IRON_LENT_UNGUARD(&other);
+    IRON_LENT_UNGUARD(&round);
+    TEST_ASSERT_FALSE(IRON_LENT_IN_ROUND(&o.v.xs[1], sizeof(Val)));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_lent_guard_count));
+}
+
 /* The variable of a loop over interface values has room for the largest
  * implementor: the record is of the one in the list, not of the next. */
 void test_record_of_a_captured_interface_value(void) {
@@ -2089,6 +2127,7 @@ int main(void) {
     RUN_TEST(test_track_of_an_element_of_a_view);
     RUN_TEST(test_track_of_a_view_of_a_loop_variable);
     RUN_TEST(test_guard_of_a_captured_loop_variable);
+    RUN_TEST(test_view_in_the_variable_of_a_round);
     RUN_TEST(test_record_of_a_captured_interface_value);
     RUN_TEST(test_record_of_a_captured_row_of_columns);
     RUN_TEST(test_captured_loop_variable_whose_element_left);

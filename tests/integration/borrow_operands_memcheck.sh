@@ -201,6 +201,10 @@
 #       interface values (also in a round under a method of the element),
 #       and of a loop in the lambda over an array in the variable; the object
 #       itself (_object) and the receiver of a method (_receiver).
+#       changed_nocopy_*view*, changed_view_of_loop_variable_given* (#3688):
+#       the object lent out of a view of an array in the variable of a
+#       loop, and such a view given to the call.
+#       kept_lent_view_of_loop_variable: what goes on running there.
 #       changed_columns_element (`xs[0]`), changed_columns_loop_variable and
 #       changed_rows_loop_variable_beside_columns: the call in the loop
 #       itself, for a list kept in columns and for one in rows of a type
