@@ -1,0 +1,94 @@
+-- Two elements of one list with constant indices that differ are two places
+-- under a loop over one of them, while nothing moves the elements (#3283).
+object Side {
+    var px: [String]
+    var n: Int
+    init(a: String) {
+        self.px = [a + " one, long enough for the heap", a + " two, long enough for the heap"]
+        self.n = 0
+    }
+}
+object Book {
+    var sides: [Side]
+    var trades: Int
+    init() {
+        self.sides = [Side("bid"), Side("ask")]
+        self.trades = 0
+    }
+    -- The list is under `self`: the body runs no other code.
+    //iron:borrow
+    func cross() {
+        for p in self.sides[0].px {
+            self.sides[1].px.push(p + " crossed")
+            self.trades += 1
+        }
+    }
+}
+val BID = 0
+val ASK = 1
+var levels: [[Int]] = [[1, 2], [3, 4]]
+//iron:borrow
+func scale(var books: [[Int]]) {
+    for x in books[0] {
+        books[1].push(x * 10)
+    }
+}
+func total(xs: [Int]) -> Int {
+    var n = 0
+    for x in xs { n += x }
+    return n
+}
+//iron:borrow
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        books[1].push(x)
+        books[1].push(total(books[0]) + books.len())
+    }
+    println("{books[1].len()} {books[1][5]}")
+    for x in books[BID] {
+        books[ASK].clear()
+        books[ASK].push(x)
+    }
+    println("{books[1].len()} {books[1][0]}")
+    for x in books[0] {
+        books[1] = [x, x, x]
+    }
+    println("{books[1].len()}")
+    scale(books)
+    println("{books[1].len()}")
+    for x in levels[0] {
+        levels[1].push(x)
+    }
+    println("{levels[1].len()}")
+    var b = Book()
+    b.cross()
+    println("{b.sides[1].px.len()} {b.sides[1].px[2]} {b.trades}")
+    -- An element of the other list, which owns its text.
+    for i in range(3) {
+        for p in b.sides[0].px {
+            b.sides[1].px[0] = p + " replaced"
+            b.sides[1].n += 1
+        }
+    }
+    println("{b.sides[1].px[0]} {b.sides[1].n}")
+    for p in b.sides[0].px {
+        b.sides[1].px = [p + " alone"]
+    }
+    println("{b.sides[1].px[0]}")
+    -- The step with the constants decides, whatever the ones before are.
+    var deep: [[[Int]]] = [[[1, 2], [3]], [[4, 5], [6]]]
+    for i in range(2) {
+        for j in range(2) {
+            for x in deep[i][0] {
+                deep[j][1].push(x)
+            }
+        }
+    }
+    println("{deep[0][1].len()} {deep[1][1].len()}")
+    var pair: [[Int]; 2] = [[1, 2], [3]]
+    for x in pair[0] {
+        pair[1].push(x)
+    }
+    println("{pair[1].len()}")
+}
