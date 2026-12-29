@@ -6311,7 +6311,6 @@ static void turn_globals(Ctx *c, Iron_Node *loop) {
     arrfree(tp.found);
     hmfree(tp.own);
     iron_arena_free(&scratch);
-    turn_clashes(c, loop);
 }
 
 /* ── The turn's own element of a global (#3284) ──────────────────────────── */
@@ -6446,12 +6445,14 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                  * checked modes. One report per loop. */
                 int before = c->fn->violations;
                 bool compared = check_turns(c, node);
+                bool told = c->fn->violations != before;
                 if (c->fn->violations == before)
                     check_captures(c, node, f->pfor_captures, f->pfor_capture_count);
                 /* What the turns do to globals through the code they
                  * run, whatever was found above: a global is not a
                  * capture. */
                 if (compared) turn_globals(c, node);
+                if (compared && !told) turn_clashes(c, node);
                 if (compared && !in_task) own_element_globals(c, node);
             }
             break;
