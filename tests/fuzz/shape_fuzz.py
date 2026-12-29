@@ -157,7 +157,7 @@ def build(ironc, src, exe, flags=(), werror=False):
     if werror:
         env = dict(os.environ)
         env['IRON_CC_FLAGS'] = (env.get('IRON_CC_FLAGS', '') + ' -Werror').strip()
-    rc, out, err = run_cmd([ironc, 'build', *flags, src, '-o', exe], cwd=os.path.dirname(src),
+    rc, out, err = run_cmd([ironc, 'build', '--borrow-check=off', *flags, src, '-o', exe], cwd=os.path.dirname(src),
                            env=env)
     if rc is None:
         return 'timeout', 'build timed out', ''
@@ -286,7 +286,7 @@ def check(ironc, d, g, probes=None, mode='valgrind', rtlib=None, parity=True, al
                 asrc = os.path.join(d, f'alt_{pi}_{ai}.iron')
                 with open(asrc, 'w', encoding='utf-8') as f:
                     f.write(g.render(probes, alt=(p, ai)))
-                rca, outa, erra = run_cmd([ironc, 'check', asrc], cwd=d)
+                rca, outa, erra = run_cmd([ironc, 'check', '--borrow-check=off', asrc], cwd=d)
                 msg = outa + erra
                 if rca is None:
                     return Result('timeout', 'check of an ill-typed variant timed out',
@@ -627,7 +627,7 @@ def regressions(ironc, outdir, mode):
         d = os.path.join(outdir, fn[:-5])
         os.makedirs(d, exist_ok=True)
         if fn.endswith('.reject.iron'):
-            rc, out, err = run_cmd([ironc, 'check', src], cwd=d)
+            rc, out, err = run_cmd([ironc, 'check', '--borrow-check=off', src], cwd=d)
             ok = rc is not None and 0 < rc < 128 and 'error[E' in out + err
             print(f'{fn}: {"ok" if ok else "FAIL (accepted or crashed)"}')
             bad += not ok

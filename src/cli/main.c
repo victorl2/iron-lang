@@ -12,6 +12,7 @@
 /* On Windows util/os.h brings windows.h and process.h (_beginthreadex). */
 
 #include "cli/build.h"
+#include "cli/build_manifest.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/borrow_contract.h"
@@ -252,6 +253,8 @@ static int ironc_command(int argc, char **argv) {
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
     bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
+    bool manifest = false;           /* --build-manifest[=FILE] (build_manifest.h) */
+    const char *manifest_file = NULL, *manifest_check = NULL;
     IronBuildTarget target = IRON_TARGET_NATIVE;
     const IronCrossTarget *cross_target = NULL;
     const char *target_cpu = NULL, *simd_mode = NULL;
@@ -296,6 +299,32 @@ static int ironc_command(int argc, char **argv) {
             debug_info = true;
         } else if (strcmp(argv[i], "--test") == 0) {
             test_build = true;
+        } else if (strcmp(argv[i], "--build-manifest") == 0) {
+            manifest = true;
+        } else if (strncmp(argv[i], "--build-manifest=", 17) == 0 ||
+                   strncmp(argv[i], "--check-build-manifest=", 23) == 0) {
+            const char *file = strchr(argv[i], '=') + 1;
+            if (!*file) {
+                fprintf(stderr, "error: %s takes a file\n", argv[i]);
+                return 1;
+            }
+            if (argv[i][2] == 'c') manifest_check = file;
+            else { manifest = true; manifest_file = file; }
+        } else if (strcmp(argv[i], "--check-build-manifest") == 0) {
+            fprintf(stderr, "error: --check-build-manifest takes a file: "
+                            "--check-build-manifest=FILE\n");
+            return 1;
+        } else if (strcmp(argv[i], "--build-manifest-value") == 0) {
+            fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE: "
+                            "--build-manifest-value=NAME=VALUE\n");
+            return 1;
+        } else if (strncmp(argv[i], "--build-manifest-value=", 23) == 0) {
+            if (!iron_build_manifest_add_value(argv[i] + 23)) {
+                fprintf(stderr, "error: --build-manifest-value takes NAME=VALUE, each NAME once "
+                                "and of letters, digits, `_`, `-` and `.`, not '%s'\n",
+                        argv[i] + 23);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--emit-c") == 0) {
             emit_c = true;
         } else if (strcmp(argv[i], "--force-comptime") == 0) {
@@ -690,6 +719,21 @@ static int ironc_command(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if ((manifest || manifest_check || iron_build_manifest_value_count() > 0) &&
+        strcmp(cmd, "build") != 0) {
+        fprintf(stderr, "error: a build manifest belongs to the build command: "
+                        "%s build --build-manifest\n", IRON_BINARY_NAME);
+        return 1;
+    }
+    if (manifest && (manifest_check || emit_c)) {
+        fprintf(stderr, "error: --build-manifest describes a program that was built: it does not "
+                        "go with %s\n", manifest_check ? "--check-build-manifest" : "--emit-c");
+        return 1;
+    }
+    if (iron_build_manifest_value_count() > 0 && !manifest) {
+        fprintf(stderr, "error: --build-manifest-value needs --build-manifest\n");
+        return 1;
+    }
     if (update_contracts) {
         if (strcmp(cmd, "check") != 0) {
             fprintf(stderr, "error: --update-contracts belongs to the check command: "
@@ -801,7 +845,10 @@ static int ironc_command(int argc, char **argv) {
             .extra_link_flags = extra_link_flag_count > 0 ? extra_link_flags_buf : NULL,
             .extra_link_flag_count = extra_link_flag_count,
             .test_mode      = test_build,
-            .borrow_audit   = borrow_audit
+            .borrow_audit   = borrow_audit,
+            .manifest       = manifest,
+            .manifest_file  = manifest_file,
+            .manifest_check = manifest_check
         };
         return iron_build(source_file, output_file, opts);
     }

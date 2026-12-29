@@ -173,7 +173,9 @@ IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" IRON_BUILD_KEY_DIR="${KEYS}" \
 T="${SANDBOX}/tree/tests"
 mkdir -p "${T}/support" "${T}/algorithms"
 cp "${SRC_DIR}/tests/run_tests.sh" "${SRC_DIR}/tests/current_phase.txt" "${T}/"
-cp "${SRC_DIR}/tests/support/result_cache.sh" "${T}/support/"
+cp "${SRC_DIR}/tests/support/result_cache.sh" "${SRC_DIR}/tests/support/borrow_mode.sh" "${T}/support/"
+mkdir -p "${T}/integration"
+cp -R "${SRC_DIR}/tests/integration/borrow_corpora" "${T}/integration/"
 for n in one two three; do
     printf 'func main() {\n    println("%s")\n}\n' "${n}" > "${T}/algorithms/${n}.iron"
     echo "${n}" > "${T}/algorithms/${n}.expected"
