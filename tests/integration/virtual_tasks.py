@@ -181,10 +181,13 @@ func main() {
 BLOCKED = """
 extern func vtmeet(all: Int) -> Int
 
+//iron:noborrow: the C function keeps only a count, under a lock of its own
+func meet(all: Int) -> Int { return vtmeet(all) }
+
 func main() {
     var tasks: [Task[Int]] = []
     for i in range(60) {
-        val t = spawn("blocks") { return vtmeet(60) }
+        val t = spawn("blocks") { return meet(60) }
         tasks.push(t.take())
     }
     var met = 0
@@ -200,13 +203,16 @@ import atomic
 
 extern func usleep(us: Int32) -> Int32
 
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+
 func main() {
     var tasks: [Task[Int]] = []
     val quick = AtomicInt.new(0)
     for i in range(24) {
         val t = spawn("sleeps") {
             for k in range(20) {
-                usleep(Int32(2000))
+                block(2000)
                 val other = spawn("quick") { quick.add(1) }
                 await other
             }
@@ -285,6 +291,9 @@ import time
 
 extern func vtheldcall(handler: threadsafe func() -> Void) -> Int
 
+//iron:noborrow: the C function calls the handler before it returns, and does not keep it
+func held_call(handler: threadsafe func() -> Void) -> Int { return vtheldcall(handler) }
+
 func main() {
     var bad = 0
     var tasks: [Task[Int]] = []
@@ -293,7 +302,7 @@ func main() {
             var bad = 0
             for k in range(10) {
                 val ch = shared Channel[Int](1)
-                bad += vtheldcall(func() {
+                bad += held_call(func() {
                     Time.sleep_ns(100000)
                     val helper = spawn("helper") { ch.send(k) }
                     val got: Int = ch.recv()
@@ -317,6 +326,9 @@ import time
 
 extern func usleep(us: Int32) -> Int32
 
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+
 func tree(depth: Int) -> Int {
     if depth == 0 { return 1 }
     val left = spawn("left") { return tree(depth - 1) }
@@ -328,7 +340,7 @@ func main(args: [String]) {
     var sum = tree(4)
     if args.len() > 0 {
         for round in range(40) {
-            val t = spawn("blocks") { usleep(3000) }
+            val t = spawn("blocks") { block(3000) }
             sum += tree(5) - 32
             await t
             Time.sleep(2)
@@ -388,6 +400,7 @@ func main() {
 RACE = """
 var total = 0
 
+//iron:noborrow: a race on purpose, for the thread sanitizer to find
 func bump() { total = total + 1 }
 
 func main() {
@@ -657,7 +670,8 @@ def schedules():
 
 def sanitized():
     tsan = "-fsanitize=thread -g -O1"
-    ok, _ = build("probe", RACE, "virtual", tsan)
+    ok, log = build("probe", RACE, "virtual", tsan)
+    check("the race is not refused by the compiler", "error[E" not in log, log)
     seen = [run(["./probe"]) for _ in range(5)] if ok else []
     if not any("data race" in s[2] for s in seen):
         print("SKIP: no usable thread sanitizer")
