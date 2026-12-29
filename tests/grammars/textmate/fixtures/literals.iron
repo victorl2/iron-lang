@@ -10,3 +10,9 @@ val no = false
 //       ^ constant.language.iron
 val nothing = null
 //            ^ constant.language.iron
+val tiny = 1e-9
+//         ^^^^ constant.numeric.float.iron
+val large = 2.5E+10
+//          ^^^^^^^ constant.numeric.float.iron
+val whole = 3e0
+//          ^^^ constant.numeric.float.iron

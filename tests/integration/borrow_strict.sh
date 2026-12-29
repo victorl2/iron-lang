@@ -4,6 +4,9 @@
 #                  which does not check itself (dep/, not enforced). Rejected
 #                  with E0381 and the text of the sibling .expected; the same
 #                  program passes under --borrow-check=on.
+#   replaced_*.iron  a call on a part of an interface value that may run code
+#                  which replaces the value (#3447): one E0381 under strict,
+#                  accepted under on, where `main` is not fully verified.
 #   accept_*.iron  accepted under strict, and `main` is fully verified.
 # The fixtures hold several files (`-- @file:` markers).
 # Usage: borrow_strict.sh IRONC_BIN TESTS_DIR
@@ -30,6 +33,23 @@ for f in "${DIR}"/strict_*.iron; do
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -gt 0 ] || fail "no rejecting fixtures found"
+
+# A call that nothing shows to be right or wrong (#3447): the error is of the
+# function's own body, whatever its callers are.
+replaced=0
+for f in "${DIR}"/replaced_*.iron; do
+    want="$(cat "${f%.iron}.expected")" || fail "no .expected for ${f}"
+    out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" \
+        && { echo "${out}"; fail "accepted under strict: ${f}"; }
+    grep -qF "${want}" <<< "${out}" || { echo "${out}"; fail "expected text missing: ${f}"; }
+    [ "$(grep -c 'error\[' <<< "${out}")" = 1 ] || { echo "${out}"; fail "more than one error: ${f}"; }
+    out="$("${IRONC}" check "${f}" --borrow-check=on --report-borrow=json 2>&1)" \
+        || { echo "${out}"; fail "rejected under on: ${f}"; }
+    grep '"name": "main"' <<< "${out}" | grep '"fully_verified": false' > /dev/null \
+        || { grep '"name": "main"' <<< "${out}"; fail "main is fully verified: ${f}"; }
+    replaced=$((replaced + 1))
+done
+[ "${replaced}" -ge 10 ] || fail "only ${replaced} replaced fixtures found"
 
 accepted=0
 for f in "${DIR}"/accept_*.iron; do
@@ -74,4 +94,4 @@ out="$("${IRONC}" check "${DIR}/strict_call_chain.iron" --borrow-check-path=dep/
 grep -qF 'not fully verified: reaches total -> via_bad -> bad_read (E0375 at dep/lib.iron:' <<< "${out}" \
     || { echo "${out}"; fail "report: path"; }
 
-echo "borrow_strict OK (${rejected} rejected, ${accepted} accepted)"
+echo "borrow_strict OK (${rejected} rejected, ${replaced} not shown, ${accepted} accepted)"
