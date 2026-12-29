@@ -1,0 +1,26 @@
+-- B3 (#3198): a callee that is given the view parameter assigns it by a function and writes.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    var subs: [Kid]
+    init(i: Int, s: [Kid]) {
+        self.label = name(i)
+        self.subs = s.copy()
+    }
+}
+var g: [Kid] = [Kid(1, [Kid(2, [])])]
+func subs_mut(var p: ViewMut[Kid]) -> ViewMut[Kid] { return p[0].subs.view_mut() }
+func inner(var m: ViewMut[Kid]) {
+    m = subs_mut(m)
+    m[0].label = name(77)
+}
+func uses(var m: ViewMut[Kid]) {
+    val b = g[0].subs[0].label.bytes()
+    inner(m)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() {
+    var v = g.view_mut()
+    uses(v)
+}

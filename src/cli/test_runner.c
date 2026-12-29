@@ -19,6 +19,8 @@
   #include <sys/wait.h>
   #include <spawn.h>
 #endif
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -132,7 +134,7 @@ bool iron_file_defines_main(const char *path) {
 
 /* ── iron_test ───────────────────────────────────────────────────────────── */
 
-int iron_test(const char *dir_path) {
+int iron_test(const char *dir_path, bool dev) {
     init_color();
 
     if (!dir_path) dir_path = ".";
@@ -222,6 +224,7 @@ int iron_test(const char *dir_path) {
             .run_args     = NULL,
             .run_arg_count = 0,
             .quiet        = true,
+            .dev          = dev,
             .borrow_audit = true
         };
         int build_ret = iron_build(file_path, tmp_binary, opts);
@@ -814,6 +817,10 @@ static void print_indented(char *text, const char *indent, int max_lines) {
         }
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
+        /* A program on Windows ends its lines with CR LF, and printf adds a
+         * CR of its own there. */
+        size_t len = strlen(line);
+        if (nl && len > 0 && line[len - 1] == '\r') line[len - 1] = '\0';
         printf("%s%s\n", indent, line);
         if (!nl) break;
         line = nl + 1;
@@ -1170,8 +1177,72 @@ done:
     return failed > 0 ? 1 : 0;
 }
 
+/* Prints a report a test process has written, and removes it. */
+static bool print_report(const char *path) {
+    char *text = slurp_file(path);
+    bool any = text && *text;
+    if (any) print_indented(text, "    ", 0);
+    free(text);
+    unlink(path);
+    return any;
+}
+
+/* --allocations: `t` holds the program that counts, `timed` the ordinary
+ * one. One test at a time, so that nothing else runs beside the timed one. */
+static int run_allocations(TestRun *t, const IronTestOpts *o, const char *timed) {
+    CaseRunner ordinary = t->r;
+    ordinary.bin = timed;
+    char counts[1024], times[1024];
+    slot_path(&t->r, 0, "allocations", counts);
+    slot_path(&t->r, 0, "times", times);
+    put_env("IRON_TEST_WARMUP", o->warmup);
+    int passed = 0, failed = 0, reports = 0;
+    for (int i = 0; i < t->names.count; i++) {
+        if (o->filter && !strstr(t->names.items[i], o->filter)) continue;
+        CaseRun c;
+        put_env("IRON_TEST_ALLOCATIONS", counts);
+        case_start(&t->r, &c, 0, i, NULL, 0, 0, false, false);
+        case_finish(&c);
+        put_env("IRON_TEST_ALLOCATIONS", NULL);
+        print_verdict(t, i, c.code == 0);
+        printf("\n");
+        if (c.code != 0) {
+            print_output(t, 0);
+            unlink(counts);
+            failed++;
+            continue;
+        }
+        passed++;
+        if (!print_report(counts)) continue;
+        reports++;
+        put_env("IRON_TEST_TIMES", times);
+        case_start(&ordinary, &c, 0, i, NULL, 0, 0, false, false);
+        case_finish(&c);
+        put_env("IRON_TEST_TIMES", NULL);
+        if (!print_report(times) && c.code != 0) printf("    no times: the test fails without the counters\n");
+        fflush(stdout);
+    }
+    slot_clean(&t->r, 0);
+    if (passed + failed == 0) printf("no test matches the filter\n");
+    else if (reports == 0 && failed == 0)
+        printf("nothing to report: none of these tests marks a region (Region.begin of `import testing`)\n");
+    printf("\n%d passed, %d failed\n", passed, failed);
+    fflush(stdout);
+    return failed > 0 ? 1 : 0;
+}
+
 int iron_test_file(const char *source, const IronTestOpts *o) {
     init_color();
+    if (o->allocations) {
+        if (o->fuzz || o->replay) {
+            fprintf(stderr, "error: --allocations runs each test once: it takes no %s\n", o->fuzz ? "--fuzz" : "--replay");
+            return 1;
+        }
+        if (o->warmup && (!*o->warmup || strlen(o->warmup) > 9 || strspn(o->warmup, "0123456789") != strlen(o->warmup))) {
+            fprintf(stderr, "error: --allocations takes the number of passes to leave out, not '%s'\n", o->warmup);
+            return 1;
+        }
+    }
     uint64_t fuzz_count = 0;
     double fuzz_seconds = 0;
     if (o->fuzz && !iron_test_parse_fuzz(o->fuzz, &fuzz_count, &fuzz_seconds)) {
@@ -1201,7 +1272,7 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
     if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
     const char *exe_ext = "";
 #endif
-    char bin[1024];
+    char bin[4600];
     TestRun t;
     memset(&t, 0, sizeof(t));
     snprintf(t.r.base, sizeof(t.r.base), "%s/iron_tests_%d", tmpdir, (int)getpid());
@@ -1214,15 +1285,35 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
-    if (iron_build(source, bin, opts) != 0) {
+    opts.dev = o->dev;
+    char timed[1100] = "";
+    if (o->allocations) {
+        snprintf(timed, sizeof(timed), "%s_timed%s", t.r.base, exe_ext);
+        opts.count_allocations = true;
+    }
+    /* The program an unchanged package built the last time is run again;
+     * the tests always run. (Not with --allocations, which has two.) */
+    const char *kept = o->allocations ? NULL : iron_result_cache_test_program();
+    int built = 0;
+    if (kept) snprintf(bin, sizeof(bin), "%s", kept);
+    else built = iron_build(source, bin, opts);
+    if (built == 0 && o->allocations) {
+        opts.count_allocations = false;
+        built = iron_build(source, timed, opts);
+        if (built != 0) unlink(bin);
+    }
+    if (built != 0) {
         printf("%s[FAIL]%s %s (compilation error)\n", color(COL_RED), color(COL_RESET), source);
         return 1;
     }
+    if (!kept && !o->allocations) iron_result_cache_keep_test_program(bin);
     int ret = 1;
     if (!list_tests(&t)) fprintf(stderr, "iron test: could not list the tests of %s\n", source);
+    else if (o->allocations) ret = run_allocations(&t, o, timed);
     else if (o->replay) ret = replay(&t, o->replay);
     else ret = run_tests(&t, o, fuzz_count, fuzz_seconds);
     strvec_free(&t.names);
     unlink(bin);
+    if (*timed) unlink(timed);
     return ret;
 }

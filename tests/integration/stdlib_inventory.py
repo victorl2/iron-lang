@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "src/stdlib"
 # Modules that need an import (manual 5.9); the other files are always there.
 MODULES = ("math io time log hint os atomic net http websocket url json crypto "
-           "encoding mysql ml raylib decimal compress binary").split()
+           "encoding mysql ml raylib decimal compress binary regex").split()
 # The representation of a task: a program cannot name these types at all
 # (E0202, "task handles can only be created by spawn").
 TASK_TYPES = {"IronTaskTicket", "IronTaskHandle"}
@@ -63,5 +63,6 @@ def module_of(stem):
     # tls.iron (TlsError) has no import of its own: it comes with http, and
     # time_zones.iron (the zone table) with time.
     module = ("ml" if stem.startswith("ml") else "http" if stem == "tls"
-              else "time" if stem == "time_zones" else stem)
+              else "time" if stem == "time_zones"
+              else "regex" if stem.startswith("regex_") else stem)
     return module if module in MODULES else None

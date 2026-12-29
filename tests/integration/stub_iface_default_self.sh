@@ -4,9 +4,8 @@
 # / `Self.make()` are not uses of a private object by the interface's file.
 # The library exports a generic function, so the analysis of the consumer
 # runs its second round, which sees the names the first round wrote.
-# - private implementors of the library, which the stub declares, pass the
-#   check in the consumer. They are not built: a default copied into an
-#   implementor is defined by the archive and by the program (#2886).
+# - private implementors of the library, which the stub declares: the
+#   consumer builds and runs.
 # - implementors of the consumer are refused at their `impl` (E0339, #1625),
 #   with no report about a private name. The same objects in a program of
 #   several files are run by reflection_visibility.py.
@@ -83,8 +82,10 @@ cat > app.iron <<'IRON'
 func main() { println("{all()} {ident(1)}") }
 IRON
 pack > package.iron
-"${IRONC}" check --packed-source package.iron > check.log 2>&1 ||
+"${IRONC}" build --packed-source package.iron -Llib/target -lwares -o app.bin > check.log 2>&1 ||
     { cat check.log; fail "private implementors of the library"; }
+got="$(./app.bin)"
+[ "${got}" = "0 0 12 1" ] || fail "printed \`${got}\`"
 
 cat > app.iron <<'IRON'
 object MyRow impl Zero {

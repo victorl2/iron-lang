@@ -173,9 +173,8 @@ bool WindowShouldClose(void)
     // and encapsulating one frame execution on a UpdateDrawFrame() function,
     // allowing the browser to manage execution asynchronously
 
-    // Optionally, time to give-control-back-to-browser can be managed here,
-    // but it seems below line could generate stuttering on some browsers
-    emscripten_sleep(12);
+    // Iron: no emscripten_sleep() here. The compiler makes a function the browser calls of the frame loop,
+    // which still asks at the start of each round, and without Asyncify emscripten_sleep() stops the program
 
     return false;
 }

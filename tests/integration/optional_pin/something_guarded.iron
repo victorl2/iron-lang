@@ -1,0 +1,53 @@
+-- The other half of nothing_pinned.iron: a call that is given a value owning
+-- a list, while a function value may write that list, records the elements of
+-- the list, and a round over values with a `drop` block guards the element it
+-- is at while a function value may replace it. Writes have to ask here.
+object Bag {
+    var items: [Int]
+    var size: Int
+    init(first: Int) {
+        self.items = [first, 2, 3]
+        self.size = 3
+    }
+}
+
+object Tok {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { self.n = 0 }
+}
+
+object Shelf {
+    var bags: [Bag]
+    var toks: [Tok]
+    init() {
+        self.bags = []
+        self.toks = [Tok(1), Tok(2)]
+    }
+}
+
+var g = Shelf()
+
+func change() { g.bags[0].size = 7 }
+
+func total(b: Bag, f: func() -> Void) -> Int {
+    f()
+    return b.items[0] + b.size
+}
+
+func round(f: func() -> Void) -> Int {
+    var sum = 0
+    for t in g.toks {
+        f()
+        sum = sum + t.n
+    }
+    return sum
+}
+
+func main() {
+    g.bags.push(Bag(1))
+    println("{total(g.bags[0], change)} {round(change)}")
+    g.bags[0].items[0] = 5
+    g.toks[1] = Tok(9)
+    println("{g.bags[0].items[0]} {round(change)}")
+}

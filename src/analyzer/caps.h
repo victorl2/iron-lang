@@ -60,6 +60,25 @@ bool iron_caps_config_add_path_arg(const char *arg);
 /* The bound that holds for code in `filename` before hints: false when
  * there is none (the standard library, a library stub, no default). */
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound);
+/* The program's own bound, without the path rules for source files. */
+bool iron_caps_default_bound(uint8_t *bound);
+
+/* ── Limits on vendored libraries ────────────────────────────────────────
+ * `--caps-limit=vendor/<name>/=<list>`, which iron writes from the
+ * [vendor.NAME] tables of the program's iron.toml (#3275): a ceiling on
+ * every function of the library, whatever its own iron.toml and its hints
+ * say. */
+bool iron_caps_config_add_limit_arg(const char *arg);
+bool iron_caps_has_limits(void);
+
+/* The limit that holds for the code in `filename`, and the name of the
+ * library (valid until the configuration is reset); false when there is
+ * none. */
+bool iron_caps_limit_for_file(const char *filename, uint8_t *limit, const char **library);
+
+/* Is `filename` a source of a vendored library? iron names the files of a
+ * package from its root, so those under `vendor/`. */
+bool iron_caps_file_is_vendored(const char *filename);
 
 /* ── Results ────────────────────────────────────────────────────────────── */
 
@@ -78,6 +97,8 @@ typedef struct {
     uint8_t          caps;
     uint8_t          bound;
     bool             has_bound;
+    uint8_t          limit;           /* of a vendored library, set by the program */
+    bool             has_limit;
     bool             is_initializer;  /* `name` is a global: its initializer */
     Iron_CapVia      via[IRON_CAP_COUNT];
 } Iron_CapsFunc;

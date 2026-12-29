@@ -1,0 +1,4 @@
+func main() {
+    val b = plains(1)
+    println("len {b.len()}")
+}

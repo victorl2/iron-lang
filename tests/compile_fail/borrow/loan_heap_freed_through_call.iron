@@ -1,0 +1,22 @@
+// B1: a pointer into a heap value that a helper wrapped, read after the
+// value was freed. The diagnostic names the helper (#3309).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+func wrap(p: *P) -> V {
+    return V(p)
+}
+//iron:borrow
+func main() {
+    val h = heap P(7)
+    val v = wrap(h)
+    println("live {v.p.hp}")
+    free h
+    println("{v.p.hp}")
+}

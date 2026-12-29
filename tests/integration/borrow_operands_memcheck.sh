@@ -21,11 +21,11 @@
 #   borrow_operand_gaps/*.iron          known gaps of the static rule
 #       (BORROW-CHECK.md, "Not followed"): accepted under
 #       --borrow-check=strict. The keep-alive is not dropped where the
-#       checker runs, so each is memory-safe built in the default mode and
+#       checker runs, so each is memory-safe built without the checker and
 #       with --borrow-check=strict. When one is rejected the gap is closed:
 #       move it to compile_fail/borrow.
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
-#       the default mode: no memory error and the expected output, which
+#       the unchecked mode: no memory error and the expected output, which
 #       shows the value read before the later operand ran. The
 #       kept_interface_* ones (#2023, a held place), the kept_carried_*
 #       ones (#2050, a place held or a copy made because of what the callee
@@ -169,6 +169,17 @@
 #       changed_array_loop_variable_renamed_and_stored_again (#3104): the
 #       element, or what its array lies in, was taken out by value and
 #       stored again before the call.
+#       changed_array_loop_variable_replaced_where_stored_again,
+#       changed_array_loop_variable_replaced_in_a_variable,
+#       changed_array_loop_variable_replaced_all_zero (#3233): and is
+#       replaced there under the call, without memory of its own or after
+#       it was changed.
+#       changed_array_loop_variable_replaced_in_an_interface_value,
+#       changed_array_loop_variable_replaced_behind_its_owner (#3234): and
+#       what is replaced under the call only owns the element.
+#       kept_lent_array_loop_variable_own_type_replaced: a call lent the
+#       object in its own type goes on with the copy of the loop when it is
+#       replaced there.
 #       changed_loop_variable_nocopy_field, _nocopy_receiver,
 #       changed_array_loop_variable_nocopy_itself,
 #       changed_loop_variable_nocopy_stored_again,
@@ -177,6 +188,12 @@
 #       or the receiver of a method. changed_reversed_list_loop_variable: a
 #       list reversed under its loop before the call.
 #       kept_loop_variable_nocopy_elsewhere: what goes on running there.
+#       changed_view_loop_variable, changed_view_loop_variable_moved,
+#       changed_view_of_loop_variable, changed_view_element_of_loop_variable,
+#       changed_view_list_cleared (#3105):
+#       the same through a view: held in a `val`, given to a function (the
+#       element has moved), of an array in the variable of another loop, and
+#       of a list that is cleared under the call.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -280,6 +297,8 @@
 #       Box by each way of reaching the receiver.
 #       kept_lent_box_type_method_temporary.iron (#2870): `T.m(make())`
 #       drops its temporary after the call.
+#       kept_lent_type_method_changing_temporary.iron (#2617): the same
+#       for a method that changes its receiver.
 #       kept_value_receiver_behind_handle.iron,
 #       kept_lent_value_receiver_handle_replaced_by_callee.iron,
 #       stopped_lent_value_receiver_behind_handle.iron, _behind_pointer.iron,
@@ -329,6 +348,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 GROUP="${3:-all}"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_operands_memcheck SKIPPED (no valgrind)"; exit 0; }
@@ -407,7 +429,7 @@ unkept=0
 if in_group rejected; then
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
     done
@@ -477,8 +499,8 @@ for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
     [ -e "${f}" ] || continue
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
-    for mode in "" "--borrow-check=strict"; do
-        name="gap_$(basename "${f}" .iron)${mode:+_strict}"
+    for mode in "--borrow-check=off" "--borrow-check=strict"; do
+        name="gap_$(basename "${f}" .iron)_${mode##*=}"
         (cd "${work}" && "${IRONC}" build "${f}" ${mode} -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${mode:-default}): ${f}"; }
         run "${name}"
@@ -606,6 +628,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
         run "${name}"
         case "${name}" in
         changed_interface_list_*) message="${LENT_LIST_MESSAGE}" ;;
+        changed_view_list_cleared|changed_view_list_cleared_kept_in_columns_elsewhere) message='^iron: list changed while one of its elements is lent by value' ;;
         *) message='^iron: an object that is in use was changed' ;;
         esac
         { [ "${rc}" -eq 134 ] && grep -q "${message}" "${work}/${name}.vg" &&
@@ -627,8 +650,8 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&|iron_lent_guard'
-PLACE_KEEPS='iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|iron_lent_guard'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_row_hold|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&|iron_lent_guard'
+PLACE_KEEPS='iron_list_iter_pin|iron_list_row_hold|iron_list_grow_pin|_pin\(&|iron_match_hold|iron_lent_guard'
 FOR_KEEPS='iron_match_hold|_copied\(&'
 # A list stage (#2266) has the pin of its list, as before, and the pin of
 # the loop it is lowered to: what the `stage` fixtures measure is the keep
@@ -649,6 +672,13 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
         quiet_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The guard of the bytes a lent value lies in, not the count of the
+        # handle they are read through (#3478).
+        quiet_guard_*) pat='iron_lent_guard' ;;
+        # The count of a handle the function was lent, and the one of a call
+        # through a handle in a field (#3497).
+        quiet_param_*) pat='iron_rc_retain' ;;
+        quiet_pin_*) pat='_rcpin' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -661,13 +691,22 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     pat="${KEEPS}"
     case "${fn}" in
         kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        kept_guard_*) pat='iron_lent_guard' ;;
+        kept_param_*) pat='iron_rc_retain' ;;
+        kept_pin_*) pat='_rcpin' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 68 ] && [ "${costly}" -ge 71 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+# An operation on an atomic number is over with its one access (#3497).
+for fn in atomicint_get atomicint_add atomicint_compare_and_set atomicbool_get atomicbool_set; do
+    b="$(body "${fn}")"
+    [ -n "${b}" ] || fail "no C function for ${fn}"
+    if grep -qE 'iron_rc_retain|_copied\(&' <<< "${b}"; then echo "${b}"; fail "${fn} counts the handle of its cell"; fi
+done
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

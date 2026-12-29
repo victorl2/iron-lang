@@ -30,6 +30,7 @@ int64_t               Iron_io__append(Iron_String path, Iron_String content);
 int64_t               Iron_io__copy(Iron_String source, Iron_String destination, bool overwrite);
 int64_t               Iron_io__move(Iron_String source, Iron_String destination, bool overwrite);
 bool                  Iron_io__error_on_destination(void);
+int64_t               Iron_io__replace(Iron_String path, Iron_String content);
 
 /* ── File system ─────────────────────────────────────────────────────────── */
 bool          Iron_io_file_exists(Iron_String path);

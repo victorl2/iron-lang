@@ -1,0 +1,163 @@
+// An object with an init is made like one without: storing into the fields
+// of the new object is no effect (#3402). An init that prints, writes a
+// global, changes another object or can panic keeps its stage whole.
+
+var made = 0
+val tick_size = 5
+
+object Ticks {
+    val n: Int
+
+    init(n: Int) {
+        self.n = n
+    }
+
+    pure func plus(o: Ticks) -> Ticks {
+        return Ticks(self.n + o.n)
+    }
+}
+
+object Plain {
+    val n: Int
+}
+
+// Computes, branches and reads back what it stored.
+object Range {
+    val low: Int
+    val high: Int
+    var width: Int
+
+    init(a: Int, b: Int) {
+        if a < b {
+            self.low = a
+            self.high = b
+        } else {
+            self.low = b
+            self.high = a
+        }
+        self.width = 0
+        self.width = self.high - self.low
+    }
+}
+
+// Holds another object, a float, a small integer and a flag.
+object Fill {
+    val price: Ticks
+    val weight: Float
+    val lots: Int32
+    val buy: Bool
+
+    init(price: Ticks, lots: Int) {
+        self.price = price
+        self.weight = Float(lots) / 2.0
+        self.lots = Int32(lots)
+        self.buy = lots > 1
+    }
+}
+
+object Loud {
+    val n: Int
+
+    init(n: Int) {
+        self.n = n
+        println("made {n}")
+    }
+}
+
+object Counted {
+    val n: Int
+
+    init(n: Int) {
+        made += 1
+        self.n = n + made
+    }
+}
+
+object Checked {
+    val n: Int
+
+    init(n: Int) {
+        assert(n > 0, "positive")
+        self.n = n
+    }
+}
+
+object Divided {
+    val n: Int
+
+    init(n: Int, by: Int) {
+        self.n = n / by
+    }
+}
+
+object Named {
+    val n: Int
+    val name: String
+
+    init(n: Int) {
+        self.n = n
+        self.name = "x"
+    }
+}
+
+object Dropped {
+    val n: Int
+
+    init(n: Int) {
+        self.n = n
+    }
+
+    drop {
+        println("drop {self.n}")
+    }
+}
+
+object Total {
+    var n: Int
+
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+func scaled(n: Int) -> Ticks {
+    return Ticks(n * tick_size)
+}
+
+func loud_start() -> Ticks {
+    println("start")
+    return Ticks(0)
+}
+
+func main() {
+    val ticks = [Ticks(1), Ticks(2), Ticks(3)]
+    val nums = [1, 2, 3]
+
+    // The four chains of the issue, and the same with no init.
+    println("{ticks.map(func(x) -> Ticks { return Ticks(x.n + 1) }).reduce(0, func(a, x) { return a + x.n })}")  // @fused: map reduce
+    println("{ticks.map(func(x) -> Ticks { return x.plus(Ticks(1)) }).reduce(Ticks(0), func(a, x) { return a.plus(x) }).n}")  // @fused: map reduce
+    val zero = Ticks(0)
+    println("{ticks.map(func(x) -> Ticks { return x.plus(Ticks(1)) }).reduce(zero, func(a, x) { return a.plus(x) }).n}")  // @fused: map reduce
+    println("{nums.map(func(x) -> Ticks { return Ticks(x) }).map(func(x) -> Int { return x.n }).sum()}")  // @fused: map map sum
+    println("{nums.map(func(x) -> Plain { return Plain(x) }).reduce(Plain(0), func(a, x) { return Plain(a.n + x.n) }).n}")  // @fused: map reduce
+
+    // A start value from a function without effects.
+    println("{nums.map(func(x) -> Ticks { return scaled(x) }).reduce(scaled(2), func(a, x) { return a.plus(x) }).n}")  // @fused: map reduce
+
+    println("{nums.map(func(x) -> Range { return Range(x * x, 3) }).filter(func(r) { return r.width > 0 }).map(func(r) -> Int { return r.high * 10 + r.low }).sum()}")  // @fused: map filter map sum
+    println("{nums.map(func(x) -> Fill { return Fill(Ticks(x), x) }).filter(func(f) { return f.buy }).map(func(f) -> Int { return f.price.n * Int(f.lots) + Int(f.weight * 2.0) }).sum()}")  // @fused: map filter map sum
+
+    // Effects run stage by stage, in the order written.
+    println("{nums.map(func(x) -> Loud { return Loud(x) }).map(func(l) -> Int { println("read {l.n}") return l.n }).sum()}")
+    println("{nums.map(func(x) -> Counted { return Counted(x) }).map(func(c) -> Int { return c.n * 10 + made }).sum()}")  // @fused: map sum
+    println("{nums.map(func(x) -> Checked { return Checked(x) }).map(func(c) -> Int { return c.n }).sum()}")  // @fused: map sum
+    println("{nums.map(func(x) -> Divided { return Divided(12, x) }).map(func(d) -> Int { return d.n }).sum()}")  // @fused: map sum
+    println("{nums.map(func(x) -> Named { return Named(x) }).map(func(c) -> Int { return c.n }).sum()}")  // @fused: map sum
+    println("{nums.map(func(x) -> Dropped { return Dropped(x) }).map(func(d) -> Int { return d.n }).sum()}")  // @fused: map sum
+    println("{nums.map(func(x) -> Int { println("map {x}") return x }).map(func(x) -> Ticks { return Ticks(x) }).reduce(loud_start(), func(a, x) { return a.plus(x) }).n}")
+    println("{ticks.map(func(x) -> Ticks { return Ticks(x.n + made) }).reduce(Ticks(Counted(0).n), func(a, x) { return a.plus(x) }).n} {made}")
+
+    // The object that is written existed before.
+    val total = shared Total(0)
+    println("{nums.map(func(x) -> Int { total.n = total.n + x return x }).filter(func(x) { return total.n >= 6 }).sum()}")
+}

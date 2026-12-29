@@ -5694,7 +5694,7 @@ struct Iron_Rectangle Iron_font__get_glyph_atlas_rec(struct Iron_Font font, int3
  * expansion needed on the runtime side. This probe confirms the
  * foreign-method-stub return-type scan at emit_structs.c:300-313 (Scan B)
  * behaves correctly for primitive-element lists. Because Scan B's
- * PLAN_63_04_EMIT_LIST_FOR macro only fires for IRON_TYPE_OBJECT
+ * emit_ensure_object_list only writes a list of IRON_TYPE_OBJECT
  * elements, primitive [Int32] bypasses Scan B entirely and relies on
  * the runtime pre-declaration — exactly the contract we want.
  * ══════════════════════════════════════════════════════════════════════ */

@@ -1,0 +1,265 @@
+-- An interface value keeps an implementor much larger than the others in a
+-- cell of its own. Its drop and copy glue must know that also when a field of
+-- an earlier type is the first to need it: a list of optional interface
+-- values, a `Box` of an object that holds one, and so on (#2773). It took the
+-- large implementor for one stored in place, and the C did not compile. Each
+-- route has an interface of its own, so that its field is the first.
+
+interface ShapeOptlist {
+    readonly func total() -> Int
+}
+object DotOptlist impl ShapeOptlist {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigOptlist impl ShapeOptlist {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithOptlist {
+    var s: [ShapeOptlist?]
+    init() {
+        self.s = [BigOptlist(3), null, DotOptlist(4)]
+    }
+    readonly func total() -> Int {
+        var t = 0
+        for x in self.s { if x != null { t += x.total() } }
+        return t
+    }
+    func change() { self.s[0] = null }
+}
+
+interface ShapeBox {
+    readonly func total() -> Int
+}
+object DotBox impl ShapeBox {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigBox impl ShapeBox {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object HolderBox {
+    var s: ShapeBox
+    init(big: Bool) {
+        if big { self.s = BigBox(3) } else { self.s = DotBox(4) }
+    }
+}
+object WithBox {
+    var s: Box[HolderBox]
+    init() { self.s = Box[HolderBox](HolderBox(true)) }
+}
+
+interface ShapeOpt {
+    readonly func total() -> Int
+}
+object DotOpt impl ShapeOpt {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigOpt impl ShapeOpt {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithOpt {
+    var s: ShapeOpt?
+    init() {
+        self.s = BigOpt(3)
+    }
+    readonly func total() -> Int {
+        val x = self.s.copy()
+        if x != null { return x.total() }
+        return 0
+    }
+    func change() { self.s = DotOpt(4) }
+}
+
+interface ShapeTuple {
+    readonly func total() -> Int
+}
+object DotTuple impl ShapeTuple {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigTuple impl ShapeTuple {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithTuple {
+    var s: (ShapeTuple, Int)
+    init() {
+        self.s = (BigTuple(3), 1)
+    }
+    readonly func total() -> Int {
+        val (x, k) = self.s.copy()
+        return x.total() + k
+    }
+    func change() { self.s = (DotTuple(4), 1) }
+}
+
+interface ShapeTable {
+    readonly func total() -> Int
+}
+object DotTable impl ShapeTable {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigTable impl ShapeTable {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithTable {
+    var s: Map[String, ShapeTable]
+    init() {
+        self.s = Map[String, ShapeTable]()
+        self.s.put("a", BigTable(3))
+    }
+    readonly func total() -> Int {
+        return self.s.get("a").total()
+    }
+    func change() { self.s.put("a", DotTable(4)) }
+}
+
+interface ShapeFixed {
+    readonly func total() -> Int
+}
+object DotFixed impl ShapeFixed {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigFixed impl ShapeFixed {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithFixed {
+    var s: [ShapeFixed; 2]
+    init() {
+        self.s = [BigFixed(3), DotFixed(4)]
+    }
+    readonly func total() -> Int {
+        return self.s[0].total() + self.s[1].total()
+    }
+    func change() { self.s[0] = DotFixed(4) }
+}
+
+interface ShapeList {
+    readonly func total() -> Int
+}
+object DotList impl ShapeList {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func total() -> Int { return self.n }
+}
+object BigList impl ShapeList {
+    var pad: [Int]
+    var more: [Int]
+    var name: String
+    var xs: [Int]
+    init(n: Int) {
+        self.pad = [0]
+        self.more = [0]
+        self.name = "a name long enough for the heap, number {n}"
+        self.xs = [n]
+    }
+    readonly func total() -> Int { return self.xs[0] }
+}
+object WithList {
+    var s: [ShapeList]
+    init() {
+        self.s = [BigList(3), DotList(4)]
+    }
+    readonly func total() -> Int {
+        return self.s[0].total() + self.s[1].total()
+    }
+    func change() { self.s[0] = DotList(4) }
+}
+
+func main() {
+    var w0 = WithOptlist()
+    val c0 = w0.copy()
+    w0.change()
+    println("optlist {w0.total()} {c0.total()}")
+    val w1 = WithBox()
+    println("box")
+    var w2 = WithOpt()
+    val c2 = w2.copy()
+    w2.change()
+    println("opt {w2.total()} {c2.total()}")
+    var w3 = WithTuple()
+    val c3 = w3.copy()
+    w3.change()
+    println("tuple {w3.total()} {c3.total()}")
+    var w4 = WithTable()
+    val c4 = w4.copy()
+    w4.change()
+    println("table {w4.total()} {c4.total()}")
+    var w5 = WithFixed()
+    val c5 = w5.copy()
+    w5.change()
+    println("fixed {w5.total()} {c5.total()}")
+    var w6 = WithList()
+    val c6 = w6.copy()
+    w6.change()
+    println("list {w6.total()} {c6.total()}")
+}

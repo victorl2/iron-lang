@@ -59,12 +59,19 @@ key() {
     while [ "$1" != "--" ]; do envs+=("$1"); shift; done
     shift
     rm -f out/prog "${SANDBOX}/key.txt"
-    if ! env ${envs[@]+"${envs[@]}"} IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" \
-            IRON_BUILD_KEY_DIR="${KEYS}" "${IRONC}" build "$@" -o out/prog \
-            >"${SANDBOX}/out.log" 2>"${SANDBOX}/err.log"; then
-        cat "${SANDBOX}/err.log" >&2
-        fail "${label}: build failed"
-    fi
+    # A file changed within 20 ms of a compilation may not be what clang
+    # read, and gives no key (iron_cc_unchanged_since). The copy of the
+    # library and the edits can be that fresh: the next build is later.
+    local try
+    for try in 1 2 3 4 5; do
+        if ! env ${envs[@]+"${envs[@]}"} IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" \
+                IRON_BUILD_KEY_DIR="${KEYS}" "${IRONC}" build "$@" -o out/prog \
+                >"${SANDBOX}/out.log" 2>"${SANDBOX}/err.log"; then
+            cat "${SANDBOX}/err.log" >&2
+            fail "${label}: build failed"
+        fi
+        [ -s "${SANDBOX}/key.txt" ] && break
+    done
     [ -s "${SANDBOX}/key.txt" ] || fail "${label}: the build gave no key"
     read -r KEY LINK < "${SANDBOX}/key.txt" || true
     LINK=${LINK:-linked}
@@ -103,8 +110,9 @@ run_out=$(IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" IRON_BUILD_KEY_DIR="${KEYS}" 
 [ "${run_out}" = "hello 6" ] || fail "run with a recorded pass: ${run_out}"
 
 # Each thing a binary is made from changes the key, and the build links.
-key release -- --release "${HELLO}"
-differs "--release" "${base}"; linked "--release"
+# (--release alone does not: the C compiler gets the same flags, #3446.)
+key target-cpu -- --target-cpu=native "${HELLO}"
+differs "--target-cpu" "${base}"; linked "--target-cpu"
 key cflags IRON_CFLAGS=-DIRON_RESULT_CACHE_SMOKE=1 -- "${HELLO}"
 differs "IRON_CFLAGS" "${base}"; linked "IRON_CFLAGS"
 
@@ -172,7 +180,9 @@ IRON_BUILD_KEY_FILE="${SANDBOX}/key.txt" IRON_BUILD_KEY_DIR="${KEYS}" \
 T="${SANDBOX}/tree/tests"
 mkdir -p "${T}/support" "${T}/algorithms"
 cp "${SRC_DIR}/tests/run_tests.sh" "${SRC_DIR}/tests/current_phase.txt" "${T}/"
-cp "${SRC_DIR}/tests/support/result_cache.sh" "${T}/support/"
+cp "${SRC_DIR}/tests/support/result_cache.sh" "${SRC_DIR}/tests/support/borrow_mode.sh" "${T}/support/"
+mkdir -p "${T}/integration"
+cp -R "${SRC_DIR}/tests/integration/borrow_corpora" "${T}/integration/"
 for n in one two three; do
     printf 'func main() {\n    println("%s")\n}\n' "${n}" > "${T}/algorithms/${n}.iron"
     echo "${n}" > "${T}/algorithms/${n}.expected"
@@ -220,8 +230,8 @@ suite program-changed 0;        want "a changed fixture" "2 0 2"
 suite program-changed-rerun 0;  want "the changed fixture, recorded" "1 0 3"
 
 # The flags.
-suite flags 0 IRON_TEST_BUILD_FLAGS=--release;        want "other build flags" "4 0 0"
-suite flags-rerun 0 IRON_TEST_BUILD_FLAGS=--release;  want "the same flags again" "1 0 3"
+suite flags 0 IRON_TEST_BUILD_FLAGS=--target-cpu=native;        want "other build flags" "4 0 0"
+suite flags-rerun 0 IRON_TEST_BUILD_FLAGS=--target-cpu=native;  want "the same flags again" "1 0 3"
 suite default-flags 0;          want "the default flags again" "1 0 3"
 
 # The runtime: every binary changes, with the fixtures and the runner the same.

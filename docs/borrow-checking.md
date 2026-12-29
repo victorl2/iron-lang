@@ -3,16 +3,45 @@
 Iron checks memory mistakes while the program runs: a pointer used after
 its storage is gone panics, and so does a list changed while it is
 iterated. The borrow checker finds many of the same mistakes when the
-program is compiled. It is optional, it adds no syntax, and it changes
+program is compiled. <!-- unreleased -->It is on by default,<!-- /unreleased --><!-- released: It is optional, --> it adds no syntax, and it changes
 nothing about how a program runs.
 
-This guide shows how to adopt it. The rules themselves are in
+This guide shows how to <!-- unreleased -->work with it<!-- /unreleased --><!-- released: adopt it -->. The rules themselves are in
 [section 6.9 of the reference manual](language_definition.md#69-borrow-checking).
 Every example below is compiled by `scripts/test_doc_examples.sh`.
 
+<!-- unreleased -->
+## When it refuses your program
+
+The checker is on by default. A program that built before may now stop with
+one of the errors `E0374` to `E0380`. Read the error first: it names two
+places and usually the fix ([below](#read-the-diagnostic)), and often
+the program has a mistake that would have stopped it at run time.
+
+To build the program as it is, turn the checker off in one line:
+
+```text
+$ iron build --borrow-check=off
+```
+
+or for the whole package, under `[package]` in `iron.toml`:
+
+```toml
+borrow_check = "off"
+```
+
+For one function the checker is wrong about, or one that calls C, write
+`//iron:noborrow: <reason>` above it. A correct program that is refused is
+a bug of the checker: please report it.
+
+A build without the checker keeps every run-time check, so a mistake with
+memory stops the program with a message instead of a compile error. Two
+threads that change the same data without a lock are not seen at run time.
+<!-- /unreleased -->
+
 ## Turn it on for one function
 
-Write `//iron:borrow` above a function. A borrow-check failure in that
+<!-- unreleased -->In a package that has the checker off, write<!-- /unreleased --><!-- released: Write --> `//iron:borrow` above a function. A borrow-check failure in that
 function is now a compile error; the rest of the program is unaffected.
 
 <!-- doctest-expect-error: E0375 -->
@@ -425,7 +454,8 @@ to it. The `elision:` line is followed by one line per rule (see the
 end of this guide). There are
 two ways to get from there to a checked package.
 
-**Off by default, on for new code.** Leave the manifest alone and mark the
+**Off by default, on for new code.** <!-- unreleased -->Set `borrow_check = "off"` in
+`iron.toml`<!-- /unreleased --><!-- released: Leave the manifest alone --> and mark the
 functions, or whole objects, you want checked:
 
 ```iron
@@ -453,7 +483,8 @@ func main() {
 
 A hint on an object is the default for the methods written in its body.
 
-**On by default, off for the exceptions.** Set the default in `iron.toml`:
+**On by default, off for the exceptions.** <!-- unreleased -->This is what a package gets
+with nothing set; the manifest may say it:<!-- /unreleased --><!-- released: Set the default in `iron.toml`: -->
 
 ```toml
 [package]
@@ -502,6 +533,15 @@ pointer, a view or a function without a declared summary are marked
 `"summary": "assumed"` there: for them the checker assumes the default,
 that they keep nothing. Read the C code behind each one, and keep what it
 keeps inside the `//iron:noborrow` function that calls it.
+<!-- unreleased -->
+
+Those counts are of the whole package. To see what the program itself
+depends on, read the part of the report headed `entry point main`: each
+vouched, foreign or unverified function `main` can reach, with the calls that
+lead there (`main -> bridge (vouched) -> c_fill (assumed)`). In the JSON it is
+`entry`, sorted and stable, so CI can compare it with a list you reviewed
+(manual, section 6.9.2).
+<!-- /unreleased -->
 
 ## Libraries
 

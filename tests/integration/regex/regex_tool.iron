@@ -1,0 +1,150 @@
+-- regex_tool.iron: runs the cases regex_ops.py writes, one per line, and
+-- prints one line for each. The fields of a case are separated by spaces;
+-- a pattern, a text and a replacement are in hexadecimal, "-" when empty.
+--
+--   all  t|b PATTERN TEXT FROM   every match from FROM on, with its groups:
+--                                start,end;start,end|start,end;...
+--   replace t|b PATTERN TEXT WITH, first ..., split t|b PATTERN TEXT
+--   stop WHAT                    does something that must stop the program
+import encoding
+import io
+import os
+import regex
+
+func field(text: String) -> String {
+    if text == "-" { return "" }
+    return Hex.decode(text).expect("a hexadecimal field")
+}
+
+func show(groups: RegexCaptures) -> String {
+    var parts: [String] = []
+    for i in range(groups.group_count() + 1) {
+        val g = groups.get(i)
+        if g == null { parts.push("-1,-1") } else { parts.push("{g.start},{g.end}") }
+    }
+    return ";".join(parts)
+}
+
+-- Every way of asking for the matches gives the same ones.
+func all(re: Regex, text: String, from: Int) -> String {
+    var out: [String] = []
+    var spans: [String] = []
+    var c = re.captures_from(text, from)
+    while c != null {
+        out.push(show(c))
+        val m = c.whole()
+        spans.push("{m.start},{m.end}")
+        assert(m.len() == m.text(text).byte_len(), "the length of a match")
+        val next = re.find_after(text, m)
+        if next == null { break }
+        c = re.captures_from(text, next.start)
+    }
+    var by_find: [String] = []
+    var m = re.find_from(text, from)
+    while m != null {
+        by_find.push("{m.start},{m.end}")
+        m = re.find_after(text, m)
+    }
+    if "|".join(by_find) != "|".join(spans) { return "find: {"|".join(by_find)} captures: {"|".join(spans)}" }
+    if from == 0 {
+        var listed: [String] = []
+        for one in re.find_all(text) { listed.push("{one.start},{one.end}") }
+        if "|".join(listed) != "|".join(spans) { return "find_all differs: {"|".join(listed)}" }
+        var groups: [String] = []
+        for one in re.captures_all(text) { groups.push(show(one)) }
+        if "|".join(groups) != "|".join(out) { return "captures_all differs: {"|".join(groups)}" }
+        if re.is_match(text) != (out.len() > 0) { return "is_match differs" }
+    }
+    return "|".join(out)
+}
+
+func compile(mode: String, pattern: String) -> Result[Regex, RegexError] {
+    if mode == "b" { return Regex.compile_bytes(pattern) }
+    return Regex.compile(pattern)
+}
+
+func hex_or_dash(text: String) -> String {
+    if text == "" { return "-" }
+    return Hex.encode(text)
+}
+
+func run(line: String) -> String {
+    val f = line.split(" ")
+    match compile(f[1], field(f[2])) {
+        Result.Err(e) -> {
+            match e {
+                RegexError.Invalid(at, text) -> { return "!invalid {at} {text}" }
+                RegexError.Unsupported(at, text) -> { return "!unsupported {at} {text}" }
+                RegexError.TooLarge(at, text) -> { return "!toolarge {at} {text}" }
+            }
+        }
+        Result.Ok(re) -> {
+            val text = field(f[3])
+            if f[0] == "all" { return all(re, text, f[4].to_int_or(0)) }
+            if f[0] == "replace" { return hex_or_dash(re.replace(text, field(f[4]))) }
+            if f[0] == "first" { return hex_or_dash(re.replace_first(text, field(f[4]))) }
+            if f[0] == "split" {
+                var parts: [String] = []
+                for p in re.split(text) { parts.push(hex_or_dash(p)) }
+                return "|".join(parts)
+            }
+        }
+    }
+    return "?"
+}
+
+func stop(what: String) {
+    val re = Regex.compile("(?<a>x)|(y)").expect("a valid pattern")
+    if what == "start" { re.find_from("abc", 4) }
+    if what == "negative" { re.captures_from("abc", -1) }
+    if what == "replacement" { re.replace("x", "$b") }
+    if what == "dollar" { re.replace("x", "a $ b") }
+    if what == "brace" { re.replace("x", "$\{a") }
+    val c = re.captures("x")
+    if c != null {
+        if what == "group" { c.get(3) }
+        if what == "name" { c.named("b") }
+    }
+    println("went on")
+}
+
+-- Eight tasks search with one Regex at once.
+func tasks() {
+    val re = Regex.compile("(\\w+)-(\\d+)").expect("a valid pattern")
+    var text = ""
+    for i in range(200) { text = text + "item-{i} --- " }
+    val whole = text
+    val want = re.replace(whole, "$2")
+    val wrong: Channel[Int] = Channel(8)
+    for t in range(8) {
+        spawn("search") {
+            var bad = 0
+            for round in range(50) {
+                if re.replace(whole, "$2") != want { bad += 1 }
+                if re.find_all(whole).len() != 200 { bad += 1 }
+            }
+            wrong.send(bad)
+        }
+    }
+    var total = 0
+    for t in range(8) { total += wrong.recv() }
+    println("tasks {total}")
+}
+
+func main(args: [String]) {
+    if args[0] == "stop" {
+        stop(args[1])
+        return
+    }
+    if args[0] == "tasks" {
+        tasks()
+        return
+    }
+    var out = StringBuilder()
+    for line in IO.read_lines(args[0]).expect("the file of cases") {
+        if line == "" { continue }
+        out.push_str(run(line))
+        out.push_byte(10)
+    }
+    IO.write_stdout(out.finish()).expect("standard output")
+}

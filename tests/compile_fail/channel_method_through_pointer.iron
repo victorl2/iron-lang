@@ -1,0 +1,6 @@
+-- A channel has no methods through a pointer (manual 6.5, #2387).
+//iron:noborrow
+func main() {
+    val c: Box[Channel[Int]] = Box(Channel[Int](2))
+    c.unwrap().send(4)
+}

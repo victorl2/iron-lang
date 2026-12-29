@@ -356,6 +356,27 @@ void test_parity_all_integration_fixtures(void) {
 static int g_valid_checked;
 static int g_valid_false_errors;
 
+/* The programs borrow_corpora lists as refused by the borrow checker, which
+ * is on by default here as in a build (#3252): valid without it only. */
+static char *g_refused[2];
+
+static bool listed_as_refused(const char *path) {
+    char row[1100];
+    snprintf(row, sizeof(row), "%s |", path);
+    for (int i = 0; i < 2; i++)
+        if (g_refused[i] && strstr(g_refused[i], row)) return true;
+    return false;
+}
+
+static int errors_of_a_valid_program(const Iron_DiagList *d, bool refused) {
+    int n = 0;
+    for (int i = 0; i < d->count; i++)
+        if (d->items[i].level == IRON_DIAG_ERROR &&
+            !(refused && d->items[i].code >= IRON_ERR_BORROW_RAW_MEMORY &&
+              d->items[i].code <= IRON_ERR_BORROW_GLOBAL_RACE)) n++;
+    return n;
+}
+
 static void sweep_valid(const char *dir_path) {
     DIR *dir = opendir(dir_path);
     if (!dir) return;
@@ -383,7 +404,7 @@ static void sweep_valid(const char *dir_path) {
         doc.uri      = path;
         IronLsp_CompileRequest req = { .version = 1, .cancel_flag = NULL };
         ilsp_facade_compile_pure(&doc, &req, &a, &d);
-        if (d.error_count > 0) {
+        if (errors_of_a_valid_program(&d, listed_as_refused(path)) > 0) {
             g_valid_false_errors++;
             char *out = diag_serialize(&d);
             fprintf(stderr, "[parity] false errors on valid program %s\n%s\n",
@@ -401,7 +422,14 @@ static void sweep_valid(const char *dir_path) {
 void test_lsp_no_errors_on_valid_programs(void) {
     g_valid_checked = 0;
     g_valid_false_errors = 0;
+    size_t len = 0;
+    g_refused[0] = slurp("tests/integration/borrow_corpora/rejections.txt", &len);
+    g_refused[1] = slurp("tests/integration/borrow_corpora/traps.txt", &len);
+    TEST_ASSERT_NOT_NULL(g_refused[0]);
+    TEST_ASSERT_NOT_NULL(g_refused[1]);
     sweep_valid("tests/integration/v4");
+    free(g_refused[0]);
+    free(g_refused[1]);
     printf("[parity] valid programs=%d with editor errors=%d\n",
            g_valid_checked, g_valid_false_errors);
     TEST_ASSERT_GREATER_OR_EQUAL_MESSAGE(500, g_valid_checked,

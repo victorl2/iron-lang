@@ -144,6 +144,9 @@ set -uo pipefail
 ulimit -c 0
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_view_read_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -169,7 +172,7 @@ kept_handle=0
 for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
@@ -180,7 +183,7 @@ for f in "${TESTS}"/compile_fail/borrow/view_read_by_*.iron; do
         # An error of every build (#2840): E0377 and nothing else.
         grep -q 'error\[E0377\]' "${work}/${name}.log" &&
             [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v E0377)" ] ||
-            { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint, not by E0377 alone: ${f}"; }
+            { cat "${work}/${name}.log"; fail "rejected without the checker without the hint, not by E0377 alone: ${f}"; }
         every=$((every + 1))
     fi
     (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
@@ -266,7 +269,7 @@ done
 self_captured=0
 for f in "${TESTS}"/compile_fail/borrow/self_capture_*.iron; do
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         codes="$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u | paste -sd' ' -)"
         [ "${codes}" = "error[E0271] error[E0377]" ] ||
@@ -291,14 +294,14 @@ for f in "${TESTS}"/compile_fail/view_global_*.iron "${TESTS}"/compile_fail/view
          "${TESTS}"/compile_fail/view_payload_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
             { echo "${out}"; fail "another error (${mode:-default}): ${f}"; }
     done
     (cd "${work}" && "${IRONC}" build "${f}" -o "${name}.bin" > "${name}.log" 2>&1) &&
-        fail "a default build builds it: ${f}"
+        fail "a build without the checker builds it: ${f}"
     (cd "${work}" && "${IRONC}" build --no-borrow-check "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
         { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
     valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
@@ -324,7 +327,7 @@ behind=0
 for f in "${TESTS}"/compile_fail/view_behind_handle_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" && fail "an error of every build carries no hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         [ "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | sort -u)" = "error[E0377]" ] ||
             { echo "${out}"; fail "not E0377 alone (${mode:-default}): ${f}"; }
@@ -349,7 +352,7 @@ lent=0
 for f in "${TESTS}"/compile_fail/borrow/view_element_pointer_kept_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "the rule of the lent pointer needs the hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0376\]' <<< "${out}" || { echo "${out}"; fail "no E0376 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v -e E0376 -e E0377)" ] ||
@@ -371,7 +374,7 @@ param_lent=0
 for f in "${TESTS}"/compile_fail/borrow/view_param_lent_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
@@ -391,7 +394,7 @@ kept=0
 for f in "${TESTS}"/compile_fail/borrow/view_of_loop_variable_var_view_*.iron; do
     name="$(basename "${f}" .iron)"
     grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
@@ -420,6 +423,7 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_later_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_reordered_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_left_in_variable_near_misses.iron" \
+         "${TESTS}/integration/borrow_accept/view_bounded_shorter_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_given_closure_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_call_element_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_param_lent_near_misses.iron" \
@@ -440,7 +444,7 @@ for f in "${TESTS}/integration/borrow_accept/view_read_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_handle_repointed_near_misses.iron" \
          "${TESTS}/integration/borrow_accept/view_unnamed_route_near_misses.iron"; do
 [ -f "${f}" ] || fail "missing fixture: ${f}"
-for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
 done
 for flavor in "" "--release"; do
@@ -456,11 +460,11 @@ for flavor in "" "--release"; do
 done
 done
 
-# What #2840 leaves with the checker because a default build runs it
+# What #2840 leaves with the checker because a build without the checker runs it
 # right: a view of a part of the variable of a loop over a global, read in
 # the round (the round keeps it), and a view of a `val` under a function
 # value out of storage. The marked calls are E0377 with the checker on
-# and with strict, a plain check accepts the program, and it runs clean
+# and with strict, a check with the checker off accepts the program, and it runs clean
 # in two builds.
 # view_behind_handle_unknown.iron: the same for a view behind a `shared`
 # handle under a function value that changes something else (#2963).
@@ -473,7 +477,7 @@ for f in "${TESTS}/integration/view_global_rounds.iron" \
 [ -f "${f}" ] || fail "missing fixture: ${f}"
 want="$(grep -n '// E0377' "${f}" | cut -d: -f1 | paste -sd' ' -)"
 [ -n "${want}" ] || fail "no marked line: ${f}"
-out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected by a default check: ${f}"; }
+out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected by a check with the checker off: ${f}"; }
 for mode in "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
     [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||

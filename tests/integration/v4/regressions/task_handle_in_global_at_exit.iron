@@ -1,0 +1,37 @@
+-- A global that holds the handle of a task that still runs when main
+-- returns is not waited for (#3296): globals end with the program, and the
+-- end of the program stops the tasks that still run (manual 7.1). The
+-- globals are then not released, so the `drop` block does not run.
+import atomic
+
+object Journal {
+    val name: String
+    drop {
+        println("journal {self.name} closed")
+    }
+}
+
+val journal = Journal("orders")
+val turns = AtomicInt.new(0)
+var kept: Task[Int]? = null
+var more: [Task[Int]] = []
+
+func forever() -> Task[Int] {
+    val t = spawn("forever") {
+        var n = 0
+        while true {
+            turns.add(journal.name.len())
+            n = n + 1
+        }
+        return n
+    }
+    return t.take()
+}
+
+func main() {
+    kept = forever()
+    more.push(forever())
+    while turns.get() < 100 {
+    }
+    println("main ends")
+}

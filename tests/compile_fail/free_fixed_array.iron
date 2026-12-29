@@ -1,0 +1,6 @@
+-- A fixed-size array has no storage to give back (#2345).
+func main() {
+    var xs: [Int; 3] = [1, 2, 3]
+    xs.free() // E0220
+    println("{xs.len()}")
+}

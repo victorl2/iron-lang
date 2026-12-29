@@ -1,0 +1,2 @@
+error[E0380]: the parallel `for` calls an element of a collection, a function value that is not `threadsafe`: the function it holds is not in view here, and it may use a global without a lock
+error[E0380]: the parallel `for` writes the global `G` without a lock

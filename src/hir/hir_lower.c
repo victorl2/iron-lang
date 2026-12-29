@@ -34,6 +34,10 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
+/* The array of a HIR node, built here with arrput: moved into the module's
+ * arena, which frees it with the node (#1642). Nothing adds to it later. */
+#define HIR_ARR(mod, arr) iron_arena_arr_adopt((mod)->arena, (void *)(arr), sizeof *(arr))
+
 /* ── Lift descriptor ─────────────────────────────────────────────────────── */
 
 typedef enum {
@@ -248,6 +252,17 @@ static IronHIR_VarId lookup_var(IronHIR_LowerCtx *ctx, const char *name) {
     return IRON_HIR_VAR_INVALID;
 }
 
+/* A binding declared `decl` and narrowed by the checker to `narrowed` is
+ * read through a view of its payload: an interface binding (or optional
+ * interface) narrowed by `x is T` (#179). Shared by locals and globals. */
+static bool narrowed_is_iface_view(Iron_Type *decl, Iron_Type *narrowed) {
+    Iron_Type *base = decl && decl->kind == IRON_TYPE_NULLABLE ? decl->nullable.inner : decl;
+    return base && base->kind == IRON_TYPE_INTERFACE && narrowed && narrowed != decl &&
+           (narrowed->kind == IRON_TYPE_OBJECT ||
+            (narrowed->kind == IRON_TYPE_INTERFACE &&
+             narrowed->interface.decl != base->interface.decl));
+}
+
 /* A captured binding is stored in the environment as it is stored outside:
  * a `T?` narrowed at its first use in the body is still a `T?`, whatever
  * binds it (loop variable, destructure, match payload; #2332). */
@@ -275,6 +290,21 @@ static IronHIR_Expr *type_view_read(IronHIR_LowerCtx *ctx, IronHIR_VarId var_id,
     return iron_hir_expr_cast(mod, subj, tv.target, span);
 }
 
+/* What a variable narrowed by `x is T` is captured by (#2503). The variable
+ * holds the interface value and the environment what the capture sees, a
+ * `T`: that is read through a view of the payload, as the binding of a type
+ * match arm is. NULL for any other variable (a `var` that is captured is not
+ * narrowed, E0348). */
+static IronHIR_Expr *narrowed_iface_read(IronHIR_LowerCtx *ctx, Iron_CaptureEntry *cap,
+                                         IronHIR_VarId vid, Iron_Span span) {
+    if (vid == IRON_HIR_VAR_INVALID || cap->is_mutable) return NULL;
+    Iron_Type *st = hmgeti(ctx->loop_elems, vid) >= 0
+        ? hmget(ctx->loop_elems, vid) : hir_var_type(ctx->module, vid);
+    if (!narrowed_is_iface_view(st, cap->type)) return NULL;
+    return iron_hir_expr_cast(ctx->module, iron_hir_expr_ident(ctx->module, vid, cap->name, st, span),
+                              cap->type, span);
+}
+
 /* The bindings of the enclosing scope that a lambda, a task or a parallel
  * loop captures. The binding of a type match arm has no storage: it is
  * captured as a read of the subject (`*reads`), and the subject is the
@@ -287,19 +317,22 @@ static IronHIR_VarId *resolve_captures(IronHIR_LowerCtx *ctx, Iron_CaptureEntry 
     for (int c = 0; captures && c < count; c++) {
         IronHIR_VarId vid = lookup_var(ctx, captures[c].name);
         capture_keeps_optional(ctx, &captures[c], vid);
-        if (vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0) {
+        bool arm = vid != IRON_HIR_VAR_INVALID && ctx->type_views && hmgeti(ctx->type_views, vid) >= 0;
+        IronHIR_Expr *read = arm ? type_view_read(ctx, vid, span)
+                                 : narrowed_iface_read(ctx, &captures[c], vid, span);
+        if (read) {
             if (!*reads) {
                 *reads = (IronHIR_Expr **)iron_arena_alloc(
                     ctx->module->arena, (size_t)count * sizeof(IronHIR_Expr *), _Alignof(IronHIR_Expr *));
                 if (!*reads) iron_oom_abort("hir_lower.c:resolve_captures");
                 memset(*reads, 0, (size_t)count * sizeof(IronHIR_Expr *));
             }
-            (*reads)[c] = type_view_read(ctx, vid, span);
-            vid = hmget(ctx->type_views, vid).subj;
+            (*reads)[c] = read;
+            if (arm) vid = hmget(ctx->type_views, vid).subj;
         }
         arrput(ids, vid);
     }
-    return ids;
+    return HIR_ARR(ctx->module, ids);
 }
 
 /* ── Defer management ────────────────────────────────────────────────────── */
@@ -416,17 +449,6 @@ static Iron_Type *global_decl_type(Iron_Node *decl, const char *name) {
     return vd->declared_type;
 }
 
-/* A binding declared `decl` and narrowed by the checker to `narrowed` is
- * read through a view of its payload: an interface binding (or optional
- * interface) narrowed by `x is T` (#179). Shared by locals and globals. */
-static bool narrowed_is_iface_view(Iron_Type *decl, Iron_Type *narrowed) {
-    Iron_Type *base = decl && decl->kind == IRON_TYPE_NULLABLE ? decl->nullable.inner : decl;
-    return base && base->kind == IRON_TYPE_INTERFACE && narrowed && narrowed != decl &&
-           (narrowed->kind == IRON_TYPE_OBJECT ||
-            (narrowed->kind == IRON_TYPE_INTERFACE &&
-             narrowed->interface.decl != base->interface.decl));
-}
-
 /* A `T?` binding narrowed to `T` by a null check reads its payload. */
 static bool narrowed_is_unwrap(Iron_Type *decl, Iron_Type *narrowed) {
     return decl && decl->kind == IRON_TYPE_NULLABLE && narrowed &&
@@ -463,9 +485,11 @@ static Iron_Node *global_decl_init(Iron_Node *decl) {
 }
 
 static bool g_lower_archive = false;
+static char g_archive_word[256];
 
-void iron_hir_lower_set_archive(bool on) {
-    g_lower_archive = on;
+void iron_hir_lower_set_archive(const char *package) {
+    g_lower_archive = package != NULL;
+    iron_origin_package_word(package, g_archive_word, sizeof(g_archive_word));
 }
 
 /* Whether a global of the program is defined even when nothing reads it:
@@ -816,10 +840,7 @@ static bool is_builtin_assert_without_msg(Iron_CallExpr *ce) {
 /* ── Find HIR func by name ───────────────────────────────────────────────── */
 
 static IronHIR_Func *find_hir_func(IronHIR_Module *mod, const char *name) {
-    for (int i = 0; i < mod->func_count; i++) {
-        if (strcmp(mod->funcs[i]->name, name) == 0) return mod->funcs[i];
-    }
-    return NULL;
+    return iron_hir_module_find_func(mod, name);
 }
 
 /* ── User function names (#481) ──────────────────────────────────────────
@@ -861,21 +882,26 @@ static bool user_func_name_reserved(const char *n, NameSet *methods, NameSet *us
     return users && shgeti(users, n) >= 0;
 }
 
-static bool user_func_renamable(Iron_FuncDecl *fd) {
-    if (!fd->name || fd->is_extern || fd->is_test || strcmp(fd->name, "main") == 0)
-        return false;
-    /* Runtime stubs keep their names: they are C functions of that name.
-     * (A standard library function written in Iron, or an instance of a
-     * generic one, is renamed like a user function.) */
-    if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
-        ((Iron_Block *)fd->body)->stmt_count == 0 &&
-        iron_stdlib_origin_is_stub_file(fd->span.filename))
-        return false;
-    return true;
+/* A free function in an archive needs the same name when lowered from
+ * the stub, regardless of the methods in either build (#1624). Public
+ * names share the program's namespace. Private ones belong to a package
+ * (#1719), including those a generic body in its stub calls. The length
+ * separates the package word from the function even at an underscore.
+ * No source identifier or method name starts with @. */
+static const char *archive_func_name(IronHIR_LowerCtx *ctx, Iron_FuncDecl *fd,
+                                     const char *word) {
+    size_t len = strlen(word);
+    size_t cap = strlen(fd->name) + len + 32;
+    char *name = iron_arena_alloc(ctx->module->arena, cap, 1);
+    if (!name) iron_oom_abort("hir_lower.c:archive_func_name");
+    if (fd->is_pub) snprintf(name, cap, "@lib_%s", fd->name);
+    else snprintf(name, cap, "@lib%zu_%s_%s", len, word, fd->name);
+    return name;
 }
 
 static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
     NameSet *methods = NULL, *users = NULL;
+    struct { char *key; const char *value; } *packages = NULL;
     sh_new_strdup(methods);   /* keys are copied: method names are built in a buffer */
     sh_new_strdup(users);
     sh_new_strdup(ctx->func_renames_by_name);
@@ -889,14 +915,41 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             method_hir_name(mn, sizeof(mn), md->type_name, md->method_name);
             shput(methods, mn, 1);
         } else if (d->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)d)->name) {
-            shput(users, ((Iron_FuncDecl *)d)->name, 1);
+            const char *name = ((Iron_FuncDecl *)d)->name;
+            shput(users, name, 1);
+            /* A packed stub may have been renamed. Its initialization
+             * carries the archive's package word, independent of its path. */
+            if (iron_origin_is_stub_library_init(d->span.filename, name))
+                shput(packages, (char *)d->span.filename, name + sizeof(IRON_STUB_LIBRARY_INIT) - 1);
         }
     }
     for (int i = 0; i < ctx->program->decl_count; i++) {
         Iron_Node *d = ctx->program->decls[i];
         if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
         Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
-        if (!user_func_renamable(fd) || !user_func_name_reserved(fd->name, methods, NULL))
+        if (!fd->name || fd->is_extern || fd->is_test || strcmp(fd->name, "main") == 0)
+            continue;
+        const char *word = NULL;
+        if (packages && iron_origin_is_library_stub(fd->span.filename)) {
+            /* A generic body instantiated here belongs to this build. */
+            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                ((Iron_Block *)fd->body)->stmt_count == 0)
+                word = shget(packages, fd->span.filename);
+        } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
+            word = g_archive_word;
+        }
+        if (word) {
+            const char *name = archive_func_name(ctx, fd, word);
+            hmput(ctx->func_renames, d, name);
+            shput(ctx->func_renames_by_name, fd->name, name);
+            continue;
+        }
+        /* Empty stubs of the runtime keep their C names. */
+        if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            ((Iron_Block *)fd->body)->stmt_count == 0 &&
+            iron_stdlib_origin_is_stub_file(fd->span.filename))
+            continue;
+        if (!user_func_name_reserved(fd->name, methods, NULL))
             continue;
         /* `u` prefixes until the name is free: lower case, so it is no
          * type's, and checked against every method and function name. */
@@ -916,6 +969,7 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
     }
     shfree(methods);
     shfree(users);
+    shfree(packages);
 }
 
 /* The HIR name of user function `fd`. */
@@ -1049,6 +1103,27 @@ static bool subject_path_reads_only(IronHIR_Expr *e) {
         e = *next;
     }
     return false;
+}
+
+/* `x == null` or `x != null` where x is never null: the answer is known, and
+ * x is still evaluated when that may do something. A call that changes
+ * something or stops the program (`xs.pop() != null`, `m.get(k) != null`)
+ * was left out with the comparison. */
+static IronHIR_Expr *lower_never_null_test(IronHIR_Module *mod, IronHIR_Expr *x, bool eq,
+                                           Iron_Span span) {
+    const IronHIR_Expr *root = x;
+    for (int guard = 0; root && guard < 256; guard++) {
+        if (root->kind == IRON_HIR_EXPR_FIELD_ACCESS) root = root->field_access.object;
+        else if (root->kind == IRON_HIR_EXPR_CAST) root = root->cast.value;
+        else break;
+    }
+    bool reads_only = root && (root->kind == IRON_HIR_EXPR_IDENT ||
+        root->kind == IRON_HIR_EXPR_INT_LIT || root->kind == IRON_HIR_EXPR_FLOAT_LIT ||
+        root->kind == IRON_HIR_EXPR_BOOL_LIT || root->kind == IRON_HIR_EXPR_STRING_LIT ||
+        root->kind == IRON_HIR_EXPR_FUNC_REF);
+    if (reads_only)
+        return iron_hir_expr_bool_lit(mod, !eq, iron_type_make_primitive(IRON_TYPE_BOOL), span);
+    return eq ? iron_hir_expr_is_null(mod, x, span) : iron_hir_expr_is_not_null(mod, x, span);
 }
 
 /* `val name = *at` in the block of the match; `*at` then names it. */
@@ -1729,8 +1804,12 @@ static void lower_spawn_binding(IronHIR_LowerCtx *ctx, Iron_SpawnStmt *ss,
     iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, raw_id, raw_type, NULL, false, span));
     IronHIR_Expr **args = NULL;
     arrput(args, iron_hir_expr_ident(mod, raw_id, "__spawn_result", raw_type, span));
-    IronHIR_Expr *wrap = iron_hir_expr_func_ref(mod, "iron_task_wrap", NULL, span);
-    IronHIR_Expr *init = iron_hir_expr_call(mod, wrap, args, 1, type, span);
+    /* `val _ = spawn(...)` keeps no handle, so nothing waits for the task
+     * at the end of the block (#3296). */
+    bool unnamed = binding && strcmp(binding, "_") == 0;
+    IronHIR_Expr *wrap = iron_hir_expr_func_ref(
+        mod, unnamed ? "iron_task_wrap_detached" : "iron_task_wrap", NULL, span);
+    IronHIR_Expr *init = iron_hir_expr_call(mod, wrap, HIR_ARR(mod, args), 1, type, span);
     IronHIR_VarId id = iron_hir_alloc_var(mod, hir_local_name(ctx, binding), type, mutable);
     if (boxed) iron_hir_var_set_boxed(mod, id);
     declare_var(ctx, binding, id);
@@ -1890,6 +1969,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
              * holds an unset value. */
             IronHIR_VarId hidden = iron_hir_alloc_var(mod, "__match_value", ty, true);
             mod->name_table[hidden].starts_unset = true;
+            mod->name_table[hidden].no_initializer = true;
             declare_var(ctx, vd->name, hidden);
             iron_hir_block_add_stmt(blk, iron_hir_stmt_let(mod, hidden, ty, NULL, true, span));
             __typeof__(ctx->boxed_results[0]) pending = { vd, hidden, ctx->scope_depth,
@@ -1906,6 +1986,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
          * (#2245). An arm that leaves first, and the store itself, then
          * drop nothing. */
         if (vd->match_result && !init) mod->name_table[id].starts_unset = true;
+        mod->name_table[id].no_initializer = !init;
         IronHIR_Stmt *s = iron_hir_stmt_let(mod, id, ty, init, true, span);
         s->let.align = vd->align;
         iron_hir_block_add_stmt(blk, s);
@@ -1944,7 +2025,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                  * repeated += is linear, not quadratic, #597) */
                 binop = iron_hir_expr_call(
                     mod, iron_hir_expr_func_ref(mod, "iron_string_concat_append", ty, span),
-                    cargs, 2, ty, span);
+                    HIR_ARR(mod, cargs), 2, ty, span);
             } else {
                 binop = iron_hir_expr_binop(mod, hop, target_read, value, ty, span);
             }
@@ -2437,6 +2518,14 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 subj_name = ((Iron_Ident *)ms->subject)->name;
             }
             bool subj_is_local = subj != IRON_HIR_VAR_INVALID;
+            /* An optional binding narrowed by a null check is read in place
+             * as the optional it is stored as, like one that is not narrowed
+             * (#2432). (A loop variable's HIR type is its iterable's.) */
+            if (subj_is_local && scrut_ty->kind == IRON_TYPE_INTERFACE) {
+                ptrdiff_t li = hmgeti(ctx->loop_elems, subj);
+                Iron_Type *stored = li >= 0 ? ctx->loop_elems[li].value : hir_var_type(mod, subj);
+                if (narrowed_is_unwrap(stored, scrut_ty)) scrut_ty = stored;
+            }
             if (subj == IRON_HIR_VAR_INVALID) {
                 subj_name = "__type_match";
                 subj = iron_hir_alloc_var(mod, subj_name, scrut_ty, false);
@@ -2530,6 +2619,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                         IronHIR_Expr *sref = iron_hir_expr_ident(mod, subj, subj_name, scrut_ty, span);
                         tv.view = iron_hir_stmt_let(mod, vv, scrut_ty, sref, false, span);
                         tv.view->let.type_view = true;
+                        tv.view->let.view_arm = then_blk;
                         iron_hir_block_add_stmt(then_blk, tv.view);
                     }
                     hmput(ctx->type_views, bv, tv);
@@ -2638,8 +2728,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         }
 
         int arm_count = (int)arrlen(arms);
-        /* NOTE: arms stb_ds array ownership transfers to the HIR stmt — do NOT arrfree */
-        IronHIR_Stmt *s = iron_hir_stmt_match(mod, scrut, arms, arm_count, span);
+        IronHIR_Stmt *s = iron_hir_stmt_match(mod, scrut, HIR_ARR(mod, arms), arm_count, span);
         iron_hir_block_add_stmt(match_blk, s);
         if (match_blk != blk)
             iron_hir_block_add_stmt(blk, iron_hir_stmt_block(mod, match_blk, span));
@@ -2908,8 +2997,7 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
         arrput(cargs, a);
     }
     IronHIR_Expr *tref = iron_hir_expr_func_ref(mod, tname, ty, span);
-    /* NOTE: cargs ownership transfers to the HIR expr. */
-    return iron_hir_expr_method_call(mod, tref, "init", cargs, arg_count,
+    return iron_hir_expr_method_call(mod, tref, "init", HIR_ARR(mod, cargs), arg_count,
                                      ty, span);
 }
 
@@ -2918,14 +3006,15 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
 static IronHIR_Expr *make_func_value(IronHIR_LowerCtx *ctx, const char *name,
                                      Iron_Type *type, Iron_Span span) {
     IronHIR_Module *mod = ctx->module;
-    IronHIR_Func *target = NULL;
-    for (int i = 0; i < mod->func_count; i++)
-        if (strcmp(mod->funcs[i]->name, name) == 0) { target = mod->funcs[i]; break; }
+    IronHIR_Func *target = iron_hir_module_find_func(mod, name);
     if (!target) return iron_hir_expr_func_ref(mod, name, type, span);
     size_t nlen = strlen(name) + 9;
     char *thunk = (char *)iron_arena_alloc(mod->arena, nlen, 1);
     if (!thunk) iron_oom_abort("hir_lower.c:make_func_value name");
-    snprintf(thunk, nlen, "__fnref_%s", name);
+    /* Thunk names go into C verbatim. Give an archive reference its
+     * own prefix instead of copying the @ or aliasing a local thunk. */
+    if (name[0] == '@') snprintf(thunk, nlen, "__libref_%s", name + 1);
+    else snprintf(thunk, nlen, "__fnref_%s", name);
     int n = target->param_count;
     IronHIR_Param *params = (IronHIR_Param *)iron_arena_alloc(
         mod->arena, (size_t)(n + 1) * sizeof(IronHIR_Param), _Alignof(IronHIR_Param));
@@ -2949,7 +3038,7 @@ static IronHIR_Expr *make_func_value(IronHIR_LowerCtx *ctx, const char *name,
                                                     target->return_type);
         lifted->body = iron_hir_block_create(mod);
         IronHIR_Expr *call = iron_hir_expr_call(
-            mod, iron_hir_expr_func_ref(mod, name, type, span), args, n,
+            mod, iron_hir_expr_func_ref(mod, name, type, span), HIR_ARR(mod, args), n,
             target->return_type, span);
         bool is_void = !target->return_type ||
                        target->return_type->kind == IRON_TYPE_VOID;
@@ -3034,7 +3123,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 IronHIR_Expr **cargs = NULL;
                 arrput(cargs, iron_hir_expr_method_call(mod, recv, "to_string", NULL, 0,
                                                         str_t, span));
-                p = iron_hir_expr_method_call(mod, p, "$opt_to_string", cargs, 1, str_t, span);
+                p = iron_hir_expr_method_call(mod, p, "$opt_to_string", HIR_ARR(mod, cargs), 1, str_t,
+                                              span);
             }
             /* FIX-03 / AUDIT-04 §7: SAFETY — lower_expr_hir may return NULL
              * (e.g., unrecognized inner node kind); storing NULL here is
@@ -3049,16 +3139,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrput(parts, p);
         }
         int part_count = (int)arrlen(parts);
-        /* FIX-03 / AUDIT-04 §7: SAFETY — parts stb_ds array ownership
-         * transfers to the HIR expr — do NOT arrfree. The stb_ds backing
-         * buffer is NEVER explicitly freed; when the HIR module is
-         * destroyed (iron_hir_module_destroy in hir.c), only the
-         * name_table stb_ds array is arrfreed. Every other stb_ds array
-         * stored on HIR nodes (including this `parts` buffer) leaks when
-         * the HIR arena is freed. This is the same bounded, batch-compile
-         * tradeoff documented in the parser.c file-header comment (FIX-03
-         * §1) — out-of-scope full fix in Phase 67. */
-        return iron_hir_expr_interp_string(mod, parts, part_count,
+        return iron_hir_expr_interp_string(mod, HIR_ARR(mod, parts), part_count,
                                            is->resolved_type, span);
     }
 
@@ -3093,8 +3174,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             /* An interface binding narrowed by `x is T` (#179) is read
              * through a view of its payload: a CAST from the interface. */
             /* (The checker's symbol type: a collection loop variable's HIR
-             * type is its iterable's.) */
-            Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type)
+             * type is its iterable's. The variable of an environment has the
+             * type it was captured with, which may be the narrowed one.) */
+            Iron_Type *iface_decl_t = (id->resolved_sym && id->resolved_sym->type &&
+                                       !iron_hir_var_capture(mod, var_id))
                 ? id->resolved_sym->type : decl_t;
             /* The variable of a loop over a list or a view: its HIR type is
              * the iterable's, its slot holds the element recorded when the
@@ -3161,20 +3244,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* 4. Function reference: check module funcs (a renamed user
          * function by its own HIR name, #481). */
         const char *fn_name = func_ref_hir_name(ctx, id);
-        for (int i = 0; i < mod->func_count; i++) {
-            if (strcmp(mod->funcs[i]->name, fn_name) == 0) {
-                /* A C extern (`extern func`, which has a C name) is a
-                 * value like any other function: the thunk calls it, so
-                 * the call gets the extern argument conversions. A runtime
-                 * stub (extern without a C name) is not called this way. */
-                if (!ctx->lowering_callee && id->resolved_type &&
-                    id->resolved_type->kind == IRON_TYPE_FUNC &&
-                    (!mod->funcs[i]->is_extern || mod->funcs[i]->extern_c_name))
-                    return make_func_value(ctx, fn_name, id->resolved_type, span);
-                return iron_hir_expr_func_ref(mod, fn_name,
-                                              id->resolved_type, span);
-            }
-        }
+        IronHIR_Func *named = iron_hir_module_find_func(mod, fn_name);
+        /* A C extern (`extern func`, which has a C name) is a value like any
+         * other function: the thunk calls it, so the call gets the extern
+         * argument conversions. A runtime stub (extern without a C name) is
+         * not called this way. */
+        if (named && !ctx->lowering_callee && id->resolved_type &&
+            id->resolved_type->kind == IRON_TYPE_FUNC &&
+            (!named->is_extern || named->extern_c_name))
+            return make_func_value(ctx, fn_name, id->resolved_type, span);
+        if (named) return iron_hir_expr_func_ref(mod, fn_name, id->resolved_type, span);
 
         /* 5. Unresolved — emit func_ref as fallback for extern/builtin names */
         return iron_hir_expr_func_ref(mod, fn_name, id->resolved_type, span);
@@ -3194,7 +3273,6 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             (lhs->kind == IRON_HIR_EXPR_NULL_LIT) != (rhs->kind == IRON_HIR_EXPR_NULL_LIT)) {
             IronHIR_Expr *other = lhs->kind == IRON_HIR_EXPR_NULL_LIT ? rhs : lhs;
             bool eq = bin->op == IRON_TOK_EQUALS;
-            Iron_Type *bool_ty = iron_type_make_primitive(IRON_TYPE_BOOL);
             Iron_Type *ot = other->type;
             /* A narrowed identifier arrives as CAST(slot): test the slot. */
             if (other->kind == IRON_HIR_EXPR_CAST && other->cast.value &&
@@ -3207,16 +3285,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 return eq ? iron_hir_expr_is_null(mod, other, span)
                           : iron_hir_expr_is_not_null(mod, other, span);
             }
-            if (ot && ot->kind != IRON_TYPE_ERROR && ot->kind != IRON_TYPE_NULL &&
-                ot->kind != IRON_TYPE_PTR && ot->kind != IRON_TYPE_RC &&
-                ot->kind != IRON_TYPE_WEAK_RC && ot->kind != IRON_TYPE_FUNC) {
-                return iron_hir_expr_bool_lit(mod, !eq, bool_ty, span);
-            }
-            /* A checked pointer that is not `?*T` is never null either; it
-             * emitted a fat pointer compared against NULL. */
-            if (ot && ot->kind == IRON_TYPE_PTR && !ot->ptr.is_unchecked) {
-                return iron_hir_expr_bool_lit(mod, !eq, bool_ty, span);
-            }
+            if (iron_hir_type_is_never_null(ot))
+                return lower_never_null_test(mod, other, eq, span);
         }
 
         /* Phase 96 STR-01: lower String + String as a runtime call to
@@ -3235,7 +3305,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr **args = NULL;
             arrput(args, lhs);
             arrput(args, rhs);
-            return iron_hir_expr_call(mod, callee, args, 2,
+            return iron_hir_expr_call(mod, callee, HIR_ARR(mod, args), 2,
                                       bin->resolved_type, span);
         }
 
@@ -3366,15 +3436,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrput(margs, args[1]);
             IronHIR_Expr *recv = args[0];
             arrfree(args);
-            return iron_hir_expr_method_call(mod, recv, "$expect", margs, 1,
+            return iron_hir_expr_method_call(mod, recv, "$expect", HIR_ARR(mod, margs), 1,
                                              ce->resolved_type, span);
         }
         bool saved_callee = ctx->lowering_callee;
         ctx->lowering_callee = ce->callee && ce->callee->kind == IRON_NODE_IDENT;
         IronHIR_Expr *callee = lower_expr_hir(ctx, ce->callee);
         ctx->lowering_callee = saved_callee;
-        /* NOTE: args stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
-        return iron_hir_expr_call(mod, callee, args, arg_count,
+        return iron_hir_expr_call(mod, callee, HIR_ARR(mod, args), arg_count,
                                    ce->resolved_type, span);
     }
 
@@ -3395,7 +3464,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr **args = NULL;
             arrput(args, lower_expr_hir(ctx, mc->object));
             return iron_hir_expr_call(mod, iron_hir_expr_func_ref(mod, "iron_task_take", NULL, span),
-                                      args, 1, mc->resolved_type, span);
+                                      HIR_ARR(mod, args), 1, mc->resolved_type, span);
         }
 
         /* The owned result of a getter is the copy `.copy()` asks for. */
@@ -3435,8 +3504,9 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 arrput(owner, iron_hir_expr_ident(mod, ov, payload->ident.name,
                                                   mod->name_table[ov].type, span));
             }
-            return iron_hir_expr_method_call(mod, payload, "$take_payload", owner,
-                                             (int)arrlen(owner), mc->resolved_type, span);
+            int owner_count = (int)arrlen(owner);
+            return iron_hir_expr_method_call(mod, payload, "$take_payload", HIR_ARR(mod, owner),
+                                             owner_count, mc->resolved_type, span);
         }
         if (mc->moves_binding) {
             /* The move of #1473, lowered by hir_to_lir (`$take`). */
@@ -3476,13 +3546,22 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 arrput(names, fname);
                 arrput(vals, lower_expr_hir(ctx, mc->args[i]));
             }
-            return iron_hir_expr_construct(mod, ty, names, vals, (int)arrlen(names), span);
+            return iron_hir_expr_construct(mod, ty, HIR_ARR(mod, names), HIR_ARR(mod, vals),
+                                           mc->arg_count, span);
+        }
+        if (mc->intrinsic == IRON_INTR_KEY_EQUALS) {
+            /* Use the normal == operation, including its holds for a
+             * String whose storage the right operand may change. */
+            IronHIR_Expr *lhs = lower_expr_hir(ctx, mc->object);
+            IronHIR_Expr *rhs = lower_expr_hir(ctx, mc->args[0]);
+            return iron_hir_expr_binop(mod, IRON_HIR_BINOP_EQ, lhs, rhs,
+                                       mc->resolved_type, span);
         }
         if (mc->is_builtin_to_string) {
             /* Numeric / Bool `x.to_string()`: the same code as "{x}". */
             IronHIR_Expr **parts = NULL;
             arrput(parts, lower_expr_hir(ctx, mc->object));
-            return iron_hir_expr_interp_string(mod, parts, 1,
+            return iron_hir_expr_interp_string(mod, HIR_ARR(mod, parts), 1,
                                                mc->resolved_type, span);
         }
 
@@ -3531,13 +3610,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* A String / Int / Int32 / Float method through a pointer (#575):
          * the method takes the value, so read it through the pointer (a
          * generation checked load for a checked pointer). Object methods
-         * take the pointer itself and are left as they were. */
+         * take the pointer itself and are left as they were. A method of
+         * what a `shared` handle behind the pointer refers to is called
+         * on the handle (#2882). */
         if (mc->is_auto_deref && obj && obj->type && obj->type->kind == IRON_TYPE_PTR &&
             obj->type->ptr.pointee &&
             (obj->type->ptr.pointee->kind == IRON_TYPE_STRING ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT ||
              obj->type->ptr.pointee->kind == IRON_TYPE_INT32 ||
-             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT)) {
+             obj->type->ptr.pointee->kind == IRON_TYPE_FLOAT ||
+             obj->type->ptr.pointee->kind == IRON_TYPE_RC)) {
             obj = iron_hir_expr_deref(mod, obj, ptr_gen_source(mc->object),
                                       obj->type->ptr.pointee, span);
         }
@@ -3549,9 +3631,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrfree(args);
             return elem;
         }
-        /* NOTE: args stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
         IronHIR_Expr *mce = iron_hir_expr_method_call(mod, obj, mc->method,
-                                                      args, arg_count,
+                                                      HIR_ARR(mod, args), arg_count,
                                                       mc->resolved_type, span);
         mce->method_call.intrinsic = mc->intrinsic;
         return mce;
@@ -3652,7 +3733,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             /* s[i] is s.char_at(i) (code point position). */
             IronHIR_Expr **cargs = NULL;
             arrput(cargs, idx);
-            return iron_hir_expr_method_call(mod, arr, "char_at", cargs, 1,
+            return iron_hir_expr_method_call(mod, arr, "char_at", HIR_ARR(mod, cargs), 1,
                                              arr->type, span);
         }
         return iron_hir_expr_index(mod, arr, idx, ix->resolved_type, span);
@@ -3673,10 +3754,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr **cargs = NULL;
             arrput(cargs, start ? start : iron_hir_expr_int_lit(mod, 0, int_ty, span));
             if (!end)
-                return iron_hir_expr_method_call(mod, arr, "_substring_from", cargs, 1,
+                return iron_hir_expr_method_call(mod, arr, "_substring_from", HIR_ARR(mod, cargs), 1,
                                                  arr->type, span);
             arrput(cargs, end);
-            return iron_hir_expr_method_call(mod, arr, "substring", cargs, 2,
+            return iron_hir_expr_method_call(mod, arr, "substring", HIR_ARR(mod, cargs), 2,
                                              arr->type, span);
         }
         return iron_hir_expr_slice(mod, arr, start, end, sl->resolved_type, span);
@@ -3840,8 +3921,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrput(vals, v);
         }
         int fc = (int)arrlen(names);
-        /* NOTE: names and vals stb_ds arrays ownership transfers to the HIR expr — do NOT arrfree */
-        return iron_hir_expr_construct(mod, ty, names, vals, fc, span);
+        return iron_hir_expr_construct(mod, ty, HIR_ARR(mod, names), HIR_ARR(mod, vals), fc, span);
     }
 
     /* ── Array literal ───────────────────────────────────────────────────── */
@@ -3866,7 +3946,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                 arrput(tup_names, fname);
             }
             return iron_hir_expr_construct(mod, al->resolved_type,
-                                           tup_names, tup_vals, n, span);
+                                           HIR_ARR(mod, tup_names), HIR_ARR(mod, tup_vals), n, span);
         }
 
         IronHIR_Expr **elems = NULL;
@@ -3879,8 +3959,7 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         if (al->resolved_type && al->resolved_type->kind == IRON_TYPE_ARRAY) {
             elem_ty = al->resolved_type->array.elem;
         }
-        /* NOTE: elems stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
-        return iron_hir_expr_array_lit(mod, elem_ty, elems, ec,
+        return iron_hir_expr_array_lit(mod, elem_ty, HIR_ARR(mod, elems), ec,
                                        al->resolved_type, span);
     }
 
@@ -3923,6 +4002,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                             val_ty->kind == IRON_TYPE_NULL)) ||
                 (val && val->kind == IRON_HIR_EXPR_NULL_LIT);
             if (!is_nullable) {
+                if (iron_hir_type_is_never_null(val_ty))
+                    return lower_never_null_test(mod, val, true, span);
                 return iron_hir_expr_bool_lit(mod, false, bool_ty, span);
             }
             if (val && val->kind == IRON_HIR_EXPR_NULL_LIT)
@@ -3965,9 +4046,8 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             arrput(args, a);
         }
         int ac = (int)arrlen(args);
-        /* NOTE: args stb_ds array ownership transfers to the HIR expr — do NOT arrfree */
         return iron_hir_expr_enum_construct(mod, ty, ec->enum_name, ec->variant_name,
-                                             variant_idx, args, ac, span);
+                                             variant_idx, HIR_ARR(mod, args), ac, span);
     }
 
     /* ── ADT pattern ─────────────────────────────────────────────────────── */
@@ -3990,9 +4070,9 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         for (int i = 0; i < pat->binding_count; i++) {
             arrput(names, pat->binding_names ? pat->binding_names[i] : NULL);
         }
-        /* NOTE: nested and names stb_ds array ownership transfers to HIR expr — do NOT arrfree */
         return iron_hir_expr_pattern(mod, pat->enum_name, pat->variant_name,
-                                      variant_idx, names, nested, pat->binding_count, span);
+                                      variant_idx, HIR_ARR(mod, names), HIR_ARR(mod, nested),
+                                     pat->binding_count, span);
     }
 
     /* ── Error or unsupported node ───────────────────────────────────────── */
@@ -4647,6 +4727,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
      * already guaranteed every field was written on every exit path before
      * this point, so reading `self` here is safe. */
     if (md->is_init) fn->is_init = true;
+    if (md->is_drop) fn->is_drop = true;
     if (md->is_init && fn->param_count > 0 &&
         fn->params[0].name && strcmp(fn->params[0].name, "self") == 0) {
         /* On the closing `}` (a debugger steps there after the last

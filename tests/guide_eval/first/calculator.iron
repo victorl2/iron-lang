@@ -1,0 +1,125 @@
+import io
+
+// A syntax error, with the byte position where the parser stopped.
+enum CalcError {
+    Syntax(Int),
+}
+
+// Recursive descent over the bytes of one line:
+//   expression = term (("+" | "-") term)*
+//   term       = factor (("*" | "/") factor)*
+//   factor     = number | "-" factor | "(" expression ")"
+// A division by zero is remembered and reported only when the whole
+// line is a valid expression, so a syntax error always wins.
+object Parser {
+    val text: String
+    var pos: Int
+    var divided_by_zero: Bool
+
+    init(text: String) {
+        self.text = text
+        self.pos = 0
+        self.divided_by_zero = false
+    }
+
+    // The next byte that is not a space, or -1 at the end of the line.
+    func peek() -> Int {
+        var c = self.text.byte_at_or(self.pos, -1)
+        while c == 32 or c == 9 {
+            self.pos += 1
+            c = self.text.byte_at_or(self.pos, -1)
+        }
+        return c
+    }
+
+    func expression() -> Result[Int, CalcError] {
+        var value = try self.term()
+        while true {
+            val c = self.peek()
+            if c == 43 {
+                self.pos += 1
+                val right = try self.term()
+                value += right
+            } elif c == 45 {
+                self.pos += 1
+                val right = try self.term()
+                value -= right
+            } else {
+                break
+            }
+        }
+        return Result.Ok(value)
+    }
+
+    func term() -> Result[Int, CalcError] {
+        var value = try self.factor()
+        while true {
+            val c = self.peek()
+            if c == 42 {
+                self.pos += 1
+                val right = try self.factor()
+                value = value * right
+            } elif c == 47 {
+                self.pos += 1
+                val right = try self.factor()
+                if right == 0 {
+                    self.divided_by_zero = true
+                    value = 0
+                } else {
+                    value = value / right
+                }
+            } else {
+                break
+            }
+        }
+        return Result.Ok(value)
+    }
+
+    func factor() -> Result[Int, CalcError] {
+        val c = self.peek()
+        if c == 40 {
+            self.pos += 1
+            val inner = try self.expression()
+            if self.peek() != 41 { return Result.Err(CalcError.Syntax(self.pos)) }
+            self.pos += 1
+            return Result.Ok(inner)
+        }
+        if c == 45 {
+            self.pos += 1
+            val inner = try self.factor()
+            return Result.Ok(0 - inner)
+        }
+        if is_digit(c) {
+            val start = self.pos
+            while is_digit(self.text.byte_at_or(self.pos, -1)) { self.pos += 1 }
+            return match self.text.byte_slice(start, self.pos).to_int() {
+                Result.Ok(n) -> Result.Ok(n)
+                Result.Err(_) -> Result.Err(CalcError.Syntax(start))
+            }
+        }
+        return Result.Err(CalcError.Syntax(self.pos))
+    }
+}
+
+func is_digit(b: Int) -> Bool {
+    return b >= 48 and b <= 57
+}
+
+func evaluate(line: String) -> String {
+    var parser = Parser(line)
+    val value = match parser.expression() {
+        Result.Ok(n) -> n
+        Result.Err(_) -> return "error: syntax"
+    }
+    if parser.peek() != -1 { return "error: syntax" }
+    if parser.divided_by_zero { return "error: division by zero" }
+    return "{value}"
+}
+
+func main() {
+    while true {
+        val line = IO.read_line()
+        if line == null { return }
+        println(evaluate(line.trim()))
+    }
+}

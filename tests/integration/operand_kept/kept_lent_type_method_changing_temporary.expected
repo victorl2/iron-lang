@@ -1,0 +1,71 @@
+drop 901
+drop 1
+a 2
+drop 2
+b 3
+drop 3
+drop 33
+c 33
+drop 4
+drop 5
+d 9
+drop 6
+e 6
+drop 7
+drop 8
+f 9
+drop 9
+g
+drop 10
+drop 11
+drop 12
+drop 20
+h 21
+drop 21
+i false
+j 24
+drop 24
+drop 25
+drop 25
+k 26
+drop 501
+drop 502
+drop 500
+drop 500
+l 501
+drop 26
+m 27
+n 501 502 502
+o 502 503 503
+p 601 602 602
+q 701 702 702
+drop 700
+r 701 701
+s 1404 1404
+end
+drop 701
+drop 501
+drop 502
+drop 500
+drop 23
+drop 6
+drop 11
+kind a 11
+drop 21
+kind b 21
+kind f 51
+drop 51
+kind g 61
+drop 61
+kind h 71
+in defer
+drop 41
+kind i 901
+drop 101
+drop 102
+drop 103
+kind j 306
+drop 201
+kind k 201
+done
+drop 600

@@ -10,7 +10,7 @@ String element, a view of a list of Strings, a view of a list of numbers.
 A row and a view are two programs with one function per cell:
 
     break   the change, then the view is read: E0370 on the marked line and
-            no other error, in the default mode, with --borrow-check=on and
+            no other error, without the checker, with --borrow-check=on and
             with strict.
     near    the view is read before the change and not after it, and the
             same change is made to another list under the view: accepted in
@@ -52,10 +52,9 @@ OPS = {
 # left out of the program that is run. (row, change, element) -> issue; the
 # element "" is any. Take the entry out when the issue is closed.
 HELD = {}
-for _row in ("fixed", "bounded"):
-    HELD[(_row, "free", "")] = "#2442"   # passes check, fails in the C compiler
-NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take"}   # they change the length
-NOT_BOUNDED = {"take"}                                              # E0211: a plain value
+# (they change the length, or need a list with storage of its own)
+NOT_FIXED = {"push", "pop", "insert", "remove", "clear", "take", "free"}
+NOT_BOUNDED = {"take", "free"}                                      # E0211, E0220: a plain value
 
 ELEMENTS = {
     "String": dict(first="[name(1), name(2)]", other="[name(3), name(4)]", v="name(7)",
@@ -180,7 +179,7 @@ def check_program(ironc, work, row, view, group):
     if group == "break" and len(want) != len(ops_of(row)):
         return [f"{stem}: {len(want)} marked lines for {len(ops_of(row))} changes"]
     failures = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         got = [(c, int(n)) for c, n in
                re.findall(r"error\[(E\d+)\][^\n]*\n\s*--> [^\n]*?:(\d+):\d+", out)]
@@ -195,7 +194,7 @@ def check_program(ironc, work, row, view, group):
         return failures
     with open(path, "w") as f:
         f.write(program(row, view, kinds, runs=True))
-    rc, out = run([ironc, "build", path, "-o", stem + ".bin"], work)
+    rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", stem + ".bin"], work)
     if rc != 0:
         return [f"{stem}: does not build\n{out[:1500]}"]
     rc, out = run(["valgrind", "-q", "--error-exitcode=77", "--leak-check=full",

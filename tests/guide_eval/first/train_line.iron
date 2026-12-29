@@ -1,0 +1,69 @@
+import ml
+
+val MAX_STEPS = 5000
+val TARGET_LOSS = 0.0001
+
+object Outcome {
+    val trained: Bool
+    val prediction: Float
+}
+
+func up[T](r: MlResult[T]) -> Result[T, MlError] {
+    match r {
+        MlResult.Ok(v) -> return Result.Ok(v.copy())
+        MlResult.Err(e) -> return Result.Err(e)
+    }
+}
+
+func done(e: MlError?) -> Result[Void, MlError] {
+    if e != null { return Result.Err(e) }
+    return Result.Ok()
+}
+
+// Fits y = 3x - 2 on x = 0..4 with one linear layer, the mean squared
+// error and plain SGD, then predicts y for x = 10.
+func train(device: MlDevice) -> Result[Outcome, MlError] {
+    Ml.manual_seed(1)
+    val inputs: [Float32] = [0.0, 1.0, 2.0, 3.0, 4.0]
+    val wanted: [Float32] = [-2.0, 1.0, 4.0, 7.0, 10.0]
+    val x = try up(Ml.from_float32s(inputs, [5, 1], device))
+    val y = try up(Ml.from_float32s(wanted, [5, 1], device))
+    val model = try up(MlLinear.new(1, 1))
+    try done(model.module().to(device))
+    val optimizer = try up(MlOptimizer.sgd(model.parameters(), MlSGDOptions.of(0.05)))
+    var trained = false
+    var steps = 0
+    while steps < MAX_STEPS and not trained {
+        try done(optimizer.zero_grad())
+        val guess = try up(model.forward(x))
+        val loss = try up(Ml.mse_loss(guess, y))
+        val loss_value = (try up(loss.item())).to_float()
+        if loss_value < TARGET_LOSS {
+            trained = true
+        } else {
+            try done(loss.backward())
+            try done(optimizer.step())
+            steps += 1
+        }
+    }
+    val probe: [Float32] = [10.0]
+    val at_ten = try up(Ml.from_float32s(probe, [1, 1], device))
+    val answer = try up(model.forward(at_ten))
+    val predicted = (try up(answer.item())).to_float()
+    return Result.Ok(Outcome(trained, predicted))
+}
+
+func round_to_int(x: Float) -> Int {
+    if x < 0.0 { return Int(x - 0.5) }
+    return Int(x + 0.5)
+}
+
+func main() {
+    match train(MlDevice.cpu()) {
+        Result.Ok(outcome) -> {
+            if outcome.trained { println("trained") }
+            println("{round_to_int(outcome.prediction)}")
+        }
+        Result.Err(e) -> println("error: {e.to_string()}")
+    }
+}

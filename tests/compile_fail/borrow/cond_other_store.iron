@@ -1,0 +1,31 @@
+// The loan is also made under another condition, so the complement of the
+// first does not rule it out (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(first: Bool, second: Bool) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if first {
+        v = V(a)
+    }
+    if second {
+        v = V(a)
+    }
+    free a
+    if not first {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(false, true)
+}

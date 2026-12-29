@@ -1,0 +1,236 @@
+-- The end of a `Task` handle's life waits for the task, whatever held the
+-- handle (#3296, manual 7.1 "The end of a handle"). Each task adds one to
+-- `ended` when it is done, and the count is read right after the place
+-- where its handle ends. A handle that did not wait would leave the count
+-- short: the sleep only makes that visible, no line depends on its length.
+import atomic
+import time
+
+val ended = AtomicInt.new(0)
+
+func start(n: Int) -> Task[Int] {
+    val t = spawn("work") {
+        Time.sleep(20)
+        ended.add(1)
+        return n
+    }
+    return t.take()
+}
+
+func say(what: String) {
+    println("{what}: {ended.get()} ended")
+    ended.set(0)
+}
+
+func early(go: Bool) -> Int {
+    val t = spawn("work") {
+        Time.sleep(20)
+        ended.add(1)
+        return 1
+    }
+    if not go { return -1 }
+    return await t
+}
+
+func fails() -> Result[Int, String] { return Result.Err("no") }
+
+func tries() -> Result[Int, String] {
+    val t = start(1)
+    val n = try fails()
+    return Result.Ok(n + await t)
+}
+
+nocopy object Worker {
+    val id: Int
+    val job: Task[Int]
+}
+
+func make(i: Int) -> Worker {
+    return Worker(i, start(i))
+}
+
+object Slot {
+    var job: Task[Int]?
+    init() { self.job = null }
+}
+
+interface Runs {
+    readonly func id() -> Int
+}
+
+nocopy object Job impl Runs {
+    val job: Task[Int]
+    readonly func id() -> Int { return 6 }
+}
+
+enum State { Idle, Running(Task[Int]) }
+
+func two() -> (Task[Int], Int) {
+    return (start(1), 4)
+}
+
+func unnamed_call() {
+    val _ = start(1)
+}
+
+func locals() {
+    println("early return {early(false)}")
+    say("early return")
+    match tries() {
+        Result.Ok(_) -> { println("ok") }
+        Result.Err(e) -> { println("try {e}") }
+    }
+    say("try")
+    if ended.get() == 0 {
+        val t = start(1)
+    }
+    say("block")
+    for i in range(4) {
+        if ended.get() != i { println("turn {i} began before the task of the turn before ended") }
+        val t = start(i)
+        if i == 1 { continue }
+        if i == 2 { break }
+    }
+    say("loop left by break")
+    val f = func() -> Int {
+        val t = start(1)
+        return 2
+    }
+    println("lambda {f()}")
+    say("lambda")
+    var t = start(1)
+    t = start(2)
+    println("assigned over: {ended.get() >= 1}")
+    println("awaited {await t}")
+    say("var handle")
+    start(1)
+    say("call as a statement")
+    unnamed_call()
+    say("result of a call bound to _")
+}
+
+func fields() {
+    if ended.get() == 0 {
+        val w = make(1)
+    }
+    say("field")
+    make(2)
+    say("object of a statement")
+    println("id {make(3).id}")
+    say("object of an expression")
+    if ended.get() == 0 {
+        val r: Runs = Job(start(1))
+        println("id {r.id()}")
+    }
+    say("interface value")
+    if ended.get() == 0 {
+        val b = Box(make(1))
+    }
+    say("box")
+    if ended.get() == 0 {
+        val h = heap Worker(1, start(1))
+        free h
+        say("heap object freed")
+    }
+    if ended.get() == 0 {
+        val (t, n) = two()
+        println("tuple {n}")
+    }
+    say("tuple")
+}
+
+func containers() {
+    var ts: [Task[Int]] = []
+    for i in range(3) { ts.push(start(i)) }
+    ts.pop()
+    println("popped: {ended.get() >= 1}")
+    ts[0] = start(7)
+    println("element assigned over: {ended.get() >= 2}")
+    ts.remove(0)
+    println("removed: {ended.get() >= 3}")
+    ts.clear()
+    say("list cleared")
+    if ended.get() == 0 {
+        var us: [Task[Int]] = []
+        for i in range(3) { us.push(start(i)) }
+    }
+    say("list")
+    if ended.get() == 0 {
+        val fixed: [Task[Int]; 2] = [start(1), start(2)]
+        var upto: [Task[Int]; <=3] = []
+        upto.push(start(3))
+    }
+    say("fixed array and bounded vector")
+    if ended.get() == 0 {
+        var m = Map[String, Task[Int]]()
+        m.put("a", start(1))
+        m.put("a", start(2))
+        println("entry replaced: {ended.get() >= 1}")
+        m.remove("a")
+        println("entry removed: {ended.get() >= 2}")
+        m.put("b", start(3))
+    }
+    say("map")
+    if ended.get() == 0 {
+        val c = Channel[Worker](2)
+        c.send(make(1))
+        c.send(make(2))
+        val w = c.recv()
+        println("received {w.id}")
+    }
+    say("channel")
+    if ended.get() == 0 {
+        val m = Mutex(start(1))
+        val g = m.lock()
+        g.set(start(2))
+        println("locked value replaced: {ended.get() >= 1}")
+    }
+    say("mutex")
+}
+
+func choices() {
+    var o: Task[Int]? = start(1)
+    o = null
+    say("optional set to null")
+    if ended.get() == 0 {
+        val p: Task[Int]? = start(1)
+    }
+    say("optional")
+    var s = Slot()
+    s.job = start(1)
+    s.job = null
+    say("optional field set to null")
+    var e = State.Running(start(1))
+    e = State.Idle
+    say("enum given another case")
+    if ended.get() == 0 {
+        val q = State.Running(start(1))
+    }
+    say("enum")
+}
+
+func handles() {
+    var a: shared Worker? = shared make(1)
+    var b = a
+    val w = make(2)
+    a = null
+    println("one handle left: {b != null}")
+    b = null
+    println("the last one ended: {ended.get() >= 1}")
+}
+
+var kept: Task[Int]? = null
+
+func main() {
+    locals()
+    fields()
+    containers()
+    choices()
+    handles()
+    say("shared object and a local after it")
+    kept = start(1)
+    kept = start(2)
+    println("global assigned over: {ended.get() >= 1}")
+    kept = null
+    say("global set to null")
+}

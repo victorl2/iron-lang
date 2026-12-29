@@ -16,6 +16,7 @@ targets.
 | `hir_to_lir` | `build/tests/fuzz/fuzz_hir_to_lir` | token blob | the above, HIR lowering, HIR to LIR |
 | `check` | `build/tests/fuzz/fuzz_check` | Iron source bytes | analysis as `ironc check` and the language server run it (stdlib prelude, broken buffers included), formatter idempotence |
 | `compress_zstd`, `compress_gzip`, `compress_lz4` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
+| `regex` | `build/tests/fuzz/fuzz_regex` | bytes | the engine of the `regex` module: a pattern and a text; the matches are in order and on character boundaries, and the ways of asking for them agree |
 | `lsp_frame` | `build/tests/fuzz/lsp/fuzz_lsp_frame` | bytes | Content-Length framing |
 | `lsp_json` | `build/tests/fuzz/lsp/fuzz_lsp_json` | bytes | JSON parsing into the arena |
 | `lsp_dispatch` | `build/tests/fuzz/lsp/fuzz_lsp_dispatch` | bytes | method lookup and routing |
@@ -42,6 +43,22 @@ instrumented. For a longer run by hand, with any seed:
 
 ```sh
 build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
+```
+
+The regex target is built the same way: `regex_fuzz` runs
+`build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
+made from pieces of the syntax with a fixed seed. Every search is made by the
+automaton and by the simulation, which must agree; `regex_fuzz_small` does it
+with an automaton that has almost no memory.
+
+The engine written in Iron (`src/stdlib/regex_engine.iron`, #3396) is compared
+with the one in C on patterns and texts made the same way: the errors and
+their places, the matches, the groups, the matches asked for one at a time,
+and those of the simulation alone. `test_regex_engines` runs 20,000 patterns.
+For more, or another seed:
+
+```sh
+tests/integration/regex/regex_engines.sh build/ironc 1000000 7
 ```
 
 ## The fuzz workflow
@@ -320,6 +337,45 @@ the check was accepted (the condition runs again after the body), for a
 PF_BORROW_AREAS=paramcheck PF_BORROW_MEMCHECK=1 python3 tests/fuzz/prog_fuzz.py \
     borrow build/ironc /tmp/pf 1 700 -j4 --cached-runtime /tmp/pf_rt
 ```
+
+### Mutations whose outcome is known
+
+`cg_fuzz.py --suite mutate` (`pf_mutate.py`) changes programs at random and
+can only ask that nothing crashes. The `mutpair` area (`pf_mutpair.py`,
+ctest `prog_fuzz_mutpair`, #3342) makes one change whose effect is known in a
+program that says where it goes:
+
+| Rule | The mutation | What must happen |
+|---|---|---|
+| `move_free` | what ends a value (`free`, an arena's `reset` or `restore`, `clear`, `take`, `null` assigned, ...) moves before the last use | a diagnostic, or a stop with the message for that value |
+| `invert_guard` | the condition of an `if` or a `while` is turned around | a stop (index, division, empty list, missing key), a diagnostic (a null check, a type test), or a failing `test` block |
+| `le_bound` | `i < len` becomes `i <= len` | a stop with an out of bounds message; a failing `test` block where nothing is indexed |
+
+Each pair records what is required with the checker off and with it on, the
+diagnostics that count and the text of the stop. The program as written must
+be accepted and print what the generator computed. The mutant is then
+checked, built and run in the default mode, with `--borrow-check=off` and
+with `--borrow-check=on`, some with `--release`, `--debug`, `--debug-build`
+or `--no-optimize`. What it prints before it stops must be the beginning of
+the right output, so a stale value that is printed before the stop counts
+too. A mutant that is not killed as required is a survivor, and the run
+fails.
+
+```sh
+python3 tests/fuzz/prog_fuzz.py mutpair build/ironc /tmp/mp 1 2000 -j8
+python3 tests/fuzz/prog_fuzz.py --gen mutpair 17      # the program, the mutant, what is required
+```
+
+The run ends with a table by rule and mode (how many ran, by what they were
+killed, how many survived), also in `OUTDIR/mutpair_summary.json`. For each
+survivor `OUTDIR/fail/` has the program, the mutant, what happened, and
+`NAME.min.iron`, the mutant with everything deleted that the survival does
+not need (`PF_MUTPAIR_MIN=0` leaves that step out). File a survivor as an
+issue and add its rule, shape, mode and issue to `KNOWN` in `pf_mutpair.py`:
+it is then counted under `known` and does not fail the run. Remove the entry
+with the fix. A new shape is a function that returns the marked program, its
+output and what is required; the marks are listed above `known_mutant` in
+`pf_mutate.py`.
 
 `--asan RTDIR` and `--tsan RTDIR` build a sanitizer runtime into RTDIR
 (OpenSSL included where its headers are installed). `--helgrind RTDIR` and

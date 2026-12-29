@@ -1,5 +1,6 @@
 /* fusion_safety.c -- see fusion_safety.h. */
 #include "lir/fusion_safety.h"
+#include "lir/shared_change.h"
 #include "analyzer/types.h"
 #include "vendor/stb_ds.h"
 
@@ -97,6 +98,54 @@ static bool fs_field_read_is_safe(IronLIR_Func *fn, IronLIR_Instr *in) {
 
 static bool fs_scalar_type(const Iron_Type *t) {
     return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL);
+}
+
+/* A value that is only its bytes: assigning it copies, drops and allocates
+ * nothing. */
+static bool fs_plain_type(IronLIR_Module *module, const Iron_Type *t, int depth) {
+    if (!t || depth > 8) return false;
+    if (fs_scalar_type(t)) return true;
+    if (t->kind == IRON_TYPE_ENUM) return t->enu.decl && !t->enu.decl->has_payloads;
+    if (t->kind == IRON_TYPE_NULLABLE) return fs_plain_type(module, t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!fs_plain_type(module, t->tuple.elem_types[i], depth + 1)) return false;
+        return true;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl || t->object.decl->is_nocopy ||
+        iron_lir_copy_runs_code(module, t) || iron_lir_drop_runs_code(module, t))
+        return false;
+    const Iron_ObjectDecl *od = t->object.decl;
+    for (int i = 0; i < od->field_count; i++)
+        if (!fs_plain_type(module, ((const Iron_Field *)od->fields[i])->resolved_type, depth + 1))
+            return false;
+    return true;
+}
+
+/* An `init` that assigns a field of the object it makes. Nothing else can
+ * see that object before the init returns it (fs_receiver_is_new holds every
+ * call to that), so the write is no effect. */
+static bool fs_init_writes_own_field(IronLIR_FusionSafety *s, IronLIR_Func *fn,
+                                     IronLIR_Instr *in) {
+    if (!fn->is_init || fn->param_count < 1 || in->field.object != 1 || !in->field.field)
+        return false;
+    const Iron_Type *self = fn->params[0].type;
+    if (!self || self->kind != IRON_TYPE_OBJECT || !self->object.decl) return false;
+    const Iron_ObjectDecl *od = self->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f->name && strcmp(f->name, in->field.field) == 0)
+            return fs_plain_type(s->module, f->resolved_type, 0);
+    }
+    return false;
+}
+
+/* The receiver of an `init` call that makes a new object: the zeroed value
+ * the lowering puts there. */
+static bool fs_receiver_is_new(IronLIR_Func *fn, IronLIR_Instr *call) {
+    if (call->call.arg_count < 1) return false;
+    IronLIR_Instr *self = fs_def(fn, call->call.args[0]);
+    return self && self->kind == IRON_LIR_CONST_NULL && self->const_null.synthetic_receiver;
 }
 
 bool iron_lir_fusion_instr_is_value_only(IronLIR_Func *fn, IronLIR_Instr *in) {
@@ -259,6 +308,8 @@ static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
         }
         if (callee == fn) return "is recursive";
         const char *why = iron_lir_fusion_unsafe_reason(s, callee);
+        if (!why && callee->is_init && !fs_receiver_is_new(fn, in))
+            why = "writes into an object that exists already";
         if (!why) return NULL;
         /* Keep the innermost reason: "calls 'a', which calls 'b', which ..."
          * stops helping after one level. */
@@ -270,7 +321,10 @@ static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
         }
         return buf;
     }
-    case IRON_LIR_SET_FIELD: case IRON_LIR_SET_INDEX: case IRON_LIR_PTR_STORE:
+    case IRON_LIR_SET_FIELD:
+        if (fs_init_writes_own_field(s, fn, in)) return NULL;
+        return "writes into an object, a list or through a pointer";
+    case IRON_LIR_SET_INDEX: case IRON_LIR_PTR_STORE:
         return "writes into an object, a list or through a pointer";
     case IRON_LIR_CONST_STRING: case IRON_LIR_INTERP_STRING:
         return "builds a String";
@@ -287,6 +341,12 @@ static const char *fs_instr_reason(IronLIR_FusionSafety *s, IronLIR_Func *fn,
     default:
         return "performs an operation the compiler cannot prove free of effects";
     }
+}
+
+bool iron_lir_fusion_call_is_safe(IronLIR_FusionSafety *s, IronLIR_Func *fn, IronLIR_Instr *in) {
+    char buf[320];
+    return s && fn && in && in->kind == IRON_LIR_CALL &&
+           !fs_instr_reason(s, fn, in, buf, sizeof(buf));
 }
 
 /* ── W0618: a hinted function that cannot be fused ────────────────────────── */

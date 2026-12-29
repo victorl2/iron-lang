@@ -21,7 +21,7 @@ func use_font() {
 func use_sound() {
     val sound = Sound.load("a.wav").expect("Sound.load")
     sound.unload()
-    val _r = sound.play()
+    val _ = sound.play()
 }
 //iron:borrow
 func use_shader() {

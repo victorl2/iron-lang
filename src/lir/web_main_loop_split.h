@@ -1,32 +1,29 @@
-/* web_main_loop_split.h — WEB-EMIT-01..04 LIR pass.
+/* web_main_loop_split.h: the frame loop of a raylib program on --target=web.
  *
- * Detects the canonical `while (!WindowShouldClose()) { body }` shape inside
- * any function that also contains a direct call to `InitWindow()` when the
- * build target is IRON_TARGET_WEB, and populates the target function's
- * `web_frame_captures` / `web_frame_capture_count` metadata fields with the
- * outer-scope locals that the loop body reads or writes (capture-by-reference
- * semantics at Phase 6 emit time).
+ * A page never gets the thread back from `while not Window.should_close()`,
+ * so a web build has no such loop: the browser calls a function once per
+ * frame. Before the optimizer runs, this pass splits `main` at the header of
+ * its frame loop:
  *
- * On IRON_TARGET_NATIVE this pass is a zero-cost early return.
+ *   - `main` keeps what runs before the loop,
+ *   - IRON_WEB_FRAME_FUNC (IronLIR_Module.web_frame) gets the loop and what
+ *     runs after it, and one call of it is one round of the loop.
  *
- * Non-canonical shapes emit one of four errors from diagnostics.h:
- *   IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS       (700) — >=2 canonical candidates
- *   IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP   (701) — for/compound/wrong-cond
- *   IRON_ERR_WEB_NESTED_MAIN_LOOP          (702) — canonical inside a parent loop
- *   IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION  (703) — canonical in non-InitWindow fn
+ * Both return whether there is another round. A local that both use is a
+ * static of the C file (an ALLOCA with global_name and frame_static), which
+ * every pass of the optimizer takes for a global, so a value is not kept in a
+ * register or in the C stack of a function that has returned. emit_web.c
+ * writes the C `main` that calls the first and gives the second to
+ * emscripten_set_main_loop.
  *
- * Pipeline slot (Plan 03): called from src/cli/build.c between
- * iron_lir_optimize and iron_lir_emit_c, with opts.target supplied by the
- * caller. The current Phase 2 iron_build_web stub does NOT call this pass —
- * Phase 6's emit_web.c rewrite of iron_build_web will wire it in on the
- * --target=web path. For now, on --target=native the native pipeline call
- * is a no-op early return, and on --target=web the stub build_web.c bypasses
- * the LIR pipeline entirely, so Plan 03's verification is unit-test driven.
+ * A loop that asks whether the window should close and cannot be split is an
+ * error, since the page would hang in it:
+ *   IRON_ERR_WEB_MULTIPLE_MAIN_LOOPS       (700) a second frame loop
+ *   IRON_ERR_WEB_NON_CANONICAL_MAIN_LOOP   (701) another condition
+ *   IRON_ERR_WEB_NESTED_MAIN_LOOP          (702) inside another loop or an open block
+ *   IRON_ERR_WEB_MAIN_LOOP_WRONG_FUNCTION  (703) in another function than main
  *
- * This pass is metadata-only: it does NOT rewrite any LIR instructions.
- * Phase 6 reads `fn->web_frame_captures` at emit time and applies the
- * ALLOCA -> state->field rewrite using the existing capture_alias_map
- * machinery in emit_c.c.
+ * Nothing happens on IRON_TARGET_NATIVE.
  */
 #ifndef IRON_LIR_WEB_MAIN_LOOP_SPLIT_H
 #define IRON_LIR_WEB_MAIN_LOOP_SPLIT_H
@@ -35,6 +32,10 @@
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
 #include "cli/build.h"
+
+/* (A name with two underscores is one the compiler makes: no program can
+ * declare it, and its C name is the same.) */
+#define IRON_WEB_FRAME_FUNC "__iron_web_frame"
 
 void iron_lir_web_main_loop_split(IronLIR_Module *module,
                                   Iron_Arena      *arena,

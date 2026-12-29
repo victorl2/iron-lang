@@ -3,11 +3,14 @@
 -- when main returned whenever it had no job at that moment, which is the
 -- case between two loops of the task (#2049): the next loop used the
 -- freed pool. Nothing of the runtime is released under a running task
--- now.
+-- now. The task needs a thread of its own (a `spawn` statement would be a
+-- job of that pool), so its handle is kept in a global: the end of a local
+-- handle waits for its task (#3296).
 import atomic
 
 val hits = AtomicInt.new(0)
 val go = AtomicInt.new(0)
+var kept: Task[Int]? = null
 
 func main() {
     val h = spawn("late") {
@@ -25,6 +28,7 @@ func main() {
         }
         return n
     }
+    kept = h.take()
     while go.get() < 3 {
     }
     println("main ends")

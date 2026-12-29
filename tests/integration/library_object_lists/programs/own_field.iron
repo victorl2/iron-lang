@@ -1,0 +1,10 @@
+object Mine {
+    var rs: [Row]
+    init(i: Int) { self.rs = rows(i) }
+}
+func main() {
+    var m = Mine(1)
+    println("{m.rs.len()}")
+    m = Mine(5)
+    println("{m.copy().rs.len()}")
+}

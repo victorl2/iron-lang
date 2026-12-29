@@ -10,15 +10,24 @@ place under its own name. This writes one program for every combination of
           one, a list, an optional, an interface value (small and large), an
           enum, a tuple, an array of fixed size, a bounded vector, a map
   place   where it is: a global, a field of a global object, a field behind
-          a handle, behind two handles, of an element of a list, and a
-          global given to a `var` parameter
+          a handle, behind two handles, of an element of a list, an element
+          of an array of fixed size (#2832), and a global given to a `var`
+          parameter
   event   `assign` (the place is assigned) or `end` (the program ends with
           the value in the place)
   block   what the block does, once: `same` assigns the same place, `owner`
           replaces what the place is reached through, `use` reads the place
           (calls it, when it is a function), `none` is the near miss
 
-builds it in the default mode and runs it under valgrind. A program never
+The value may also be one part of a global whose other parts are still
+ending (`part_KIND-HOLDER-BLOCK`, #3213): the block of an object that ends
+later assigns the part that has ended (`same`), reads it (`use`), or does
+neither (`none`), for every kind above, a list of lists, an optional list, a
+`Box` and a list whose elements run no code. The holder is an object, an
+object inside an object, or an object whose block runs behind a handle (a
+tuple and an array of fixed size: programs/stops_part_*).
+
+builds it with --borrow-check=off and runs it under valgrind. A program never
 makes a memory error. One that ends normally has run the `drop` block of
 every object it made exactly once and printed "after" where the place was
 used after the event; as a near miss it ends normally and loses no memory.
@@ -53,7 +62,8 @@ STOPS = ('value assigned while it was ending',
          'index out of bounds',
          # programs/ only: the place is lent while the block changes it
          'list changed while a pointer to one of its elements is in use',
-         'a part of a value that is in use was released')
+         'a part of a value that is in use was released',
+         'that was already released')
 
 PRELUDE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 var armed = 0
@@ -142,6 +152,7 @@ PLACES = {
     'handles': ('b.o.f', OWN + 'object Box2 { var o: shared Own\n    init() { self.o = shared Own() } }\n'
                 'var b = shared Box2()\n', 'b = shared Box2()'),
     'element': ('xs[0].f', OWN + 'var xs: [Own] = [Own()]\n', 'xs = [Own()]'),
+    'slot': ('xs[0]', 'var xs: [%(t)s; 2] = [%(new)s, %(new)s]\n', 'xs = [%(new)s, %(new)s]'),
     'given': ('g', 'var g: %(t)s = %(new)s\nfunc put(var p: %(t)s) { p = %(new)s }\n', None),
 }
 
@@ -154,10 +165,12 @@ def programs():
             for event in ('assign', 'end'):
                 if pname == 'given' and event == 'end':
                     continue
+                if pname == 'slot' and kname == 'tuple':
+                    continue    # (an array cannot hold tuples, E0202)
                 acts = {'same': '%s = %s' % (place, new), 'use': use.replace('P', place),
                         'none': 'elsewhere += 1'}
                 if owner:
-                    acts['owner'] = owner
+                    acts['owner'] = owner.replace('%(new)s', new)
                 for aname, act in acts.items():
                     d = {'t': t, 'new': new}
                     step = ('put(%s)' if pname == 'given' else '%s = ' + new) % place
@@ -168,6 +181,58 @@ def programs():
                     src = (iface + PRELUDE % {'impl': impl, 'methods': methods} + decl + pdecl % d +
                            'func act() { %s }\n' % act + 'func main() {\n    ' + '\n    '.join(main) + '\n}\n')
                     out.append(('%s-%s-%s-%s' % (kname, pname, event, aname), src))
+    return out
+
+
+# Kinds that only the parts have.
+PART_KINDS = {
+    'lists': ('[[D]]', '[[D()], [D()]]', 'println("len {P.len()}")', '', '', ''),
+    'maybe_list': ('[D]?', '[D()]', 'println("some {P != null}")', '', '', ''),
+    'box': ('Box[D]', 'Box[D](D())', 'elsewhere += 1', '', '', ''),
+    'names': ('[String]', '[name(100)]', 'println("len {P.len()}")', '', '', ''),
+}
+
+# holder -> (its declaration, the part that has ended when the block runs).
+# The object whose block acts is made first (D 1) and ends after the part.
+PART_HOLDERS = {
+    'object': ("""object W { var a: D
+    var f: %(t)s
+    init() { self.a = D()
+        self.f = %(new)s } }
+var w = W()
+""", 'w.f'),
+    'inner': ("""object V { var f: %(t)s
+    var k: Int
+    init() { self.f = %(new)s
+        self.k = 1 } }
+object W { var a: D
+    var v: V
+    init() { self.a = D()
+        self.v = V() } }
+var w = W()
+""", 'w.v.f'),
+    'behind': ("""object V { var d: D
+    init() { self.d = D() } }
+object W { var a: shared V
+    var f: %(t)s
+    init() { self.a = shared V()
+        self.f = %(new)s } }
+var w = W()
+""", 'w.f'),
+}
+
+
+def part_programs():
+    out = []
+    for kname, (t, new, use, decl, impl, methods) in list(KINDS.items()) + list(PART_KINDS.items()):
+        iface = 'interface Named { readonly func tell() -> String }\n' if t == 'Named' else ''
+        for hname, (hdecl, place) in PART_HOLDERS.items():
+            for aname, act in (('same', '%s = %s' % (place, new)), ('use', use.replace('P', place)),
+                               ('none', 'elsewhere += 1')):
+                src = (iface + PRELUDE % {'impl': impl, 'methods': methods} + decl +
+                       hdecl % {'t': t, 'new': new} + 'func act() { %s }\n' % act +
+                       'func main() {\n    armed = 1\n    println("before")\n    println("after")\n}\n')
+                out.append(('part_%s-%s-%s' % (kname, hname, aname), src))
     return out
 
 
@@ -198,7 +263,7 @@ def run_one(args):
     with open(os.path.join(work, name + '.iron'), 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', name + '.iron', '-o', name + '.bin'], cwd=work,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', name + '.iron', '-o', name + '.bin'], cwd=work,
                            capture_output=True, text=True, timeout=300)
         if b.returncode != 0:
             return name, 'build', (b.stdout + b.stderr)[-700:]
@@ -243,7 +308,7 @@ def main():
             on.add(a)
         else:
             pos.append(a)
-    progs = [p for p in programs() if flags['--only'] in p[0]][::int(flags['--stride'])]
+    progs = [p for p in programs() + part_programs() if flags['--only'] in p[0]][::int(flags['--stride'])]
     k, n = map(int, flags['--shard'].split('/'))
     progs = progs[k::n]
     single = single_programs() if k == 0 else {}

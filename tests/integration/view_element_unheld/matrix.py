@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """An element reached through a view is kept as one reached by its list (#2998, #2999).
 
-A view carries a buffer and no list. What a default build does for an
+A view carries a buffer and no list. What a build without the checker does for an
 element named by its list went by the list, and an element named through a
 view got none of it: a pointer to it outlived the call it was lent to with
 nothing to stop its next read (#2998), and an operand read through it was
-not kept while a later operand ran (#2999). A default build read freed
+not kept while a later operand ran (#2999). A build without the checker read freed
 memory.
 
 Two areas, one program for each combination that makes sense:
@@ -17,7 +17,7 @@ Two areas, one program for each combination that makes sense:
            operand changes the list: `view` by `value` (what is read) by
            `op` (what uses it) by `change`
 
-Required of a default build under valgrind, whatever the checker says of
+Required of a build without the checker under valgrind, whatever the checker says of
 the program: no invalid read, write or free, and an end that is one of
   - `end` printed last and the value the element had (`operand`), or
   - a stop by the runtime with a message (a stale pointer, a pinned list,
@@ -290,7 +290,7 @@ def one(args):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(cell))
-    rc, o, e = run([ironc, 'build', 'p.iron', '-o', 'p'], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', 'p'], d)
     if rc != 0:
         codes = ','.join(sorted(set(re.findall(r'error\[(E\d+)\]', o + e))))
         end = 'rejected ' + codes if codes else 'no-build: ' + (o + e).strip()[-300:]

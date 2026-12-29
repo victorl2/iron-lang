@@ -1,0 +1,11 @@
+-- The array ended before the global whose block assigns one of its lists:
+-- the new list, and the object in it, would never be released (#2832).
+object D {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("drop {self.id}")
+        if self.id == 1 { gs[1] = [D(9)] } }
+}
+var first = D(1)
+var gs: [[D]; 2] = [[D(2)], [D(3)]]
+func main() { println("end") }

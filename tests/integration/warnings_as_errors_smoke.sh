@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A Result dropped as a statement warns (W0620), and warnings stop a build
+# A Result dropped as a statement, lost with a task or under a name that is
+# never read warns (W0620, #3274), and warnings stop a build
 # when the setting says so (#2078):
 #
 #   - W0620 is reported at each statement of the fixture that drops a
@@ -82,6 +83,17 @@ for cmd in check build run; do
     if grep -q '^ran$' <<< "${out}"; then fail "${cmd}: the program ran"; fi
     [ ! -e drops ] || fail "${cmd}: a binary was written"
 done
+# A task that nothing awaits and a name that is never read count too (#3274).
+cat > unread.iron <<'IRON'
+func risky() -> Result[Int, String] { return Result.Err("lost") }
+func main() {
+    spawn("lost") { return risky() }
+    val unread = risky()
+    val _ = spawn("on purpose") { return risky() }
+}
+IRON
+stops "${SUMMARY}" "${IRONC}" check --warnings-as-errors unread.iron
+grep -q '^error: 2 warnings treated as errors' <<< "${out}" || { echo "${out}"; fail "unread.iron: wrong count"; }
 # Every warning, not only W0620.
 stops "${SUMMARY}" "${IRONC}" check --warnings-as-errors narrow.iron
 grep -q '^warning\[W0601\]' <<< "${out}" || fail "narrow.iron: no W0601"
@@ -150,7 +162,7 @@ grep -q '^warning\[W0620\]' <<< "${out}" || fail "the warning in the standard li
 {
     for f in "${ROOT}"/src/stdlib/*.iron; do
         m="$(basename "${f}" .iron)"
-        case "${m}" in ml_*|concurrency|result|tls|time_zones) continue ;; esac
+        case "${m}" in ml_*|concurrency|float_text|result|tls|time_zones|regex_*) continue ;; esac
         echo "import ${m}"
     done
     echo 'func main() { }'

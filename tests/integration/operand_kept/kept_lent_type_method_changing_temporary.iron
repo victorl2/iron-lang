@@ -1,0 +1,150 @@
+-- #2617: a method that changes its receiver, written `T.m(make())`. The
+-- method is given the address of the temporary, and nothing noted the
+-- temporary: its `drop` block never ran and what it owned was lost. It is
+-- dropped after the call, once, from the slot the method changed (a field
+-- the method replaced is dropped as the new value), as in `make().m()`.
+-- A receiver that is a place (a local, a field, an element, a global) is
+-- changed where it lies and dropped with its owner only.
+object Res {
+    var n: Int
+    var xs: [Int]
+    init(i: Int) { self.n = i
+      self.xs = [i, i] }
+    drop { println("drop {self.n}") }
+}
+object Node {
+    var r: Res
+    var k: Int
+    init(i: Int) { self.r = Res(i)
+      self.k = i }
+    func bump() -> Int { self.k += 1
+      return self.k }
+    func swap_in(i: Int) -> Int { self.r = Res(i)
+      return self.r.n }
+    func add(o: Node) -> Int { self.k += o.k
+      return self.k }
+    func give() -> Res { self.k += 1
+      return self.r.copy() }
+    func quiet() { self.k += 1 }
+}
+func make(i: Int) -> Node { return Node(i) }
+func maybe(i: Int) -> Node? { if i > 0 { return Node(i) }
+    return null }
+func early(i: Int) -> Int {
+    return Node.bump(Node(i))
+}
+object Holder {
+    var n: Node
+    var l: [Node]
+    init() { self.n = Node(500)
+      self.l = [Node(501), Node(502)] }
+}
+var g = Node(600)
+interface Counter {
+    func up() -> Int
+}
+object Small impl Counter {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    func up() -> Int { self.r.n += 1
+      return self.r.n }
+}
+object Large impl Counter {
+    var a: Int
+    var b: Int
+    var c: Int
+    var d: Int
+    var e: Int
+    var f: Int
+    var g: Int
+    var h: Int
+    var r: Res
+    init(i: Int) { self.a = i
+      self.b = i
+      self.c = i
+      self.d = i
+      self.e = i
+      self.f = i
+      self.g = i
+      self.h = i
+      self.r = Res(i) }
+    func up() -> Int { self.r.n += 1
+      return self.r.n }
+}
+nocopy object Own {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+    func up() -> Int { self.r.n += 1
+      return self.r.n }
+}
+object Part {
+    var o: Own
+    init(i: Int) { self.o = Own(i) }
+    func up() -> Int { return self.o.up() }
+}
+object Lk {
+    var m: Mutex[Int]
+    var k: Int
+    init(i: Int) { self.m = Mutex[Int](i)
+      self.k = i }
+    func up() -> Int { self.k += 1
+      return self.k }
+}
+func mk(b: Bool) -> Counter {
+    if b { return Small(1) }
+    return Large(2)
+}
+val started = Small.up(Small(900))
+func with_defer() {
+    defer Own.up(Own(40))
+    println("in defer")
+}
+func main() {
+    receivers()
+    kinds()
+    println("done")
+}
+func receivers() {
+    println("a {Node.bump(Node(1))}")
+    println("b {Node.bump(make(2))}")
+    println("c {Node.swap_in(Node(3), 33)}")
+    println("d {Node.add(Node(4), Node(5))}")
+    val r = Node.give(Node(6))
+    println("e {r.n}")
+    Node.quiet(Node(7))
+    println("f {early(8)}")
+    if Node.bump(Node(9)) > 3 { println("g") }
+    var i = 0
+    while Node.bump(Node(10 + i)) < 13 { i += 1 }
+    val f = func() -> Int { return Node.bump(Node(20)) }
+    println("h {f()}")
+    println("i {Node.bump(Node(21)) > 100 and Node.bump(Node(22)) > 0}")
+    var m = maybe(23)
+    if m != null { println("j {Node.bump(m)}") }
+    println("k {Node.bump([Node(24), Node(25)][1])}")
+    println("l {Node.bump(Holder().n)}")
+    println("m {Node.bump(Node(26).copy())}")
+    var h = Holder()
+    println("n {Node.bump(h.n)} {Node.bump(h.n)} {h.n.k}")
+    println("o {Node.bump(h.l[0])} {Node.bump(h.l[0])} {h.l[0].k}")
+    println("p {Node.bump(g)} {Node.bump(g)} {g.k}")
+    var v = Node(700)
+    println("q {Node.bump(v)} {Node.bump(v)} {v.k}")
+    println("r {Node.swap_in(v, 701)} {v.r.n}")
+    println("s {Node.add(v, v)} {v.k}")
+    println("end")
+}
+func kinds() {
+    println("kind a {Small.up(Small(10))}")
+    println("kind b {Large.up(Large(20))}")
+    println("kind f {Own.up(Own(50))}")
+    println("kind g {Part.up(Part(60))}")
+    println("kind h {Lk.up(Lk(70))}")
+    with_defer()
+    println("kind i {started}")
+    var acc = 0
+    for j in range(3) { acc += Small.up(Small(100 + j)) }
+    println("kind j {acc}")
+    val t = spawn("t") { return Small.up(Small(200)) }
+    println("kind k {await t}")
+}

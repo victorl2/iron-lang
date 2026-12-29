@@ -238,6 +238,7 @@ static Iron_Node *view_source(ViewCtx *ctx, Iron_Node *e) {
             return mc->object;
         args = mc->args;
         method = method_of(ctx, mc);
+        if (iron_method_lends_receiver(method)) return mc->object;
     } else if (e->kind == IRON_NODE_CALL) {
         args = ((Iron_CallExpr *)e)->args;
     } else {
@@ -410,6 +411,8 @@ typedef struct Fact {
 typedef struct { const Iron_Node *origin, *call; Iron_Span at; } ThroughTold;
 typedef struct { const Iron_Node *arm; bool past; } ArmOf;
 
+typedef struct { const Iron_Node *view, *place; } InElement;
+
 typedef struct {
     ViewCtx *ctx;
     struct { const Iron_Node *key; Fact value; } *slots;
@@ -503,6 +506,12 @@ typedef struct {
      * being read where it runs, since the outermost such body was entered
      * (await_runs). */
     const Iron_Node **await_read;
+    /* For the other reader. While the operands of a call are looked at, the
+     * ones that lie in the bytes of an element of a view, each with that
+     * view (held_views_of; NULL: not asked for). While `holder` is set, the
+     * first of them that is reached through the view being read. */
+    InElement **in_elements;
+    const Iron_Node *in_element;
     /* The bindings whose end runs a block, and for each full expression
      * that was met the end of its temporaries (NULL: none runs a block). */
     struct { const Iron_Node *key; Owner **value; } *owners;   /* by declaration */
@@ -1175,6 +1184,31 @@ static void held_views(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node 
     f->marking = marking;
 }
 
+static const Iron_Node *receiver_of(Iron_Node *call) {
+    Iron_Node **args, *receiver;
+    call_operands(call, &args, &receiver);
+    return receiver;
+}
+
+/* Does `place`, reached through `view`, lie in the bytes of the element: the
+ * element, a field of it, or an element of an array of fixed size or of a
+ * bounded vector in it? The buffer of a list and what is behind a handle
+ * would go along with the element. */
+static bool lies_in_element(const Iron_Node *place, const Iron_Node *view) {
+    for (;;) {
+        bool field = place->kind == IRON_NODE_FIELD_ACCESS;
+        if (!field && place->kind != IRON_NODE_INDEX) return false;
+        const Iron_Node *of = field ? ((const Iron_FieldAccess *)place)->object
+                                    : ((const Iron_IndexExpr *)place)->object;
+        if (of == view) return true;
+        const Iron_Type *t = expr_type((Iron_Node *)of);
+        if (!t || (field ? t->kind != IRON_TYPE_OBJECT
+                         : t->kind != IRON_TYPE_ARRAY || t->array.size < 0))
+            return false;
+        place = of;
+    }
+}
+
 static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_Node *place,
                           bool taken, Iron_Node ***out, int depth) {
     const Iron_ViewLive *live = f->ctx->live;
@@ -1228,6 +1262,18 @@ static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_No
         if (at < 0 || span_within(f->lent_places[at].value->span, f->marking->span))
             hmput(f->lent_places, (const Iron_Node *)place, f->marking);
     }
+    if (f->in_elements && lies_in_element(place, view)) {
+        /* (A number and a String given by value were read before, and a
+         * method that is not certain to be given the address of its
+         * receiver reads a copy.) */
+        const Iron_Type *t = expr_type(place);
+        InElement at = { view, place };
+        bool read_out = operand == receiver_of(call) ||
+                        (t && (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_BOOL ||
+                               iron_type_is_numeric(t)));
+        if (how == 2 || !read_out)
+            arrput(*f->in_elements, at);
+    }
     for (ptrdiff_t i = 0; i < arrlen(*out); i++)
         if ((*out)[i] == view) return;
     arrput(*out, view);
@@ -1240,7 +1286,7 @@ static void held_views_of(FnCtx *f, Iron_Node *call, Iron_Node *operand, Iron_No
  * parameter types where a lambda leaves them to be inferred. Returns the
  * parameter the result comes from, NULL when no view is returned or the
  * signature is an error. */
-static Iron_Param *check_signature(ViewCtx *ctx, const char *fname, Iron_Node **params, int pcount,
+static Iron_Param *check_signature(ViewCtx *ctx, const Iron_Node *decl, const char *fname, Iron_Node **params, int pcount,
                                    int first_param, Iron_Type **types, Iron_Type *ret_t,
                                    Iron_Node *ret_ann, Iron_Span span) {
     for (int i = 0; i < pcount; i++) {
@@ -1250,6 +1296,10 @@ static Iron_Param *check_signature(ViewCtx *ctx, const char *fname, Iron_Node **
     }
     check_type_pos(ctx, ret_t, ret_ann ? ret_ann->span : span, "a result type");
     if (!is_view(ret_t)) return NULL;
+    /* (The library's own, and the native functions those are made of.) */
+    if (decl && decl->kind == IRON_NODE_METHOD_DECL &&
+        (((const Iron_MethodDecl *)decl)->hints & IRON_HINT_LENDS))
+        return NULL;
     int n = 0; Iron_Param *src = NULL;
     for (int i = first_param; i < pcount; i++) {
         if (!params[i] || params[i]->kind != IRON_NODE_PARAM) continue;
@@ -1283,7 +1333,7 @@ static void check_lambda_signature(FnCtx *f, Iron_Node *n) {
     Iron_Type *ft = le->resolved_type;
     if (!ft || ft->kind != IRON_TYPE_FUNC) return;
     Iron_Type **types = ft->func.param_count == le->param_count ? ft->func.param_types : NULL;
-    Iron_Param *src = check_signature(f->ctx, NULL, le->params, le->param_count, 0, types,
+    Iron_Param *src = check_signature(f->ctx, n, NULL, le->params, le->param_count, 0, types,
                                       ft->func.return_type, le->return_type, le->span);
     if (src) hmput(f->lambda_sources, n, src);
 }
@@ -1596,8 +1646,13 @@ static bool collect_views(Iron_Visitor *v, Iron_Node *n) {
         Iron_Node **args, *receiver, **views = NULL;
         int count = call_operands(n, &args, &receiver);
         f->marking = n;
+        InElement *lying = NULL;
+        f->in_elements = &lying;
         for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        f->in_elements = NULL;
         f->marking = NULL;
+        if (arrlen(lying) && f->ctx->live->in_element) *f->ctx->live->in_element = true;
+        arrfree(lying);
         for (ptrdiff_t i = 0; i < arrlen(views); i++)
             if (views[i]->kind != IRON_NODE_IDENT) hmput(f->kept, views[i], true);
         arrfree(views);
@@ -1868,6 +1923,10 @@ static bool span_within(Iron_Span in, Iron_Span out) {
     return in.end_line < out.end_line || (in.end_line == out.end_line && in.end_col <= out.end_col);
 }
 
+static bool span_after(Iron_Span in, Iron_Span out) {
+    return in.line > out.end_line || (in.line == out.end_line && in.col >= out.end_col);
+}
+
 /* For the other reader (#2821). `to` set: the call `to` takes the address
  * of an element reached through the view whose values are `set`, or is
  * lent one, here: the values no event has reached are marked, and those a
@@ -1932,12 +1991,17 @@ static void read_view(Iron_Flow *flow, Fact **value, const Iron_Node *reader) {
         if (f->ctx->live) {
             bool held = (c->end ? c->end->at : c->site) == f->holder;
             bool under = p->lent_to != NULL, copied = f->holder != NULL && !p->lent_to;
+            /* (An argument written after the operand runs while the call
+             * holds its address as well.) */
+            bool in_element = !c->end && f->in_element &&
+                              (held || (span_within(c->site->span, f->holder->span) &&
+                                        span_after(c->site->span, f->in_element->span)));
             if (c->end)
                 f->ctx->live->live_end(f->ctx->live->ctx, c->end, p->origin, p->part, held, under,
                                        p->past, copied);
             else
-                f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part, held, under,
-                                   p->past, copied);
+                f->ctx->live->live(f->ctx->live->ctx, c->site, p->origin, p->part,
+                                   in_element ? 2 : held ? 1 : 0, under, p->past, copied);
             continue;
         }
         if (c->site->kind == IRON_NODE_FREE && hmlen(f->ctx->heap_refused) &&
@@ -3044,19 +3108,28 @@ static void view_expr(Iron_Flow *flow, void *s, Iron_Node *n) {
          * read after whatever the call does (#2747). */
         Iron_Node **args, *receiver, **views = NULL;
         int count = call_operands(n, &args, &receiver);
+        /* A reverse() or a sort() that runs until then leaves another
+         * element where an operand in the bytes of one lies (#3081). */
+        InElement *lying = NULL;
+        f->in_elements = iron_flow_final(flow) ? &lying : NULL;
         for (int i = -1; i < count; i++) held_views(f, n, i < 0 ? receiver : args[i], &views, 0);
+        f->in_elements = NULL;
         for (ptrdiff_t i = 0; i < arrlen(views); i++) {
             bool named = views[i]->kind == IRON_NODE_IDENT;
             Fact **value = slot(f, state, named ? iron_flow_ident_binding(views[i]).decl
                                                 : views[i]);
             if (!value) continue;
             f->holder = n;
+            for (ptrdiff_t k = 0; !f->in_element && k < arrlen(lying); k++)
+                if (lying[k].view == views[i]) f->in_element = lying[k].place;
             read_view(flow, value, n);
+            f->in_element = NULL;
             f->holder = NULL;
             if (!named) *value = NULL;
             else lend_view(flow, value, n, NULL);
         }
         arrfree(views);
+        arrfree(lying);
     }
     if (f->ctx->live && f->ctx->live->holds) {
         /* The array of a subscript is read where it lies when the index
@@ -3851,7 +3924,7 @@ static bool read_outs(ViewCtx *ctx, const Iron_Node *decl) {
     f.ctx = ctx;
     f.fname = "?";
     f.collect = &found;
-    f.result_source = check_signature(ctx, f.fname, params, pcount, first, NULL, ret_t, ret_ann,
+    f.result_source = check_signature(ctx, decl, f.fname, params, pcount, first, NULL, ret_t, ret_ann,
                                       span);
     check_flow(&f, (Iron_Node *)decl);
     ctx->outs_depth--;
@@ -4013,21 +4086,66 @@ static void check_function(ViewCtx *ctx, Iron_Node *root, const char *fname, Iro
     FnCtx f = { 0 };
     f.ctx = ctx;
     f.fname = fname ? fname : "?";
-    f.result_source = check_signature(ctx, f.fname, params, pcount, first_param, NULL, ret_t,
+    f.result_source = check_signature(ctx, root, f.fname, params, pcount, first_param, NULL, ret_t,
                                       ret_ann, span);
     check_flow(&f, root);
 }
 
 /* Expression and local types: a view inside a list literal, a tuple, a
  * nullable binding... */
-typedef struct { ViewCtx *ctx; } TypePosCtx;
+typedef struct {
+    ViewCtx *ctx;
+    const Iron_Node *said;   /* the initializer of a binding reported just before */
+} TypePosCtx;
+
+/* A call whose value is made by the language or a built-in type: a list
+ * stage, the constructor of a built-in. The result type of a function or
+ * method of the program is reported where it is declared. */
+static bool builtin_makes_value(ViewCtx *ctx, Iron_Node *n) {
+    if (n->kind == IRON_NODE_CALL) {
+        const Iron_Node *callee = ((Iron_CallExpr *)n)->callee;
+        if (!callee || callee->kind != IRON_NODE_IDENT) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)callee)->resolved_sym;
+        return !sym || sym->sym_kind == IRON_SYM_TYPE;
+    }
+    const Iron_Node *decl = method_of(ctx, (Iron_MethodCallExpr *)n);
+    if (!decl) return true;
+    return decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->type_name &&
+           strcmp(((const Iron_MethodDecl *)decl)->type_name, "__Array") == 0;
+}
+
 static bool typepos_visit(Iron_Visitor *v, Iron_Node *n) {
-    ViewCtx *ctx = ((TypePosCtx *)v->ctx)->ctx;
+    TypePosCtx *tp = v->ctx;
+    ViewCtx *ctx = tp->ctx;
     switch ((int)n->kind) {
         case IRON_NODE_VAL_DECL:
         case IRON_NODE_VAR_DECL:
             check_type_pos(ctx, expr_type(n), n->span, "a variable of this type");
+            if (nested_view(expr_type(n), 0))
+                tp->said = n->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)n)->init
+                                                         : ((Iron_VarDecl *)n)->init;
             break;
+        /* A list of views a stage makes (`xss.map(f)` with a function that
+         * returns a view), or a Box of one nothing names: no literal is
+         * written that has the type (#2641). */
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+            if (n != tp->said && nested_view(expr_type(n), 0) && builtin_makes_value(ctx, n))
+                check_type_pos(ctx, expr_type(n), n->span, "this value");
+            break;
+        /* `heap` of a view has the type of the view, so no type shows that
+         * the object on the heap holds it (#2641). */
+        case IRON_NODE_HEAP: {
+            Iron_Type *it = expr_type(((Iron_HeapExpr *)n)->inner);
+            if (n == tp->said || !is_view(it)) break;
+            char msg[320];
+            snprintf(msg, sizeof(msg), "a view cannot be stored in a heap object ('%s')",
+                     iron_type_to_string(it, ctx->arena));
+            report(ctx, IRON_ERR_VIEW_ESCAPE, n->span, msg,
+                   "a view only borrows its source for the block it lives in: bind the view "
+                   "itself (`val v = xs.view()`), or put a copy on the heap");
+            break;
+        }
         case IRON_NODE_ARRAY_LIT:
         case IRON_NODE_CONSTRUCT:
             check_type_pos(ctx, expr_type(n), n->span, "this value");
@@ -4248,7 +4366,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 Iron_Node *init = d->kind == IRON_NODE_VAL_DECL ? ((Iron_ValDecl *)d)->init
                                                                 : ((Iron_VarDecl *)d)->init;
                 bool lambda = false;
-                TypePosCtx tp = { &ctx };
+                TypePosCtx tp = { &ctx, is_view(t) || nested_view(t, 0) ? init : NULL };
                 Iron_Visitor lv = { .ctx = &lambda, .visit_node = has_lambda_visit, .post_visit = NULL };
                 if (init) iron_ast_walk(init, &lv);
                 if (init && !lambda) {
@@ -4278,7 +4396,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 check_function(&ctx, d, fd->name, fd->params, fd->param_count, 0,
                                fd->resolved_return_type, fd->return_type, fd->body, fd->span);
                 if (fd->body) {
-                    TypePosCtx tp = { &ctx };
+                    TypePosCtx tp = { &ctx, NULL };
                     Iron_Visitor tv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
                     iron_ast_walk(fd->body, &tv);
                 }
@@ -4291,7 +4409,7 @@ void iron_view_check(Iron_Program *program, Iron_Scope *global_scope, Iron_Arena
                 check_function(&ctx, d, md->method_name, md->params, md->param_count, first,
                                md->resolved_return_type, md->return_type, md->body, md->span);
                 if (md->body) {
-                    TypePosCtx tp = { &ctx };
+                    TypePosCtx tp = { &ctx, NULL };
                     Iron_Visitor tv = { .ctx = &tp, .visit_node = typepos_visit, .post_visit = NULL };
                     iron_ast_walk(md->body, &tv);
                 }
@@ -4557,8 +4675,7 @@ static bool header_slice_place(const Iron_Node *e) {
         if (e->kind == IRON_NODE_IDENT) return true;
         if (e->kind != IRON_NODE_FIELD_ACCESS) return false;
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)e;
-        /* A `pub` field is read through a getter. */
-        if (fa->is_pub_access || fa->is_enum_candidate) return false;
+        if (fa->is_enum_candidate) return false;
         e = fa->object;
     }
     return false;

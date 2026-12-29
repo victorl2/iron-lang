@@ -118,6 +118,13 @@ Window.init(800, 600, "vsynced")
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.VSYNC_HINT, ConfigFlags.WINDOW_RESIZABLE])
+Window.init(800, 600, "vsynced")
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L224) · [Window reference](/raylib/reference/window.html)
 
 ### `enum TraceLogLevel` {#tracelog-level}

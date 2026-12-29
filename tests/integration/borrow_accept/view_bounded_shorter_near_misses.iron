@@ -1,0 +1,89 @@
+-- B3 (#3167), near misses of a bounded vector that gets shorter under a view
+-- of it: accepted in the default mode, with --borrow-check=on and with
+-- strict, and each reads what the vector has.
+object Pair { val two: [Int; 2] }
+var g: [Int; <=4] = [3, 1, 2]
+var other: [Int; <=4] = [7, 8]
+var cells: [Int; 3] = [1, 2, 3]
+var pairs: [Pair; <=3] = [Pair([1, 2]), Pair([3, 4])]
+var rows: [[Int]; <=3] = [[1, 2], [3]]
+func grow() { g.push(4) }
+func turn() { g.reverse() }
+func put_in_order() { g.sort() }
+func set_first() { g[0] = 9 }
+func make_room() {
+    val last = g.pop()
+    println("{last}")
+}
+func insert_first() { g.insert(0, 5) }
+func cut_other() {
+    val last = other.pop()
+    other = [last]
+}
+func set_cells() { cells = [4, 5, 6] }
+func turn_pairs() { pairs.reverse() }
+func add_row() { rows.push([4]) }
+func text(v: View[Int]) -> String {
+    var out = ""
+    for x in v { out = "{out}{x} " }
+    return out
+}
+-- The elements stay, change places or get a new value: there are as many.
+//iron:borrow
+func in_place() {
+    val v = g.view()
+    turn()
+    println(text(v))
+    put_in_order()
+    println(text(v))
+    set_first()
+    println(text(v))
+    grow()
+    println(text(v))
+}
+-- The view is read before the change, or taken again after it.
+//iron:borrow
+func again() {
+    val v = g.view()
+    println(text(v))
+    make_room()
+    println(text(g.view()))
+    val w = g.view()
+    insert_first()
+    println(text(w))
+    val c = g.copy()
+    val own = c.view()
+    make_room()
+    println(text(own))
+}
+-- Another vector, an array of fixed size, and a list that grows around it.
+//iron:borrow
+func beside() {
+    val v = g.view()
+    cut_other()
+    println(text(v))
+    val c = cells.view()
+    set_cells()
+    println(text(c))
+    val p = pairs[0].two.view()
+    turn_pairs()
+    println(text(p))
+    val r = rows[0].view()
+    add_row()
+    println(text(r))
+}
+-- A loop over the vector itself reads its elements from a copy.
+//iron:borrow
+func loops() {
+    for x in g {
+        make_room()
+        println("{x}")
+        break
+    }
+}
+func main() {
+    in_place()
+    again()
+    beside()
+    loops()
+}

@@ -1,0 +1,30 @@
+// The condition is assigned between the two tests, so the second one does
+// not select the paths of the first (#3339).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if first {
+        v = V(a)
+    }
+    free a
+    first = not first
+    if not first {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(true)
+}

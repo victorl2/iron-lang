@@ -62,8 +62,9 @@ static int s_iron_panic_format = 0;
  * iron_current_dropping_type: set by codegen alongside iron_in_destructor so
  *   iron_panic_destructor_aborted can name the type being dropped.
  * iron_init_cleanup_top: LIFO linked-list head for partial-init cleanup entries;
- *   each self.field assignment in an init body pushes an entry; on panic,
- *   iron_init_cleanup_run_and_clear walks LIFO calling each drop_fn. */
+ *   the first store of a self.field in an init body pushes the entry the
+ *   frame of the init has for it, and the init puts the head back on return;
+ *   on panic, iron_init_cleanup_run_and_clear pops each and calls drop_fn. */
 _Thread_local IronInitCleanupEntry *iron_init_cleanup_top = NULL;
 _Thread_local bool iron_in_destructor = false;
 
@@ -1256,18 +1257,20 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
     abort();
 }
 
-/* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
+/* The fields an `init` has stored, dropped when the rest of it panics.
  *
- * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)
- *   onto the TLS linked list head; O(1) linked-list push.
- * iron_init_cleanup_run_and_clear: walk LIFO calling each drop_fn(field_ptr),
- *   then unconditionally reset iron_init_cleanup_top = NULL (Pitfall 5:
- *   ALWAYS reset even on success path to avoid stale entries leaking
- *   across Unity test harness runs). */
+ * iron_init_cleanup_register: link an entry of the init's frame into the
+ *   thread's list. The entry is zero until then; one that is linked already
+ *   (the field is stored again) stays where it is.
+ * iron_init_cleanup_run_and_clear: drop the field of every entry, the last
+ *   one first. Each entry leaves the list before its drop runs, so that a
+ *   drop block that panics itself goes on with the rest and does not run
+ *   again; that one is still reported as the panic of a destructor. The
+ *   init puts the list back itself when it returns. */
 void iron_init_cleanup_register(IronInitCleanupEntry *entry,
                                  void (*drop_fn)(void *),
                                  void *field_ptr) {
-    if (!entry) return;
+    if (!entry || entry->field_ptr) return;
     entry->drop_fn   = drop_fn;
     entry->field_ptr = field_ptr;
     entry->prev      = iron_init_cleanup_top;
@@ -1275,15 +1278,15 @@ void iron_init_cleanup_register(IronInitCleanupEntry *entry,
 }
 
 void iron_init_cleanup_run_and_clear(void) {
-    IronInitCleanupEntry *e = iron_init_cleanup_top;
-    while (e) {
-        IronInitCleanupEntry *prev = e->prev;
-        if (e->drop_fn && e->field_ptr) {
-            e->drop_fn(e->field_ptr);
-        }
-        e = prev;
+    bool in_destructor = iron_in_destructor;
+    const char *dropping = iron_current_dropping_type;
+    while (iron_init_cleanup_top) {
+        IronInitCleanupEntry *e = iron_init_cleanup_top;
+        iron_init_cleanup_top = e->prev;
+        if (e->drop_fn && e->field_ptr) e->drop_fn(e->field_ptr);
     }
-    iron_init_cleanup_top = NULL;  /* Pitfall 5: ALWAYS reset */
+    iron_in_destructor = in_destructor;
+    iron_current_dropping_type = dropping;
 }
 
 /* Phase 24 DROP-04 (Plan 24-03): panicking destructor abort.
@@ -1491,6 +1494,29 @@ void iron_lent_value_null_panic(void) {
     abort();
 }
 
+/* reverse() or sort() of an array of fixed size while a call has one of its
+ * elements where it is (#3153): the call would go on with another one. */
+void iron_elem_moved_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("array reversed or sorted while a call that uses one of its elements is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"array_element_moved\"}\n", stderr);
+    } else {
+        fputs("iron: array reversed or sorted while a call that uses one of its elements is running\n", stderr);
+        fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
+              "  argument, is still running and would go on with another element; reverse\n"
+              "  or sort the array after the call returns, or give the call a copy\n"
+              "  (`var v = array[i].copy()`)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* An optional place was left null while a call given the address of the
  * value in it was running (#2336): a method that changes its receiver, or
  * a `var` parameter. */
@@ -1502,7 +1528,8 @@ void iron_opt_pinned_panic(void) {
      * vector written over the vector or over what it lies in. */
     if (iron_opt_pinned_was_moved()) {
         /* The element is still there, in another slot (#3000):
-         * `remove(j)` or `insert(j, v)` before it. */
+         * `remove(j)` or `insert(j, v)` before it, `reverse()` or `sort()`
+         * (#3160). */
         if (iron_in_destructor) {
             iron_destructor_panic_rule("an element moved in its bounded vector while a call that uses it is running", NULL, 0, "B3");
         }
@@ -1512,8 +1539,8 @@ void iron_opt_pinned_panic(void) {
             fputs("iron: an element moved in its bounded vector while a call that uses it is running\n", stderr);
             fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
                   "  argument, is still running; an element before it cannot be removed or\n"
-                  "  inserted until the call returns (bind the value first: `val v = vector[i]`,\n"
-                  "  or change the vector afterwards)\n", stderr);
+                  "  inserted, nor the vector reversed or sorted, until the call returns (bind\n"
+                  "  the value first: `val v = vector[i]`, or change the vector afterwards)\n", stderr);
         }
         iron_borrow_audit_note(NULL, 0, "B3");
         fflush(stdout);
@@ -1612,6 +1639,22 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
+/* A part of the innermost open value has ended (IRON_ENDING_PART). A part
+ * whose own glue noted it is there already; the elements of an array make
+ * one note, as in iron_ending_leave. */
+void iron_ending_part(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    EndingValue *last = s_ending_len ? &s_ending[s_ending_len - 1] : NULL;
+    if (last && last->done) {
+        if (at >= last->at && at + size <= last->at + last->size) return;
+        if (last->at + last->size == at) {
+            last->size += size;
+            return;
+        }
+    }
+    ending_push(place, size, NULL, true);
+}
+
 /* A global was released, and what it left was written (emit_value_left). */
 void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
@@ -1635,15 +1678,17 @@ static void ending_panic(const char *what, const char *json, const char *more) {
 /* A place of type `type` is about to be assigned (or taken out of). */
 void iron_ending_check(const void *place, size_t size, const char *type) {
     uintptr_t at = (uintptr_t)place;
+    bool gone = iron_rc_in_ended(place, size);   /* (its object ended before) */
     for (size_t i = 0; i < s_ending_len; i++) {
         const EndingValue *v = &s_ending[i];
         bool hit = v->done ? at < v->at + v->size && v->at < at + size
                            : at == v->at && strcmp(v->type, type) == 0;
-        if (hit)
-            ending_panic("value assigned while it was ending", "assigned_while_ending",
-                "  at the end of the program a `drop` block assigned a global, or a part of\n"
-                "  one, whose value is being released or was released before\n");
+        gone = gone || hit;
     }
+    if (gone)
+        ending_panic("value assigned while it was ending", "assigned_while_ending",
+            "  at the end of the program a `drop` block assigned a global, or a part of\n"
+            "  one, whose value is being released or was released before\n");
 }
 
 /* The glue of an object behind a handle ended with a count it did not
@@ -1738,36 +1783,40 @@ void iron_view_pinned_panic(void) {
     abort();
 }
 
+/* The list is pinned only because one of its elements, or an interface
+ * value in one, was lent by value (#2310): no pointer into it exists,
+ * and the list may grow, so the text says what it may not do. */
+void iron_list_lent_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
+    } else {
+        fputs("iron: list changed while one of its elements is lent by value\n", stderr);
+        fputs("  a call that was given an element of the list by value, or a value kept in\n"
+              "  one of its elements, or a `match` on the type of one, is still running;\n"
+              "  the list can grow, and other elements can be inserted and removed, but\n"
+              "  it cannot be cleared, replaced or freed until that is done, and a list\n"
+              "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
+              "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
+    }
+    iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
+                           iron_list_call_line, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A list whose element is borrowed by a call in progress was grown past its
  * capacity, shrunk or freed (#543). */
 void iron_list_pinned_panic(const void *buf) {
     if (buf && iron_view_is_pinned(buf) && !iron_builder_is_pinned(buf)) iron_view_pinned_panic();
+    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) iron_list_lent_panic();
     fflush(stdout);
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
-    /* The list is pinned only because one of its elements, or an interface
-     * value in one, was lent by value (#2310): no pointer into it exists,
-     * and the list may grow, so the text says what it may not do. */
-    if (buf && iron_list_is_grow_pinned(buf) && !iron_list_is_pinned_hard(buf)) {
-        if (iron_in_destructor) {
-            iron_destructor_panic_rule("list changed while one of its elements is lent by value", NULL, 0, "B3");
-        }
-        if (s_iron_panic_format == 1) {
-            fputs("{\"panic\":\"list_element_lent\"}\n", stderr);
-        } else {
-            fputs("iron: list changed while one of its elements is lent by value\n", stderr);
-            fputs("  a call that was given an element of the list by value, or a value kept in\n"
-                  "  one of its elements, or a `match` on the type of one, is still running;\n"
-                  "  the list can grow, and other elements can be inserted and removed, but\n"
-                  "  it cannot be cleared, replaced or freed until that is done, and a list\n"
-                  "  kept in columns (`layout: soa`) cannot change at all (give the call a\n"
-                  "  copy, `f(xs[i].copy())`, to change the list freely under it)\n", stderr);
-        }
-        iron_borrow_audit_note(iron_list_call_line > 0 ? iron_list_call_file : NULL,
-                               iron_list_call_line, "B3");
-        fflush(stdout);
-        fflush(stderr);
-        abort();
-    }
     if (iron_in_destructor) {
         iron_destructor_panic_rule("list changed while a pointer to one of its elements is in use", NULL, 0, "B3");
     }
@@ -1778,7 +1827,8 @@ void iron_list_pinned_panic(const void *buf) {
         fputs("  a call that received a pointer into the list, a method called on one of\n"
               "  its elements, a for loop over the list or a match arm that reads the payload\n"
               "  of one of its elements is still running; the list cannot grow past its\n"
-              "  capacity, lose elements or be freed until it is done\n"
+              "  capacity, lose elements or be freed until it is done, nor be reversed or\n"
+              "  sorted while a call has one of its elements\n"
               "  (a list, a map or a set given to a call, and every one owned by a value\n"
               "  given to a call, is held the same way while the other arguments of the\n"
               "  call are evaluated and while the call runs)\n", stderr);

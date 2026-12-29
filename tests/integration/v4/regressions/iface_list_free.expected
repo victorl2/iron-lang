@@ -1,0 +1,22 @@
+drop 7
+0
+1 9
+drop 8
+h 0
+drop 1
+g 0
+drop 2
+ys 0
+drop 5
+s 0
+drop 6
+rows 0 1
+drop 20
+end 0
+drop 21
+end 1
+drop 9
+us 0
+drop 10
+wipe 0
+done

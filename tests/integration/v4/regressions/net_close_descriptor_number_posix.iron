@@ -179,6 +179,6 @@ func main() {
     tcp_listener_second_close(p, q)
     udp_socket_second_close(p, q)
     TcpListener.close(l)
-    val removed_a = IO.delete_file(p)
-    val removed_b = IO.delete_file(q)
+    val _ = IO.delete_file(p)
+    val _ = IO.delete_file(q)
 }

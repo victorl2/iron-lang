@@ -1,0 +1,8 @@
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { val g = m.lock()
+        println("m {g.get()}")
+        g.set(4) } }
+var d = D()
+val m = shared Mutex(5)
+func main() { println("end") }

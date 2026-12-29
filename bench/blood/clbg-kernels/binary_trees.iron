@@ -1,0 +1,53 @@
+-- binary_trees.iron -- trees built, walked and dropped with one heap cell for
+-- each node, the leaves included and the root not (it is a value of the
+-- caller), as Blood's benches/clbg-kernels/binary-trees/main.blood and its
+-- c/main.c.
+--
+-- usage: binary_trees [n]
+
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+func bottom_up_tree(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Node(Tree.Empty, Tree.Empty) }
+    val d = depth - 1
+    return Tree.Node(bottom_up_tree(d), bottom_up_tree(d))
+}
+
+func item_check(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(left, right) -> {
+            if left == Tree.Empty { return 1 }
+            return 1 + item_check(left) + item_check(right)
+        }
+    }
+    return 0
+}
+
+func main(args: [String]) {
+    var n = 16
+    if args.len() > 0 { n = args[0].to_int().expect("N is a number") }
+    val min_depth = 4
+    var max_depth = n
+    if min_depth + 2 > n { max_depth = min_depth + 2 }
+    val stretch_depth = max_depth + 1
+
+    println("stretch tree of depth {stretch_depth}\t check: {item_check(bottom_up_tree(stretch_depth))}")
+
+    val long_lived = bottom_up_tree(max_depth)
+
+    var depth = min_depth
+    while depth <= max_depth {
+        val iterations = 1 << (max_depth - depth + min_depth)
+        var check = 0
+        for i in range(iterations) {
+            check += item_check(bottom_up_tree(depth))
+        }
+        println("{iterations}\t trees of depth {depth}\t check: {check}")
+        depth += 2
+    }
+    println("long lived tree of depth {max_depth}\t check: {item_check(long_lived)}")
+}

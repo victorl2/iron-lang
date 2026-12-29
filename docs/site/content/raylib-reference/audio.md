@@ -240,7 +240,7 @@ Sound.unload_alias(echo)
 ```released iron
 val bounce = Sound.load("assets/bounce.wav")
 val echo = Sound.alias(bounce)
-Sound.play(echo)
+val _ = Sound.play(echo)
 Sound.unload_alias(echo)
 ```
 -->
@@ -290,7 +290,7 @@ val paddle = Rectangle(Float32(0.0), Float32(250.0), Float32(10.0), Float32(100.
 val ball = Rectangle(Float32(5.0), Float32(295.0), Float32(10.0), Float32(10.0))
 val bounce = Sound.load("assets/bounce.wav")
 if Rectangle.collides(paddle, ball) {
-    Sound.play(bounce)
+    val _ = Sound.play(bounce)
 }
 ```
 -->
@@ -403,7 +403,7 @@ while not Window.should_close() {
 <!-- released:
 ```released iron
 val bgm = Music.load("assets/theme.ogg")
-Music.play(bgm)
+val _ = Music.play(bgm)
 while not Window.should_close() {
     Music.update(bgm)
 }

@@ -30,7 +30,7 @@ func main() {
     Window.init(Int32(SCREEN_W), Int32(SCREEN_H), "Iron raylib smoke — bouncing ball").expect("Window.init")
     Window.set_target_fps(Int32(60))
 
-    -- Captured locals lifted into FrameState for --target=web.
+    -- Locals the frame loop goes on using.
     var ball_x:  Int = SCREEN_W / 2
     var ball_y:  Int = SCREEN_H / 2
     var ball_vx: Int = 4

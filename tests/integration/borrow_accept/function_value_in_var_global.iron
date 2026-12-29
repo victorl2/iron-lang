@@ -1,0 +1,45 @@
+-- #3365: a function read from a `var` global (a field of one, an element of
+-- one) is read once and kept for the call, so the call is accepted also when
+-- the function gives the place another function while it runs.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+func long(s: String) -> Bool { return s.len() > 3 }
+func plus(a: Int, s: String) -> Int { return a + s.len() }
+func show(s: String) { println(s) }
+
+var keep: func(String) -> Bool = long
+var add: func(Int, String) -> Int = plus
+var each: func(String) -> Void = show
+var checks: [func(String) -> Bool] = [long]
+object Rules {
+    var keep: func(String) -> Bool
+    init(keep: func(String) -> Bool) { self.keep = keep }
+}
+var rules = Rules(long)
+
+func twice(f: func(String) -> Bool) -> Bool {
+    val a = f("first")
+    return f("second") and a
+}
+
+//iron:borrow
+func main() {
+    val xs = ["a", "word", "longer"]
+    println("{xs.filter(keep).len()} {xs.reduce(0, add)} {xs.map(keep).len()}")
+    xs.filter(keep).forEach(each)
+    println("{keep("abc")} {twice(keep)} {checks[0]("abcd")} {rules.keep("abcd")}")
+    println("{xs.filter(rules.keep).len()} {xs.filter(checks[0]).len()}")
+
+    val held = name(1)
+    keep = func(s: String) -> Bool {
+        keep = long
+        println("{s}: {held}")
+        return true
+    }
+    println("{xs.filter(keep).len()} {xs.filter(keep).len()}")
+    rules.keep = func(s: String) -> Bool {
+        rules = Rules(long)
+        println("{s}: {held}")
+        return true
+    }
+    println("{rules.keep("a")} {rules.keep("a")}")
+}

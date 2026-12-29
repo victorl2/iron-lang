@@ -14,8 +14,11 @@ static inline void *iron_payload_block(size_t header, size_t size, size_t align,
         size > SIZE_MAX - header) iron_oom_abort("payload allocation");
     size_t bytes = header + size;
     *encoded_size = size;
+    /* (counted with the size of the value, without its header) */
+    iron_alloc_enter(IRON_ALLOC_HEAP, size, false, "value");
     if (align <= _Alignof(max_align_t) && header % align == 0) {
         void *base = malloc(bytes);
+        iron_alloc_leave();
         if (!base) iron_oom_abort("payload allocation");
         return base;
     }
@@ -23,6 +26,7 @@ static inline void *iron_payload_block(size_t header, size_t size, size_t align,
         bytes > SIZE_MAX - sizeof(void *) - (align - 1))
         iron_oom_abort("aligned payload allocation");
     char *base = malloc(bytes + sizeof(void *) + align - 1);
+    iron_alloc_leave();
     if (!base) iron_oom_abort("aligned payload allocation");
     char *block = base + sizeof(void *);
     block += (-(uintptr_t)(block + header)) & (align - 1);

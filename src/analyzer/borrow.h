@@ -32,6 +32,17 @@ typedef enum {
 } Iron_BorrowGroup;
 #define IRON_BORROW_GROUP_COUNT 4
 
+/* Where a conclusion about a function comes from. */
+typedef enum {
+    IRON_BORROW_ORIGIN_INFERRED = 0,     /* the checker analyzed the body: its stamp and summary */
+    IRON_BORROW_ORIGIN_FAILED,           /* the same, and the body breaks a rule */
+    IRON_BORROW_ORIGIN_INCOMPLETE,       /* the analysis did not finish: nothing is proved */
+    IRON_BORROW_ORIGIN_CONTRACT,         /* what the stub of a library states */
+    IRON_BORROW_ORIGIN_DECLARED,         /* taken from a declaration a person wrote */
+    IRON_BORROW_ORIGIN_MISSING,          /* no summary: the default stands for one */
+    IRON_BORROW_ORIGIN_COUNT
+} Iron_BorrowOrigin;
+
 /* One violation a rule found, as it was reported. */
 typedef struct {
     int         code;
@@ -61,6 +72,8 @@ typedef struct {
     const char            *file;
     uint32_t               line;
     Iron_BorrowStamp       stamp;
+    /* Set by borrow_reach.c. Report data only (borrow_entry.h). */
+    Iron_BorrowOrigin      origin;
     Iron_BorrowEnforcement enforcement;
     Iron_BorrowGroup       group;
     /* Rule violations found in the body, whatever the enforcement. The
@@ -160,6 +173,9 @@ typedef struct Iron_BorrowResult {
      * pointer, a view or a function, or return one, and declare no
      * `//iron:summary`, so the default summary stands for them. */
     int              foreign_assumed;
+    /* What one entry point reaches (borrow_entry.h): only when a report
+     * asked for it and the program has the function, else NULL. */
+    struct Iron_BorrowEntry *entry;
 } Iron_BorrowResult;
 
 /* One function without an Iron body that the package's code can reach. */
@@ -305,9 +321,10 @@ void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_No
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
- * (a field; NULL: an element). False for any other name (#2734). */
+ * (a field; NULL: an element), or somewhere under it (`*cut`: the path is
+ * longer than `max`). False for any other name (#2734). */
 bool iron_borrow_view_given_read(const Iron_Node *name, const struct Iron_Symbol **root,
-                                 const char **steps, int max, int *depth);
+                                 const char **steps, int max, int *depth, bool *cut);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */
@@ -349,11 +366,17 @@ bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *n
  * function checked as `strict` reports a call that can reach a function
  * that is not verified and is not enforced itself (E0381). Run by
  * iron_borrow_check; recomputed on every build, never cached
- * (borrow_reach.c). */
+ * (borrow_reach.c). When only diagnostics are asked for
+ * (iron_analysis_set_diagnostics_only) and nothing is checked as `strict`,
+ * no contract is read and there is no ratchet, no fact is set: it only
+ * finds out whether a standard library body that was set aside is reached
+ * (stdlib_reach.h). */
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
 const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp);
+const char *iron_borrow_group_name(Iron_BorrowGroup group);
+void iron_borrow_json_string(FILE *out, const char *s);
 
 /* `--report-borrow`: one line per function of the package and of vendored
  * code, then totals per group. `json` gives every function, the standard

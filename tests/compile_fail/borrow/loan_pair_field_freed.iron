@@ -1,0 +1,28 @@
+// B1: one of two pointer fields, read after its target was freed (#3309).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+object Pair {
+    var a: *P
+    var b: *P
+    init(a: *P, b: *P) {
+        self.a = a
+        self.b = b
+    }
+}
+//iron:borrow
+func main() {
+    val first = heap P(1)
+    val second = heap P(2)
+    var pair = Pair(second, second)
+    pair.a = first
+    free first
+    println("{pair.a.hp}")
+    free second
+}

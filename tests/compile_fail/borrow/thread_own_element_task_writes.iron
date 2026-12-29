@@ -1,0 +1,13 @@
+-- #3284: a task writes the list while the loop runs.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        G[0] = 9
+        return 0
+    }
+    for i in range(4) parallel {
+        G[i] = i
+    }
+    await t
+}

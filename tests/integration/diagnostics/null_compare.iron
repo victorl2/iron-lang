@@ -20,6 +20,8 @@ func main() {
     }
     val s = "x"
     println("{s != null} {pick(2.0)}")
+    val f0 = func(x: Int) -> Int { return x }
+    println("{f0 != null}")
     val flags: [Bool?] = [true, null]
     for f in flags {
         println("{f == null}")

@@ -1,0 +1,104 @@
+-- An object without fields as the first thing in every kind of aggregate:
+-- the zero of the type did not compile (#2628).
+interface Shape {
+    readonly func area() -> Int
+}
+object Mark {
+    readonly func hello() -> String { return "mark" }
+}
+object W impl Shape {
+    var m: Mark
+    var n: Int
+    init(i: Int) {
+        self.m = Mark()
+        self.n = i
+    }
+    readonly func area() -> Int { return self.n }
+}
+object Sq impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+object Deep {
+    var w: W
+    var s: String
+    init(i: Int) {
+        self.w = W(i)
+        self.s = "deep {i}"
+    }
+}
+object Pair[A, B] {
+    val a: A
+    val b: B
+}
+object Only {
+    var m: Mark
+    init() { self.m = Mark() }
+}
+enum Ev {
+    Marked(Mark, Int),
+    Held(W),
+    None,
+}
+func pick(i: Int) -> W? {
+    if i > 0 { return W(i) }
+    return null
+}
+func maybe(i: Int) -> Mark? {
+    if i > 0 { return Mark() }
+    return null
+}
+func two(i: Int) -> (Mark, Int) { return (Mark(), i) }
+func show(e: Ev) -> String {
+    match e {
+        Ev.Marked(m, n) -> { return "{m.hello()} {n}" }
+        Ev.Held(w) -> { return "held {w.n}" }
+        Ev.None -> { return "none" }
+    }
+}
+var gw = W(40)
+var gd = Deep(41)
+func main() {
+    val d = Deep(2)
+    println("{d.w.m.hello()} {d.w.n} {d.s}")
+    val o = Only()
+    println(o.m.hello())
+    val p = Pair(Mark(), 3)
+    println("{p.a.hello()} {p.b}")
+    val q = pick(4)
+    if q != null { println("{q.m.hello()} {q.n}") }
+    if pick(0) == null { println("no w") }
+    val mm = maybe(1)
+    if mm != null { println(mm.hello()) }
+    if maybe(0) == null { println("no mark") }
+    val (tm, tn) = two(5)
+    println("{tm.hello()} {tn}")
+    println(show(Ev.Marked(Mark(), 6)))
+    println(show(Ev.Held(W(7))))
+    var ws: [W] = [W(8), W(9)]
+    ws.push(W(10))
+    for w in ws { println("{w.m.hello()} {w.n}") }
+    val last = ws.pop()
+    println("popped {last.n}")
+    var shapes: [Shape] = [W(11), Sq(3)]
+    shapes.push(W(12))
+    for s in shapes { println("area {s.area()}") }
+    for s in shapes { if s is W { println("w {s.n}") } }
+    var by = Map[String, W]()
+    by.put("k", W(13))
+    val f = by.find("k")
+    if f != null { println("{f.m.hello()} {f.n}") }
+    val h = heap W(14)
+    println("{h.m.hello()} {h.n}")
+    free h
+    val sh = shared W(15)
+    println("{sh.m.hello()} {sh.n}")
+    var v: W? = null
+    for i in range(3) {
+        if v != null { println("before {v.n}") }
+        v = W(20 + i)
+    }
+    val marks: [Mark] = [Mark(), Mark()]
+    for m in marks { println(m.hello()) }
+    println("{marks.len()} {gw.n} {gd.w.m.hello()} {gd.w.n}")
+}

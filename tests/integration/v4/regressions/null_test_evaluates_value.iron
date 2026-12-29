@@ -1,0 +1,51 @@
+-- A value that is never null is still evaluated when it is compared with
+-- null (#3472): the call was left out, with what it does.
+object Ho {
+    val n: Int
+    drop { println("drop {self.n}") }
+}
+interface Sh { readonly func area() -> Int }
+object Sq impl Sh {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+func number() -> Int {
+    println("number")
+    return 1
+}
+func text(i: Int) -> String { return "text number {i}, long enough for the heap" }
+func made(i: Int) -> Ho { return Ho(i) }
+func shape() -> Sh {
+    println("shape")
+    return Sq(2)
+}
+func hello() { println("hello") }
+func fnv() -> func() -> Void {
+    println("fnv")
+    return hello
+}
+func adder(s: String) -> func(Int) -> String {
+    return func(x: Int) -> String { return "{s} {x}" }
+}
+func main() {
+    if number() != null { println("set") }
+    if number() == null { println("unset") }
+    println("{null == number()}")
+    if number() is Null { println("unset") }
+    if made(1) != null { println("made") }
+    if text(1) != null { println("text") }
+    if shape() != null { println("a shape") }
+    if fnv() != null { println("a function") }
+    if adder(text(2)) != null { println("a closure") }
+    if [text(3), text(4)] != null { println("a list") }
+    if (text(5), 6) != null { println("a tuple") }
+    var xs: [Int] = [1, 2, 3]
+    if xs.pop() != null { println("popped") }
+    println("{xs.len()}")
+    var names: [String] = [text(5), text(6)]
+    if names.pop() != null and names.len() == 1 { println("popped a name") }
+    if false and number() != null { println("not reached") }
+    val hs: [Ho] = [Ho(7)]
+    if hs[0] != null { println("an element") }
+    if hs[0].n != null { println("its field") }
+}

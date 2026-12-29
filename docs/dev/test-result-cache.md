@@ -18,13 +18,15 @@ A record is the file `<root>/<inputs digest>/<build key>.pass`.
 is made from (`src/cli/cc_cache.h`, "Build key"):
 
 - the generated C of the program, by content (the standard library code
-  lowered into it is part of it);
+  lowered into it is part of it), and of each unit when it is cut into
+  units (`src/cli/c_units.h`), so a cut program has another key than the
+  same program in one file;
 - every C source of the runtime and standard library the build compiles,
   and every header any of them reads, system headers included, by content;
 - the C compiler (path, toolchain version, size, modification time and
   inode of the binary), the host, and every argument of the compile and
-  link command in order: `--release`, `--debug`, `--no-optimize` (through
-  the generated C), sanitizer flags from `IRON_CFLAGS`, defines, include
+  link command in order: `--target-cpu`, `--debug`, `--no-optimize` and
+  `--release` (these two through the generated C), sanitizer flags from `IRON_CFLAGS`, defines, include
   paths, libraries;
 - the environment variables clang and the linker read;
 - every object, archive, library or other file the command names, alone
