@@ -24,6 +24,7 @@
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -158,6 +159,33 @@ static bool join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
     return joined;
 }
 
+/* Does the function call itself, through others or not? */
+static bool calls_itself(const Infer *x, int node) {
+    char *met = calloc((size_t)arrlen(x->nodes) + 1, 1);
+    int *work = NULL;
+    bool found = false;
+    arrput(work, node);
+    while (met && !found && arrlen(work) > 0) {
+        const InferNode *n = &x->nodes[arrpop(work)];
+        for (int i = 0; !found && i < (int)arrlen(n->callees); i++) {
+            int to = n->callees[i];
+            /* (Every expression of a type with a `drop` block has an edge
+             * to the block, those in the block itself too.) */
+            const Iron_Node *d = x->nodes[to].decl;
+            if (d->kind == IRON_NODE_METHOD_DECL &&
+                (((const Iron_MethodDecl *)d)->is_drop || ((const Iron_MethodDecl *)d)->is_copy))
+                continue;
+            found = to == node;
+            if (met[to]) continue;
+            met[to] = 1;
+            arrput(work, to);
+        }
+    }
+    arrfree(work);
+    free(met);
+    return found;
+}
+
 /* Where the functions touch globals with no lock (#3811), read by the rule
  * for the turns of a parallel `for`. Which functions use a lock first, to
  * the end: it takes places away from the second question, whose facts only
@@ -176,6 +204,11 @@ static void lock_facts(Infer *x, Iron_Program *program, const int *order,
                 if (!own) continue;
                 if (n->body && !n->symbolic) {
                     iron_borrow_summaries_set_caller(x->table, n->decl);
+                    /* Recursion is a loop: it may wait for the lock. */
+                    if (pass == 0 && own->locks && !own->by_hand && calls_itself(x, order[k])) {
+                        own->by_hand = true;
+                        grew = true;
+                    }
                     grew |= pass == 0 ? iron_lock_uses_infer(n->decl, n->body, x->table, methods, own)
                                       : iron_lock_open_infer(n->decl, n->body, x->table, methods, own);
                 }

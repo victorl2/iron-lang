@@ -9114,16 +9114,30 @@ the program has ("Values that hide state" below).
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock
-  could order the turns. A function that is not borrow-checked does not
+  could order the turns. <!-- unreleased -->A lock could order them
+  where a turn may hold it, and nowhere else: from the statement that takes
+  a guard of a `Mutex`, or the `write()` guard of an `RWLock`, to the end of
+  the block of the `val` that keeps the guard, or of the statement when
+  nothing keeps it. `bump()` is an error before `val g = m.lock()` and
+  accepted after it; a lock that was let go, one that is only named and a
+  `read()` guard change nothing. A `Channel`, an atomic, an `extern func`, a
+  function of a library's stub, and a `Mutex` that a loop asks until it finds
+  what it waits for, may be a lock made by hand: what comes after its first
+  use is left to the checked modes, and so is a write that only some turns
+  come to (`if i == 0 { bump() }`) in a loop that has one. A function value
+  is no lock, whatever it hides: with one that is, keep the global in a
+  `Mutex`. A method called through an interface of the program does what its
+  implementations do. A function that takes the lock
+  itself, one that is given to a function that takes it, a `defer` and a
+  `drop` block are left to the checked modes when the turn uses any lock.<!-- /unreleased --><!-- released: A function that is not borrow-checked does not
   say which lock is held where, so the loop is left to the checked modes
   when there is any way to a lock: the body, or a function a turn runs,
   names a global that is or may hold a `Mutex`, an `RWLock`, a `Channel`
   or an atomic, or a function or interface value, which does not show
-  what it holds<!-- unreleased --> (an interface of the program shows it when no type that
-  implements it holds a lock)<!-- /unreleased -->; the loop captures a value that may hold one, or goes
+  what it holds; the loop captures a value that may hold one, or goes
   over a list of them; or a turn runs code that is not in view (a
   function value that nothing shows the function of, an `extern func`, a
-  function of a library's stub). A lock a turn makes orders nothing
+  function of a library's stub). --> A lock a turn makes orders nothing
   between two turns. This is less than a task of a borrow-checked
   function is held to, which may not write a global, or read one that
   some function writes, whatever lock is held: a global written under a

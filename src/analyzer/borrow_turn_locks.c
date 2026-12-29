@@ -169,7 +169,19 @@ typedef struct {
     bool param;       /* by a parameter: the caller knows what it was given */
 } LockUse;
 
-typedef struct { int start, end; } Held;
+typedef struct {
+    int start, end;
+    const Iron_Node *lock;   /* the call that takes the guard */
+    bool param;              /* of a lock the caller gave */
+} Held;
+
+/* Behind a `return`, a `break` or a `continue`: some runs have left. */
+typedef struct { int from, to; bool leaves; } Left;
+
+/* Whose the locks are that a binding of the body leads to. */
+enum { FROM_BODY = 0, FROM_PARAM = 1, FROM_OUTSIDE = 2 };
+
+typedef struct { int seq, binding; } Mention;
 
 typedef struct {
     int  seq, end;
@@ -182,6 +194,8 @@ typedef struct {
     int  seq;
     bool loop, may_wait;
     int  hold_to_end; /* of a block: the first `held` that ends with it, -1 */
+    int  left;        /* the exits met before this node */
+    bool choice;      /* only some runs come below it */
 } Frame;
 
 struct Iron_LockPlaces {
@@ -200,9 +214,11 @@ struct Iron_LockPlaces {
     Frame            *frames;
     LockUse          *uses;
     Held             *held;
-    int              *exits;      /* from where on a run may have left */
+    Left             *exits;
+    Mention          *mentions;   /* of bindings of the body that lead to a lock */
+    char             *whose;      /* by binding of the body: FROM_* */
+    bool              grew;
     int               next, some, later;
-    int               self_calls;
     bool              given;      /* a function handed to code not in view */
 };
 
@@ -285,7 +301,6 @@ static bool names_library_global(const Iron_BorrowSummary *s) {
  * word. */
 static void add_callee(Iron_LockPlaces *p, const Iron_Node *n, const Iron_Node *callee) {
     const Iron_BorrowSummary *s = iron_borrow_summary_of(p->table, callee);
-    if (callee == p->decl) p->self_calls++;
     if (!s) {
         add_use(p, n, true, false);
         return;
@@ -296,7 +311,7 @@ static void add_callee(Iron_LockPlaces *p, const Iron_Node *n, const Iron_Node *
     bool foreign = iron_borrow_callee_foreign(s, callee) && !p->library;
     bool by_hand = s->incomplete || (s->declared && !stdlib) || foreign || s->calls_foreign ||
                    s->reads_globals || s->writes_globals || s->by_hand || names_library_global(s);
-    if (by_hand || s->touches_guarded || s->handle_lock) add_use(p, n, by_hand, false);
+    if (by_hand || s->touches_guarded || s->handle_lock || s->shared_lock) add_use(p, n, by_hand, false);
     if ((s->runs_unknown || s->unfollowed_call) && holds_function(p, n)) p->given = true;
 }
 
@@ -312,7 +327,19 @@ static void add_ident(Iron_LockPlaces *p, const Iron_Node *n) {
     }
     Iron_FlowBinding b = iron_flow_ident_binding(n);
     bool lambda = arrlen(p->lambdas) > 0;
-    if (b.decl && !lambda && iron_flow_binding_index(p->inside, b) >= 0) return;
+    int inside = b.decl && !lambda ? iron_flow_binding_index(p->inside, b) : -1;
+    if (inside >= 0) {
+        const Iron_Type *it = ((const Iron_ExprNode *)n)->resolved_type;
+        unsigned kinds = iron_lock_kinds(p->methods, it ? it : sym->type);
+        if (!(kinds & (IRON_LOCK_SCOPED | IRON_LOCK_BY_HAND))) return;
+        /* A name for what came from elsewhere is one more name of it. */
+        int whose = b.decl->kind == IRON_NODE_VAL_DECL || b.decl->kind == IRON_NODE_VAR_DECL ||
+                    b.decl->kind == IRON_NODE_FOR ? p->whose[inside] : FROM_OUTSIDE;
+        Mention m = { p->next - 1, inside };
+        arrput(p->mentions, m);
+        if (whose != FROM_BODY) add_kinds(p, n, kinds, whose == FROM_PARAM);
+        return;
+    }
     const Iron_Node *d = sym->decl_node;
     bool global = d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
                         (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
@@ -344,10 +371,10 @@ static bool exclusive_guard(const Iron_Type *t) {
     return named_sync(t, "MutexGuard") || named_sync(t, "RWWriteGuard");
 }
 
-static void add_guard(Iron_LockPlaces *p) {
+static void add_guard(Iron_LockPlaces *p, const Iron_Node *lock) {
     const Frame *stmt = statement_of(p);
     if (!stmt || arrlen(p->lambdas)) return;
-    Held h = { stmt->seq, -1 };
+    Held h = { stmt->seq, -1, lock, false };
     ptrdiff_t at = stmt - p->frames;
     const Iron_Node *s = stmt->node;
     const Iron_Type *kept = s->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)s)->declared_type
@@ -359,15 +386,56 @@ static void add_guard(Iron_LockPlaces *p) {
         h.start = behind_from(p);
         h.end = INT_MAX;
     } else {
-        h.end = -2 - stmt->seq;   /* with the statement: closed in post() */
+        /* To the end of the statement, closed in post(). What a loop goes
+         * over is an expression of its own. */
+        if (s->kind == IRON_NODE_FOR && at + 1 < arrlen(p->frames)) stmt = &p->frames[at + 1];
+        h.start = stmt->seq;
+        h.end = -2 - stmt->seq;
     }
     arrput(p->held, h);
+}
+
+/* Is what this loop goes over the same for every turn, and not empty as
+ * far as a turn decides? A number written there; in the body of the loop
+ * itself, a local from outside it too. */
+typedef struct { const Iron_LockPlaces *p; bool same; } Same;
+
+static bool same_visit(Iron_Visitor *v, Iron_Node *n) {
+    Same *x = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_BINARY: case IRON_NODE_UNARY:
+            break;
+        case IRON_NODE_CALL:
+            x->same &= !iron_borrow_call_target(x->p->table, n) &&
+                       !iron_borrow_call_runs_unknown(x->p->table, n, NULL);
+            break;
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
+            if (sym && sym->sym_kind == IRON_SYM_FUNCTION) break;
+            Iron_FlowBinding b = iron_flow_ident_binding(n);
+            const Iron_Node *d = b.decl;
+            bool global = d && ((d->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)d)->is_global) ||
+                                (d->kind == IRON_NODE_VAR_DECL && ((const Iron_VarDecl *)d)->is_global));
+            if (!d && sym && !sym->decl_node) break;   /* `range` */
+            x->same &= x->p->loop && d && !global && d->kind != IRON_NODE_FOR &&
+                       iron_flow_binding_index(x->p->inside, b) < 0;
+            break;
+        }
+        default: x->same = false;
+    }
+    return x->same;
+}
+
+static bool each_turn_enters(const Iron_LockPlaces *p, const Iron_Node *loop) {
+    Same x = { p, true };
+    Iron_Visitor v = { &x, same_visit, NULL };
+    iron_ast_walk(((const Iron_ForStmt *)loop)->iterable, &v);
+    return x.same;
 }
 
 static bool is_choice(const Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_IF: case IRON_NODE_WHILE: case IRON_NODE_MATCH: case IRON_NODE_MATCH_EXPR:
-        case IRON_NODE_SPAWN:
             return true;
         case IRON_NODE_BINARY: {
             Iron_OpKind op = ((const Iron_BinaryExpr *)n)->op;
@@ -397,7 +465,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     Iron_LockPlaces *p = v->ctx;
     int seq = p->next++;
     bool lambda = arrlen(p->lambdas) > 0;
-    Frame f = { .node = n, .seq = seq, .hold_to_end = -1,
+    Frame f = { .node = n, .seq = seq, .hold_to_end = -1, .left = (int)arrlen(p->exits),
+                .choice = is_choice(n) || (n->kind == IRON_NODE_FOR && !each_turn_enters(p, n)),
                 .loop = n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_WHILE };
     f.may_wait = f.loop && may_wait(n);
     arrput(p->frames, f);
@@ -405,7 +474,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
         Spot s = { seq, seq, p->some > 0, p->later > 0 };
         hmput(p->spots, (const Iron_Node *)n, s);
     }
-    if (is_choice(n)) p->some++;
+    if (f.choice) p->some++;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_DEFER) p->later++;
 
     iron_borrow_blocks_note(p->table, n, &p->reads);
@@ -418,7 +487,10 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     }
     switch ((int)n->kind) {
         case IRON_NODE_RETURN: case IRON_NODE_BREAK: case IRON_NODE_CONTINUE:
-            if (!lambda && !p->later) arrput(p->exits, behind_from(p));
+            if (!lambda && !p->later) {
+                Left l = { behind_from(p), INT_MAX, n->kind == IRON_NODE_RETURN };
+                arrput(p->exits, l);
+            }
             break;
         case IRON_NODE_IDENT:
             add_ident(p, n);
@@ -428,7 +500,7 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
             if (n->kind == IRON_NODE_CALL && ((const Iron_CallExpr *)n)->callee)
                 hmput(p->callees, (const Iron_Node *)((const Iron_CallExpr *)n)->callee, (const Iron_Node *)n);
-            if (exclusive_guard(t)) add_guard(p);
+            if (exclusive_guard(t)) add_guard(p, n);
             if (callee) {
                 add_callee(p, n, callee);
             } else if (iron_borrow_call_runs_unknown(p->table, n, NULL)) {
@@ -450,12 +522,77 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
+static void comes_from(Iron_LockPlaces *p, int binding, int whose) {
+    if (binding < 0 || p->whose[binding] >= whose) return;
+    p->whose[binding] = (char)whose;
+    p->grew = true;
+}
+
+/* Whose the locks are that the nodes from `seq` to `end` name. */
+static int whose_in(const Iron_LockPlaces *p, int seq, int end) {
+    int whose = FROM_BODY;
+    for (ptrdiff_t i = arrlen(p->uses) - 1; i >= 0 && whose < FROM_OUTSIDE; i--)
+        if (p->uses[i].seq >= seq && p->uses[i].seq <= end)
+            whose = p->uses[i].param ? FROM_PARAM : FROM_OUTSIDE;
+    return whose;
+}
+
+/* The node `n` is read: a binding it gives a value, or lets a call put one
+ * under, leads to the locks that value leads to. */
+static void settle(Iron_LockPlaces *p, const Iron_Node *n, int seq, int end) {
+    switch ((int)n->kind) {
+        case IRON_NODE_VAL_DECL: case IRON_NODE_VAR_DECL: {
+            int whose = whose_in(p, seq, end);
+            if (whose == FROM_BODY) return;
+            Iron_FlowBinding b = { n, n->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)n)->name
+                                                                   : ((const Iron_VarDecl *)n)->name };
+            const Iron_ValDecl *vd = n->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)n : NULL;
+            for (int i = 0; vd && i < vd->binding_count; i++) {
+                Iron_FlowBinding part = { n, vd->binding_names[i] };
+                comes_from(p, iron_flow_binding_index(p->inside, part), whose);
+            }
+            if (!vd || vd->binding_count == 0) comes_from(p, iron_flow_binding_index(p->inside, b), whose);
+            return;
+        }
+        case IRON_NODE_FOR: {
+            const Iron_ForStmt *f = (const Iron_ForStmt *)n;
+            ptrdiff_t at = f->iterable ? hmgeti(p->spots, (const Iron_Node *)f->iterable) : -1;
+            int whose = at >= 0 ? whose_in(p, p->spots[at].value.seq, p->spots[at].value.end) : FROM_OUTSIDE;
+            Iron_FlowBinding a = { n, f->var_name }, b = { n, f->var_name2 };
+            if (whose == FROM_BODY) return;
+            comes_from(p, iron_flow_binding_index(p->inside, a), whose);
+            if (f->var_name2) comes_from(p, iron_flow_binding_index(p->inside, b), whose);
+            return;
+        }
+        case IRON_NODE_ASSIGN: case IRON_NODE_CALL: case IRON_NODE_METHOD_CALL: case IRON_NODE_CONSTRUCT: {
+            bool named = arrlen(p->mentions) && arrlast(p->mentions).seq >= seq;
+            int whose = named || n->kind == IRON_NODE_ASSIGN ? whose_in(p, seq, end) : FROM_BODY;
+            for (ptrdiff_t i = arrlen(p->mentions) - 1; whose && i >= 0 && p->mentions[i].seq >= seq; i--)
+                comes_from(p, p->mentions[i].binding, whose);
+            for (ptrdiff_t i = arrlen(p->held) - 1; i >= 0; i--) {
+                if (p->held[i].lock != n) continue;
+                whose = whose_in(p, seq, end);
+                p->held[i].param = whose == FROM_PARAM;
+                if (whose == FROM_BODY) p->held[i].lock = NULL;   /* a lock of the turn's own */
+            }
+            return;
+        }
+        default: return;
+    }
+}
+
 static void post(Iron_Visitor *v, Iron_Node *n) {
     Iron_LockPlaces *p = v->ctx;
     Frame f = arrpop(p->frames);
     int end = p->next - 1;
-    if (is_choice(n)) p->some--;
+    if (f.choice) p->some--;
     if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_DEFER) p->later--;
+    /* A `break` leaves its own loop, and a `return` the task it is in. */
+    for (ptrdiff_t i = f.left; i < arrlen(p->exits); i++)
+        if (p->exits[i].to == INT_MAX &&
+            (n->kind == IRON_NODE_SPAWN || (f.loop && !p->exits[i].leaves)))
+            p->exits[i].to = end;
+    if (!arrlen(p->lambdas)) settle(p, n, f.seq, end);
     ptrdiff_t at = hmgeti(p->spots, (const Iron_Node *)n);
     if (at >= 0 && p->spots[at].value.seq == f.seq) p->spots[at].value.end = end;
     for (ptrdiff_t i = arrlen(p->held) - 1; i >= 0; i--) {
@@ -476,10 +613,22 @@ Iron_LockPlaces *iron_lock_places(const Iron_BorrowSummaries *table, Iron_Method
     p->library = !loop && decl && iron_stdlib_origin_is_stub_file(decl->span.filename);
     p->arena = iron_arena_create(4096);
     p->inside = iron_flow_bindings(body, &p->arena);
-    Iron_Visitor v = { p, visit, post };
-    iron_ast_walk(body, &v);
+    p->whose = iron_arena_alloc(&p->arena, (size_t)iron_flow_binding_count(p->inside) + 1, 1);
+    memset(p->whose, 0, (size_t)iron_flow_binding_count(p->inside) + 1);
+    /* Again while a binding turned out to lead to a lock from elsewhere:
+     * each time one does for good. */
+    do {
+        p->grew = false;
+        p->next = p->some = p->later = 0;
+        arrsetlen(p->uses, 0);
+        arrsetlen(p->held, 0);
+        arrsetlen(p->exits, 0);
+        arrsetlen(p->mentions, 0);
+        Iron_Visitor v = { p, visit, post };
+        iron_ast_walk(body, &v);
+    } while (p->grew);
     for (ptrdiff_t i = 0; i < arrlen(p->uses); i++)
-        if (p->uses[i].looped || (p->self_calls && !loop)) p->uses[i].by_hand = true;
+        if (p->uses[i].looped) p->uses[i].by_hand = true;
     return p;
 }
 
@@ -493,6 +642,7 @@ void iron_lock_places_free(Iron_LockPlaces *p) {
     arrfree(p->uses);
     arrfree(p->held);
     arrfree(p->exits);
+    arrfree(p->mentions);
     iron_arena_free(&p->arena);
     free(p);
 }
@@ -531,10 +681,13 @@ static unsigned open_at(const Iron_LockPlaces *p, const Spot *s, const Iron_Node
     bits &= 3u;
     if (!s || s->later) return any || p->given ? 0 : bits & IRON_OPEN;
     if (first_by_hand) return 0;
-    for (ptrdiff_t i = 0; any && i < arrlen(p->held); i++)
-        if (p->held[i].start <= s->seq && s->seq <= p->held[i].end) return 0;
+    for (ptrdiff_t i = 0; i < arrlen(p->held); i++)
+        if (p->held[i].lock && !(own && p->held[i].param) && p->held[i].start <= s->seq &&
+            s->seq <= p->held[i].end)
+            return 0;
     bool some = s->some;
-    for (ptrdiff_t i = 0; !some && i < arrlen(p->exits); i++) some = p->exits[i] <= s->seq;
+    for (ptrdiff_t i = 0; !some && i < arrlen(p->exits); i++)
+        some = p->exits[i].from <= s->seq && s->seq <= p->exits[i].to;
     if (!some && (bits & IRON_OPEN_ALWAYS)) return IRON_OPEN | IRON_OPEN_ALWAYS;
     return behind || any_by_hand ? 0 : bits & IRON_OPEN;
 }
@@ -560,16 +713,19 @@ unsigned iron_lock_places_open_later(const Iron_LockPlaces *p, unsigned bits) {
 
 bool iron_lock_uses_infer(const Iron_Node *decl, Iron_Node *body, const Iron_BorrowSummaries *table,
                           Iron_MethodIndex *methods, Iron_BorrowSummary *own) {
-    if (own->locks && own->by_hand) return false;
+    if (own->locks && own->by_hand && own->shared_lock) return false;
     Iron_LockPlaces *p = iron_lock_places(table, methods, decl, body, false);
-    bool locks = iron_lock_places_any(p), by_hand = !p;
+    bool locks = iron_lock_places_any(p), by_hand = !p, shared = !p;
     /* A channel or an atomic it was given is the caller's to see. */
-    for (ptrdiff_t i = 0; p && i < arrlen(p->uses); i++)
+    for (ptrdiff_t i = 0; p && i < arrlen(p->uses); i++) {
         by_hand |= p->uses[i].by_hand && (!p->uses[i].param || p->uses[i].looped);
+        shared |= !p->uses[i].param;
+    }
     iron_lock_places_free(p);
-    bool grew = (locks && !own->locks) || (by_hand && !own->by_hand);
+    bool grew = (locks && !own->locks) || (by_hand && !own->by_hand) || (shared && !own->shared_lock);
     own->locks |= locks;
     own->by_hand |= by_hand;
+    own->shared_lock |= shared;
     return grew;
 }
 
@@ -702,9 +858,11 @@ bool iron_lock_open_infer(const Iron_Node *decl, Iron_Node *body, const Iron_Bor
 
 bool iron_lock_facts_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary *src) {
     if (!dst || !src || dst == src) return false;
-    OpenScan x = { .own = dst, .grew = (src->locks && !dst->locks) || (src->by_hand && !dst->by_hand) };
+    OpenScan x = { .own = dst, .grew = (src->locks && !dst->locks) || (src->by_hand && !dst->by_hand) ||
+                              (src->shared_lock && !dst->shared_lock) };
     dst->locks |= src->locks;
     dst->by_hand |= src->by_hand;
+    dst->shared_lock |= src->shared_lock;
     for (int i = 0; i < src->written_global_count; i++)
         x.grew |= mark_in(dst->written_globals, dst->written_global_count, src->written_globals[i].decl,
                           src->written_globals[i].name, src->written_globals[i].open);

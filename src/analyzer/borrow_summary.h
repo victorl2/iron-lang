@@ -255,10 +255,12 @@ typedef struct Iron_BorrowSummary {
      * that uses such a lock (#1318, #1763). */
     bool                     runs_unknown;
     /* It uses a lock, itself or through what it calls, one it was given
-     * included; one made by hand, which it may leave held: a channel, an
-     * atomic, code not in view, a `Mutex` it asks in a loop. Inferred only,
-     * as `Iron_BorrowGlobal.open` is, for the same reader (#3811). */
+     * included; one that it was not given; one made by hand, which it may
+     * leave held: a channel, an atomic, code not in view, a `Mutex` it asks
+     * in a loop. Inferred only, as `Iron_BorrowGlobal.open` is, for the same
+     * reader (#3811). */
     bool                     locks;
+    bool                     shared_lock;
     bool                     by_hand;
     /* It calls, itself or through what it calls or names as a value, code
      * that is not in view and may take a lock: an `extern func`, a

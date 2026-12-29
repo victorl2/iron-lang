@@ -4662,6 +4662,18 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_shared_object_matrix OK")
 
+    # The matrix of #3811: a function the turns run writes a global beside a
+    # lock or code not in view. Where no turn can hold a lock it is E0380 in
+    # every mode; where one orders the turns the program is accepted
+    # without the checker, and run.
+    add_test(NAME test_turn_lock_place_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_lock_place_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_lock_place_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_lock_place_matrix OK")
+
     # Random functions whose turns write elements of a list, their own, one
     # they look for or all of them (#3794): the program run one turn after
     # the other says which, and none that keep apart may be refused.

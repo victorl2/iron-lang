@@ -69,6 +69,32 @@ object Tail {
     drop { hits += 1 }
 }
 
+object Bank {
+    val m: Mutex[Int]
+    init() { self.m = Mutex(0) }
+    readonly func add() {
+        val g = self.m.lock()
+        hits += 1
+    }
+}
+val BANK = shared Bank()
+val TODO = Mutex([1, 2, 3])
+func the_bank() -> shared Bank { return BANK }
+func drain() -> [Int] {
+    val g = TODO.lock()
+    val all = g.get()
+    g.set([])
+    return all
+}
+func wait_a() {
+    if not try_gate() { wait_b() }
+}
+func wait_b() { wait_a() }
+func add_in(b: shared Bank) {
+    val c = b
+    c.add()
+}
+
 func three() -> Int { return 3 }
 func bump() { hits += 1 }
 func deep() { bump() }
@@ -146,6 +172,8 @@ RACES = {
     "read guard": ("", "val g = ROOM.read()\nW"),
     "channel after": ("val ch: Channel[Int] = Channel[Int](100000)", "W\nch.send(1)"),
     "atomic after": ("", "W\nval c = COUNT.add(1)"),
+    "own lock beside another": ("", "log_it()\nval own = Mutex(0)\nval g = own.lock()\nW"),
+    "inner loop left early": ("", "log_it()\nfor k in range(3) {\n    if k == i { break }\n}\nW"),
     "own atomic": ("", "val c = AtomicInt.new(0)\nval d = c.add(1)\nW"),
     "view": ("val xs = [1, 2, 3]\nval v = xs.view()", "val a = v[0]\nW"),
 }
@@ -170,6 +198,8 @@ ORDERED = {
 }
 W
 open_gate()"""),
+    "flag in a lock, by recursion": ("", "wait_a()\nW\nopen_gate()"),
+    "lock by a second name": ("val bank = shared Bank()", "val b = bank\nval g = b.m.lock()\nW"),
     "channel": ("val ch: Channel[Int] = Channel[Int](1)", "ch.send(1)\nW\nval t = ch.recv()"),
 }
 
@@ -180,6 +210,7 @@ RACING_BODIES = {
     "drop block and function value": ("val fs = [three]", "val t = Tail(1)\nval a = fs[0]()"),
     "shared object": ("", "poke()\nval g = GATE.lock()"),
     "lambda": ("val fs = [three]\nval f = func() { bump() }", "val a = fs[0]()\nf()"),
+    "in a task after a lock": ("", "log_it()\nval h = spawn { bump() }\nawait h"),
     "write, then its own lock": ("", "late()"),
     "every turn, then a channel": ("val ch: Channel[Int] = Channel[Int](100000)", "send_late(ch)"),
     "function with a function value": ("val fs = [three]", "asks(fs)"),
@@ -191,6 +222,13 @@ ORDERED_BODIES = {
     "in the statement of a lock": ("", "two(GATE.lock().get(), bump_one())"),
     "guard given": ("", "val g = GATE.lock()\nunder(g)"),
     "takes its own": ("", "careful()"),
+    "takes that of a second name": ("val bank = shared Bank()", "val b = bank\nb.add()"),
+    "takes that of a global's second name": ("", "val b = BANK\nb.add()"),
+    "takes that of a result": ("", "the_bank().add()"),
+    "takes that of a result's name": ("", "val b = the_bank()\nb.add()"),
+    "takes that of an element": ("val banks = [shared Bank()]", "val b = banks[0]\nb.add()"),
+    "takes that of a loop's element": ("val banks = [shared Bank()]", "for b in banks { b.add() }"),
+    "takes that of what it was given": ("val bank = shared Bank()", "add_in(bank)"),
     "lambda before the lock": ("", "val f = func() { bump() }\nval g = GATE.lock()\nf()"),
 }
 BODY_FUNCS = """
@@ -254,6 +292,9 @@ TYPES = {"fs": "[func() -> Int]", "calm": "Quiet", "own": "Mutex[Int]", "ch": "C
          "v": "View[Int]", "f": "AtomicBool", "made": "Maker", "horn": "Loud", "again": "func() -> Void"}
 
 
+TYPES.update({"bank": "shared Bank", "banks": "[shared Bank]"})
+
+
 def params_of(before):
     names = [n for n in re.findall(r"^val (\w+)", before, re.M) if n != "xs"]
     return "".join(", %s: %s" % (n, TYPES[n]) for n in names)
@@ -277,6 +318,8 @@ def cells():
         for name, (before, body) in table.items():
             out.append((name, kind, program(before, body, False, ROUNDS),
                         TURNS * ROUNDS if kind == "ordered" else None))
+    out.append(("rounds drawn under a lock", "ordered",
+                program("", "for x in drain() { bump() }", False, 1), 3))
     out.append(("handed on by a channel", "ordered", program(*HANDED_ON, False, 1), 1))
     return out
 

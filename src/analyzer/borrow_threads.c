@@ -5882,18 +5882,11 @@ static bool bound_globals_visit(Iron_Visitor *v, Iron_Node *node) {
  *     (`G[i] = peek()`, manual 7.4): the element it reads may be the one
  *     another turn is writing.
  *
- * Unless a lock could order the turns. Nothing here follows which lock is
- * held where, so any way to one keeps the loop with the checked modes:
- * the body, or a function it runs, names a global that is or may hold a
- * lock, a channel or an atomic; it names a value from outside the loop
- * that may hold one (what the loop captured, the loop variable); it runs
- * a function that is not in view (a function value nothing shows the
- * function of, an `extern func`, a function of a library's stub, a
- * summary that was declared or is not complete). A lock a turn makes
- * orders nothing between two turns.
+ * Unless a lock could order the turns at that place of the body:
+ * borrow_turn_locks.c says where one may be held.
  *
  * The body is read as the task's is read, with the reports kept until its
- * end: they are made when no lock was met. */
+ * end. */
 
 uint64_t iron_borrow_interface_locks_hash(Iron_Program *program) {
     uint64_t h = 0x6c6f636b;

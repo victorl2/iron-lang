@@ -877,6 +877,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
                    (s->calls_foreign ? 16384u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->locks ? 65536u : 0u) | (s->by_hand ? 131072u : 0u) |
+                   (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));

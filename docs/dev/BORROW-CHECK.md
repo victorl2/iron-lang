@@ -4116,10 +4116,9 @@ method, a construction, a `drop` or `copy` block where a value is copied
 or ended, a function named as a value, a `val` bound to a function or to
 a lambda written outside the loop, whose body is then read as the
 turn's. While `Ctx.turn` is set those functions report nothing: they
-keep what they find (`turn_found`) and note whether a lock was met
-(`TurnPass.ordered`). At the end of the body the findings are errors of
-every build (`iron_borrow_violation_always`) when no lock was met, and
-are dropped when one was. A finding is one of:
+keep what they find (`turn_found`) where no lock can order the turns
+(`TurnPass.places`, below). At the end of the body the findings are errors
+of every build (`iron_borrow_violation_always`). A finding is one of:
 
 - a function the turn runs writes a global (`written_globals` of its
   summary, which is what it writes itself or through what it calls); a
@@ -4130,49 +4129,66 @@ are dropped when one was. A finding is one of:
 
 A global the body names itself is left to `E0208`.
 
-**A lock could order the turns.** A default build has no guard rule and
-no lock places for functions that are not marked, so the reading does
-not ask which lock is held where. Any way to a lock keeps the loop with
-the checked modes:
+**A lock could order the turns, by place (#3811).** Until #3811 any way to
+a lock in the body kept the whole loop with the checked modes: a lock, a
+channel or an atomic it named, a function value it called, a method of an
+interface value with no one target. So `bump()` was accepted beside
+`val q = fs[0]` and `q()`, and before `val g = m.lock()`, and updates were
+lost. `borrow_turn_locks.c` now says of each place of a body whether a lock
+can order two threads there:
 
-- a global named in the reading (the body, a lambda it follows) whose
-  type is not `type_lock_free`: a `Mutex`, an `RWLock`, a `Channel`, an
-  atomic, a task handle, or something that holds one at any depth,
-  through `shared` and `weak` handles too, or that does not show what it
-  holds (a function or interface value, a pointer, a view, a type
-  parameter);
-- a callee whose summary lists such a global, or has `touches_guarded`,
-  `handle_lock`, `runs_unknown`, `unfollowed_call`, globals it does not
-  name (`reads_globals`, `writes_globals`) or a global with no
-  declaration (a library's);
-- a callee that is not in view: no summary, an incomplete one, a
-  declared one outside the standard library's runtime (a library's stub,
-  a contract: neither carries the inferred facts above), code that is
-  not Iron (`iron_borrow_callee_foreign`: an `extern func`, a function
-  of a `.iron-stub`, and the standard library's atomic operations on a
-  bare handle, `AtomicNative`, over which a compare-and-swap loop is a
-  lock that no type shows), a function that calls such code at any depth
-  (the new inferred fact `calls_foreign`, joined like `runs_unknown`: a
-  C function can take a lock and return with it held; the fact stops at
-  the library's own `AtomicInt` and `AtomicBool`, whose type shows the
-  atomic wherever two turns could share one, so that an atomic a turn
-  makes for itself is not a way to a lock), a function value
-  nothing shows the function of, a method of an interface value or of a
-  type parameter for which no one target is known;
-- a name from outside the loop whose value is not `type_lock_free`: a
-  capture, the loop variable (the list the loop goes over), and any
-  local of a lambda bound outside the loop. A function value the reading
-  follows (`iron_borrow_function_value`: a named function, a lambda with
-  a body) is read instead.
+- *A guard* of a `Mutex` or the write guard of an `RWLock` is held from the
+  statement that takes it to the end of the block of the binding that has
+  it, or to the end of the statement. Exact, because no guard is stored or
+  returned (`E0386`), so no call leaves one held. A read guard orders no
+  two turns.
+- *A lock made by hand* (`IRON_LOCK_BY_HAND`: a channel, an atomic, a task,
+  a type parameter, a value of an interface with implementors that are not
+  in view; a callee that is not Iron, that a stub declares, or whose summary
+  has `by_hand`; a lock of any kind used in a `while`, or in a `for` that is
+  left early, since a flag in a `Mutex` is a lock when a loop waits for it)
+  may be held from its first use on.
+- *Some runs only.* A place under an `if`, a `match`, a `while` or an `and`,
+  or behind a `return`, a `break` or a `continue`, is not reached by every
+  turn. What a turn read under a lock that it let go may have chosen it
+  (`if try_enter() { bump() }`), and with a lock made by hand anywhere in
+  the body one turn may write and then let the others go on. Such a place
+  counts as ordered. A place every turn comes to with no lock behind it is
+  a race whatever follows.
+- *Later.* A `drop` or `copy` block, a function that is only named, a
+  lambda and a deferred statement run at a time the place does not show:
+  any use of a lock in the body orders them, and so does a call of code not
+  in view that is given a function.
 
-A binding declared in the body is the turn's own: a lock a turn makes
-orders nothing between two turns, and a lock it was handed came from one
-of the sources above.
+A function value is no lock. One could be, made by hand (`enter: func() ->
+Void` over a channel), and such a program is refused: the message says to
+keep the global in a `Mutex`.
 
-`type_lock_free` keeps the enums it has entered as it keeps the objects:
-an enum that holds itself (`Link(Int, shared Chain)`) would otherwise run
-to the depth limit and count as a way to a lock
-(`parallel_for_unmarked_global_beside_enum`).
+*Through calls.* `Iron_BorrowGlobal.open` has the answer for each global a
+function touches, from its body and the `open` of its callees, in two bits:
+no lock can order two threads there, and every run comes there. Two more
+bits say the same for a call whose arguments lead to no lock that another
+thread can reach, so that `enter(flag)` is a lock when `flag` is captured and
+none when the turn made it. The summary facts `locks` and `by_hand` are
+settled for the whole program first (`lock_facts` in `borrow_infer.c`):
+they take places away, and `open` only grows once they stand. All of it is
+inferred only for a program that has a parallel `for`, and is in
+`summary_sig`.
+
+*What the turn's own locks are.* A binding declared in the body is the
+turn's own: a lock a turn makes orders nothing between two turns, and a
+lock it was handed came from a name outside the body, which is a use.
+
+*A read* (`G[i] = peek()`) is held against the write of another turn, so a
+lock made by hand anywhere in the body leaves it to the checked modes: all
+turns may read, meet, and then write.
+
+`turn_lock_place_matrix.py` has the ways to a write by what stands beside
+it, in the body and in a function. Its ordered cells are run.
+
+`calls_foreign` (joined like `runs_unknown`) stops at the library's own
+`AtomicInt` and `AtomicBool`, whose type shows the atomic wherever two turns
+could share one.
 
 **What a summary counts as a write (#2435).** The findings are read from
 `written_globals`, and inference recorded a write of what a receiver is
@@ -4271,7 +4287,7 @@ otherwise), so its author answers for it.
 *The turns of a parallel `for` in a default build.* A StringBuilder holds
 bytes, so it is no way to a lock. Nor is an interface value when the program
 has a `main`, the interface is its own, and none of the types that implement
-it is or holds a lock (`iface_lock_free`; the cache key of a function with a
+it is or holds a lock (`iface_kinds`; the cache key of a function with a
 task has the answer for every interface). A call through a signature whose
 every implementation is in view (`all_in_view`) is not a call of foreign
 code.
