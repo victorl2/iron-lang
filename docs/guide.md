@@ -78,7 +78,7 @@ version     = "0.1.0"
 type        = "bin"             # "bin" (default) or "lib"
 description = "A cool project"  # optional
 iron        = ">= 4.6.0-alpha"  # optional compiler version constraint
-borrow_check = "off"            # optional: "off" (default), "on", "strict" or "changed"
+borrow_check = "on"             # optional: "on", "off", "strict" or "changed"
 ```
 
 | Field | Required | Meaning |
@@ -88,7 +88,7 @@ borrow_check = "off"            # optional: "off" (default), "on", "strict" or "
 | `type` | no | `"bin"` (default) or `"lib"` |
 | `description` | no | A short description |
 | `iron` | no | A Cargo-style semver constraint on the compiler, checked by `iron build` and `iron run` |
-| `borrow_check` | no | The package's default for the borrow checker: `"off"` (default), `"on"`, `"strict"` or `"changed"`. See the [borrow checking guide](borrow-checking.md) |
+| `borrow_check` | no | The package's default for the borrow checker: <!-- unreleased -->`"on"` (default), `"off"`<!-- /unreleased --><!-- released: `"off"` (default), `"on"` -->, `"strict"` or `"changed"`. See the [borrow checking guide](borrow-checking.md) |
 
 An optional `[fmt]` table configures the formatter (`indent_width`,
 default 4, `line_width`, `use_tabs`), and a `[web]` table configures the
@@ -370,7 +370,9 @@ binary.
 `iron check --report-borrow` also prints what the borrow checker found for
 each function: `verified`, `vouched`, `unverified` or `foreign`. It works
 whether the checker is on or off, so it is the way to see what turning it
-on would report. `--borrow-check` and `--no-borrow-check` replace the
+on would report. <!-- unreleased -->The checker is on by default;
+`--borrow-check=off` builds without it, as `borrow_check = "off"` does for
+the package.<!-- /unreleased --> `--borrow-check` and `--no-borrow-check` replace the
 manifest's `borrow_check` for one invocation; `iron build`, `run` and
 `test` accept them too. The [borrow checking guide](borrow-checking.md)
 walks through adopting it.
@@ -639,6 +641,7 @@ on an Iron task. [Calling a C library that calls back on its own threads](langua
 | `IRON_ML_BACKEND` | The ml backend: `cpu`, `cu132`, `auto` or a package directory (see [ml](ml.md#choosing-the-flavor)) |
 | `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
 | <!-- unreleased -->`IRON_NO_CACHE` | `1` does everything again and stores nothing: whole results, borrow checks, C objects (same as `--no-cache`)<!-- /unreleased --> |
+| <!-- unreleased -->`IRON_C_UNITS` | `off` compiles the program C as one file, also when the program is large; `force` cuts every default build into units (for testing the compiler)<!-- /unreleased --> |
 
 ## Errors
 

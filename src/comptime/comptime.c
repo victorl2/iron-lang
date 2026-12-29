@@ -585,6 +585,10 @@ const char *iron_comptime_package_root(void) {
     return g_package_root;
 }
 
+static Iron_ComptimeReadHook g_read_hook = NULL;
+
+void iron_comptime_set_read_hook(Iron_ComptimeReadHook hook) { g_read_hook = hook; }
+
 /* The directory of the file `node` comes from, into buf ("" for the
  * current directory). */
 static void comptime_file_dir(Iron_ComptimeCtx *ctx, Iron_Node *node, char *buf, size_t size) {
@@ -657,6 +661,7 @@ static IRON_COMPTIME_NOINLINE Iron_ComptimeVal *comptime_read_file(Iron_Comptime
     size_t nread = fread(fbuf, 1, (size_t)fsize, rf);
     fclose(rf);
     fbuf[nread] = '\0';
+    if (g_read_hook) g_read_hook(full_path, fbuf, nread);
 
     ctx->steps++;  /* count read_file as 1 step */
     return cval_string(ctx, fbuf, nread);

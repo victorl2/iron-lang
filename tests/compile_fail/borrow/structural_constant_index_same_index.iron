@@ -1,0 +1,10 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. The index is the one the loop reads.
+//iron:borrow
+func main() {
+    var books: [[Int]] = [[1, 2], [3, 4]]
+    for x in books[0] {
+        books[0].push(x)
+    }
+    println("{books.len()}")
+}

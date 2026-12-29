@@ -143,6 +143,8 @@ typedef enum {
     IRON_INTR_SIMD_BITCAST,
     IRON_INTR_SIMD_NARROW_SAT,
 
+    IRON_INTR_KEY_HASH,
+    IRON_INTR_KEY_EQUALS,
     IRON_INTR__COUNT
 } Iron_Intrinsic;
 
@@ -162,6 +164,7 @@ enum {
     IRON_INTR_RECV_STATIC    = 1u << 9,  /* called on the type: T.f(...)    */
     IRON_INTR_RECV_VECTOR    = 1u << 11,
     IRON_INTR_RECV_MASK      = 1u << 12,
+    IRON_INTR_RECV_BOOL      = 1u << 13,  /* Bool values                     */
     IRON_INTR_RECV_SB        = 1u << 10, /* StringBuilder                   */
 };
 
@@ -330,6 +333,12 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
     { "unlikely", IRON_INTR_HINT_UNLIKELY, IRON_INTR_RECV_HINT | IRON_INTR_RECV_STATIC,
       "func unlikely(c: Bool) -> Bool",
       "Returns c and tells the optimizer it is usually false." },
+    { "hash", IRON_INTR_KEY_HASH, IRON_INTR_RECV_INT | IRON_INTR_RECV_BOOL | IRON_INTR_RECV_STRING,
+      "pure func hash() -> Int",
+      "The hash of this key in a Map or Set." },
+    { "equals", IRON_INTR_KEY_EQUALS, IRON_INTR_RECV_INT | IRON_INTR_RECV_BOOL | IRON_INTR_RECV_STRING,
+      "pure func equals(other: Self) -> Bool",
+      "Whether the two values are the same key in a Map or Set." },
     { "bytes", IRON_INTR_STRING_BYTES, IRON_INTR_RECV_STRING,
       "func bytes() -> Bytes",
       "The string's UTF-8 bytes as a read-only view, without copying." },

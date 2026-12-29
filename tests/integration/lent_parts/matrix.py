@@ -23,7 +23,7 @@ This writes one program for every combination that makes sense of
           element of is replaced or grown, or the value is changed where
           it is (per kind); or, as a near miss, another place is replaced
 
-builds each in the default mode and runs it under valgrind. A program
+builds each without the checker and runs it under valgrind. A program
 
   - never makes a memory error;
   - ends normally, or is stopped by the pin of a list ("list changed
@@ -698,7 +698,7 @@ def run_one(ironc, work, name, text, valgrind):
     with open(src, 'w') as f:
         f.write(text)
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe], cwd=work, capture_output=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], cwd=work, capture_output=True,
                            text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'build-timeout', ''

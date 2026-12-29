@@ -420,19 +420,55 @@ def _text(v):
     return "?"
 
 
+def _is_tagless(t):
+    """An enum such as Tree { Empty, Node(Tree, Tree) }, which has no tag:
+    struct { <X>_data_t data; <X>_Tag tags[0]; }. Its first payload of the
+    enum itself is a pointer that is null in the variant without payload;
+    `tags` holds nothing and names the variants."""
+    return (t.GetTypeClass() == lldb.eTypeClassStruct and t.GetNumberOfFields() == 2 and
+            t.GetFieldAtIndex(0).GetName() == "data" and t.GetFieldAtIndex(1).GetName() == "tags" and
+            (t.GetFieldAtIndex(0).GetType().GetName() or "").endswith("_data_t"))
+
+
+def _tagless_variant(v):
+    """The variant's C name."""
+    t = v.GetType().GetCanonicalType()
+    payload = v.GetChildMemberWithName("data").GetChildAtIndex(0)
+    full = payload.GetName() or "?"
+    for i in range(payload.GetNumChildren()):
+        ft = payload.GetChildAtIndex(i).GetType().GetCanonicalType()
+        if ft.IsPointerType() and ft.GetPointeeType().GetCanonicalType() == t:
+            if payload.GetChildAtIndex(i).GetValueAsUnsigned(0) != 0:
+                return full
+            break
+    members = t.GetFieldAtIndex(1).GetType().GetArrayElementType().GetCanonicalType().GetEnumMembers()
+    for i in range(members.GetSize()):
+        n = members.GetTypeEnumMemberAtIndex(i).GetName() or ""
+        at = n.find("_TAG_")
+        if at >= 0 and n[at + 5:] != full:
+            return n[at + 5:]
+    return "?"
+
+
 def _variant(valobj):
     """(variant name, payload or None) of an enum with payloads or an
-    interface value: struct { <X>_Tag tag; <X>_data_t data; }."""
+    interface value: struct { <X>_Tag tag; <X>_data_t data; }, or an enum
+    without a tag."""
     v = valobj.GetNonSyntheticValue()
-    name = v.GetChildMemberWithName("tag").GetValue() or ""
-    i = name.find("_TAG_")
-    raw_variant = name[i + 5:] if i >= 0 else name
+    if _is_tagless(v.GetType().GetCanonicalType()):
+        raw_variant = _tagless_variant(v)
+    else:
+        name = v.GetChildMemberWithName("tag").GetValue() or ""
+        i = name.find("_TAG_")
+        raw_variant = name[i + 5:] if i >= 0 else name
     payload = v.GetChildMemberWithName("data").GetChildMemberWithName(raw_variant)
     return _iron_name(raw_variant), (payload if raw_variant and payload.IsValid() else None)
 
 
 def is_tagged(sbtype, _dict):
     t = sbtype.GetCanonicalType()
+    if _is_tagless(t):
+        return True
     if t.GetTypeClass() != lldb.eTypeClassStruct or t.GetNumberOfFields() != 2:
         return False
     tag, data = t.GetFieldAtIndex(0), t.GetFieldAtIndex(1)

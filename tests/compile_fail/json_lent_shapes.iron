@@ -1,0 +1,87 @@
+// `key_bytes()` and `string_bytes()` lend bytes of the reader (#3332): the
+// next step of the reader ends them, whatever takes it, and they do not
+// leave the block the reader lives in. The marked error on each marked line
+// and no other, in every mode.
+import json
+
+func next_step(var r: JsonReader) {
+    val key = r.key_bytes()
+    r.skip() // E0370
+    println("{key.len()}")
+}
+
+func next_lent(var r: JsonReader) {
+    val a = r.string_bytes()
+    val b = r.string_bytes() // E0370
+    println("{b.len()}")
+    println("{a.len()}")
+}
+
+func of_a_stream(var r: JsonStream) {
+    val key = r.key_bytes()
+    val n = r.int_or(0) // E0370
+    println("{key.len()} {n}")
+}
+
+func a_slice(var r: JsonReader) {
+    val first = r.string_bytes().slice(0, 1)
+    r.skip() // E0370
+    println("{first.len()}")
+}
+
+func finished(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text)
+    val s = r.string_bytes()
+    try r.finish() // E0370
+    return Result.Ok(s.len())
+}
+
+func step(var r: JsonReader) { r.skip() }
+
+func by_a_call(var r: JsonReader) {
+    val key = r.key_bytes()
+    step(r) // E0370
+    println("{key.len()}")
+}
+
+func replaced(var r: JsonReader, other: JsonReader) {
+    val key = r.key_bytes()
+    r = other // E0370
+    println("{key.len()}")
+}
+
+func moved(text: String) {
+    var r = JsonReader.stream(text)
+    val key = r.string_bytes()
+    var s = r.take() // E0370
+    println("{key.len()}")
+    s.finish().expect("the text is JSON")
+}
+
+func in_a_loop(var r: JsonReader) {
+    var last = "".bytes()
+    while r.next_item() { last = r.string_bytes() } // E0370
+    println("{last.len()}")
+}
+
+object Holder {
+    var r: JsonReader
+    init(r: JsonReader) { self.r = r }
+}
+
+func in_a_field(var h: Holder) {
+    val key = h.r.key_bytes()
+    h.r.skip() // E0370
+    println("{key.len()}")
+}
+
+func of_a_handle(h: shared Holder) {
+    val key = h.r.key_bytes() // E0370
+    println("{key.len()}")
+}
+
+func returned(var r: JsonReader) -> Bytes { // E0369
+    return r.key_bytes()
+}
+
+func main() {}

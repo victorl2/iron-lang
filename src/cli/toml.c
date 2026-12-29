@@ -634,6 +634,15 @@ IronProject *iron_toml_parse(const char *path) {
                              "line %d: check_overflow must be \"off\" or \"on\" (E0373)", lineno);
                     proj->error = strdup(msg);
                 }
+            } else if (!strcmp(key, "dev")) {
+                free(proj->dev);
+                proj->dev = extract_value(val_str);
+                const char *d = proj->dev;
+                if (!proj->error && (!d || (strcmp(d, "off") != 0 && strcmp(d, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "line %d: [build] dev must be \"off\" or \"on\"", lineno);
+                    proj->error = strdup(msg);
+                }
             } else {
                 name_error(proj, lineno, "unknown [build] key", key, "",
                            did_you_mean(key, BUILD_KEYS));
@@ -779,6 +788,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->target_cpu);
     free(proj->simd);
     free(proj->check_overflow);
+    free(proj->dev);
     free(proj->ml_backend);
     free(proj->legacy_dep_name);
     for (int i = 0; i < proj->vendor_count; i++) {
