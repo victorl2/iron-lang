@@ -253,6 +253,10 @@ typedef struct Iron_BorrowSummary {
      * `calls-unfollowed`. B7 reads it: a task may not make such a call
      * (#1763). */
     const char              *unfollowed_call;
+    /* The same for a function value held in a field (#2437): the turns of
+     * a parallel `for` may not make such a call in any build. A summary
+     * that was declared does not say where the value is held and has both. */
+    const char              *unfollowed_field;
     /* Body-proven: a single integer return computed from value parameters
      * and literals. An opaque or effect-free declaration is insufficient. */
     bool                     integer_function;
@@ -534,9 +538,15 @@ bool iron_borrow_call_runs_unknown(const Iron_BorrowSummaries *table, const Iron
 /* Notes that `caller` makes such a call itself; false when the summary
  * already has the fact. */
 bool iron_borrow_summary_set_unfollowed(Iron_BorrowSummary *s, const Iron_Node *caller,
-                                        Iron_Arena *arena);
+                                        bool field, Iron_Arena *arena);
 bool iron_borrow_call_unfollowed(const Iron_BorrowSummaries *table, const Iron_Node *call,
                                  const Iron_Node *owner, const Iron_Node **what);
+/* The same, only for a value that is held in a field: `h.f(x)`, `h.fs[0](x)`,
+ * `run(h.f)`, and `g(x)` for a local that was given one of these. `body` is
+ * the function the call is written in, read for what a `var` is given. */
+bool iron_borrow_call_unfollowed_field(const Iron_BorrowSummaries *table, const Iron_Node *call,
+                                       const Iron_Node *owner, const Iron_Node *body,
+                                       const Iron_Node **what);
 /* The lambda a name is bound to (iron_borrow_function_value through a
  * `val`), NULL for a lambda written in place and for anything else. */
 const Iron_Node *iron_borrow_bound_lambda(const Iron_Node *e);

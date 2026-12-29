@@ -233,6 +233,36 @@ pub func first(var xs: [Int]) -> Int {
     return xs[0]
 }
 pub func nop() {}
+
+-- Instances made in a body and in a signature (#1694, #3073).
+pub object Packet[T] {
+    pub val inner: T
+    pub val k: Int
+}
+pub func made() -> Int {
+    val w = Packet[Int](5, 7)
+    return w.k
+}
+pub object Crate[T] {
+    pub var xs: [T]
+    pub init(x: T) { self.xs = [x] }
+    pub readonly func get() -> T { return self.xs[0] }
+    pub func empty() {}
+}
+pub func head(c: Crate[String]) -> String { return c.xs[0] }
+pub func same[T](x: T) -> T { return x }
+pub func local() -> Int { return same(3) }
+pub func ignored[T](x: T) {}
+
+-- The archive must still have the same interface tags as the consumer.
+pub object Fixed[T] impl Counter {
+    pub val x: T
+    pub func next() -> Int { return 11 }
+    pub readonly func peek() -> Int { return 9 }
+}
+pub func as_counter() -> Counter { return Fixed[Int](4) }
+pub val existing = Packet[String]("kept", 13)
+
 IRON
 
 for mode in dev release; do
@@ -280,6 +310,29 @@ for mode in dev release; do
             n=$((n + 1))
         done < <(grep -E '^[A-Za-z].*[ *]Iron_[A-Za-z0-9_]*\(.*\);$' "lib-${mode}.c" | grep -Ev '^(static|typedef) ')
     }
+
+    if grep -E '^pub (object (Packet__Int|Crate__String)|func same__Int)' lib/target/wares.iron-stub; then
+        fail "${mode}: the stub repeats a template instance"
+    fi
+    grep -q '^pub object Fixed__Int impl Counter' lib/target/wares.iron-stub ||
+        fail "${mode}: missing archive implementor"
+    run_case unused <<'IRON'
+func main() { println("hi") }
+IRON
+    run_case instances <<'IRON'
+func main() {
+    val w = Packet[Int](1, 2)
+    var c = Crate[String]("yes")
+    c.empty()
+    ignored(42)
+    val other = Packet[String]("new", 12)
+    val copy_of_existing: Packet[String] = existing
+    val f = Fixed[Int](5)
+    val v = as_counter()
+    println("{w.k} {made()} {head(c)} {c.get()} {same(4)} {local()} {copy_of_existing.inner} {other.k} {f.peek()} {v.peek()}")
+}
+IRON
+    [ "${got}" = '2 7 yes yes 4 3 kept 12 9 9' ] || fail "${mode} instances: ${got}"
 
     # The program of the issue.
     run_case issue <<'IRON'
@@ -473,5 +526,29 @@ func main() {
     println("{c.peek()}")
 }
 IRON
+
+# A library omits the prelude's code, but its types will be in every
+# consumer. Report the collision here, even for an unused template (#1718).
+cd "${WORK}/lib"
+for decl in \
+    'pub object Box[T] { val v: T
+        pub init(v: T) { self.v = v }
+    }' \
+    'pub object FileHandle { val n: Int }' \
+    'object LineReader { val n: Int }
+     pub object Envelope { val reader: LineReader }' \
+    'pub enum Map { First }' \
+    'pub interface Set { func count() -> Int }' \
+    'pub object Hashable { val n: Int }' \
+    'pub object Result[T] { val v: T }'
+do
+    printf '%s\n' "${decl}" 'pub func one() -> Int { return 1 }' > src/lib.iron
+    if iron build > build.log 2>&1; then fail "library accepted ${decl}"; fi
+    grep -q 'error\[E0201\]' build.log && grep -q 'standard library already declares' build.log ||
+        { cat build.log; fail "wrong error for ${decl}"; }
+done
+# IO is only declared with an import. The bare program gets no such name.
+printf '%s\n' 'pub object IO { val n: Int }' > src/lib.iron
+iron build > build.log 2>&1 || { cat build.log; fail "unimported IO"; }
 
 echo "stub_abi OK"

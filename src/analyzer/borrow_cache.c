@@ -387,6 +387,10 @@ void iron_borrow_cache_config_set_dir(const char *dir) {
 
 void iron_borrow_cache_config_disable(void) { g_disabled = true; }
 
+const char *iron_borrow_cache_config_dir(void) { return g_disabled ? NULL : g_dir; }
+
+void iron_borrow_cache_make_dir(const char *dir) { make_dirs(dir); }
+
 /* ── The language server's table ─────────────────────────────────────────── */
 
 static Table           g_memory;
@@ -891,6 +895,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     h = mix_str(h, s->unfollowed_call ? s->unfollowed_call : "");
+    h = mix_str(h, s->unfollowed_field ? s->unfollowed_field : "");
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         h = mix_str(h, p->name);

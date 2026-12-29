@@ -322,6 +322,15 @@ void test_calls_unfollowed_is_read_printed_and_inferred(void) {
         "func by_field(h: Hooks) {\n"
         "    h.plain()\n"
         "}\n"
+        "func by_field_value(h: Hooks) {\n"
+        "    var g = idle\n"
+        "    g = h.plain\n"
+        "    g()\n"
+        "}\n"
+        "func by_element_then_field(h: Hooks, fs: [func() -> Void]) {\n"
+        "    by_element(fs)\n"
+        "    run(h.plain)\n"
+        "}\n"
         "func by_safe_field(h: Hooks, fs: [threadsafe func() -> Void]) {\n"
         "    h.safe()\n"
         "    fs[0]()\n"
@@ -365,6 +374,20 @@ void test_calls_unfollowed_is_read_printed_and_inferred(void) {
                              summary(res, "by_lambda_parameter")->unfollowed_call);
     TEST_ASSERT_EQUAL_STRING("by_field", summary(res, "one_down")->unfollowed_call);
     TEST_ASSERT_EQUAL_STRING("fire", summary(res, "declared")->unfollowed_call);
+    /* `unfollowed_field` (#2437): the value is held in a field, which a
+     * declared summary cannot say and is taken for. Not in the text. */
+    TEST_ASSERT_EQUAL_STRING("by_field", summary(res, "by_field")->unfollowed_field);
+    TEST_ASSERT_EQUAL_STRING("by_field", summary(res, "one_down")->unfollowed_field);
+    TEST_ASSERT_EQUAL_STRING("by_field_value", summary(res, "by_field_value")->unfollowed_field);
+    TEST_ASSERT_EQUAL_STRING("by_element",
+                             summary(res, "by_element_then_field")->unfollowed_call);
+    TEST_ASSERT_EQUAL_STRING("by_element_then_field",
+                             summary(res, "by_element_then_field")->unfollowed_field);
+    TEST_ASSERT_EQUAL_STRING("fire", summary(res, "declared")->unfollowed_field);
+    TEST_ASSERT_NULL(summary(res, "by_safe_field")->unfollowed_field);
+    TEST_ASSERT_NULL(summary(res, "by_element")->unfollowed_field);
+    TEST_ASSERT_NULL(summary(res, "by_var")->unfollowed_field);
+    TEST_ASSERT_NULL(summary(res, "by_lambda_parameter")->unfollowed_field);
     /* `runs_unknown`: the same calls whatever the type of the value, for
      * the rule of a lock global that holds a handle. Not in the text. */
     TEST_ASSERT_FALSE(summary(res, "run")->runs_unknown);
