@@ -592,6 +592,11 @@ import time
 extern func usleep(us: Int32) -> Int32
 extern func raise(signal: Int32) -> Int32
 
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+//iron:noborrow: it takes a number and keeps nothing
+func stop() { raise(5) }
+
 func main() {
     val never = Channel[Int](1)
     var tasks: [Task[Void]] = []
@@ -600,9 +605,9 @@ func main() {
         tasks.push(t.take())
     }
     val s = spawn("sleeper") { Time.sleep(600000) }
-    val c = spawn("in C") { usleep(600000000) }
+    val c = spawn("in C") { block(600000000) }
     Time.sleep(1000)
-    raise(5)
+    stop()
     println("done")
 }
 """
