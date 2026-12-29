@@ -1,0 +1,16 @@
+-- `i + 1` is one past the end in the last round only.
+func f(var xs: [Int], n: Int) {
+    var i = 0
+    while i < n {
+        val j = i + 1
+        xs[i] = xs[j]
+        i = j
+    }
+}
+
+func main() {
+    var a: [Int] = []
+    for k in range(5) { a.push(k + 1) }
+    f(a, 5)
+    println("{a[0]}")
+}
