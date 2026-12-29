@@ -401,6 +401,17 @@ bool Iron_window_is_state(uint32_t flag);
 
 /* Window runtime properties (WIN-04) */
 void Iron_window_set_icon(const struct Iron_Image *image);
+/* [Image], guarded as Iron_List_Iron_GlyphInfo below. */
+#ifndef IRON_LIST_IRON_IMAGE_STRUCT_DEFINED
+#define IRON_LIST_IRON_IMAGE_STRUCT_DEFINED
+typedef struct Iron_List_Iron_Image {
+    struct Iron_Image *items;
+    int64_t            count;
+    int64_t            capacity;
+    uint16_t storage_align;
+} Iron_List_Iron_Image;
+#endif
+void Iron_window_set_icons(Iron_List_Iron_Image images);
 void Iron_window_set_title(Iron_String title);
 void Iron_window_set_position(int32_t x, int32_t y);
 void Iron_window_set_monitor(int32_t monitor);
@@ -475,6 +486,7 @@ bool    Iron_keyboard_is_released(int32_t key);
 bool    Iron_keyboard_is_up(int32_t key);
 int32_t Iron_keyboard_get_pressed(void);     /* returns KeyboardKey ordinal or 0 (NULL) */
 int32_t Iron_keyboard_get_char_pressed(void); /* returns unicode codepoint or 0 — NOT an enum */
+Iron_String Iron_keyboard_get_name(int32_t key); /* "" for a key that types nothing */
 void    Iron_keyboard_set_exit_key(int32_t key);
 
 /* Mouse (INPUT-04, INPUT-05, INPUT-06, INPUT-07) */
@@ -568,6 +580,7 @@ void Iron_draw_pixel_v(struct Iron_Vector2 position, struct Iron_Color color);
 void Iron_draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, struct Iron_Color color);
 void Iron_draw_line_v(struct Iron_Vector2 start, struct Iron_Vector2 end, struct Iron_Color color);
 void Iron_draw_line_ex(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color);
+void Iron_draw_line_dashed(struct Iron_Vector2 start, struct Iron_Vector2 end, int32_t dash_size, int32_t space_size, struct Iron_Color color);
 void Iron_draw_line_bezier(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color);
 
 /* Circle primitives (DRAW2D-09) */
@@ -582,6 +595,8 @@ void Iron_draw_circle_lines_v(struct Iron_Vector2 center, float r, struct Iron_C
 /* Ellipse primitives (DRAW2D-10) */
 void Iron_draw_ellipse(int32_t cx, int32_t cy, float rh, float rv, struct Iron_Color color);
 void Iron_draw_ellipse_lines(int32_t cx, int32_t cy, float rh, float rv, struct Iron_Color color);
+void Iron_draw_ellipse_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color);
+void Iron_draw_ellipse_lines_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color);
 
 /* Ring primitives (DRAW2D-11) */
 void Iron_draw_ring(struct Iron_Vector2 center, float inner_r, float outer_r, float start, float end, int32_t segments, struct Iron_Color color);
@@ -1383,6 +1398,8 @@ void Iron_font_draw_codepoints(struct Iron_Font font, Iron_List_int32_t codepoin
 /* Custom-font measure (TEXT-10) — Vector2 RETURN */
 struct Iron_Vector2 Iron_font_measure_ex(struct Iron_Font font, Iron_String text,
                                           float font_size, float spacing);
+struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_List_int32_t codepoints,
+                                                 float font_size, float spacing);
 
 /* Glyph lookup (TEXT-11) — get_glyph_info is first GlyphInfo RETURN */
 int32_t                Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint);
