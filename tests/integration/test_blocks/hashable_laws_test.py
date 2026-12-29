@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 IRONC = str(Path(sys.argv[1]).resolve())
 LAW = "assertion failed: Hashable law broken: "
 EXPECTED = {
+    "built-in keys": None,
     "key passes": None,
     "a set finds an equivalent key": None,
     "a set misses the key whose hash differs": None,
@@ -52,6 +53,13 @@ def check(what, ok, out):
 work = Path(tempfile.mkdtemp(prefix="iron_laws_"))
 try:
     shutil.copy(HERE / "hashable_laws.iron", work / "laws.iron")
+    for expr, code in (("Int.hash()", "E0202"), ("true.equals(Bool)", "E0202"),
+                       ("true.hash(1)", "E0216"), ("true.equals()", "E0216"),
+                       ('"x".equals(1)', "E0217")):
+        (work / "bad.iron").write_text("func main() { val x = " + expr + " }\n", encoding="utf-8")
+        rc, out = run(IRONC, "check", "bad.iron", cwd=work)
+        check(expr, rc != 0 and code in out, out)
+
     for mode in ("off", "on", "strict"):
         rc, out = run(IRONC, "test", "laws.iron", f"--borrow-check={mode}", cwd=work)
         got = dict(re.findall(r"^test (.*) \.\.\. (ok|FAILED)", out, re.M))
