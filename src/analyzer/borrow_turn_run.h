@@ -14,6 +14,7 @@ typedef struct {
     const Iron_Node *callee;    /* the function, or the lambda, that call runs */
     const char      *place;     /* `pages[0].n` */
     long long        first, second;   /* the turns: their numbers, or the values of the variable of the loop */
+    bool             counted;   /* the loop surely has both */
 } Iron_TurnClash;
 
 /* Follows the first turns of `loop`, one after the other and each on its

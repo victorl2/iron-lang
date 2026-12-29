@@ -451,6 +451,38 @@ func nth_or_last(h: shared Page, k: Int) -> shared Page {
     if x == null { return h }
     return nth_or_last(x, k - 1)
 }
+object Num {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func set(n: Int) { self.n = n }
+    readonly func zero_and_poke(var o: Num) {
+        o.n = 0
+        poke_at(self.n)
+    }
+}
+object Outer {
+    var num: Num
+    init(n: Int) { self.num = Num(n) }
+}
+object Renews {
+    var n: Int
+    var i: Int
+    init(i: Int) {
+        self.n = 0
+        self.i = i
+    }
+    copy { self.n = self.i }
+}
+func poke_both(var a: Outer, b: Outer) {
+    a.num.n = 0
+    poke_at(b.num.n)
+}
+func zero_num(var a: Outer) -> Int {
+    a.num.n = 0
+    return 0
+}
+func poke_num(a: Outer, k: Int) { poke_at(a.num.n + k) }
+func named(a: String, b: String) -> Bool { return a == b }
 '''
 
 # name -> the statements of the function `add(i)` that every turn calls.
@@ -655,6 +687,9 @@ RACES = {
     'tuple_in_tuple': 'val (t, k) = nested(page); val (a, b) = t; a.n += k',
     'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     'before_a_lock': 'poke(page); val g = GATE.lock(); val k = desk.n',
+    'index_halved': 'poke(pages[i >> 1])',
+    'index_negated': 'poke(pages[-(i % 2) + 1])',
+    'index_narrow': 'val k = Int32(i) % 2; poke(pages[Int(k)])',
 }
 OWN = {
     'element': 'val h = pages[i % 4]; h.n += 1',
@@ -835,6 +870,26 @@ OWN = {
     'tuple_in_tuple_other': 'val (t, k) = nested(page); val (a, b) = t; b.n += k',
     'tuple_in_tuple_own': 'val (t, k) = nested(pages[i]); val (a, b) = t; a.n += k',
     'chain_or_last': 'nth_or_last(linked, i).n += 1',
+    # a number was copied before it changed: which one an index has (#3818)
+    'copied_object': 'var a = Outer(i); val c = a; a.num.n = 0; poke_at(c.num.n)',
+    'copied_object_by_method': 'var a = Outer(i); val c = a; a.num.set(0); poke_at(c.num.n)',
+    'copied_object_given': 'var a = Outer(i); poke_both(a, a)',
+    'copied_object_before_call': 'var a = Outer(i); poke_num(a, zero_num(a))',
+    'copied_object_in_list': 'var a = Outer(i); val xs = [a]; a.num.n = 0; poke_at(xs[0].num.n)',
+    'copied_object_pushed': 'var a = Outer(i); var xs: [Outer] = []; xs.push(a); a.num.n = 0; poke_at(xs[0].num.n)',
+    'copied_object_in_tuple': 'var a = Outer(i); val t = (a, 1); a.num.n = 0; val (c, k) = t; poke_at(c.num.n)',
+    'copied_object_shared': 'var a = Outer(i); val c = shared a; a.num.n = 0; poke_at(c.num.n)',
+    'copied_object_deep': 'var a = Outer(i); val c = a.copy(); a.num.n = 0; poke_at(c.num.n)',
+    'copied_list': 'var xs = [Num(i)]; val ys = xs.copy(); xs[0].n = 0; poke_at(ys[0].n)',
+    'copied_list_of_lists': 'var xs = [[i]]; val ys = xs.copy(); xs[0][0] = 0; poke_at(ys[0][0])',
+    'copied_fixed_list': 'var xs: [Num;1] = [Num(i)]; val ys = xs; xs[0].n = 0; poke_at(ys[0].n)',
+    'copied_loop_variable': 'var xs = [Num(i), Num(1)]; var k = 0; for q in xs { xs[0].n = 0; k = q.n; break }; poke_at(k)',
+    'copied_with_block': 'val a = Renews(i); val b = a; poke_at(b.n)',
+    'copied_with_block_captured': 'val a = Renews(i); val f = func() -> Int { return a.n }; poke_at(f())',
+    'readonly_receiver': 'var a = Num(i); a.zero_and_poke(a)',
+    'loop_over_changed': 'var xs = [0, 0]; var k = 0; for q in xs { xs[1] = i; k = q }; poke_at(k)',
+    'counted_by_literal': 'val a: Int32 = 2; if a == 1 { poke_at(i % 2) }',
+    'named_by_literal': 'if named("b", "a") { poke_at(i % 2) }',
     'read': 'val h = page; val k = h.n',
     'read_helper': 'val k = peek(page)',
     'read_returned': 'val k = get().n + hold.get().n',

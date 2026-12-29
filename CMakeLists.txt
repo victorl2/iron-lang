@@ -4651,7 +4651,8 @@ if(UNIX)
 
     # The matrix of #3788: the turns of a parallel `for` run a function that
     # writes a global's object under another name. Every way to the object by
-    # fields alone is E0380 in every mode; an object or an element of the
+    # fields alone is E0380 in every mode, and so are two turns that come to
+    # one object with the numbers they have (#3818); an object or an element of the
     # turn's own, and a loop a lock could order, are accepted without the
     # checker; the races such a build still accepts are listed.
     add_test(NAME test_turn_shared_object_matrix

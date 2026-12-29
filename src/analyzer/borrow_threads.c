@@ -6267,13 +6267,15 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         hmput(c->reported, key, 1);
         if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
         else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
-        snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld both write `%s`",
-                 who, act, x->name, x->first, x->second, x->place);
+        snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld%s both write `%s`",
+                 who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
         Iron_Span none;
         memset(&none, 0, sizeof(none));
         iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
                                      iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
-                                     "give each turn an object of its own, or keep it in a `Mutex` or an atomic");
+                                     x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
+                                                : "give each turn an object of its own (`i` itself chooses one, `i % 4` does not), "
+                                                  "or keep it in a `Mutex` or an atomic");
     }
     arrfree(found);
 }
