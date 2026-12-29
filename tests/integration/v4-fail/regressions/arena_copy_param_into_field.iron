@@ -1,0 +1,11 @@
+-- @expected-error: E0286
+-- An init that is lent an arena does not keep it (#1872).
+object Pool1 {
+    var a: Arena
+    init(a: Arena) { self.a = a }
+}
+func main() {
+    val a = Arena(1024)
+    val p = Pool1(a)
+    println("{p.a.capacity()}")
+}

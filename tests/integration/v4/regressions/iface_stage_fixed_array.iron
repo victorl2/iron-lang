@@ -1,0 +1,68 @@
+-- #2378: every stage on a fixed array and on a bounded vector of interface
+-- values, held in a local, a field, a global, a parameter and a temporary.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+object Tag impl Shape {
+    val s: String
+    readonly func area() -> Int { return self.s.len() }
+}
+object Res impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    copy { }
+    drop { println("drop {self.n}") }
+}
+func up(s: Shape) -> Shape { return Dot(s.area() + 1) }
+func show(s: Shape) { print("{s.area()} ") }
+func big(s: Shape) -> Bool { return s.area() > 1 }
+object H { val a: [Shape; 2] }
+func add(a: Int, s: Shape) -> Int { return a + s.area() }
+var g: [Shape; 2] = [Dot(8), Res(9)]
+func par(ys: [Shape; 2]) -> Int { return ys.reduce(0, func(a: Int, s: Shape) -> Int { return a + s.area() }) }
+func mk() -> [Shape; 2] { return [Dot(1), Res(40)] }
+func vector() {
+    var xs: [Shape; <=4] = [Dot(1), Tag("abc{1}")]
+    xs.push(Res(7))
+    xs.forEach(show)
+    println("|")
+    println("{xs.map(func(s: Shape) -> Int { return s.area() * 2 }).sum()}")
+    val k = xs.filter(big)
+    println("kept {k.len()} {k[0].area()}")
+    println("{xs.reduce(100, add)}")
+    println("m {xs.map(up).len()}")
+    var e: [Shape; <=2] = []
+    e.forEach(show)
+    println("empty {e.filter(big).len()}")
+}
+func main() {
+    val xs: [Shape; 3] = [Dot(1), Tag("abc{1}"), Res(7)]
+    var total = 0
+    xs.forEach(func(s: Shape) { total = total + s.area() })
+    println("{total}")
+    xs.forEach(show)
+    println("|")
+    println("{xs.map(func(s: Shape) -> Int { return s.area() * 2 }).sum()}")
+    val k = xs.filter(big)
+    println("kept {k.len()} {k[0].area()}")
+    println("{xs.reduce(100, func(a: Int, s: Shape) -> Int { return a + s.area() })}")
+    val m = xs.map(up)
+    println("m {m.len()} {m[2].area()}")
+    val r = xs.reduce(Dot(0), func(a: Shape, s: Shape) -> Shape { return Dot(a.area() + s.area()) })
+    println("r {r.area()}")
+    println("par {par([Dot(4), Dot(5)])}")
+    g.forEach(show)
+    println("|")
+    val h = H([Dot(3), Tag("x{2}")])
+    h.a.forEach(show)
+    println("|")
+    mk().forEach(show)
+    println("| temp")
+    println("{mk().filter(big).len()}")
+    vector()
+}

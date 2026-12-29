@@ -1,0 +1,14 @@
+-- error: E0701
+import raylib
+
+func running() -> Bool {
+    return not Window.should_close()
+}
+
+func main() {
+    Window.init(64, 48, "elsewhere")
+    while running() {
+        Draw.begin()
+        Draw.end()
+    }
+}

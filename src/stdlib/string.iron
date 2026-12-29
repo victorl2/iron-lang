@@ -41,6 +41,10 @@ patch object String {
         return Result.Err(__parse_error(status))
     }
     readonly func to_float() -> Result[Float, ParseError] {
+        -- NaN when the text is not a number, or is "NaN": only then does
+        -- it matter why, and it is read once more to know.
+        val number = self.to_float_or(0.0 / 0.0)
+        if number == number { return Result.Ok(number) }
         val value = self._parse_float()
         val status = String._parse_status()
         if status == 0 { return Result.Ok(value) }

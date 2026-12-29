@@ -1,0 +1,67 @@
+-- #2345: free() on a list of interface values called a helper that does not
+-- exist. It ends the elements and gives the storage back, and leaves an
+-- empty list that can be filled and freed again, as for any other list.
+interface Shape {
+    readonly func area() -> Int
+}
+object Circle impl Shape {
+    val r: Int
+    readonly func area() -> Int { return self.r }
+}
+object Named impl Shape {
+    val s: String
+    readonly func area() -> Int { return self.s.len() }
+}
+object Res impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+    drop { println("drop {self.n}") }
+}
+object Holder {
+    var xs: [Shape]
+    init(var ys: [Shape]) { self.xs = ys.take() }
+}
+var g: [Shape] = []
+func clearit(var ys: [Shape]) { ys.free() }
+func wipe[T](var xs: [T]) -> Int {
+    xs.free()
+    return xs.len()
+}
+func main() {
+    var xs: [Shape] = [Circle(3), Named("ab{1}"), Res(7)]
+    xs.free()
+    println("{xs.len()}")
+    xs.push(Circle(9))
+    println("{xs.len()} {xs[0].area()}")
+    xs.free()
+    xs.free()
+    var h1: [Shape] = [Circle(1), Res(8)]
+    var h = Holder(h1)
+    h.xs.free()
+    println("h {h.xs.len()}")
+    g.push(Res(1))
+    g.free()
+    println("g {g.len()}")
+    var ys: [Shape] = [Res(2)]
+    clearit(ys)
+    println("ys {ys.len()}")
+    var h2: [Shape] = [Circle(1), Res(5)]
+    val s = shared Holder(h2)
+    s.xs.free()
+    println("s {s.xs.len()}")
+    var rows: [[Shape]] = [[Circle(1), Res(6)], [Circle(2)]]
+    rows[0].free()
+    println("rows {rows[0].len()} {rows[1].len()}")
+    for i in range(2) {
+        var zs: [Shape] = [Res(20 + i)]
+        zs.free()
+        println("end {i}")
+    }
+    var us: [Shape, unordered] = [Circle(3), Res(9)]
+    us.free()
+    println("us {us.len()}")
+    var ts: [Shape] = [Named("t{1}"), Res(10)]
+    println("wipe {wipe(ts)}")
+    println("done")
+}

@@ -1,0 +1,32 @@
+-- view_numeric_builtins.iron: a view held across calls of the built-in
+-- functions on numbers, and across a call of a function that calls them.
+-- Nothing in it runs a function value but `chosen`, whose parameter has the
+-- name of a built-in.
+
+func nearest(a: Int, b: Int) -> Int {
+    return clamp(min(a, b), 0, max(a, abs(b)))
+}
+
+func sum_of(data: View[Int], limit: Int) -> Int {
+    val part = data.slice(0, min(limit, data.len()))
+    val last = nearest(part.len() - 1, 7)
+    var total = 0
+    for i in range(last + 1) { total = total + part[i] }
+    return max(total, part[0])
+}
+
+func chosen(data: View[Int], min: func(Int, Int) -> Int) -> Int {
+    val at = min(1, 2)
+    return data[at]
+}
+
+func larger(a: Int, b: Int) -> Int {
+    if a > b { return a }
+    return b
+}
+
+func main() {
+    val numbers = [5, 6, 7, 8]
+    println("{sum_of(numbers.view(), 3)} {sum_of(numbers.view(), 30)}")
+    println("{chosen(numbers.view(), larger)}")
+}

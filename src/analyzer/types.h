@@ -388,12 +388,18 @@ bool iron_type_stores_optional(const Iron_Type *t);
  * pointers to the elements the vector no longer has (#2848) and into the
  * value the optional no longer holds (#2995). Unknown types say yes. */
 bool iron_type_stores_emptied(const Iron_Type *t);
+/* The same of a bounded vector alone: a view of one ends when a shorter one
+ * takes its place (#3167). */
+bool iron_type_stores_bounded(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such
  * bytes tells the holds (#2045). */
 bool iron_type_stores_held_place(const Iron_Type *t);
-/* As above, and also inside a list, a map or a set: a copy
+/* Has a value of type `t` a `shared` handle in its own bytes? (An element
+ * of a list, a map or a set lies elsewhere.) */
+bool iron_type_has_inline_handle(const Iron_Type *t);
+/* As iron_type_holds_interface, and also inside a list, a map or a set: a copy
  * of `t` would copy an interface value (#1523). */
 bool iron_type_held_interface(const Iron_Type *t);
 /* Whether a value of this type can hold a view of, or a pointer into,
@@ -450,6 +456,11 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The type `Arena` when `t` is an arena or an optional of one, or NULL. The
+ * object that holds one in a field owns it (#1872): the object counts as
+ * one with a nocopy part, and the arena is not copied into or out of the
+ * field (list_ownership.c). */
+const Iron_Type *iron_type_arena(const Iron_Type *t);
 /* The name of a library type whose C type the runtime declares. */
 bool iron_type_name_is_runtime_provided(const char *name);
 /* A growable list whose type says that it keeps its elements in columns:
