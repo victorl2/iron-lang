@@ -7,12 +7,18 @@ name: Quick
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      record:
+        description: "Take a new record of the times (tests/quick/times.txt) and upload it"
+        type: boolean
+        default: false
 
 # Its own group: nothing cancels a run but a newer push to the same pull
-# request. A manual run is never cancelled.
+# request. A manual run is never cancelled, and a recording is in a group of
+# its own: several are taken of one commit.
 concurrency:
-  group: quick-${{ github.event.pull_request.number || github.sha }}
+  group: quick-${{ github.event.pull_request.number || (inputs.record && github.run_id) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -60,7 +66,16 @@ jobs:
         env:
           QUICK_REQUIRE_BASE: "1" # a missing origin/main is an error, not a skipped check
           IRON_REQUIRE_WINDOWS_SYNTAX: "1" # a missing cross compiler is an error, not a skipped check
-        run: scripts/ci/quick.sh --jobs 4
+          IRON_TEST_NO_RESULT_CACHE: ${{ inputs.record && '1' || '' }}
+        run: scripts/ci/quick.sh --jobs 4 ${{ inputs.record && '--record' || '' }}
+
+      # Also when the new record is over the limit: its numbers say by how much.
+      - name: Upload the record
+        if: always() && inputs.record
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-times
+          path: tests/quick/times.txt
 
       - name: Upload the logs
         if: failure()

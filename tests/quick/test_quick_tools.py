@@ -24,9 +24,9 @@ quick_tools = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quick_tools)
 
 
-def record(tests, wall=None, total=None, jobs=8):
+def record(tests, wall=None, total=None, jobs=4):
     total = sum(tests.values()) if total is None else total
-    wall = max(max(tests.values()), total / 8) if wall is None else wall
+    wall = max(max(tests.values()), total / 4) if wall is None else wall
     return {"tests": dict(tests), "jobs": jobs, "wall_seconds": wall, "test_seconds": total}
 
 
@@ -47,9 +47,10 @@ class CheckRecord(unittest.TestCase):
         self.assertIn("limit is 300 s", problems[0])
 
     def test_more_test_seconds_than_four_workers_have_is_refused(self):
-        # 1210 test-seconds fit in 300 s on eight workers, not on four.
-        tests = {f"t{i}": 121.0 for i in range(10)}
-        problems = quick_tools.check_record(record(tests, wall=200.0), list(tests))
+        # 1201 test-seconds are more than four workers get through in 300 s,
+        # though the wall time is within the half second it may be off.
+        tests = {f"t{i}": 120.1 for i in range(10)}
+        problems = quick_tools.check_record(record(tests, wall=300.0), list(tests))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("add up to", problems[0])
 
@@ -85,7 +86,7 @@ class CheckRecord(unittest.TestCase):
         problems = quick_tools.check_record(
             record({"a": 200.0, "b": 1.0}, wall=50.0), ["a", "b"])
         self.assertTrue(any("longest recorded test" in p for p in problems), problems)
-        # Shorter than eight workers need.
+        # Shorter than four workers need.
         tests = {f"t{i}": 30.0 for i in range(32)}
         problems = quick_tools.check_record(record(tests, wall=60.0), list(tests))
         self.assertTrue(any("workers can take" in p for p in problems), problems)
@@ -118,8 +119,8 @@ class Files(unittest.TestCase):
         """A record of the given {name: seconds}, as quick.sh --record writes."""
         path = self.dir / "times.txt"
         total = sum(tests.values())
-        wall = max([total / 8, *tests.values()]) if tests else 0.0
-        path.write_text(f"jobs 8\nwall_seconds {wall:.2f}\ntest_seconds {total:.2f}\n" +
+        wall = max([total / 4, *tests.values()]) if tests else 0.0
+        path.write_text(f"jobs 4\nwall_seconds {wall:.2f}\ntest_seconds {total:.2f}\n" +
                         "".join(f"test {n} {t:.2f}\n" for n, t in sorted(tests.items())))
         return path
 
@@ -372,7 +373,7 @@ class Files(unittest.TestCase):
         self.assertIn("cannot read the record", done.stderr)
         self.assertIn(str(missing), done.stderr)
         bad = self.dir / "bad-times.txt"
-        bad.write_text("jobs 8\nwall_seconds 1\n")
+        bad.write_text("jobs 4\nwall_seconds 1\n")
         done = self.run_tool("report", tests, self.dir / "r", 1000, 300, 4, bad)
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn(str(bad), done.stderr)
@@ -405,10 +406,10 @@ class Files(unittest.TestCase):
 
     def test_a_malformed_record_is_refused(self):
         times = self.dir / "times.txt"
-        times.write_text("jobs 8\nwall_seconds 1\n")
+        times.write_text("jobs 4\nwall_seconds 1\n")
         with self.assertRaises(SystemExit):
             quick_tools.read_record(times)
-        times.write_text("jobs 8\nwall_seconds 1\ntest_seconds 1\ntest a 1\ntest a 1\n")
+        times.write_text("jobs 4\nwall_seconds 1\ntest_seconds 1\ntest a 1\ntest a 1\n")
         with self.assertRaises(SystemExit):
             quick_tools.read_record(times)
 

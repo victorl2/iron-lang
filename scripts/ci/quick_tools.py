@@ -35,12 +35,12 @@ from pathlib import Path
 
 # The limit of the issue: five minutes for the run of the subset.
 LIMIT_SECONDS = 300
-# The record is taken with this many workers.
-RECORD_JOBS = 8
 # A GitHub-hosted Linux runner has four processors. The time of the tests
 # added up is what those four have to get through, so it is bounded as well:
 # four workers for five minutes.
 HOSTED_WORKERS = 4
+# The record is taken where the check runs, with as many workers (#3775).
+RECORD_JOBS = HOSTED_WORKERS
 TEST_SECONDS_LIMIT = LIMIT_SECONDS * HOSTED_WORKERS
 # The one comparison of a live run with a time (operator's decision on
 # #2104): a run fails when the tests that ran took more than this many
@@ -380,9 +380,10 @@ def cmd_record(argv):
     lines = [
         "# The recorded run of the quick subset (#1730): what test_quick_budget",
         "# checks against the five-minute limit. Written by",
-        "#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record",
-        "# on an idle machine. Record again whenever tests/quick/tests.txt",
-        "# changes; do not edit by hand. docs/dev/quick-tests.md has the rule.",
+        f"#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs {RECORD_JOBS} --record",
+        "# on a hosted runner (gh workflow run quick.yml -f record=true). Record",
+        "# again whenever tests/quick/tests.txt changes; do not edit by hand.",
+        "# docs/dev/quick-tests.md has the rule.",
         f"jobs {RECORD_JOBS}",
         f"wall_seconds {wall:.1f}",
         f"test_seconds {total:.1f}",
@@ -428,7 +429,7 @@ def check_record(record, quick_names, passed_over=()):
     recorded = set(record["tests"]) - set(passed_over)
     current = set(quick_names)
     rerecord = ("record the subset again: IRON_TEST_NO_RESULT_CACHE=1 "
-                "scripts/ci/quick.sh --jobs 8 --record")
+                f"scripts/ci/quick.sh --jobs {RECORD_JOBS} --record")
     added = sorted(current - recorded)
     removed = sorted(recorded - current)
     if added:

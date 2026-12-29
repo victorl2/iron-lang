@@ -7,11 +7,11 @@
 # no ml parity, nothing that needs the network, and nothing over about ten
 # seconds unless nothing else covers its area. After changing the list,
 # record the run again (tests/quick/times.txt):
-#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 8 --record
+#   IRON_TEST_NO_RESULT_CACHE=1 scripts/ci/quick.sh --jobs 4 --record
 # test_quick_budget fails until the record matches the list.
 
 # The subset's own tests: a sample of the run fixtures in four shards (the first
-# fixture of each directory of tests/integration/v4 and every second after it,
+# fixture of each directory of tests/integration/v4 and every third after it,
 # and the pinned programs of each list layout), one program through check, build,
 # --release, --no-optimize and run, the guard on the five-minute limit, and the
 # check that a branch takes back nothing merged shortly before it (#1778).
