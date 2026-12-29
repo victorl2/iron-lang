@@ -607,7 +607,7 @@ func mk()'''
 }
 ''')
     two('named_outside', into % ('c', 'mk()'), sides=('rd(c)', 'e.hit(0)'))
-    two('set_named_before', new, base=filled('g.set(mk())').replace('    val g = m.lock()\n    g.set(mk())', '    val n = mk()\n    for i in range(1) {\n        val g = m.lock()\n        g.set(n)\n    }\n    for i in range(10000) { n.v += 1 }'),
+    two('set_named_before', new, base=filled('g.set(mk())').replace('    val g = m.lock()\n    g.set(mk())', '    val n = mk()\n    for i in range(1) {\n        val g = m.lock()\n        g.set(n)\n    }\n    val own = Mutex(0)\n    for i in range(20000) {\n        own.lock().set(i)\n        n.v += 1\n    }'),
         sides=('e.fill(0)', 'for i in range(20) { e.hit(0) }'))
     two('set_in_two', new, base=EN.replace('}\nfunc mk()', '''    readonly func both() {
         val g = self.a.lock()
@@ -665,6 +665,52 @@ func go(m: shared Mutex[shared Cell]) {
     two('typed_global', 'val d = gc', 'val gc = shared Cell(0)\nval ga = Mutex[shared Cell](gc)\nval gb = Mutex[shared Cell](gc)\n'
         'func hit(k: Int) { for i in range(10000) { if k == 0 { ga.lock().get().v += 1 } else { gb.lock().get().v += 1 } } }\n', sides=('hit(0)', 'hit(1)'))
 
+    # A lock that holds an interface value: a method may take a handle out of it,
+    # or put one in, so its object may be in two locks however it was stored.
+    ish = '''interface Sh {
+    func up()
+    func link(c: shared Cell)
+    readonly func cell() -> shared Cell
+}
+object Cs impl Sh {
+    var c: shared Cell
+    init(c: shared Cell) { self.c = c }
+    func up() { self.c.v += 1 }
+    func link(c: shared Cell) { self.c = c }
+    readonly func cell() -> shared Cell { return self.c }
+}
+func ms() -> shared Sh {
+    val x: Sh = Cs(shared Cell(0))
+    return shared x.take()
+}
+func link(s: shared Sh, c: shared Cell) { s.link(c) }
+object Ei {
+    val a: Mutex[shared Sh]
+    val b: Mutex[shared Sh]
+    readonly func hit(k: Int) { for i in range(10000) { if k == 0 { self.a.lock().get().up() } else { self.b.lock().get().up() } } }
+}
+object Bs {
+    var s: Sh
+    init() { self.s = Cs(shared Cell(0)) }
+}
+func hit(m: shared Mutex[shared Sh]) { for i in range(10000) { m.lock().get().up() } }
+func hbs(m: shared Mutex[shared Bs]) { for i in range(10000) { m.lock().get().s.up() } }
+'''
+    ei, both = 'val e = shared Ei(Mutex(ms()), Mutex(ms()))', ('for i in range(5) { e.hit(0) }', 'for i in range(5) { e.hit(1) }')
+    two('interface_linked', ei + '\ne.a.lock().get().link(c)\ne.b.lock().get().link(c)', ish, sides=both)
+    two('interface_linked_by_function', ei + '\nlink(e.a.lock().get(), c)\nlink(e.b.lock().get(), c)', ish, sides=both)
+    two('interface_linked_in_two_locks', 'val x = shared Mutex(ms())\nval y = shared Mutex(ms())\nx.lock().get().link(c)\ny.lock().get().link(c)', ish, sides=('hit(x)', 'hit(y)'))
+    two('interface_field_assigned', 'val x = shared Mutex(shared Bs())\nval y = shared Mutex(shared Bs())\nx.lock().get().s = Cs(c)\ny.lock().get().s = Cs(c)', ish, sides=('hbs(x)', 'hbs(y)'))
+    OVER['many.interface_in_two_locks'] = program(CELL + ish, 'c.v = 1\nval x = shared Mutex(ms())\nval y = shared Mutex(ms())', beside('hit(x)', 'hit(y)'))
+    kept = ish + 'func use(m: shared Mutex[shared Sh]) {\n    %s\n}\n'
+    pair = 'for i in range(5) { use(k) }', 'for i in range(5) { use(k) }'
+    for name, body in (('kept', 'val s = m.lock().get()\n    for i in range(10000) { s.up() }'),
+                       ('gives_out', 'val c = m.lock().get().cell()\n    val own = Mutex(0)\n    for i in range(10000) {\n        own.lock().set(i)\n        c.v += 1\n    }')):
+        GAPS['many.interface_' + name] = (3871, program(CELL + kept % body, 'c.v = 1\nval k = shared Mutex(ms())', beside(*pair)))
+    GAPS['many.interface_linked_where_made'] = (3871, program(
+        CELL + ish + 'func make() -> shared Ei {\n    val x = shared Cell(0)\n    val e = shared Ei(Mutex(ms()), Mutex(ms()))\n    e.a.lock().get().link(x)\n    e.b.lock().get().link(x)\n    return e\n}\n',
+        'c.v = 1\nval e = make()', beside(*both)))
+
     # What a private value is made of is asked of the code that makes it: a
     # lock that other code makes changes nothing.
     made = EN.replace('    readonly func hit', '''    init() {
@@ -677,6 +723,10 @@ func go(m: shared Mutex[shared Cell]) {
     one('made_beside_a_function', 'val e = shared En()', lone, base=made)
     one('made_beside_a_call', 'val e = shared En()\nif lone(c) < 0 { return }', lone, base=made)
     one('made_beside_a_lock', 'val e = shared En()\nval m = Mutex(c)\nif m.lock().get().v + c.v < 0 { return }', base=made)
+    # (`map` with a lambda written there runs what is read with it; `m.set(c)` in
+    # the function that holds the value may be on any lock.)
+    one('made_beside_a_map', 'val e = shared En()\nif lone(c) < 0 { return }', lone, base=made.replace('init() {', 'init() {\n        val n = 1\n        val qs = [1, 2].map(func(x: Int) -> Int { return x + n })'))
+    OVER['many.made_beside_a_set'] = program(CELL + made, 'val e = shared En()\nval m = Mutex(mk())\nm.lock().set(c)\nc.v = 1', beside('e.hit(0)', 'e.hit(1)'))
     one('used_before', 'val e = shared En()', base=made.replace('self.a = Mutex(mk())', 'val x = mk()\n        x.v = 5\n        for i in range(3) { x.v += i }\n        self.a = Mutex(x)'))
     two('used_before_and_twice', 'val e = shared En()', base=made.replace('self.a = Mutex(mk())', 'val x = mk()\n        x.v = 5\n        self.a = Mutex(x)').replace('Mutex(mk())', 'Mutex(x)'), sides=both)
     two('refilled', 'val e = shared En()\ne.refill()', base=made.replace('    readonly func hit', '''    readonly func refill() {

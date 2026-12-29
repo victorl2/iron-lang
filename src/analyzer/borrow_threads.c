@@ -2553,6 +2553,8 @@ static bool type_reaches(const Iron_Type *t, const void *want, int locks) {
  * other readers (`l.read().get().tab.put()`). */
 static bool reached_open(const Iron_Node *x, const void *want);
 
+static bool type_hides(const Iron_Type *t, int depth);
+
 static bool only_under(const Iron_Type *lock, const void *want) {
     const Iron_Type **inner = NULL, ***outer = g_reach_inner;
     bool shared = g_reach_shared;
@@ -2567,6 +2569,13 @@ static bool only_under(const Iron_Type *lock, const void *want) {
     }
     arrfree(inner);
     return only;
+}
+
+/* The same, and what the lock holds stays in it: the guard rule follows a
+ * handle taken from the guard, but not one that a method of an interface or
+ * a function value gives out, or puts in (`g.get().link(x)` on a `shared Sh`). */
+static bool keeps_under(const Iron_Type *lock, const void *want) {
+    return only_under(lock, want) && !type_hides(lock->object.elem, 0);
 }
 
 static void lock_path_in(LockPath *p, const Iron_Type *t);
@@ -2943,7 +2952,7 @@ static void held_accesses(Ctx *c, const Iron_Node *v, const Iron_Type *t, const 
         for (ptrdiff_t i = 0; i < arrlen(known); i++) {
             bool only = only_under(own, known[i].type);
             arrput(*out, ((CallAccess){ .type = known[i].type, .lock = only ? lock : NULL, .reads = reads && only,
-                                        .table = known[i].table, .shut = guard || !only, .alone = only, .held = t }));
+                                        .table = known[i].table, .shut = guard || !only, .alone = only && keeps_under(own, known[i].type), .held = t }));
         }
     }
     for (ptrdiff_t i = 0; i < arrlen(deep); i++) {
@@ -5571,7 +5580,7 @@ static bool guard_alone(Ctx *c, const Iron_Node *v, const void *type, bool write
     if (!g || g->kind != IRON_NODE_METHOD_CALL) return false;
     const Iron_Type *t = ((const Iron_ExprNode *)g)->resolved_type;
     if (!is_guard(t) || (write && is_named_object(t, "RWReadGuard"))) return false;
-    return only_under(t, type);
+    return keeps_under(t, type);
 }
 
 /* ── An object in one lock (#3700) ───────────────────────────────────────────
@@ -5909,7 +5918,8 @@ static bool no_objects(const Iron_Type *t) {
 }
 
 /* A lock, a guard, a channel or an atomic, or a handle to one, a map or a
- * set: their methods do what the walk of the stores knows (lock_stores_visit). */
+ * set: their methods, and those of a list, do what the walk of the stores
+ * knows (lock_stores_visit). */
 static bool own_methods(const Iron_Type *t) {
     if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
     t = through_sync_handle(t);
@@ -5930,7 +5940,15 @@ static bool call_inert(const Iron_Node *n) {
                                                   : ((const Iron_ConstructExpr *)n)->arg_count;
     const Iron_Node *o = n->kind == IRON_NODE_METHOD_CALL ? ((const Iron_MethodCallExpr *)n)->object : NULL;
     const Iron_Symbol *os = o && o->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)o)->resolved_sym : NULL;
-    if (o && own_methods(((const Iron_ExprNode *)o)->resolved_type)) return true;
+    /* (A lambda written here is read with the code around it.) */
+    bool list = o && ((const Iron_ExprNode *)o)->resolved_type && ((const Iron_ExprNode *)o)->resolved_type->kind == IRON_TYPE_ARRAY;
+    if (list || (o && own_methods(((const Iron_ExprNode *)o)->resolved_type))) {
+        for (int i = 0; i < argc; i++) {
+            const Iron_Type *at = args[i] ? ((const Iron_ExprNode *)args[i])->resolved_type : NULL;
+            if (!at || (at->kind == IRON_TYPE_FUNC && args[i]->kind != IRON_NODE_LAMBDA)) return false;
+        }
+        return true;
+    }
     bool quiet = no_objects(made) &&
                  (!o || (os && os->sym_kind == IRON_SYM_TYPE) || no_objects(((const Iron_ExprNode *)o)->resolved_type));
     for (int i = 0; quiet && i < argc; i++) quiet = args[i] && no_objects(((const Iron_ExprNode *)args[i])->resolved_type);
@@ -6063,7 +6081,7 @@ static bool each_lock_alone(const Iron_Type *t, const void *want, const void ***
         case IRON_TYPE_OBJECT: break;
         default: return false;
     }
-    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)) return only_under(t, want);
+    if (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)) return keeps_under(t, want);
     const Iron_ObjectDecl *od = t->object.decl;
     if (!od || iron_sync_type(t)) return false;
     if (in_types(*seen, t)) return true;
