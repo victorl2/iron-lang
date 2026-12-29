@@ -157,7 +157,9 @@ func main() {
 IRON
 for app in issue shapes; do
     vendor "${app}.iron"
-    "${IRONC}" build --packed-source package.iron -o "${app}_src" > build.log 2>&1 ||
+    # The library's source is part of the program here, and one of its
+    # functions calls an extern function, which checked code may not.
+    "${IRONC}" build --borrow-check=off --packed-source package.iron -o "${app}_src" > build.log 2>&1 ||
         { cat build.log; fail "${app}: building with the library's source"; }
     want="$(./"${app}_src")" || fail "${app}: running with the library's source"
     pack "${app}.iron"
@@ -197,7 +199,7 @@ expect() {   # $1: name, $2: body of main, $3: expected `codes` output
     printf 'func main() {\n%s\n}\n' "$2" > "$1.iron"
     for how in pack vendor; do
         "${how}" "$1.iron"
-        out="$(check)"
+        out="$(check --borrow-check=off)"
         got="$(codes <<< "${out}")"
         [ "${got}" = "$3" ] || { echo "${out}"; fail "$1 (${how}): want \`$3\`, got \`${got}\`"; }
     done

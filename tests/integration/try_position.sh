@@ -5,6 +5,9 @@
 # error, E0347.
 set -u
 IRONC="$1"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 DIR="$(cd "$(dirname "$0")" && pwd)/try_position"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT

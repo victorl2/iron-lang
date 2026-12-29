@@ -246,7 +246,7 @@ def build(job):
     with open(path, 'w') as fh:
         fh.write(src)
     exe = os.path.join(d, name + '.bin')
-    r = subprocess.run([ironc, 'build', path, '-o', exe] + flags,
+    r = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe] + flags,
                        capture_output=True, text=True, timeout=300, cwd=d)
     return name, exe, cells, None if r.returncode == 0 else (r.stdout + r.stderr)[:1500]
 

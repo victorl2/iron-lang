@@ -21,11 +21,11 @@
 #   borrow_operand_gaps/*.iron          known gaps of the static rule
 #       (BORROW-CHECK.md, "Not followed"): accepted under
 #       --borrow-check=strict. The keep-alive is not dropped where the
-#       checker runs, so each is memory-safe built in the default mode and
+#       checker runs, so each is memory-safe built without the checker and
 #       with --borrow-check=strict. When one is rejected the gap is closed:
 #       move it to compile_fail/borrow.
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
-#       the default mode: no memory error and the expected output, which
+#       the unchecked mode: no memory error and the expected output, which
 #       shows the value read before the later operand ran. The
 #       kept_interface_* ones (#2023, a held place), the kept_carried_*
 #       ones (#2050, a place held or a copy made because of what the callee
@@ -363,6 +363,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 GROUP="${3:-all}"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_operands_memcheck SKIPPED (no valgrind)"; exit 0; }
@@ -441,7 +444,7 @@ unkept=0
 if in_group rejected; then
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
     done
@@ -511,8 +514,8 @@ for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
     [ -e "${f}" ] || continue
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
-    for mode in "" "--borrow-check=strict"; do
-        name="gap_$(basename "${f}" .iron)${mode:+_strict}"
+    for mode in "--borrow-check=off" "--borrow-check=strict"; do
+        name="gap_$(basename "${f}" .iron)_${mode##*=}"
         (cd "${work}" && "${IRONC}" build "${f}" ${mode} -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${mode:-default}): ${f}"; }
         run "${name}"
@@ -662,8 +665,8 @@ body() {   # the C function Iron_$1 of the program
     awk -v f="Iron_$1" '$0 ~ ("^[A-Za-z_][A-Za-z0-9_ *]* " f "\\(.*\\) \\{$") { on = 1 } on { print } on && /^}/ { exit }' \
         "${work}/.iron-build/cost.c"
 }
-KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&|iron_lent_guard'
-PLACE_KEEPS='iron_list_iter_pin|iron_list_grow_pin|_pin\(&|iron_match_hold|iron_lent_guard'
+KEEPS='iron_string_retain|iron_rc_retain|iron_closure_retain|iron_list_iter_pin|iron_list_row_hold|iron_list_grow_pin|_pin\(&|iron_match_hold|_copied\(&|iron_lent_guard'
+PLACE_KEEPS='iron_list_iter_pin|iron_list_row_hold|iron_list_grow_pin|_pin\(&|iron_match_hold|iron_lent_guard'
 FOR_KEEPS='iron_match_hold|_copied\(&'
 # A list stage (#2266) has the pin of its list, as before, and the pin of
 # the loop it is lowered to: what the `stage` fixtures measure is the keep
@@ -684,6 +687,13 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
         quiet_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The guard of the bytes a lent value lies in, not the count of the
+        # handle they are read through (#3478).
+        quiet_guard_*) pat='iron_lent_guard' ;;
+        # The count of a handle the function was lent, and the one of a call
+        # through a handle in a field (#3497).
+        quiet_param_*) pat='iron_rc_retain' ;;
+        quiet_pin_*) pat='_rcpin' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -696,13 +706,22 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     pat="${KEEPS}"
     case "${fn}" in
         kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        kept_guard_*) pat='iron_lent_guard' ;;
+        kept_param_*) pat='iron_rc_retain' ;;
+        kept_pin_*) pat='_rcpin' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 68 ] && [ "${costly}" -ge 71 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+# An operation on an atomic number is over with its one access (#3497).
+for fn in atomicint_get atomicint_add atomicint_compare_and_set atomicbool_get atomicbool_set; do
+    b="$(body "${fn}")"
+    [ -n "${b}" ] || fail "no C function for ${fn}"
+    if grep -qE 'iron_rc_retain|_copied\(&' <<< "${b}"; then echo "${b}"; fail "${fn} counts the handle of its cell"; fi
+done
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.

@@ -1,0 +1,128 @@
+-- #2894: a lambda in the index of an assignment target that assigns a
+-- captured `var`. It passed the check and the build failed: E0402
+-- ("assignment target is not a place"), or C that did not compile where the
+-- assignment was a compound one or the lambda wrote through a view. Each kind
+-- of target, with `=` and with an operator.
+object Rows {
+    var xs: [Int]
+    var n: Int
+    init(n: Int) {
+        self.xs = [n, n]
+        self.n = n
+    }
+    -- (the checker does not follow the function `at` runs, which could
+    -- change `self.xs` or a global under the subscript: E0377)
+    //iron:noborrow
+    func fill(i: Int) {
+        var k = i
+        self.xs[at(func() { k += 1 })] = k
+        self.xs[at(func() { k += 1 }) - 1] += k
+        println("self {self.xs[0]} {self.xs[1]} {k}")
+    }
+}
+
+interface Shape { readonly func area() -> Int }
+object Dot impl Shape {
+    val n: Int
+    readonly func area() -> Int { return self.n }
+}
+object Text impl Shape {
+    val s: String
+    readonly func area() -> Int { return self.s.len() }
+}
+
+var table = [1, 2, 3]
+
+func same(n: Int) -> Int { return n }
+
+func at(f: func() -> Void) -> Int {
+    f()
+    return 1
+}
+
+func numbers() {
+    var out = [1, 2, 3]
+    var k = 0
+    out[same(at(func() { k += 1 }))] = 7
+    println("list {out[1]} {k}")
+    out[at(func() { k += 1 })] += k
+    println("list op {out[1]} {k}")
+    var fixed: [Int; 3] = [1, 2, 3]
+    fixed[at(func() { k = k * 2 })] = 8
+    fixed[at(func() { k += 1 })] *= 2
+    println("fixed {fixed[1]} {k}")
+    var few: [Int; <=4] = [1, 2, 3]
+    few[at(func() { k += 1 })] = 8
+    few[at(func() { k += 1 })] -= 2
+    println("bounded {few[1]} {k}")
+    var grid = [[1, 2], [3, 4]]
+    grid[at(func() { k += 1 })][at(func() { k += 10 })] = 6
+    println("nested {grid[1][1]} {k}")
+}
+
+func fields() {
+    var k = 0
+    var rows = [Rows(1), Rows(2)]
+    rows[at(func() { k += 1 })].n = 7
+    rows[at(func() { k += 1 })].xs[0] = 9
+    rows[at(func() { k += 1 })].xs[at(func() { k += 1 }) - 1] += 9
+    println("field {rows[1].n} {rows[1].xs[0]} {k}")
+    rows[0].fill(5)
+}
+
+func owned() {
+    var k = 0
+    var shapes: [Shape] = [Dot(1), Text("abc")]
+    shapes[at(func() { k += 1 })] = Dot(8)
+    println("interface {shapes[1].area()} {k}")
+    var texts = ["a", "b"]
+    texts[at(func() { k += 1 })] = "text number {k}, long enough for the heap"
+    texts[at(func() { k += 1 })] += "!"
+    println("text {texts[1]} {k}")
+}
+
+func through_view() {
+    var out = [1, 2, 3]
+    var seen = [0, 0]
+    var v = seen.view_mut()
+    out[at(func() { v[0] = 5 })] = 7
+    out[at(func() { v[1] += 6 })] += 7
+    println("view {out[1]} {v[0]} {v[1]}")
+}
+
+func in_lambda_and_loop() {
+    var k = 0
+    val go = func() {
+        var j = 0
+        var ys = [1, 2]
+        ys[at(func() {
+            j += 1
+            k += 1
+        })] = 5
+        println("lambda {ys[1]} {j} {k}")
+    }
+    go()
+    var sums = [0, 0]
+    for i in range(3) {
+        var q = i
+        sums[at(func() { if q > 1 { q = 10 } else { q += 1 } })] += q
+    }
+    println("loop {sums[1]}")
+}
+
+//iron:noborrow
+func global_table() {
+    var k = 0
+    table[at(func() { k += 1 })] = 8
+    table[at(func() { k += 1 })] += k
+    println("global {table[1]} {k}")
+}
+
+func main() {
+    numbers()
+    fields()
+    owned()
+    through_view()
+    in_lambda_and_loop()
+    global_table()
+}

@@ -264,6 +264,7 @@ Iron_FatPtr iron_arena_rt_alloc_aligned(Iron_Arena_RT *a, uint64_t size, size_t 
         off = IRON_ATOMIC_U64_LOAD_ACQUIRE(a->atomic_offset);
     }
 
+    iron_alloc_from_arena((size_t)size);
     IronArenaAllocHdr *hdr = (IronArenaAllocHdr *)(base + off + pad);
     hdr->arena_gen = &a->gen;   /* the arena's current segment generation */
     hdr->size      = size;

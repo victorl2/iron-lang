@@ -107,13 +107,18 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The counters of `iron test --allocations` (#3270): nothing in any other
+ * build. */
+#include "runtime/iron_alloc_count.h"
 /* The cells of enum variants without payload. A payload that is the enum
  * itself is kept in a cell of its own (`Node(Tree, Tree)`); the cell of a
  * variant such as `Tree.Empty` holds nothing but its tag, so every value
  * points at one constant cell for that tag instead of allocating. The table
  * is the program's, whatever library built the value: a cell in it is
  * recognised by its address, and is never written or freed. The tag is the
- * first member of every enum with payloads (`enum`, four bytes). */
+ * first member of an enum with payloads (`enum`, four bytes), but for the
+ * enums the compiler gives no tag, whose empty value is all zero (#3480):
+ * theirs is the cell of tag 0. */
 #define IRON_UNIT_CELL_TAGS  32
 #define IRON_UNIT_CELL_BYTES 64
 typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
@@ -121,6 +126,7 @@ extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
 #define IRON_UNIT_CELL_FITS(T, t) \
     (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
      (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+#define IRON_ZERO_CELL_FITS(T) (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16)
 static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
 static inline bool iron_is_unit_cell(const void *cell) {
     return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);
@@ -156,21 +162,31 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
-/* The same pin for an element of a list of interface values that a call is
- * given by its position (IronIfaceRow), as a `var` argument or as the
- * receiver of a method that changes it. The list keeps its elements by
- * implementor and an index of their order, and the position names whatever
- * the order has there: a reverse() moves no element and frees nothing, but
- * it gives the position to another element. So it stops under this pin
+/* The same pin for an element that a call is given where it is, as a `var`
+ * argument, a pointer argument or the receiver of a method that changes it.
+ * A reverse() or a sort() of the list frees nothing and leaves the buffer
+ * where it is, but it puts another element at the address, and the call
+ * would go on with that one. So both stop under this pin
  * (IRON_LIST_ROW_CHECK), and under no other: a `for` loop over the list
- * goes on with the order as it is (#2884). `buf` is the registry of the
- * list's buffers, the same in a library and in the program that links it,
- * so either sees what the other lends. */
-uint64_t iron_list_row_pin(const void *buf);
-void     iron_list_row_unpin(const void *buf, uint64_t gen);
-void     iron_list_row_hold(const void *buf);      /* while the later operands of the call run */
-void     iron_list_row_unhold(const void *buf);
-bool     iron_list_row_is_lent(const void *buf);
+ * goes on with the order as it is (#3153).
+ *
+ * An element of a list of interface values is given by its position
+ * (IronIfaceRow): the list keeps its elements by implementor and an index
+ * of their order, and the position names whatever the order has there
+ * (#2884). `buf` is then the registry of the list's buffers, the same in a
+ * library and in the program that links it, so either sees what the other
+ * lends. A part of such an element is given by its address in the array of
+ * its implementor, which a reverse leaves alone, and has the plain pin.
+ *
+ * `index` is that of the element: a reverse leaves the middle one of an
+ * odd number where it is, and the call that has it goes on. */
+uint64_t iron_list_row_pin(const void *buf, int64_t index);
+void     iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index);
+void     iron_list_row_hold(const void *buf, int64_t index);    /* while the later operands of the call run */
+void     iron_list_row_unhold(const void *buf, int64_t index);
+/* Whether a reverse (else a sort) of the `count` elements puts another one
+ * where a call has an element. */
+bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -406,8 +422,10 @@ bool     iron_opt_pinned_null(void);
  * out (`pop()`, `remove(i)`, `clear()`), or gives its slot to another one
  * (`remove(j)` and `insert(j, v)` at or before it), stops the program as
  * well (#3000): it asks before it moves anything (IRON_BVEC_SHIFT_CHECK).
- * An element that is assigned, a vector at least as long assigned and
- * `reverse()` go on: the call sees the value now in the slot.
+ * So does a `reverse()` or a `sort()` that puts another element into the
+ * slot (#3160, IRON_BVEC_REORDER_CHECK). An element that is assigned and a
+ * vector at least as long assigned go on: the call sees the value now in
+ * the slot.
  *
  * An entry is the address and `need`: 0 for the flag of an optional (one
  * byte, set while the place holds a value), index + 1 for the length of a
@@ -464,6 +482,29 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
              atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
             iron_bvec_shift_hits(&(bv)->len, (bv)->data, sizeof((bv)->data[0]),     \
                                  (int64_t)(index), (int64_t)(gone)))                \
+            iron_opt_pinned_panic();                                                \
+    } while (0)
+/* The reverse() and the sort() of an array of fixed size (#3153) and of a
+ * bounded vector (#3160) of two elements or more. The elements of both are
+ * pinned in the same way, and an operation that puts another element at the
+ * address a call was given stops the program: `reversed` leaves the middle
+ * one of an odd number where it is, a sort may move every one. */
+bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed);
+void     iron_elem_moved_panic(void);
+#define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
+            iron_elem_moved_panic();                                                \
+    } while (0)
+#define IRON_BVEC_REORDER_CHECK(bv, reversed)                                       \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
             iron_opt_pinned_panic();                                                \
     } while (0)
 void     iron_opt_pinned_panic(void);
@@ -566,6 +607,43 @@ void     iron_ending_check(const void *place, size_t size, const char *type);
 void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
 void     iron_closure_ended(void *env);
+/* What a handle named that has ended (#2831). An object that ends while the
+ * globals are being released keeps its memory, with empty contents, until
+ * iron_runtime_shutdown, and a handle that lay in a global or in such an
+ * object goes on naming it: a `drop` block that runs later reads an empty
+ * object, or the object as it is when another handle still holds it. */
+extern _Atomic bool iron_ending_any;       /* the globals are being released */
+#define IRON_ENDING_ANY() atomic_load_explicit(&iron_ending_any, memory_order_relaxed)
+typedef struct { uintptr_t at; size_t size; } IronEndingRange;
+IronEndingRange iron_ending_range(IronEndingRange next);
+void     iron_ending_global(const void *place, size_t size);
+bool     iron_handle_left(const void *place, void *object, bool last);
+void     iron_ending_object(void *object, void (*end)(void *), void (*left)(void *), bool runs_code);
+void     iron_ending_object_coded(void *object);
+void     iron_ended_handles_slow(const void *place, size_t size);
+void     iron_ended_handles_reversed_slow(const void *data, size_t count, size_t size);
+bool     iron_rc_in_ended(const void *place, size_t size);
+/* The handle at `place` was released with the value around it, or with a
+ * part of one of which another part is still to end (`last` false). */
+#define IRON_HANDLE_LEFT(place, last)                                               \
+    do {                                                                            \
+        if (!__builtin_expect(IRON_ENDING_ANY(), 0) ||                              \
+            !iron_handle_left((const void *)&(place), (void *)(place), (last)))     \
+            (place) = NULL;                                                         \
+    } while (0)
+/* The `size` bytes at `place` are about to be assigned, which releases
+ * what they own. The handles among them that
+ * have ended own no share of their object, and get one for that. */
+#define IRON_ENDED_HANDLES(place, size)                                             \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_slow((const void *)(place), (size));                 \
+    } while (0)
+#define IRON_ENDED_HANDLES_REVERSED(data, count, size)                              \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_reversed_slow((const void *)(data), (count), (size)); \
+    } while (0)
 #define IRON_ENDING_ENTER(place, type)                                              \
     size_t _ending = __builtin_expect(iron_ending_on, 0)                            \
         ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
@@ -606,13 +684,14 @@ void     iron_closure_ended(void *env);
             iron_list_is_pinned_hard(_pc))                                          \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
-/* For the reverse() of a list of interface values: stopped only while an
- * element is lent by its position (iron_list_row_pin). */
-#define IRON_LIST_ROW_CHECK(p)                                                      \
+/* For the reverse() and the sort() of a list of `count` elements: stopped
+ * only while a call has an element of it where it is, and that element goes
+ * elsewhere (iron_list_row_pin). */
+#define IRON_LIST_ROW_CHECK(p, count, reversed)                                     \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
-            iron_list_row_is_lent(_pc))                                             \
+            iron_list_row_moves(_pc, (int64_t)(count), (reversed)))                 \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`
@@ -777,7 +856,10 @@ void   iron_match_reversed_slow(const void *base, size_t count, size_t size);
 /* What a reverse in place of `count` (more than one) values owes before it
  * moves them: an interface value among them, or inside one, may not be the
  * receiver of a running method, which would go on with the bytes of
- * another value (the stop of IRON_RECV_PIN_CHECK_IN); the pointers made
+ * another value (the stop of IRON_RECV_PIN_CHECK_IN); nor may a call have
+ * one of them, or a part of one, where it is (the stop of
+ * IRON_LIST_ROW_CHECK, `base` being the buffer of the list; a list kept in
+ * columns asks for itself); the pointers made
  * into the payloads of those values end, as they do when a value is
  * replaced; and the holds follow. Three relaxed loads and one branch when
  * nothing is pinned, pointed into or held; the rest is out of line. */
@@ -1892,19 +1974,22 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  * the vector's storage. It carries one kept in the same table by the
  * address of the slot and the generation of the storage (`owner`), with
  * the address of the vector's length and the index, which is live exactly
- * while the storage is and the slot has held an element all along, the
- * rule of the pin of a call (iron_bvec_pin). It ends
- *   - where a slot is given up: IRON_BVEC_ELEMS_LEFT on the slots that
- *     `pop()`, `remove(i)` and `clear()` leave without an element;
- *   - where the vector is written, alone or in a value that holds it, or
- *     moved with an element of an outer vector (`remove`, `insert`,
- *     `reverse()`, `sort`), and the vector now there is too short for the
- *     slot: IRON_PLACE_WRITTEN after the write, on the bytes written;
+ * while the storage is and the element has kept its slot, the rule of the
+ * pin of a call (iron_bvec_pin). It ends
+ *   - where the element leaves its slot, out of the vector or for another
+ *     slot (#3160): IRON_BVEC_ELEMS_LEFT on the slots `pop()`, `clear()`,
+ *     `remove(i)`, `insert(i, v)` and `sort` take elements from, and
+ *     IRON_BVEC_ELEMS_REVERSED for `reverse()`, which leaves the middle one
+ *     of an odd number where it is. What lies in those slots, an element of
+ *     an inner vector too, ends with them;
+ *   - where the vector is written, alone or in a value that holds it, and
+ *     the vector now there is too short for the slot: IRON_PLACE_WRITTEN
+ *     after the write, on the bytes written;
  *   - with its owner, as a payload generation does.
- * An element written where it is, or moved into the slot (`remove` and
- * `insert` before it, `reverse()`, `sort`, a vector at least as long
- * assigned), leaves the generation: the slot holds an element and the
- * pointer reads the one now there. */
+ * An element assigned where it is, and a vector at least as long assigned,
+ * leave the generation: the pointer reads the value now there, as one to a
+ * variable does. An array of fixed size has the same layout, and the
+ * pointers to its elements the same generation. */
 uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
 void     iron_bvec_elems_left_slow(const void *slot, size_t size);
 void     iron_place_written_slow(const void *place, size_t size);
@@ -1926,6 +2011,14 @@ uint64_t iron_opt_value_gen(const void *flag, uint64_t owner);
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
             iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
     } while (0)
+static inline void iron_bvec_elems_reversed(const void *base, size_t count, size_t size) {
+    if (count < 2) return;
+    size_t half = count / 2;
+    IRON_BVEC_ELEMS_LEFT(base, half * size);
+    IRON_BVEC_ELEMS_LEFT((const char *)base + (count - half) * size, half * size);
+}
+#define IRON_BVEC_ELEMS_REVERSED(base, count, size) \
+    iron_bvec_elems_reversed((const void *)(base), (count), (size))
 #define IRON_PLACE_WRITTEN(p, size)                                                  \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
@@ -2575,6 +2668,14 @@ IRON_CHECK_FN int64_t iron_bounds_idx(int64_t i, int64_t n,
     return i;
 }
 
+/* The check of a round in a loop that asked before it started whether all its
+ * indices are in range (#3479): with `ok` there is nothing to check. */
+IRON_CHECK_FN int64_t iron_bounds_idx_unless(bool ok, int64_t i, int64_t n,
+                                             const char *site_file, int site_line) {
+    if (!ok && (uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
+    return i;
+}
+
 /* 2026-07 UNCHK-IDX: per-site unchecked indexing (`xs.get_unchecked(i)` /
  * `xs.set_unchecked(i, v)`). The emitter wraps the index of an author-declared
  * unchecked access in IRON_UNCHECKED_IDX instead of iron_bounds_idx:
@@ -2804,6 +2905,10 @@ int  iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg);
 /* Names the calling thread (a spawned task's `spawn("name")`), as the
  * debugger's threads view and crash reports show it. */
 void iron_thread_set_name(const char *name);
+/* The name this thread was given last ("" when none), at most as long as
+ * the debuggers show. */
+typedef struct { char text[64]; } iron_thread_name_t;
+void iron_thread_get_name(iron_thread_name_t *out);
 /* The OS id of the calling thread, as debuggers show it (Linux tid,
  * macOS thread id, Windows thread id). */
 uint64_t iron_thread_os_id(void);
@@ -3262,11 +3367,23 @@ void iron_net_install_sigpipe_ignore(void);
 void    Iron_print(Iron_String s);
 void    Iron_println(Iron_String s);
 int64_t Iron_len(Iron_String s);
-int64_t Iron_min(int64_t a, int64_t b);
-int64_t Iron_max(int64_t a, int64_t b);
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi);
-int64_t Iron_abs(int64_t val);
+/* Here, so that a call of one is a comparison in the code that makes it. */
+static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
+static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
+/* `assert(cond, "text")`: a test where the call stands. The String is made
+ * only for the message of a program that stops. */
+#define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
+    } while (0)
+#ifdef IRON_DEBUG_TRAPS_ON
+#define iron_assert_text_failed(text, len) Iron_assert(false, iron_string_from_literal((text), (len)))
+#else
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
     if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
@@ -3347,7 +3464,9 @@ extern Iron_Pool *Iron_global_pool;
 /* Pool API */
 Iron_Pool *Iron_pool_create(const char *name, int thread_count);
 void       Iron_pool_destroy(Iron_Pool *pool);
-void       Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
+/* Returns the ticket of the work, which names it to Iron_pool_mark_leaked
+ * (never 0; other callers ignore it). */
+uint64_t   Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
 void       Iron_pool_barrier(Iron_Pool *pool);
 /* The work items of one parallel for: Iron_pool_group_wait returns once
  * every item submitted with the group has run (running queued ones on the
@@ -3375,10 +3494,14 @@ int  Iron_pool_max_threads(const Iron_Pool *p);
 int  Iron_pool_live_thread_count(const Iron_Pool *p);
 int  Iron_pool_leaked_count(const Iron_Pool *p);
 
-/* Bump leaked-worker bookkeeping and logically free the slot so elastic math
- * allows spawning a replacement on the next submit. See RESEARCH.md Pitfall 13
- * for the pending-decrement invariant. */
-void Iron_pool_mark_one_leaked(Iron_Pool *pool);
+/* Nobody waits any more for the work `ticket` names, and the worker of an
+ * elastic pool may be stuck in it. If a worker is running it, the work and
+ * the worker are counted out here, once: a barrier no longer waits for the
+ * work, and another worker may take the worker's place. The worker keeps
+ * its thread, so a pool never has more than max_threads of them, and is
+ * counted in again when it comes back (#1852). Returns false, and changes
+ * nothing, when no worker is in the work: it is still queued, or done. */
+bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket);
 
 /* Global elastic I/O pool — initialized in iron_threads_init(). Used by
  * blocking-DNS, blocking-syscall, and other I/O-bound work paths that would
@@ -3410,8 +3533,11 @@ Iron_PoolWait *Iron_poolwait_create(void);
 void           Iron_poolwait_destroy(Iron_PoolWait *w);
 bool           Iron_poolwait_completed(Iron_PoolWait *w);
 /* Block until the worker signals completion, the timeout expires, or an
- * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. */
+ * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. A
+ * wake-up without either is waited out: 0 means that the time is up. */
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
+/* Test hook: wakes who waits on `w` without completing it. */
+void           iron_poolwait_test_wake(Iron_PoolWait *w);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
@@ -3420,30 +3546,29 @@ void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
 /* Submit work to an elastic pool AND bind an Iron_PoolWait the worker will
  * signal on completion. Intended for elastic pools (I/O paths); calling this
  * on a fixed-size pool is undefined. */
-void Iron_pool_submit_wait(Iron_Pool *pool,
-                           void (*fn)(void *),
-                           void *arg,
-                           Iron_PoolWait *wait);
+uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
+                               void (*fn)(void *),
+                               void *arg,
+                               Iron_PoolWait *wait);
 
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
  * Created by spawn; awaited with Iron_handle_wait(). A program holds it
  * through a ticket (iron_task_ticket_create), whose end waits for a task
- * nobody awaited (#3296). `abandoned`: the task has no handle any more
- * (iron_handle_detach) and releases itself when it finishes. A panic in
- * the task ends the program.
+ * nobody awaited (#3296). A panic in the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
-    bool            pooled;
-    bool            abandoned;
+    Iron_Pool      *pool;       /* it is a job of, or NULL: it has its own thread */
+    _Atomic uint32_t state;     /* how far it is: TASK_* in iron_threads.c */
     bool            boxed_result;
     void          (*drop_result)(void *slot);
-    bool            done;
     void           *result;
     void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
     bool            lent_stop;  /* iron_lent_awaited_take of the starter */
-    iron_mutex_t    lock;
-    iron_cond_t     cond;
+    /* What it runs: one of the two. */
+    void          (*fn)(void *);
+    void          (*result_fn)(void *, struct Iron_Handle *);
+    void           *arg;
 } Iron_Handle;
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
@@ -3478,34 +3603,36 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
  */
 typedef struct Iron_Channel Iron_Channel;
 
-/* Channel API */
-Iron_Channel *Iron_channel_create(int capacity);
-/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
- * with the Iron line of the call (#1878). */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line);
-#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
+/* Channel API. `Channel[T](capacity)` holds items of `item_size` bytes: put
+ * moves the item in, take moves the oldest one out. A capacity below 1 or
+ * above INT_MAX is a panic with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line);
+#define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
+void          Iron_channel_put(Iron_Channel *ch, const void *item);
+void          Iron_channel_take(Iron_Channel *ch, void *out);
 void          Iron_channel_retain(Iron_Channel *ch);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
-void         *Iron_channel_recv(Iron_Channel *ch);
-bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
+/* The items nobody received are given to `elem_drop`, in their slots; the
+ * per-T glue (emit_helpers.c) passes the destructor of the element type
+ * when it has one. */
+void          Iron_channel_destroy_with(Iron_Channel *ch,
+                                        void (*elem_drop)(void *));
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* The shares of a channel, and the items in its queue, for the question
  * whether an object ends with it (iron_lent_ends_behind). */
 uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
-/* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
- * each still-queued box payload before freeing the box (NULL = free only —
- * the historical behavior Iron_channel_destroy preserves). The per-T glue
- * (emit_helpers.c) passes the element type's destructor trampoline when T
- * has a drop/close obligation. */
-void          Iron_channel_destroy_with(Iron_Channel *ch,
-                                        void (*elem_drop)(void *));
+/* A channel of pointers, for C callers. */
+Iron_Channel *Iron_channel_create(int capacity);
+void          Iron_channel_send(Iron_Channel *ch, void *item);
+void         *Iron_channel_recv(Iron_Channel *ch);
+bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
 /* ── Iron_Mutex (value-wrapping mutex) ───────────────────────────────────────
  * Wraps a value so that all access must go through lock/unlock.
  * Iron_mutex_lock() returns a pointer to the wrapped value.
  */
+IRON_NORETURN void iron_lock_gone(const char *what);
 typedef struct {
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     void           *value;
@@ -4539,10 +4666,8 @@ int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);
 Iron_String           Iron_filehandle__error_message(void);
 int64_t               Iron_string__parse_int(Iron_String self);
-double                Iron_string__parse_float(Iron_String self);
 int64_t               Iron_string__parse_status(void);
 int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
-double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
 Iron_String           (Iron_string_repeat)(Iron_String self, int64_t n,
                                            const char *site_file, int site_line);

@@ -2059,6 +2059,9 @@ class Analysis:
                 if b.param:
                     self.summary.param(b.name).writes = True
                 self.store((b.uid,), c, True, st, line, b)
+            # the binding holds something new: what was freed or consumed is
+            # not reached through it any more (B2)
+            st.freed = st.freed - {b.uid}
             self.forget_index(b.name, st)
             return
         if t.kind == 'field':

@@ -203,6 +203,9 @@ typedef struct {
      * once. */
     Iron_Node         *expected_node;
     Iron_Type         *expected_type;
+    /* The element type a Box, a Mutex or an RWLock under construction is
+     * to hold (check_container_construct); read once by ctor_element. */
+    Iron_Type         *ctor_elem;
     /* Phase 84 MUTTIER-02/03: tracks whether the enclosing method is readonly
      * or pure. Both bits saved/restored around every method body in
      * check_method_decl (mirrors in_synth_accessor pattern). `in_readonly_method`
@@ -753,6 +756,33 @@ static bool type_hole_scan(const Iron_Type *t, int depth, bool *err) {
 static bool type_has_hole(const Iron_Type *t) {
     bool err = false;
     return t && type_hole_scan(t, 0, &err) && !err;
+}
+
+/* Whether t is, or holds, a `Box.null()` that nothing gave an element
+ * type. (A hole of another kind can be built: `Box(null).is_null()`.) */
+static bool box_lacks_element(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    switch ((int)t->kind) {
+        case IRON_TYPE_NULLABLE: return box_lacks_element(t->nullable.inner, depth + 1);
+        case IRON_TYPE_RC:       return box_lacks_element(t->rc.inner, depth + 1);
+        case IRON_TYPE_ARRAY:    return box_lacks_element(t->array.elem, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (box_lacks_element(t->tuple.elem_types[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+            for (int i = 0; t->enu.type_args && i < t->enu.type_arg_count; i++)
+                if (box_lacks_element(t->enu.type_args[i], depth + 1)) return true;
+            return false;
+        case IRON_TYPE_OBJECT:
+            if (!t->object.elem)
+                return t->object.decl && t->object.decl->name &&
+                       strcmp(t->object.decl->name, "Box") == 0;
+            return box_lacks_element(t->object.elem, depth + 1) ||
+                   (t->object.elem2 && box_lacks_element(t->object.elem2, depth + 1));
+        default:
+            return false;
+    }
 }
 
 /* ── Mangling helpers ────────────────────────────────────────────────────── */
@@ -8688,6 +8718,25 @@ static Iron_Type *simd_written_type(TypeCtx *ctx, Iron_Node **slot) {
     ((n) && ((n)->kind == IRON_NODE_INDEX || \
              ((n)->kind == IRON_NODE_IDENT && SIMD_NAME_START(((Iron_Ident *)(n))->name))))
 
+/* `Box.null()` in a place that gives it no element type (manual 6.5). */
+static void emit_box_without_element(TypeCtx *ctx, Iron_Span span) {
+    emit_error(ctx, IRON_ERR_EMPTY_LITERAL_NO_TYPE, span,
+               "cannot infer the element type of 'Box'",
+               "`Box.null()` takes it from where it is used: bind the box to a name with a "
+               "type first, e.g. `val b: Box[Int] = Box.null()`");
+}
+
+/* The value a Box, a Mutex or an RWLock is constructed from, checked
+ * against the element type its construct is to hold, when that is known.
+ * A second check without it would take back what only the element type
+ * gives the value: the element of `Box.null()`, the type arguments of
+ * `Map()`, the type of a `null` in a tuple (#3369). */
+static Iron_Type *ctor_element(TypeCtx *ctx, Iron_Node **slot) {
+    Iron_Type *want = ctx->ctor_elem;
+    ctx->ctor_elem = NULL;
+    return want ? check_expected(ctx, slot, want, "the element", false) : check_expr(ctx, *slot);
+}
+
 /* `type_sym`: the symbol of a vector type written out (simd_written_type);
  * NULL for a name, which is looked up. */
 static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
@@ -8752,9 +8801,10 @@ static Iron_Type *check_container_construct(TypeCtx *ctx, const char *type_name,
         move_kept_match_value(ctx, &args[0]);
         Iron_Type *container = expected_container(expd, type_name);
         want_elem = explicit_elem ? explicit_elem : container ? container->object.elem : NULL;
-        if (want_elem) check_expected(ctx, &args[0], want_elem, "the element", false);
     }
+    ctx->ctor_elem = want_elem;   /* (the value is checked once, by ctor_element) */
     Iron_Type *t = check_expr(ctx, (Iron_Node *)mc);
+    ctx->ctor_elem = NULL;
     if (!t || t->kind == IRON_TYPE_ERROR) return iron_type_make_primitive(IRON_TYPE_ERROR);
     if (want_elem && want_elem->kind != IRON_TYPE_ERROR && t->kind == IRON_TYPE_OBJECT &&
         t->object.elem && t->object.elem->kind != IRON_TYPE_ERROR &&
@@ -12824,7 +12874,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                         mc->resolved_type = result;
                         break;
                     }
-                    Iron_Type *elem_t = check_expr(ctx, mc->args[0]);
+                    Iron_Type *elem_t = ctor_element(ctx, &mc->args[0]);
                     if (!elem_t || elem_t->kind == IRON_TYPE_ERROR) {
                         result = iron_type_make_primitive(IRON_TYPE_ERROR);
                         mc->resolved_type = result;
@@ -12911,7 +12961,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                          * element type is the first arg for the generic ctors. */
                         Iron_Type *arg0_t = NULL;
                         for (int ai = 0; ai < mc->arg_count; ai++) {
-                            Iron_Type *t = check_expr(ctx, mc->args[ai]);
+                            Iron_Type *t = ai == 0 ? ctor_element(ctx, &mc->args[0])
+                                                   : check_expr(ctx, mc->args[ai]);
                             if (ai == 0) arg0_t = t;
                         }
                         Iron_Symbol *sym =
@@ -12971,6 +13022,13 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             ctx->void_receiver = mc->object;
             Iron_Type *obj_type_mc = check_expr(ctx, mc->object);
+            /* The receiver of a method has no expected type. */
+            if (box_lacks_element(obj_type_mc, 0)) {
+                emit_box_without_element(ctx, mc->object->span);
+                for (int i = 0; i < mc->arg_count; i++) check_expr(ctx, mc->args[i]);
+                result = mc->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
             /* A method of the prelude's Result is a call of the function
              * that stands behind it. (Decided on the one check of the
              * receiver: checking it a second time doubled the cost of
@@ -15147,8 +15205,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_RC: {
             Iron_RcExpr *re = (Iron_RcExpr *)node;
             /* (The value of a match moves into the shared cell, #2964. Not
-             * a handle: `shared` of a handle has no settled meaning, and a
-             * handle made in place is never released by the cell, #2684.) */
+             * a handle, which is reported below.) */
             if (match_value_read(ctx, &re->inner)) {
                 Iron_Type *mt = check_expr(ctx, re->inner);
                 if (mt && mt->kind != IRON_TYPE_RC && mt->kind != IRON_TYPE_WEAK_RC)
@@ -15214,6 +15271,29 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                              "`val x = ...` then `if x != null { shared x }`; a 'shared %s?' "
                              "is null or a handle to a value of type '%s'", bt, bt);
                 emit_error(ctx, IRON_ERR_SHARED_OF_OPTIONAL, re->span, msg, help);
+                result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
+                break;
+            }
+            /* A handle is not the value of another one. `shared shared T`
+             * and `shared weak T` are E0297 written as a type; made by an
+             * expression the C called methods of a type without a name, and
+             * a handle made in place was never released (#2684). */
+            if (inner && (inner->kind == IRON_TYPE_RC || inner->kind == IRON_TYPE_WEAK_RC)) {
+                bool strong = inner->kind == IRON_TYPE_RC;
+                const char *nm = re->inner && re->inner->kind == IRON_NODE_IDENT
+                    ? ((Iron_Ident *)re->inner)->name : NULL;
+                char msg[512], help[256];
+                snprintf(msg, sizeof(msg), "`shared` cannot wrap '%s': the value is a handle already",
+                         iron_type_to_string(inner, ctx->arena));
+                if (!strong)
+                    snprintf(help, sizeof(help), "use the weak handle as it is, or `.upgrade()` for "
+                             "a shared one");
+                else if (nm)
+                    snprintf(help, sizeof(help), "write `%s` alone: a copy of the handle refers to "
+                             "the same value", nm);
+                else
+                    snprintf(help, sizeof(help), "drop this `shared`");
+                emit_error(ctx, IRON_ERR_RC_BAD_POSITION, re->span, msg, help);
                 result = re->resolved_type = iron_type_make_primitive(IRON_TYPE_ERROR);
                 break;
             }
@@ -19516,6 +19596,8 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                      st->object.elem, IRON_HELP_TASK_RESULT_LOST);
                 }
             }
+            if (box_lacks_element(((Iron_ExprNode *)node)->resolved_type, 0))
+                emit_box_without_element(ctx, node->span);
             break;
     }
 }
@@ -20702,7 +20784,11 @@ static void report_library_interface(TypeCtx *ctx, const Iron_ObjectDecl *od,
  * E0840 from the thread check. */
 static void check_interface_name(TypeCtx *ctx, const char *name, Iron_Span span) {
     if (!name || strcmp(name, "ThreadSafe") == 0) return;
-    Iron_Symbol *sym = iron_scope_lookup(ctx->global_scope, name);
+    /* A module that is there only because another one needs it (net under
+     * `import websocket`) is hidden from the program, not from itself. */
+    Iron_Symbol *sym = iron_stdlib_origin_classify(span.filename) == 1
+        ? iron_scope_lookup_any(ctx->global_scope, name)
+        : iron_scope_lookup(ctx->global_scope, name);
     if (sym && sym->sym_kind != IRON_SYM_TYPE && sym->sym_kind != IRON_SYM_ENUM &&
         sym->sym_kind != IRON_SYM_INTERFACE)
         sym = NULL;

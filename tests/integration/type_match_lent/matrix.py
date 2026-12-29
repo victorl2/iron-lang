@@ -26,8 +26,8 @@ sense of
           grows the list it is an element of; or reads and leaves the
           function from inside the arm
 
-checks each in the default mode, builds it and runs it under valgrind. A
-program that the default mode accepts
+checks each without the checker, builds it and runs it under valgrind. A
+program that the unchecked mode accepts
 
   - never makes a memory error and runs no `drop` block twice;
   - ends normally when the arm changes nothing, changes another place or
@@ -42,7 +42,7 @@ program that the default mode accepts
     replaced by a function that is given the list; a place behind a
     handle, changed through another handle.
 
-A combination the default mode rejects is counted and not run (an arm
+A combination the unchecked mode rejects is counted and not run (an arm
 that assigns a local the match reads a view of, E0377, or adds to the
 list its loop runs over, E0346).
 
@@ -507,7 +507,7 @@ def run_one(ironc, work, name, src, kname, act, more, runs):
     with open(path, 'w') as f:
         f.write(src)
     try:
-        chk = subprocess.run([ironc, 'check', path], capture_output=True, text=True, timeout=120)
+        chk = subprocess.run([ironc, 'check', '--borrow-check=off', path], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return name, 'fail', 'check timed out'
     if chk.returncode != 0:
@@ -516,7 +516,7 @@ def run_one(ironc, work, name, src, kname, act, more, runs):
             return name, 'rejected', codes[0]
         return name, 'fail', 'rejected: ' + (chk.stdout + chk.stderr)[:400]
     try:
-        b = subprocess.run([ironc, 'build', path, '-o', 'p.bin'], cwd=d, capture_output=True, text=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', 'p.bin'], cwd=d, capture_output=True, text=True,
                            timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'fail', 'build timed out'

@@ -17,6 +17,7 @@ import tempfile
 
 ironc = str(pathlib.Path(sys.argv[1]).resolve())
 failures = []
+LINUX = sys.platform.startswith("linux")
 
 
 def check(what, ok, detail=""):
@@ -28,7 +29,9 @@ def check(what, ok, detail=""):
 def build(name, source, cflags=""):
     pathlib.Path(f"{name}.iron").write_text(source)
     env = dict(os.environ, IRON_CFLAGS=cflags)
-    p = subprocess.run([ironc, "build", f"{name}.iron", "-o", name], env=env,
+    # (PLAIN has a data race on purpose: E0380 where the checker is on)
+    mode = ["--borrow-check=off"] if source is PLAIN else []
+    p = subprocess.run([ironc, "build", *mode, f"{name}.iron", "-o", name], env=env,
                        capture_output=True, text=True, errors="replace")
     if p.returncode != 0:
         print(p.stdout + p.stderr)
@@ -190,14 +193,15 @@ IGNORE = pathlib.Path(__file__).resolve().parents[2] / "src/runtime/schedule_ign
 LOADS = f"-O0 -fsanitize-coverage=func,trace-loads,trace-stores -fsanitize-coverage-ignorelist={IGNORE}"
 
 
-def mixed(name):
+def mixed(name, repeats=True):
     orders = set()
     for seed in range(12):
         first, again = run(name, seed), run(name, seed)
         check(f"{name}: seed {seed} ends well", first.returncode == 0, first.stderr)
-        check(f"{name}: seed {seed} repeats",
-              (first.stdout, first.stderr) == (again.stdout, again.stderr),
-              first.stdout + first.stderr + again.stdout + again.stderr)
+        if repeats:
+            check(f"{name}: seed {seed} repeats",
+                  (first.stdout, first.stderr) == (again.stdout, again.stderr),
+                  first.stdout + first.stderr + again.stdout + again.stderr)
         check(f"{name}: seed {seed} is traced", f"schedule {seed}: " in first.stderr, first.stderr)
         got = first.stdout.split()
         check(f"{name}: seed {seed} loses nothing",
@@ -220,7 +224,9 @@ with tempfile.TemporaryDirectory() as work:
     build("mixed", MIXED)
     mixed("mixed")
     build("mixed_loads", MIXED, LOADS)
-    mixed("mixed_loads")
+    # Not on macOS: which freed block an allocation gets is not repeated there,
+    # and with every load a switch point that changes the run (schedules.md).
+    mixed("mixed_loads", repeats=LINUX)
     # How threads park where there is no futex (macOS).
     build("mixed_cond", MIXED, "-DIRON_SCHED_PARK_COND")
     mixed("mixed_cond")
@@ -259,7 +265,7 @@ with tempfile.TemporaryDirectory() as work:
     build("plain", PLAIN, LOADS)
     seed = first_seed("plain", lambda p: p.stdout != "10\n", 40)
     check("a lost update between a load and a store is found in 40 seeds", seed is not None)
-    if seed is not None:
+    if seed is not None and LINUX:
         check("and found again", run("plain", seed).stdout == run("plain", seed).stdout)
 
     build("socket", SOCKET)
@@ -277,8 +283,11 @@ with tempfile.TemporaryDirectory() as work:
     tsan = "-fsanitize=thread -g -O1"
     options = {"TSAN_OPTIONS": "exitcode=0 atexit_sleep_ms=0"}
     report = "WARNING: ThreadSanitizer: data race"
-    build("plain_tsan", PLAIN, tsan)
-    if report in run("plain_tsan", **options).stderr:
+    # On macOS it sees the condition variables threads park on, so it takes
+    # threads that ran in turn for ordered (schedules.md).
+    if LINUX:
+        build("plain_tsan", PLAIN, tsan)
+    if LINUX and report in run("plain_tsan", **options).stderr:
         hits = sum(report in run("plain_tsan", s, **options).stderr for s in range(10))
         check("the sanitizer reports a race under a schedule", hits >= 8, f"{hits} of 10 seeds")
         build("mixed_tsan", MIXED, tsan)

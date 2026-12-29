@@ -44,6 +44,19 @@ if(NOT WIN32)
     )
     set_tests_properties(test_list_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A JsonStream ends by finish() on every way out and its result is
+    # used, and what a reader lends ends with its next step (#3332): the
+    # marked error on each marked line and nothing else, in every mode.
+    foreach(shapes json_stream_shapes json_lent_shapes)
+        add_test(
+            NAME test_${shapes}
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                    ${CMAKE_BINARY_DIR}/ironc ${shapes}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_${shapes} PROPERTIES
+            LABELS "integration;compile-fail")
+    endforeach()
     # A place declared `T` given to a `var` parameter of type `T?`
     # (#2491): E0217 on each marked line of var_param_optional_place.iron
     # and nothing else, in every mode.

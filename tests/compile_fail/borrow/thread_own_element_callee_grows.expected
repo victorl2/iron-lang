@@ -1,0 +1,1 @@
+error[E0380]: the parallel `for` calls `grow`, which writes the global `G` without a lock

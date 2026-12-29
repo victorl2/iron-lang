@@ -843,10 +843,7 @@ static bool is_builtin_assert_without_msg(Iron_CallExpr *ce) {
 /* ── Find HIR func by name ───────────────────────────────────────────────── */
 
 static IronHIR_Func *find_hir_func(IronHIR_Module *mod, const char *name) {
-    for (int i = 0; i < mod->func_count; i++) {
-        if (strcmp(mod->funcs[i]->name, name) == 0) return mod->funcs[i];
-    }
-    return NULL;
+    return iron_hir_module_find_func(mod, name);
 }
 
 /* ── User function names (#481) ──────────────────────────────────────────
@@ -2984,9 +2981,7 @@ static IronHIR_Expr *try_lower_anon_init_call(IronHIR_LowerCtx *ctx,
 static IronHIR_Expr *make_func_value(IronHIR_LowerCtx *ctx, const char *name,
                                      Iron_Type *type, Iron_Span span) {
     IronHIR_Module *mod = ctx->module;
-    IronHIR_Func *target = NULL;
-    for (int i = 0; i < mod->func_count; i++)
-        if (strcmp(mod->funcs[i]->name, name) == 0) { target = mod->funcs[i]; break; }
+    IronHIR_Func *target = iron_hir_module_find_func(mod, name);
     if (!target) return iron_hir_expr_func_ref(mod, name, type, span);
     size_t nlen = strlen(name) + 9;
     char *thunk = (char *)iron_arena_alloc(mod->arena, nlen, 1);
@@ -3229,20 +3224,16 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
         /* 4. Function reference: check module funcs (a renamed user
          * function by its own HIR name, #481). */
         const char *fn_name = func_ref_hir_name(ctx, id);
-        for (int i = 0; i < mod->func_count; i++) {
-            if (strcmp(mod->funcs[i]->name, fn_name) == 0) {
-                /* A C extern (`extern func`, which has a C name) is a
-                 * value like any other function: the thunk calls it, so
-                 * the call gets the extern argument conversions. A runtime
-                 * stub (extern without a C name) is not called this way. */
-                if (!ctx->lowering_callee && id->resolved_type &&
-                    id->resolved_type->kind == IRON_TYPE_FUNC &&
-                    (!mod->funcs[i]->is_extern || mod->funcs[i]->extern_c_name))
-                    return make_func_value(ctx, fn_name, id->resolved_type, span);
-                return iron_hir_expr_func_ref(mod, fn_name,
-                                              id->resolved_type, span);
-            }
-        }
+        IronHIR_Func *named = iron_hir_module_find_func(mod, fn_name);
+        /* A C extern (`extern func`, which has a C name) is a value like any
+         * other function: the thunk calls it, so the call gets the extern
+         * argument conversions. A runtime stub (extern without a C name) is
+         * not called this way. */
+        if (named && !ctx->lowering_callee && id->resolved_type &&
+            id->resolved_type->kind == IRON_TYPE_FUNC &&
+            (!named->is_extern || named->extern_c_name))
+            return make_func_value(ctx, fn_name, id->resolved_type, span);
+        if (named) return iron_hir_expr_func_ref(mod, fn_name, id->resolved_type, span);
 
         /* 5. Unresolved — emit func_ref as fallback for extern/builtin names */
         return iron_hir_expr_func_ref(mod, fn_name, id->resolved_type, span);
@@ -4713,6 +4704,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
      * already guaranteed every field was written on every exit path before
      * this point, so reading `self` here is safe. */
     if (md->is_init) fn->is_init = true;
+    if (md->is_drop) fn->is_drop = true;
     if (md->is_init && fn->param_count > 0 &&
         fn->params[0].name && strcmp(fn->params[0].name, "self") == 0) {
         /* On the closing `}` (a debugger steps there after the last

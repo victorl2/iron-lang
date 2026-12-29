@@ -35,6 +35,7 @@ static void test_keywords_macros_and_prefixes_are_encoded(void) {
         "while", "xor", "xor_eq",
         "NULL", "errno", "stdin", "stdout", "stderr", "assert", "offsetof",
         "min", "max", "near", "far", "interface", "_WIN32",
+        "linux", "unix", "i386", "WIN32", "INT32_MAX", "ATOMIC_FLAG_INIT",
         "Iron_List", "iron_mem_alloc", "IRON_SITE", "__lambda_0", "_v12",
         "_ref_value"
     };

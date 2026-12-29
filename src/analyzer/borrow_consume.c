@@ -45,6 +45,12 @@
  * in the result. The lambda can then run for as long as the keeper is
  * used.
  *
+ * What is consumed under a condition is consumed on the paths where the
+ * condition held. A later `if` on the same condition selects those paths,
+ * or excludes them: `if first { free a }`, `if not first { use(a) }` is no
+ * use after the free (borrow_conditions.h says which conditions keep their
+ * value between two tests).
+ *
  * A call can end a handle too: a function that awaits or takes a handle
  * in what it is passed (`jobs[i]`, `h.job`) lists the place in its summary
  * (borrow_takes.c) when it does so on every way out, and the call is then
@@ -61,6 +67,7 @@
 
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_conditions.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/types.h"
@@ -141,12 +148,18 @@ typedef struct {
     const Iron_Node  **cond_site;
     uint64_t          *cond_truth;
     uint64_t          *cond_mixed;
+    Iron_PathConditions conds;      /* the conditions followed along a path */
 } Consume;
 
 /* The state: sets of bindings, one after the other. AWAITED: a task
  * handle that was awaited on every path, so its task has ended. COND: on
  * every path a call ended it if its condition binding has the value the
- * call needs; a branch that tests the binding decides which. */
+ * call needs; a branch that tests the binding decides which.
+ *
+ * After the sets, when conditions are followed: one word of the literals
+ * known on this path, then one set per literal, the bindings consumed (SOME
+ * or ALL) only on paths where the literal holds. Of a state in which the
+ * literal is known that is true of every binding. */
 enum { SOME = 0, ALL = 1, CAPTURED = 2, AWAITED = 3, CALL_END = 4, COND = 5, SETS = 6 };
 
 static uint64_t *set_of(const Consume *c, void *state, int which) {
@@ -156,19 +169,31 @@ static bool test(const uint64_t *s, int i) { return (s[i / 64] >> (i % 64)) & 1;
 static void set(uint64_t *s, int i) { s[i / 64] |= (uint64_t)1 << (i % 64); }
 static void clear(uint64_t *s, int i) { s[i / 64] &= ~((uint64_t)1 << (i % 64)); }
 
+/* How many words of a state may say where each binding was consumed. Beyond
+ * the limit it is taken to be consumed on every path. */
+#define CONSUME_CONDITION_WORDS 1024
+
+static uint64_t *path_facts(const Consume *c, void *state) { return set_of(c, state, SETS); }
+static size_t state_words(const Consume *c) {
+    return (size_t)c->words * SETS + iron_path_facts_words(&c->conds, c->words);
+}
+
 static void cs_init(Iron_Flow *f, void *state) {
     Consume *c = (Consume *)iron_flow_ctx(f);
-    memset(state, 0, sizeof(uint64_t) * (size_t)c->words * SETS);
+    memset(state, 0, sizeof(uint64_t) * state_words(c));
 }
 
 static void cs_copy(Iron_Flow *f, void *dst, const void *src) {
     Consume *c = (Consume *)iron_flow_ctx(f);
-    memcpy(dst, src, sizeof(uint64_t) * (size_t)c->words * SETS);
+    memcpy(dst, src, sizeof(uint64_t) * state_words(c));
 }
 
 static bool cs_join(Iron_Flow *f, void *dst, const void *src) {
     Consume *c = (Consume *)iron_flow_ctx(f);
-    bool changed = false;
+    void *from = (void *)src;
+    bool changed = iron_path_facts_join(&c->conds, path_facts(c, dst), path_facts(c, from), c->words,
+                                        set_of(c, dst, SOME), set_of(c, dst, ALL),
+                                        set_of(c, from, SOME), set_of(c, from, ALL));
     for (int which = 0; which < SETS; which++) {
         uint64_t *d = set_of(c, dst, which);
         const uint64_t *s = set_of(c, (void *)src, which);
@@ -829,6 +854,7 @@ static void consume(Iron_Flow *f, void *state, int idx, const Iron_Node *at) {
     }
     set(set_of(c, state, SOME), idx);
     set(set_of(c, state, ALL), idx);
+    iron_path_facts_made(&c->conds, path_facts(c, state), c->words, idx);
     if (kind == K_AWAIT) set(set_of(c, state, AWAITED), idx);
     else clear(set_of(c, state, AWAITED), idx);
     c->site[idx] = at;
@@ -838,6 +864,7 @@ static void cs_declare(Iron_Flow *f, void *state, Iron_FlowBinding b, const Iron
     Consume *c = (Consume *)iron_flow_ctx(f);
     int idx = iron_flow_binding_index(c->table, b);
     if (idx < 0) return;
+    iron_path_facts_declared(&c->conds, path_facts(c, state), c->words, b);
     if (init && (init->kind == IRON_NODE_LAMBDA || init->kind == IRON_NODE_SPAWN))
         hmput(c->holder_of, init, idx);
     if (init && (init->kind == IRON_NODE_CALL || init->kind == IRON_NODE_METHOD_CALL)) {
@@ -925,6 +952,7 @@ static void take_by_call(Iron_Flow *f, void *state, const Site *site) {
      * fact only on paths where the handle has definitely ended. */
     if (!site->conditional) set(set_of(c, state, SOME), idx);
     set(set_of(c, state, ALL), idx);
+    iron_path_facts_made(&c->conds, path_facts(c, state), c->words, idx);
     if (site->kind == K_AWAIT) set(set_of(c, state, AWAITED), idx);
     else clear(set_of(c, state, AWAITED), idx);
     c->site[idx] = site->node;
@@ -943,6 +971,9 @@ static void take_when(Iron_Flow *f, void *state, const Site *site) {
  * the same value are ended here, the others were not touched by them. */
 static void cs_assume(Iron_Flow *f, void *state, const Iron_Node *cond, bool truth) {
     Consume *c = iron_flow_ctx(f);
+    iron_path_facts_hold(&c->conds, path_facts(c, state), c->words,
+                         iron_path_conditions_decided(&c->conds, cond, truth),
+                         set_of(c, state, SOME), set_of(c, state, ALL));
     while (cond && cond->kind == IRON_NODE_UNARY &&
            ((const Iron_UnaryExpr *)cond)->op == (Iron_OpKind)IRON_TOK_NOT) {
         cond = ((const Iron_UnaryExpr *)cond)->operand;
@@ -958,6 +989,7 @@ static void cs_assume(Iron_Flow *f, void *state, const Iron_Node *cond, bool tru
         if (test(c->cond_truth, idx) != truth) continue;
         c->site[idx] = c->cond_site[idx];
         set(set_of(c, state, ALL), idx);
+        iron_path_facts_made(&c->conds, path_facts(c, state), c->words, idx);
         if (kind_at(c, idx) == K_AWAIT) set(set_of(c, state, AWAITED), idx);
         else clear(set_of(c, state, AWAITED), idx);
     }
@@ -1576,7 +1608,9 @@ void iron_borrow_rule_consume(Iron_BorrowFunc *fn, const Iron_BorrowSummaries *s
         memset(c.site, 0, sizeof(void *) * (size_t)n);
         memset(c.capturer, 0, sizeof(void *) * (size_t)n);
         memset(c.reported, 0, sizeof(uint64_t) * (size_t)c.words);
-        Iron_FlowClient client = { &c, sizeof(uint64_t) * (size_t)c.words * SETS,
+        iron_path_conditions_plan(&c.conds, root, c.table);
+        if (iron_path_facts_words(&c.conds, c.words) > CONSUME_CONDITION_WORDS + 1) c.conds.count = 0;
+        Iron_FlowClient client = { &c, sizeof(uint64_t) * state_words(&c),
                                    cs_init, cs_copy, cs_join, cs_declare, cs_expr, cs_stmt,
                                    NULL, cs_closure, NULL, NULL, NULL };
         bool ok = iron_flow_run_assuming(&client, root, arena, cancel_flag, cs_assume);

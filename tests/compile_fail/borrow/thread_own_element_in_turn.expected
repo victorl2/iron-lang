@@ -1,0 +1,2 @@
+error[E0208]: cannot mutate outer variable 'G' in parallel for body: the parallel for around this one runs it in every turn, and the element written is not indexed by 'k'; use mutex for shared state (E0208)
+error[E0380]: the parallel `for` writes the global `G` without a lock

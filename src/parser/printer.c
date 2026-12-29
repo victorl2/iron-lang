@@ -1827,7 +1827,8 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
      * type_name == od->name && is_pub && !is_array_extension && !is_patch_member.
      * Pitfall 4 lock: is_patch_member excludes methods sourced from
      * `pub patch object T { ... }` even when a non-patch `pub object T`
-     * coexists in the same source. Sort alphabetically by method_name for
+     * coexists in the same source, but for the methods of its interfaces.
+     * Sort alphabetically by method_name for
      * diff stability. */
     Iron_MethodDecl **methods = NULL;
     size_t mc = 0, mcap = 0;
@@ -1848,8 +1849,16 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
             continue;
         if (md->is_array_extension) continue;
         /* Pitfall 4: drop patch-sourced methods. A `drop` or `copy` block
-         * a patch gives the object is the object's block all the same. */
-        if (md->is_patch_member && !md->is_drop && !md->is_copy) continue;
+         * a patch gives the object is the object's block all the same. So
+         * is a method of an interface in its `impl` list, whether a patch
+         * writes it or it is the copy of the interface's default
+         * (iface_defaults.c): the archive defines it, and a consumer that
+         * did not see it declared made a copy of the default of its own, a
+         * second definition (#2886). The consumer does make the copies for
+         * the instances of a generic object. */
+        if (md->is_patch_member && !md->is_drop && !md->is_copy &&
+            (od->generic_param_count || !stub_method_implements(od, prog, md->method_name)))
+            continue;
         if (!md->type_name || strcmp(md->type_name, od->name) != 0) continue;
         if (mc == mcap) {
             mcap = mcap ? mcap * 2 : 4;
