@@ -371,6 +371,14 @@ Image LoadImageAnim(const char *fileName, int *frames)
         frameCount = 1;
     }
 
+    // Iron: as LoadImageFromMemory()
+    if ((image.data == NULL) || (image.width < 1) || (image.height < 1) || (frameCount < 1))
+    {
+        RL_FREE(image.data);
+        image = (Image){ 0 };
+        frameCount = 0;
+    }
+
     *frames = frameCount;
     return image;
 }
@@ -409,6 +417,14 @@ Image LoadImageAnimFromMemory(const char *fileType, const unsigned char *fileDat
     {
         image = LoadImageFromMemory(fileType, fileData, dataSize);
         frameCount = 1;
+    }
+
+    // Iron: as LoadImageFromMemory()
+    if ((image.data == NULL) || (image.width < 1) || (image.height < 1) || (frameCount < 1))
+    {
+        RL_FREE(image.data);
+        image = (Image){ 0 };
+        frameCount = 0;
     }
 
     *frames = frameCount;
@@ -511,7 +527,14 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
         if (fileData != NULL)
         {
             qoi_desc desc = { 0 };
-            image.data = qoi_decode(fileData, dataSize, &desc, (int) fileData[12]);
+            // Iron: the number of channels is read by the decoder, which looks at the size first; and a byte of the
+            // file stands for 62 pixels at the most, a header that asks for more than that is not of this file
+            if (dataSize >= QOI_HEADER_SIZE)
+            {
+                unsigned long long width = ((unsigned int)fileData[4] << 24) | (fileData[5] << 16) | (fileData[6] << 8) | fileData[7];
+                unsigned long long height = ((unsigned int)fileData[8] << 24) | (fileData[9] << 16) | (fileData[10] << 8) | fileData[11];
+                if ((height == 0) || (width <= 62ULL*dataSize/height)) image.data = qoi_decode(fileData, dataSize, &desc, 0);
+            }
             image.width = desc.width;
             image.height = desc.height;
             image.format = (desc.channels == 4)? PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 : PIXELFORMAT_UNCOMPRESSED_R8G8B8;
@@ -551,8 +574,19 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
 #endif
     else TRACELOG(LOG_WARNING, "IMAGE: Data format not supported");
 
+    // Iron: a header with a width or a height of 0 is decoded to no pixels
+    if ((image.data != NULL) && ((image.width < 1) || (image.height < 1)))
+    {
+        RL_FREE(image.data);
+        image.data = NULL;
+    }
+
     if (image.data != NULL) TRACELOG(LOG_INFO, "IMAGE: Data loaded successfully (%ix%i | %s | %i mipmaps)", image.width, image.height, rlGetPixelFormatName(image.format), image.mipmaps);
-    else TRACELOG(LOG_WARNING, "IMAGE: Failed to load image data");
+    else
+    {
+        TRACELOG(LOG_WARNING, "IMAGE: Failed to load image data");
+        image = (Image){ 0 };   // Iron: a decoder that fails can have set the size
+    }
 
     return image;
 }

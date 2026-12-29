@@ -1,0 +1,9 @@
+-- #3284: the loop goes over a list, whose elements may be equal.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func main() {
+    val at = [0, 0, 1, 1]
+    for i in at parallel {
+        G[i] = i
+    }
+}
