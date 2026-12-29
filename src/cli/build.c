@@ -63,6 +63,8 @@
 #include <ctype.h>
 #include "cli/iron_import_detect.h"
 #include "cli/build_web.h"
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -1078,6 +1080,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     }
     /* --debug (#312): CodeView at /Od, the Windows form of the -g -O0
      * below; the PDB is requested at the end of the command line. */
+    if (opts.dev) argv_buf[ai++] = "/Od";
     if (opts.debug_info && !opts.release) {
         argv_buf[ai++] = "/Od";
         argv_buf[ai++] = "/Z7";
@@ -1127,6 +1130,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-fno-eliminate-unused-debug-types";
         argv_buf[ai++] = "-fno-omit-frame-pointer";
     }
+    /* --dev (#3514): the same program, compiled faster. */
+    if (opts.dev) argv_buf[ai++] = "-O0";
     /* IRON_CC_FLAGS: extra C compiler flags, after the ones above (so an
      * -O level here wins). For the differential fuzzer (tests/fuzz/
      * cg_fuzz.py), which builds the same program at every -O level, with
@@ -1843,6 +1848,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     } else {
         cc[ci++] = "-O3";
     }
+    if (opts.dev) cc[ci++] = "-O0";
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
     cc[ci++] = resource_inc;
@@ -1969,6 +1975,52 @@ static bool write_build_key(const char *path, const char *key, bool unlinked) {
         return false;
     }
     return true;
+}
+#endif
+
+#ifndef _WIN32
+/* The link of a build whose result is kept (result_cache.h): the command
+ * `argv`, with the program under a name no other build writes and the
+ * linker's own list of the files it read. False when it does not work, with
+ * nothing said and nothing left behind: a linker without --dependency-file
+ * is one reason. The caller then links as always, and the result is not
+ * kept. */
+static bool link_recorded(const char *clang, const char *const *argv, int argc,
+                          const char *output, const IronCcUnit *units, int n) {
+    char made[4200], depfile[4200], dep_flag[4300];
+    const char *args[180];
+    if (argc + 2 > (int)(sizeof(args) / sizeof(args[0])) ||
+        snprintf(made, sizeof(made), "%s.%d.tmp", output, (int)getpid()) >= (int)sizeof(made) ||
+        snprintf(depfile, sizeof(depfile), "%s.%d.d", output, (int)getpid()) >= (int)sizeof(depfile) ||
+        strchr(depfile, ',')) return false;
+    snprintf(dep_flag, sizeof(dep_flag), "-Wl,--dependency-file=%s", depfile);
+    for (int i = 0; i < argc; i++) args[i] = i > 0 && strcmp(argv[i - 1], "-o") == 0 ? made : argv[i];
+    args[argc] = dep_flag;
+    args[argc + 1] = NULL;
+    IronCcCapture cap;
+    if (!iron_cc_capture_open(&cap)) return false;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, cap.fd, STDERR_FILENO);
+    pid_t pid;
+    int status = -1;
+    /* What it reads is recorded below. */
+    bool ok = (posix_spawnp)(&pid, clang, &fa, NULL, (char *const *)args, environ) == 0;
+    posix_spawn_file_actions_destroy(&fa);
+    ok = ok && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (ok) {
+        iron_result_cache_linked(clang, argv, argc, made, units, n, depfile);
+        ok = rename(made, output) == 0;
+    }
+    if (ok) {
+        iron_cc_capture_finish(&cap, false);
+    } else {
+        close(cap.fd);
+        unlink(cap.path);
+        unlink(made);
+    }
+    unlink(depfile);
+    return ok;
 }
 #endif
 
@@ -2282,16 +2334,19 @@ static int invoke_clang(const char *c_file, const char *output,
         }
     }
 
+    bool linked = cc_n > 0 && iron_result_cache_recording() &&
+                  link_recorded(clang_path, argv_buf, ai, output, cc_units, cc_n);
+
     /* The compiler's stderr is captured so a missing SDK or C library can
      * be recognized and explained (prereqs.c). */
     IronCcCapture cap;
-    bool captured = iron_cc_capture_open(&cap);
+    bool captured = !linked && iron_cc_capture_open(&cap);
     posix_spawn_file_actions_t cap_fa;
     posix_spawn_file_actions_init(&cap_fa);
     if (captured) posix_spawn_file_actions_adddup2(&cap_fa, cap.fd, STDERR_FILENO);
     pid_t pid;
-    int status = posix_spawnp(&pid, clang_path, &cap_fa, NULL,
-                               (char *const *)argv_buf, environ);
+    int status = linked ? 0 : posix_spawnp(&pid, clang_path, &cap_fa, NULL,
+                                           (char *const *)argv_buf, environ);
     posix_spawn_file_actions_destroy(&cap_fa);
 
     free_src_list(base_dir, src_i_flag, vendor_i_flag, stdlib_i_flag,
@@ -2316,7 +2371,7 @@ static int invoke_clang(const char *c_file, const char *output,
         free(cc_units);
         return 1;
     }
-    int wait_rc = waitpid(pid, &status, 0);
+    int wait_rc = linked ? 0 : waitpid(pid, &status, 0);
     iron_cc_cache_done(cc_units, cc_n);
     free(cc_units);
     if (wait_rc < 0) {
@@ -2478,7 +2533,9 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     /* Detect "import atomic" and prepend atomic.iron (AtomicInt, AtomicBool). */
-    if (iron_detect_import(source, source_path, "atomic", &detect_arena)) {
+    /* regex_engine.iron names AtomicInt. */
+    if (iron_detect_import(source, source_path, "atomic", &detect_arena) ||
+        iron_detect_import(source, source_path, "regex", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/atomic.iron",
                                 line_markers);
@@ -2632,7 +2689,8 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* `import regex` prepends regex.iron and links its engine (#3291). */
+    /* `import regex` prepends regex.iron and links its engine in C (#3291),
+     * and prepends the engine written in Iron (#3396). */
     s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
     if (s_imports_regex) {
         /* Plain C, but never run there: not offered for the web yet. */
@@ -2643,9 +2701,13 @@ int iron_build(const char *source_path, const char *output_path,
             free(base_dir);
             return 1;
         }
-        stdlib_prepended_lines +=
-            prepend_marked_file(&source, base_dir, "stdlib/regex.iron",
-                                line_markers);
+        static const char *const files[] = {
+            "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
+            "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
+        };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+            stdlib_prepended_lines +=
+                prepend_marked_file(&source, base_dir, files[i], line_markers);
     }
 
     /* `import testing` prepends testing.iron and links iron_testing.c

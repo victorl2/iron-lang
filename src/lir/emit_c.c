@@ -84,6 +84,11 @@ static void emit_spawn_publish_result(Iron_StrBuf *out, EmitCtx *ctx, Iron_Type 
     const char *drop = emit_cell_drop_fn(ctx, ret);
     if (drop && strcmp(drop, "NULL") != 0)
         iron_strbuf_appendf(out, "    _h->drop_result = %s;\n", drop);
+    /* TaskGroup.all asks the other tasks to stop at the first Err (#3348).
+     * The name is the prelude's alone (E0201). */
+    if (ret && ret->kind == IRON_TYPE_ENUM && ret->enu.decl && ret->enu.decl->name &&
+        strcmp(ret->enu.decl->name, "Result") == 0)
+        iron_strbuf_appendf(out, "    _h->failed = _result.tag == %s_TAG_Err;\n", ret_c);
     if (spawn_result_fits_pointer(ret)) {
         iron_strbuf_appendf(out, "    _h->result = (void *)(intptr_t)_result;\n");
         return;
@@ -17643,6 +17648,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
     case IRON_LIR_SPAWN: {
         char pool_name[48];
+        char group_set[96] = "";
+        bool in_group = false;
         const char *pool = NULL;
         /* The task's name as a C string literal, or NULL: a bound spawn
          * hands it to the runtime, which names the task when the system
@@ -17665,12 +17672,19 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
         }
         if (instr->spawn.pool_val != IRON_LIR_VALUE_INVALID) {
+            const Iron_Type *pool_type = emit_value_type(fn, instr->spawn.pool_val);
+            in_group = pool_type && pool_type->kind == IRON_TYPE_OBJECT && pool_type->object.decl &&
+                       strcmp(pool_type->object.decl->name, "TaskGroup") == 0;
+            snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "Iron_Pool *iron__pool_%u = (Iron_Pool *)(", instr->id);
+            iron_strbuf_appendf(sb, in_group ? "IronTaskGroup *%s = (IronTaskGroup *)("
+                                             : "Iron_Pool *%s = (Iron_Pool *)(", pool_name);
             emit_val(sb, instr->spawn.pool_val);   /* a parameter is lent by address (#3096) */
             iron_strbuf_appendf(sb, ".handle);\n");
-            snprintf(pool_name, sizeof(pool_name), "iron__pool_%u", instr->id);
-            pool = pool_name;
+            /* A task of a group runs on a thread of its own. The start
+             * takes the group from the thread, like `awaited` below. */
+            if (in_group) snprintf(group_set, sizeof(group_set), "iron_task_group_next = %s;\n", pool_name);
+            else pool = pool_name;
         }
         /* A task its block always waits for: a write into bytes a running
          * call was lent stops where it is made (#3029). Said right before
@@ -17854,6 +17868,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s", awaited);
                 }
+                if (in_group) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", group_set);
+                }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
                 emit_val(sb, instr->id);
@@ -17875,6 +17893,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 if (awaited) {
                     emit_indent(sb, ind);
                     iron_strbuf_appendf(sb, "%s", awaited);
+                }
+                if (in_group) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "%s", group_set);
                 }
                 emit_indent(sb, ind);
                 if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_Handle *");
@@ -17979,7 +18001,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
 
                 emit_indent(sb, inner);
-                iron_strbuf_appendf(sb, "Iron_pool_submit(%s, %s, _env_%u);\n",
+                if (in_group)
+                    iron_strbuf_appendf(sb, "%s    iron_handle_detach(Iron_handle_create(%s, _env_%u, %s));\n",
+                                        group_set, ff_wrapper, instr->id, iron_strbuf_get(&task_lit));
+                else iron_strbuf_appendf(sb, "Iron_pool_submit(%s, %s, _env_%u);\n",
                     pool ? pool : "Iron_global_pool", ff_wrapper, instr->id);
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "}\n");
@@ -18001,9 +18026,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_free(&ff_call);
                 }
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "Iron_pool_submit(");
-                iron_strbuf_appendf(sb, "%s", pool ? pool : "Iron_global_pool");
-                iron_strbuf_appendf(sb, ", %s, NULL);\n", ffw);
+                if (in_group)
+                    iron_strbuf_appendf(sb, "%s    iron_handle_detach(Iron_handle_create(%s, NULL, %s));\n",
+                                        group_set, ffw, iron_strbuf_get(&task_lit));
+                else iron_strbuf_appendf(sb, "Iron_pool_submit(%s, %s, NULL);\n",
+                                         pool ? pool : "Iron_global_pool", ffw);
             }
         }
         iron_strbuf_free(&task_lit);

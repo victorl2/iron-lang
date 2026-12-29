@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "runtime/iron_runtime.h"
 #include "runtime/iron_sched.h"
 #include "util/os.h"   /* clock_gettime / nanosleep on Windows */
 
@@ -85,6 +86,19 @@ int64_t Iron_time_now_ns(void) {
 void iron_os_sleep_ns(int64_t ns);
 #endif
 void Iron_time_sleep_ns(int64_t ns) {
+    /* A task of a TaskGroup wakes when it is asked to stop (#3348): it waits
+     * for that until the last two milliseconds, which it sleeps. */
+    if (ns > 0 && iron_task_in_group()) {
+        if (iron_task_cancelled()) return;
+        int64_t ms = ns / 1000000;
+        if (ms >= 2) {
+            if (ns > INT64_MAX / 2) ns = INT64_MAX / 2;   /* (146 years) */
+            int64_t due = Iron_time_now_ns() + ns;
+            iron_task_sleep_ms(ms - 1);
+            if (iron_task_cancelled()) return;
+            ns = due - Iron_time_now_ns();
+        }
+    }
     if (iron_sched_sleep_ns(ns)) return;
     if (ns <= 0) return;
 #ifdef _WIN32

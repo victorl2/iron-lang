@@ -453,6 +453,14 @@ objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
 an unwritable cache directory, or a failed compilation) the single clang
 command compiles every source as before.
 
+Above it, `src/cli/result_cache.c` keeps the result of a whole `check`,
+`build` or `test` of a package. Its key and the argument for why a kept
+result cannot be stale are in `src/cli/result_cache.h`. It rests on
+`src/util/io_record.h`: a source of the compiler that reads a file, asks the
+file system or starts a program includes that header last, so the call is
+recorded (`test_command_cache_sources` fails otherwise), and a new flag of
+`ironc` is not cached until it is added to the list in `result_cache.c`.
+
 ---
 
 ## Runtime Library

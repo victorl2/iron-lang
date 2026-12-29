@@ -35,6 +35,8 @@ bool iron_cc_cache_enabled(void) {
     return false;
 #else
     if (s_disabled) return false;
+    const char *all = getenv("IRON_NO_CACHE");
+    if (all && *all && strcmp(all, "0") != 0) return false;
     const char *e = getenv("IRON_NO_C_CACHE");
     return !(e && *e && strcmp(e, "0") != 0);
 #endif
@@ -49,6 +51,16 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
 }
 
 void iron_cc_cache_done(IronCcUnit *units, int n) { (void)units; (void)n; }
+
+bool iron_cc_cache_inputs(const IronCcUnit *units, int n, void (*each)(const char *path)) {
+    (void)units; (void)n; (void)each;
+    return false;
+}
+long long iron_cc_now_ns(void) { return 0; }
+bool iron_cc_unchanged_since(const char *path, long long since) {
+    (void)path; (void)since;
+    return false;
+}
 
 bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char *const *argv,
                              int argc, const char *output, const IronCcUnit *units, int n,
@@ -93,9 +105,28 @@ extern char **environ;
 
 #ifdef __APPLE__
 #define CC_MTIME_NS(st) ((long long)(st).st_mtimespec.tv_nsec)
+#define CC_CTIME_NS(st) ((long long)(st).st_ctimespec.tv_nsec)
 #else
 #define CC_MTIME_NS(st) ((long long)(st).st_mtim.tv_nsec)
+#define CC_CTIME_NS(st) ((long long)(st).st_ctim.tv_nsec)
 #endif
+
+long long iron_cc_now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (long long)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+/* The change time is the one a program cannot set. The kernel stamps it
+ * with a clock that is behind by up to a tick, 10 ms at most, and a file
+ * system without nanoseconds rounds it down to the second. */
+bool iron_cc_unchanged_since(const char *path, long long since) {
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    long long ns = CC_CTIME_NS(st);
+    long long latest = (long long)st.st_ctime * 1000000000 + (ns ? ns + 20000000 : 1000000000);
+    return latest < since;
+}
 
 #define CC_PATH 4400
 #define CC_RETAIN_SECONDS (3 * 24 * 3600)   /* entries unused this long are removed */
@@ -468,6 +499,7 @@ typedef struct {
     int unit;
     pid_t pid;
     bool started, done, failed;
+    long long since;      /* when the compilation began */
     char base[CC_PATH];   /* <dir>/tmp-<pid>-<n>; + .o .d .e */
 } CcJob;
 
@@ -496,6 +528,7 @@ static bool start_job(CcJob *j, const char *clang, const char *const *flags, int
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, efd, STDERR_FILENO);
     posix_spawn_file_actions_addclose(&fa, efd);
+    j->since = iron_cc_now_ns();
     int rc = posix_spawnp(&j->pid, clang, &fa, NULL, (char *const *)argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     close(efd);
@@ -536,6 +569,11 @@ static void publish(const char *dir, const char *ukey, const CcJob *j, IronCcUni
         else arrput(deps, strdup(all[i]));
     }
     free_list(all);
+    /* The digests are of the files as they are now. One that changed since
+     * the compilation began may not be what clang read: the object is this
+     * build's own then, and is not kept. */
+    for (ptrdiff_t i = 0; ok && i < arrlen(deps); i++)
+        ok = iron_cc_unchanged_since(deps[i], j->since);
     char dkey[33];
     if (ok) ok = deps_key(deps, dkey);
     if (ok) {
@@ -935,6 +973,33 @@ bool iron_cc_build_key_known(const char *key_dir, const char *clang, const char 
     return ok;
 }
 
+/* What the compilation of a unit's object read: the manifest beside the
+ * object, true only when it still describes it. `each`, when given, sees
+ * every file before its content is compared. */
+static bool object_deps(const IronCcUnit *u, void (*each)(const char *path), char ***deps) {
+    char mpath[CC_PATH], recorded[33], dkey[33];
+    const char *dash = strrchr(u->obj, '-');
+    size_t stem = dash ? (size_t)(dash - u->obj) : 0;
+    if (u->temporary || !dash || strlen(dash) != 1 + 32 + 2 ||
+        snprintf(mpath, sizeof(mpath), "%.*s.m", (int)stem, u->obj) >= (int)sizeof(mpath) ||
+        !read_manifest(mpath, recorded, deps))
+        return false;
+    for (ptrdiff_t i = 0; each && i < arrlen(*deps); i++) each((*deps)[i]);
+    return deps_key(*deps, dkey) && strncmp(dkey, dash + 1, 32) == 0;
+}
+
+bool iron_cc_cache_inputs(const IronCcUnit *units, int n, void (*each)(const char *path)) {
+    bool ok = true;
+    memo_begin();
+    for (int i = 0; i < n && ok; i++) {
+        char **deps = NULL;
+        ok = object_deps(&units[i], each, &deps);
+        free_list(deps);
+    }
+    memo_end();
+    return ok;
+}
+
 bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char *const *argv,
                               int argc, const char *output, const IronCcUnit *units, int n,
                               char key[33]) {
@@ -946,14 +1011,8 @@ bool iron_cc_build_key_record(const char *key_dir, const char *clang, const char
     /* What each compilation read: the manifest beside the unit's object,
      * taken only when it still describes that object. */
     for (int i = 0; i < n && ok; i++) {
-        char mpath[CC_PATH], recorded[33], dkey[33];
         char **unit_deps = NULL;
-        const char *dash = strrchr(units[i].obj, '-');
-        size_t stem = dash ? (size_t)(dash - units[i].obj) : 0;
-        ok = !units[i].temporary && dash && strlen(dash) == 1 + 32 + 2 &&
-             snprintf(mpath, sizeof(mpath), "%.*s.m", (int)stem, units[i].obj) < (int)sizeof(mpath) &&
-             read_manifest(mpath, recorded, &unit_deps);
-        if (ok) ok = deps_key(unit_deps, dkey) && strncmp(dkey, dash + 1, 32) == 0;
+        ok = object_deps(&units[i], NULL, &unit_deps);
         if (ok) {
             for (ptrdiff_t k = 0; k < arrlen(unit_deps); k++) arrput(deps, unit_deps[k]);
             arrfree(unit_deps);
