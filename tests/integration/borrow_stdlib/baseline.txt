@@ -25,7 +25,7 @@ module kernels/json.iron verified=45 vouched=1 foreign=19
 module kernels/mysql_length.iron verified=6 vouched=0 foreign=0
 module list.iron verified=0 vouched=0 foreign=5
 module log.iron verified=0 vouched=0 foreign=5
-module math.iron verified=3 vouched=0 foreign=21
+module math.iron verified=19 vouched=0 foreign=21
 module ml.iron verified=144 vouched=0 foreign=62
 module ml_autograd.iron verified=48 vouched=0 foreign=27
 module ml_cuda.iron verified=6 vouched=0 foreign=3

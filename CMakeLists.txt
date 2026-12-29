@@ -5147,6 +5147,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_select_kth PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "select_kth OK")
+        # The reductions, the solve and the random streams of math against an
+        # implementation in Python, to the bit, with 1, 2 and 4 threads; and
+        # MRG32k3a as a compatibility fixture (#3271).
+        add_test(NAME test_reproducible
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/reproducible.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_reproducible PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "reproducible OK")
         # Float as text: negative zero keeps its sign, the text of every
         # Float reads back as the same value, to_fixed prints a fixed number
         # of decimals and panics with the Iron line for a negative one (#1820).

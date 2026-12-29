@@ -13042,6 +13042,184 @@ index 9: 10
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+#### 9.4.1 Sums, dot products and a positive-definite solve
+
+A sum of floats depends on the order of the additions, since each one is
+rounded. These functions say which order they use, so that the same input
+gives the same bits on every run and with any number of threads, on one
+target with one toolchain. Nothing is promised about equal bits on
+different processors or from different versions of the compiler.
+
+**The reference order.** `Math.sum(xs: View[Float]) -> Float` starts from
+`0.0` and adds `xs[0]`, then `xs[1]`, and so on to the end.
+`Math.dot(a: View[Float], b: View[Float]) -> Float` starts from `0.0` and
+adds `a[0] * b[0]`, then `a[1] * b[1]`, and so on; each product is rounded
+before it is added.
+
+**The parallel order.** `Math.parallel_sum(xs: [Float], workers: Pool) ->
+Float` and `Math.parallel_dot(a: [Float], b: [Float], workers: Pool) ->
+Float` use the threads of a pool of the caller (section 7.1). The elements
+are cut into parts of 4096 from the start, the last part being what is
+left. Each part is summed in the reference order. Then the first result is
+added to the second, the third to the fourth and so on, a last one without
+a neighbour going up as it is, and this is repeated until one number is
+left. The parts depend on the length alone, so the result is the same with
+one thread as with many. It is a different order from the reference order,
+and for more than 4096 elements the two may differ in the last bits: a
+program picks one and stays with it.
+
+`dot` and `parallel_dot` of two inputs of different lengths are a panic. A
+NaN or an infinity in the input goes through as in any sum.
+
+**The solve.** `Math.cholesky_solve(a: View[Float], b: View[Float]) ->
+Result[[Float], CholeskyError]` gives the `x` of `a * x = b` for a
+symmetric positive-definite matrix `a`, written row after row, with as many
+rows and columns as `b` has elements. Only the diagonal and what lies below
+it are read. The errors are:
+
+- `CholeskyError.Dimensions(entries, n)`: `a` has `entries` elements, which
+  is not `n * n` for the `n` elements of `b`;
+- `CholeskyError.Pivot(row, value)`: the matrix is not positive definite.
+  `row`, counted from 0, is the first whose pivot is not a finite number
+  above zero, and `value` is that pivot. A NaN or an infinity in the part
+  that is read ends here too.
+
+A pivot that is positive and very small is accepted, although the solution
+may then mean little: a program that fits on nearly dependent columns adds
+its own ridge term to the diagonal. The factor is computed row by row and
+each row from the left, `l[i][j] = (a[i][j] - l[i][0] * l[j][0] - l[i][1] *
+l[j][1] - ...) / l[j][j]`, with the square root in place of the division on
+the diagonal; then `l * y = b` is solved from the first row and `l' * x = y`
+from the last, taking away the known terms in ascending order of their
+index. Everything runs on the calling thread.
+
+```iron
+import math
+
+func main() {
+    -- Fit y = w0 + w1 * x on four points.
+    val ones = [1.0, 1.0, 1.0, 1.0]
+    val x = [0.0, 1.0, 2.0, 3.0]
+    val y = [1.0, 3.0, 5.0, 7.0]
+    val a = [Math.dot(ones, ones), Math.dot(ones, x),
+             Math.dot(x, ones), Math.dot(x, x)]
+    match Math.cholesky_solve(a, [Math.dot(ones, y), Math.dot(x, y)]) {
+        Result.Ok(w) -> println("{w[0].to_fixed(6)} {w[1].to_fixed(6)}")
+        Result.Err(e) -> println("no fit")
+    }
+    match Math.cholesky_solve([1.0, 2.0, 2.0, 1.0], [1.0, 1.0]) {
+        Result.Ok(w) -> println("solved")
+        Result.Err(e) -> {
+            match e {
+                CholeskyError.Dimensions(entries, n) -> println("{entries} entries for {n} equations")
+                CholeskyError.Pivot(row, value) -> println("pivot {row} is {value}")
+            }
+        }
+    }
+    -- 10000 elements in parts of 4096: the same with any number of threads.
+    val tenths = fill(10000, 0.1)
+    val one = Pool("one", 1)
+    val four = Pool("four", 4)
+    println("{Math.parallel_sum(tenths, one) == Math.parallel_sum(tenths, four)}")
+    println("{Math.sum([0.1, 0.2, 0.3])} {Math.parallel_dot(x, y, four)}")
+}
+```
+
+```output
+1.000000 2.000000
+pivot 1 is -3
+true
+0.6000000000000001 34
+```
+
+#### 9.4.2 `RandomStream`
+
+`Math.random` draws from one sequence per thread, so what a task draws
+depends on which thread runs it. A `RandomStream` depends on nothing but
+the numbers it is made from: `RandomStream.v1(seed: Int, trial: Int,
+replication: Int)` is the stream of one replication of one trial. A task
+makes the stream of the replication it works on, and draws the same
+numbers whichever thread it runs on and whatever ran before. All three are
+any `Int`. Two streams of one seed that differ in the trial or in the
+replication share no part of their sequence.
+
+| Method | Gives |
+|---|---|
+| `next_uint() -> UInt` | the next word: 64 random bits |
+| `next_float() -> Float` | uniform in `[0, 1)`: the high 53 bits of one word, divided by 2^53 |
+| `next_int(min: Int, max: Int) -> Int` | uniform over the integers from `min` to `max`, both included; `max` below `min` is a panic |
+| `state() -> String` | the stream as a line of text |
+
+A stream is an ordinary value: a copy of it draws the same numbers again.
+Its draws are a computation, so they do not use the `random` capability
+(section 5.11).
+
+**A bounded draw** has no bias: every integer of the range is exactly as
+likely as the others. With `n` integers in the range and `w` the next word,
+the draw is `min + floor(w * n / 2^64)`. A word for which `w * n mod 2^64`
+is less than `2^64 mod n` is passed over and the next one is taken, so a
+draw takes one word, seldom more. A range of one value takes a word too.
+
+**Save and restore.** `state()` gives `iron-random-1`, the seed, the trial,
+the replication and the number of words drawn, separated by one space.
+`RandomStream.restore(text: String) -> Result[RandomStream,
+RandomStateError]` gives the stream that goes on from there. The error is
+`RandomStateError.UnknownVersion(name)` for the state of a version this
+library does not have, and `RandomStateError.Invalid` for a text that
+`state()` does not give.
+
+**The version is part of the promise.** The numbers of `v1` never change: a
+different generator would be another constructor and another name in the
+state. They are the same on every target, since they come from integer
+arithmetic only. `v1` is Philox4x64-10 (Salmon, Moraes, Dror and Shaw,
+*Parallel random numbers: as easy as 1, 2, 3*, 2011) with the key `(seed,
+0)` and the counter `(block, replication, trial, 0)`, `block` counting up
+from 0 and each block giving four words in order; negative numbers are
+taken as their 64 bits. It is fit for simulation, not for secrets: those
+come from `Crypto.random_bytes`. The first words of some streams:
+
+| Seed, trial, replication | First three words |
+|---|---|
+| `0, 0, 0` | `0x16554D9ECA36314C`, `0xDB20FE9D672D0FDC`, `0xD7E772CEE186176B` |
+| `1, 0, 0` | `0xCB7EA744CF19BB4C`, `0xA34EACBE1377D650`, `0xE8DBCE5EB7B8301F` |
+| `42, 1, 0` | `0xC2A29154709DFC27`, `0x177DF75817305560`, `0xB60AF85CF8AB7046` |
+| `42, 1, 1` | `0x778DDF6413FB5939`, `0xD57A554208C0619F`, `0xD0F59040B556330B` |
+| `-1, 2, 3` | `0x5170A028259306FA`, `0x330778C80DFE8581`, `0x07E249C60164226E` |
+
+```iron
+import math
+
+func main() {
+    var s = RandomStream.v1(0, 0, 0)
+    println("{s.next_uint()} {s.next_int(1, 6)} {s.next_float() < 1.0}")
+    val saved = s.state()
+    println(saved)
+    match RandomStream.restore(saved) {
+        Result.Ok(stream) -> {
+            var again = stream
+            println("{again.next_int(1, 1000000) == s.next_int(1, 1000000)}")
+        }
+        Result.Err(e) -> println("not a saved stream")
+    }
+    -- One stream for each replication, whichever thread runs it.
+    var draws = fill(4, 0)
+    for r in range(4) parallel {
+        var stream = RandomStream.v1(42, 1, r)
+        draws[r] = stream.next_int(1, 100)
+    }
+    println("{draws[0]} {draws[1]} {draws[2]} {draws[3]}")
+}
+```
+
+```output
+1609277786247541068 6 true
+iron-random-1 0 0 0 3
+true
+77 47 74 66
+```
+<!-- /unreleased -->
+
 ### 9.5 `io` (import)
 
 Files, directories, paths and the standard streams, as functions on `IO`.

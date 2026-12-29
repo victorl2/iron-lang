@@ -726,7 +726,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | Import | Object | Contents |
 |---|---|---|
 | `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
-| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics<!-- /unreleased --> |
+| `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics. Sums in a stated order: `Math.sum(xs)` and `Math.dot(a, b)` from the left; `Math.parallel_sum(xs, pool)` and `Math.parallel_dot(a, b, pool)` in fixed parts, the same bits with any number of threads (not the bits of `sum` and `dot`). `Math.cholesky_solve(a, b)`, `a` row after row, is a `Result[[Float], CholeskyError]` (`Dimensions(entries, n)`, `Pivot(row, value)`). `RandomStream.v1(seed, trial, replication)`: a stream that is the same whichever task makes it (example below)<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
 | `os` | `OS` | environment (`env`, `env_or`), `trap_shutdown_signals` / `shutdown_signal` (an `Int?`: `null` until a signal arrives), `exit` (a status of 0 to 255, anything else panics), `pid`, `cpu_count` |
@@ -746,6 +746,40 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
 | `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
 | `raylib` | | graphics, input, audio (ships with the compiler) |
+
+<!-- unreleased -->
+Random numbers that must repeat come from a `RandomStream`, not from
+`Math.random`. Make one for each replication, inside the task that uses it:
+it depends on the seed, the trial and the replication only. `next_float()`
+is in `[0, 1)`, `next_int(min, max)` includes both ends, `next_uint()` is 64
+bits; `state()` is a line of text that `RandomStream.restore(text)` takes
+back (a `Result` with a `RandomStateError`). Bind it with `var`.
+
+```iron
+import math
+
+func main() {
+    val workers = Pool("study", 4)
+    var means = fill(8, 0.0)
+    for r in range(8) parallel(workers) {
+        var stream = RandomStream.v1(42, 0, r)
+        var xs: [Float] = []
+        for i in range(100) { xs.push(stream.next_float()) }
+        means[r] = Math.sum(xs) / 100.0
+    }
+    println("{means[0].to_fixed(4)} {means[7].to_fixed(4)}")
+    match Math.cholesky_solve([4.0, 2.0, 2.0, 3.0], [2.0, 1.0]) {
+        Result.Ok(x) -> println("{x[0]} {x[1]}")
+        Result.Err(e) -> println("not positive definite")
+    }
+}
+```
+
+```output
+0.5132 0.4412
+0.5 0
+```
+<!-- /unreleased -->
 
 Strings have methods such as `upper`, `lower`, `trim`, `split`, `contains`,
 `replace`, `starts_with`, `to_int` (a `Result`, see Errors). Strings also

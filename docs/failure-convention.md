@@ -87,7 +87,7 @@ Each table lists the operations of one module that can fail or report absence: t
 |---|---|---|---|---|---|
 | Core types (String, views, lists, Map, Set, scalars, Box, Ptr, Arena, built-ins) | 82 | 77 | 5 | 5 | converted; the 5 borderline rows are left as they are on purpose |
 | IO and FileHandle | 32 | 29 | 3 | 3 | converted |
-| Math | 10 | 9 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
+| Math | 15 | 14 | 1 | 1 | converted; the borderline row (`sign` of NaN) is left as it is on purpose |
 | Time | 30 | 27 | 3 | 3 | converted; the 3 borderline rows are left as they are on purpose; dates, instants and zones were written under the rule (#1818) |
 | OS (process environment) | 6 | 5 | 1 | 1 | converted; the borderline row is left as it is on purpose |
 | Log | 4 | 0 | 4 | 4 | left as it is (each row ignores a failed write to stderr on purpose) |
@@ -111,7 +111,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4024 | 428 | 3596 | 138 | |
+| Total (TLS not added) | 4029 | 433 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -251,9 +251,9 @@ The 3 are borderline (`file_exists`, `is_dir`, `FileHandle.close`). The module i
 
 ### Math (`src/stdlib/math.iron`, `src/stdlib/iron_math.c`)
 
-Fallible operations: 10. Follow the rule: 9. Do not: 1.
+Fallible operations: 15. Follow the rule: 14. Do not: 1.
 
-Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). No function of the module returns a `Result` or a `T?`: nothing here fails for a reason the caller could not have ruled out.
+Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The functions are the C library's and pass NaN and infinity through; the two that draw from a range check it, and a range that cannot be drawn from is a panic that reports the Iron file and line of the call and both bounds (`iron: random_int with max below min`, `iron: random_float with max below min`, `iron: random_float with a bound that is not a finite number`). Two operations return a `Result`, because they fail for what is in the data: `cholesky_solve` and `RandomStream.restore`, with the enums `CholeskyError` and `RandomStateError` (#3271).
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
@@ -261,6 +261,10 @@ Converted (#1875). The 1 is borderline and stays as it is: `sign` of NaN. The fu
 | `readonly func random_int(min: Int, max: Int) -> Int` | Converted (#1875). Panic `iron: random_int with max below min` with the Iron line and both bounds (`iron_panic_random_int_range` in `iron_panic.c`); it used to answer `min`. `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `readonly func random_float(min: Float, max: Float) -> Float` | Converted (#1875). Panic `iron: random_float with max below min`, or `iron: random_float with a bound that is not a finite number` for a NaN or infinite bound, with the Iron line and both bounds (`iron_panic_random_float_range` in `iron_panic.c`); it used to give a value between `max` and `min`, NaN or infinity. The result is in `[min, max]`, also when `max - min` is larger than any `Float` (it used to be infinity then). `max == min` gives `min`. | fine: panic on a broken invariant | unchanged |
 | `static func select_kth(xs: ViewMut[Int], k: Int) -> Int` | New (#3268). Panic `iron: index out of bounds` with the index and the length when `k` is outside `0 ..< xs.len()`, before anything moves; the line it names is that of the check in `math.iron`. | fine: panic on a broken invariant | unchanged |
+| `static func dot(a: View[Float], b: View[Float]) -> Float`, `static func parallel_dot(a: [Float], b: [Float], workers: Pool) -> Float` (2) | New (#3271). Panic `Math.dot: the views have different lengths` (`parallel_dot`: `the lists`). | fine: panic on a broken invariant | unchanged |
+| `static func cholesky_solve(a: View[Float], b: View[Float]) -> Result[[Float], CholeskyError]` | New (#3271). `Err(Dimensions)` when `a` is not square with the side of `b`, `Err(Pivot)` with the row and the pivot when it is not positive definite. | fine: Result | unchanged |
+| `func next_int(min: Int, max: Int) -> Int` of `RandomStream` | New (#3271). Panic `RandomStream.next_int: max is below min`, as `random_int`. | fine: panic on a broken invariant | unchanged |
+| `static func restore(text: String) -> Result[RandomStream, RandomStateError]` of `RandomStream` | New (#3271). `Err(UnknownVersion)` for the state of a version the library does not have, `Err(Invalid)` for a text `state()` does not give. | fine: Result | unchanged |
 | `readonly func sign(x: Float) -> Int` | 0 for NaN, the same value as for 0.0 (`Iron_math_sign` in `iron_math.c`); the manual says so (section 9.4). Left as it is: every other function of the module passes NaN through, and an `Int` has no value to pass it through as. | borderline: NaN reads as a valid sign | unchanged |
 
 ### Time (`src/stdlib/time.iron`, `src/stdlib/time_zones.iron`, `src/stdlib/iron_time.c`): converted
