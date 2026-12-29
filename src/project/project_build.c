@@ -1563,6 +1563,21 @@ int iron_debug_check(const char *self_path) {
     return debugger && dap_ok ? 0 : 1;
 }
 
+/* Whether the C is compiled without optimization: --dev or --no-dev, the
+ * last one given, else `dev` in [build] of iron.toml, which a release or
+ * debug build does not take. */
+static bool dev_build(const IronProject *proj, int argc, char **argv) {
+    int flag = -1;
+    bool other = false;
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (strcmp(argv[i], "--dev") == 0) flag = 1;
+        else if (strcmp(argv[i], "--no-dev") == 0) flag = 0;
+        else if (strcmp(argv[i], "--release") == 0 || strcmp(argv[i], "--debug") == 0) other = true;
+    }
+    if (flag >= 0) return flag == 1;
+    return !other && proj->dev && strcmp(proj->dev, "on") == 0;
+}
+
 static int cmd_build(bool run_after, int argc, char **argv) {
     bool colors = iron_color_init();
 
@@ -1573,7 +1588,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* The flags `iron build --help` and `iron run --help` list (manual
      * 10.4); the ones iron does not act on itself go to ironc as given. */
     static const char *const allowed_build[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--dev", "--no-dev", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
@@ -1583,7 +1598,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--borrow-audit", "--format", "--format=", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
         "--build-manifest-value", "--check-build-manifest=", "--check-build-manifest", NULL };
     static const char *const allowed_run[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--dev", "--no-dev", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
@@ -1633,6 +1648,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
             if (strncmp(argv[i], "--check-", 8) == 0) manifest_check = true;
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&
+                   strcmp(argv[i], "--dev") != 0 && strcmp(argv[i], "--no-dev") != 0 &&
                    strcmp(argv[i], "--debug") != 0 && strcmp(argv[i], "--gdb") != 0 &&
                    strcmp(argv[i], "--lldb") != 0 && strncmp(argv[i], "--target=", 9) != 0 &&
                    strncmp(argv[i], "--borrow-base=", 14) != 0) {
@@ -1895,6 +1911,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
      * native -O2 (and web -Oz -flto) optimization tiers reach the underlying
      * clang -c invocation. Applies to both type=bin and type=lib builds. */
     if (release) path_list_add(&args, "--release");
+    if (dev_build(proj, argc, argv)) path_list_add(&args, "--dev");
     if (debug) path_list_add(&args, "--debug");
     if (!target_cpu) target_cpu = proj->target_cpu;
     if (!simd_mode) simd_mode = proj->simd;
@@ -2147,7 +2164,7 @@ static bool defines_main(const char *path) {
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
-        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
+        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
         "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
@@ -2282,6 +2299,7 @@ static int cmd_test(int argc, char **argv) {
                 args[n++] = "--package-root";
                 args[n++] = proj_dir;
                 for (int i = 0; i < borrow_args.count; i++) args[n++] = borrow_args.items[i];
+                if (dev_build(proj, argc, argv)) args[n++] = "--dev";
                 int common = n;
                 args[n++] = "--packed-source";
                 if (fuzz) { args[n++] = "--fuzz"; args[n++] = (char *)fuzz; }

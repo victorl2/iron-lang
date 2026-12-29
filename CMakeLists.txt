@@ -787,6 +787,7 @@ add_library(ironc_cli OBJECT
     src/cli/build.c
     src/cli/build_manifest.c
     src/cli/borrow_audit.c
+    src/cli/c_units.c
     src/cli/cc_cache.c
     src/cli/result_cache.c
     src/cli/debug_locations.c
@@ -2174,6 +2175,28 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
         TIMEOUT 600
     )
+    # The generated C cut into units (src/cli/c_units.h, #3513): a program of
+    # each directory of the corpus prints the same with the cut forced, and
+    # an edit of a large program compiles one unit.
+    add_test(
+        NAME test_c_units_same_output
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/c_units/same_output.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_c_units_same_output PROPERTIES
+        LABELS "integration"
+        TIMEOUT 3600
+    )
+    add_test(
+        NAME test_c_units_edit
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/c_units/edit_one_unit.py
+                $<TARGET_FILE:iron> $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_c_units_edit PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "edit_one_unit OK"
+        TIMEOUT 3600
+    )
     # The kept results of whole commands (src/cli/result_cache.h, #3515):
     # against fresh ones while a package is edited at random; that every
     # source of the compiler that does I/O is recorded; and what a build
@@ -2199,6 +2222,18 @@ if(NOT WIN32)
     set_tests_properties(test_command_cache_inputs PROPERTIES
         LABELS "integration"
         TIMEOUT 1200
+    )
+    # --dev and `dev` in [build] of iron.toml (#3514).
+    add_test(
+        NAME test_dev_build
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/dev_build.py
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/integration
+    )
+    set_tests_properties(test_dev_build PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "dev_build OK"
+        PROCESSORS 2
+        TIMEOUT 1800
     )
     # The level the C compiler is given: --release no lower than a default
     # build.
@@ -2601,6 +2636,13 @@ if(NOT WIN32)
         set_tests_properties(test_bounded_moved_sweep PROPERTIES
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
+    endif()
+    # The first set lane of a mask of 16 bytes, without its bits (#3519).
+    if(NOT WIN32)
+        add_test(NAME test_first_lane
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/first_lane.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_first_lane PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "first_lane OK")
     endif()
     # The String of an assertion's text is made where it fails (#3520).
     if(NOT WIN32)
@@ -3302,6 +3344,16 @@ if(NOT WIN32)
         set_tests_properties(test_for_view_of_list PROPERTIES
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "for_view_of_list OK")
+    endif()
+    # `pub` on a field changes no verdict of the thread rule and of a loop
+    # over a slice (#2968): each fixture is checked again with it.
+    if(NOT WIN32)
+        add_test(NAME test_pub_field_verdicts
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/pub_field_verdicts.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_pub_field_verdicts PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 2
+            PASS_REGULAR_EXPRESSION "pub_field_verdicts OK")
     endif()
     # A slice whose width the C compiler knows has a check of its own: it
     # takes and refuses the ranges the general one does (#3410).
@@ -4064,6 +4116,15 @@ if(Python3_FOUND)
     set_tests_properties(test_stdlib_elide_parity PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "stdlib_elide_parity OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # A check without the passes only code generation and the reports read
+    # prints what one with all of them does (#3515).
+    add_test(NAME test_check_passes_parity
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_passes_parity.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+    set_tests_properties(test_check_passes_parity PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_passes_parity OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
 endif()
 # The kernel32 functions the Windows bundle ships for C adapters (#1796):
 # the probe imports exactly the listed names and runs under Wine.
@@ -4282,7 +4343,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=LoadDroppedFiles -Wl,--wrap=UnloadDroppedFiles)
     add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims
         ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav ${CMAKE_BINARY_DIR})
-    # Short, damaged and misleading fonts, pictures and sounds (#1972).
+    # Short, damaged and misleading fonts, pictures, sounds and 3D models (#1972, #3495).
     add_executable(test_raylib_assets tests/unit/test_raylib_assets.c)
     target_link_libraries(test_raylib_assets PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_assets COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets)
@@ -7018,6 +7079,12 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_param_pins_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
             PASS_REGULAR_EXPRESSION "view_param_pins_matrix (OK|SKIPPED)")
+        # An element of a list of texts is given to a function where it lies
+        # (#3537).
+        add_test(NAME test_text_in_place
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/text_in_place.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_text_in_place PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 600 PASS_REGULAR_EXPRESSION "text_in_place OK")
         # One place given for two names of a function is E0377 on every
         # build (#3001): what the function views and changes, by how the
         # call writes the one place twice, and near misses that a plain

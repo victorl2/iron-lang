@@ -1928,7 +1928,19 @@ void emit_set_value_names(EmitValueName *names) {
     g_value_names = names;
 }
 
+static _Thread_local EmitValueName *g_place_names;
+
+EmitValueName *emit_set_place_names(EmitValueName *names) {
+    EmitValueName *before = g_place_names;
+    g_place_names = names;
+    return before;
+}
+
 const char *emit_vname(IronLIR_ValueId id) {
+    if (g_place_names) {
+        ptrdiff_t i = hmgeti(g_place_names, id);
+        if (i >= 0) return g_place_names[i].value;
+    }
     if (g_value_names) {
         ptrdiff_t i = hmgeti(g_value_names, id);
         if (i >= 0) return g_value_names[i].value;
@@ -6377,6 +6389,17 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
+/* A stage is in one chain at most, which owns the arguments read for it. */
+void emit_fusion_chains_free(EmitCtx *ctx) {
+    for (ptrdiff_t c = 0; c < arrlen(ctx->fusion_chains); c++) {
+        FusionChain *chain = &ctx->fusion_chains[c];
+        for (ptrdiff_t n = 0; n < arrlen(chain->nodes); n++) arrfree(chain->nodes[n].lambda_args);
+        arrfree(chain->nodes);
+        arrfree(chain->post_drops);
+    }
+    arrfree(ctx->fusion_chains);
+}
+
 void emit_ctx_cleanup(EmitCtx *ctx) {
     /* Free StrBuf sections */
     iron_strbuf_free(&ctx->includes);
@@ -6409,6 +6432,21 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     arrfree(ctx->emitted_boxes);  /* Phase 25 UNCK-01/02 (Plan 25-02) */
     arrfree(ctx->emitted_rc_drops);  /* Phase 26 POL-06 (Plan 26-03) */
     arrfree(ctx->emitted_env_drops); /* Phase 26 OQ-03 (Plan 26-03) */
+    arrfree(ctx->pending_tables);   /* (emptied by the flush of each) */
+    arrfree(ctx->pending_bodies);
+    arrfree(ctx->emitted_mutexes);
+    arrfree(ctx->emitted_channels);
+    arrfree(ctx->emitted_rwlocks);
+    arrfree(ctx->emitted_hashes);
+    arrfree(ctx->emitted_hash_lists);
+    shfree(ctx->emitted_unions);
+    shfree(ctx->emitted_split_structs);
+    shfree(ctx->emitted_mono_list_types);
+    hmfree(ctx->lent_change_sites);
+    hmfree(ctx->lent_param_scans);
+    shfree(ctx->lent_range_types);
+    hmfree(ctx->capture_alias_map);
+    hmfree(ctx->fusion_dead);
     shfree(ctx->mono_registry);
     hmfree(ctx->param_alias_ids);
     hmfree(ctx->phi_hoisted);
@@ -6436,13 +6474,7 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     arrfree(ctx->soa_borrows);
     hmfree(ctx->dyn_fill_sites);
     /* Fusion chain cleanup */
-    if (ctx->fusion_chains) {
-        for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {
-            arrfree(ctx->fusion_chains[fci].nodes);
-            arrfree(ctx->fusion_chains[fci].post_drops);
-        }
-        arrfree(ctx->fusion_chains);
-    }
+    emit_fusion_chains_free(ctx);
     hmfree(ctx->fusion_chain_member);
     hmfree(ctx->fusion_chain_position);
     iron_lir_fusion_safety_free(ctx->fusion_safety);
@@ -6458,6 +6490,9 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->adt_boxed_allocas);
     hmfree(ctx->boxed_early);
     hmfree(ctx->cell_named);
+    hmfree(ctx->texts_in_place);
+    shfree(ctx->text_funcs);
+    iron_lir_shared_change_free(ctx->text_changes);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */

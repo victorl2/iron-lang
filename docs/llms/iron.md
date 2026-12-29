@@ -16,7 +16,10 @@ When older Iron material disagrees with this guide, trust this guide.
   `iron build`, `iron run`, `iron check`, `iron test`, `iron fmt <file>`.
 <!-- unreleased -->
   A command repeated with nothing changed uses its kept result; `--no-cache`
-  (or `IRON_NO_CACHE=1`) does everything again.
+  (or `IRON_NO_CACHE=1`) does everything again. `iron build --dev` (also `run`,
+  `test`; `[build] dev = "on"` in `iron.toml`) compiles the C without
+  optimization: the same program, built faster, running slower. Use it while
+  editing, not to measure speed.
 <!-- /unreleased -->
 - `ironc` compiles single files: `ironc run hello.iron`, `ironc build x.iron`.
   `iron run file.iron` forwards to `ironc`.

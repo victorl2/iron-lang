@@ -243,6 +243,7 @@ static int ironc_command(int argc, char **argv) {
     bool verbose = false;
     bool debug_build = false;
     bool debug_info = false;
+    bool dev = false;
     bool emit_c = false;
     bool test_build = false;
     const char *test_filter = NULL;
@@ -407,6 +408,10 @@ static int ironc_command(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--release") == 0) {
             release = true;
+        } else if (strcmp(argv[i], "--dev") == 0) {
+            dev = true;
+        } else if (strcmp(argv[i], "--no-dev") == 0) {
+            dev = false;
         } else if (strcmp(argv[i], "--offline") == 0) {
             /* No automatic downloads (toolchain.h). */
             iron_downloads_set_offline();
@@ -828,6 +833,12 @@ static int ironc_command(int argc, char **argv) {
         return 1;
     }
 
+    if (dev && release) {
+        fprintf(stderr, "error: --dev and --release exclude each other: --dev compiles the C without "
+                        "optimization\n");
+        return 1;
+    }
+
     if (borrow_entry && (!report_borrow || !borrow_entry[0])) {
         fprintf(stderr, "error: --borrow-entry names the function the entry view of "
                         "--report-borrow starts at: %s check --report-borrow "
@@ -862,6 +873,7 @@ static int ironc_command(int argc, char **argv) {
             .target_cpu     = target_cpu,
             .simd_mode      = simd_mode,
             .release        = release,
+            .dev            = dev,
             .strict_v3      = strict_v3,
             .emit_archive   = emit_archive,
             .pkg_name       = pkg_name_arg,
@@ -910,6 +922,7 @@ static int ironc_command(int argc, char **argv) {
             .target_cpu     = target_cpu,
             .simd_mode      = simd_mode,
             .release        = release,
+            .dev            = dev,
             .strict_v3      = strict_v3,
             .emit_archive   = false,
             .pkg_name       = NULL,
@@ -1001,7 +1014,7 @@ static int ironc_command(int argc, char **argv) {
             char command[1100];
             snprintf(command, sizeof(command), "ironc test %s", path);
             IronTestOpts topts = { test_filter, test_fuzz, test_replay, test_allocations, test_warmup,
-                                   in_package ? "iron test" : command };
+                                   in_package ? "iron test" : command, dev };
             return iron_test_file(path, &topts);
         }
         if (test_fuzz || test_replay || test_allocations) {
@@ -1009,7 +1022,7 @@ static int ironc_command(int argc, char **argv) {
                     test_fuzz ? "--fuzz" : test_replay ? "--replay" : "--allocations");
             return 1;
         }
-        return iron_test(path);
+        return iron_test(path, dev);
     }
 
     /* A short error, as iron gives: the whole help scrolled it away. */
