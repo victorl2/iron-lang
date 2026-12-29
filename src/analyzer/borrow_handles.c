@@ -204,8 +204,9 @@ static void grow(Handles *h, bool *flag) {
     h->changed = true;
 }
 
+/* (a `spawn` that a name is bound to is no expression) */
 static const Iron_Type *type_of(const Iron_Node *e) {
-    return e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+    return e && e->kind != IRON_NODE_SPAWN ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
 }
 
 static const Iron_Type *bare(const Iron_Type *t) {
