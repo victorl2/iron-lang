@@ -379,6 +379,13 @@ TWO = {
                        'pub func outer(a: shared Acc) -> func(Int) -> Void { return hold(a, func(b: shared Acc) { b.v += 1 }) }\n',
                        BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0379'),
     'held_below': (LIBRARY + KEEP, 'pub func fire2() { fire() }\n', BESIDE % ('keep(func() { c.v += 1 })', 'fire2()'), True, 'E0379'),
+    # An instance the upper library makes captures a private type of the lower.
+    # (E0377 is #3851: the stub says that `outer` may change anything.)
+    'private_type_below': (LIBRARY + 'object Pack[T] {\n    var a: T\n    init(a: T) { self.a = a }\n}\n'
+                           'pub func hold[T](x: T, f: func(T) -> Void) -> func(Int) -> Void {\n    val b = shared Pack(x)\n'
+                           '    return func(n: Int) { f(b.a) }\n}\n',
+                           'pub func outer(a: shared Acc) -> func(Int) -> Void { return hold(a, func(b: shared Acc) { b.v += 1 }) }\n',
+                           BESIDE % ('val g = outer(c)', 'g(1)'), True, 'E0377 E0379'),
     'type_below': (LIBRARY, 'pub func mk(a: shared Acc) -> func(Int, Int) -> Void { return func(n: Int, m: Int) { a.v += n } }\n'
                    'pub func pl(k: Int) -> func(Int) -> Void { return func(n: Int) { println("{n + k}") } }\n',
                    BESIDE % ('val g = pl(1)', 'g(1)'), True, 'ok'),
