@@ -10309,8 +10309,10 @@ pub func fwalk(var o: Book) {
 A call is then judged as with the source of the library: `fwalk(book)` is
 `E0377` with the checker on, since its loop runs over the list it changes,
 and a call that gives a function a view of what it frees is `E0377` on every
-build. The form of the items belongs to the compiler and changes with the
-format. A line that cannot be read is an error (`E0382`). A stub of an older
+build. A global of another library, private or not, is written with the
+library that owns it, `extern(NAME)in(PACKAGE)` (borrow format 13), so the
+rule also holds where the view and the change come through different stubs.
+The form of the items belongs to the compiler and changes with the format. A line that cannot be read is an error (`E0382`). A stub of an older
 format has no such line, and those calls are not reported: rebuild the
 library.
 <!-- /unreleased -->
