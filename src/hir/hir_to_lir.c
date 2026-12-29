@@ -1886,12 +1886,8 @@ static bool string_method_reads_values(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *
     int len = snprintf(name, sizeof(name), "string_%s", e->method_call.method);
     bool stub = false;
     if (len > 0 && len < (int)sizeof(name)) {
-        for (int fi = 0; fi < ctx->hir->func_count; fi++) {
-            IronHIR_Func *tf = ctx->hir->funcs[fi];
-            if (!tf || !tf->name || strcmp(tf->name, name) != 0) continue;
-            stub = tf->is_runtime_stub && !tf->is_extern;
-            break;
-        }
+        const IronHIR_Func *tf = iron_hir_module_find_func(ctx->hir, name);
+        stub = tf && tf->is_runtime_stub && !tf->is_extern;
     }
     shput(ctx->string_stub_cache, e->method_call.method, stub);
     return stub;
@@ -5946,12 +5942,7 @@ static bool block_is_terminated(IronLIR_Block *block) {
 
 /* Find a LIR function in the module by name */
 static IronLIR_Func *find_lir_func(IronLIR_Module *module, const char *name) {
-    if (!name) return NULL;
-    for (int i = 0; i < module->func_count; i++) {
-        if (strcmp(module->funcs[i]->name, name) == 0)
-            return module->funcs[i];
-    }
-    return NULL;
+    return iron_lir_module_find_func(module, name);
 }
 
 /* ── CFG helpers (duplicated from lir_optimize.c — static there) ─────────── */
@@ -8944,10 +8935,11 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             expr->call.callee->func_ref.func_name && ctx->hir &&
             strncmp(expr->call.callee->func_ref.func_name, "__", 2) != 0) {
             const char *cal_name = expr->call.callee->func_ref.func_name;
-            for (int fi = 0; fi < ctx->hir->func_count; fi++) {
-                IronHIR_Func *tf = ctx->hir->funcs[fi];
-                if (!tf || !tf->name || tf->is_extern) continue;
-                if (strcmp(tf->name, cal_name) == 0) { callee_hf = tf; break; }
+            for (int fi = iron_hir_module_first_func(ctx->hir, cal_name); fi >= 0;
+                 fi = iron_hir_module_next_func(ctx->hir, fi)) {
+                if (ctx->hir->funcs[fi]->is_extern) continue;
+                callee_hf = ctx->hir->funcs[fi];
+                break;
             }
         }
         bool *by_addr_flags = NULL;
@@ -10458,17 +10450,14 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         Iron_Type *synth_self_type = NULL;
         int tf_param_count = -1;
         if (is_static_call && ctx->hir) {
-            for (int fi = 0; fi < ctx->hir->func_count; fi++) {
-                IronHIR_Func *tf = ctx->hir->funcs[fi];
-                if (!tf || !tf->name) continue;
-                if (strcmp(tf->name, mangled) != 0) continue;
+            IronHIR_Func *tf = iron_hir_module_find_func(ctx->hir, mangled);
+            if (tf) {
                 tf_param_count = tf->param_count;
                 if (tf->param_count > 0 && tf->params[0].name &&
                     strcmp(tf->params[0].name, "self") == 0) {
                     synth_self = true;
                     synth_self_type = tf->params[0].type;
                 }
-                break;
             }
         }
 
@@ -10495,16 +10484,8 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
         bool callee_is_mut_receiver = false;
         IronHIR_Func *callee_tf = NULL;
         if (ctx->hir) {
-            for (int fi = 0; fi < ctx->hir->func_count; fi++) {
-                IronHIR_Func *tf = ctx->hir->funcs[fi];
-                if (!tf || !tf->name) continue;
-                if (strcmp(tf->name, mangled) != 0) continue;
-                callee_tf = tf;
-                if (tf->is_mut_receiver_method) {
-                    callee_is_mut_receiver = true;
-                }
-                break;
-            }
+            callee_tf = iron_hir_module_find_func(ctx->hir, mangled);
+            callee_is_mut_receiver = callee_tf && callee_tf->is_mut_receiver_method;
         }
         if (iface_sig && !callee_is_mut_receiver)
             callee_is_mut_receiver = !(iface_sig->is_readonly || iface_sig->is_pure);
@@ -11556,13 +11537,16 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
             if (!pt && ae) pt = ae->type;
             /* A plain T or null into a T? payload is wrapped like a T? field
              * or argument: the C stored `5` into the Optional's value with
-             * has_value false and failed to compile on null (#598). */
-            av = coerce_to_optional(ctx, av, pt, span);
+             * has_value false and failed to compile on null (#598). As for a
+             * field, a value copied out of a place is fixed up as itself
+             * before it is wrapped (#2827). */
             if (pt && type_is_rc_like(pt)) {
+                av = coerce_to_optional(ctx, av, pt, span);
                 if (!rc_expr_transfers_ownership(ae))
                     emit_rc_retain_for_type(ctx, pt, av, span);
             } else if (pt) {
-                av = copy_for_new_owner(ctx, ae, av, pt, span);
+                av = copy_for_new_owner(ctx, ae, av, copy_type_before_wrap(ae, pt), span);
+                av = coerce_to_optional(ctx, av, pt, span);
             }
             arrput(field_vals, av);
         }
@@ -18541,14 +18525,11 @@ static IronLIR_Func *lower_again_for_keep_move(void *vctx, const IronLIR_Func *o
                                                const char *name) {
     HIR_to_LIR_Ctx *ctx = (HIR_to_LIR_Ctx *)vctx;
     if (!orig || !orig->name || !name || find_lir_func(ctx->lir_module, name)) return NULL;
-    IronHIR_Func *hf = NULL;
-    for (int fi = 0; fi < ctx->hir->func_count; fi++) {
-        IronHIR_Func *f = ctx->hir->funcs[fi];
-        if (!f || !f->name || strcmp(f->name, orig->name) != 0) continue;
-        if (hf) return NULL;   /* two functions of one name: not known which */
-        hf = f;
-    }
-    if (!hf || hf->is_extern || hf->is_runtime_stub || hf->is_library_decl) return NULL;
+    int first = iron_hir_module_first_func(ctx->hir, orig->name);
+    /* Two functions of one name: it is not known which. */
+    if (first < 0 || iron_hir_module_next_func(ctx->hir, first) >= 0) return NULL;
+    IronHIR_Func *hf = ctx->hir->funcs[first];
+    if (hf->is_extern || hf->is_runtime_stub || hf->is_library_decl) return NULL;
     IronHIR_Func *again = iron_arena_alloc(ctx->lir_arena, sizeof(IronHIR_Func),
                                            _Alignof(IronHIR_Func));
     if (!again) return NULL;

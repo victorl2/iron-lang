@@ -667,6 +667,7 @@ static int prepend_ml_ops(char **source_io, const char *base_dir, bool markers) 
 /* iron_os.c: the platform behind the freestanding runtime header (#235);
  * passed to clang with the other runtime sources. */
 static char *s_rt_os = NULL;
+static char *s_rt_alloc_count = NULL;   /* only for `iron test --allocations` */
 /* The encoding codecs (every program) and the crypto module (OpenSSL when
  * the program imports crypto, http or websocket), kept like s_rt_os. */
 static char *s_sl_encoding = NULL;
@@ -866,6 +867,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     *rt_oom_out     = make_path(base_dir, "runtime/iron_oom.c");
     free(s_rt_os);
     s_rt_os         = make_path(base_dir, "runtime/iron_os.c");
+    free(s_rt_alloc_count);
+    s_rt_alloc_count = make_path(base_dir, "runtime/iron_alloc_count.c");
+    if (!s_rt_alloc_count) return 1;
     *rt_fmt_out     = make_path(base_dir, "runtime/iron_fmt.c");
     *rt_heap_track_out = make_path(base_dir, "runtime/iron_heap_track.c");
     *rt_panic_out   = make_path(base_dir, "runtime/iron_panic.c");
@@ -951,6 +955,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     argv_buf[ai++] = clang_path;
     argv_buf[ai++] = "/std:c11";
     argv_buf[ai++] = "/O2";
+    if (opts.count_allocations) argv_buf[ai++] = "-DIRON_COUNT_ALLOCATIONS";
     /* Int overflow wraps (section 10.6): the same -fwrapv the other hosts
      * pass. clang-cl already relaxes strict aliasing, as MSVC does. */
     if (opts.clang_cl_cpu_flag) argv_buf[ai++] = opts.clang_cl_cpu_flag;
@@ -996,6 +1001,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
+    if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_tls) {
@@ -1148,6 +1154,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = IRON_CLI_OPENSSL_INCLUDE_DIR;
 #endif
     }
+    if (opts.count_allocations) argv_buf[ai++] = "-DIRON_COUNT_ALLOCATIONS";
     argv_buf[ai++] = src_i_flag;
     argv_buf[ai++] = vendor_i_flag;
     argv_buf[ai++] = stdlib_i_flag;
@@ -1197,6 +1204,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
+    if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
@@ -1356,6 +1364,7 @@ static void free_src_list(char *base_dir,
     free(rt_threads); free(rt_collect);
     free(rt_netinit); free(rt_oom);
     free(s_rt_os); s_rt_os = NULL;
+    free(s_rt_alloc_count); s_rt_alloc_count = NULL;
     free(s_sl_encoding); s_sl_encoding = NULL;
     free(s_sl_crypto); s_sl_crypto = NULL;
     free(s_sl_json); s_sl_json = NULL;
@@ -1739,6 +1748,8 @@ static bool bundle_native(IronBuildOpts *opts) {
     if (!rt || (opts->use_raylib && !bundle_has_raylib(rt))) return false;
     /* The ml backend is a C++ shared library linked against the SDK. */
     if (opts->use_ml) return false;
+    /* The precompiled runtime does not count. */
+    if (opts->count_allocations) return false;
     opts->cross_target = t;
     if (opts->verbose) fprintf(stderr, "note: linking against the precompiled runtime for %s\n", t->name);
     return true;
@@ -3119,6 +3130,7 @@ int iron_build(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
         /* A library archive defines the initialization its stub declares,
          * named after the package as the stub names it (#1612). */
