@@ -89,7 +89,9 @@ the program orders, though they never ran at the same moment.
 - **Addresses.** The system still loads the program at a random place. A program
   whose behaviour depends on the value of an address is not made repeatable.
   Which freed block an allocation gets does repeat on Linux: a thread that
-  starts or ends is waited for before the next one goes on.
+  starts or ends is waited for before the next one goes on. On macOS it does
+  not, and a program built with every load a switch point may then take
+  another schedule under the same seed.
 - **Weak memory.** Threads run one at a time, so an effect that needs a
   processor to reorder two accesses does not appear. The thread sanitizer
   reports the race behind it.

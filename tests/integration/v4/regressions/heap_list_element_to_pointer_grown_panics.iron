@@ -1,0 +1,20 @@
+-- @expect-panic: list changed while a pointer to one of its elements is in use
+-- An element of a list behind a `heap` handle is lent with the pin of its
+-- list, as an element of any other list (#2798).
+object Holder {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Shelf {
+    var items: [Holder]
+    init() { self.items = [Holder(1), Holder(2)] }
+}
+func after(p: *Holder, f: func() -> Void) -> Int {
+    f()
+    return p.n
+}
+func main() {
+    var h = heap Shelf()
+    println("{after(h.items[0], func() { for i in range(50) { h.items.push(Holder(i)) } })}")
+    free h
+}

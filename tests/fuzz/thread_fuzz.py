@@ -110,7 +110,9 @@ plain, with `--closures`, with `--parallel`, with `--turns` and in a
 default build.
 With `--elements` as well, the lists whose elements the turns of a
 parallel `for` use hold such objects, and each element is reached through
-`get`: the turn's own is `xs.get(q)`.
+`get`: the turn's own is `xs.get(q)`. With `--mapped` too (#2575) each of
+those lists is the value of a map, `xs.get(0).get(q)`; the trees and the
+documented verdicts are the ones without it.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -226,9 +228,9 @@ function, and through a parameter the list is lent for, which a task of
 the function may read under that name. `suite` runs it plain, with
 `--turns --parallel` and with `--wrapped --parallel`.
 
-With `--default` the program is built as conventional code is: `main` has
-no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
-(#2216). Such a build compares the turns of a parallel `for` and reports
+With `--default` the program is checked as a build without the checker
+does: `main` has no `//iron:borrow` and the check is `ironc check
+--borrow-check=off` (#2216). Such a build compares the turns of a parallel `for` and reports
 `E0208`; the other thread checks are those of the checked modes. So only
 a race between two turns of one loop counts (a task a turn starts is in
 the turn): accepted with one is `MISSED`, except where only a check of
@@ -2301,8 +2303,8 @@ CASES = {
     '1830_turn_one_lock': _case(
         ('decl', 'mutex', 'lock', None),
         ('pfor', [('acc', 'guard', 'lock', 'w'), ('acc', 'locked', 'lock', 'w')])),
-    # #1731, not closed: a function given the handle a global holds writes
-    # through it, which is no write of the global.
+    # #1731, closed by #3664: a function given the handle a global holds
+    # writes through it, which is a write of the global.
     '1731_global_handle_argument': _gcase(
         [[('ga', 'cell')]],
         ('spawn', 't', [('acc', 'g:arg', 'ga', 'w')]),
@@ -2329,7 +2331,7 @@ CASES = {
 
 def DEFAULT_BUILD():
     """`--default`: the program has no `//iron:borrow` and is checked with
-    no `--borrow-check`, as conventional code is built."""
+    `--borrow-check=off`: what a build without the checker rejects."""
     return os.environ.get('THREAD_FUZZ_DEFAULT') == '1'
 
 
@@ -2337,7 +2339,7 @@ def check(ironc, path):
     """'accept', 'reject', 'other' or 'ELIDE', and the first error line.
     'ELIDE': the check with the standard library bodies the program cannot
     reach left out (the default, #1288) says other than the whole one."""
-    mode = [] if DEFAULT_BUILD() else ['--borrow-check']
+    mode = ['--borrow-check=off' if DEFAULT_BUILD() else '--borrow-check=on']
     p = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
                        text=True, timeout=120)
     whole = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
@@ -2541,9 +2543,10 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
            if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
           (', own elements of a global list'
            if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') +
+          (', lists that a map holds' if tm.mapped() else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
-          (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
+          (', no marker and --borrow-check=off' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -2558,7 +2561,7 @@ NO_RACE = {'1467_one_thread', 'stored_field_ordered', 'stored_global_ordered', '
            '1829_awaited_then_read', '1763_threadsafe_field_under_lock',
            '1763_unfollowed_first_thread', '2168_awaited_then_written', '1830_turn_readers',
            '1830_turn_own_object', '1830_turn_one_lock', '2175_reads_unwritten'}
-GAPS = {'1731_global_handle_argument': 'docs/dev/BORROW-CHECK.md, #1731'}
+GAPS = {}
 
 
 def cases(ironc, outdir, handles=False):
@@ -2594,9 +2597,9 @@ def cases(ironc, outdir, handles=False):
 # THREAD_FUZZ_* variables the group sets (every other one is unset while it
 # runs), the writing passed to `run`, the last seed (the first is 1) and what
 # fails the group. `plain`: a MISSED, ELIDE or loose program, or more than 20
-# `other`; `split`: those and a SPLIT; `unmarked` (no marker and no
-# `--borrow-check`, #2216): those of `plain` but loose, which the default
-# build is allowed. A new group goes at the end of this list; when
+# `other`; `split`: those and a SPLIT; `unmarked` (no marker and
+# `--borrow-check=off`, #2216): those of `plain` but loose, which a build
+# without the checker is allowed. A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
@@ -2638,7 +2641,7 @@ SUITE = [
     (('VIEWS',), {}, 300, 'plain'),
     (('VIEWS',), {'parallel': True}, 300, 'plain'),
     (('VIEWS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
-    # #2216: the same programs with no marker and no `--borrow-check`.
+    # #2216: the same programs with no marker and `--borrow-check=off`.
     (('DEFAULT',), {'parallel': True}, 300, 'unmarked'),
     (('DEFAULT',), {'handles': True, 'parallel': True}, 300, 'unmarked'),
     # #2214: new objects made by a function.
@@ -2678,11 +2681,15 @@ SUITE = [
     (('OWNED',), {}, 400, 'plain'),
     (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
     (('OWNED', 'WRAPPED'), {'parallel': True}, 200, 'plain'),
+    # #2575: a turn's own element of a list that is the value of a map.
+    (('LENT', 'ELEMENTS', 'MAPPED'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'ELEMENTS', 'MAPPED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
 PART_SEEDS = 2000
+SUITE_ENV += ('MAPPED',)
 
 
 def group_name(group):
@@ -2782,6 +2789,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_TAKES'] = '1'
     if '--lent' in argv:
         os.environ['THREAD_FUZZ_LENT'] = '1'
+    if '--mapped' in argv:
+        os.environ['THREAD_FUZZ_MAPPED'] = '1'
     if '--promised' in argv:
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:

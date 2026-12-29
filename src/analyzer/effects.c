@@ -1,6 +1,7 @@
 /* Transitive effects: the purity tiers and checked capabilities. See
  * effects.h and caps.h. */
 #include "analyzer/effects.h"
+#include "analyzer/may.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -68,7 +69,7 @@ typedef struct {
     EffCaller  *callers;   /* stb_ds */
     bool        foreign;   /* no Iron body */
     bool        is_extern; /* a program's own `extern func` */
-    bool        is_global; /* the initializer of a global */
+    bool        is_initializer; /* a global initializer or a library startup function */
     /* The bound it is checked against. */
     bool        has_bound;
     uint8_t     bound;
@@ -98,6 +99,9 @@ typedef struct {
     /* `lib_type` is no type of the library but a value that may come from
      * it, an interface or a function value, and hold anything. */
     bool        lib_unknown;
+    /* A library type whose stub says its values run blocks, whatever their
+     * capabilities. */
+    const char *lib_blocks;
 } TypeBlocks;
 
 /* A closure of the program that owns values: it ends them (#1776). */
@@ -131,6 +135,7 @@ typedef struct {
     bool                         in_pure;
     bool                         limits;      /* a vendored library has one */
     Iron_MethodIndex            *methods;     /* built when first asked */
+    Iron_May                    *may;         /* NULL: no report asked (may.h) */
 } EffCtx;
 
 /* ── Labels and hints ────────────────────────────────────────────────────── */
@@ -306,6 +311,14 @@ static const char *quoted_bound(EffCtx *c, const char *fmt, const char *text, co
     return iron_arena_strdup(c->arena, buf, strlen(buf));
 }
 
+static void package_bound(EffCtx *c, EffNode *e, uint8_t pkg) {
+    e->has_bound = true;
+    e->bound = pkg;
+    char list[96];
+    e->bound_from = quoted_bound(c, "the package's `caps = \"%s\"`",
+                                 iron_caps_text(pkg, list, sizeof(list)), NULL);
+}
+
 /* Capabilities of a function with no Iron body, and the bound of one with
  * a body. */
 static void settle_decl(EffCtx *c, EffNode *e) {
@@ -342,6 +355,15 @@ static void settle_decl(EffCtx *c, EffNode *e) {
             }
             e->caps = IRON_CAP_ALL;
             return;
+        }
+        /* Unlike a public function, the library's initialization runs
+         * unconditionally, under the consuming package's bound (#3305).
+         * Read its capabilities like any other stub declaration below. */
+        if (d->kind == IRON_NODE_FUNC_DECL &&
+            iron_origin_is_stub_library_init(file, ((const Iron_FuncDecl *)d)->name)) {
+            e->is_initializer = true;
+            uint8_t pkg;
+            if (iron_caps_default_bound(&pkg)) package_bound(c, e, pkg);
         }
         if (stub && (iron_borrow_stub_unreadable(file) ||
                      iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)) {
@@ -383,13 +405,7 @@ static void settle_decl(EffCtx *c, EffNode *e) {
     }
     if (d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->is_test) return;
     uint8_t pkg;
-    if (iron_caps_bound_for_file(file, &pkg)) {
-        e->has_bound = true;
-        e->bound = pkg;
-        char list[96];
-        e->bound_from = quoted_bound(c, "the package's `caps = \"%s\"`",
-                                     iron_caps_text(pkg, list, sizeof(list)), NULL);
-    }
+    if (iron_caps_bound_for_file(file, &pkg)) package_bound(c, e, pkg);
 }
 
 /* Whose code a node is, and the program's limit on it. */
@@ -457,6 +473,8 @@ static void add_edge(EffCtx *c, int to, Iron_Span at, EdgeKind kind) {
     arrput(c->nodes[c->cur].callees, e);
     EffCaller k = { c->cur, (int)arrlen(c->nodes[c->cur].callees) - 1 };
     arrput(c->nodes[to].callers, k);
+    /* (What a `comptime` calls runs in the compiler, not in the program.) */
+    if (c->may && kind != EDGE_BUILD) iron_may_edge(c->may, c->cur, to, at, kind == EDGE_IMPLICIT);
 }
 
 /* A call to `decl`: the function itself, or every implementation of an
@@ -616,13 +634,15 @@ static bool var_arg_is_global(EffCtx *c, Iron_Node *n, const Iron_Node *target) 
 }
 
 /* The capabilities a library type's blocks have, as its stub states. */
-static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
+static uint8_t stub_block_caps(EffCtx *c, const Iron_ObjectDecl *od, bool *has_blocks) {
     const char *file = od->span.filename;
+    if (has_blocks) *has_blocks = true;
     if (iron_borrow_stub_unreadable(file) || iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)
         return IRON_CAP_ALL;
     uint8_t caps = 0;
     bool blocks = false;
     if (read_hint(c, (const Iron_Node *)od, &caps, NULL, &blocks) > 0 && blocks) return caps;
+    if (has_blocks) *has_blocks = false;
     return 0;
 }
 
@@ -693,7 +713,9 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
     #define OBJECT(d, ELEMS) do {                                                          \
         const Iron_ObjectDecl *od_ = (d);                                                  \
         if (iron_origin_is_library_stub(od_->span.filename)) {                             \
-            uint8_t lib_ = stub_block_caps(c, od_);                                        \
+            bool runs_ = false;                                                            \
+            uint8_t lib_ = stub_block_caps(c, od_, &runs_);                                \
+            if (runs_ && !out->lib_blocks) out->lib_blocks = od_->name;                    \
             if (lib_ & ~out->lib) { out->lib_type = od_->name; out->lib_unknown = false; } \
             out->lib |= lib_;                                                              \
         }                                                                                  \
@@ -709,6 +731,7 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
     #define FROM_LIBRARY(name) do {                                                        \
         if (IRON_CAP_ALL & ~out->lib) { out->lib_type = (name); out->lib_unknown = true; } \
         out->lib = IRON_CAP_ALL;                                                           \
+        if (!out->lib_blocks) out->lib_blocks = (name);                                    \
     } while (0)
     HELD(first);
     while (arrlen(todo) > 0) {
@@ -791,7 +814,7 @@ static void type_blocks(EffCtx *c, const Iron_Type *first, TypeBlocks *out) {
 static const TypeBlocks *blocks_of(EffCtx *c, const Iron_Type *t) {
     ptrdiff_t at = hmgeti(c->of_type, t);
     if (at < 0) {
-        TypeBlocks b = { NULL, 0, NULL, false };
+        TypeBlocks b = { NULL, 0, NULL, false, NULL };
         type_blocks(c, t, &b);
         hmput(c->of_type, t, b);
         at = hmgeti(c->of_type, t);
@@ -817,6 +840,12 @@ static bool names_lent_param(const Iron_Node *n, const Iron_Type *t) {
 static void add_blocks(EffCtx *c, const Iron_Type *t, Iron_Span at) {
     const TypeBlocks *b = blocks_of(c, t);
     for (int i = 0; i < (int)arrlen(b->nodes); i++) add_edge(c, b->nodes[i], at, EDGE_IMPLICIT);
+    if (c->may && b->lib_blocks) {
+        char what[256];
+        snprintf(what, sizeof(what), "uses a `%s`, which may run blocks of a library",
+                 b->lib_blocks);
+        iron_may_library(c->may, c->cur, iron_arena_strdup(c->arena, what, strlen(what)), at);
+    }
     if (b->lib) {
         char buf[256];
         snprintf(buf, sizeof(buf), "%s%s", b->lib_unknown ? "library value " : "library type ",
@@ -847,7 +876,11 @@ static void implicit_calls(EffCtx *c, const Iron_Node *n) {
         case IRON_TYPE_FUNC: {
             if (names_lent_param(n, t)) return;
             /* What a closure known by where it is written holds is counted
-             * there, and a function named as a value holds nothing. */
+             * there, and a function named as a value holds nothing. Nor does
+             * a built-in one (`range`), which has no declaration. */
+            const Iron_Symbol *sym =
+                n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+            if (sym && sym->sym_kind == IRON_SYM_FUNCTION && !sym->decl_node) return;
             const Iron_Node *f = iron_borrow_function_value(n);
             if (f && (f->kind == IRON_NODE_LAMBDA || f->kind == IRON_NODE_FUNC_DECL)) return;
             break;
@@ -941,6 +974,11 @@ static bool visit_direct(Iron_Visitor *v, Iron_Node *n) {
         default:
             break;
     }
+    if (c->may)
+        iron_may_node(c->may, c->cur, n,
+                      n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+                              n->kind == IRON_NODE_CONSTRUCT
+                          ? iron_borrow_call_target(c->table, n) : NULL);
     if (c->any_blocks && n->kind >= IRON_NODE_INT_LIT && n->kind <= IRON_NODE_AWAIT)
         implicit_calls(c, n);
     return true;
@@ -1059,7 +1097,7 @@ static void caps_words(char *buf, size_t size, uint8_t caps) {
 static void check_bound(EffCtx *c, int i) {
     EffNode *e = &c->nodes[i];
     uint8_t excess = (uint8_t)(e->caps & ~e->bound & IRON_CAP_ALL);
-    if (!e->has_bound || !excess) return;
+    if (!excess) return;
     /* One error for each call that brings in capabilities the bound does
      * not allow, naming them all. */
     while (excess) {
@@ -1079,15 +1117,18 @@ static void check_bound(EffCtx *c, int i) {
         if (span_seen(c, at)) continue;
         char words[160], chain[640], msg[1024], help[640], list[96];
         caps_words(words, sizeof(words), group);
-        chain_text(c, i, first, chain, sizeof(chain));
+        if (e->foreign)
+            snprintf(chain, sizeof(chain), "the program runs the library's initialization before `main`");
+        else
+            chain_text(c, i, first, chain, sizeof(chain));
         snprintf(msg, sizeof(msg), "%s`%s` may use %s, which %s does not allow: %s",
-                 e->is_global ? "the initializer of " : "", e->label, words,
+                 e->is_initializer ? "the initializer of " : "", e->label, words,
                  e->bound_from ? e->bound_from : "its bound", chain);
         const char *them = (group & (group - 1)) ? "them" : "it";
         iron_caps_text((uint8_t)(e->bound | group), list, sizeof(list));
         /* A global takes no hint: it runs whenever the program starts, so
          * the package is what allows it. */
-        if (e->is_global)
+        if (e->is_initializer)
             snprintf(help, sizeof(help),
                      "do this in a function that `main` calls, or allow %s: `caps = \"%s\"` in the "
                      "package's `iron.toml`", them, list);
@@ -1140,7 +1181,7 @@ static void check_limit(EffCtx *c, int i) {
         snprintf(msg, sizeof(msg),
                  "%s`%s` of the vendored library `%s` %s %s, which the program's `[vendor.%s%s%s] "
                  "caps = \"%s\"` does not allow: %s",
-                 e->is_global ? "the initializer of " : "", e->label, e->library,
+                 e->is_initializer ? "the initializer of " : "", e->label, e->library,
                  first == EFF_BUILD_READ_BIT ? "reads a file while the program is built, and so uses"
                                              : "may use",
                  words, q, e->library, q, iron_caps_text(e->limit, list, sizeof(list)), chain);
@@ -1233,7 +1274,7 @@ static void collect_impls(EffCtx *c, int total) {
  * (borrow_fix.c). Of a library type, what its stub states too. */
 static uint8_t object_block_caps(EffCtx *c, const Iron_ObjectDecl *od) {
     uint8_t caps = 0;
-    if (iron_origin_is_library_stub(od->span.filename)) caps |= stub_block_caps(c, od);
+    if (iron_origin_is_library_stub(od->span.filename)) caps |= stub_block_caps(c, od, NULL);
     ptrdiff_t at = od->name ? shgeti(c->blocks, od->name) : -1;
     for (int i = 0; at >= 0 && i < (int)arrlen(c->blocks[at].value); i++)
         caps |= c->nodes[c->blocks[at].value[i]].caps;
@@ -1257,8 +1298,9 @@ static bool reported_group(const char *file) {
 /* The report lists every function, and the initializers that can do
  * something: most globals are constants. */
 static bool in_report(const EffNode *e) {
+    if (e->foreign && e->is_initializer) return (e->caps & IRON_CAP_ALL) != 0;
     if (!e->body || !reported_group(e->decl->span.filename)) return false;
-    return !e->is_global || (e->caps & IRON_CAP_ALL);
+    return !e->is_initializer || (e->caps & IRON_CAP_ALL);
 }
 
 static int cmp_funcs(const void *a, const void *b) {
@@ -1271,11 +1313,14 @@ static int cmp_funcs(const void *a, const void *b) {
 
 Iron_CapsResult *iron_effects_check(Iron_Program *program,
                                     Iron_Scope *global_scope,
-                                    const struct Iron_BorrowSummaries *calls,
+                                    const struct Iron_BorrowResult *borrow,
                                     Iron_Arena *arena,
                                     Iron_DiagList *diags,
-                                    const _Atomic bool *cancel_flag) {
+                                    const _Atomic bool *cancel_flag,
+                                    struct Iron_MayResult **may) {
     (void)global_scope;
+    const Iron_BorrowSummaries *calls = borrow ? borrow->summaries : NULL;
+    if (may) *may = NULL;
     if (!program || !calls) return NULL;
     EffCtx c;
     memset(&c, 0, sizeof(c));
@@ -1298,7 +1343,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                 memset(&e, 0, sizeof(e));
                 e.decl = d;
                 e.body = init;
-                e.is_global = true;
+                e.is_initializer = true;
                 e.label = decl_label(arena, d);
                 for (int k = 0; k < EFF_BITS; k++) e.via_to[k] = -1;
                 arrput(c.nodes, e);
@@ -1358,6 +1403,14 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         if (c.limits) settle_origin(&c.nodes[i]);
     }
     collect_impls(&c, total);
+    if (may && iron_may_requested()) {
+        c.may = iron_may_new(borrow, arena);
+        for (int i = 0; i < (int)arrlen(c.nodes); i++) {
+            const EffNode *e = &c.nodes[i];
+            iron_may_add(c.may, e->decl, e->label, e->foreign, e->caps,
+                         e->body && reported_group(e->decl->span.filename));
+        }
+    }
 
     /* Direct effects and edges. */
     Iron_Visitor direct = { &c, visit_direct, NULL };
@@ -1369,6 +1422,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         iron_ast_walk(c.nodes[i].body, &direct);
     }
     hmfree(c.cur_edges);
+    if (c.may) *may = iron_may_solve(c.may);
 
     if (c.limits) {
         propagate_all(&c, true);
@@ -1389,6 +1443,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
 
     /* Bounds, the decls' annotations and the report. */
     int reported = 0;
+    uint8_t initializer_caps = 0;
     for (int i = 0; i < (int)arrlen(c.nodes); i++) {
         EffNode *e = &c.nodes[i];
         uint8_t caps = (uint8_t)(e->caps & IRON_CAP_ALL);
@@ -1399,9 +1454,14 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
             ((Iron_MethodDecl *)e->decl)->caps = caps;
             ((Iron_MethodDecl *)e->decl)->caps_known = true;
         }
-        if (e->body) check_bound(&c, i);
+        if (e->has_bound) check_bound(&c, i);
+        /* The archive calls its dependencies' initializers itself. */
+        if (e->is_initializer && (e->foreign || reported_group(e->decl->span.filename)))
+            initializer_caps |= caps;
         if (in_report(e)) reported++;
     }
+    program->initializer_caps = initializer_caps;
+    program->initializer_caps_known = true;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
         /* Every object, those of the standard library and of a library's
@@ -1427,7 +1487,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         memset(f, 0, sizeof(*f));
         f->decl = e->decl;
         f->name = e->label;
-        f->is_initializer = e->is_global;
+        f->is_initializer = e->is_initializer;
         f->file = e->decl->span.filename ? e->decl->span.filename : "";
         f->line = e->decl->span.line;
         f->caps = (uint8_t)(e->caps & IRON_CAP_ALL);
@@ -1467,5 +1527,6 @@ done:
     arrfree(c.hinted);
     arrfree(c.reported);
     if (c.methods) iron_method_index_free(c.methods);
+    iron_may_free(c.may);
     return result;
 }

@@ -1,0 +1,16 @@
+equal 2
+greater 5
+less 3
+greater 5
+less 3
+less or equal 4
+float less 7
+float 6
+float 6
+float less 7
+side 8
+no limit 9
+label 10
+neither 11
+not both 12
+not both 12

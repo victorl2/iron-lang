@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+  #define _GNU_SOURCE 1   /* O_TMPFILE, for the clone of MappedFile.snapshot */
+#endif
 #include "iron_io.h"
 #include "runtime/iron_errors.h"
 #include <limits.h>
@@ -1110,6 +1113,8 @@ int64_t Iron_io__move(Iron_String source, Iron_String destination, bool overwrit
     IRON_MAY_BLOCK
     return io_move(source, destination, overwrite).error;
 }
+
+#include "iron_io_map.h"   /* MappedFile */
 
 /* ── Durable replacement (#3269) ─────────────────────────────────────────
  *
