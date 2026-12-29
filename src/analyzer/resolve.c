@@ -273,7 +273,9 @@ static void emit_cross_module_private(ResolveCtx *ctx,
     if (!msg_copy) iron_oom_abort("resolve.c:emit_cross_module_private msg");
 
     const char *hint;
-    if (!ctx->emitted_first_e0320) {
+    if (iron_origin_is_library_stub(sym->span.filename)) {
+        hint = "use the library's public declarations instead";
+    } else if (!ctx->emitted_first_e0320) {
         hint = "add `pub` to the declaration to expose it across module boundaries\n"
                "note: audit your public surface with: grep -n '^pub ' src/*.iron";
     } else {

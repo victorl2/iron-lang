@@ -1,0 +1,444 @@
+-- min, max, abs, narrow_sat and the reductions of vectors of every width
+-- (#3726): the same as a loop over the lanes, at the ends of the types too.
+
+func uint8_32() -> Int {
+    val some: [UInt8] = [0, 255, 0, 1, 2, 3, 254, 127, 128, 5]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(32, UInt8(0))
+        var b = fill(32, UInt8(0))
+        for i in range(32) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt8, 32].load(a, 0)
+        val w = Simd[UInt8, 32].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        var sum: UInt8 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(32) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func uint8_64() -> Int {
+    val some: [UInt8] = [0, 255, 0, 1, 2, 3, 254, 127, 128, 5]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(64, UInt8(0))
+        var b = fill(64, UInt8(0))
+        for i in range(64) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt8, 64].load(a, 0)
+        val w = Simd[UInt8, 64].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        var sum: UInt8 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(64) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func uint8_128() -> Int {
+    val some: [UInt8] = [0, 255, 0, 1, 2, 3, 254, 127, 128, 5]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(128, UInt8(0))
+        var b = fill(128, UInt8(0))
+        for i in range(128) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt8, 128].load(a, 0)
+        val w = Simd[UInt8, 128].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        var sum: UInt8 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(128) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func int8_32() -> Int {
+    val some: [Int8] = [-128, 127, 0, 1, 2, -127, 126, 63, 64, 5, -1, -2, -64]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(32, Int8(0))
+        var b = fill(32, Int8(0))
+        for i in range(32) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[Int8, 32].load(a, 0)
+        val w = Simd[Int8, 32].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val size = v.abs()
+        var sum: Int8 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(32) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var z = a[i]
+            if z < 0 { z = 0 - z }
+            if size[i] != z { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func int8_16() -> Int {
+    val some: [Int8] = [-128, 127, 0, 1, 2, -127, 126, 63, 64, 5, -1, -2, -64]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(16, Int8(0))
+        var b = fill(16, Int8(0))
+        for i in range(16) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[Int8, 16].load(a, 0)
+        val w = Simd[Int8, 16].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val size = v.abs()
+        var sum: Int8 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(16) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var z = a[i]
+            if z < 0 { z = 0 - z }
+            if size[i] != z { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func uint16_16() -> Int {
+    val some: [UInt16] = [0, 65535, 0, 1, 2, 3, 65534, 32767, 32768, 5, 0, 1, 254, 255, 256, 126, 127, 128]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(16, UInt16(0))
+        var b = fill(16, UInt16(0))
+        for i in range(16) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt16, 16].load(a, 0)
+        val w = Simd[UInt16, 16].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val to_uint8 = v.narrow_sat[Simd[UInt8, 16]]()
+        val to_int8 = v.narrow_sat[Simd[Int8, 16]]()
+        var sum: UInt16 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(16) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var uint8_ = a[i]
+            if uint8_ > 255 { uint8_ = 255 }
+            if to_uint8[i] != UInt8(uint8_) { wrong += 1 }
+            var int8_ = a[i]
+            if int8_ > 127 { int8_ = 127 }
+            if to_int8[i] != Int8(int8_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func int16_32() -> Int {
+    val some: [Int16] = [-32768, 32767, 0, 1, 2, -32767, 32766, 16383, 16384, 5, -1, -2, -16384, -1, 0, 1, 254, 255, 256, -129, -128, -127, 126, 127, 128]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(32, Int16(0))
+        var b = fill(32, Int16(0))
+        for i in range(32) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[Int16, 32].load(a, 0)
+        val w = Simd[Int16, 32].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val size = v.abs()
+        val to_uint8 = v.narrow_sat[Simd[UInt8, 32]]()
+        val to_int8 = v.narrow_sat[Simd[Int8, 32]]()
+        var sum: Int16 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(32) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var z = a[i]
+            if z < 0 { z = 0 - z }
+            if size[i] != z { wrong += 1 }
+            var uint8_ = a[i]
+            if uint8_ < 0 { uint8_ = 0 }
+            if uint8_ > 255 { uint8_ = 255 }
+            if to_uint8[i] != UInt8(uint8_) { wrong += 1 }
+            var int8_ = a[i]
+            if int8_ < -128 { int8_ = -128 }
+            if int8_ > 127 { int8_ = 127 }
+            if to_int8[i] != Int8(int8_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func uint32_8() -> Int {
+    val some: [UInt32] = [0, 4294967295, 0, 1, 2, 3, 4294967294, 2147483647, 2147483648, 5, 32766, 32767, 32768, 0, 1, 254, 255, 256]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(8, UInt32(0))
+        var b = fill(8, UInt32(0))
+        for i in range(8) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt32, 8].load(a, 0)
+        val w = Simd[UInt32, 8].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val to_int16 = v.narrow_sat[Simd[Int16, 8]]()
+        val to_uint8 = v.narrow_sat[Simd[UInt8, 8]]()
+        var sum: UInt32 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(8) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var int16_ = a[i]
+            if int16_ > 32767 { int16_ = 32767 }
+            if to_int16[i] != Int16(int16_) { wrong += 1 }
+            var uint8_ = a[i]
+            if uint8_ > 255 { uint8_ = 255 }
+            if to_uint8[i] != UInt8(uint8_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func int32_16() -> Int {
+    val some: [Int32] = [-2147483648, 2147483647, 0, 1, 2, -2147483647, 2147483646, 1073741823, 1073741824, 5, -1, -2, -1073741824, -1, 0, 1, 65534, 65535, 65536, -129, -128, -127, 126, 127, 128]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(16, Int32(0))
+        var b = fill(16, Int32(0))
+        for i in range(16) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[Int32, 16].load(a, 0)
+        val w = Simd[Int32, 16].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val size = v.abs()
+        val to_uint16 = v.narrow_sat[Simd[UInt16, 16]]()
+        val to_int8 = v.narrow_sat[Simd[Int8, 16]]()
+        var sum: Int32 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(16) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var z = a[i]
+            if z < 0 { z = 0 - z }
+            if size[i] != z { wrong += 1 }
+            var uint16_ = a[i]
+            if uint16_ < 0 { uint16_ = 0 }
+            if uint16_ > 65535 { uint16_ = 65535 }
+            if to_uint16[i] != UInt16(uint16_) { wrong += 1 }
+            var int8_ = a[i]
+            if int8_ < -128 { int8_ = -128 }
+            if int8_ > 127 { int8_ = 127 }
+            if to_int8[i] != Int8(int8_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func int64_4() -> Int {
+    val some: [Int64] = [-9223372036854775807, 9223372036854775807, 0, 1, 2, -9223372036854775806, 9223372036854775806, 4611686018427387903, 4611686018427387904, 5, -1, -2, -4611686018427387904, -2147483649, -2147483648, -2147483647, 2147483646, 2147483647, 2147483648, -1, 0, 1, 4294967294, 4294967295, 4294967296]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(4, Int64(0))
+        var b = fill(4, Int64(0))
+        for i in range(4) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[Int64, 4].load(a, 0)
+        val w = Simd[Int64, 4].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val size = v.abs()
+        val to_int32 = v.narrow_sat[Simd[Int32, 4]]()
+        val to_uint32 = v.narrow_sat[Simd[UInt32, 4]]()
+        var sum: Int64 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(4) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var z = a[i]
+            if z < 0 { z = 0 - z }
+            if size[i] != z { wrong += 1 }
+            var int32_ = a[i]
+            if int32_ < -2147483648 { int32_ = -2147483648 }
+            if int32_ > 2147483647 { int32_ = 2147483647 }
+            if to_int32[i] != Int32(int32_) { wrong += 1 }
+            var uint32_ = a[i]
+            if uint32_ < 0 { uint32_ = 0 }
+            if uint32_ > 4294967295 { uint32_ = 4294967295 }
+            if to_uint32[i] != UInt32(uint32_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func uint64_8() -> Int {
+    val some: [UInt64] = [0, 18446744073709551615, 0, 1, 2, 3, 18446744073709551614, 9223372036854775807, 9223372036854775808, 5, 2147483646, 2147483647, 2147483648, 0, 1, 254, 255, 256]
+    var wrong = 0
+    for turn in range(some.len()) {
+        var a = fill(8, UInt64(0))
+        var b = fill(8, UInt64(0))
+        for i in range(8) {
+            a[i] = some[(i * 7 + turn) % some.len()]
+            b[i] = some[(i * 3 + turn / 2) % some.len()]
+        }
+        val v = Simd[UInt64, 8].load(a, 0)
+        val w = Simd[UInt64, 8].load(b, 0)
+        val least = v.min(w)
+        val most = v.max(w)
+        val to_int32 = v.narrow_sat[Simd[Int32, 8]]()
+        val to_uint8 = v.narrow_sat[Simd[UInt8, 8]]()
+        var sum: UInt64 = 0
+        var low = a[0]
+        var high = a[0]
+        for i in range(8) {
+            sum = sum + a[i]
+            if a[i] < low { low = a[i] }
+            if a[i] > high { high = a[i] }
+            var x = a[i]
+            var y = a[i]
+            if b[i] < x { x = b[i] }
+            if b[i] > y { y = b[i] }
+            if least[i] != x or most[i] != y { wrong += 1 }
+            var int32_ = a[i]
+            if int32_ > 2147483647 { int32_ = 2147483647 }
+            if to_int32[i] != Int32(int32_) { wrong += 1 }
+            var uint8_ = a[i]
+            if uint8_ > 255 { uint8_ = 255 }
+            if to_uint8[i] != UInt8(uint8_) { wrong += 1 }
+        }
+        if v.reduce_add() != sum or v.reduce_min() != low or v.reduce_max() != high { wrong += 1 }
+    }
+    return wrong
+}
+
+func main() {
+    println("uint8_32 {uint8_32()}")
+    println("uint8_64 {uint8_64()}")
+    println("uint8_128 {uint8_128()}")
+    println("int8_32 {int8_32()}")
+    println("int8_16 {int8_16()}")
+    println("uint16_16 {uint16_16()}")
+    println("int16_32 {int16_32()}")
+    println("uint32_8 {uint32_8()}")
+    println("int32_16 {int32_16()}")
+    println("int64_4 {int64_4()}")
+    println("uint64_8 {uint64_8()}")
+    val f = Simd[Float32, 8](Float32(1.5), Float32(-0.0), Float32(-2.5), Float32(3.0), Float32(0.0), Float32(-7.0), Float32(8.0), Float32(0.25))
+    println("{f.abs()[1]} {f.abs()[5]} {f.min(Simd[Float32, 8].splat(1.0))[6]} {f.reduce_add()} {f.reduce_min()} {f.reduce_max()}")
+}

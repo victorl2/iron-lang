@@ -1,0 +1,20 @@
+-- A vector of 32 bytes crosses a call only between functions with the same
+-- list of processors (#3718).
+func plain(v: Simd[UInt8, 32]) -> UInt8 { return v[0] }
+
+//iron:multiversion=x86-64-v3
+func v3(v: Simd[UInt8, 32]) -> UInt8 { return v[0] }
+
+//iron:multiversion=x86-64-v3,x86-64-v2
+func both(input: Bytes) -> UInt8 {
+    val v = Simd[UInt8, 32].load(input, 0)
+    return plain(v) + v3(v)
+}
+
+func apply(f: func(Simd[UInt8, 32]) -> UInt8) -> UInt8 { return f(Simd[UInt8, 32].zero()) }
+
+func main() {
+    println("{both("abcdefghijklmnopqrstuvwxyzabcdefgh")}")
+    println("{v3(Simd[UInt8, 32].zero())}")
+    println("{apply(v3)}")
+}
