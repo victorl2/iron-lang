@@ -54,6 +54,7 @@ enum ImageError {
 -- The formats this library reads and writes.
 enum ImageFormat {
     Png,
+    Jpeg,
 }
 
 -- What the header of a file says. `layout` is the one that keeps every
@@ -63,6 +64,11 @@ object ImageInfo {
     val width: Int
     val height: Int
     val layout: PixelLayout
+    -- How the picture has to be turned to be upright, as the EXIF data of a
+    -- camera says it: 1 is not at all, 3 half a turn, 6 a quarter to the
+    -- right and 8 to the left; 2, 4, 5 and 7 are the same in a mirror. The
+    -- pixels are given as they are in the file.
+    val orientation: Int
 }
 
 -- The largest picture a program is ready to read. They are compared with the
@@ -174,6 +180,35 @@ patch object Bitmap {
         }
         return ""
     }
+}
+
+-- The orientation in EXIF data, or 1.
+func __image_orientation(tiff: Bytes) -> Int {
+    if tiff.len() < 8 { return 1 }
+    val little = tiff[0] == 73 and tiff[1] == 73
+    if not little and not (tiff[0] == 77 and tiff[1] == 77) { return 1 }
+    if __image_tiff(tiff, 2, 2, little) != 42 { return 1 }
+    val at = __image_tiff(tiff, 4, 4, little)
+    for i in range(__image_tiff(tiff, at, 2, little)) {
+        val entry = at + 2 + 12 * i
+        if entry + 12 > tiff.len() { return 1 }
+        if __image_tiff(tiff, entry, 2, little) == 0x0112 {
+            val value = __image_tiff(tiff, entry + 8, 2, little)
+            if __image_tiff(tiff, entry + 2, 2, little) == 3 and value >= 1 and value <= 8 { return value }
+            return 1
+        }
+    }
+    return 1
+}
+
+-- A number of `size` bytes; 0 when it is not inside the data.
+func __image_tiff(tiff: Bytes, at: Int, size: Int, little: Bool) -> Int {
+    if at + size > tiff.len() { return 0 }
+    var value = 0
+    for i in range(size) {
+        if little { value |= Int(tiff[at + i]) << (8 * i) } else { value = value << 8 | Int(tiff[at + i]) }
+    }
+    return value
 }
 
 func __image_check_size(width: Int, height: Int) {
