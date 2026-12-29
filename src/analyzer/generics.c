@@ -536,6 +536,20 @@ bool iron_generics_library_implementor(const Iron_ObjectDecl *od, const char *if
 
 static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena,
                            Iron_DiagList *diags) {
+    /* An interface's tag set and an inferred global can require a concrete
+     * object in the stub. Reuse only an instance from this very stub: a
+     * user declaration with the same mangled name is still a duplicate. */
+    if (gi->decl->kind == IRON_NODE_OBJECT_DECL &&
+        iron_origin_is_library_stub(gi->decl->span.filename)) {
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *d = program->decls[i];
+            if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+            Iron_ObjectDecl *o = (Iron_ObjectDecl *)d;
+            if (o->is_generic_instance && !o->is_patch && o->name && o->span.filename &&
+                !strcmp(o->span.filename, gi->decl->span.filename) && !strcmp(o->name, gi->mangled))
+                return 0;
+        }
+    }
     /* Print the template (for an object, together with its methods and
      * patches, which the printer folds back into the object body). */
     Iron_Program tmp;
@@ -620,6 +634,9 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
     for (int i = 0; i < sub->decl_count; i++) {
         Iron_Node *d = sub->decls[i];
         if (!d) continue;
+        if (d->kind == IRON_NODE_OBJECT_DECL) ((Iron_ObjectDecl *)d)->is_generic_instance = true;
+        if (d->kind == IRON_NODE_FUNC_DECL) ((Iron_FuncDecl *)d)->is_generic_instance = true;
+        if (d->kind == IRON_NODE_METHOD_DECL) ((Iron_MethodDecl *)d)->is_generic_instance = true;
         Iron_Node *t = template_of(program, gi, d);
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
