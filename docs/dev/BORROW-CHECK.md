@@ -4047,6 +4047,75 @@ and states the rule of a default build (`turn_default_verdict`,
 whose turns do not race and that the rule accepts is `NARROW`, a failure
 like `MISSED`.
 
+### The turn's own element of a global list (#3284)
+
+The task's reading of a global asks one thing of a write: is the global a
+lock. So `G[i] = i * i` in a parallel `for` over a range was `E0380` in the
+checked modes for a global list and accepted for a local one, though the
+turns do to both the same.
+
+**What already holds, for both.** `check_turn_elements` (concurrency.c,
+every build) holds the body to the element: once a turn writes `xs[i]`, any
+other use of `xs` in the body is `E0208` except `xs[i]`, `xs.len()` and what
+is provably another list. The root may be a global. `turn_facts` does the
+same for a list that the function has under two names (`work(G)`).
+
+**What a global adds** is ways to it that do not go through the body.
+`own_element_globals` runs at a parallel `for` over a range that is in no
+task and whose turns are compared (`check_turns`), and puts the global into
+`Ctx.turn_owned` when none is there; `report_global` then passes over the
+uses the statements of the body make of it, and marks nothing as reported.
+
+1. *Code the turns run.* The body is read as `turn_globals` reads it
+   (`turn_read`, one function for both), with `TurnPass.reach_only`: a lock
+   does not matter, and `ordered` means that something is not in view (no
+   summary or an incomplete one, `runs_unknown`, `unfollowed_call`, a global
+   the summary does not name, a method with no one target). That, or a
+   finding for the global (a callee, a block or a lambda bound outside that
+   writes or reads it), leaves the loop to the old rule. Everything a
+   callee does is reported by the task's reading as before.
+2. *A task elsewhere that names the global, or runs a function that does.*
+   Nothing is asked here: the write in the loop is in `Ctx.written`, so a
+   read by any task is `E0380` where the task is, and so is a write. A
+   function that has the loop lists the global as written, so a task, a
+   turn of another loop or a `threadsafe func` that runs it is reported
+   there. The loop itself in a task keeps the old rule (`Ctx.tasks` must be
+   empty).
+3. *Another name.* A task may be given a checked pointer or a list for as
+   long as it is awaited, and neither shows the global. `collect_aliased`
+   reads the program once, as `build_written` does and only when a loop
+   gets this far, and lists each global with a use that may outlive the
+   statement it is in, or be in force while a function that writes the
+   global runs. The uses that are neither are listed in the comment at
+   `NameScan`; anything else counts, so a form nobody thought of is an
+   over-rejection. The first place is the related note of the `E0380`.
+
+The type must be `type_inert`: two elements that hold handles may share an
+object, and a function value hides what it reaches.
+
+**The cache.** Whether a global has another name is a fact of the whole
+program, as who writes it is, so it is part of the same number
+(`iron_borrow_global_writes_hash`), which keys every function that starts a
+task (`borrow_cache_stale.sh`).
+
+**The model.** `thread_fuzz.py --owned`, a stream of its own: the loop in
+`main` or in a function, beside a use of the list by the turns, a task or
+the first thread, by name, through a function, or through a parameter it is
+lent for while the function that has the loop runs. `_turn_owned`
+(thread_model.py) states the rule.
+
+**Not accepted, though correct.** A list of handles; a list whose element
+in place is given a name anywhere in the program where the scan cannot see
+that it ends; a function given the loop variable (`set(i)`), which E0380
+rejects in every build (#2325); a loop inside a task, whatever runs beside
+it. `parallel_for_globals_ordered.iron` stays in `rejections.txt`: its
+other loops write a global under a lock that is another global.
+
+**Not covered.** A write of the global by the thread that has lent it to a
+task (`val p: *Board = B`, a task that reads `p.xs[0]`, `B.xs[0] = 1`
+before the `await`) is accepted, with a local too (#3494). It was before;
+the rule above only takes care not to add the loop to it.
+
 ### Two names of one list across a call (#1765)
 
 B3 knows one list by its name: a binding and a path of fields. Inside one
