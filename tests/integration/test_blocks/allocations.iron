@@ -1,0 +1,148 @@
+-- What `iron test --allocations` reports (#3270): a decoder that writes into
+-- lists made before, one that splits its line, and the kinds of cost that are
+-- kept apart. allocations_test.py reads the reports; its marks are the
+-- comments at the ends of lines.
+import io
+import testing
+
+object Bar {
+    var open: Int
+    var close: Int
+    var volume: Int
+
+    init(open: Int, close: Int, volume: Int) {
+        self.open = open
+        self.close = close
+        self.volume = volume
+    }
+}
+
+object Window {
+    var closes: [Int]
+    var next: Int
+
+    init(size: Int) {
+        self.closes = fill(size, 0)
+        self.next = 0
+    }
+}
+
+func read_int(line: Bytes, var at: Int) -> Int {
+    var n = 0
+    while at < line.len() and line[at] != 44 {
+        n = n * 10 + Int(line[at]) - 48
+        at += 1
+    }
+    at += 1
+    return n
+}
+
+-- Allocates nothing: the bar and the window exist already.
+func decode_into(line: Bytes, var bar: Bar, var window: Window) {
+    var at = 0
+    bar.open = read_int(line, at)
+    bar.close = read_int(line, at)
+    bar.volume = read_int(line, at)
+    window.closes[window.next % window.closes.len()] = bar.close
+    window.next += 1
+}
+
+func decode_split(line: String) -> [Int] {
+    var out: [Int] = []
+    for part in line.split(",") {          -- parts
+        out.push(part.to_int_or(0))        -- first push
+    }
+    return out
+}
+
+-- What a line held. Its value is copied without a word in the source.
+enum Fields { None, Ints([Int]) }
+
+object Message {
+    val id: Int
+    val fields: Fields
+}
+
+func count(m: Message) -> Int {
+    val kept = m                           -- hidden copy
+    match kept.fields {
+        Fields.Ints(xs) -> { return xs.len() }
+        else -> { return 0 }
+    }
+}
+
+test "preallocated" {
+    val line = "101,102,5000"
+    var bar = Bar(0, 0, 0)
+    var window = Window(16)
+    for i in range(100) {
+        Region.begin("decode")
+        decode_into(line.bytes(), bar, window)
+        Region.end("decode")
+    }
+    assert(bar.close == 102)
+}
+
+test "splitting" {
+    var total = 0
+    for i in range(11) {
+        Region.begin("split")
+        val m = Message(i, Fields.Ints(decode_split("101,102,5000")))
+        total += count(m)
+        Region.end("split")
+    }
+    assert(total == 33)
+}
+
+test "growing" {
+    for i in range(3) {
+        Region.begin("outer")
+        var xs: [Int] = []
+        Region.begin("inner")
+        for k in range(20) { xs.push(k) }  -- grows
+        Region.end("inner")
+        Region.end("outer")
+        assert(xs.len() == 20)
+    }
+}
+
+test "arena" {
+    val scratch = Arena(65536)
+    for i in range(3) {
+        Region.begin("scratch")
+        val bar = heap(in: scratch) Bar(i, i, i)   -- arena
+        assert(bar.open == i)
+        Region.end("scratch")
+    }
+}
+
+test "other thread" {
+    for i in range(3) {
+        Region.begin("with a task")
+        val h = spawn("worker") { return decode_split("1,2,3").len() }
+        val n = await h
+        assert(n == 3)
+        Region.end("with a task")
+    }
+}
+
+-- The C library allocates what it needs to open a file.
+test "foreign" {
+    for i in range(3) {
+        Region.begin("open")
+        val text = IO.read_file("no such file")
+        Region.end("open")
+        assert(not text.is_ok())
+    }
+}
+
+test "only warm-up" {
+    Region.begin("once")
+    val xs = decode_split("1,2")
+    Region.end("once")
+    assert(xs.len() == 2)
+}
+
+test "no region" {
+    assert(decode_split("1,2").len() == 2)
+}
