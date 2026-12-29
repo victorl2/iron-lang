@@ -8616,6 +8616,18 @@ static const Iron_Type *emit_lent_place_type(IronLIR_Func *fn, IronLIR_ValueId v
     return t ? t : emit_get_value_type(fn, v);
 }
 
+/* The list of lanes of a Simd.shuffle when each of them is a number here,
+ * NULL otherwise. */
+static const IronLIR_Instr *emit_shuffle_constants(IronLIR_Func *fn, IronLIR_ValueId list) {
+    const IronLIR_Instr *d = emit_def_instr(fn, list);
+    if (!d || d->kind != IRON_LIR_ARRAY_LIT || d->array_lit.element_count <= 0) return NULL;
+    for (int i = 0; i < d->array_lit.element_count; i++) {
+        const IronLIR_Instr *lane = emit_def_instr(fn, d->array_lit.elements[i]);
+        if (!lane || lane->kind != IRON_LIR_CONST_INT) return NULL;
+    }
+    return d;
+}
+
 /* The elements of the list `lv` are written: the one at `index`, or any
  * of them (IRON_LIR_VALUE_INVALID). The element is asked about where it
  * lies, so one that was added within the capacity after the operation
@@ -15160,6 +15172,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
 
         bool has_env_arg = false;  /* set true when closure .env is emitted as first arg */
+        const IronLIR_Instr *shuffle_lanes = NULL;  /* the list, when the lanes are written in the call */
         EmitDebugListCall dbg_list = { 0 };
         if (g_emit_line_directives && instr->call.self_by_addr && !instr->call.func_decl)
             dbg_list.method = emit_debug_list_method(fn, ctx, instr, &dbg_list.split);
@@ -15194,6 +15207,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     while (lt && (lt->kind == IRON_TYPE_PTR || lt->kind == IRON_TYPE_RC))
                         lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
                     if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
+                }
+                if (strcmp(c_name, "iron_t_simd_shuffle") == 0 && instr->call.arg_count == 3) {
+                    shuffle_lanes = emit_shuffle_constants(fn, instr->call.args[2]);
+                    if (shuffle_lanes) c_name = "iron_t_simd_shuffle_lanes";
                 }
                 iron_strbuf_appendf(sb, "%s%s(", c_name, entry);
                 emitted_direct = true;
@@ -15388,6 +15405,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             first_arg = false;
         }
         for (int i = 0; i < instr->call.arg_count; i++) {
+            if (i == 2 && shuffle_lanes) {
+                for (int k = 0; k < shuffle_lanes->array_lit.element_count; k++)
+                    iron_strbuf_appendf(sb, ", %lld", (long long)emit_def_instr(
+                        fn, shuffle_lanes->array_lit.elements[k])->const_int.value);
+                continue;
+            }
             if (i > 0 && i <= 2) dbg_list.arg_end[i - 1] = sb->len;
             if (!first_arg) iron_strbuf_appendf(sb, ", ");
             first_arg = false;

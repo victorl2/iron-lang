@@ -580,6 +580,18 @@ static inline __attribute__((always_inline)) int64_t iron_simd_first_mark(uint64
 #define iron_t_simd_shuffle(T, a, b, ...) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); __auto_type _idx = (__VA_ARGS__); T _out; \
     int _n = IRON_SIMD_LANES(_av); for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) { int _j = _idx.data[_i]; \
         IRON_SIMD_AT(_out, _i) = _j < _n ? IRON_SIMD_AT(_av, _j) : IRON_SIMD_AT(_bv, _j - _n); } _out; })
+/* The same with the lanes written in the call, as emit_c.c does when it knows
+ * them: Clang unrolls the loop above for few lanes only, and then takes the
+ * lanes of a wide vector one at a time through memory. */
+#ifdef IRON_SIMD_SCALAR
+#define iron_t_simd_shuffle_lanes(T, a, b, ...) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); T _out; \
+    static const uint8_t _idx[] = {__VA_ARGS__}; \
+    int _n = IRON_SIMD_LANES(_av); for (int _i = 0; _i < IRON_SIMD_LANES(_out); _i++) { int _j = _idx[_i]; \
+        IRON_SIMD_AT(_out, _i) = _j < _n ? IRON_SIMD_AT(_av, _j) : IRON_SIMD_AT(_bv, _j - _n); } _out; })
+#else
+#define iron_t_simd_shuffle_lanes(T, a, b, ...) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); \
+    (T)__builtin_shufflevector(_av, _bv, __VA_ARGS__); })
+#endif
 
 typedef struct { uint64_t high, low; } Iron_SimdProduct;
 static inline Iron_SimdProduct iron_simd_product_portable(uint64_t a, uint64_t b) {
