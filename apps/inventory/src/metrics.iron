@@ -86,10 +86,8 @@ func bucket_index(us: Int) -> Int {
     return BUCKET_COUNT - 1
 }
 
--- One set of counters. Every serving thread has its own (a shard), so the
--- hot path takes an uncontended lock; GET /metrics adds the shards up.
-pub object Metrics {
-    val lock: Mutex[Int]
+-- One set of counters: a shard's own, or the sum of them.
+object Counters {
     var requests: [Int]       -- ROUTE_COUNT x STATUS_COUNT
     var latency: [Int]        -- ROUTE_COUNT x BUCKET_COUNT
     var latency_sum_us: [Int] -- ROUTE_COUNT
@@ -101,8 +99,7 @@ pub object Metrics {
     var cache_misses: Int
     var db_errors: Int
 
-    pub init() {
-        self.lock = Mutex(0)
+    init() {
         self.requests = fill(ROUTE_COUNT * STATUS_COUNT, 0)
         self.latency = fill(ROUTE_COUNT * BUCKET_COUNT, 0)
         self.latency_sum_us = fill(ROUTE_COUNT, 0)
@@ -115,47 +112,8 @@ pub object Metrics {
         self.db_errors = 0
     }
 
-    pub func request_finished(r: Route, status: Int, us: Int) {
-        val route = route_index(r)
-        val g = self.lock.lock()
-        self.requests[route * STATUS_COUNT + status_index(status)] += 1
-        self.latency[route * BUCKET_COUNT + bucket_index(us)] += 1
-        self.latency_sum_us[route] += us
-    }
-
-    -- outcome: 0 ok, 1 http error, 2 transport error, 3 malformed, 4 breaker open
-    pub func upstream_call(outcome: Int, us: Int) {
-        val g = self.lock.lock()
-        self.upstream[outcome] += 1
-        if outcome != 4 {
-            self.upstream_latency[bucket_index(us)] += 1
-            self.upstream_latency_sum_us += us
-        }
-    }
-
-    -- kind: 0 fresh hit, 1 stale hit, 2 miss, -1 nothing to record
-    pub func cache_lookup(kind: Int) {
-        if kind < 0 {
-            return
-        }
-        val g = self.lock.lock()
-        if kind == 0 {
-            self.cache_hits += 1
-        } elif kind == 1 {
-            self.cache_stale += 1
-        } else {
-            self.cache_misses += 1
-        }
-    }
-
-    pub func db_error() {
-        val g = self.lock.lock()
-        self.db_errors += 1
-    }
-
-    -- Add this shard's counters into `total` (the caller owns total).
-    func add_into(var total: Totals) {
-        val g = self.lock.lock()
+    -- Add these counters into `total`.
+    readonly func add_into(var total: Counters) {
         for i in range(self.requests.len()) {
             total.requests[i] += self.requests[i]
         }
@@ -179,56 +137,91 @@ pub object Metrics {
     }
 }
 
-object Totals {
-    var requests: [Int]
-    var latency: [Int]
-    var latency_sum_us: [Int]
-    var upstream: [Int]
-    var upstream_latency: [Int]
-    var upstream_latency_sum_us: Int
-    var cache_hits: Int
-    var cache_stale: Int
-    var cache_misses: Int
-    var db_errors: Int
+-- Every serving thread has counters of its own (a shard), so the hot path
+-- takes an uncontended lock; GET /metrics adds the shards up. The lock
+-- holds the counters, so they are reached with it held and no other way.
+pub object Metrics {
+    val counters: Mutex[shared Counters]
 
-    init() {
-        self.requests = fill(ROUTE_COUNT * STATUS_COUNT, 0)
-        self.latency = fill(ROUTE_COUNT * BUCKET_COUNT, 0)
-        self.latency_sum_us = fill(ROUTE_COUNT, 0)
-        self.upstream = fill(5, 0)
-        self.upstream_latency = fill(BUCKET_COUNT, 0)
-        self.upstream_latency_sum_us = 0
-        self.cache_hits = 0
-        self.cache_stale = 0
-        self.cache_misses = 0
-        self.db_errors = 0
+    pub init() {
+        self.counters = Mutex(shared Counters())
+    }
+
+    pub func request_finished(r: Route, status: Int, us: Int) {
+        val route = route_index(r)
+        val g = self.counters.lock()
+        val c = g.get()
+        c.requests[route * STATUS_COUNT + status_index(status)] += 1
+        c.latency[route * BUCKET_COUNT + bucket_index(us)] += 1
+        c.latency_sum_us[route] += us
+    }
+
+    -- outcome: 0 ok, 1 http error, 2 transport error, 3 malformed, 4 breaker open
+    pub func upstream_call(outcome: Int, us: Int) {
+        val g = self.counters.lock()
+        val c = g.get()
+        c.upstream[outcome] += 1
+        if outcome != 4 {
+            c.upstream_latency[bucket_index(us)] += 1
+            c.upstream_latency_sum_us += us
+        }
+    }
+
+    -- kind: 0 fresh hit, 1 stale hit, 2 miss, -1 nothing to record
+    pub func cache_lookup(kind: Int) {
+        if kind < 0 {
+            return
+        }
+        val g = self.counters.lock()
+        val c = g.get()
+        if kind == 0 {
+            c.cache_hits += 1
+        } elif kind == 1 {
+            c.cache_stale += 1
+        } else {
+            c.cache_misses += 1
+        }
+    }
+
+    pub func db_error() {
+        val g = self.counters.lock()
+        val c = g.get()
+        c.db_errors += 1
+    }
+
+    -- Add this shard's counters into `total` (the caller owns total).
+    func add_into(var total: Counters) {
+        val g = self.counters.lock()
+        val c = g.get()
+        c.add_into(total)
     }
 }
 
 -- Every shard: one for background work (rate refreshes) and one per
 -- serving thread, registered when the thread starts.
 pub object MetricsSet {
-    val lock: Mutex[Int]
-    var shards: [shared Metrics]
+    val shards: Mutex[[shared Metrics]]
     val started_ms: Int
 
     pub init(now_ms: Int) {
-        self.lock = Mutex(0)
-        self.shards = []
+        var none: [shared Metrics] = []
+        self.shards = Mutex(none.take())
         self.started_ms = now_ms
     }
 
     pub func new_shard() -> shared Metrics {
         val m = shared Metrics()
-        val g = self.lock.lock()
-        self.shards.push(m)
+        val g = self.shards.lock()
+        var all = g.get()
+        all.push(m)
+        g.set(all.take())
         return m
     }
 
-    func totals() -> Totals {
-        var t = Totals()
-        val g = self.lock.lock()
-        for m in self.shards {
+    func totals() -> Counters {
+        var t = Counters()
+        val g = self.shards.lock()
+        for m in g.get() {
             m.add_into(t)
         }
         return t

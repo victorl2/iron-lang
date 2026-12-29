@@ -1,0 +1,30 @@
+node 2 1
+after 0
+many 2 4
+after 0
+named a text of more than sixteen bytes, number 2 2
+after 0
+table a text of more than sixteen bytes, number 1
+after 0
+both a text of more than sixteen bytes, number 3 a text of more than sixteen bytes, number 4
+after 0
+element 2 1
+fixed 2 1
+field 2 1
+holder 2 1
+loop 2 1
+loop 2 1
+nested 21
+type 5 20
+given 7 42
+now 9
+view 0 2 1
+view 1 2 1
+view 2 2 1
+view 3 2 1
+view 4 2 1
+fixed view 2 1
+bounded view 2 1
+holder view 2 1
+inner view 2 1
+moved view 2 1

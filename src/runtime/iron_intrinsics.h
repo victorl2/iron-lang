@@ -447,6 +447,7 @@ IRON_INTR_FN Iron_View_uint8_t iron_string_bytes(const Iron_String *s) {
 /* Out-of-line bodies (iron_string.c). */
 Iron_String iron_bytes_to_string(Iron_View_uint8_t b);   /* lossy: U+FFFD */
 bool        iron_bytes_valid_utf8(Iron_View_uint8_t b);
+bool        iron_bytes_to_text(Iron_View_uint8_t b, Iron_String *out);  /* false: not UTF-8 */
 /* FileHandle.read_into and read_into_at (iron_os.c). */
 int64_t     Iron_filehandle__read_into(int64_t fd, int64_t stamp, Iron_View_uint8_t out);
 int64_t     Iron_filehandle__read_into_at(int64_t fd, int64_t stamp, int64_t offset,
@@ -740,7 +741,7 @@ static inline __attribute__((always_inline)) bool iron_bytes_same(const void *a,
 #define iron_t_string_from_utf8(OT, b)                                          \
     ({ Iron_View_uint8_t _b = (b); OT _r;                                       \
        iron_mem_set(&_r, 0, sizeof _r);                                         \
-       if (iron_bytes_valid_utf8(_b)) { _r.value = iron_bytes_to_string_exact(_b); _r.has_value = true; } \
+       _r.has_value = iron_bytes_to_text(_b, &_r.value);                         \
        _r; })
 
 

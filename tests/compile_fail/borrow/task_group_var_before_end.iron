@@ -1,0 +1,12 @@
+-- Two tasks of one group write a `var`, and `all` waits for both: nothing
+-- orders the tasks against each other (#3348, B7, E0379).
+
+//iron:borrow
+func main() {
+    var n = 0
+    val g = TaskGroup()
+    val a = spawn("a", g) { n += 1 return 1 }
+    val b = spawn("b", g) { n += 1 return 1 }
+    val rs = g.all([a.take(), b.take()])
+    println("{n} {rs[0]}")
+}

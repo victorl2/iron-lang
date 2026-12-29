@@ -32,12 +32,16 @@
 #       invalid memory (before, it read the new value as the old type).
 #       runs_*: the pointer is good where it is read (made after the
 #       replacement and read in the arm; no replacement; a subject nothing
-#       else can reach, read after the arm). Each in the default build and
+#       else can reach, read after the arm). Each in the unchecked build and
 #       with --release, --debug and --no-optimize.
 # Usage: type_match_view_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+IRON="$(dirname "${IRONC}")/iron"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "type_match_view_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -46,7 +50,7 @@ trap 'rm -rf "${work}"' EXIT
 viewed=0
 for f in "${TESTS}"/integration/type_match_view/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for mode in "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
@@ -71,7 +75,7 @@ done
 [ "${viewed}" -ge 12 ] || fail "only ${viewed} fixtures found"
 
 private="${TESTS}/integration/type_match_view_private.iron"
-for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${private}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${private}"; }
 done
 (cd "${work}" && cp "${private}" private.iron && "${IRONC}" build --emit-c private.iron > private.log 2>&1) ||
@@ -106,7 +110,7 @@ printf '6\n' | cmp -s - "${work}/stale.out" ||
 pointers=0
 for f in "${TESTS}"/integration/type_match_view_pointer/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release" "--debug" "--no-optimize"; do
         (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }
@@ -137,8 +141,7 @@ done
 # A library replaces the value: the library and the program are two builds,
 # and the release in the library's code parks the value for the arm in the
 # program's (before, the arm read 777 888).
-IRON="$(dirname "${IRONC}")/iron"
-if [ -x "${IRON}" ]; then
+if [ -x "${UNCHECKED_IRON}" ]; then
     mkdir -p "${work}/lib/src"
     cat > "${work}/lib/iron.toml" <<'TOML'
 [package]
@@ -177,7 +180,7 @@ func main() {
     go(o, o)
 }
 APP
-    (cd "${work}/lib" && PATH="$(dirname "${IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
+    (cd "${work}/lib" && PATH="$(dirname "${UNCHECKED_IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
         { cat "${work}/lib/build.log"; fail "the library does not build"; }
     stub="${work}/lib/target/wares.iron-stub"
     [ -f "${stub}" ] || fail "the library wrote no stub"
@@ -197,7 +200,7 @@ APP
     printf '5 100 777\n' | cmp -s - "${work}/app.out" ||
         { cat "${work}/app.out"; fail "unexpected output: a library replaces the subject"; }
 else
-    fail "no iron next to ${IRONC}"
+    fail "no iron next to ${UNCHECKED_IRONC}"
 fi
 
-echo "type_match_view_memcheck OK (${viewed} viewed subjects of a default build run clean in three builds, the private subjects take no view, a pointer kept past the arm stops the program, ${pointers} programs with a pointer made from the binding stop or run as written in four builds, a library's release parks the value)"
+echo "type_match_view_memcheck OK (${viewed} viewed subjects of a build without the checker run clean in three builds, the private subjects take no view, a pointer kept past the arm stops the program, ${pointers} programs with a pointer made from the binding stop or run as written in four builds, a library's release parks the value)"

@@ -1,0 +1,91 @@
+-- `fill(n, v)` of an interface value did not compile in C (#2940): a list of
+-- interface values keeps its elements by implementor and has no push of its
+-- own. Each element is a copy of `v` with its own owner.
+interface Label { readonly func text() -> String }
+object Tag impl Label {
+    val t: String
+    readonly func text() -> String { return self.t }
+}
+-- Too large for the interface value: kept behind a pointer.
+object Big impl Label {
+    val a: Int
+    val b: Int
+    val c: Int
+    val d: Int
+    val e: Int
+    val f: Int
+    val g: Int
+    val h: Int
+    val i: Int
+    val name: String
+    val xs: [Int]
+    readonly func text() -> String { return "{self.name} {self.a + self.i} {self.xs.len()}" }
+}
+object Num impl Label {
+    val n: Int
+    readonly func text() -> String { return "num {self.n}" }
+}
+object Res impl Label {
+    var s: String
+    init(s: String) { self.s = s }
+    copy { self.s = "{self.s}+" }
+    drop { println("drop {self.s}") }
+    readonly func text() -> String { return self.s }
+}
+object Has {
+    val l: Label
+    val n: Int
+}
+
+func big(s: String) -> Label { return Big(1, 2, 3, 4, 5, 6, 7, 8, 9, s, [1, 2, 3]) }
+func num(n: Int) -> Label { return Num(n) }
+func res(s: String) -> Label { return Res(s) }
+
+val G: Label = Tag("a global tag, long enough for the heap")
+val XS: [Label] = fill(2, G)
+
+func filled(n: Int, l: Label) -> [Label] { return fill(n, l) }
+
+func pick(k: Int) -> [Label] {
+    var xs: [Label] = []
+    if k == 1 { xs = fill(2, num(7)) } else { xs = [num(9)] }
+    return xs
+}
+
+func main() {
+    val one: Label = Tag("a local tag, long enough for the heap")
+    var xs = fill(3, one)
+    xs[0] = num(4)
+    xs.push(big("pushed, long enough for the heap"))
+    for x in xs { println(x.text()) }
+    println(one.text())
+    println("{XS.len()} {XS[1].text()} {G.text()}")
+
+    var bs = fill(3, big("a large one, long enough for the heap"))
+    bs[1] = num(5)
+    for b in bs { println(b.text()) }
+
+    println("{filled(0, one).len()} {filled(2, one.copy())[1].text()}")
+    println("{pick(1).len()} {pick(1)[1].text()} {pick(2)[0].text()}")
+
+    var total = 0
+    for i in range(4) {
+        val ys = fill(i, num(i))
+        for y in ys { total += y.text().len() }
+    }
+    println("total {total}")
+
+    val nested = fill(2, fill(2, one))
+    println("{nested.len()} {nested[1][1].text()}")
+    val some: Label? = num(8)
+    val opts = fill(2, some)
+    println("{opts.len()} {opts[1] != null}")
+    val hs = fill(2, Has(big("in a field, long enough for the heap"), 2))
+    println(hs[1].l.text())
+    var m = Map[String, [Label]]()
+    m.put("a", fill(2, num(6)))
+    println(m.get("a")[1].text())
+
+    val rs = fill(2, res("r"))
+    println("{rs.len()} {rs[0].text()} {rs[1].text()}")
+}
