@@ -306,6 +306,7 @@ add_library(iron_compiler STATIC
     src/analyzer/int_convert.c
     src/analyzer/stdlib_private.c
     src/analyzer/stdlib_reach.c
+    src/analyzer/check_ifaces.c
     src/analyzer/check_reuse.c
     src/cli/iron_import_detect.c
     src/analyzer/escape.c
@@ -859,11 +860,12 @@ if(NOT WIN32)
 endif()
 
 # A compiler for one test only (#3515): it can make the keys of check_reuse.c
-# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), to see that the
-# test notices. Never installed or shipped.
+# without one of their parts (IRON_CHECK_REUSE_LEAVE_OUT), and the slices of
+# check_ifaces.c without something they stand on (IRON_CHECK_IFACES_LEAVE_OUT),
+# to see that the tests notice. Never installed or shipped.
 if(NOT WIN32)
   add_executable(ironc_reuse_mutant $<TARGET_OBJECTS:ironc_cli> src/cli/elide_force.c
-                 src/analyzer/check_reuse.c)
+                 src/analyzer/check_reuse.c src/analyzer/check_ifaces.c)
   target_include_directories(ironc_reuse_mutant PRIVATE src)
   target_compile_definitions(ironc_reuse_mutant PRIVATE IRON_CHECK_REUSE_MUTANT=1)
   target_link_libraries(ironc_reuse_mutant iron_compiler iron_runtime iron_stdlib m pthread ${CMAKE_DL_LIBS})
@@ -3808,6 +3810,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # What the stub says of the functions a library's globals hold (#3420).
+    add_test(
+        NAME test_stub_held_functions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_held_functions.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_held_functions PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_held_functions OK"
+        TIMEOUT 600
+    )
     # The initializers of a library's globals run in each consumer of its
     # stub: private globals only, no global, two names that differ in `-`
     # and `_`, a library over a library (#1733).
@@ -3836,6 +3847,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_stub_thread_globals PROPERTIES
         PASS_REGULAR_EXPRESSION "stub_thread_globals OK"
+        TIMEOUT 300
+    )
+    # A library function that leaves a task running with an object of the
+    # caller's, read from its stub (#2555).
+    add_test(
+        NAME test_stub_task_objects
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_task_objects.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_task_objects PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
     # A library function that runs the function it is given, read from its
@@ -4205,6 +4226,15 @@ if(Python3_FOUND)
     set_tests_properties(test_check_reuse_edits PROPERTIES
         LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_edits OK"
         FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
+    # So does one that looks only at the files that changed and the interfaces
+    # of the others.
+    add_test(NAME test_check_ifaces_edits
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_edits.py
+                     $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR} -j 4)
+    set_tests_properties(test_check_ifaces_edits PROPERTIES
+        LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_edits OK"
+        FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 4 TIMEOUT 3600)
     # Each part of the key of such a function, taken away, is noticed.
     if(NOT WIN32)
         add_test(NAME test_check_reuse_parts
@@ -4213,6 +4243,14 @@ if(Python3_FOUND)
                          $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
         set_tests_properties(test_check_reuse_parts PROPERTIES
             LABELS "integration" PASS_REGULAR_EXPRESSION "check_reuse_parts OK"
+            FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
+        # And each thing a check of the changed files alone stands on.
+        add_test(NAME test_check_ifaces_parts
+                 COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_SOURCE_DIR}/tests/integration/check_ifaces_parts.py
+                         $<TARGET_FILE:ironc_reuse_mutant> ${CMAKE_SOURCE_DIR} -j 2)
+        set_tests_properties(test_check_ifaces_parts PROPERTIES
+            LABELS "integration" PASS_REGULAR_EXPRESSION "check_ifaces_parts OK"
             FAIL_REGULAR_EXPRESSION "FAIL" PROCESSORS 2 TIMEOUT 3600)
     endif()
 endif()
@@ -4877,6 +4915,17 @@ if(UNIX)
     set_tests_properties(test_view_task_matrix PROPERTIES
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_task_matrix (OK|SKIPPED)")
+
+    # A `shared` handle that reaches a task by another route than its name
+    # (#2553): 22 routes by ways the task is started, by callees and `self`,
+    # by turns of a loop. Each racing program is E0379 in a marked function,
+    # with `on` and `strict`; the same with nothing to race on is accepted.
+    add_test(NAME test_handle_route_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/handle_route_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_handle_route_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "handle_route_matrix OK")
 
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the

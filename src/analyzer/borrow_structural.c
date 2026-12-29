@@ -4935,7 +4935,9 @@ static void library_global_effects(const Iron_Node *decl, const Iron_BorrowSumma
     for (int i = 0; i < s->written_global_count; i++) {
         const Iron_Node *g = s->written_globals[i].decl;
         if (!g || (g->kind != IRON_NODE_VAL_DECL && g->kind != IRON_NODE_VAR_DECL)) continue;
-        if (!g->span.filename || !iron_borrow_is_library_stub(g->span.filename)) continue;
+        if (!g->span.filename || (!iron_origin_in_slice() &&
+                                  !iron_borrow_is_library_stub(g->span.filename)))
+            continue;
         library_global_effect(found, g, s->written_globals[i].name);
     }
     if (!s->writes_globals || !g_effect_program) return;
@@ -4990,7 +4992,8 @@ static void stated_effects(const Iron_Node *decl, const Iron_BorrowSummary *s,
             if (g && g->kind == IRON_NODE_VAR_DECL) name = ((const Iron_VarDecl *)g)->name;
             else if (g && g->kind == IRON_NODE_VAL_DECL && ((const Iron_ValDecl *)g)->binding_count == 0)
                 name = ((const Iron_ValDecl *)g)->name;
-            if (name && g->span.filename && iron_borrow_is_library_stub(g->span.filename))
+            if (name && g->span.filename && (iron_origin_in_slice() ||
+                                             iron_borrow_is_library_stub(g->span.filename)))
                 e.global = library_global_symbol(g, name);
             /* A private global of the library: a function of the library
              * that the program calls or gives may hold a view of it. */
@@ -18142,7 +18145,7 @@ static const char *absent_archive(const Iron_Symbol *g);
 static void st_global(StubText *t, const Iron_Symbol *g) {
     const Iron_Node *d = g->decl_node;
     const char *pkg = absent_archive(g);
-    bool other = d && d->span.filename && iron_borrow_is_library_stub(d->span.filename);
+    bool other = d && d->span.filename && iron_origin_is_other_library(d->span.filename);
     if (other) pkg = stub_archive(d->span.filename, NULL, 0);
     st_put(t, other || pkg ? "extern(" : "global(");
     st_word(t, g->name);
@@ -18318,12 +18321,23 @@ static void st_loop(StubText *t, int param, const UnderLoop *u, const GlobalLoop
     st_effect(t, &e);
 }
 
+/* Is `item` one of the items of `out`, each with "; " after it? */
+static bool st_said(Iron_StrBuf *out, const char *item) {
+    const char *all = iron_strbuf_get(out);
+    size_t n = strlen(item);
+    for (const char *at = all; n > 0 && at && (at = strstr(at, item)) != NULL; at++)
+        if ((at == all || (at - all >= 2 && at[-1] == ' ' && at[-2] == ';')) && at[n] == ';')
+            return true;
+    return false;
+}
+
 /* The item that was just written into `t`: kept, or dropped when a part of
- * it could not be written. */
+ * it could not be written. Two effects of different causes may read the same,
+ * and are said once. */
 static void st_end(StubText *t, Iron_StrBuf *out, bool *unlisted) {
     if (t->fails) {
         *unlisted = true;
-    } else {
+    } else if (!st_said(out, iron_strbuf_get(&t->sb))) {
         const char *got = iron_strbuf_get(&t->sb);
         iron_strbuf_append(out, got, strlen(got));
         iron_strbuf_append(out, "; ", 2);
@@ -18399,9 +18413,14 @@ const char *iron_borrow_structural_clashes_text(const Iron_Node *decl, Iron_Aren
      * global handle that is pointed elsewhere is asked about by the operand
      * rule alone; and where the summary says that a global is written, which
      * is a number that is written into it.) */
+    /* (In a slice of a program, analyzer/check_ifaces.h, what may change
+     * anything changes globals that are not there to be listed.) */
+    const Iron_OperandWrite *writes = iron_borrow_structural_writes_of(decl);
+    for (int i = 0; iron_origin_in_slice() && i < (int)arrlen(writes); i++)
+        if (writes[i].kind == IRON_OPW_ALL) inexact = true;
     const Iron_BorrowSummary *s = iron_borrow_summary_of(g_effect_summaries, decl);
     if (!inexact && (arrlen(lists[0]) + arrlen(lists[1]) > 0 ||
-                     arrlen(iron_borrow_structural_writes_of(decl)) > 0 ||
+                     arrlen(writes) > 0 ||
                      (s && (s->writes_globals || s->written_global_count > 0))))
         iron_strbuf_append(&out, "exact; ", 7);
     const char *got = iron_strbuf_get(&out);
@@ -18785,7 +18804,7 @@ static const Iron_Node *sr_fn(StubRead *r) {
         const char *name = ((const Iron_FuncDecl *)d)->name;
         if (!name || strlen(name) != n || memcmp(name, w, n) != 0 || !d->span.filename) continue;
         if (strcmp(d->span.filename, r->file) == 0) return d;
-        if (iron_borrow_is_library_stub(d->span.filename) ||
+        if (iron_borrow_is_library_stub(d->span.filename) || iron_origin_in_slice() ||
             iron_stdlib_origin_classify(d->span.filename) == 1)
             other = d;
     }

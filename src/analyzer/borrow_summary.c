@@ -643,8 +643,10 @@ static void summary_walk(const Iron_BorrowSummary *s, Text *t) {
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *f = &s->task_facts[i];
         t->span = f->at;
-        text_add(t, "%s(%s)", f->kind == IRON_TASK_FIELD ? "task-field" :
-                 f->kind == IRON_TASK_INTERFACE ? "task-interface" : "task", f->name);
+        static const char *const word[] = { "task", "task-field", "task-interface", "task-reads",
+                                            "task-writes", "task-locked", "result-reads",
+                                            "result-writes", "result-locked" };
+        text_add(t, "%s(%s)", word[f->kind], f->name);
     }
     t->span = none;
     if (s->calls_field) text_add(t, "calls(self.%s)", s->calls_field);
@@ -1553,7 +1555,8 @@ void iron_borrow_summaries_set_caller(Iron_BorrowSummaries *table, const Iron_No
 static const char ITEMS_HELP[] =
     "the items are: a>result, a>self, a>b, &a>result, result>a, task(a), escapes(a), restructures(a), resets(a), consumes(a), releases(a), "
     "stale(a), writes(a), changes(a), writes-shared(a), writes-within(a), hands(a>result), hands(a.part>result), hands-part(a>b), hands-part(a>self.f), replaces(a>b), calls(f), calls(f: a b), calls(self.cb), calls-local(f 0), restructures-shared(T), globals(r), globals(w), globals(rw), "
-    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, none";
+    "globals(r: g h), globals(w: g h), globals(c: g h), globals(o: g h), globals(h: g h), globals(guarded), detaches, main-thread, task-reads(T), task-writes(T), task-locked(T), "
+    "result-reads(T), result-writes(T), result-locked(T), none";
 
 typedef struct {
     Iron_Arena         *arena;
@@ -1668,6 +1671,16 @@ static const Iron_Node *program_global(Iron_Program *program, const char *name, 
     return NULL;
 }
 
+/* The global of that name in a slice that is not the standard library's. */
+static const Iron_Node *slice_global(Iron_Program *program, const char *name, size_t len) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (global_decl_names(d, name, len) && !iron_origin_is_standard(d->span.filename)) return d;
+    }
+    return NULL;
+}
+
 /* The global of that name declared in one file. */
 static const Iron_Node *file_global(Iron_Program *program, const char *name, size_t len,
                                     const char *filename) {
@@ -1724,14 +1737,19 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         names++;
         const Iron_Node *decl = program_global(h->program, start, (size_t)(p - start));
         bool of_stub = h->decl && iron_origin_is_library_stub(h->decl->span.filename);
-        if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) decl = NULL;
+        if (decl && of_stub && iron_origin_in_slice()) {
+            const Iron_Node *own = slice_global(h->program, start, (size_t)(p - start));
+            if (own) decl = own;
+        } else if (decl && of_stub && !iron_stdlib_origin_is_stub_file(decl->span.filename)) {
+            decl = NULL;
+        }
         /* A stub declares the `pub` globals of its library (#1612), so the
          * name may be one of this function's own stub. One that only the
          * stub of another library declares is that library's `pub` global
          * or a private one of this library with the same name, and the
          * stub does not say which: it is taken to be both. */
         bool either = false;
-        if (decl && of_stub && iron_origin_is_library_stub(decl->span.filename) &&
+        if (decl && of_stub && iron_origin_is_other_library(decl->span.filename) &&
             strcmp(decl->span.filename, h->decl->span.filename) != 0) {
             const Iron_Node *own = file_global(h->program, start, (size_t)(p - start),
                                                h->decl->span.filename);
@@ -1740,7 +1758,9 @@ static void read_named_globals(Hint *h, const char *arg, size_t arg_len, const c
         }
         /* A global the library's stub declares (#1612): the stub does not
          * say whether the function assigns it as a whole, so it may. */
-        bool library = decl && decl->span.filename && iron_borrow_is_library_stub(decl->span.filename);
+        bool library = decl && decl->span.filename &&
+                       (iron_borrow_is_library_stub(decl->span.filename) ||
+                        (of_stub && iron_origin_in_slice()));
         Iron_BorrowGlobal g = { .name = summary_string(h->arena, start, (size_t)(p - start)), .decl = decl,
                                 .assigned = write && library };
         if (decl && iron_borrow_global_is_guarded(decl, g.name)) {
@@ -1927,6 +1947,20 @@ static void read_item(Hint *h, const char *s, size_t len) {
             }
             iron_borrow_add_task_fact(sum, field ? IRON_TASK_FIELD : IRON_TASK_INTERFACE,
                                       summary_string(h->arena, arg, arg_len), h->span, h->arena);
+            return;
+        }
+        static const struct { const char *word; Iron_TaskFactKind kind; } objects[] = {
+            { "task-reads", IRON_TASK_READS }, { "task-writes", IRON_TASK_WRITES },
+            { "task-locked", IRON_TASK_LOCKED }, { "result-locked", IRON_TASK_RESULT_LOCKED },
+            { "result-reads", IRON_TASK_RESULT_READS }, { "result-writes", IRON_TASK_RESULT_WRITES } };
+        for (size_t k = 0; k < sizeof(objects) / sizeof(objects[0]); k++) {
+            if (!is_word(name, name_len, objects[k].word)) continue;
+            if (!arg_len) {
+                hint_error(h, ITEMS_HELP, "invalid task fact `%.*s`", shown, s);
+                return;
+            }
+            iron_borrow_add_task_fact(sum, objects[k].kind, summary_string(h->arena, arg, arg_len),
+                                      h->span, h->arena);
             return;
         }
         if (is_word(name, name_len, "releases")) {

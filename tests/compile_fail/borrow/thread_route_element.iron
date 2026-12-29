@@ -1,0 +1,25 @@
+-- The task captures a handle read out of a list some statements after it was
+-- made (#2553).
+object Cell {
+    var v: Int
+    init(v: Int) {
+        self.v = v
+    }
+    func bump() {
+        self.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val cell = shared Cell(0)
+    val l = [cell]
+    println("{l.len()}")
+    val d = l[0]
+    spawn("t") {
+        println("task {d.v}")
+        return 0
+    }
+    cell.bump()
+    println("{cell.v}")
+}

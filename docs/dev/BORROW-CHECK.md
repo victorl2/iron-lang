@@ -56,9 +56,22 @@ handles and pointers). The edge starts at the caller and its site keeps the
 unit in `given_to`, which is what strict names. A call of a function value
 in the build may itself run such a unit (`close_open_gives`). A unit that
 takes the value of a function that is not fully verified is not fully
-verified either; strict is computed before that and goes by calls alone. Not
-followed: a global of a library that holds a function its stub does not
-stamp (#3420). The report's foreign boundary is the set of bodiless
+verified either; strict is computed before that and goes by calls alone.
+A global whose type leads to a function is a `Holder` (`collect_holders`,
+#3420). In the build that has its source its unit is its initializer, and a
+unit that names it (`names_held`) reaches what it reaches; when a summary
+says some function writes it, or its type leads through a handle or a
+pointer, the initializer also reaches every function whose value is taken
+with the same number of parameters (`close_holders`).
+`Iron_BorrowResult.held` keeps the answer, and the stub writer puts it above
+the global (stub format 15). In a consumer the global is a unit of the pass
+with the stamp of the stub, and a source of function values once it is
+named, so a call through a function value, or `map`, finds it like a
+function of the program. Naming one that can change (a `var`, or through a
+handle) also counts as giving it a function (`name_holder`): every way to
+write it names it, and the library runs what it finds there. A stub of formats 1 through 12 states none: the
+global then counts as one that is not fully verified (`k_held_unknown`). The
+report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
@@ -1440,6 +1453,16 @@ of library types, methods of every list, `drop` and `copy` blocks and, for a
 function that leads to a task, the whole program. The tests are
 `tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
 second wants a pair of programs (`check_reuse_probes.py`) for every part.
+
+Most checks of a package after an edit do not see the whole program: the
+changed files are checked against the interfaces of the others, which carry
+the hint lines of a library stub (`check_ifaces.h`). For a rule that means
+the callee's summary, stamp and changes come from those lines, and that a
+question about every function of the program has no answer there. A rule
+that reads something else of another function needs a line for it, or a
+reason in `check_ifaces.c` to check the whole program. The tests are
+`check_ifaces_edits.py` and `check_ifaces_parts.py`, which has a program for
+each thing the slices stand on.
 
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
@@ -4041,9 +4064,8 @@ now records such a capture (`lambda_param`: the parameter, a `val`
 declared with it by name, a `var` declared with it or assigned it) as an object with no identity, "a parameter of
 the lambda around it": any access to an object of its type by the code
 around the task while it may run is `E0379`, the rule of "Objects
-reached another way". Not closed, and filed: a lambda made by another
-function and called with the handle, and a named function that hands its
-parameter to a lambda's parameter (its summary has no task fact).
+reached another way". A lambda made by another function and a named function
+that hands its parameter to a lambda are followed since #2553 (below).
 
 Nothing else changed: `task_unended`, the `renews` and private-object
 tests and the summaries are as they were. `once_per` already refused a
@@ -4073,6 +4095,75 @@ request. Fixtures:
 `thread_lambda_parameter_task_inside.iron`, each accepted before, and
 `borrow_accept/thread_lambda_task_near_misses.iron`.
 
+
+### The route a handle takes to a task (#2553 to #2557)
+
+The rule compared a capture with the starter's object by the name of the
+binding, and gave an object no identity only when the task itself reached
+it by a field or a call. `val d = h.c` before the `spawn` hid the route.
+Five changes, all in `borrow_threads.c`:
+
+- **A capture says how its object was reached.** `holder_record` asks
+  `starter_how` of a capture as `window_step` does of the starter's
+  handle. `HolderUse.sym` keeps the binding: a use of the same binding is
+  the capture's own window, whatever it holds. `starter_how` looks at
+  every value of a `var` (`VarValues`; one assigned in a closure or given
+  to a `var` parameter is unknown).
+- **What a `var` held stays held** (`window_hold`): one byte per local
+  handle after the sets of `borrow_rc`, set for the bindings that may hold
+  the task's object at the start, carried by copies and assignments,
+  joined by OR, and handed to the bodies of closures as names (`rc_also`).
+  The sets alone lose an allocation site when the loop runs it again
+  (#2556) and are not kept per block of a nested body (#2554).
+- **A container made just before** (`handle_source`): `val h = Holder(c)`
+  and then `val d = h.c` is a copy of `c` by name, and `apart` lets the
+  two reach different plain fields of the object.
+- **A callee that leaves a task running** (`check_task_starts`) opens the
+  holder window at the call, with the types its summary names
+  (`IRON_TASK_READS` and the others, inferred by
+  `iron_borrow_task_objects_infer` from the same scan and window). The
+  existing `task(p)` was not enough: it refuses every argument that can be
+  written, a task that was awaited and a new object included, so it stays
+  for what it was. The facts name types, since how the callee's task got
+  the handle gives it no identity in the caller. `start_shares` drops a
+  start whose task can hold nothing of the caller's.
+- **A map or a set behind a handle** is an access of the object its
+  handle shares, and a function called through a field is one of what the
+  value captured (`call_accesses`).
+
+A task is the function's result (`task_is_result`) when a window that a
+`return` of its handle ends too is over at the exit; `handle_origin` finds
+the spawn or the call behind a handle named again or taken. The check of
+the calls is a walk of its own after the others, so that a `spawn` or a
+`send` in view gives its closer message for an access both see.
+`start_channel` is `HolderUse.from` for a callee that takes its objects
+from the one channel it is given.
+
+Three things keep correct programs accepted. `own_root` is `private_root`
+for a value whose methods may leave tasks, asked for the objects of one
+type (`Ctx.own_name`), so that two services may share a channel of
+numbers: the window of `a.start()` does
+not count an access from another root, and a value declared each turn
+renews. `task-locked(T)` says the lock is the caller's or a global;
+`start_lock` finds which one at the call, and gives none when more than
+one could be meant. `published_once` ends the window in the callee when it
+waits for the task's one signal.
+
+Refused though correct, as the same code without the callee is: tasks
+kept in a list and all awaited; a call on a value that reaches the object
+and does not touch it; a service that locks its own `Mutex[shared T]`,
+whose lock has no name for the caller. A function that starts a task,
+given to another function together with the handle, is refused as the
+same lambda is. The facts do not tell the fields of an object apart.
+
+Not followed, each with its issue: what a `drop` or a `copy` block starts
+or writes (#3684), a `shared` handle to an interface value under a second
+name (#3685), the `to_string` of an optional value in an interpolated
+string (#3686), and a function held by a global (#3673).
+
+`tests/integration/handle_route_matrix.py` holds the routes by the ways of
+starting, each with neighbours that must pass, and
+`tests/integration/stub_task_objects.sh` the verdicts through a stub.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
@@ -19331,7 +19422,7 @@ never "holds nothing": so is a parameter the function does not have.
 
 <!-- unreleased -->
 A clash on a global of another library names the archive that owns it
-(`extern(hidden)in(low)`, borrow format 14, #3767). The word after `in` is
+(`extern(hidden)in(low)`, borrow format 16, #3767). The word after `in` is
 the suffix of the archive's initialization function. The reader uses it
 to find the declaring stub even if it was renamed. A private global with
 no declaration gets the same symbol as `global(hidden)` in that stub.
