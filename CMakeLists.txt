@@ -5313,6 +5313,14 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_freepaths PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=freepaths")
+    # Both, with a condition and its opposite written in other ways (#3387).
+    add_test(NAME prog_fuzz_borrow_condforms
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_condforms_runtime)
+    set_tests_properties(prog_fuzz_borrow_condforms PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=condforms")
     # A channel declared in a task, a closure or a parallel loop body that
     # carries a pointer to a local of a block ending before the receive
     # (#1639): seeds of their own as well.

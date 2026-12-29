@@ -72,6 +72,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
             again, each under a test of a condition (#3386); drawn only
             when PF_BORROW_AREAS names it.
 
+  condforms  a program of `paths` or `freepaths` with each test written in
+            another way that asks the same (#3387); drawn only when
+            PF_BORROW_AREAS names it.
+
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
            through helpers that share them out, a chain of helpers or two
@@ -412,6 +416,7 @@ tell (see `settle`):
 Areas of the issue that are not generated, and why, are listed in
 NOT_GENERATED at the end.
 """
+import re
 import random
 
 from pf_borrow import Body
@@ -13886,6 +13891,52 @@ def area_freepaths(g):
 
 
 OWN['freepaths'] = area_freepaths
+
+
+OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
+MIRRORED = {'==': '==', '!=': '!=', '<': '>', '>': '<', '<=': '>=', '>=': '<='}
+
+
+def area_condforms(g):
+    """A program of `paths` or `freepaths` whose tests are each written in
+    another way that asks the same (#3387): `n >= 3` for `not (n < 3)`,
+    `3 > n` for `n < 3`, `not x or not y` for `not (x and y)`."""
+    b = g.pick(area_paths, area_freepaths)(g)
+    g.tag('condforms')
+
+    def atom(t, negated):
+        m = re.match(r'^(\w+) (==|<) (\w+)$', t)
+        if not m:
+            return f'not {t}' if negated else t
+        left, op, right = m.groups()
+        wrapped = negated and g.chance(0.3)
+        if negated and not wrapped:
+            op = OPPOSITE[op]
+        if g.chance(0.4):
+            left, op, right = right, MIRRORED[op], left
+        t = f'{left} {op} {right}'
+        return f'not ({t})' if wrapped else t
+
+    def form(t):
+        negated = t.startswith('not ')
+        if negated:
+            t = t[4:]
+            if t[0] == '(':
+                t = t[1:-1]
+        for word, dual in (('and', 'or'), ('or', 'and')):
+            sides = t.split(f' {word} ')
+            if len(sides) == 2:
+                if negated and g.chance(0.6):
+                    return f' {dual} '.join(atom(x, True) for x in sides)
+                t = f' {word} '.join(atom(x, False) for x in sides)
+                return f'not ({t})' if negated else t
+        return atom(t, negated)
+
+    b.lines = [re.sub(r'\bif (.*?) \{', lambda m: f'if {form(m.group(1))} {{', x) for x in b.lines]
+    return b
+
+
+OWN['condforms'] = area_condforms
 
 
 def choose(g):

@@ -28,9 +28,12 @@ typedef struct {
 } Iron_PathConditions;
 
 /* The conditions the `if`s of `root` test more than once and whose value
- * cannot change between two tests: literals and plain values held by a
- * `val`, a parameter that is not `var` or a loop variable, under `not`,
- * `-`, comparisons, arithmetic, `and` and `or`. No such binding can be
+ * cannot change between two tests: literals, enum constants and plain
+ * values held by a `val`, a parameter that is not `var` or a loop variable,
+ * under `not`, `-`, comparisons, arithmetic, `and` and `or`, and whether
+ * such a binding is null. Two ways to write one condition, or a condition
+ * and its opposite (`a != b` and `a == b`, `a >= b` and `a < b` between
+ * integers), are one condition. No such binding can be
  * assigned, given to a `var` parameter or written through a pointer; one
  * that is declared again (the next turn of a loop) asks a new question
  * (iron_path_conditions_declared). */

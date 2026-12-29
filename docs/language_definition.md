@@ -6127,8 +6127,11 @@ nothing can change its value in between: a comparison or a `Bool` made of
 literals, local `val`s, parameters that are not `var` and loop variables. A
 value that takes a borrow under `if first` may be read under `if not first`
 after the storage is gone, and an object that is released under `if first`
-may be used and released under `if not first`. A condition over a `var`, a
-field or a call says nothing about its next test.
+may be used and released under `if not first`. Whether such a binding is null
+counts too. The second test may be written another way: `x == y` and `x != y`
+are opposites, and so are `x < y` and `x >= y` between integers. Between
+floats `x < y` and `x >= y` are not, since both are false for a NaN. A
+condition over a `var`, a field or a call says nothing about its next test.
 
 ```iron
 object Item {
