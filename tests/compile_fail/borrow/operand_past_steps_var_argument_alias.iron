@@ -1,0 +1,98 @@
+-- #1738: a `var` argument behind a handle more than 16 steps down, and the list
+-- changed through another handle to the same object.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Holder {
+    var items: [String]
+    init() { self.items = [name(1), name(2)] }
+    func reset() { self.items = [name(7)] }
+}
+object N0 {
+    var h: shared Holder
+    init(h: shared Holder) { self.h = h }
+}
+object N1 {
+    var a: N0
+    init(h: shared Holder) { self.a = N0(h) }
+}
+object N2 {
+    var a: N1
+    init(h: shared Holder) { self.a = N1(h) }
+}
+object N3 {
+    var a: N2
+    init(h: shared Holder) { self.a = N2(h) }
+}
+object N4 {
+    var a: N3
+    init(h: shared Holder) { self.a = N3(h) }
+}
+object N5 {
+    var a: N4
+    init(h: shared Holder) { self.a = N4(h) }
+}
+object N6 {
+    var a: N5
+    init(h: shared Holder) { self.a = N5(h) }
+}
+object N7 {
+    var a: N6
+    init(h: shared Holder) { self.a = N6(h) }
+}
+object N8 {
+    var a: N7
+    init(h: shared Holder) { self.a = N7(h) }
+}
+object N9 {
+    var a: N8
+    init(h: shared Holder) { self.a = N8(h) }
+}
+object N10 {
+    var a: N9
+    init(h: shared Holder) { self.a = N9(h) }
+}
+object N11 {
+    var a: N10
+    init(h: shared Holder) { self.a = N10(h) }
+}
+object N12 {
+    var a: N11
+    init(h: shared Holder) { self.a = N11(h) }
+}
+object N13 {
+    var a: N12
+    init(h: shared Holder) { self.a = N12(h) }
+}
+object N14 {
+    var a: N13
+    init(h: shared Holder) { self.a = N13(h) }
+}
+object N15 {
+    var a: N14
+    init(h: shared Holder) { self.a = N14(h) }
+}
+object N16 {
+    var a: N15
+    init(h: shared Holder) { self.a = N15(h) }
+}
+object N17 {
+    var a: N16
+    init(h: shared Holder) { self.a = N16(h) }
+}
+object N18 {
+    var a: N17
+    init(h: shared Holder) { self.a = N17(h) }
+}
+var gal = [shared Holder()]
+var g = N18(gal[0])
+func wipe() -> Int {
+    gal[0].reset()
+    return 1
+}
+func bump(var s: String, n: Int) -> Int {
+    s = s + "x"
+    return s.len() + n
+}
+//iron:borrow
+func main() {
+    println("{bump(g.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.h.items[0], wipe())}")
+}

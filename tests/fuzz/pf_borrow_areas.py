@@ -68,6 +68,10 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
             in the turns of a loop (#3339); drawn only when PF_BORROW_AREAS
             names it.
 
+  freepaths  as `paths`, for an object that is released, used and released
+            again, each under a test of a condition (#3386); drawn only
+            when PF_BORROW_AREAS names it.
+
   wide      a function that changes many lists (40 to 119, around and past
            the 48 the checker once kept per function, #1724), by itself,
            through helpers that share them out, a chain of helpers or two
@@ -12136,7 +12140,7 @@ def paramcheck_modes(g, ironc, d, name, res):
     d = os.path.abspath(d)
     src = os.path.join(d, name + '.iron')
     modes = []
-    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, _, err = pf_borrow.run_cmd([ironc, 'check'] + m + [src])
         modes.append([rc, re.findall(r'error\[(E\d{4})\]', err)])
     res['modes'] = modes
@@ -13785,6 +13789,103 @@ def area_paths(g):
 
 
 OWN['paths'] = area_paths
+
+
+def area_freepaths(g):
+    """An object that is released, used and given a new value, each under a
+    test of a condition, of its negation or under none (#3386): rule B2
+    follows the conditions of a path as B1 does (area_paths). The object is
+    made in the turn of the loop or before it, and so is the condition. The
+    release may be deferred. A condition over a `var` that is assigned on
+    the way selects nothing."""
+    g.family = 'life'
+    b = Body()
+    turns = g.chance(0.4)
+    two = g.chance(0.3)
+    changes = g.chance(0.15)
+    inside = turns and g.chance(0.6)      # the condition is declared by the turn
+    made_inside = turns and g.chance(0.85)
+    g.tag('freepaths', 'turns' if turns else 'once', 'two' if two else 'one')
+    tests = []
+    last = [None]     # the test the last release was under
+
+    def negated(t):
+        if t.startswith('not '):
+            return t[5:-1] if t[4] == '(' else t[4:]
+        return f'not ({t})' if ' ' in t else f'not {t}'
+
+    def conditions():
+        kind = 'var' if changes else 'val'
+        form = g.pick('call', 'compare', 'turn' if inside else 'compare')
+        if form == 'call':
+            b.line(f'{kind} go = cond({g.k()}{" + i" if inside else ""})')
+            tests.append('go')
+        elif form == 'turn':
+            tests.append(f'i {g.pick("==", "<")} {g.pick(1, 2)}')
+        else:
+            b.line(f'{kind} n = {g.k()}')
+            tests.append(f'n < {g.k()}')
+        if two:
+            b.line(f'val other = cond({g.k()})')
+            tests.append('other')
+
+    def test():
+        if last[0] and g.chance(0.8):
+            return negated(last[0])
+        t = g.rng.choice(tests)
+        if two and g.chance(0.25):
+            t = f'{tests[0]} {g.pick("and", "or")} other'
+        return t if g.chance(0.5) else negated(t)
+
+    def under(p, *lines):
+        if not g.chance(p):
+            for text in lines:
+                b.line(text)
+            return
+        t = test()
+        if 'free c' in lines:
+            last[0] = t
+        b.open(f'if {t}')
+        for text in lines:
+            b.line(text)
+        if g.chance(0.1):
+            b.close(' else {')
+            b.depth += 1
+            b.line(g.pick('println("other way")', 'println("{c.v}")', 'free c'))
+        b.close()
+
+    def make():
+        b.line(f'var c = heap Cell({g.rng.randrange(1, 99)})')
+
+    if not inside:
+        conditions()
+    if not made_inside:
+        make()
+    if turns:
+        b.open(f'for i in range({g.pick(2, 3)})')
+        if inside:
+            conditions()
+        if made_inside:
+            make()
+    for step in range(g.pick(2, 2, 2, 3, 4)):
+        what = 'free' if step == 0 else g.pick('free', 'use', 'use', 'both', 'both', 'renew')
+        if changes and step == 1 and tests[0][0] in 'gn':
+            b.line('go = not go' if tests[0] == 'go' else f'n = {g.k()}')
+        if what == 'both':
+            under(0.98, 'println("{c.v}")', 'free c')
+        elif what == 'renew':
+            under(0.97, 'free c', f'c = heap Cell({g.rng.randrange(1, 99)})')
+        else:
+            under(0.97, 'free c' if what == 'free' else 'println("{c.v}")')
+    if g.chance(0.25):
+        b.line('defer println("end")')
+        b.line(f'defer if {test()} {{ free c }}')
+    if turns:
+        b.close()
+    return b
+
+
+OWN['freepaths'] = area_freepaths
 
 
 def choose(g):

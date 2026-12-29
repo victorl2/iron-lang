@@ -27,11 +27,14 @@
 #       pointer made into the element stays good; the element assigned
 #       another object stops the method that runs on it and the read of the
 #       pointer. Before, the write of the field stopped the program.
-# Each in the default build and with --release, --debug and --no-optimize.
+# Each in the unchecked build and with --release, --debug and --no-optimize.
 # Usage: iface_payload_pointer_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "iface_payload_pointer_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -41,7 +44,7 @@ stops=0
 runs=0
 for f in "${TESTS}"/integration/iface_payload_pointer/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release" "--debug" "--no-optimize"; do
         (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }

@@ -1,5 +1,5 @@
--- #3447: as replaced_method, eight fields down: the path is longer than
--- the checker keeps.
+-- #3447: as replaced_method, eight fields down, the most a type test
+-- narrows.
 object El {
     var n: Int
     var xs: [Int]

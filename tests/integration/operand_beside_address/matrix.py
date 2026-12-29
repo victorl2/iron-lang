@@ -5,7 +5,7 @@ A call gives one operand by address (the receiver of a method that changes
 it, a `var` argument) and lends another operand that is the same place or a
 part of it. The callee changes the place through the address and then
 reads what it was lent. Whatever the value owns and however the place is
-reached, a default build of an accepted program reads no freed memory:
+reached, a build without the checker of an accepted program reads no freed memory:
 the call runs, or stops at a pin.
 
 This writes one program for every combination that makes sense of
@@ -29,7 +29,7 @@ This writes one program for every combination that makes sense of
 
 and requires
 
-  - a default build of every program `ironc check` accepts makes no
+  - a build without the checker of every program `ironc check` accepts makes no
     invalid read or write under valgrind;
   - it runs to its end or is stopped by the runtime with a message, never
     another way;
@@ -341,11 +341,11 @@ def run(cmd, cwd, timeout=300):
 def outcome(ironc, d, stem, src, valgrind):
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'check', stem + '.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', stem + '.iron'], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return 'rejected: %s' % (','.join(found) or 'rc=%d' % rc)
-    rc, o, e = run([ironc, 'build'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
     if rc != 0:
         return 'no-build: ' + (o + e).strip()[-300:]
     rc, o, e = run([valgrind, '-q', '--error-exitcode=9', './' + stem], d)

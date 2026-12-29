@@ -10,7 +10,7 @@
 #   narrowed_pin/stopped_*.iron   the place is given another implementor
 #       (or null, or the same implementor again) under the call: the forms
 #       of the issue. The program stops after printing "before", without a
-#       memory error, in the default build and the release build, and is
+#       memory error, in the unchecked build and the release build, and is
 #       refused with --borrow-check=strict (#3447). Built by the compiler
 #       before the fix of #2849 these read the bytes of the other
 #       implementor as their own type.
@@ -26,6 +26,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "narrowed_pin_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"

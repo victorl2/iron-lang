@@ -1,0 +1,95 @@
+[] Empty true
+[  //n] Empty true
+[0] 0 true
+[-0] -0 true
+[-0.0] -0 true
+[ -2.5e3//n] -2500 true
+[.5] 0.5 true
+[-.5] -0.5 true
+[+.5] 0.5 true
+[5.] 5 true
+[+5] 5 true
+[//t7 //n] 7 true
+[1e5] 100000 true
+[1E+05] 100000 true
+[1e-3] 0.001 true
+[x] Invalid(0) true
+[abc] Invalid(0) true
+[2.5kg] Invalid(3) true
+[1.2.3] Invalid(3) true
+[1,5] Invalid(1) true
+[.] Invalid(0) true
+[-] Invalid(1) true
+[+] Invalid(1) true
+[-.] Invalid(1) true
+[.e5] Invalid(0) true
+[1e] Invalid(2) true
+[1e+] Invalid(3) true
+[1e-x] Invalid(3) true
+[4 5] Invalid(2) true
+[ é1] Invalid(1) true
+[1é] Invalid(1) true
+[0x10] Invalid(1) true
+[1_000] Invalid(1) true
+[--1] Invalid(1) true
+[+-1] Invalid(1) true
+[1//0] Invalid(1) true
+[12//03] Invalid(2) true
+[inf] inf true
+[ -inf ] -inf true
+[NaN] NaN true
+[+inf] Invalid(1) true
+[Inf] Invalid(0) true
+[INF] Invalid(0) true
+[infinity] Invalid(3) true
+[-infinity] Invalid(4) true
+[nan] Invalid(0) true
+[-NaN] Invalid(1) true
+[+NaN] Invalid(1) true
+[NaN(1)] Invalid(3) true
+[in] Invalid(0) true
+[Na] Invalid(0) true
+[-in] Invalid(1) true
+[infx] Invalid(3) true
+[inf inf] Invalid(4) true
+[i] Invalid(0) true
+[1.7976931348623157e308] 1.7976931348623157e+308 true
+[1.7976931348623158e308] 1.7976931348623157e+308 true
+[1.7976931348623159e308] OutOfRange true
+[1e400] OutOfRange true
+[-1e400] OutOfRange true
+[1e-400] 0 true
+[-1e-400] -0 true
+[5e-324] 5e-324 true
+[2.4703282292062327e-324] 0 true
+[2.4703282292062328e-324] 5e-324 true
+[2.2250738585072011e-308] 2.225073858507201e-308 true
+[2.2250738585072014e-308] 2.2250738585072014e-308 true
+[0e999999999] 0 true
+[0e99999999999999999999999] 0 true
+[1e0000000000001] 10 true
+[1e-0000000000001] 0.1 true
+[1e99999999999999999999] OutOfRange true
+[0.1e-99999999999999999999] 0 true
+[1234567.1] 1234567.1 true
+[12345678.1] 12345678.1 true
+[123.4567890123456] 123.4567890123456 true
+[123.45678901234567] 123.45678901234567 true
+[0.1234567890123456] 0.1234567890123456 true
+[0.12345678901234567] 0.12345678901234566 true
+[1234.123456789012] 1234.123456789012 true
+[123.12345678901x] Invalid(15) true
+[123.1234567 9012] Invalid(12) true
+[123.1234567.9012] Invalid(11) true
+[-123.12345678901] -123.12345678901 true
+[+123.12345678901] 123.12345678901 true
+[123.123456789 ] 123.123456789 true
+[000.000000000000] 0 true
+[-00.0000000000000] -0 true
+[9007199254740992.5] 9007199254740992 true
+[9007199254740993] 9007199254740992 true
+[12345678901234567890] 12345678901234567000 true
+[00000000000000000000000000012345678901234567890] 12345678901234567000 true
+[18446744073709551616] 18446744073709552000 true
+[99999999999999999999.99999999999999999999] 100000000000000000000 true
+7 1 true
