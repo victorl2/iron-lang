@@ -54,7 +54,7 @@ iron build > build.log 2>&1 || { cat build.log; fail "library build"; }
 [ -f target/takers.iron-stub ] || fail "no stub written"
 cd "${WORK}"
 
-# consumer NAME CALL: builds and runs a program that prints CALL.
+# consumer NAME CALL [FLAG]: builds and runs a program that prints CALL.
 consumer() {
     cat > app.iron <<IRON
 var ts: [Taker] = [Many(1), Two(2)]
@@ -68,8 +68,8 @@ IRON
         printf '%s\n' '-- @file: "app.iron" @line: 1'
         cat app.iron
     } > package.iron
-    "${IRONC}" build --packed-source package.iron -Llib/target -ltakers -o "$1" > build.log 2>&1 ||
-        { cat build.log; fail "$1: build"; }
+    "${IRONC}" build --packed-source package.iron -Llib/target -ltakers -o "$1" ${3:+"$3"} > build.log 2>&1 ||
+        { [ -n "${refused:-}" ] && return; cat build.log; fail "$1: build"; }
     got="$("./$1" 2>&1)"
     rc=$?
 }
@@ -78,8 +78,12 @@ consumer own_quiet 'ts[0].take(nothing)'
 [ "${rc} ${got}" = "0 1" ] || fail "own_quiet: exit ${rc}, ${got}"
 consumer library_quiet 'ask(ts, nothing)'
 [ "${rc} ${got}" = "0 1" ] || fail "library_quiet: exit ${rc}, ${got}"
+# The checker sees that `ask` runs `grow_all` during a call on `ts` (#3447);
+# without it the program stops when it runs.
+rc=refused; refused=1 consumer library_checked 'ask(ts, grow_all)'
+[ "${rc}" = refused ] && grep -q '^error\[E0377\]' build.log || { cat build.log; fail "library_checked: not refused"; }
 for call in 'own ts[0].take(grow_all)' 'library ask(ts, grow_all)'; do
-    consumer "${call%% *}" "${call#* }"
+    consumer "${call%% *}" "${call#* }" --borrow-check=off
     [ "${rc}" -ne 0 ] && grep -q '^iron: ' <<< "${got}" || fail "${call%% *}: exit ${rc}, ${got}"
 done
 echo "iface_readonly_implementor_library OK"

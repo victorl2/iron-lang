@@ -209,7 +209,7 @@ def parse_output(stdout):
 
 
 def build(ironc, src, binary):
-    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "-o", binary], capture_output=True,
+    r = subprocess.run([ironc, "build", "--borrow-check=off", src, "--debug", "--no-check-overflow", "-o", binary], capture_output=True,
                        text=True, timeout=300)
     if r.returncode != 0:
         raise Fail("build failed:\n" + (r.stdout + r.stderr)[-3000:])
@@ -244,7 +244,8 @@ def values_check(g, src, binary, iron, adapter, problems, area):
     try:
         s.init()
         lines = sorted({p.line for p in g.probes})
-        bps = s.launch(src, lines)
+        # (built above: what the launch builds stops on an overflow)
+        bps = s.launch(src, lines, binary=binary)
         for b in bps:
             # gdb gets its breakpoints before the program (iron dap holds
             # its launch until the configuration is done): they are pending.
