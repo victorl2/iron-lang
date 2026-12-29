@@ -17,7 +17,9 @@ func count_lit(img: Image, w: Int, h: Int) -> Int {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
-    Window.init(Int32(320), Int32(240), "text_fonts")
+    -- Before a window the default font is empty.
+    val bad = Font.default()
+    Window.init(Int32(320), Int32(240), "text_fonts").expect("Window.init")
     val s = "Ação €5 → ok"
     println("codepoints {Text.codepoint_count(s)} bytes {s.len()}")
     val cps = Text.load_codepoints(s)
@@ -27,17 +29,17 @@ func main() -> Int32 {
     val f0 = Font.default()
     println("default glyphs {f0.glyphCount} base {f0.baseSize} has_ç {f0.get_glyph_index(Int32(231))} has_€ {f0.get_glyph_index(Int32(8364))} q {f0.get_glyph_index(Int32(63))}")
 
-    val font = Font.load_ex("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Int32(32), cps)
+    val font = Font.load_ex("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", Int32(32), cps).expect("Font.load_ex")
     println("font valid {font.is_valid()} glyphs {font.glyphCount} base {font.baseSize}")
     println("idx A {font.get_glyph_index(Int32(65))} ç {font.get_glyph_index(Int32(231))} € {font.get_glyph_index(Int32(8364))} missing Z {font.get_glyph_index(Int32(90))}")
     val m = font.measure_ex(s, Float32(32.0), Float32(1.0))
     println("measure {m.x > Float32(100.0)} {m.y}")
-    val rt = RenderTexture.load(Int32(256), Int32(64))
+    val rt = RenderTexture.load(Int32(256), Int32(64)).expect("RenderTexture.load")
     Draw.begin_texture_mode(rt)
     Draw.clear(BLACK)
     font.draw_ex(s, Vector2(Float32(2.0), Float32(2.0)), Float32(32.0), Float32(1.0), WHITE)
     Draw.end_texture_mode()
-    val img = Image.from_texture(rt.texture)
+    val img = Image.from_texture(rt.texture).expect("Image.from_texture")
     println("lit {count_lit(img, 256, 64) > 500}")
     img.unload()
     -- one glyph: the euro sign alone
@@ -45,14 +47,13 @@ func main() -> Int32 {
     Draw.clear(BLACK)
     font.draw_codepoint(Int32(8364), Vector2(Float32(2.0), Float32(2.0)), Float32(32.0), WHITE)
     Draw.end_texture_mode()
-    val img2 = Image.from_texture(rt.texture)
+    val img2 = Image.from_texture(rt.texture).expect("Image.from_texture")
     println("euro lit {count_lit(img2, 256, 64) > 50}")
     img2.unload()
     rt.unload()
     font.unload()
-    val bad = Font.load("/nonexistent/font.ttf")
-    println("bad valid {bad.is_valid()} glyphs {bad.glyphCount}")
-    -- text into an image with a font that did not load: the default font
+    println("missing font {Font.load("/nonexistent/font.ttf").is_err()}")
+    -- text into an image with a font that is empty: the default font
     -- stands in, as it does when such a font is drawn to the screen
     val ti = Image.text_ex(bad, "abc", Float32(20.0), Float32(1.0), WHITE)
     println("bad font image text {ti.is_valid()} {ti.width > Int32(10)}")

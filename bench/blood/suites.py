@@ -3,9 +3,10 @@
 A program has one entry, whatever it is run on:
 
   role     iron, blood, reference (the library or tool Blood compares itself
-           with) or control (the same program written in Blood, where Blood's
-           own is a general tool; Iron's program over the C of its standard
-           library, where that has both)
+           with) or control (another program beside them: the same one written
+           in Blood where Blood's own is a general tool, or in a further language;
+           or Iron's program over the C of its standard library, where that
+           has both)
   written_in  what the code that does the work is written in. For Iron it is
               given for each workload, with the files, in HOT_PATHS
 
@@ -24,17 +25,25 @@ _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
 _WEBP = (IRON_SAFE, ["src/stdlib/image_webp.iron"])
+_CSV = (IRON_SAFE, ["src/stdlib/csv.iron"])
+_LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
+_REGEX = (IRON_SAFE, ["src/stdlib/regex_search.iron", "src/stdlib/regex_engine.iron", "bench/blood/log_search.iron"])
 _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
-    "log-regex": _SEARCH, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
+    "log-regex": _REGEX, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
+    "typed-twitter": _JSON_C, "typed-citm_catalog": _JSON_C, "typed-canada": _JSON_C,
     "decompress": _COMPRESS, "compress-1": _COMPRESS, "compress-6": _COMPRESS, "compress-9": _COMPRESS,
     "lz4-block-decompress": _COMPRESS, "lz4-block-compress": _COMPRESS,
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
     "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     "jpeg-420-decode": _JPEG, "jpeg-444-decode": _JPEG, "jpeg-420-encode": _JPEG, "jpeg-444-encode": _JPEG,
     "webp-photo-decode": _WEBP, "webp-ui-decode": _WEBP, "webp-ui-encode": _WEBP,
+    **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
+    **{f"csv-{mode}-{name}": _CSV for mode in ("parse", "fnv", "sum", "count")
+       for name in ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")},
 }
 
 
@@ -121,8 +130,38 @@ def image_workload(name, title, iters, file, reference, modes, caveats=()):
     }, iters, caveats)
 
 
+def sched_workload(row, title, argument, caveats=()):
+    # The arguments are the defaults of Blood's run.sh.
+    return workload(f"sched-{row}", title, [], {
+        p: [f"bin/{binary}", row, "8", argument]
+        for p, binary in (("go", "sched-go"), ("c", "sched-c"), ("rust", "sched-rust"), ("blood", "sched-blood"), ("iron", "iron_scheduler"))},
+        caveats=caveats)
+
+
+CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
+CSV_FILES = ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")
+
+
+def csv_workload(mode, name):
+    file = f"data/csv/{name}.csv"
+    if mode == "count":
+        return workload(f"csv-count-{name}", f"Records and columns of {name}.csv", [file], {
+            "rust-csv-cli": ["bin/csv_rust_cli", "count", file],
+            "bcsv": ["bin/bcsv", "count", file],
+            "iron-count": ["bin/iron_csv_count", file],
+        }, caveats=["Iron's program does this one job; the others are general tools"])
+    return workload(f"csv-{mode}-{name}", CSV_TITLES[mode].format(name + ".csv"), [file], {
+        "rust-csv-core": ["bin/csv_rust_core", file, mode, "0", "10"],
+        "blood-fold": ["bin/csv_blood_fold", file, mode, "0", "10", "--lazy"],
+        "iron-fold": ["bin/iron_csv_fold", file, mode, "10"],
+    }, 10, ["The time includes reading the file once"])
+
+
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+FIXED_PATTERN = "Iron's program compiles the pattern when it starts, as the reference does, but the pattern is a constant and there are no options"
 JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
+# What the programs call the documents that they read into objects.
+TYPED = {"twitter": "twitter", "citm_catalog": "citm", "canada": "canada"}
 
 SUITES = {
     "cli-suite": {
@@ -142,7 +181,7 @@ SUITES = {
                 "bgrep": ["bin/bgrep", "--no-config", "-j1", SLOW, LOG],
                 "iron-search": ["bin/iron_log_search", "slow", LOG],
                 "blood-same-program": ["bin/blood_controls", "slow", LOG],
-            }, caveats=[SINGLE_PURPOSE]),
+            }, caveats=[FIXED_PATTERN]),
             workload("log-count", "Lines with a word in a 50 MB log", [LOG], {
                 "ripgrep": ["bin/rg", "--no-config", "-j1", "-c", "ERROR", LOG],
                 "bgrep": ["bin/bgrep", "--no-config", "-j1", "-c", "ERROR", LOG],
@@ -185,6 +224,35 @@ SUITES = {
                 "blood": ["bin/blood-json-thin", "pull", f"data/{name}.json", str(iters)],
                 "iron": ["bin/iron_json_stream", f"data/{name}.json", str(iters)],
             }, iters) for name, iters in JSON_DOCUMENTS
+        ],
+    },
+    "csv": {
+        "title": "Reading CSV",
+        "programs": {
+            "rust-csv-core": program("csv-core", "reference", "Rust", "csv_rust_core", "cargo build --release (thin LTO, {cpu})"),
+            "blood-fold": blood("Blood fold_all", "csv_blood_fold", "--release --lto=thin"),
+            "iron-fold": iron("iron_csv_fold"),
+            "rust-csv-cli": program("csv crate", "reference", "Rust", "csv_rust_cli", "cargo build --release (thin LTO, {cpu})"),
+            "bcsv": blood("bcsv", "bcsv", "--release --lto=thin"),
+            "iron-count": iron("iron_csv_count"),
+        },
+        "workloads": [csv_workload(mode, name) for mode in ("parse", "fnv", "sum", "count") for name in CSV_FILES],
+    },
+    "json-typed": {
+        "title": "Reading JSON into objects",
+        "programs": {
+            "yyjson": c_library("yyjson, fields taken from its tree", "yyjson_bench", "-O3 -flto=thin {march}"),
+            "blood": blood("Blood", "blood-json-thin", "--release --lto=thin"),
+            "iron": iron("iron_json_typed"),
+        },
+        "workloads": [
+            workload(f"typed-{name}", f"{name}.json", [f"data/{name}.json"], {
+                "yyjson": ["bin/yyjson_bench", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "blood": ["bin/blood-json-thin", f"typed-{TYPED[name]}", f"data/{name}.json", str(iters)],
+                "iron": ["bin/iron_json_typed", TYPED[name], f"data/{name}.json", str(iters)],
+            }, iters, ["The reference parses a tree and takes the fields from it, with the strings left where they are; "
+                       "Iron and Blood make the objects and copy the strings"])
+            for name, iters in JSON_DOCUMENTS if name in TYPED
         ],
     },
     "zlib": {
@@ -237,6 +305,30 @@ SUITES = {
             image_workload("webp-photo-decode", "Decode a photo from lossy WebP", 5, "photo_4k_vp8_q80.webp", "libwebp", ("dec_lossy", "webp")),
             image_workload("webp-ui-decode", "Decode a screenshot from lossless WebP", 10, "ui_4k_vp8l.webp", "libwebp", ("dec", "webp-l")),
             image_workload("webp-ui-encode", "Encode a screenshot as lossless WebP", 5, "ui_4k.rgba", "libwebp", ("enc_webp", "webp-e")),
+        ],
+    },
+    "scheduler": {
+        "title": "Tasks on eight threads",
+        "threads": True,        # measured by threads.py; there is no receipt yet, see METHOD.md
+        "programs": {
+            "go": program("Go", "reference", "Go", "sched-go", "GOAMD64=v3 go build -trimpath -buildvcs=false"),
+            "c": program("C, pthreads", "control", "C", "sched-c", "-std=c11 -D_GNU_SOURCE -O3 -pthread {march}"),
+            "rust": program("Rust, tokio and rayon", "control", "Rust", "sched-rust", "cargo build --release --locked, -C target-cpu={cpu}"),
+            "blood": blood("Blood", "sched-blood"),
+            "iron": iron("iron_scheduler"),
+        },
+        "workloads": [
+            sched_workload("s1", "Start and join 128 threads of control", "128"),
+            sched_workload("s2", "A balanced tree of 75,024 tasks", "bal:24"),
+            sched_workload("s3", "Jobs that take one of 64 locks", "64:1:8"),
+            sched_workload("s4", "Many senders and receivers on a channel of 64", "mpmc:64"),
+            sched_workload("s5", "200 batches of jobs, three levels deep", "200:3"),
+            sched_workload("s6", "Jobs of very different length", "99"),
+            sched_workload("r1", "256 connections, 8 rounds of one token on each", "256:8"),
+            sched_workload("r2", "64 tasks that sleep and wake", "64:4"),
+            sched_workload("r3", "Work in the background and requests at fixed times", "4:15000000:16:50"),
+            sched_workload("r4", "50,000 small jobs submitted by one thread", "50000"),
+            sched_workload("steady", "4,000 ticks a second on 4 threads", "4000:4", ["The rate is given: the time says nothing, the lag (p99) does"]),
         ],
     },
 }

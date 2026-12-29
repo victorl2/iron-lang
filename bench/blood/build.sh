@@ -8,6 +8,8 @@
 #           out when there is none, and then no receipt can be written
 #   CC CXX  for the C and C++ references (default: the clang of Iron's
 #           toolchain, which is the one that compiles the Iron programs)
+#   GO CARGO  for the Go and Rust programs of the scheduler and connection suites (default: go
+#           and cargo on PATH); each is left out when there is none
 #   CPU     the processor every compiler is told to build for (default:
 #           x86-64-v3 on x86-64, apple-m1 on a Mac: the defaults of Blood)
 #   IRON_CPU  the same for Iron alone (default: CPU)
@@ -40,7 +42,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats zlib_files lz4_files image_files; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats csv_fold csv_count zlib_files lz4_files image_files scheduler; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -72,10 +74,19 @@ if command -v "$BLOOD" >/dev/null; then
     workspace lz4 pkg/lz4 bench
     mkdir -p "$ws/lz4/pkg" "$ws/lz4/bench"
     cp -R "$src/pkg/lz4" "$ws/lz4/pkg/lz4" && cp "$tests"/lz4/blood/*.blood "$ws/lz4/bench/"
+    rm -rf "$ws/sched" && mkdir -p "$ws/sched" && cp "$tests"/scheduler/blood/*.blood "$ws/sched/"
     workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev apps/bbench
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
     for p in bgrep bjq bdev bbench; do cp -R "$src/apps/$p" "$ws/tools/apps/$p"; done
+    # The drivers of the csv suite ask for things 0.0.25 has under other names,
+    # and print their own times, which no two runs have alike.
+    workspace csv pkg/csv apps/bcsv csvbench_fold
+    mkdir -p "$ws/csv/pkg" "$ws/csv/apps" "$ws/csv/csvbench_fold"
+    cp -R "$src/pkg/csv" "$ws/csv/pkg/csv" && cp -R "$src/apps/bcsv" "$ws/csv/apps/bcsv"
+    cp "$tests"/csv/blood/csvbench_fold/*.blood "$ws/csv/csvbench_fold/"
+    sed -i.orig -e 's/std\.sys\.SystemClock/std.sys.Clock.Live/' -e 's/ line=\${out_line} med_ns=.*passes=\${raw_str}//' \
+        "$ws/csv/csvbench_fold/main.blood" && rm "$ws/csv/csvbench_fold/main.blood.orig"
     workspace controls controls
     cp -R "$here/blood" "$ws/controls/controls"
     workspace image 'pkg/**' bench
@@ -84,12 +95,15 @@ if command -v "$BLOOD" >/dev/null; then
     cp "$tests"/image/blood/*.blood "$ws/image/bench/"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
-    for w in zlib lz4 image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
+    for w in zlib csv lz4 image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
     blood_build json bench_json.main blood-json-thin --lto=thin
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
+    blood_build csv csvbench_fold.main csv_blood_fold --lto=thin
+    blood_build csv bcsv.main bcsv --lto=thin
     blood_build lz4 lz4bench.main lz4-blood
     blood_build image imgbench.main image-blood
+    blood_build sched bench.sched.main sched-blood
     blood_build tools bgrep.main bgrep
     blood_build tools bjq.main bjq
     blood_build tools bbench.main bbench
@@ -119,7 +133,48 @@ fi
 $CXX -O3 -std=c++17 $march -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
 $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=0 -I"$deps/simdjson" \
     "$tests/json/cpp/simdjson_bench.cpp" "$deps/simdjson/simdjson.cpp" -o "$bin/simdjson_bench"
+"$CC" -O3 $march $extra -flto=thin -fuse-ld=lld -I"$deps/yyjson" \
+    "$tests/json/c/yyjson_bench.c" "$deps/yyjson/yyjson.c" -o "$bin/yyjson_bench"
 cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
+# csv: the Rust programs of the suite, without their times too.
+rm -rf "$ws/csv-rust" && mkdir -p "$ws" && cp -R "$tests/csv" "$ws/csv-rust"
+sed -i.orig -e 's/ line={} med_ns={} min_ns={} max_ns={} passes={}"/"/' -e 's/, r\.hash, r\.line, med_ns.*$/, r.hash/' "$ws/csv-rust/common/src/lib.rs"
+(cd "$ws/csv-rust" && export RUSTFLAGS="-C target-cpu=$CPU" &&
+    cargo build -q --locked --release --bin rust_csv_core --bin rust_csv_cli)
+cp "$ws/csv-rust/target/release/rust_csv_core" "$bin/csv_rust_core"
+cp "$ws/csv-rust/target/release/rust_csv_cli" "$bin/csv_rust_cli"
+# The scheduler programs, with the flags of Blood's run.sh of the suite.
+if [ "$(uname -s)" = Linux ]; then
+    GO=${GO:-go} CARGO=${CARGO:-cargo} sched=$tests/scheduler
+    "$CC" -std=c11 -D_GNU_SOURCE -O3 $march -pthread "$sched"/c/common.c "$sched"/c/main.c "$sched"/c/workloads_[rs].c -o "$bin/sched-c"
+    if command -v "$GO" >/dev/null; then
+        (cd "$sched/go" && GOAMD64=${CPU#x86-64-} "$GO" build -trimpath -buildvcs=false -o "$bin/sched-go" .)
+    fi
+    if command -v "$CARGO" >/dev/null; then
+        (cd "$sched/rust" && CARGO_TARGET_DIR="$ws/sched-rust" RUSTFLAGS="-C target-cpu=$CPU -C linker=$CC" "$CARGO" build --release --locked)
+        cp "$ws/sched-rust/release/scheduler-bench" "$bin/sched-rust"
+    fi
+fi
+
+# The connection suite, with the flags of its BUILD.md.
+if [ "$(uname -s)" = Linux ]; then
+    conns=$tests/http-c10k
+    "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/connections.iron" -o "$bin/conn-iron"
+    "$CC" -std=c11 -O3 $march -flto=thin -pthread "$conns/c-epoll/main.c" -o "$bin/conn-c"
+    if command -v "$BLOOD" >/dev/null; then
+        (cd "$src/bench/concurrency-arena" && BLOOD=$BLOOD sh build.sh "$bin/conn-blood")
+    fi
+    if command -v "$GO" >/dev/null; then
+        (cd "$conns/go" && GOAMD64=${CPU#x86-64-} "$GO" build -trimpath -ldflags="-s -w" -o "$bin/conn-go" .)
+    fi
+    if command -v "$CARGO" >/dev/null; then
+        for m in mio tokio; do
+            (cd "$conns/rust-$m" && CARGO_TARGET_DIR="$ws/conn-$m" CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+                RUSTFLAGS="-C target-cpu=$CPU -C linker=$CC" "$CARGO" build --release --locked)
+            cp "$(find "$ws/conn-$m/release" -maxdepth 1 -type f -perm -u+x | head -1)" "$bin/conn-$m"
+        done
+    fi
+fi
 
 # The archives, and the proof that every compressor's output is the input again:
 # libdeflate and Python's zlib read what the others write.
@@ -204,12 +259,13 @@ done
 
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
-BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
+RUST_VERSION=$(rustc --version) BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
 import json, os, re, sys
 e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "libjpeg-turbo": "2.1.5.1", "libwebp": "1.3.2", "fast_float": "9.0.1", "simdjson": "5.4.1",
-                        "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "libjpeg-turbo": "2.1.5.1", "libwebp": "1.3.2", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
+                        "ripgrep": "16.0.0", "jq": "1.8.2", "csv": "1.4.0", "csv-core": "0.1.13",
+                        "rust": e["RUST_VERSION"]}}, open(sys.argv[1], "w"), indent=1)
 PY
