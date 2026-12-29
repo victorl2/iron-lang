@@ -665,9 +665,10 @@ func main() {
     }
     val s = spawn("sleeper") { Time.sleep(600000) }
     val c = spawn("in C") { block(600000000) }
-    Time.sleep(1000)
-    stop()
-    println("done")
+    while true {
+        stop()
+        Time.sleep(1)
+    }
 }
 """
 
@@ -681,22 +682,29 @@ def dumped():
     p = subprocess.Popen(["gdb", "-q", "-nx", "./states"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace",
                          env=dict(os.environ, IRON_CARRIERS="2", DEBUGINFOD_URLS=""))
-    text = ""
 
     def tell(*commands):
-        nonlocal text
+        text = ""
         p.stdin.write("".join(c + "\n" for c in commands) + "echo \\n-- that was it\\n\n")
         p.stdin.flush()
         for line in p.stdout:
             text += line
             if line.startswith("-- that was it"):
-                return
+                break
+        return text
 
-    tell("set pagination off", "set confirm off", "run", "call (void)iron_tasks_dump()")
+    # The program stops again and again: it is asked until each task has got
+    # to where it stays.
+    ready = "iron: 1 running, 0 ready, 4 waiting; 5 alive"
+    text = tell("set pagination off", "set confirm off", "run", "call (void)iron_tasks_dump()")
+    for i in range(10000):
+        if ready in text or "iron: " not in text:
+            break
+        text = tell("continue", "call (void)iron_tasks_dump()")
     waits = re.findall(r"task \d+ 'receives' waits at 0x[0-9a-f]+  pc=(\S+) sp=(\S+) fp=(\S+)", text)
     if waits:
         pc, sp, fp = waits[0]
-        tell(f"set $sp={sp}", f"set $rbp={fp}", f"set $pc={pc}", "bt")
+        text += tell(f"set $sp={sp}", f"set $rbp={fp}", f"set $pc={pc}", "bt")
     p.stdin.write("kill\nquit\n")
     p.stdin.close()
     p.wait()
@@ -705,7 +713,7 @@ def dumped():
     check("a debugger lists the tasks that wait", len(waits) == 3, text)
     check("and the one that sleeps", re.search(r"'sleeper' sleeps  pc=0x", text), text)
     check("and the one in a call of C code", re.search(r"'in C' runs on the thread [1-9]\d*, in a call of C code", text), text)
-    check("and counts them", "iron: 1 running, 0 ready, 4 waiting; 5 alive" in text, text)
+    check("and counts them", ready in text, text)
     check("and shows where one waits", "vt_main" in text and "vt_entry" in text, text)
     if "-v" in sys.argv:
         print(text)
