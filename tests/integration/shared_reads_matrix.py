@@ -263,12 +263,20 @@ def check(ironc, work, job, table):
 
 
 def race(ironc, work, table):
-    env = {"IRON_CFLAGS": "-fsanitize=thread -g -O1"}
+    # -O0: the C compiler drops a read whose result nothing uses.
+    env = {"IRON_CFLAGS": "-fsanitize=thread -g -O0"}
 
     def one(job):
         kind, how, way, m = job
-        text = (head(kind) + cell_text(kind, m, how, way, reads(kind, table)[m], "race", 20000)
-                + f"func main() {{ cell_{m}() }}\n")
+        # A read that visits every element is long already.
+        loops = 5000 if m in ("copy", "keys", "values", "map", "filter", "reduce", "forEach", "sum", "loop") else 300000
+        first = f"    g_{m}.put(1, 1)\n" if kind == "M" else ""
+        # An unused number is read by nothing: Iron drops it too.
+        read = reads(kind, table)[m]
+        if m in ("len", "count", "field", "field_len", "index", "get", "get_unchecked", "get_or", "sum"):
+            read = read.replace("val q =", "s +=")
+        text = (head(kind) + cell_text(kind, m, how, way, read, "race", loops)
+                + f"func main() {{\n{first}    cell_{m}()\n}}\n")
         path = methods.write(work, "race_" + "_".join(job), text)
         code, out = methods.run([ironc, "build", *methods.OFF, path, "-o", path[:-5] + ".bin"], env)
         if code != 0:
