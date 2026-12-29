@@ -154,6 +154,30 @@ func through_view() {
     }
 }
 
+-- A change beside the subject replaces nothing the arm reads.
+object Pair {
+    var left: Bag
+    var right: Bag
+    init(left: Bag, right: Bag) {
+        self.left = left
+        self.right = right
+    }
+}
+
+func beside() {
+    var p = Pair(items("left"), items("right"))
+    println("made")
+    match p.left {
+        Bag.Items(xs) -> {
+            p.right = Bag.Empty
+            println("read {xs[0].name}")
+            p.left = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
 func main() {
     unread()
     read_before()
@@ -165,4 +189,5 @@ func main() {
     copied_first()
     asked_first()
     through_view()
+    beside()
 }

@@ -40,3 +40,14 @@ read view first item 2
   drop view first item
   drop view second item
 end of the arm
+  drop left first item
+  drop left second item
+  drop right first item
+  drop right second item
+made
+  drop right first item
+  drop right second item
+read left first item
+  drop left first item
+  drop left second item
+end of the arm
