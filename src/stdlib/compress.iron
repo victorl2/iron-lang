@@ -1,10 +1,10 @@
--- compress.iron -- zstd, gzip and lz4: whole buffers and streams.
+-- compress.iron -- zstd, gzip, zlib and lz4: whole buffers and streams.
 --
--- A program names the format it expects: Zstd, Gzip or Lz4. Nothing here
--- looks at a file's name or at its first bytes to choose one, and
+-- A program names the format it expects: Zstd, Gzip, Zlib or Lz4. Nothing
+-- here looks at a file's name or at its first bytes to choose one, and
 -- FileHandle.open keeps meaning the bytes of the file as they are.
 --
--- The three objects have the same members. `compress` and `decompress`
+-- The four objects have the same members. `compress` and `decompress`
 -- work on a whole buffer; binary data is a String, as everywhere in the
 -- standard library (use byte_len() and byte_slice() on it). `open` gives a
 -- CompressReader, which decodes an archive piece by piece, so a file that
@@ -13,9 +13,10 @@
 -- do the same on a file the program has opened.
 --
 -- The formats are those of the reference tools: zstd frames, gzip members
--- (RFC 1952; not zlib, not raw deflate), lz4 frames (not the legacy format
--- of `lz4 -l`). Several frames one after the other are read as one stream,
--- as the tools read them; zstd and lz4 skippable frames are skipped. After
+-- (RFC 1952), zlib streams (RFC 1950; not raw deflate), lz4 frames (not the
+-- legacy format of `lz4 -l`). Several frames one after the other are read
+-- as one stream, as the tools read them, but a zlib stream is always one;
+-- zstd and lz4 skippable frames are skipped. After
 -- a complete frame, bytes that do not start another one are an error.
 --
 -- Every operation that can fail returns a Result. Bad input is never a
@@ -31,7 +32,7 @@
 --
 -- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
 -- (src/vendor), which are compiled into a program that imports compress;
--- Gzip on whole buffers has a faster decoder and encoder in front of zlib.
+-- Gzip and Zlib on whole buffers have a faster decoder and encoder in front of zlib.
 
 -- Why data could not be compressed, decompressed, read or written.
 enum CompressError {
@@ -45,8 +46,8 @@ enum CompressError {
     -- The input does not start as this format does.
     NotThisFormat,
     -- A valid archive that this library does not read; the text says
-    -- what: a zstd frame that needs a dictionary, a zstd window larger
-    -- than 128 MiB, an lz4 frame that needs a dictionary.
+    -- what: a zstd or lz4 frame or a zlib stream that needs a dictionary,
+    -- a zstd window larger than 128 MiB.
     Unsupported(String),
     -- The result of a whole-buffer operation, or a line, is longer than a
     -- String can be. The value is that limit in bytes. For an operation
@@ -82,7 +83,7 @@ patch object Compress {
 }
 
 -- The runtime's side (src/stdlib/iron_compress.h). `format` is 0 zstd,
--- 1 gzip, 2 lz4. Each call records how it ended on the calling thread;
+-- 1 gzip, 2 lz4, 3 zlib. Each call records how it ended on the calling thread;
 -- `status` is read right after it.
 //iron:caps none
 object CompressNative {}
@@ -366,6 +367,53 @@ patch object Gzip {
     //iron:caps io
     static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
         return CompressNative.writer_of(1, file, level)
+    }
+}
+
+-- zlib (RFC 1950): deflate as PNG, git, PDF and HTTP's "deflate" hold it,
+-- with two bytes in front and an Adler-32 checksum behind. Levels 1 to 9,
+-- as Gzip. A file holds one stream, not several one after the other.
+//iron:caps none
+object Zlib {}
+
+patch object Zlib {
+    -- `data` as one zlib stream.
+    static func compress(data: String, level: Int) -> Result[String, CompressError] {
+        return CompressNative.compress_result(3, data, level)
+    }
+
+    -- The data of the zlib stream `data`, which is all of it: bytes after
+    -- the stream are CompressError.Corrupt.
+    static func decompress(data: String) -> Result[String, CompressError] {
+        return CompressNative.decompress_result(3, data)
+    }
+
+    -- Opens the zlib file `path` for reading, from its first byte. The
+    -- reader holds the only reference to the file.
+    //iron:caps io
+    static func open(path: String) -> Result[shared CompressReader, CompressError] {
+        return CompressNative.open_reader(3, path)
+    }
+
+    -- A reader of the zlib data in the open file `file`, from its
+    -- position on. The reader keeps a reference to the file.
+    //iron:caps io
+    static func reader(file: shared FileHandle) -> shared CompressReader {
+        return CompressNative.reader_of(3, file)
+    }
+
+    -- Creates the file `path`, or empties it, and gives a writer of a
+    -- zlib stream into it.
+    //iron:caps io
+    static func create(path: String, level: Int) -> Result[shared CompressWriter, CompressError] {
+        return CompressNative.create_writer(3, path, level)
+    }
+
+    -- A writer of a zlib stream into the open file `file`, at its
+    -- position. The writer keeps a reference to the file.
+    //iron:caps io
+    static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
+        return CompressNative.writer_of(3, file, level)
     }
 }
 
