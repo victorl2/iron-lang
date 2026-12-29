@@ -2119,6 +2119,7 @@ fixture:
 | A second task started in the window was not code around the first unless it captured the same binding: a second binding of the object, or an object reached with no identity, raced unseen | `spawn { cell.v = 7 }` and `spawn { alias.v = 8 }`; `spawn { list[0].v = 7 }` and `spawn { cell.peek() }` | `window_closure` compares the captures of the other task by object (`window_alias`) and walks its body in the holder window (`body_access`) |
 | What a method or a callee may write counted as a read for a known handle: two turns of a loop, or the starter through a copy, raced with it | `for … { val again = cell; spawn { again.bump() } }`; `spawn { alias.peek() }` then `cell.bump()` | `task_may_write` and the alias path count `call_accesses`; a `readonly` or `pure` receiver is a read |
 | A second local was compared with the capture only when the allocation was certain and the task wrote on every path | `Holder(cell)` earlier made the identity uncertain; `if c { worker.x = 8 }` beside `mine.x` | `iron_rc_may_same`: the two may hold one allocation, and names copied from one another |
+| A capture of type `shared T?` had no handle sets: only names copied from one another and never assigned again were compared | `var o: shared Cell? = null`, `o = cell`, `val d = o`, a task that captures `d` beside a write of `cell` | An optional handle takes the same way through `shared_use` as a plain one (#3785); `optional_handle_matrix.py` writes every program in both spellings and asks for one verdict |
 | Two turns of one spawn were never compared for objects without an identity | `for … { spawn { holder.c.bump() } }` | the holder window compares the task's uses with themselves when the spawn is reached again |
 | A function given a lock reached nothing | `spawn { locked(m) }` beside `cell.v` with `val m = Mutex(cell)` | `value_accesses`: a write of what the lock holds, under that lock, with no identity |
 | A sent handle was only followed by its binding | `ch.send(cell)` then `holder.c.v`; `ch.send(holder.c)`; a task that sends, awaited, then `holder.c.v` | `check_sent_holders`; the task's holder scan and `task_may_write` count a send as a write |
@@ -3973,7 +3974,8 @@ in the callee), a function the turn calls that writes or reads a global
 call of a function that reads the list is the shape of #2215 one step
 removed), and a captured function or interface value whose type hides
 what it holds; and a captured `ViewMut` written by the turns is found by
-the capture check, also of the checked modes (#2325). Manual 6.9.8 says so. `E0380` for a parallel `for` cannot
+the capture check, also of the checked modes (#2325). Manual 6.9.8 says so.
+(A function held in a field is an error of every build since #2437.) `E0380` for a parallel `for` cannot
 simply be made an error of every build: it also rejects `G[i] = i`, which
 races with nothing, and a global written by a function under a lock that
 is another global.
@@ -4239,6 +4241,55 @@ and states the rule of a default build (`turn_default_verdict`,
 `turn_ordered`). With `--default` a rejection (`E0380`) of a program
 whose turns do not race and that the rule accepts is `NARROW`, a failure
 like `MISSED`.
+
+### A function held in a field, called by the turns (#2437)
+
+The checked modes refuse a call by a task of a function value nothing in
+view shows the function of (`check_unfollowed_call`, #1763). For the turns
+of a parallel `for` and a value held in a field the same report is an
+error of every build: two turns run the function at once, and a program
+whose callback writes a global or a captured object lost counts and
+corrupted the heap. It is decided on the issue that the type has to say
+that the function may be run so (`threadsafe func`), since a callback that
+locks cannot be told from one that does not.
+
+**Held in a field** (`held_in_field`, borrow_summary.c): the call `h.f()`,
+a field read, a part or an element of one (`h.fs[0]`, `h.fs.get(0)`), and a
+local that was given one, by its initializer, by an assignment anywhere in
+the function, by a destructuring or as the variable of a loop.
+`iron_borrow_call_unfollowed_field` asks `iron_borrow_call_unfollowed`'s
+question for these values alone, over every argument, so a value of
+another kind given first does not stand in front of one.
+
+**One function down.** `Iron_BorrowSummary.unfollowed_field` is
+`unfollowed_call` for these values, joined and handed up the same way and
+part of the signature in the cache key. It is not in the text: a declared
+`calls-unfollowed` does not say where the value is held, so it sets both,
+and a call of such a library function by a turn is refused in every build.
+
+**In the turns** (`in_turns`): some task around the call is a parallel
+`for`, so a task that a turn starts counts, unless every turn of it takes
+one lock first (`iron_parallel_for_one_turn_at_a_time`). A report the
+checked modes made for the same place by another task is promoted
+(`turn_field_report`), as `turn_report` does.
+
+**Blocks.** A function value may hide any value, so
+`iron_borrow_blocks_at` gives every block of the program for one. With one
+`drop` block that calls its field, every loop that holds a function value
+would be refused in every build. The fact is taken from a block only where
+the type of the value shows it (`iron_borrow_block_shown`); the rest stays
+with the checked modes.
+
+**What is left to them**: a value held by a local that no field gave, a
+parameter, a list, a map, a global, an enum payload or the result of a
+call (#3798). `field_call_turn_matrix.py` has 48 ways to the function by
+four functions (one writes a global, one a shared object, one locks, one
+only computes), and the neighbours that stay accepted. Built with main's
+compiler, 47 of the 48 programs whose function writes a global report a
+race under ThreadSanitizer (the last has two turns only), and none of the
+48 whose function locks.
+`parallel_closure_matrix.py` (#3790) has the same for a closure put in a
+field (`FIELDS`): one that only reads is refused there too.
 
 ### The turn's own element of a global list (#3284)
 

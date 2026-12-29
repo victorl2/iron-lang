@@ -204,10 +204,20 @@ operators) behaves like the literal it folds to: `x + (2 + 3)` is
 it takes is an error (`E0292`). Hexadecimal and binary literals must fit in
 64 bits.
 
+<!-- unreleased -->
+**Floats** start with one or more decimal digits. They have a fraction
+(`.` followed by digits), an exponent, or both. An exponent is `e` or `E`,
+an optional `+` or `-`, and one or more decimal digits. For example, `0.5`,
+`1e-9` and `2.5E+10` are floats. So is `3e0`, even though its value is a
+whole number. Neither `1.` nor `.5` is a float literal. A float literal
+has type `Float` (64-bit) unless the context asks for `Float32`.
+<!-- /unreleased -->
+<!-- released:
 **Floats** are a digit sequence, a `.` and a digit sequence: `3.25`,
 `0.5`. There is no exponent form and no trailing-dot form (`1.` and `.5`
 are not float literals). A float literal has type `Float` (64-bit) unless
 the context asks for `Float32`.
+-->
 
 **Booleans** are `true` and `false`. **`null`** is the value of every
 nullable type (section 2.2).
@@ -1707,7 +1717,11 @@ true false true
 
 `+ - * / %` apply to two operands of the same numeric type. `+` also
 concatenates two strings. `== !=` compare numbers, booleans, strings (by
-content), enum values and `null`. Two enum values are equal when they are
+content), enum values and `null`.<!-- unreleased --> Two pointers or two
+handles of the same type are equal when they refer to the same storage.
+Two nullable pointers or handles are also equal when both are `null`.
+A nullable pointer or handle compares equal to its non-nullable form
+when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
@@ -3584,6 +3598,13 @@ top-level declaration a global is private to its file; `pub val` and
 `val (a, b) = expr` (section 4.2) at the top level declares one global
 `val` per name: the initializer runs once, its elements go to the names as
 for a local destructuring, and `pub` applies to every name.
+
+<!-- unreleased -->
+A global owns its value as a local does, and the initializer of another
+global cannot take it: with `val A = Mutex(0)`, `val B = A` is `E0286`, and
+with a list `E0328` (sections 6.7 and 6.8). Read the value under its own
+name, or make it a `shared` handle, which any number of globals can hold.
+<!-- /unreleased -->
 
 Like every declaration, a global is visible in the whole file, also above
 its declaration. Globals are initialized before `main`, every one of them
@@ -9334,6 +9355,17 @@ the program has ("Values that hide state" below).
   that is given the loop variable and writes the turn's own element
   (`set(i)`) is rejected, as a function that is given the whole list is
   (7.4).
+  <!-- unreleased -->**A function held in a field, in every build.** A turn may not call a
+  function held in a field unless its type is `threadsafe func` (5.3.1):
+  two turns run it at once, and nothing at the loop shows what it does.
+  That is `h.cb(i)`, an element of a list in a field (`h.cbs[0](i)`), a
+  local that was given one (`val f = h.cb`), one given to a function that
+  calls what it is given (`run(h.cb)`), and a call of a function or a
+  method that makes such a call itself (`h.fire(i)`). It is `E0380` in
+  every build, whatever the function does and whether or not a lock is
+  held. Declare the field `val cb: threadsafe func(Int) -> Void`. Only a
+  function that is not borrow-checked may make the call in a loop whose
+  turns all take one lock first.<!-- /unreleased -->
   The other checks of this section stay those of a borrow-checked
   function, and four of them are what finds a race between two turns: a
   function that is given a lock and keeps the handle it takes from the
@@ -16291,6 +16323,12 @@ pthread_pool_size = 4
 assets = ["assets/sprites.png"]  # files preloaded into the virtual FS
 ```
 
+<!-- unreleased -->
+The web target supports `encoding`, including hex and base64. It cannot
+import `compress`, `crypto`, `http`, `ml`, `mysql`, `net`, `regex` or
+`websocket`. Both `check --target=web` and `build --target=web` reject
+these imports even if the program calls nothing from the module.
+<!-- /unreleased -->
 A web program cannot `await` (`E0501`) and must drive its frame loop from
 `main` with a single canonical `while` loop (`E0700` to `E0703`).
 <!-- unreleased -->
@@ -16743,6 +16781,17 @@ not part of the grammar: the parser skips them between any two tokens (see
 section 1.6). The grammar is checked against the fixture corpus by
 `scripts/grammar_check.py`.
 
+<!-- unreleased -->
+The decimal digits of a float and its exponent (section 1.4) form one
+token, with no whitespace between them.
+
+```text
+FLOAT          ::= digits ( '.' digits [ exponent ] | exponent )
+exponent       ::= ( 'e' | 'E' ) [ '+' | '-' ] digits
+digits         ::= digit { digit }
+digit          ::= '0'..'9'
+```
+<!-- /unreleased -->
 Comments are lexical (section 1.2):
 
 ```text

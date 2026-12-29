@@ -48,6 +48,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
+#include "analyzer/stdlib_prepend.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
@@ -2572,6 +2573,52 @@ static int build_native(int (*step)(const char *, const char *, IronBuildOpts, c
 
 /* ── Main build function ─────────────────────────────────────────────────── */
 
+static const char *declared_type_name(const Iron_Node *decl) {
+    if (!decl) return NULL;
+    switch ((int)decl->kind) {
+        case IRON_NODE_OBJECT_DECL: {
+            const Iron_ObjectDecl *obj = (const Iron_ObjectDecl *)decl;
+            return obj->is_patch ? NULL : obj->name;
+        }
+        case IRON_NODE_ENUM_DECL: return ((const Iron_EnumDecl *)decl)->name;
+        case IRON_NODE_INTERFACE_DECL: return ((const Iron_InterfaceDecl *)decl)->name;
+        default: return NULL;
+    }
+}
+
+typedef struct { const char *key; bool value; } PreludeType;
+
+/* Every consumer has the prelude of an empty program. Collect its types
+ * before reading the archive's own file markers. The declarations must
+ * not enter the archive or its stub, and an optional import in some
+ * other program must not reserve a name here (#1718). */
+static PreludeType *archive_prelude_types(const char *base_dir, Iron_Arena *scratch) {
+    const char *file = "<prelude>";
+    char *source = strdup("");
+    if (!source) iron_oom_abort("archive prelude");
+    int lines = iron_stdlib_prepend_packed(&source, file, base_dir, false);
+    Iron_DiagList diags = iron_diaglist_create();
+    Iron_Lexer lexer = iron_lexer_create(source, file, scratch, &diags);
+    iron_lexer_set_user_start_line(&lexer, (uint32_t)lines + 1);
+    Iron_Token *tokens = iron_lex_all(&lexer);
+    Iron_Parser parser = iron_parser_create(tokens, (int)arrlen(tokens), source, file, scratch, &diags);
+    parser.user_source_start_line = lines + 1;
+    Iron_Program *prelude = (Iron_Program *)iron_parse(&parser);
+    PreludeType *types = NULL;
+    if (prelude && !diags.error_count) {
+        sh_new_arena(types);
+        for (int i = 0; i < prelude->decl_count; i++) {
+            const char *name = declared_type_name(prelude->decls[i]);
+            if (name) shput(types, name, true);
+        }
+    }
+    arrfree(tokens);
+    iron_diaglist_free(&diags);
+    free(source);
+    iron_stdlib_prelude_release();
+    return types;
+}
+
 static int build_program(const char *source_path, const char *output_path,
                          IronBuildOpts opts) {
     if (opts.simd_mode && strcmp(opts.simd_mode, "dispatch") &&
@@ -2658,6 +2705,7 @@ static int build_program(const char *source_path, const char *output_path,
      * surface in Phase 96+ alongside the broader STR-01 / Array generics work
      * and a dedicated weak-linkage / hidden-visibility revisit per Plan
      * 94-02's deferred architectural note. */
+    PreludeType *prelude_types = NULL;
     if (!opts.emit_archive) {
 
     /* 2026-07 diagnostics remediation: seat the user-file line-mapping marker
@@ -2857,13 +2905,6 @@ static int build_program(const char *source_path, const char *output_path,
      * not offered for the web target yet. */
     s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the compress module is not available for the web target\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
@@ -2873,14 +2914,6 @@ static int build_program(const char *source_path, const char *output_path,
      * and prepends the engine written in Iron (#3396). */
     s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
     if (s_imports_regex) {
-        /* Plain C, but never run there: not offered for the web yet. */
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the regex module is not available for the web target\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
         static const char *const files[] = {
             "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
             "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
@@ -3027,6 +3060,14 @@ static int build_program(const char *source_path, const char *output_path,
     }
 
     } else {
+        prelude_types = archive_prelude_types(base_dir, &detect_arena);
+        if (!prelude_types) {
+            fprintf(stderr, "error: cannot parse the standard library prelude for this archive\n");
+            iron_arena_free(&detect_arena);
+            free(source);
+            free(base_dir);
+            return 1;
+        }
         /* Task[T] and Pool are compiler-recognized, but their owning value
          * layouts live in the concurrency prelude. This conservative check
          * also picks up uses inside interpolations and packed package sources. */
@@ -3063,6 +3104,7 @@ static int build_program(const char *source_path, const char *output_path,
 #endif
         }
         if (ml_rc) {
+            shfree(prelude_types);
             free(source);
             free(base_dir);
             return 1;
@@ -3091,6 +3133,7 @@ static int build_program(const char *source_path, const char *output_path,
 
     if (diags.error_count > 0) {
         iron_diag_report(&report);
+        shfree(prelude_types);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -3133,6 +3176,21 @@ static int build_program(const char *source_path, const char *output_path,
         }
     }
     arrfree(tokens);
+    if (prelude_types && ast) {
+        Iron_Program *program = (Iron_Program *)ast;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *decl = program->decls[i];
+            const char *name = declared_type_name(decl);
+            if (!name || !shget(prelude_types, name) ||
+                iron_stdlib_origin_classify(decl->span.filename) == 1) continue;
+            char msg[256], help[256];
+            snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+            snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+            iron_diag_emit(&diags, &arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL,
+                           decl->span, msg, help);
+        }
+    }
+    shfree(prelude_types);
 
     /* An archive needs its initializer, not a second program entry
      * point (#1757). Check the written declaration before analysis drops
