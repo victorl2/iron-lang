@@ -226,7 +226,7 @@ def one(iron, ironc, work, seed, same_name=False, tests=12):
     with open(os.path.join(d, 'app.iron'), 'w') as f:
         f.write(app)
     env_path = os.path.dirname(iron) + os.pathsep + os.environ.get('PATH', '')
-    p = subprocess.run([iron, 'build'], cwd=os.path.join(d, 'lib'), capture_output=True, text=True,
+    p = subprocess.run([iron, 'build', '--borrow-check=off'], cwd=os.path.join(d, 'lib'), capture_output=True, text=True,
                        timeout=300, env=dict(os.environ, PATH=env_path))
     if p.returncode != 0:
         return f'seed {seed}: the library does not build\n{p.stdout}{p.stderr}'
@@ -234,11 +234,11 @@ def one(iron, ironc, work, seed, same_name=False, tests=12):
     with open(os.path.join(d, 'package.iron'), 'w') as f:
         f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {stub.count(chr(10))}\n{stub}'
                 f'-- @file: "app.iron" @line: 1\n{app}')
-    sides = [('stub', [ironc, 'check', '--packed-source', 'package.iron'], 0)]
+    sides = [('stub', [ironc, 'check', '--borrow-check=off', '--packed-source', 'package.iron'], 0)]
     if not same_name:
         with open(os.path.join(d, 'vendored.iron'), 'w') as f:
             f.write(lib + '\n' + app)
-        sides.append(('source', [ironc, 'check', 'vendored.iron'], 1))
+        sides.append(('source', [ironc, 'check', '--borrow-check=off', 'vendored.iron'], 1))
     lines = []
     counts = [0, 0, 0]
     for side, cmd, which in sides:

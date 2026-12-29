@@ -14,7 +14,7 @@
 #       twice or that a pointer names, a task the callee waits for): the
 #       program
 #       stops after printing "before", without a memory error, in the
-#       default build, the release build and with --borrow-check=strict
+#       unchecked build, the release build and with --borrow-check=strict
 #       (where the checker may reject the call with E0377 instead).
 #       Built by the compiler before the fix these read the bytes of no
 #       value (a wrong number, a null handle, a null function value).
@@ -33,6 +33,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "optional_pin_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -45,6 +48,11 @@ stopped=0
 rejected=0
 for f in "${dir}"/stopped_*.iron; do
     name="$(basename "${f}" .iron)"
+    want="${MESSAGE}"
+    # The list the object is an element of asks first whether a call has one
+    # of its elements where it is (#3153).
+    [ "${name}" = "stopped_element_reversed" ] &&
+        want='list changed while a pointer to one of its elements is in use'
     for flag in "" "--release" "--borrow-check=strict"; do
         if ! (cd "${work}" && "${IRONC}" build "${f}" ${flag} -o "${name}.bin" > "${name}.log" 2>&1); then
             # Where the borrow checker runs it may see the change and
@@ -59,7 +67,7 @@ for f in "${dir}"/stopped_*.iron; do
         fi
         valgrind -q --error-exitcode=77 "${work}/${name}.bin" > "${work}/${name}.out" 2> "${work}/${name}.vg"
         rc=$?
-        { [ "${rc}" -eq 134 ] && grep -q "${MESSAGE}" "${work}/${name}.vg" &&
+        { [ "${rc}" -eq 134 ] && grep -q "${want}" "${work}/${name}.vg" &&
           ! grep -qE '^==[0-9]+== ' "${work}/${name}.vg"; } ||
             { cat "${work}/${name}.vg"; fail "not stopped by the pin of the place (${flag:-default}, exit ${rc}): ${f}"; }
         [ "$(tail -n 1 "${work}/${name}.out")" = "before" ] ||
