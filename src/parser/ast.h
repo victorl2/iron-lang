@@ -224,6 +224,13 @@ enum {
      * compiler reject a program; an accepted one behaves the same without. */
     IRON_HINT_BORROW   = 1u << 3,
     IRON_HINT_NOBORROW = 1u << 4,
+    /* `//iron:must_end`, in the standard library alone: every value of the
+     * method's object is ended by this method (analyzer/must_end.h). */
+    IRON_HINT_MUST_END = 1u << 5,
+    /* `//iron:lends`, in the standard library alone: the view the method
+     * returns is a view of its receiver, which ends with the next change
+     * of the receiver (analyzer/view_check.c). */
+    IRON_HINT_LENDS    = 1u << 6,
 };
 
 enum {

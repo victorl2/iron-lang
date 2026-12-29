@@ -1,0 +1,25 @@
+// A `val` of the loop body is another value in the next turn (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(n: Int) {
+    val a = heap P(1)
+    var i = 0
+    while i < n {
+        val first = i == 0
+        if not first {
+            println("{a.hp}")
+        }
+        if first {
+            free a
+        }
+        i = i + 1
+    }
+}
+func main() {
+    read(2)
+}
