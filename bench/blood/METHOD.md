@@ -56,7 +56,8 @@ C file and does not say `runtime-c`.
 
 The rows of `lz4` and `zlib` are `iron-safe`: the codecs and the checksums
 are in `src/stdlib/compress.iron`. So are those of `image`, whose filters and
-CRC are in `src/stdlib/image_png.iron` and `image.iron`. The others are `runtime-c`:
+CRC are in `src/stdlib/image_png.iron` and `image.iron`, and whose JPEG is in
+`image_jpeg.iron`. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
