@@ -348,6 +348,7 @@ OWN = {
 }
 LOCKS = '''
 val GATE = Mutex(0)
+var TOTAL = 0
 object Desk {
     val gate: Mutex[Int]
     var n: Int
@@ -364,6 +365,7 @@ func raise_desk(d: shared Desk) {
     val g = d.gate.lock()
     d.n += 1
 }
+func the_desk() -> shared Desk { return desk }
 func enter(m: Mutex[Int]) {
     val g = m.lock()
     poke(page)
@@ -379,6 +381,9 @@ LOCKED = {
     'global_lock_method': 'val g = GATE.lock(); vhold.fill()',
     'own_lock': 'val d = desk; val g = d.gate.lock(); d.n += 1',
     'own_lock_helper': 'raise_desk(desk)',
+    'lock_of_another': 'val d = desk; val g = d.gate.lock(); poke(page)',
+    'lock_of_another_returned': 'val g = the_desk().gate.lock(); val h = page; h.n += 1',
+    'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     'lock_given': 'enter(GATE)',
     'kept_in_lock': 'val g = kept.lock(); val h = g.get(); h.n += 1',
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',

@@ -6094,7 +6094,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         const Iron_BorrowGlobal *set = summary_globals(s, pass);
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++)
-            if ((!set[i].renamed || set[i].fixed) && (!set[i].decl || !type_lock_free(c, global_type(set[i].decl, set[i].name)))) {
+            if (!set[i].renamed && (!set[i].decl || !type_lock_free(c, global_type(set[i].decl, set[i].name)))) {
                 t->ordered = true;
                 return;
             }
@@ -6107,7 +6107,11 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (!g->decl || (pass == 2 && ((g->renamed && !g->fixed) || summary_writes_too(s, g)))) continue;
+            if (!g->decl || (pass == 2 && summary_writes_too(s, g))) continue;
+            /* Under another name: only where every turn has the same object,
+             * and no lock in it could be the one that orders them (#3788). */
+            if (pass == 2 && g->renamed && (!g->fixed || !type_lock_free(c, global_type(g->decl, g->name))))
+                continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);

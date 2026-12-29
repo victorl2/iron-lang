@@ -4562,6 +4562,19 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "receiver_writes_matrix OK")
 
+    # The matrix of #3788: the turns of a parallel `for` run a function that
+    # writes a global's object under another name. Every way to the object by
+    # fields alone is E0380 in every mode; an object or an element of the
+    # turn's own, and a loop a lock could order, are accepted without the
+    # checker; the races such a build still accepts are listed.
+    add_test(NAME test_turn_shared_object_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_shared_object_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_shared_object_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_shared_object_matrix OK")
+
     # The matrix of #2436: a writable view given to a function is a write
     # of an element whatever the function does. How the view is held by
     # what it is given to (a function, a generic one, a lambda, a function
