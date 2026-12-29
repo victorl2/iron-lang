@@ -108,10 +108,10 @@ pic=$deps/picture
 if [ ! -f "$pic/lib/libwebp.a" ]; then
     (
         export CC CFLAGS="-O3 $march -DNDEBUG"
-        cd "$deps/zlib-1.3" && ./configure --static --prefix="$pic" && make -j4 install
-        cd "$deps/libpng-1.6.43" && CPPFLAGS=-I$pic/include LDFLAGS=-L$pic/lib ./configure --disable-shared --prefix="$pic" && make -j4 install
+        cd "$deps/zlib-1.3" && ./configure --static --prefix="$pic" && make -j4 install &&
+        cd "$deps/libpng-1.6.43" && CPPFLAGS=-I$pic/include LDFLAGS=-L$pic/lib ./configure --disable-shared --prefix="$pic" && make -j4 install &&
         cd "$deps/libjpeg-turbo-2.1.5.1" && cmake -S . -B out -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=OFF \
-            -DWITH_JPEG8=ON -DREQUIRE_SIMD=ON -DCMAKE_INSTALL_PREFIX="$pic" -DCMAKE_INSTALL_LIBDIR=lib && cmake --build out -j4 --target install
+            -DWITH_JPEG8=ON -DREQUIRE_SIMD=ON -DCMAKE_INSTALL_PREFIX="$pic" -DCMAKE_INSTALL_LIBDIR="$pic/lib" && cmake --build out -j4 --target install &&
         cd "$deps/libwebp-1.3.2" && ./configure --disable-shared --prefix="$pic" && make -j4 install
     ) > "$deps/picture.log" 2>&1 || { tail -20 "$deps/picture.log" >&2; exit 1; }
 fi
