@@ -1717,7 +1717,11 @@ true false true
 
 `+ - * / %` apply to two operands of the same numeric type. `+` also
 concatenates two strings. `== !=` compare numbers, booleans, strings (by
-content), enum values and `null`. Two enum values are equal when they are
+content), enum values and `null`.<!-- unreleased --> Two pointers or two
+handles of the same type are equal when they refer to the same storage.
+Two nullable pointers or handles are also equal when both are `null`.
+A nullable pointer or handle compares equal to its non-nullable form
+when both refer to the same storage.<!-- /unreleased --> Two enum values are equal when they are
 the same variant with equal payloads; an enum with an object or list in a
 payload compares only against a unit variant (`shape == Shape.Empty`).
 Objects and lists have no `==`: compare their fields or elements.
@@ -3594,6 +3598,13 @@ top-level declaration a global is private to its file; `pub val` and
 `val (a, b) = expr` (section 4.2) at the top level declares one global
 `val` per name: the initializer runs once, its elements go to the names as
 for a local destructuring, and `pub` applies to every name.
+
+<!-- unreleased -->
+A global owns its value as a local does, and the initializer of another
+global cannot take it: with `val A = Mutex(0)`, `val B = A` is `E0286`, and
+with a list `E0328` (sections 6.7 and 6.8). Read the value under its own
+name, or make it a `shared` handle, which any number of globals can hold.
+<!-- /unreleased -->
 
 Like every declaration, a global is visible in the whole file, also above
 its declaration. Globals are initialized before `main`, every one of them

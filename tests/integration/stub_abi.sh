@@ -527,4 +527,28 @@ func main() {
 }
 IRON
 
+# A library omits the prelude's code, but its types will be in every
+# consumer. Report the collision here, even for an unused template (#1718).
+cd "${WORK}/lib"
+for decl in \
+    'pub object Box[T] { val v: T
+        pub init(v: T) { self.v = v }
+    }' \
+    'pub object FileHandle { val n: Int }' \
+    'object LineReader { val n: Int }
+     pub object Envelope { val reader: LineReader }' \
+    'pub enum Map { First }' \
+    'pub interface Set { func count() -> Int }' \
+    'pub object Hashable { val n: Int }' \
+    'pub object Result[T] { val v: T }'
+do
+    printf '%s\n' "${decl}" 'pub func one() -> Int { return 1 }' > src/lib.iron
+    if iron build > build.log 2>&1; then fail "library accepted ${decl}"; fi
+    grep -q 'error\[E0201\]' build.log && grep -q 'standard library already declares' build.log ||
+        { cat build.log; fail "wrong error for ${decl}"; }
+done
+# IO is only declared with an import. The bare program gets no such name.
+printf '%s\n' 'pub object IO { val n: Int }' > src/lib.iron
+iron build > build.log 2>&1 || { cat build.log; fail "unimported IO"; }
+
 echo "stub_abi OK"

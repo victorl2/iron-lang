@@ -3356,19 +3356,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     case IRON_NODE_UNARY: {
         Iron_UnaryExpr *un = (Iron_UnaryExpr *)node;
 
-        /* `-9223372036854775808`: the literal alone does not fit in Int
-         * (strtoll saturates it), so negating it gave -9223372036854775807.
-         * The checker accepts exactly this spelling; it is INT64_MIN. */
-        if ((int)un->op == IRON_TOK_MINUS && un->operand &&
-            un->operand->kind == IRON_NODE_INT_LIT &&
-            ((Iron_IntLit *)un->operand)->value) {
-            const char *d = ((Iron_IntLit *)un->operand)->value;
-            while (*d == '0' && d[1]) d++;
-            if (strcmp(d, "9223372036854775808") == 0)
-                return iron_hir_expr_int_lit(mod, INT64_MIN,
-                                             ((Iron_IntLit *)un->operand)->resolved_type,
-                                             span);
-        }
+        /* The context gives the signed literal its type (Int or Int64).
+         * Lowering the magnitude first would saturate it to INT64_MAX. */
+        if (iron_is_int_min_literal(node))
+            return iron_hir_expr_int_lit(mod, INT64_MIN, un->resolved_type, span);
 
         if ((int)un->op == IRON_OP_IMPLICIT_ADDRESS) {
             IronHIR_Expr *target = lower_expr_hir(ctx, un->operand);
