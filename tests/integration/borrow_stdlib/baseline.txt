@@ -6,8 +6,8 @@ module arena.iron verified=0 vouched=0 foreign=7
 module atomic.iron verified=12 vouched=0 foreign=8
 module binary.iron verified=35 vouched=0 foreign=1
 module box.iron verified=0 vouched=0 foreign=6
-module channel.iron verified=0 vouched=0 foreign=4
-module concurrency.iron verified=0 vouched=2 foreign=2
+module channel.iron verified=0 vouched=0 foreign=6
+module concurrency.iron verified=0 vouched=6 foreign=12
 module compress.iron verified=34 vouched=0 foreign=18
 module crypto.iron verified=36 vouched=0 foreign=26
 module decimal.iron verified=32 vouched=0 foreign=0
@@ -52,6 +52,10 @@ module url.iron verified=28 vouched=0 foreign=0
 module websocket.iron verified=0 vouched=0 foreign=19
 vouched concurrency.iron Pool.drop
 vouched concurrency.iron Pool.init
+vouched concurrency.iron TaskGroup.cancel
+vouched concurrency.iron TaskGroup.drop
+vouched concurrency.iron TaskGroup.init
+vouched concurrency.iron Tasks.cancelled
 vouched kernels/json.iron json_compact_walk
 exclude hashable.iron | declares the Hashable interface only: its two methods have no body and no stub
 exclude map.iron | declares the Map object only: its methods are resolved by name in the compiler

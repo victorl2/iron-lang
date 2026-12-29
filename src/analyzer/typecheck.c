@@ -25,6 +25,7 @@
  */
 
 #include "analyzer/int_convert.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/stdlib_private.h"
 #include "analyzer/typecheck.h"
 #include "analyzer/unseen_code.h"
@@ -9898,6 +9899,26 @@ bool iron_type_carries_result(const Iron_Type *t) {
     return is_prelude_result(t);
 }
 
+bool iron_is_task_group_call(const Iron_Node *n, const char *method) {
+    if (!n || n->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    if (!mc->method || !t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
+        !t->object.decl->name || strcmp(t->object.decl->name, "TaskGroup") != 0)
+        return false;
+    /* (`race__Int`: an instance of the generic method) */
+    size_t len = strlen(method);
+    return strncmp(mc->method, method, len) == 0 &&
+           (mc->method[len] == '\0' || strncmp(mc->method + len, "__", 2) == 0);
+}
+
+const Iron_Type *iron_task_group_answer(const Iron_Node *n) {
+    if (!iron_is_task_group_call(n, "all") && !iron_is_task_group_call(n, "race")) return NULL;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    return t && t->kind == IRON_TYPE_ARRAY && is_prelude_result(t->array.elem) ? t->array.elem : NULL;
+}
+
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node);
 
 /* The error type of a function result that is a Result, else NULL. */
@@ -13535,12 +13556,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                          (strcmp(mm, "read") == 0 || strcmp(mm, "write") == 0)) ||
                         ((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWReadGuard") == 0 ||
                           strcmp(rn, "RWWriteGuard") == 0) && strcmp(mm, "get") == 0) ||
-                        (strcmp(rn, "Channel") == 0 && strcmp(mm, "recv") == 0) ||
+                        (strcmp(rn, "Channel") == 0 && iron_channel_receives(mm)) ||
                         (strcmp(rn, "FileHandle") == 0 && strcmp(mm, "close") == 0))
                         want = 0;
                     else if (((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWWriteGuard") == 0) &&
                               strcmp(mm, "set") == 0) ||
-                             (strcmp(rn, "Channel") == 0 && strcmp(mm, "send") == 0))
+                             (strcmp(rn, "Channel") == 0 && iron_channel_sends(mm)))
                         want = 1;
                     /* Any other method name on these types has no runtime
                      * function: `ch.close()` called an undeclared
@@ -13551,7 +13572,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     else if (strcmp(rn, "MutexGuard") == 0 ||
                              strcmp(rn, "RWWriteGuard") == 0) known = "get, set";
                     else if (strcmp(rn, "RWReadGuard") == 0) known = "get";
-                    else if (strcmp(rn, "Channel") == 0) known = "send, recv";
+                    else if (strcmp(rn, "Channel") == 0) known = "send, recv, send_or_stop, recv_or_stop";
                     if (known && want < 0) {
                         char msg[256], help[128];
                         snprintf(msg, sizeof(msg), "no method '%s' on type '%s'", mm, rn);
@@ -13614,6 +13635,33 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     strcmp(mc->method, "recv") == 0) {
                     result = elem ? elem
                         : iron_type_make_primitive(IRON_TYPE_ERROR);
+                    mc->resolved_type = result;
+                    break;
+                }
+                /* The waits of a task that may be asked to stop (#3348). */
+                if (strcmp(rn, "Channel") == 0 &&
+                    strcmp(mc->method, "send_or_stop") == 0) {
+                    check_resource_value_arg(ctx, mc, rn, elem);
+                    result = iron_type_make_primitive(IRON_TYPE_BOOL);
+                    mc->resolved_type = result;
+                    break;
+                }
+                if (strcmp(rn, "Channel") == 0 &&
+                    strcmp(mc->method, "recv_or_stop") == 0) {
+                    if (elem && elem->kind == IRON_TYPE_NULLABLE) {
+                        char msg[320];
+                        snprintf(msg, sizeof(msg),
+                                 "'recv_or_stop' is not available on 'Channel[%s]': a null item and "
+                                 "a request to stop would both answer null",
+                                 iron_type_to_string(elem, ctx->arena));
+                        emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
+                                   "give the element type a case of its own for the absent value: "
+                                   "an enum, or an object with an optional field");
+                        result = iron_type_make_primitive(IRON_TYPE_ERROR);
+                    } else {
+                        result = elem ? iron_type_make_nullable(ctx->arena, elem)
+                                      : iron_type_make_primitive(IRON_TYPE_ERROR);
+                    }
                     mc->resolved_type = result;
                     break;
                 }
@@ -14686,7 +14734,9 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
              * ... synthesized when the stdlib stub is absent, e.g. LSP buffer
              * mode); treat that as "no such field" instead of dereferencing. */
             Iron_ObjectDecl *od = obj_type->object.decl;
-            if (od && task_representation_name(od->name)) {
+            /* (the library hands the ticket of a task to the runtime, #3348) */
+            if (od && task_representation_name(od->name) &&
+                !iron_stdlib_origin_is_stub_file(fa->span.filename)) {
                 emit_error(ctx, IRON_ERR_TYPE_MISMATCH, fa->span, "task handles are opaque",
                            "await the handle or move it with take()");
                 fa->resolved_type = result = iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -15624,7 +15674,10 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
         case IRON_NODE_AWAIT: {
             Iron_AwaitExpr *ae = (Iron_AwaitExpr *)node;
             Iron_Type *ht = check_expr(ctx, ae->handle);
-            if (is_task_handle(ht)) iron_report_lent_use(ctx->arena, ctx->diags, ae->handle, "await", "consume");
+            /* (the library's `TaskGroup.await_within(ms, task)` awaits the
+             * handle it is lent: the call counts as the await, E0325) */
+            if (is_task_handle(ht) && !iron_stdlib_origin_is_stub_file(ae->span.filename))
+                iron_report_lent_use(ctx->arena, ctx->diags, ae->handle, "await", "consume");
             if (!is_task_handle(ht) && ht && ht->kind != IRON_TYPE_ERROR) {
                 char msg[256];
                 snprintf(msg, sizeof(msg), "'await' takes a spawn handle, got '%s'",
@@ -16565,15 +16618,22 @@ static bool type_has_destructor(TypeCtx *ctx, Iron_Type *t, Iron_TypeSeen *seen)
     return false;
 }
 
-static void check_pool(TypeCtx *ctx, Iron_Node *expr) {
+/* The second argument of a `spawn` is the Pool that runs the task or the
+ * TaskGroup it belongs to (#3348); a parallel `for` takes a Pool. */
+static void check_pool(TypeCtx *ctx, Iron_Node *expr, bool spawns) {
     if (!expr) return;
     Iron_Type *type = check_expr(ctx, expr);
-    if (!type || type->kind != IRON_TYPE_OBJECT || !type->object.decl ||
-        strcmp(type->object.decl->name, "Pool") != 0) {
+    const char *name = type && type->kind == IRON_TYPE_OBJECT && type->object.decl
+                           ? type->object.decl->name : "";
+    if (strcmp(name, "Pool") == 0 || (spawns && strcmp(name, "TaskGroup") == 0)) return;
+    if (spawns)
+        emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, expr->span,
+                   "expected a Pool or a TaskGroup as the second argument of spawn",
+                   "create a worker pool with Pool(name, workers), or a group with TaskGroup()");
+    else
         emit_error(ctx, IRON_ERR_POOL_UNSUPPORTED, expr->span,
                    "expected a Pool for the worker pool argument",
                    "create a worker pool with Pool(name, workers)");
-    }
 }
 
 static void check_bool_condition(TypeCtx *ctx, Iron_Type *type, Iron_Span span, const char *message) {
@@ -18554,7 +18614,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
             rc_list_unwrap_expr(ctx, &fs->iterable);
             ctx->for_iterable = fs->iterable;
             Iron_Type *iter_t = check_expr(ctx, fs->iterable);
-            if (fs->is_parallel) check_pool(ctx, fs->pool_expr);
+            if (fs->is_parallel) check_pool(ctx, fs->pool_expr, false);
             /* The chunked parallel loop runs over indices, so a list is
              * iterated as `for i in range(len(xs)) parallel { val x = xs[i]
              * ... }`; the list is then captured like any other binding the
@@ -19599,7 +19659,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
         case IRON_NODE_SPAWN: {
             Iron_SpawnStmt *ss = (Iron_SpawnStmt *)node;
-            check_pool(ctx, ss->pool_expr);
+            check_pool(ctx, ss->pool_expr, true);
             {
                 /* A `return` in the body ends the task, not the enclosing
                  * function: it is not checked against that function's
@@ -19720,6 +19780,10 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                                      call ? "the '%s' this call returns is not used"
                                           : "this '%s' value is not used",
                                      st, IRON_HELP_RESULT_LOST);
+                } else if (iron_task_group_answer(node)) {
+                    warn_result_lost(ctx, node->span,
+                                     "the answers of these tasks are not used, and each is a '%s'",
+                                     iron_task_group_answer(node), IRON_HELP_RESULT_LOST);
                 } else if (iron_type_carries_result(st) && node->kind != IRON_NODE_IDENT &&
                            node->kind != IRON_NODE_FIELD_ACCESS && node->kind != IRON_NODE_INDEX) {
                     /* A call that starts a task and gives its handle. */

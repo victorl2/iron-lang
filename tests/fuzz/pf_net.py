@@ -86,6 +86,7 @@ func ne(e: NetError) -> String {
         NetError.PermissionDenied(ep, n) -> { return "PermissionDenied" }
         NetError.Reset(ep, n, w) -> { return "Reset({w})" }
         NetError.TimedOut(ep, t, w) -> { return "TimedOut({t},{w})" }
+        NetError.Cancelled(ep, w) -> { return "Cancelled({w})" }
         NetError.MessageTooLarge(ep, n) -> { return "MessageTooLarge({n})" }
         NetError.OutOfMemory -> { return "OutOfMemory" }
         NetError.Closed -> { return "Closed" }
