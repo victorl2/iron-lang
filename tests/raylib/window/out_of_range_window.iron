@@ -1,0 +1,43 @@
+-- The numbers that have a range only with a window open (#1888): outside it
+-- they stop the program, as in tests/raylib/nowindow/out_of_range.iron.
+-- cases: monitor monitor_negative no_monitor buffer buffer_offset mesh_id material_id uniform
+
+import raylib
+import os
+
+-- The location of a uniform the shader has.
+func uniform(shader: Shader, name: String) -> Int32 {
+    val at = shader.get_location(name)
+    if at == null {
+        println("no uniform {name}")
+        return Int32(-1)
+    }
+    return at
+}
+
+func main() -> Int32 {
+    Window.set_trace_log_level(TraceLogLevel.NONE)
+    Window.init(Int32(64), Int32(64), "out of range").expect("the window")
+    val c = OS.env_or("IRON_RAYLIB_CASE", "")
+    val bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0)]
+    if c == "monitor" { Window.set_monitor(Int32(1)) }
+    if c == "monitor_negative" { Window.set_monitor(Int32(-1)) }
+    if c == "no_monitor" {
+        println("{Window.get_monitor_width(Int32(0))} {Window.get_monitor_width(Int32(1))} {Window.get_monitor_height(Int32(-1))}")
+        println("{Window.get_monitor_name(Int32(1)) == null} {Window.get_monitor_position(Int32(1)) == null} {Window.get_monitor_position(Int32(0)) == null}")
+        println("{Window.get_monitor_refresh_rate(Int32(9))} {Window.get_monitor_physical_width(Int32(9))} {Window.get_monitor_physical_height(Int32(9))}")
+    }
+    val cube = Mesh.cube(Float32(1.0), Float32(1.0), Float32(1.0))
+    if c == "buffer" { Mesh.update_buffer(cube, Int32(7), bytes, Int32(4), Int32(0)) }
+    if c == "buffer_offset" { Mesh.update_buffer(cube, Int32(0), bytes, Int32(4), Int32(-4)) }
+    val model = Model.from_mesh(cube)
+    if c == "mesh_id" { val _changed = model.set_mesh_material(Int32(1), Int32(0)) }
+    elif c == "material_id" { val _changed = model.set_mesh_material(Int32(0), Int32(-1)) }
+    if c == "uniform" {
+        val shader = Shader.load_from_memory("", "").expect("the default shader")
+        println("{shader.get_location("no_such_uniform") == null} {shader.get_location_attrib("no_such_attribute") == null}")
+        val tint = uniform(shader, "colDiffuse")
+        shader.set_value(tint, bytes, ShaderUniformDataType.VEC4)
+    }
+    return Int32(0)
+}

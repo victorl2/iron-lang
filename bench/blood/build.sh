@@ -42,7 +42,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats zlib_files lz4_files image_files scheduler; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats zlib_files lz4_files image_files scheduler; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -123,6 +123,8 @@ fi
 $CXX -O3 -std=c++17 $march -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
 $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=0 -I"$deps/simdjson" \
     "$tests/json/cpp/simdjson_bench.cpp" "$deps/simdjson/simdjson.cpp" -o "$bin/simdjson_bench"
+"$CC" -O3 $march $extra -flto=thin -fuse-ld=lld -I"$deps/yyjson" \
+    "$tests/json/c/yyjson_bench.c" "$deps/yyjson/yyjson.c" -o "$bin/yyjson_bench"
 cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
 # The scheduler programs, with the flags of Blood's run.sh of the suite.
 if [ "$(uname -s)" = Linux ]; then
@@ -217,6 +219,6 @@ e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
-                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "fast_float": "9.0.1", "simdjson": "5.4.1",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
                         "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
 PY

@@ -781,6 +781,10 @@ typedef struct {
      * the fields below and the two flags) when `Type.method(args)` was
      * parsed as an enum construct. */
     bool               reserved_flags[2];
+    /* Written by the compiler as the starting value of a field that
+     * Fields[T]() builds, as Iron_Ident's: not a use of the enum's name by
+     * the file of the interface. */
+    bool               stands_for_self;
     /* Cloned from the body of a reflection loop, as Iron_Ident's: the
      * resolver passes it on to the identifier it builds when the name is
      * not an enum (#1707). Sits in padding: the size stays that of
@@ -1219,11 +1223,19 @@ typedef struct {
      * is the call of that function (typecheck.c), so every rule reads it
      * as a place given to a `var` parameter that the callee assigns. */
     bool               moves_place : 1;
+    /* The standard library's `x.__moved()` in a generic body, which has to
+     * hand on a T whether or not a T is copied implicitly: this take()
+     * moves a value of any type out of a local binding. */
+    bool               moves_any : 1;
     /* Set by iron_match_value_lower: a value match among the arguments runs
      * before this call's statement and may change the receiver. That keeps
      * program order only for a receiver the method uses where it lives, so
      * the type checker requires one (E0399). */
     bool               receiver_before_match : 1;
+    /* `T.m(x, a)` on an instance method, set by typecheck.c: args[0] is the
+     * receiver. It is the call `x.m(a)`, and the borrow checker reads it as
+     * that one (iron_borrow_check_cached). */
+    bool               receiver_is_arg : 1;
     /* Keep pointer-aligned fields after the compact flags above. Besides
      * saving tail padding, this preserves the resolver's checked in-place
      * rewrite from Iron_EnumConstruct as these nodes gain flags. */

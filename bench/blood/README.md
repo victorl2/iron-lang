@@ -33,6 +33,7 @@ for Linux x86-64
 | log count | `bgrep -j1 -c ERROR` over the same log | `log_search.iron count` |
 | json filter | `bjq -r '.[] \| select(.status >= 500) \| .id'` on a 15 MB array | `json_filter.iron`, `JsonReader` |
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
+| json typed | `benches/json`, mode `typed`: reads a document into objects with named fields and sums them, 20 to 80 passes | `json_typed.iron`, `Json.decode` |
 | json filter and json stream, other ways to read | the same | `json_filter_modes.iron`, `json_stream_modes.iron`: `lent` (`JsonReader.parse`, keys and strings lent), `stream` (`JsonReader.stream`), `stream-lent` (both), `doc` (`JsonDoc.vector` and its tree). No suite of `suites.py`: run by hand, `bin/iron_json_filter_modes MODE FILE` and `bin/iron_json_stream_modes MODE FILE PASSES` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
@@ -48,11 +49,14 @@ way, with the standard library where it has the piece.
 ## Where the two sides are not the same thing
 
 - **`bgrep` and `bjq` are general tools**: they read a pattern or a filter
-  and work it out when they start. Iron has no regular expressions and no jq,
-  so its programs do that one search or filter. This favours Iron. The rows
-  "Blood same program" are the Iron programs written in Blood
-  ([blood/main.blood](blood/main.blood)) with the same steps, the same reads
-  of 256 KiB and its standard library: that row is the fair one.
+  and work it out when they start. On "log regex" Iron's program does so too,
+  with the `regex` module, for a pattern that is a constant and without other
+  options. On "log count" and "json filter" its programs do that one search
+  or filter, which favours Iron. The rows "Blood same program" are Iron
+  programs written in Blood ([blood/main.blood](blood/main.blood)) with the
+  same steps, the same reads of 256 KiB and its standard library: that row is
+  the fair one. For "log regex" it is the search written by hand that Iron's
+  program was before it used the module.
 - **zlib.** The three programs do the same work: the files are read first,
   every output goes to one buffer of 64 MiB that they keep, decompression
   reads the streams that libdeflate wrote at level 6 and prints a digest of
@@ -92,6 +96,9 @@ way, with the standard library where it has the piece.
   cargo.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
+- **json typed.** Iron and Blood make the objects of a document, with their
+  lists, maps and strings. The reference, yyjson, parses a tree and takes the
+  same fields from it, and leaves the strings where they are.
 
 - **What the work is written in.** Blood's reader is written in Blood. The
   steps of Iron's readers are C in the runtime (`src/stdlib/iron_json_reader.h`,

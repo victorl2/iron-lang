@@ -1844,7 +1844,8 @@ Iron: 3 0.75 abc true true
 (`E0101` names named arguments as unsupported) and a trailing comma is
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
-a standard library function, and
+a standard library function,<!-- unreleased --> `Type.method(x, args)` with an `x` of that type is the call
+`x.method(args)`, held to the same rules,<!-- /unreleased --> and
 `Type(args)` constructs an object (section 5.3). Arguments are evaluated
 from left to right, after the receiver of a method call (section 7.5.1).
 `xs[i]` indexes a list,
@@ -3171,7 +3172,7 @@ methods or static functions, are `E0201`.
 **`self` and `Self`.** Inside a method `self` is the receiver;
 outside a method it is an error (`E0210`). The identifier `Self` names the
 enclosing object type: it may be used as a type anywhere in a method or
-static function (`Self`, `Self?`, `[Self]`), and `Self(args)` and
+static function (`Self`, `Self?`, `[Self]`<!-- unreleased -->, `Result[Self, E]`<!-- /unreleased -->), and `Self(args)` and
 `Self.f(args)` construct and call through the enclosing type.
 
 **Visibility.** Fields and methods are private to the file that declares
@@ -12535,7 +12536,10 @@ interface default. If `T` has a zero-argument `init`, construction calls it so
 its defaults are preserved. Otherwise the compiler constructs the object
 field by field. `b.(f) = value` marks a field present, `b.missing()` returns
 the first missing non-nullable field name as `String?`, and `b.build()` returns
-the completed `T`. Nullable fields are not required.
+the completed `T`. Nullable fields are not required.<!-- unreleased --> A field may be of an
+enum type or a `Map`. The method may return `Result[Self, E]`; an object that
+holds a list or a `Map` is then moved into the result,
+`Result.Ok(b.build().take())`.<!-- /unreleased -->
 
 Reflection forms are compile-time-only. Using one where no concrete reflected
 type is available is `E0357`; reflecting a non-object is `E0358`; a condition
@@ -12554,7 +12558,9 @@ module object are called as `Module.function(args)`; methods are called on
 values. A module function may be generic, like a top-level function
 (section 5.2): its type arguments are inferred from the arguments, as in
 `Json.encode_list(points)` (`func Json.encode_list[T: JsonEncodable](xs:
-[T]) -> String`).
+[T]) -> String`).<!-- unreleased --> Where the arguments do not say them, they are written
+at the call, as in `Json.decode[Order](text)`. The same holds for a static
+method of a program's own type.<!-- /unreleased -->
 
 The library's helper functions, tables, `extern` declarations and the
 fields that hold a runtime handle are private to it (section 5.10).
@@ -13800,6 +13806,7 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
 | <!-- unreleased -->`h.read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads the next bytes into `out` and gives their number, by the rules of `read(out.len())`: `out` is filled unless the file ends first, and 0 is the end of the file (or an empty `out`). No `String` is made: the read for bytes that are not text, and for a buffer that is used again<!-- /unreleased --> |
 | `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
+| <!-- unreleased -->`h.read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads into `out` from `offset` on, by the rules of `read_into`; the position does not move<!-- /unreleased --> |
 | `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
 | `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
 | `h.seek(offset: Int) -> Result[Void, IOError]` | sets the position to `offset` bytes from the start; past the end is allowed (a read there finds the end, a write there extends the file) |
@@ -13807,6 +13814,10 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.size() -> Result[Int, IOError]` | the size of the file now |
 | `h.truncate(size: Int) -> Result[Void, IOError]` | cuts the file to `size` bytes, or extends it with zero bytes; the position does not move |
 | `h.sync() -> Result[Void, IOError]` | returns when the system reports the bytes written so far on the device |
+| <!-- unreleased -->`h.try_lock(offset: Int, length: Int) -> Result[Bool, IOError]` | takes a lock on a range of bytes that no other open file can hold with it, or gives `false`; it does not wait<!-- /unreleased --> |
+| <!-- unreleased -->`h.try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError]` | the same for a lock that others can hold as well<!-- /unreleased --> |
+| <!-- unreleased -->`h.unlock(offset: Int, length: Int) -> Result[Void, IOError]` | gives back the locks of this file on the range<!-- /unreleased --> |
+| <!-- unreleased -->`h.is_locked(offset: Int, length: Int) -> Result[Bool, IOError]` | whether another open file holds a lock on any byte of the range<!-- /unreleased --> |
 | `h.close()` | closes the file now |
 
 Nothing is buffered in the program: each call is done by the system when
@@ -13846,6 +13857,23 @@ closes the file finishes on that file, and the next one is
 `IOError.Closed`. The position is one for all of them, so tasks that read
 or write the same file at places of their own use `read_at` and
 `write_at`, which do not depend on it.
+
+<!-- unreleased -->**Locks.** Programs that share a file agree with locks on ranges of its
+bytes. The bytes need not exist: a lock on a fixed offset past the end is a
+common sign for "I am writing". On Linux and macOS a lock keeps out only
+those that ask for one; on Windows the system also refuses reads and writes
+of bytes another file has locked, so lock bytes that hold no data. A lock
+belongs to the open file and not to the process. Two handles of one program
+that opened the same path exclude each other, all references to one handle
+hold its locks together, and closing another handle of the file drops none
+of them. It ends with `unlock`, with `close`, and with the program, however
+it ends. `try_lock` needs a file opened for writing and `try_lock_shared`
+one opened for reading. Taking the other kind of lock on a range the file
+has locked already changes the lock on Linux and macOS; on Windows the
+first has to be given back before. The locks are open-file-description
+locks on Linux and macOS, which the older `fcntl` locks of other programs
+respect, and `LockFileEx` on Windows. A file system that has no locks
+answers with an error.<!-- /unreleased -->
 
 A `LineReader` reads a file one line at a time, in the memory of one
 piece of it. `LineReader.open(path) -> Result[LineReader, IOError]` opens
@@ -14941,6 +14969,22 @@ as `Bytes` instead of copying it: a view of the reader (section 2.3.1),
 which any later step of the reader ends (`E0370`). They stop the program
 where there is no key or no string; `next_item()` and `peek()` ask first.
 The [JSON guide](json.md) has examples of both.
+
+`Json.decode[T](text)` reads a text into a `T`, a
+`Result[T, JsonDecodeError]`. T is a type that says `impl JsonDecodable`, a
+number, a `String`, a `Bool`, a `Json`, or a list, a `Map` from `String` or an
+optional of these. The default body of `JsonDecodable` is generated from the
+fields of the type (section 8.1): each is read from the key of its name, or
+the one that `//json:NAME` gives, and `//json:skip` leaves one out. Keys that
+no field has are ignored; a `T?` field may be absent or `null`; an integer is
+accepted for a `Float`, and not `3.0` for an `Int`. With an `init` without
+parameters, fields that the text does not mention keep their value. The error
+is `JsonDecodeError.Text(JsonError)` for a text that is not JSON, and
+`JsonDecodeError.Fields([JsonFieldError])`, with the path and the problem of
+every field that does not fit, for one that is. A type that defines its own
+`read_json(var r: JsonStream)` is read by that. A field whose type cannot be
+read, and a `//json:` directive that the library does not know, are `E0232` at
+the field.
 <!-- /unreleased -->
 
 ```iron
@@ -15127,6 +15171,14 @@ same resource transfers ownership to the result, as in
 independent data. <!-- released: Release a sound alias with `unload_alias()` before
 unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
 unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
+
+<!-- unreleased -->
+What raylib, the file system, the graphics driver or the sound device can
+refuse returns a `Result` whose error is a `RaylibError`: `Window.init`,
+`Audio.init`, every loader and writer, and `play()`. A window that cannot be
+opened is `RaylibError.Platform`, a file that cannot be read
+`RaylibError.File(IOError)`.
+<!-- /unreleased -->
 
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
@@ -15798,6 +15850,170 @@ byte 8: 8 bytes needed, 3 left
 <!-- /unreleased -->
 
 <!-- unreleased -->
+### 9.17 `csv` (import)
+
+`import csv` reads and writes delimited text: `CsvReader`, `CsvWriter`,
+their `CsvOptions`, and `Csv` for a whole text at once. The format is RFC
+4180 with what files in use need beyond it. A file that is not regular is an
+error with its place and never a guess: a quote read the wrong way moves
+every column after it without a sign.
+
+```iron
+import csv
+
+func total(text: String) -> Result[Float, CsvError] {
+    var r = CsvReader.of(text)
+    try r.read_header()
+    val price = try r.column("price")
+    val size = try r.column("size")
+    var sum = 0.0
+    while try r.next() { sum += try r.float(price) * try r.float(size) }
+    return Result.Ok(sum)
+}
+
+func main() {
+    for text in ["price,size\n10.5,2\n3,4\n", "price,size\n10.5,two\n"] {
+        match total(text) {
+            Result.Ok(sum) -> println("{sum}")
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+    }
+}
+```
+
+```output
+33
+column 'size', line 2, column 6: expected a number, found 'two'
+```
+
+#### 9.17.1 Reading
+
+| | reads |
+|---|---|
+| `CsvReader.of(text)` | a `String` |
+| `CsvReader.open(path)` | the file `path` (a `Result`) |
+| `CsvReader.from_file(file)` | an open `FileHandle`, from where it stands |
+| `CsvReader.mapped(file)` | a `shared MappedFile` (section 9.5) |
+
+Each has a form with options, `of_with(text, options)` and so on. The input
+may be of any size: the reader takes in 64 KiB at a time, and its memory is
+that or the longest record.
+
+The reader is the record: `next()` goes to the next one and is `Ok(false)`
+after the last.
+
+- `len()` is the number of fields, and `field(i)`, from 0, lends the bytes of
+  one: without its quotes, and with `""` as `"`. They are gone with the next
+  `next()`, and reading them after it is an error (`E0370`). An index that
+  the record does not have stops the program.
+- `text(i)` is a copy, checked to be UTF-8. `int(i)`, `float(i)` and
+  `bool(i)` read the field as `to_int()` and `to_float()` do, and as `true`
+  or `false` in any case. An empty field and one that is something else are
+  errors and never 0. `is_empty(i)` says whether a field is empty, or
+  missing at the end of the record. `record()` is the record as `[String]`.
+- `read_header()` takes the next record for the names of the columns, and
+  `set_header(names)` gives them to a file without one. `column(name)` is the
+  index of a column; a name that is missing or there twice is an error.
+  Without either call the first record is a record like the others.
+- `position()` is where the record starts, and `place(i)` where field `i`
+  does: a `CsvPosition` with the byte `offset` from 0, and the `line` and
+  `column` from 1.
+
+`Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
+the number of records.
+
+**What is a record.** LF, CR LF and CR each end one, also mixed. Inside
+quotes a line end belongs to the field, byte for byte. The last record needs
+none. A blank line is passed over (`blank_lines = true` makes it a record
+with one empty field); a line that is `""` is a record. A UTF-8 byte order
+mark at the start is passed over.
+
+**What is an error.** All are a `CsvError`; `Csv.describe(e)` is one as text.
+
+| | |
+|---|---|
+| `BareQuote(at)` | a quote inside a field that does not start with one |
+| `AfterQuote(at)` | text between a closing quote and the next delimiter or line end |
+| `UnclosedQuote(at)` | the input ends inside the quotes that open there |
+| `FieldCount(expected, found, at)` | a record has another number of fields than the first |
+| `TooLarge(limit, value, at)` | more than a limit of the options allows |
+| `Encoding(what, at)` | a field asked for as text is not UTF-8, or the file is in UTF-16 |
+| `NoColumn(name)`, `TwoColumns(name)` | `column(name)` found none, or two |
+| `Fields(list)` | a field is not the number or `Bool` asked for: a `CsvFieldError` with its `column`, `position` and `problem` |
+| `Io(error)` | the file could not be read or written |
+
+After `FieldCount` the next `next()` goes on with the record behind it. Every
+other error of `next()` ends the reading, and later calls give it again.
+
+#### 9.17.2 Options
+
+`CsvOptions()` is a file with commas and `CsvOptions.tsv()` one with tabs.
+Every field may be set. A delimiter, a quote, an escape and a comment are one
+byte each and all different; anything else stops the program.
+
+| Field | At first | |
+|---|---|---|
+| `delimiter` | `","` | between two fields |
+| `quote` | `"\""` | around a field; `""` for a file without quotes |
+| `escape` | `""` | before a byte that is taken as it is, for files that write `\"` and not `""` |
+| `comment` | `""` | a line that starts with it is no record |
+| `trim` | `false` | leaves out spaces and tabs around a field, outside its quotes |
+| `blank_lines` | `false` | a blank line is a record with one empty field |
+| `ragged` | `false` | records may have different numbers of fields |
+| `lax_quotes` | `false` | a field with a quote out of place is kept as it stands, with its quotes |
+| `crlf` | `false` | a writer ends records with CR LF |
+| `max_field_bytes` | 16 MiB | the longest field |
+| `max_fields` | 65,536 | the most fields of a record |
+| `max_record_bytes` | 64 MiB | the longest record that is kept in memory |
+
+#### 9.17.3 Writing
+
+`CsvWriter.text()` builds a `String`, `CsvWriter.create(path)` writes a new
+file or replaces one, and `CsvWriter.to_file(file)` writes to an open
+`FileHandle` (opened with `OpenMode.Append`, it adds to a file). Each has a
+form with options.
+
+`field(text)`, `int(n)`, `float(x)`, `bool(b)`, `bytes_field(view)` and
+`empty()` add a field, `end_record()` ends the record, and `record(list)`
+writes a whole one from a `[String]`. `finish()` ends the writing and is a
+`Result`: the text, or `""` for a file. A writer that is not finished is an
+error (`E0315`). The first error of any call is kept, the calls after it do
+nothing, and `finish()` gives it.
+
+A field is written in quotes when it holds the delimiter, a quote or a line
+end, starts or ends with a space or a tab, or would be taken for a comment, a
+blank line or a byte order mark. A `Float` is written as the shortest text
+that reads back as the same number. Records have as many fields as the first
+one unless `ragged` is set.
+
+```iron
+import csv
+
+func main() {
+    var w = CsvWriter.text()
+    w.record(["symbol", "price", "note"])
+    w.field("ABC")
+    w.float(10.25)
+    w.field("half day, \"thin\"")
+    w.end_record()
+    match w.finish() {
+        Result.Ok(text) -> print(text)
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+symbol,price,note
+ABC,10.25,"half day, ""thin"""
+```
+
+A field that starts with `=`, `+`, `-` or `@` is written as it is. A
+spreadsheet program may run such a field as a formula: a program that writes
+text from others for people to open in one has to change those fields itself.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 ### 9.18 `regex` (import)
 
 `import regex` gives `Regex`: regular expressions over text or bytes. The
@@ -15978,6 +16194,214 @@ first, makes `find_all` look at it once for each match.
 
 The module is not available for the web target: `import regex` is an error
 there.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.19 `sqlite` (import, experimental)
+
+`import sqlite` gives `Database`: SQLite 3 database files, read by an engine
+written in Iron. It is not the SQLite library and does not need it. What
+there is today opens a file and reads it: a table or an index row by row,
+or with `SELECT` statements (section 9.19.1). There is no writing yet, and
+the interface may change.
+
+```iron
+import sqlite
+
+func total(path: String) -> Result[Float, DbError] {
+    val db = try Database.open(path)
+    var rows = try db.scan("trades")
+    var sum = 0.0
+    while try rows.next() {
+        sum += try rows.float_or(2, 0.0)
+    }
+    return Result.Ok(sum)
+}
+
+func main() {
+    match total("trades.db") {
+        Result.Ok(sum) -> println("{sum}")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `Database.open(path) -> Result[shared Database, DbError]` | opens a file for reading, under SQLite's own locks |
+| `Database.open_immutable(path) -> Result[shared Database, DbError]` | opens a file nobody writes meanwhile, without locks |
+| `Database.from_bytes(image: Bytes) -> Result[shared Database, DbError]` | a database whose file is in memory |
+| `db.tables()`, `db.indexes()` | `Result[[DbTable], DbError]`, `Result[[DbIndex], DbError]`: what the file holds |
+| `db.scan(table)`, `db.scan_index(index)` | `Result[DbRows, DbError]`: the rows of a table, the entries of an index, in their order |
+| `db.set_cache_size(bytes)`, `db.close()` | how much of the file is kept in memory (2048 pages at first); the end |
+| `rows.next() -> Result[Bool, DbError]` | goes to the next row, false after the last |
+| `rows.seek(rowid) -> Result[Bool, DbError]` | goes to the row with this rowid; when there is none, `next` gives the first row after it |
+| `rows.rowid() -> Int`, `rows.column_count()`, `rows.restart()` | the rowid of the row; the number of its values; back before the first row |
+| `rows.value(i) -> Result[DbValue, DbError]` | the value of column `i` (from 0): `Null`, `Int`, `Float`, `Text` or `Blob` |
+| `rows.int(i)`, `rows.float(i)`, `rows.text(i)`, `rows.blob(i)` | the value as `Int?`, `Float?`, `String?`, in a `Result`; `null` for a NULL |
+| `rows.int_or(i, d)`, `rows.float_or(i, d)`, `rows.text_or(i, d)` | the same with `d` for a NULL |
+
+**Values.** SQLite keeps a type with each value and not with the column, so
+a column declared `INTEGER` can hold a text. Nothing is converted: a value
+that is not what was asked for is `DbError.WrongType`. The one exception is
+that `float` takes an integer that is a float exactly. A column added to
+the table after a row was stored gives its `DEFAULT`, as in SQLite.
+`DbTable.columns` has the name, the declared type and the place in the
+primary key of each column. A blob is a `String` of any bytes.
+
+**Other programs.** A scan holds SQLite's shared lock from the time it is
+made until the `DbRows` ends, so it sees one state of the database, and a
+program that wants to write waits for it. End a scan soon: put it in a
+function or a block of its own. While another connection is in the middle
+of writing the file, the answer is `DbError.Busy`. When a program stopped
+in the middle of a write, the answer is `DbError.NeedsRecovery`: the file
+is not read, because half of a change may be in it, and opening it once
+with a program that writes makes it whole.
+
+**Damaged files.** Each number in the file that leads somewhere is checked
+before it is followed. A file that breaks the rules of the format gives
+`DbError.Corrupt` with the page and the reason; it does not stop the
+program. The format has no checksums, so a value that was changed and is
+still well formed cannot be told from a good one.
+
+**What is refused,** each with `DbError.Unsupported` and a text that names
+it: UTF-16 databases, databases in write-ahead mode (`open_immutable` reads
+one whose log is empty), virtual tables (they are not listed), generated
+columns that are not stored, and an added column whose default is not a
+constant. A name of a table that does not exist is `DbError.NotFound`.
+
+A `Database`, its rows and its statements belong to one task. Another task
+opens the file for itself.
+
+#### 9.19.1 Statements
+
+`db.prepare(sql)` reads a `SELECT` statement once; the `DbStatement` it
+gives can be run any number of times, with other values for its parameters.
+
+```iron
+import sqlite
+
+func largest(path: String, symbol: String) -> Result[Float?, DbError] {
+    val db = try Database.open(path)
+    var find = try db.prepare("SELECT max(price * size) FROM trades WHERE symbol = ?1")
+    find.bind(1, DbValue.Text(symbol))
+    if try find.step() { return find.float(0) }
+    return Result.Ok(null)
+}
+
+func main() {
+    match largest("trades.db", "ABC") {
+        Result.Ok(most) -> { if most != null { println("{most}") } }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `db.prepare(sql) -> Result[DbStatement, DbError]` | reads and plans one statement |
+| `s.bind(n, value)`, `s.bind_name(name, value)` | gives a parameter its `DbValue`: by its number, from 1 as in `?1`, or by its name with its sign, as in `":low"`. A parameter that was given nothing is NULL |
+| `s.parameter(name) -> Int?`, `s.parameter_count()` | the number of a named parameter; how many there are |
+| `s.step() -> Result[Bool, DbError]` | runs the statement up to its next row, false after the last |
+| `s.reset()` | back to before the first row; the parameters keep their values |
+| `s.column_count()`, `s.column_name(i)` | the columns of the result |
+| `s.value(i)`, `s.is_null(i)` | the value of column `i` (from 0) as a `DbValue`; whether it is NULL |
+| `s.int(i)`, `s.float(i)`, `s.text(i)`, `s.blob(i)`, `s.int_or(i, d)`, `s.float_or(i, d)`, `s.text_or(i, d)` | the value as in a `DbRows` |
+| `s.explain() -> String` | how the statement finds its rows, a line for each table |
+
+Give values to a statement as parameters and never as part of its text: a
+parameter cannot change what the statement says.
+
+A statement holds the read lock from its first `step` until the last row or
+`reset`, or until it ends. When a table was changed since the statement was
+prepared, `step` plans it again, and the columns may be others.
+
+**Rows as objects.** `all` and `first` run a statement and read its rows into
+objects of a type that states `impl DbRow`. A field takes the value of the
+column with its name, the case of ASCII letters aside:
+
+```iron
+import sqlite
+
+object Trade impl DbRow {
+    val id: Int
+    val symbol: String
+    //db:px
+    val price: Float
+    val note: String?
+}
+
+func large(db: shared Database, least: Float) -> Result[[Trade], DbError] {
+    var find = try db.prepare("SELECT id, symbol, px, note FROM trades WHERE px >= ?1 ORDER BY id")
+    return find.all[Trade]([DbValue.Float(least)])
+}
+
+func main() {
+    match Database.open("trades.db") {
+        Result.Ok(db) -> {
+            for t in large(db, 10.0).expect("the trades") { println("{t.symbol} {t.price}") }
+        }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `s.all[T](values) -> Result[[T], DbError]` | runs `s` with `values` for its parameters, in their order, and gives every row |
+| `s.first[T](values) -> Result[T?, DbError]` | the first row, `null` when there is none |
+
+A field is an `Int`, a `Float`, a `String`, a `Bool` (stored as 0 or 1), an
+optional of one of these, which takes a NULL, or a `DbValue`, which takes
+anything; another type is refused when the program is compiled. `//db:NAME`
+names the column when it has another name than the field, and `//db:skip`
+leaves the field at its default. A column that is missing and a value that
+does not fit are errors that name the column: nothing is converted or left
+out in silence. The statement is reset afterwards, after an error too, and
+gives its lock back.
+
+**What there is.** `SELECT` with `DISTINCT`, `WHERE`, `GROUP BY`, `HAVING`,
+`ORDER BY` (`COLLATE`, `NULLS FIRST` and `LAST`), `LIMIT` and `OFFSET`;
+`VALUES`; inner, cross, left and natural joins with `ON` and `USING`;
+subqueries as a table, as a value, in `IN` and in `EXISTS`, correlated ones
+too; `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT`; `WITH`; views. All
+operators of expressions, `CASE`, `CAST`, `LIKE`, `GLOB`; the aggregates
+`count`, `sum`, `total`, `avg`, `min`, `max`, `group_concat` and
+`string_agg` with `DISTINCT` and `FILTER`; and the functions `abs`,
+`char`, `coalesce`, `concat`, `concat_ws`, `glob`, `hex`, `ifnull`, `iif`,
+`instr`, `length`, `like`, `likelihood`, `likely`, `lower`, `ltrim`, `max`,
+`min`, `nullif`, `octet_length`, `quote`, `replace`, `round`, `rtrim`,
+`sign`, `substr`, `substring`, `trim`, `typeof`, `unicode`, `unlikely`,
+`upper` and `zeroblob`.
+
+The values follow SQLite's rules: how a text compares with a number, when a
+sum becomes a float, what a cast makes of a text. An answer that is not
+SQLite's is a bug, with one exception: a name in double quotes that is no
+column is an error, where SQLite takes it for a text.
+
+**What is refused,** each by its name: right and full joins, joins in
+parentheses, window functions, recursive `WITH`, table functions, `REGEXP`,
+`MATCH` and `->`, comparisons of rows of values, `ORDER BY` inside an
+aggregate, collations a program defined, the functions of dates and of
+JSON, and every statement that is not a `SELECT`. A statement that breaks the rules
+of SQL is `DbError.Syntax` with the byte where it does.
+
+**Cost.** Conditions joined by `AND` that compare a column with a value, or
+with a column of a table further left, are looked up, in joins too: by the
+rowid or an `INTEGER PRIMARY KEY`, or by an index, a `UNIQUE` or a `PRIMARY
+KEY` whose first columns they name with `=`, with one range after them. An
+index that holds every column the statement uses is read alone. Every other
+condition is asked of each row, and a join without a condition that can be
+looked up goes through each pair. Tables are joined in the order they are
+written. Indexes with a `WHERE`, indexes of expressions and those of a
+`WITHOUT ROWID` table beside its primary key are not used. `ORDER BY`, `GROUP
+BY`, `DISTINCT` and the subqueries keep their rows in memory. `s.explain()`
+says what was chosen; its text is for people, and may change:
+
+```text
+look up trades by the index trades_symbol (symbol =, day from to)
+scan notes
+```
 <!-- /unreleased -->
 
 ---

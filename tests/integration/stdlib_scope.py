@@ -61,12 +61,13 @@ def test(work):
             # is illegal, even for an unmarked stdlib function. Exercise these
             # names with the other imports as well as checking the rejection.
             # (tls.iron comes with http and websocket only; decimal.iron and
-            # binary.iron, like compress and the image module, have helpers that only a program importing them holds)
-            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress", "image", "image_png"}
+            # binary.iron, like compress, csv and the image module, have helpers that only a program importing them holds)
+            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress", "csv", "image", "image_png"}
             # (so have time.iron and its zone table, which comes with time,
-            # math.iron, and the engine of regex)
+            # math.iron, sqlite.iron with its statements, and the engine of
+            # regex)
             if file != "all_modules.iron":
-                excluded = excluded | {"time", "time_zones", "math"} | {k for k in helpers if k.startswith("regex")}
+                excluded = excluded | {"time", "time_zones", "math", "sqlite", "sqlite_sql"} | {k for k in helpers if k.startswith("regex")}
             reserved = set().union(*(v for k, v in helpers.items() if k not in excluded))
             duplicate = words & reserved
             if file == "raylib.iron" and form.startswith(("func", "var")):
