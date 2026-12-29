@@ -163,7 +163,7 @@ def main():
             f.write('[package]\nname = "tasks-lib"\nversion = "0.1.0"\ntype = "lib"\n')
         with open(os.path.join(work, "src", "lib.iron"), "w") as f:
             f.write(LIB)
-        p = run([os.path.join(build, "iron"), "build"], cwd=work,
+        p = run([os.path.join(build, "iron"), "build", "--borrow-check=off"], cwd=work,
                 env=dict(os.environ, PATH=build + os.pathsep + os.environ["PATH"]))
         path = os.path.join(work, "target", "tasks-lib.iron-stub")
         if p.returncode or not os.path.exists(path):

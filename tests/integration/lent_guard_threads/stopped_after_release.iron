@@ -1,0 +1,29 @@
+-- #3558: the guard was looked at once by a release that has nothing to do
+-- with it, and is found by the next one, which has.
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { if self.n == 1 { println("dropped under the call") } }
+}
+object Holder {
+    var r: Res
+    init(i: Int) { self.r = Res(i) }
+}
+func read(h: Holder, f: func() -> Void) -> Int {
+    f()
+    return h.r.n
+}
+func hand_on(h: Holder, f: func() -> Void) -> Int { return read(h, f) }
+func main() {
+    var h = Holder(1)
+    var other = Holder(5)
+    println("before")
+    val n = hand_on(h, func() {
+        val t = spawn("other") {
+            other.r = Res(6)
+            h.r = Res(2)
+        }
+        await t
+    })
+    println("not reached {n}")
+}
