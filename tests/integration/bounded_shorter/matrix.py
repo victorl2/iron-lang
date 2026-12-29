@@ -84,11 +84,15 @@ func deep(n: Int) -> Deep {
     for i in range(n) { xs.push(i + 1) }
     return Deep(xs, (n, xs), [Few(xs), Few(xs)])
 }
+func put(var to: Few, xs: [Int; <=3]) { to = Few(xs) }
+func run(f: func() -> Void) { f() }
+func put_later(var to: Few) { run(func() { to = Few([9]) }) }
 func cell(l: shared Open) -> Open { return Open(l.xs) }
 '''
 
 INTS = "var g: [Int; <=4] = [1, 2, 3]"
 FEW = "var g: [Few] = [Few([1, 2, 3]), Few([4])]"
+COLUMNS = "var held: [Few, layout: soa] = [Few([5])]\n"
 ROWS = "var g: [[Int; <=3]; <=3] = [[1], [2, 3]]"
 
 # name: (globals, the view (a View[Int]), what it reads first,
@@ -148,6 +152,23 @@ SOURCES = {
         "assign": ("g[0] = Few([9])", ENDS, None),
         "assign_same": ("g[0] = Few([7, 8, 9])", RULE, "7 8 9 "),
         "reverse": ("g.reverse()", ENDS, None),
+        "set": ("g.set(0, Few([9]))", ENDS, None),
+        "var": ("put(g[0], [9])", ENDS, None),
+        "var_same": ("put(g[0], [7, 8, 9])", RULE, "7 8 9 "),
+        "captured": ("put_later(g[0])", ENDS, None),
+    }),
+    # A place outside the columns, in a program that keeps objects of its type
+    # in columns: a `var` parameter is assigned by one function for both.
+    "beside_columns": (COLUMNS + "var g: Few = Few([1, 2, 3])", "g.xs.view()", "1 2 3 ", {
+        "assign": ("g = Few([9])", ENDS, None),
+        "var": ("put(g, [9])", ENDS, None),
+        "var_same": ("put(g, [7, 8, 9])", RULE, "7 8 9 "),
+        "captured": ("put_later(g)", ENDS, None),
+    }),
+    "rows_beside_columns": (COLUMNS + FEW, "g[0].xs.view()", "1 2 3 ", {
+        "assign": ("g[0] = Few([9])", ENDS, None),
+        "var": ("put(g[0], [9])", ENDS, None),
+        "var_same": ("put(g[0], [7, 8, 9])", RULE, "7 8 9 "),
     }),
     "rows": ("var g: [[Int; <=3]] = [[1, 2], [3]]", "g[0].view()", "1 2 ", {
         "assign": ("g[0] = [9]", ENDS, None),
