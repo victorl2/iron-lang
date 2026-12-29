@@ -52,6 +52,7 @@
 #include "analyzer/capture.h"
 #include "hir/hir_lower.h"
 #include "hir/hir_to_lir.h"
+#include "comptime/comptime.h"
 #include "lir/lir_reach.h"
 #include "lir/emit_c.h"
 #include "lir/emit_web.h"
@@ -74,10 +75,24 @@ extern char **environ;
 
 /* basename / dirname come from util/os.h on every platform. */
 
+/* The widest vector clang makes of scalar code (its SLP pass; vectorized
+ * loops and Simd values keep the processor's width). At x86-64-v3 it packed
+ * the ten pairs of nbody's loop into 256-bit vectors, whose halves only
+ * exchange values through instructions of three cycles, and the loop took
+ * 36% longer than with 128 bits (#3561). Passed after `-mllvm`. */
+#define IRON_SLP_WIDTH "-slp-max-reg-size=128"
+
 /* ── Runtime path resolution ─────────────────────────────────────────────── */
 
 /* --warnings-as-errors (#2078); see build.h. */
 static bool g_warnings_as_errors = false;
+
+static bool g_check_overflow_set = false, g_check_overflow = false;
+
+void iron_check_overflow_set(bool on) {
+    g_check_overflow_set = true;
+    g_check_overflow = on;
+}
 
 void iron_warnings_as_errors_set(bool on) { g_warnings_as_errors = on; }
 bool iron_warnings_as_errors(void) { return g_warnings_as_errors; }
@@ -1001,6 +1016,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     /* Float arithmetic is IEEE double, rounded after every operation:
      * no fused multiply-add (section 10.6). */
     argv_buf[ai++] = "/clang:-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     /* ...so clang's overflow warnings on the generated C are noise. */
     argv_buf[ai++] = "/clang:-Wno-integer-overflow";
     argv_buf[ai++] = "/clang:-Wno-tautological-compare";
@@ -1131,6 +1148,8 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
      * the default contraction `a * b + c` became one fused multiply-add on
      * arm64 and printed another value than on x86-64. */
     argv_buf[ai++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     if (iron_toolchain_sysroot()) {
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
@@ -1474,6 +1493,8 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * the default contraction `a * b + c` became one fused multiply-add on
      * arm64 and printed another value than on x86-64. */
     argv_buf[ai++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    argv_buf[ai++] = "-mllvm";
+    argv_buf[ai++] = IRON_SLP_WIDTH;
     if (iron_toolchain_sysroot()) {
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
@@ -1905,6 +1926,8 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     cc[ci++] = "-Wno-psabi";
     cc[ci++] = "-fno-strict-aliasing";
     cc[ci++] = "-ffp-contract=" IRON_CC_FP_CONTRACT;
+    cc[ci++] = "-mllvm";
+    cc[ci++] = IRON_SLP_WIDTH;
     bool source_debug = opts.debug_info && !opts.release;
     if (source_debug) {
         cc[ci++] = "-O0";
@@ -3145,6 +3168,11 @@ static int build_program(const char *source_path, const char *output_path,
                                                    "compiled in another build"
                                                  : NULL;
     if (!elide_off) iron_borrow_cache_config_disable();
+
+    bool check_overflow = g_check_overflow_set ? g_check_overflow
+                                               : opts.debug_info && !opts.release;
+    iron_comptime_set_check_overflow(check_overflow);
+    iron_hir_to_lir_set_check_overflow(check_overflow);
 
     /* 5. Analyze */
     /* Derive source directory for comptime read_file() resolution */

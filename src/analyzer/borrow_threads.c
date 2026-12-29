@@ -4834,7 +4834,8 @@ static bool new_only_visit(Iron_Visitor *v, Iron_Node *n) {
             if (send && (mc->args[0]->kind == IRON_NODE_IDENT ||
                          !fresh_in(k->c, mc->args[0], k->depth + 1, true)))
                 k->bad = true;
-            if (send || recv) k->receiver = o;
+            if (send || recv || (strcmp(mc->method, "close") == 0 && mc->arg_count == 0))
+                k->receiver = o;
         }
     }
     if (n->kind == IRON_NODE_IDENT && n != k->receiver && ((const Iron_Ident *)n)->resolved_sym &&

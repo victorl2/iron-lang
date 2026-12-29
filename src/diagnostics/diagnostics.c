@@ -41,6 +41,7 @@ Iron_DiagList iron_diaglist_create(void) {
     list.count         = 0;
     list.error_count   = 0;
     list.warning_count = 0;
+    list.attempts      = 0;
     return list;
 }
 
@@ -114,6 +115,7 @@ void iron_diag_emit_path(Iron_DiagList *list,
      * checker both report some errors (an unknown enum variant was printed
      * twice). Only the last 1024 entries are compared, so a runaway error
      * stream stays linear. */
+    list->attempts++;
     for (int i = list->count - 1; i >= 0 && i >= list->count - 1024; i--) {
         const Iron_Diagnostic *o = &list->items[i];
         if (o->code == code && o->level == level &&

@@ -1,0 +1,83 @@
+-- #3447: as replaced_method, eight fields down, the most a type test
+-- narrows.
+object El {
+    var n: Int
+    var xs: [Int]
+    init(k: Int) {
+        self.n = k
+        self.xs = [k, k, k]
+    }
+    func go() -> Int {
+        change()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+    func add(k: Int) -> Int {
+        self.xs.push(k)
+        self.n += k
+        return self.n + self.xs.sum()
+    }
+    func with(f: func() -> Void) -> Int {
+        f()
+        self.n += 1
+        return self.n + self.xs.sum()
+    }
+}
+interface Shape { readonly func area() -> Int }
+object Sq impl Shape {
+    var e: El
+    init() { self.e = El(5) }
+    readonly func area() -> Int { return self.e.n }
+}
+object Other impl Shape {
+    var a: Int
+    init() { self.a = 6666 }
+    readonly func area() -> Int { return self.a }
+}
+object W7 {
+    var f7: Shape
+    init() { self.f7 = Sq() }
+}
+object W6 {
+    var f6: W7
+    init() { self.f6 = W7() }
+}
+object W5 {
+    var f5: W6
+    init() { self.f5 = W6() }
+}
+object W4 {
+    var f4: W5
+    init() { self.f4 = W5() }
+}
+object W3 {
+    var f3: W4
+    init() { self.f3 = W4() }
+}
+object W2 {
+    var f2: W3
+    init() { self.f2 = W3() }
+}
+object W1 {
+    var f1: W2
+    init() { self.f1 = W2() }
+}
+object W0 {
+    var f0: W1
+    init() { self.f0 = W1() }
+    func run() -> Int {
+        if self.f0.f1.f2.f3.f4.f5.f6.f7 is Sq { return self.f0.f1.f2.f3.f4.f5.f6.f7.e.go() }
+        return -1
+    }
+}
+var gd: W0 = W0()
+var gf: func() -> Void = func() {}
+func swap_it() { gd.f0.f1.f2.f3.f4.f5.f6.f7 = Other() }
+func change() {
+    val f = gf
+    f()
+}
+func main() {
+    gf = swap_it
+    println("{gd.run()}")
+}
