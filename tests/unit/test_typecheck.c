@@ -166,6 +166,45 @@ static Iron_Node *get_first_stmt(Iron_Program *prog) {
     return body->stmts[0];
 }
 
+/* Each expression is checked as a value, including the arguments of a
+ * constructor and of a list method (#2253). */
+void test_type_names_in_value_positions(void) {
+    const char *src =
+        "object P { val x: Int }\n"
+        "func id(x: Int) -> Int { return x }\n"
+        "func show(p: P) { println(\"{p.x}\") }\n"
+        "func main() {\n"
+        "    var xs: [Int] = []\n"
+        "    println(\"{id(Int)}\")\n"
+        "    show(P)\n"
+        "    val b = [Int]\n"
+        "    val (a, n) = (Int, 1)\n"
+        "    val p = P(Int)\n"
+        "    xs.push(Int)\n"
+        "    println(\"{xs[Int]}\")\n"
+        "    if Bool { println(\"x\") }\n"
+        "    val f = P.x\n"
+        "    xs[Int] = 0\n"
+        "    val s = xs[0..Int]\n"
+        "    while Bool { break }\n"
+        "    val k = [Kind]\n"
+        "    val v = [Named]\n"
+        "}\n"
+        "enum Kind { A, B }\n"
+        "interface Named { func value() -> Int }\n";
+    parse_and_resolve(src);
+    for (int line = 6; line <= 19; line++) {
+        int found = 0;
+        for (int i = 0; i < g_diags.count; i++) {
+            const Iron_Diagnostic *d = &g_diags.items[i];
+            if (d->code == IRON_ERR_TYPE_MISMATCH && (int)d->span.line == line &&
+                strstr(d->message, "is a type, not a value"))
+                found++;
+        }
+        TEST_ASSERT_EQUAL_INT(1, found);
+    }
+}
+
 /* ── Test 1: val x = 42  =>  declared_type = IRON_TYPE_INT ─────────────── */
 
 void test_infer_int_literal(void) {
@@ -4205,6 +4244,7 @@ void test_v96_int_plus_int_unchanged_no_string_concat_bit(void) {
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_type_names_in_value_positions);
     RUN_TEST(test_infer_int_literal);
     RUN_TEST(test_infer_float_literal);
     RUN_TEST(test_infer_bool_literal);
