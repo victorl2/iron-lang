@@ -8861,7 +8861,9 @@ the program has ("Values that hide state" below).
   is given there: a value of a type parameter reaches what a value of
   that type reaches. A lock
   held in a field, an element or a part of the value is reached too, with
-  what it holds. A `readonly` or `pure`
+  what it holds<!-- unreleased -->, also when the value is a handle, or holds one, to an
+  object that threads may share as it is (`shared Slot`, where `Slot` has a
+  `val m: Mutex[T]`), and a guard reaches what its lock holds<!-- /unreleased -->. A `readonly` or `pure`
   method reads the object it is called on, and so does a function whose
   `shared T` parameter is only read through: fields that hold no handle,
   `readonly` and `pure` methods, and functions it hands the parameter to
@@ -9055,7 +9057,10 @@ the program has ("Values that hide state" below).
   the loop captures whose type hides what it holds, and a `ViewMut` the
   loop captures. In a function that is not borrow-checked a turn that
   races in one of these ways is accepted: mark the function
-  `//iron:borrow`.
+  `//iron:borrow`.<!-- unreleased --> Two turns that each reach an object under a lock behind
+  a `shared` handle, or through a guard they are given, are also left to the
+  checked modes; a turn that uses the object outside any lock beside one that
+  has the lock is an error in every build.<!-- /unreleased -->
   **Locks.** An access through what a guard's `get()` hands out, made
   while the guard is held, is ordered by the lock against every other
   access made under a guard of the same lock: `l.lock().get().v` used in
@@ -9064,7 +9069,15 @@ the program has ("Values that hide state" below).
   `l.write()` or `l.read()` and used only by `get()` and `set()`, and `x`
   is only reached through, never copied, stored, passed on to be kept or
   captured. The lock `l` must be named the same way at both accesses: by
-  a `val`, a parameter or a chain of `val` fields of one. A write through
+  a `val`, a parameter or a chain of `val` fields of one.<!-- unreleased --> The chain may go
+  through a `shared` handle (`app.slot.m`), and a copy of a handle names what
+  the handle names: `val same = slot`, `slot.weak()`, the field of an object
+  made by `App(slot)` when `App` has no `init` of its own. A method called on
+  a value, or a function given one, takes the lock the value holds when its
+  type has one `val` path to a lock of that type. An access under a lock is
+  not ordered against a use of the object by a name outside the lock, or
+  under another lock: beside a task that reads `cell`, `slot.put()` is
+  `E0379` when what `slot.m` holds may have a handle to `cell`.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9116,7 +9129,9 @@ the program has ("Values that hide state" below).
   comes from a parameter, a list element, a field of another object, a
   tuple part, a weak upgrade, a channel, a loop variable or a lock that
   holds another object, or calls a method on an object that holds a
-  handle to an unrelated `T`.
+  handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
+  named the same way on both, because its handle comes from a list, a
+  channel or a field that an `init` sets<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,

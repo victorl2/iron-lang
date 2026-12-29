@@ -1,0 +1,39 @@
+-- B7: one object in two locks, each behind a `shared` handle (#3700). A lock
+-- orders its own users only.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(200000) { a += c.v }
+    return a
+}
+
+object D {
+    val c: shared Cell
+    val n: Int
+}
+
+object Slot {
+    val m: Mutex[D]
+    init(v: D) { self.m = Mutex(v) }
+    readonly func put() {
+        val g = self.m.lock()
+        g.get().c.v += 1
+    }
+}
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val a = shared Slot(D(c, 1))
+    val b = shared Slot(D(c, 2))
+    val t = spawn("t") {
+        a.put()
+        return 1
+    }
+    b.put()
+    println("{await t}")
+}

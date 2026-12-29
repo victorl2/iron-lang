@@ -4101,9 +4101,9 @@ so such a handle was compared by name only. It now answers the interface.
 A call through it does what the implementations do, joined.
 
 Not followed: the result of one function parameter given to another,
-`f(k())`, or used by the function itself, `f().v = 1` (#3699); an object a
-value in a lock reaches and the code outside names too, when the lock is
-behind a `shared` handle or its guard is a parameter (#3700).
+`f(k())`, or used by the function itself, `f().v = 1` (#3699). An object a
+value in a lock reaches and the code outside names too is followed since
+#3700 (below).
 
 Refused though correct, each by a rule that was there: a function value that
 only reads what it is given when it comes from a parameter or a list (no
@@ -4117,6 +4117,56 @@ name too.
 `tests/integration/unnamed_route_matrix.py` holds the three routes by what the
 code does (starts a task, reads, writes), with the neighbours that must pass
 and, in `OVER`, the correct programs above by name.
+
+### What a lock holds behind a handle or a guard (#3700)
+
+A lock orders its own users. An object it holds may also be named outside, so
+an access under a lock is still an access, with the lock written on it
+(`CallAccess.lock`). Two walks left it out. `reach_types_in` stopped at a
+`shared` handle to an object that threads may share as it is, because nothing
+in such an object can race, and so never saw the `Mutex[D]` inside it with a
+handle in `D`. And a `MutexGuard` was a type with nothing in it. `slot.put()` and
+`put(g)` beside a task that reads the object by name were accepted, and so was
+one object in two locks.
+
+The walk now has three settings: `LOCKS_CLOSED` (what is reached with no lock),
+`LOCKS_OWN` (also what the locks and guards of the value hold) and `LOCKS_ALL` (also
+through handles to shareable objects). An object that only `LOCKS_ALL` or a
+guard reaches is `under` a lock. A recursive enum is walked once
+(`enum_seen`): before, a tree enum given to a call beside a task took time
+exponential in the depth limit.
+
+Reaching more is safe only if the two sides of one lock are still recognized
+as such, so most of the change is the identity of the lock:
+
+- `steady_place` gives the place that a name stands for all its life: a `val`, a
+  parameter, a `var` never assigned again, and chains of `val` fields. It
+  follows copies of a handle, `weak()` and `shared()`, and a field of an object
+  made by the constructor the compiler writes (`made_from`).
+- `lock_beyond` finds the lock that a call takes in a value it is given: the one
+  chain of `val` fields from the value to a lock of what is reached. With two
+  chains, or a list on the way, there is no name and the access is ordered by
+  nothing.
+- `block_lock` names the lock a `drop` block takes from the value that ends, not
+  from `self`; two values of one type ended by two threads were taken as one lock.
+- A guard made in the call that lends it (`put(m.lock())`) or held by a `val`
+  (`put(g)`) has the lock that made it. Lending a guard does not end it.
+
+A private object (nobody else holds it) is left alone as before when the lock
+is not what reaches it. In `check_turns` a pair of turns that are both `under` a
+lock is reported by the checked modes only (`shut`), since a default build does
+not say which lock is held where; a pair with one side outside any lock is an
+error of every build.
+
+Refused though correct: one lock whose handle comes from a list, a channel or a
+field that an `init` of the program sets, since no name shows it is one lock.
+Not followed: a lock inside an interface or a function value (#3702), and a lock
+named by the `val` of a loop whose task of an earlier turn still runs (#3703).
+
+`tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is
+on the other side; `--tsan` builds each program and compares with the thread
+sanitizer. In the model `thread_fuzz.py --boxed` writes each lock as a field
+behind one or two `shared` handles.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

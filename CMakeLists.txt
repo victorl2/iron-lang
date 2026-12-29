@@ -4580,6 +4580,17 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
 
+    # An object under a lock that is also named outside it (#3700): the lock
+    # behind a `shared` handle, the guard a parameter. The race is E0379 or
+    # E0380 with `on` and `strict`; one lock on both sides is accepted. The
+    # turns of a parallel `for` are checked with no marker as well.
+    add_test(NAME test_inner_lock_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/inner_lock_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_inner_lock_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "inner_lock_matrix OK")
+
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
     # view is pinned while it is read (#3004). What the task holds, what the

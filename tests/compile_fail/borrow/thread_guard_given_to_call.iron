@@ -1,0 +1,30 @@
+-- B7: a function is given a guard and stores through it (#3700). The value it
+-- replaces has a `drop` block that writes the object the task reads by a name
+-- outside the lock.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(200000) { a += c.v }
+    return a
+}
+
+object D {
+    val c: shared Cell
+    val n: Int
+    drop { self.c.v += 1 }
+}
+
+func put(g: MutexGuard[D]) { g.set(D(shared Cell(1), 1)) }
+
+//iron:borrow
+func main() {
+    val c = shared Cell(0)
+    val m = Mutex(D(c, 1))
+    val t = spawn("t") { return rd(c) }
+    put(m.lock())
+    println("{await t}")
+}

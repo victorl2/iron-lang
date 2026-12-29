@@ -1,0 +1,92 @@
+-- B7: locks behind `shared` handles used as the rule asks (#3700): one lock on
+-- both sides, under a second name of the handle, through a field and through
+-- `self`; a guard given to a function on both sides; an object in the lock that
+-- nothing else names; and the object used outside the lock once the task is over.
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+func rd(c: shared Cell) -> Int {
+    var a = 0
+    for i in range(2000) { a += c.v }
+    return a
+}
+
+object D {
+    val c: shared Cell
+    val n: Int
+}
+
+object Slot {
+    val m: Mutex[D]
+    init(v: D) { self.m = Mutex(v) }
+    readonly func put() {
+        for i in range(2000) {
+            val g = self.m.lock()
+            g.get().c.v += 1
+        }
+    }
+    readonly func get() -> Int {
+        val g = self.m.lock()
+        return g.get().c.v
+    }
+    readonly func both() {
+        val t = spawn("both") {
+            self.put()
+            return 1
+        }
+        self.put()
+        await t
+    }
+}
+
+object App { val b: shared Slot }
+
+func add(g: MutexGuard[D]) { g.get().c.v += 1 }
+
+//iron:borrow
+func one_lock() -> Int {
+    val b = shared Slot(D(shared Cell(0), 1))
+    val same = b
+    val app = App(b)
+    val t = spawn("t") {
+        b.put()
+        return 1
+    }
+    same.put()
+    app.b.put()
+    await t
+    b.both()
+    return b.get()
+}
+
+//iron:borrow
+func guards() -> Int {
+    val m = Mutex(D(shared Cell(0), 1))
+    val t = spawn("t") {
+        for i in range(2000) { add(m.lock()) }
+        return 1
+    }
+    for i in range(2000) { add(m.lock()) }
+    await t
+    return m.lock().get().c.v
+}
+
+//iron:borrow
+func outside_after() -> Int {
+    val c = shared Cell(0)
+    val b = shared Slot(D(c, 1))
+    val t = spawn("t") {
+        b.put()
+        return 1
+    }
+    await t
+    return rd(c) / 2000
+}
+
+func main() {
+    println("one lock {one_lock()}")
+    println("guards {guards()}")
+    println("after {outside_after()}")
+}
