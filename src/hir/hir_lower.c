@@ -3549,6 +3549,14 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             return iron_hir_expr_construct(mod, ty, HIR_ARR(mod, names), HIR_ARR(mod, vals),
                                            mc->arg_count, span);
         }
+        if (mc->intrinsic == IRON_INTR_KEY_EQUALS) {
+            /* Use the normal == operation, including its holds for a
+             * String whose storage the right operand may change. */
+            IronHIR_Expr *lhs = lower_expr_hir(ctx, mc->object);
+            IronHIR_Expr *rhs = lower_expr_hir(ctx, mc->args[0]);
+            return iron_hir_expr_binop(mod, IRON_HIR_BINOP_EQ, lhs, rhs,
+                                       mc->resolved_type, span);
+        }
         if (mc->is_builtin_to_string) {
             /* Numeric / Bool `x.to_string()`: the same code as "{x}". */
             IronHIR_Expr **parts = NULL;
