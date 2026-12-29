@@ -781,6 +781,7 @@ add_subdirectory(bench/http)
 add_library(ironc_cli OBJECT
     src/cli/main.c
     src/cli/build.c
+    src/cli/build_manifest.c
     src/cli/borrow_audit.c
     src/cli/cc_cache.c
     src/cli/debug_locations.c
@@ -2124,6 +2125,18 @@ if(NOT WIN32)
         LABELS "integration"
         PASS_REGULAR_EXPRESSION "caps_smoke OK"
         TIMEOUT 600
+    )
+    # The record of what a program was built from (src/cli/build_manifest.h):
+    # it repeats, one change changes one entry, and it can be checked later.
+    add_test(
+        NAME test_build_manifest
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/build_manifest.sh
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_build_manifest PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "build_manifest OK"
+        TIMEOUT 3600
     )
     # [vendor.NAME] caps in iron.toml: the program's limit on a vendored
     # library, and the ways a library might get past it (#3275).

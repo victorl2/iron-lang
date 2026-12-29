@@ -15290,6 +15290,9 @@ choose the SIMD implementation and the CPU baseline (the
 (section 9.11.3), and with `--offline`, also accepted by `iron test`,
 nothing is downloaded (the toolchain, a runtime bundle, the ml backend): a
 missing one is an error.
+<!-- unreleased -->`--build-manifest` writes a record of what the
+program was built from, and `--check-build-manifest=FILE` compares a build
+with one (section 10.8).<!-- /unreleased -->
 `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
@@ -15571,6 +15574,86 @@ print one JSON object of their own.
 <!-- /unreleased -->
 
 ---
+
+<!-- unreleased -->
+### 10.8 The build manifest
+
+`iron build --build-manifest` writes a record of what the program was built
+from, beside the program: `target/app.manifest.json` for `target/app`, or the
+file named by `--build-manifest=FILE`. `ironc build` takes the same flags for
+one file. Two builds of the same inputs write the same bytes, on any machine
+and in any directory; when two results differ, the records of their builds
+name what changed.
+
+```json
+{
+  "format": "iron-build-manifest 1",
+  "compiler": {
+    "sha256": "4f0c...",
+    "version": "10.0.0-alpha.dev.291+g4431102ae"
+  },
+  "flags": {
+    "borrow_check": "on",
+    "profile": "release"
+  },
+  "sources": {
+    "src/main.iron": "9b1d..."
+  }
+}
+```
+
+The file is JSON of two levels: sections of named strings, every section
+present, one entry on each line, the names of a section in byte order. So
+`diff` of two manifests prints the entries that differ. A digest is the
+SHA-256 of a file, as `sha256sum` prints it.
+
+| Section | Entries |
+|---|---|
+| `compiler` | the version of `ironc`, with the commit of a development build, and the digest of its file |
+| `toolchain` | the version of the pinned toolchain, the digest of its `clang`, and the version of the C library whose headers the build reads (on Linux, and in a build that links a runtime bundle) |
+| `runtime` | one digest each for the runtime, the standard library and the C libraries that come with Iron; for the runtime bundle when one is linked (section 10.6); for the `ml` backend when the program imports `ml`, with the version of LibTorch |
+| `target` | the target, and whether the build makes a `program`, an `archive` or the `tests` |
+| `flags` | `profile` (`dev`, `release` or `debug`), `borrow_check`, `borrow_audit`, `debug_build`, `elide_checks`, `optimize`, `strict_v3`, `warnings_as_errors`, and the order of the `-l` libraries when there is more than one |
+| `environment` | the variables that are set and reach the compilation: `IRON_CFLAGS`, `CPATH`, `SDKROOT` and others |
+| `numerics` | `fp_contract` (`off`: every float operation rounds), the options of `IRON_CFLAGS` that change float arithmetic (`-ffast-math` changes `fp_contract` as well), the SIMD mode, and the CPU with the vector extensions the code may use |
+| `libraries` | each `-l` library: the digest of the file found in a `-L` directory, or `system` |
+| `configuration` | the digest of `iron.toml` and `iron.borrow`, the package's own and those of its vendored packages |
+| `sources`, `vendor` | the digest of each `.iron` file of the package, and of its vendored code |
+| `read_files` | the digest of each file read by `comptime read_file` |
+| `supplied` | what the compiler cannot know: `--build-manifest-value=NAME=VALUE`, given any number of times, adds the seeds, the number of workers or the version of a calendar |
+
+Flags that change what the build prints, and not the program, are not in it.
+A setting that `iron.toml` makes is in the entry of the setting and in the
+digest of the file. With `--simd=dispatch`, the default, the vector level
+of the library's kernels is chosen by the machine the program runs on.
+
+`iron build --check-build-manifest=FILE`, given with the flags of the build,
+makes the record again and compares it with `FILE`. It builds and writes
+nothing. Equal records end with status 0. Otherwise it prints each entry that
+was changed, added or removed, and the status is 1:
+
+```text
+error: this build differs from the one recorded in 'target/app.manifest.json':
+  flags "profile" changed: "release", now "dev"
+  sources "src/fees.iron" added: "1c22..."
+```
+
+`supplied` is not compared, since it belongs to a run. A manifest is read back
+only as `iron` writes it: formatted by another tool, it is an error.
+
+**What it does not say.** The manifest holds no time, no name of a user or a
+machine and no path outside the package: an absolute path inside a flag is
+written `<path>`, and a file that a `comptime read_file` takes from elsewhere
+is `<outside>/` and its last name. It has no digest of the program itself. It
+does not cover the libraries of the system (those marked `system`, and OpenSSL
+under `http`, `crypto` and `mysql`), nor the C library the program finds when
+it runs, whose `sin` or `exp` may round differently from another version's.
+The web target has no manifest yet.
+
+A manifest describes the program beside it. A build without the flag removes
+the one an earlier build left there, and a file that is not a build manifest
+is never replaced.
+<!-- /unreleased -->
 
 ## 11. Diagnostics
 
