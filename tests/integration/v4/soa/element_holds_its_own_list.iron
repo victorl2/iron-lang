@@ -1,0 +1,21 @@
+-- #3117: an element that holds a list of its own type, kept in columns. The
+-- walk over what an operation reads went into the elements of the elements
+-- without end while the C was written: the compiler ran out of memory.
+object Node {
+    val name: String
+    val children: [Node, layout: soa]
+}
+func size(n: Node) -> Int {
+    return n.children.reduce(1, func(acc: Int, c: Node) -> Int { return acc + size(c) })
+}
+func names(ns: [Node]) -> String {
+    var t = ""
+    for n in ns { t = t + n.name + "(" + names(n.children) + ")" }
+    return t
+}
+func main() {
+    val leaves: [Node, layout: soa] = [Node("b", []), Node("c", [])]
+    val roots: [Node, layout: soa] = [Node("a", leaves.copy()), Node("d", [])]
+    println("{size(roots[0])} {size(roots[1])}")
+    println(names(roots))
+}

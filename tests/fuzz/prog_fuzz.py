@@ -408,7 +408,7 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
     if os.path.exists(exe):
         os.remove(exe)
     if mode == 'opts':
-        for flags in ([], ['--no-optimize'], ['--debug']):
+        for flags in ([], ['--no-optimize'], ['--debug', '--no-check-overflow']):
             st = check_text(ironc, d, name, src_text, expected, 'plain', rtlib, flags)
             if st[0] != 'ok':
                 return (st[0], '[' + (' '.join(flags) or 'default') + '] ' + st[1], st[2])

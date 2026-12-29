@@ -146,3 +146,33 @@ async def test_hover_on_vector_binding_shows_written_type(client, tmp_path):
                     else str(result.contents))
         assert want in markdown
         assert "U8x64" not in markdown and "M8x64" not in markdown
+
+
+@pytest.mark.asyncio
+async def test_hover_on_interpolated_optional(client, tmp_path):
+    """`"{xs[0]}"` with an optional element: the checker writes a to_string()
+    call on the value inside (#3686), and hover still shows the `T?`."""
+    src = ("object T {\n"
+           "    val n: Int\n"
+           "    readonly func to_string() -> String { return \"T{self.n}\" }\n"
+           "}\n"
+           "func main() {\n"
+           "    val xs: [T?] = [T(2)]\n"
+           "    val ys: [T] = [T(2)]\n"
+           "    println(\"{xs[0]} {ys[0]}\")\n"
+           "}\n")
+    fp = tmp_path / "hover_optional.iron"
+    fp.write_text(src, encoding="utf-8")
+    uri = fp.as_uri()
+    client.text_document_did_open(types.DidOpenTextDocumentParams(
+        text_document=types.TextDocumentItem(
+            uri=uri, language_id="iron", version=1, text=src)))
+    for character, want in ((16, "```iron\nT?\n```"), (24, "```iron\nT\n```")):
+        result = await asyncio.wait_for(client.text_document_hover_async(
+            types.HoverParams(
+                text_document=types.TextDocumentIdentifier(uri=uri),
+                position=types.Position(line=7, character=character))), timeout=REQUEST_TIMEOUT_SECONDS)
+        assert result is not None
+        markdown = (result.contents.value if hasattr(result.contents, "value")
+                    else str(result.contents))
+        assert want in markdown
