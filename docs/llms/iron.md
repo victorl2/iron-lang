@@ -676,6 +676,45 @@ for by nothing, and the end of `main` stops it. A handle waits for ever when
 its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
+
+To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
+the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
+waits for its tasks and gives their own answers, an `Ok` that came late too. The
+end of the group waits for all its tasks without asking them to stop.
+
+```iron
+func count(limit: Int) -> Int {
+    var n = 0
+    while n < limit and not Tasks.cancelled() { n += 1 }
+    return n
+}
+
+func main() {
+    val g = TaskGroup()
+    val slow = spawn("slow", g) { return count(4000000000000000000) }
+    val n = g.await_within(20, slow)        -- after 20 ms asks the task to stop
+    println("{n < 4000000000000000000}")
+    val a = spawn("a", g) { return count(10) }
+    val b = spawn("b", g) { return count(20) }
+    val both = g.all([a.take(), b.take()])  -- in the order given; an Err asks the rest to stop
+    println("{both[0]} {both[1]}")
+    g.cancel()                              -- asks every task of g; does not wait
+}
+```
+
+```output
+true
+10 20
+```
+
+`g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+`ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
+MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
+`WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
+plain `recv`, `send`, `lock` or `await` keeps waiting: do not use `recv()` in a task
+that has to stop. A cancelled request may already have been sent: look at the
+phase, the bytes or the flag before repeating it.
 <!-- /unreleased -->
 
 ## Standard library
