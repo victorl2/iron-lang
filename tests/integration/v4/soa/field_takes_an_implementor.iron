@@ -1,0 +1,32 @@
+-- #3117: an implementor assigned to a field of an interface type, through an
+-- element of a list in columns, a `var` parameter that names a row and a
+-- method of the row. The store wrote the implementor where the interface
+-- value belongs, and the C did not compile.
+interface Mark {
+    readonly func word() -> String
+}
+object Dot impl Mark {
+    val s: String
+    readonly func word() -> String { return self.s }
+}
+object Bar impl Mark {
+    val n: Int
+    readonly func word() -> String { return "bar {self.n}" }
+}
+object Holder {
+    var n: Int
+    var mark: Mark
+    init(n: Int) {
+        self.n = n
+        self.mark = Dot("dot {n} long enough to be on the heap")
+    }
+    func change(n: Int) { self.mark = Bar(n) }
+}
+func give(var h: Holder) { h.mark = Dot("given {h.n} long enough to be on the heap") }
+func main() {
+    var hs: [Holder, layout: soa] = [Holder(0), Holder(1), Holder(2), Holder(3)]
+    hs[1].mark = Bar(10)
+    hs[2].change(20)
+    give(hs[3])
+    for h in hs { println("{h.n} {h.mark.word()}") }
+}

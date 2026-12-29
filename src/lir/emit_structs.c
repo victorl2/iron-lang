@@ -12,6 +12,7 @@
  */
 
 #include "lir/emit_structs.h"
+#include "lir/emit_native_rows.h"
 #include "lir/emit_split.h"
 #include "lir/shared_change.h"
 #include "parser/ast.h"
@@ -512,7 +513,8 @@ static bool list_struct_predeclared(EmitCtx *ctx, const char *mangled) {
 /* layout: soa lists of a concrete object type (#679).
  *
  * Every list of an element type that is used with layout: soa somewhere in
- * the module shares one C type, Iron_List_<T>, so a list of either layout
+ * the module, or that a library and its program share (the other build may
+ * use it so, iron_lir_object_crosses_library), has one C type, Iron_List_<T>, so a list of either layout
  * can be passed, returned and stored wherever a [T] is expected. The
  * layout travels with the value in the header's `soa` flag:
  *
@@ -783,6 +785,31 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "return iron_row_find(p, &r) ? @_read(*(const @ *)r.list, r.index) : *p; }\n"
         "static inline void @_store_ref($ *p, $ value) { IronRowRef r; "
         "if (iron_row_find(p, &r)) @_store((@ *)r.list, r.index, value); else *p = value; }\n");
+    /* The assignment of a whole element whose old value a pointer or a
+     * running method may still use: what an assignment of any other place
+     * asks where it is written (emit_instr, #2105, #2848), asked of each
+     * member in columns (#3117). `what` has 1 for an interface value in the
+     * element, 2 for an optional or a bounded vector that may be emptied. */
+    SOA("static inline void @_replacing(const void *p, size_t n, int what) {\n"
+        "  if (what & 1) { IRON_RECV_PIN_CHECK_IN(p, n); iron_payload_replaced(p, n); }\n}\n"
+        "static inline void @_replaced(const void *p, size_t n, int what) {\n"
+        "  if (what & 2) IRON_PLACE_WRITTEN(p, n);\n}\n"
+        "static inline void @_replace(@ *self, int64_t i, $ value, int what) {\n"
+        "  @_viewed(self, i, 1);\n"
+        "  if (!self->soa) {\n"
+        "    @_replacing(&self->items[i], sizeof($), what);\n"
+        "    self->items[i] = value;\n"
+        "    @_replaced(&self->items[i], sizeof($), what);\n"
+        "    return;\n  }\n");
+    EACH iron_strbuf_appendf(sb,
+        "  Iron_List_%s_replacing(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
+    SOA("  @_write(self, i, value);\n");
+    EACH iron_strbuf_appendf(sb,
+        "  Iron_List_%s_replaced(&Iron_List_%s_col%d(self)[i], Iron_List_%s_S%d, what);\n", m, m, f, m, f);
+    SOA("}\n"
+        "static inline void @_replace_ref($ *p, $ value, int what) { IronRowRef r; "
+        "if (iron_row_find(p, &r)) { @_replace((@ *)r.list, r.index, value, what); return; } "
+        "@_replacing(p, sizeof($), what); *p = value; @_replaced(p, sizeof($), what); }\n");
     /* What a write through such a place writes into, for the question a
      * store asks about memory an operation reads (#2876): the row where
      * its first member lies, the place itself otherwise. */
@@ -839,10 +866,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
-            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n"
-            /* (the same without the release: the row leaves the columns
-             * for `to`, #2805) */
-            "static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
+            "if (iron_match_held_any()) iron_match_moved_slow(p, &old, sizeof($)); $_drop(&old); }\n");
+    /* (the same without the release: the row leaves the columns for `to`,
+     * #2805. An object that owns nothing can be replaced so too.) */
+    SOA("static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to, slot); return; } "
             "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
@@ -883,7 +910,10 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     SOA("@ @_create(void) {\n"
         "  @ out;\n  out.items = NULL; out.count = 0; out.capacity = 0; out.soa = false; out.storage_align = 0;\n"
         "  return out;\n}\n"
-        "@ @_create_soa(void) {\n  @ out = @_create();\n  out.soa = true;\n  return out;\n}\n"
+        "IRON_ARCHIVE_LOCAL @ @_create_soa(void) {\n  @ out = @_create();\n");
+    if (emit_shares_lists(ctx)) SOA("  out.soa = iron_columns_kept(\"$\");\n  return out;\n}\n");
+    else SOA("  out.soa = true;\n  return out;\n}\n");
+    SOA(
         "static void @_reserve_impl(@ *self, int64_t cap) {\n"
         "  if (cap <= self->capacity) return;\n"
         "  if ((uint64_t)cap > SIZE_MAX / (sizeof($) ? sizeof($) : 1))\n"
@@ -1040,6 +1070,23 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
 #undef EACH
 #undef SOA
     arrfree(ms);
+}
+
+int emit_list_columns(EmitCtx *ctx, const Iron_ObjectDecl *od, const char ***names, const Iron_Type ***types) {
+    SoaMember *ms = soa_members(ctx, (Iron_ObjectDecl *)od, od->name);
+    const int n = (int)arrlen(ms);
+    for (int i = 0; i < n; i++) arrput(*names, ms[i].name);
+    arrfree(ms);
+    /* (The hidden first member, the parent or the tag, has no field.) */
+    int fields = 0;
+    for (int i = 0; i < od->field_count; i++)
+        if (od->fields[i] && ((const Iron_Field *)od->fields[i])->name) fields++;
+    for (int i = fields; i < n; i++) arrput(*types, NULL);
+    for (int i = 0; i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f && f->name) arrput(*types, f->resolved_type);
+    }
+    return n;
 }
 
 /* The Iron_List_<Obj> typedef, prototypes and implementation for a list
@@ -1251,6 +1298,17 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *et2) {
     }
     emit_list_impl_lifecycle(ctx, bvec_name, bv_drop, bv_copy,
                                  iron_lir_copy_runs_code(ctx->module, et2));
+}
+
+/* An object that a library and its program share may be a row of a list the
+ * other build keeps in columns (#3117), so code that reaches one goes
+ * through the functions of its list, whether this build has such a list or
+ * not. */
+static void ensure_row_functions(EmitCtx *ctx, const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    if (t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
+        emit_object_in_columns(ctx, t->object.decl->name))
+        emit_ensure_object_list(ctx, t);
 }
 
 /* emit_ensure_enum_list / emit_ensure_object_list for every growable list
@@ -1496,6 +1554,11 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
             const char *mangled = emit_mangle_name(bare_type, ctx->arena);
 
             if (shgeti(ctx->emitted_mono_list_types, mangled) >= 0) continue;
+            ptrdiff_t cols = shgeti(ctx->soa_object_types, mangled);
+            if (cols >= 0) {
+                emit_ensure_object_list(ctx, ctx->soa_object_types[cols].value);
+                continue;
+            }
             shput(ctx->emitted_mono_list_types, mangled, true);
 
             if (!list_struct_predeclared(ctx, mangled))
@@ -1622,6 +1685,26 @@ static void emit_mono_list_decls(EmitCtx *ctx) {
             IronLIR_Block *blk = fn->blocks[bi];
             for (int ii = 0; ii < blk->instr_count; ii++)
                 ensure_lists_in_type(ctx, blk->instrs[ii]->type, 0);
+        }
+        if (fn->is_extern || fn->block_count == 0) continue;
+        for (int pi = 0; pi < fn->param_count; pi++)
+            ensure_row_functions(ctx, fn->params[pi].type);
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                ensure_row_functions(ctx, in->type);
+                if (in->kind == IRON_LIR_ALLOCA) ensure_row_functions(ctx, in->alloca.alloc_type);
+            }
+        }
+    }
+    /* (and the glue of an interface reaches each of its implementors) */
+    for (int ri = 0; ctx->iface_reg && ri < shlen(ctx->iface_reg->map); ri++) {
+        Iron_IfaceEntry *entry = &ctx->iface_reg->map[ri].value;
+        for (int j = 0; j < entry->impl_count; j++) {
+            const char *cols = entry->impls[j].is_alive
+                               ? emit_object_in_columns(ctx, entry->impls[j].type_name) : NULL;
+            if (cols) emit_ensure_object_list(ctx, shget(ctx->soa_object_types, cols));
         }
     }
     /* An interface method's signature is no function of the module, and its
@@ -3208,13 +3291,9 @@ static bool ir_emit_arena_stub_glue(EmitCtx *ctx, IronLIR_Func *fn,
     return true;
 }
 
-/* See header: auto-generates prototypes for foreign-method stubs whose C
- * symbols are not declared by an included stdlib header. Extracted from
- * emit_c.c so emit_web.c can share the same logic — otherwise the web
- * emitter would miss declarations for Iron_window_* / Iron_draw_* etc. and
- * emcc would fail with implicit-function-declaration errors. */
-void emit_foreign_method_prototypes(EmitCtx *ctx) {
-    IronLIR_Module *module = ctx->module;
+/* Whether the C symbol `mangled` of a foreign-method stub gets a prototype
+ * here: it has none in a header the generated C includes. */
+bool emit_foreign_method_has_prototype(const char *mangled) {
     static const char *k_header_declared_prefixes[] = {
         "Iron_string_",
         "Iron_list_",
@@ -3255,6 +3334,20 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
         "Iron_os_",
         NULL
     };
+    if (strncmp(mangled, "Iron_", 5) != 0) return false;
+    for (int pi = 0; k_header_declared_prefixes[pi]; pi++)
+        if (strncmp(mangled, k_header_declared_prefixes[pi], strlen(k_header_declared_prefixes[pi])) == 0)
+            return false;
+    return true;
+}
+
+/* See header: auto-generates prototypes for foreign-method stubs whose C
+ * symbols are not declared by an included stdlib header. Extracted from
+ * emit_c.c so emit_web.c can share the same logic — otherwise the web
+ * emitter would miss declarations for Iron_window_* / Iron_draw_* etc. and
+ * emcc would fail with implicit-function-declaration errors. */
+void emit_foreign_method_prototypes(EmitCtx *ctx) {
+    IronLIR_Module *module = ctx->module;
     struct { const char *key; int value; } *emitted_fms = NULL;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -3266,16 +3359,7 @@ void emit_foreign_method_prototypes(EmitCtx *ctx) {
         }
         const char *mangled = emit_mangle_func_name(fn->name, ctx->arena);
         if (!mangled) continue;
-        if (strncmp(mangled, "Iron_", 5) != 0) continue;
-        bool header_declared = false;
-        for (int pi = 0; k_header_declared_prefixes[pi]; pi++) {
-            size_t plen = strlen(k_header_declared_prefixes[pi]);
-            if (strncmp(mangled, k_header_declared_prefixes[pi], plen) == 0) {
-                header_declared = true;
-                break;
-            }
-        }
-        if (header_declared) continue;
+        if (!emit_foreign_method_has_prototype(mangled)) continue;
         if (shgeti(emitted_fms, mangled) >= 0) continue;
         shput(emitted_fms, mangled, 1);
 
@@ -3314,6 +3398,22 @@ bool emit_optional_void_ptr(const Iron_Type *type) {
 bool emit_extern_string_result(const Iron_Type *type) {
     if (type && type->kind == IRON_TYPE_NULLABLE) type = type->nullable.inner;
     return type && type->kind == IRON_TYPE_STRING;
+}
+
+const char *emit_extern_result_c(EmitCtx *ctx, Iron_Type *t) {
+    if (!t) return "void";
+    if (emit_optional_void_ptr(t)) return "void *";
+    if (emit_extern_string_result(t)) return "const char *";
+    if (t->kind == IRON_TYPE_BOOL) return "bool";
+    if (t->kind == IRON_TYPE_FLOAT32) return "float";
+    return emit_type_to_c(t, ctx);
+}
+
+const char *emit_extern_param_c(EmitCtx *ctx, Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_STRING) return "const char *";
+    if (t && t->kind == IRON_TYPE_FLOAT32) return "float";
+    if (t && t->kind == IRON_TYPE_BOOL) return "bool";
+    return emit_optional_void_ptr(t) ? "void *" : emit_type_to_c(t, ctx);
 }
 
 void emit_extern_prototypes(EmitCtx *ctx) {
@@ -3361,14 +3461,7 @@ void emit_extern_prototypes(EmitCtx *ctx) {
          * `Int` and `Int64` are int64_t, `Int32` is int32_t, and so on for
          * the other widths, as emit_type_to_c spells them. A C function
          * that takes or returns `int` is declared with `Int32`. */
-        const char *ret_c = "void";
-        if (ed->return_type) {
-            if (emit_optional_void_ptr(ed->return_type)) ret_c = "void *";
-            else if (emit_extern_string_result(ed->return_type)) ret_c = "const char *";
-            else if (ed->return_type->kind == IRON_TYPE_BOOL) ret_c = "bool";
-            else if (ed->return_type->kind == IRON_TYPE_FLOAT32) ret_c = "float";
-            else ret_c = emit_type_to_c(ed->return_type, ctx);
-        }
+        const char *ret_c = emit_extern_result_c(ctx, ed->return_type);
         iron_strbuf_appendf(&ctx->prototypes, "%s %s(", ret_c, ed->c_name);
         if (ed->param_count == 0) {
             iron_strbuf_appendf(&ctx->prototypes, "void");
@@ -3376,16 +3469,8 @@ void emit_extern_prototypes(EmitCtx *ctx) {
         for (int pi = 0; pi < ed->param_count; pi++) {
             if (pi > 0) iron_strbuf_appendf(&ctx->prototypes, ", ");
             Iron_Type *pt = ed->param_types[pi];
-            if (pt && pt->kind == IRON_TYPE_STRING) {
-                iron_strbuf_appendf(&ctx->prototypes, "const char *_p%d", pi);
-            } else if (pt && pt->kind == IRON_TYPE_FLOAT32) {
-                iron_strbuf_appendf(&ctx->prototypes, "float _p%d", pi);
-            } else if (pt && pt->kind == IRON_TYPE_BOOL) {
-                iron_strbuf_appendf(&ctx->prototypes, "bool _p%d", pi);
-            } else {
-                const char *pt_c = emit_optional_void_ptr(pt) ? "void *" : emit_type_to_c(pt, ctx);
-                iron_strbuf_appendf(&ctx->prototypes, "%s _p%d", pt_c, pi);
-            }
+            iron_strbuf_appendf(&ctx->prototypes, "%s%s_p%d", emit_extern_param_c(ctx, pt),
+                                pt && pt->kind == IRON_TYPE_STRING ? "" : " ", pi);
         }
         iron_strbuf_appendf(&ctx->prototypes, ");\n");
     }
