@@ -11819,7 +11819,7 @@ static const Iron_Type *view_pin_place_type(const Iron_Type *t) {
     return t;
 }
 
-static bool view_pin_params_overlap(IronLIR_Func *fn) {
+static bool view_pin_params_overlap(IronLIR_Module *module, IronLIR_Func *fn) {
     const Iron_ObjectDecl *open[VP_TYPES];
     for (int i = 0; i < fn->param_count; i++) {
         const Iron_Type *given = fn->params[i].type;
@@ -11833,7 +11833,9 @@ static bool view_pin_params_overlap(IronLIR_Func *fn) {
         const Iron_Type *b = view_pin_place_type(given);
         /* (A writable view gives its elements other values and grows no list.) */
         if (b && b->kind == IRON_TYPE_VIEW) b = b->view.elem;
-        if (!changes || (b && (iron_type_is_numeric(b) || b->kind == IRON_TYPE_BOOL))) continue;
+        /* (Nor does an object of numbers hold what a view reads: no change
+         * of it frees or moves anything.) */
+        if (!changes || (b && iron_lir_only_numbers(module, b))) continue;
         for (int k = 0; k < fn->param_count; k++) {
             if (k == i) continue;
             const Iron_Type *a = view_pin_place_type(fn->params[k].type);
@@ -12234,7 +12236,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
         }
         if (!shared) shared = iron_lir_viewed_change_compute(module);
         if (!funcs) funcs = view_pin_functions(module, shared);
-        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0 || view_pin_params_overlap(fn);
+        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0 || view_pin_params_overlap(module, fn);
         /* The instructions a view is pinned over, each with the views that
          * are read after it. */
         struct { IronLIR_Instr *key; uint64_t *value; } *over = NULL;
@@ -13783,6 +13785,87 @@ static void drop_plain_dispatch_calls(IronLIR_Module *module) {
     iron_lir_module_funcs_removed(module);
 }
 
+/* ── The first lane of a mask (#3519) ─────────────────────────────────────
+ * `m.bits()` packs a mask to one bit per lane. x86 has an instruction for
+ * that; NEON needs a table, three additions of neighbours and a move out of
+ * the vector. A search only asks whether a lane is set and which is the
+ * first, and that a shift and a move answer: four bits per lane. So where
+ * every use of the bits of 16 byte lanes is a comparison with 0 or
+ * trailing_zeros(), the marks of iron_simd.h take their place
+ * (iron_simd_marks, iron_simd_first_mark). On other targets those are the
+ * bits and trailing_zeros() again. */
+static bool first_lane_callee(IronLIR_Func *fn, IronLIR_Instr *in, const char *name) {
+    if (in->kind != IRON_LIR_CALL || in->call.arg_count != 1) return false;
+    const char *callee = call_callee_name(fn, in);
+    return callee && strcmp(callee, name) == 0;
+}
+
+static void first_lane_rename(IronLIR_Func *fn, IronLIR_Block *blk, int at, const char *name) {
+    IronLIR_Instr *call = blk->instrs[at];
+    arrsetlen(blk->instrs, blk->instr_count);   /* a pass may have left more there */
+    IronLIR_Instr *ref = iron_lir_func_ref(fn, blk, name, NULL, call->span);
+    for (int i = blk->instr_count - 1; i > at; i--) blk->instrs[i] = blk->instrs[i - 1];
+    blk->instrs[at] = ref;
+    call->call.func_decl = NULL;
+    call->call.func_ptr = ref->id;
+}
+
+static void find_first_lanes(IronLIR_Module *module) {
+    for (int fi = 0; fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        struct { IronLIR_ValueId key; int value; } *marks = NULL;   /* 1: every use so far fits */
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (!first_lane_callee(fn, in, "iron_simd_bits")) continue;
+                IronLIR_ValueId m = in->call.args[0];
+                IronLIR_Instr *mask = m < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[m] : NULL;
+                const Iron_Type *t = mask ? mask->type : NULL;
+                if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes == 16 && t->simd.elem &&
+                    (t->simd.elem->kind == IRON_TYPE_INT8 || t->simd.elem->kind == IRON_TYPE_UINT8))
+                    hmput(marks, in->id, 0);
+            }
+        }
+        if (!marks) continue;
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                bool first = first_lane_callee(fn, in, "iron_ctz_u64");
+                bool zero = false;
+                if (in->kind == IRON_LIR_EQ || in->kind == IRON_LIR_NEQ) {
+                    for (int side = 0; side < 2; side++) {
+                        IronLIR_ValueId v = side ? in->binop.left : in->binop.right;
+                        IronLIR_Instr *c = v < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[v] : NULL;
+                        zero |= c && c->kind == IRON_LIR_CONST_INT && c->const_int.value == 0;
+                    }
+                }
+                IronLIR_Operands ops = iron_lir_operands(in);
+                IronLIR_ValueId v;
+                while (iron_lir_next_operand(&ops, &v)) {
+                    ptrdiff_t k = hmgeti(marks, v);
+                    if (k < 0) continue;
+                    if (zero || first) marks[k].value |= first ? 1 : 0;
+                    else marks[k].value = -1;
+                }
+            }
+        }
+        for (int bi = 0; bi < fn->block_count; bi++) {
+            IronLIR_Block *blk = fn->blocks[bi];
+            for (int ii = 0; ii < blk->instr_count; ii++) {
+                IronLIR_Instr *in = blk->instrs[ii];
+                if (first_lane_callee(fn, in, "iron_simd_bits") && hmgeti(marks, in->id) >= 0 && hmget(marks, in->id) == 1)
+                    first_lane_rename(fn, blk, ii++, "iron_simd_marks");
+                else if (first_lane_callee(fn, in, "iron_ctz_u64") && hmgeti(marks, in->call.args[0]) >= 0 &&
+                         hmget(marks, in->call.args[0]) == 1)
+                    first_lane_rename(fn, blk, ii++, "iron_simd_first_mark");
+            }
+        }
+        hmfree(marks);
+    }
+}
+
 bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
                       Iron_Arena *arena, bool dump_passes, bool skip_new_passes,
                       bool elision_enabled) {
@@ -13973,6 +14056,10 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
     }
 
     drop_plain_dispatch_calls(module);
+    if (!skip_new_passes && !lir_pass_skipped("firstlane")) {
+        find_first_lanes(module);
+        optimize_verify_or_die(module, arena, "first-lane", verify_baseline);
+    }
 
     /* #1133: drop the run-time checks of fully verified code the build
      * asked to (a release build with elide_checks on). Last of the passes

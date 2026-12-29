@@ -233,6 +233,15 @@ void emit_plan_func_renames(IronLIR_Module *module) {
 
 const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
     if (!name) return "NULL";
+    /* Archive functions have a namespace separate from every source
+     * name and method (archive_func_name in hir_lower.c). */
+    if (strncmp(name, "@lib", 4) == 0) {
+        size_t cap = strlen(name) + sizeof("Iron__iron_");
+        char *buf = iron_arena_alloc(arena, cap, 1);
+        if (!buf) iron_oom_abort("emit_helpers.c:emit_mangle_func_name archive");
+        snprintf(buf, cap, "Iron__iron_%s", name + 1);
+        return buf;
+    }
     /* The dispatcher of an interface method. A name of the program that
      * starts with `_iron_` is encoded, and the length tells where the
      * interface's name ends, so nothing else has this C name. */
@@ -1593,6 +1602,44 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     }
 }
 
+/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348), written the
+ * first time a program calls one: the optional's C type may exist nowhere
+ * else in it. An item that was not sent is dropped here. */
+static void emit_ensure_channel_or_stop(EmitCtx *ctx, const Iron_Type *elem_type, bool send) {
+    const char *elem_c = emit_type_to_c(elem_type, ctx);
+    const char *esc = emit_elem_c_escaped(ctx, elem_type);
+    if (!elem_c || !esc) return;
+    char key[512];
+    snprintf(key, sizeof(key), "%s %s_or_stop", esc, send ? "send" : "recv");
+    for (int i = 0; i < (int)arrlen(ctx->emitted_channels); i++)
+        if (strcmp(ctx->emitted_channels[i], key) == 0) return;
+    char *kept = iron_arena_strdup(ctx->arena, key, strlen(key));
+    if (!kept) iron_oom_abort("emit_helpers.c:emit_ensure_channel_or_stop");
+    arrput(ctx->emitted_channels, kept);
+
+    if (send) {
+        const char *drop_v = res_elem_stmt(ctx, elem_type, "value", true);
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "static bool Iron_Channel_%s_send_or_stop(Iron_Channel *const *ch, %s value) {\n"
+            "    if (Iron_channel_send_or_stop(*ch, &value)) return true;\n"
+            "%s"
+            "    return false;\n"
+            "}\n\n",
+            esc, elem_c, drop_v);
+        return;
+    }
+    emit_ensure_optional(ctx, elem_type);
+    const char *opt_c = emit_optional_struct_name(elem_type, ctx);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static %s Iron_Channel_%s_recv_or_stop(Iron_Channel *const *ch) {\n"
+        "    %s out;\n"
+        "    iron_mem_set(&out, 0, sizeof out);\n"
+        "    out.has_value = Iron_channel_recv_or_stop(*ch, &out.value);\n"
+        "    return out;\n"
+        "}\n\n",
+        opt_c, esc, opt_c);
+}
+
 void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
     if (!elem_type) return;
     const char *elem_c = emit_type_to_c(elem_type, ctx);
@@ -1746,7 +1793,11 @@ void emit_resolve_resource_calls(EmitCtx *ctx) {
             const char *fmt = ref->func_ref.func_name;
             if (strncmp(fmt, "Iron_Box_", 9) == 0) emit_ensure_box(ctx, et);
             else if (strncmp(fmt, "Iron_Mutex", 10) == 0) emit_ensure_mutex(ctx, et);
-            else if (strncmp(fmt, "Iron_Channel", 12) == 0) emit_ensure_channel(ctx, et);
+            else if (strncmp(fmt, "Iron_Channel", 12) == 0) {
+                emit_ensure_channel(ctx, et);
+                if (strstr(fmt, "_or_stop"))
+                    emit_ensure_channel_or_stop(ctx, et, strstr(fmt, "_send_") != NULL);
+            }
             else emit_ensure_rwlock(ctx, et);
             const char *esc = emit_elem_c_escaped(ctx, et);
             if (!esc) continue;

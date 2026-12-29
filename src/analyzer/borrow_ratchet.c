@@ -11,6 +11,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 static _Thread_local Iron_VouchReasons g_reasons;
 static _Thread_local char             *g_file;
