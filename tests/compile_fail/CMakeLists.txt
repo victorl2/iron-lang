@@ -271,6 +271,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_parallel_write_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A name declared at the end of the body changes no error of the
+    # loop: generated programs and the fixtures, as they are and with the
+    # names of the outer bindings declared again there (#2306).
+    add_test(
+        NAME test_parallel_same_name
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/parallel_same_name.py
+                ${CMAKE_BINARY_DIR}/ironc ${CMAKE_BINARY_DIR}/parallel_same_name 1 100 -j2
+    )
+    set_tests_properties(test_parallel_same_name PROPERTIES
+        LABELS "integration;compile-fail;borrow" PROCESSORS 2)
     # E0379 for the turns of a parallel `for` in every build: the
     # parallel_for_* fixtures with their marker taken out are rejected in
     # the default mode too, and accepted there without `parallel` (#2216).
