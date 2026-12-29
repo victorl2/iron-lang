@@ -2614,6 +2614,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # The first set lane of a mask of 16 bytes, without its bits (#3519).
+    if(NOT WIN32)
+        add_test(NAME test_first_lane
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/first_lane.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_first_lane PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "first_lane OK")
+    endif()
     # The String of an assertion's text is made where it fails (#3520).
     if(NOT WIN32)
         add_test(NAME test_assert_text
