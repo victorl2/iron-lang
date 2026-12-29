@@ -1,0 +1,13 @@
+// The marker that makes `finish()` of a JsonStream a duty is the library's
+// own (#3332): a program that writes it is told so.
+nocopy object Ticket {
+    val n: Int
+
+    //iron:must_end
+    func close() -> Result[Void, String] { return Result.Ok() }
+}
+
+func main() {
+    val h = Ticket(1)
+    println("{h.n}")
+}

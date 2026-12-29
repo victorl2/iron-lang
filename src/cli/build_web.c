@@ -17,6 +17,7 @@
 #include <spawn.h>
 extern char **environ;
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* emcc is a Python driver: a shell script on POSIX, emcc.bat on Windows,
  * and PATH entries are separated by ';' there. */

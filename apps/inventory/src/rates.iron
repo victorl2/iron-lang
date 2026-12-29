@@ -21,7 +21,30 @@ import math
 import mysql
 import time
 
-val RATES_RW = RWLock(0)
+-- The cached table and the state of its refreshes.
+object RateTable {
+    var rates: Map[String, Float]
+    var as_of: String
+    var fetched_at: Int        -- Time.unix_ms of the table, 0 when none
+    var fetched_mono: Int      -- Time.now_ms of the table, 0 when none
+    var refreshing: Bool
+    var failures: Int          -- consecutive failed refreshes
+    var open_until: Int        -- Time.now_ms until which the breaker is open
+    var last_error: String
+    var refreshes: Int
+
+    init() {
+        self.rates = Map[String, Float]()
+        self.as_of = ""
+        self.fetched_at = 0
+        self.fetched_mono = 0
+        self.refreshing = false
+        self.failures = 0
+        self.open_until = 0
+        self.last_error = ""
+        self.refreshes = 0
+    }
+}
 
 pub object RateService {
     val base: String
@@ -34,16 +57,8 @@ pub object RateService {
     val breaker_cooldown_ms: Int
     pub val client: HttpClient
 
-    -- Guarded by RATES_RW (read lock to look up, write lock to change).
-    var rates: Map[String, Float]
-    var as_of: String
-    var fetched_at: Int        -- Time.unix_ms of the table, 0 when none
-    var fetched_mono: Int      -- Time.now_ms of the table, 0 when none
-    var refreshing: Bool
-    var failures: Int          -- consecutive failed refreshes
-    var open_until: Int        -- Time.now_ms until which the breaker is open
-    var last_error: String
-    var refreshes: Int
+    -- Read lock to look up, write lock to change.
+    val table: RWLock[shared RateTable]
 
     pub init(client: HttpClient, base: String, ttl_ms: Int, timeout_ms: Int, retries: Int, backoff_ms: Int, threshold: Int, cooldown_ms: Int) {
         self.base = base
@@ -55,15 +70,7 @@ pub object RateService {
         self.breaker_threshold = threshold
         self.breaker_cooldown_ms = cooldown_ms
         self.client = client
-        self.rates = Map[String, Float]()
-        self.as_of = ""
-        self.fetched_at = 0
-        self.fetched_mono = 0
-        self.refreshing = false
-        self.failures = 0
-        self.open_until = 0
-        self.last_error = ""
-        self.refreshes = 0
+        self.table = RWLock(shared RateTable())
     }
 }
 
@@ -96,13 +103,14 @@ object Fetched {
 }
 
 pub func rates_snapshot(svc: shared RateService) -> RateSnapshot {
-    val g = RATES_RW.read()
+    val g = svc.table.read()
+    val t = g.get()
     val now = Time.now_ms()
     var age = -1
-    if svc.fetched_mono > 0 {
-        age = now - svc.fetched_mono
+    if t.fetched_mono > 0 {
+        age = now - t.fetched_mono
     }
-    return RateSnapshot(svc.rates.len(), age, now < svc.open_until, svc.failures, svc.last_error, svc.fetched_mono > 0)
+    return RateSnapshot(t.rates.len(), age, now < t.open_until, t.failures, t.last_error, t.fetched_mono > 0)
 }
 
 -- Seed the table from the stored snapshot (startup, before serving). The
@@ -111,23 +119,24 @@ pub func seed_rates(svc: shared RateService, stored: [StoredRate]) -> Int {
     if stored.len() == 0 {
         return 0
     }
-    val g = RATES_RW.write()
-    if svc.fetched_mono > 0 {
+    val g = svc.table.write()
+    val t = g.get()
+    if t.fetched_mono > 0 {
         return 0
     }
     var newest = 0
     for r in stored {
-        svc.rates.put(r.currency, r.rate)
-        svc.as_of = r.as_of
+        t.rates.put(r.currency, r.rate)
+        t.as_of = r.as_of
         if r.fetched_at > newest {
             newest = r.fetched_at
         }
     }
-    svc.fetched_at = newest
+    t.fetched_at = newest
     val age = Time.unix_ms() - newest
-    svc.fetched_mono = Time.now_ms() - max(age, 0)
-    if svc.fetched_mono <= 0 {
-        svc.fetched_mono = 1
+    t.fetched_mono = Time.now_ms() - max(age, 0)
+    if t.fetched_mono <= 0 {
+        t.fetched_mono = 1
     }
     return stored.len()
 }
@@ -226,38 +235,42 @@ func fetch_with_retries(svc: shared RateService, metrics: shared Metrics) -> Fet
 -- whether a refresh ran (successfully or not).
 pub func refresh_rates(svc: shared RateService, metrics: shared Metrics, db: shared MysqlPool) -> Bool {
     if true {
-        val g = RATES_RW.write()
-        if svc.refreshing {
+        val g = svc.table.write()
+        val t = g.get()
+        if t.refreshing {
             return false
         }
-        if Time.now_ms() < svc.open_until {
+        if Time.now_ms() < t.open_until {
             metrics.upstream_call(4, 0)
             return false
         }
-        svc.refreshing = true
+        t.refreshing = true
     }
     val fetched = fetch_with_retries(svc, metrics)
     var to_store: [StoredRate] = []
+    var failures = 0
     if true {
-        val g = RATES_RW.write()
-        svc.refreshing = false
-        svc.refreshes += 1
+        val g = svc.table.write()
+        val t = g.get()
+        t.refreshing = false
+        t.refreshes += 1
         if fetched.ok {
-            svc.rates = fetched.rates.copy()
-            svc.as_of = fetched.as_of
-            svc.fetched_at = Time.unix_ms()
-            svc.fetched_mono = Time.now_ms()
-            svc.failures = 0
-            svc.open_until = 0
-            svc.last_error = ""
+            t.rates = fetched.rates.copy()
+            t.as_of = fetched.as_of
+            t.fetched_at = Time.unix_ms()
+            t.fetched_mono = Time.now_ms()
+            t.failures = 0
+            t.open_until = 0
+            t.last_error = ""
             for (code, rate) in fetched.rates {
-                to_store.push(StoredRate(code, rate, fetched.as_of, svc.fetched_at))
+                to_store.push(StoredRate(code, rate, fetched.as_of, t.fetched_at))
             }
         } else {
-            svc.failures += 1
-            svc.last_error = fetched.error
-            if svc.failures >= svc.breaker_threshold {
-                svc.open_until = Time.now_ms() + svc.breaker_cooldown_ms
+            t.failures += 1
+            failures = t.failures
+            t.last_error = fetched.error
+            if t.failures >= svc.breaker_threshold {
+                t.open_until = Time.now_ms() + svc.breaker_cooldown_ms
             }
         }
     }
@@ -268,7 +281,7 @@ pub func refresh_rates(svc: shared RateService, metrics: shared Metrics, db: sha
         }
         logger_debug("exchange rates refreshed").int("currencies", to_store.len()).emit()
     } else {
-        logger_warn("exchange rate refresh failed").str("error", fetched.error).int("consecutive_failures", svc.failures).emit()
+        logger_warn("exchange rate refresh failed").str("error", fetched.error).int("consecutive_failures", failures).emit()
     }
     return true
 }
@@ -289,34 +302,35 @@ pub func lookup_rate(svc: shared RateService, metrics: shared Metrics, db: share
     while true {
         var refresh_now = false
         if true {
-            val g = RATES_RW.read()
+            val g = svc.table.read()
+            val t = g.get()
             val now = Time.now_ms()
-            if svc.fetched_mono > 0 {
-                val age = now - svc.fetched_mono
+            if t.fetched_mono > 0 {
+                val age = now - t.fetched_mono
                 val stale = age >= svc.ttl_ms
-                if svc.rates.has(code) {
+                if t.rates.has(code) {
                     if stale {
                         metrics.cache_lookup(1)
                     } elif not tried and waited == 0 {
                         metrics.cache_lookup(0)
                     }
-                    return RateLookup(svc.rates.get(code), stale, svc.as_of, age, 0, "")
+                    return RateLookup(t.rates.get(code), stale, t.as_of, age, 0, "")
                 }
                 if not stale or tried {
-                    return RateLookup(0.0, false, svc.as_of, age, 400, "unknown currency {code}")
+                    return RateLookup(0.0, false, t.as_of, age, 400, "unknown currency {code}")
                 }
             }
             if tried {
-                return RateLookup(0.0, false, "", 0, 503, "exchange rates unavailable: {svc.last_error}")
+                return RateLookup(0.0, false, "", 0, 503, "exchange rates unavailable: {t.last_error}")
             }
-            if now < svc.open_until {
+            if now < t.open_until {
                 metrics.cache_lookup(2)
-                return RateLookup(0.0, false, "", 0, 503, "exchange rates unavailable: {svc.last_error}")
+                return RateLookup(0.0, false, "", 0, 503, "exchange rates unavailable: {t.last_error}")
             }
             if waited == 0 {
                 metrics.cache_lookup(2)
             }
-            refresh_now = not svc.refreshing
+            refresh_now = not t.refreshing
         }
         if refresh_now {
             refresh_rates(svc, metrics, db)
@@ -335,9 +349,10 @@ pub func lookup_rate(svc: shared RateService, metrics: shared Metrics, db: share
 -- Background refresh: keep the table younger than half the TTL. Returns
 -- when `stop` says so.
 pub func refresh_due(svc: shared RateService) -> Bool {
-    val g = RATES_RW.read()
-    if svc.refreshing or Time.now_ms() < svc.open_until {
+    val g = svc.table.read()
+    val t = g.get()
+    if t.refreshing or Time.now_ms() < t.open_until {
         return false
     }
-    return svc.fetched_mono == 0 or Time.now_ms() - svc.fetched_mono >= svc.ttl_ms / 2
+    return t.fetched_mono == 0 or Time.now_ms() - t.fetched_mono >= svc.ttl_ms / 2
 }

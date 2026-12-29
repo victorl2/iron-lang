@@ -82,7 +82,7 @@ the invalid internal state being reported.
 | E0246 | `IRON_ERR_INIT_READ_BEFORE_ASSIGN` | `init` reads a field before assigning it. | Read `self.x` before its initialization. | emitted |
 | E0247 | `IRON_ERR_INIT_UNASSIGNED_EXIT` | `init` can exit with an unassigned field. | Omit assignment to a required field. | emitted |
 | E0248 | `IRON_ERR_INIT_VAL_DOUBLE_ASSIGN` | `init` assigns a `val` field twice. | Set `self.id` on two paths that both run. | emitted |
-| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Method is called on partially initialized `self`. | Call `self.check()` before all fields are assigned. | emitted |
+| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Partially initialized `self` is used as a whole, or a lambda, a task or a parallel loop stores a field the `init` has not assigned. | Call `self.check()` or `register(self)` before all fields are assigned. | emitted |
 | E0250 | `IRON_ERR_INIT_EARLY_RETURN` | `init` returns before initialization completes. | `return` before assigning all fields. | emitted |
 | E0251 | `IRON_ERR_INIT_DELEGATION` | Initializer delegation form is invalid. | Delegate after assigning a field. | emitted |
 | E0252 | `IRON_ERR_INIT_RETURN_VALUE` | Initializer returns a value. | `return 1` in `init`. | emitted |
@@ -153,6 +153,9 @@ the invalid internal state being reported.
 | E0312 | `IRON_ERR_INDEX_OUT_OF_BOUNDS` | Constant index is outside a fixed collection. | Read `[1, 2][3]`. | emitted |
 | E0313 | `IRON_ERR_INVALID_SLICE_BOUNDS` | Constant slice bounds are invalid. | Slice `xs[3..1]`. | emitted |
 | E0314 | `IRON_ERR_POSSIBLY_UNINITIALIZED` | `var` may be read before assignment. | `var n: Int` then print `n`. | emitted |
+| E0315 | `IRON_ERR_MUST_END_OPEN` | A value whose type the library wants ended by a call (a `JsonStream` by `finish()`) can end without it: on some way out of its block, by being given another value, where it is made and not bound, or in a `heap` or leaked value. | `var r = JsonReader.stream(text)`, then an early `return` before `r.finish()`. | emitted |
+| E0316 | `IRON_ERR_MUST_END_RESULT` | The result of that call is not used. Takes the place of W0620, since `val _ =` is not a way out here. | `r.finish()` as a statement. | emitted |
+| E0317 | `IRON_ERR_MUST_END_AFTER` | The value is used after that call, or the call is made on a parameter or a capture, which the function does not own. | `try r.finish()`, then `r.int_or(0)`. | emitted |
 | E0320 | `IRON_ERR_CROSS_MODULE_PRIVATE` | Another file uses a non-public declaration, or a program uses a name private to the standard library (`src/analyzer/stdlib_private.c`). | Call a private function from a sibling file; read `handle` of a `Pool`. | emitted |
 | E0321 | `IRON_ERR_STANDALONE_METHOD_FORM` | Removed `func Type.method` form is used, in a program or in the standard library. | `func Point.move() {}` | emitted |
 | E0322 | `IRON_ERR_UNSUPPORTED_TYPE_TEST` | `is` test uses an unsupported type pair. | Test a primitive against an unrelated type. | emitted |
@@ -237,7 +240,7 @@ the invalid internal state being reported.
 | W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
-| W0607 | `IRON_WARN_UNREACHABLE_FREE` | A function frees the same name twice; frees on branches that exclude each other count too. | `free p` in an early return and again at the end. | emitted |
+| W0607 | `IRON_WARN_UNREACHABLE_FREE` | A `free` is reached with the value already freed. | Write `free p` twice. | emitted |
 | W0610 | `IRON_WARN_DOC_COMMENT_TRUNCATED` | Documentation comment exceeds the stored line limit. | A `///` line longer than 8192 bytes. | emitted |
 | W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | reserved |
 | W0612 | `IRON_WARN_REDUNDANT_CAST` | Conversion leaves the type unchanged. | Convert an `Int` to `Int`. | emitted |

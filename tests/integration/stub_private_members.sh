@@ -152,7 +152,7 @@ want="$(./open_src)" || fail "open: running with the library's source"
 5 1 2 1 1 1 3 s 1
 8 10" ] || fail "open: unexpected output ${want}"
 pack open.iron
-for mode in "" --borrow-check=on --borrow-check=strict; do
+for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
     out="$(check ${mode})" || { echo "${out}"; fail "open: rejected ${mode}"; }
 done
 for mode in "" --release; do
