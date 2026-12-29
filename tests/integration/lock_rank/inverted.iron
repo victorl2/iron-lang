@@ -7,6 +7,28 @@ val same = Mutex(0, 1)
 val book = RWLock(0, 1)
 val shelf = RWLock(0, 5)
 
+-- The locks are `val` fields of an object the caller holds: the guards do not
+-- count them (#3526), and their ranks are looked at all the same.
+object Desk {
+    val high: Mutex[Int]
+    val low: Mutex[Int]
+    init() {
+        self.high = Mutex(0, 2)
+        self.low = Mutex(0, 1)
+    }
+}
+
+func take_fields(d: shared Desk, wrong: Bool) -> Int {
+    if not wrong {
+        val h = d.high.lock()
+        val l = d.low.lock()
+        return h.get() + l.get()
+    }
+    val l = d.low.lock()  -- @held field
+    val h = d.high.lock()  -- @take field
+    return h.get() + l.get()
+}
+
 func take_high() -> Int {
     val h = high.lock()  -- @take call
     return h.get()
@@ -24,6 +46,10 @@ func main(args: [String]) {
         val h = high.lock()
         val l = low.lock()
         println("fine {h.get()} {l.get()}")
+    } elif name == "field" {
+        val d = shared Desk()
+        val fine = take_fields(d, false) + take_fields(d, false)
+        println("{fine} {take_fields(d, true)}")
     } elif name == "direct" {
         val l = low.lock()  -- @held direct
         val h = high.lock()  -- @take direct

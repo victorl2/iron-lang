@@ -65,6 +65,9 @@ typedef struct {
     Iron_Arena    *arena;
     Iron_DiagList *diags;
     IronLIR_Module *module;
+    /* The counters of the loops being written that are never negative, as C
+     * (stb_ds, outermost first; only with --check-overflow). */
+    const char **loop_counters;
 
     /* Output sections -- emitted in order to produce final C source */
     Iron_StrBuf    includes;
@@ -115,6 +118,10 @@ typedef struct {
     IronLIR_ValueId round_bytes_of;
     /* The store to a field whose question (IRON_LENT_CHANGE_CHECK) was
      * asked before the release of the value it replaces. */
+    /* What the assignment being written replaces that a pointer or a running
+     * method may still use: 1 an interface value, 2 a value that may leave
+     * an optional or a slot of a bounded vector empty (emit_instr). */
+    int store_replaces;
     const IronLIR_Instr *store_asked;
     /* The guard `_lent_take` gives the cell a copy is made from (#2891):
      * the C of the `how` argument written where emit_lent_stmt takes an
@@ -366,7 +373,13 @@ typedef struct {
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
-    struct { char *key; bool value; } *soa_object_types;
+    struct { char *key; const Iron_Type *value; } *soa_object_types;
+    /* Mangled element types whose lists stay in rows, since C reaches one
+     * in a way no call converts (emit_find_rows_only). */
+    struct { const char *key; bool value; } *rows_only;
+    /* C name of a native -> the function that gives it lists in rows
+     * (emit_native_rows.c). */
+    struct { const char *key; const char *value; } *native_rows;
     /* Keep each whole-row projection registered through the call using it. */
     struct EmitSoaBorrow {
         IronLIR_ValueId vid;    /* the GET_INDEX */
@@ -738,6 +751,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
  *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
  *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
  *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
+ *   - Iron_Channel_<T>_close(Iron_Channel*)  no more items
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 
@@ -928,6 +942,10 @@ static inline bool emit_split_impl_is_reduced(EmitCtx *ctx, const char *iface_ma
 static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
     return ((uint64_t)(uint32_t)func_index << 32) | (uint64_t)vid;
 }
+
+/* The suffix of the iron_ck_* helpers for the integer type t, and the name of
+ * the type in *name; NULL for any other type. */
+const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 
 #endif /* IRON_EMIT_HELPERS_H */
 
