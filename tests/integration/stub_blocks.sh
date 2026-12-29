@@ -26,8 +26,10 @@ cat > src/lib.iron <<'IRON'
 var live = 0
 
 -- The object of the issue, with a named init and a copy block besides.
+//iron:caps io
 pub object Q {
     pub var hp: Int
+    //iron:caps io
     pub init(hp: Int) {
         println("init Q {hp}")
         self.hp = hp + 100
@@ -127,11 +129,21 @@ pub object Sq impl Shape {
 }
 
 -- Blocks that use no capability: they only write a global of the library.
+//iron:caps io time
 pub object Quiet {
     pub val n: Int
+    //iron:caps io time
+    pub readonly func number() -> Int { return self.n }
     drop { live = live - 1 }
     copy { live = live + 1 }
 }
+
+//iron:caps io time
+pub func one() -> Int { return 1 }
+
+-- A template still needs its bound when the program instantiates it.
+//iron:caps io time
+pub func pick[T](v: T) -> T { return v }
 
 -- A drop block that changes what a handle refers to.
 pub object Cell {
@@ -182,6 +194,11 @@ for mode in dev release; do
     [ -f "${STUB}" ] || fail "${mode}: no stub written"
     cd "${WORK}"
 
+    # Only the template keeps its written bound. The archive states the
+    # inferred capabilities once for a function, init, method or block (#1636).
+    [ "$(grep -c '^ *//iron:caps io time$' "${STUB}")" = 1 ] &&
+        grep -B1 '^pub func pick\[' "${STUB}" | grep -q '^//iron:caps io time$' ||
+        { cat "${STUB}"; fail "${mode}: wrong capability bounds"; }
     # What the stub declares. A named init is written as the source writes
     # it; a private init has no `pub`; the blocks are declared, once each.
     grep -q '^    pub init twice(hp: Int) {$' "${STUB}" || fail "${mode}: the stub lacks \`pub init twice(hp: Int)\`"
@@ -390,7 +407,7 @@ IRON
 func quiet(n: Int) -> Int {
     val q = Quiet(n)
     val r = q
-    return r.n
+    return pick(r.number()) + one()
 }
 func main() {
     println("{quiet(1)}")
