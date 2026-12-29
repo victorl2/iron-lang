@@ -34,6 +34,10 @@ Iron_Symbol *iron_walk_to_root_binding(Iron_Node *expr);
  * combined by operators), as the size of a fixed array reads it. */
 bool iron_constant_int_value(Iron_Node *node, long long *out);
 
+/* The unary minus and literal that together spell INT64_MIN. The
+ * magnitude on its own is outside the range of Int. */
+bool iron_is_int_min_literal(const Iron_Node *node);
+
 /* A Result of the prelude, or the handle of a task whose result is one: a
  * value that may carry a failure (W0620). Not one inside an optional, a
  * tuple or a list. */
