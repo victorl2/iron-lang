@@ -246,6 +246,8 @@ static const char *const k_private_decls[] = {
     "__flate_price_literals",
     "__flate_learn",
     "__flate_link_all",
+    "__flate_run_end",
+    "__flate_plan_run",
     "__flate_lay_out",
     "__flate_near_slot",
     "__flate_match_len",
