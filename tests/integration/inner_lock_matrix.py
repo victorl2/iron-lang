@@ -166,9 +166,9 @@ LOCKS = LOCK + '\nval k = shared Mutex(D(c, 1))'
 READS = 'val t = spawn("t") { return rd(c) }'
 
 REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
-EVERY, UNMARKED = {}, {}                # refused, and accepted, by a build with no marker
+EVERY, UNMARKED = {}, {}                # refused, and accepted, with the checker off
 
-MODES = {'every': ['default'], 'unmarked': ['default']}
+MODES = {'every': ['off', 'on'], 'unmarked': ['off']}
 
 
 def lines(*parts):
@@ -468,16 +468,188 @@ def neighbours():
     UNMARKED['turn_elements'] = program(B, 'val bs = [shared Bx(D(shared Cell(0), 1)), shared Bx(D(shared Cell(0), 1))]',
                                         'for i in range(2) parallel { bs[i].put() }')
 
-    # The manual asks for a lock that is named the same way at both accesses.
+    # The lock has no name that both sides show, and each object is in one lock.
     both = 'val b1 = shared Bx(D(shared Cell(0), 1))\nval b2 = shared Bx(D(shared Cell(0), 1))\nval bs = [b1, b2]'
-    same('list_elements', both + '\nval x = bs[0]\nval y = bs[1]', 'x.put()', 'y.put()', into=OVER)
-    OVER['same.list_loop'] = program(B, both, 'for b in bs { spawn("t") { b.put() } }')
-    same('field_by_init', OWN + '\nval a = App(b)', 'a.b.put()', 'b.put()', KEEP, into=OVER)
-    OVER['same.sent'] = program(B + CHANNEL, OWN, beside(TAKE, 'ch.send(b)\nb.put()'))
+    same('list_elements', both + '\nval x = bs[0]\nval y = bs[1]', 'x.put()', 'y.put()')
+    ACCEPT['same.list_loop'] = program(B, both, 'for b in bs { spawn("t") { b.put() } }')
+    same('field_by_init', OWN + '\nval a = App(b)', 'a.b.put()', 'b.put()', KEEP)
+    ACCEPT['same.sent'] = program(B + CHANNEL, OWN, beside(TAKE, 'ch.send(b)\nb.put()'))
 
     GAPS['loop_val'] = (3703, program(CELL, 'val ms = [shared Mutex(c), shared Mutex(c)]\nfor i in range(2) {\n    val m = ms[i]\n'
                                       '    for k in range(3000) { m.lock().get().v += 1 }\n    spawn("t") {\n        var s = 0\n'
                                       '        for k in range(30000) { s += m.lock().get().v }\n        println("{s >= 0}")\n    }\n}'))
+
+
+# An engine of two places, each a lock around a `Cell`. A call takes one of
+# them, and nothing says which.
+EN = '''object En {
+    val a: Mutex[shared Cell]
+    val b: Mutex[shared Cell]
+    readonly func hit(k: Int) {
+        for i in range(10000) {
+            if k == 0 { self.a.lock().get().v += 1 } else { self.b.lock().get().v += 1 }
+        }
+    }
+}
+func mk() -> shared Cell { return shared Cell(0) }
+'''
+# (A program with a method that puts what it is given in a lock shows nothing.)
+ENP = EN.replace('}\nfunc mk', '''    readonly func put(k: Int, c: shared Cell) { if k == 0 { self.a.lock().set(c) } else { self.b.lock().set(c) } }
+}
+func mk''')
+ENI = EN.replace('    readonly func hit', '    init(x: shared Cell, y: shared Cell) {\n        self.a = Mutex(x)\n        self.b = Mutex(y)\n    }\n    readonly func hit')
+SL = '''object Sl {
+    val m: Mutex[shared Cell]
+    readonly func hit() { for i in range(10000) { self.m.lock().get().v += 1 } }
+}
+func mk() -> shared Cell { return shared Cell(0) }
+'''
+
+
+def many_locks():
+    """Many locks around objects of one type. When no object is in two locks,
+    nor named outside one, whatever two calls meet at is ordered by the lock
+    it is in, and it need not have a name."""
+    hits = 'e.hit(0)', 'e.hit(1)'
+
+    def one(name, setup, decls='', base=EN, sides=hits):
+        ACCEPT['many.' + name] = program(CELL + base + decls, 'c.v = 1', setup, beside(*sides))
+
+    def two(name, setup, decls='', base=EN, sides=hits):
+        REJECT['many.' + name] = program(CELL + base + decls, setup, beside(*sides))
+    new, sl = 'val e = shared En(Mutex(shared Cell(0)), Mutex(shared Cell(0)))', ('hit(e[0])', 'hit(e[1])')
+    slots = 'func hit(s: shared Sl) { s.hit() }\n'
+    one('new', new)
+    one('factory', 'val e = shared En(Mutex(mk()), Mutex(mk()))')
+    one('local', 'val x = shared Cell(0)\nval y = mk()\nval e = shared En(Mutex(x), Mutex(y))')
+    one('init', 'val x = shared Cell(0)\nval e = shared En(x, shared Cell(0))', base=ENI)
+    one('init_of_init', 'val e = shared Eo(shared Cell(0))', 'object Eo {\n    val e: shared En\n    init(x: shared Cell) { self.e = shared En(x, mk()) }\n'
+        '    readonly func hit(k: Int) { self.e.hit(k) }\n}\n', base=ENI)
+    one('list', 'var e: [shared Sl] = []\nfor i in range(2) { e.push(shared Sl(Mutex(shared Cell(0)))) }\nval x = e[0]\nval y = e[1]',
+        base=SL, sides=('x.hit()', 'y.hit()'))
+    one('named_in_the_loop', 'var e: [shared Sl] = []\nfor i in range(2) {\n    val n = mk()\n    e.push(shared Sl(Mutex(n)))\n}\nval x = e[0]\nval y = e[1]',
+        base=SL, sides=('x.hit()', 'y.hit()'))
+    one('global_table', 'val z = 0', 'val gt = [1, 2, 3]\nfunc mt() -> shared Cell { return shared Cell(gt[1]) }\nval e = shared En(Mutex(mt()), Mutex(mt()))\n')
+    ACCEPT['many.again'] = program(CELL + EN, new, 'c.v = 1\nvar ts: [Task[Int]] = []\nfor i in range(3) {\n    var t = spawn("t") {\n        e.hit(i % 2)\n        return 1\n    }\n'
+                                   '    ts.push(t.take())\n}\nfor t in ts { await t }')
+    ACCEPT['many.turns'] = program(CELL + EN, new, 'c.v = 1\nfor i in range(4) parallel { e.hit(i % 2) }')
+    fill = '''    readonly func fill(k: Int) {
+        if k == 0 { go(self.a) } else { go(self.b) }
+    }
+}
+func go(m: Mutex[shared Cell]) {
+    val g = m.lock()
+    %s
+}
+func mk()'''
+    filled = lambda body: EN.replace('}\nfunc mk()', fill % body.replace('\n', '\n    '))
+    fills = 'e.fill(0)\n        e.hit(0)', 'e.fill(1)\ne.hit(1)\ne.fill(0)'
+    one('set_new', new, base=filled('g.set(mk())'), sides=fills)
+    one('set_and_used', new, base=filled('val n = mk()\ng.set(n)\nn.v += 1'), sides=fills)
+    one('read_write', 'val e = shared Er(RWLock(mk()), RWLock(mk()))', '''object Er {
+    val a: RWLock[shared Cell]
+    val b: RWLock[shared Cell]
+    readonly func hit(k: Int) {
+        for i in range(3000) {
+            if k == 0 { self.a.write().get().v += 1 } else { if self.b.read().get().v < 0 { return } }
+        }
+    }
+}
+''')
+    one('direct', 'val ks = [shared Mutex(mk()), shared Mutex(mk())]',
+        sides=('for i in range(3000) { ks[0].lock().get().v += 1 }', 'for i in range(3000) { ks[i % 2].lock().get().v += 1 }'))
+    one('object_in', 'val e = shared Em(Mutex(D(mk(), 1)), Mutex(D(mk(), 2)))', '''object Em {
+    val a: Mutex[D]
+    val b: Mutex[D]
+    readonly func hit(k: Int) { for i in range(3000) { if k == 0 { self.a.lock().get().c.v += 1 } else { self.b.lock().get().c.v += 1 } } }
+}
+''')
+
+    # One object in two of the places, or in one and named beside it.
+    into = 'val e = shared En(Mutex(%s), Mutex(%s))'
+    two('one_object', into % ('c', 'c'), sides=('e.hit(0)\n        e.hit(1)', 'e.hit(1)\ne.hit(0)'))
+    two('one_local', 'val x = c\nval y = c\n' + into % ('x', 'y'))
+    two('one_tuple', 'val (x, y) = (c, c)\n' + into % ('x', 'y'))
+    two('one_element', 'val xs = [c]\n' + into % ('xs[0]', 'xs[0]'))
+    two('one_result', into % ('id(c)', 'id(c)'), 'func id(c: shared Cell) -> shared Cell { return c }\n')
+    two('one_global', into % ('mg()', 'mg()'), 'val gc = shared Cell(0)\nfunc mg() -> shared Cell { return gc }\n')
+    two('one_global_field', into % ('mg()', 'mg()'), 'val gd = D(shared Cell(0), 1)\nfunc mg() -> shared Cell {\n    val d = gd\n    return d.c\n}\n')
+    two('one_factory', into % ('mg()', 'shared Cell(0)') + '\ne.put(1, gl.lock().get())', 'val gl = Mutex(shared Cell(0))\nfunc mg() -> shared Cell {\n    val n = shared Cell(0)\n    gl.lock().set(n)\n    return n\n}\n', base=ENP)
+    two('one_optional', 'val o: shared Cell? = c\nif o == null { return }\n' + into % ('o', 'o'))
+    two('one_weak', 'val w = c.weak()\nval x = w.shared()\nif x == null { return }\n' + into % ('x', 'c'))
+    two('one_in_the_loop', 'var e: [shared Sl] = []\nfor i in range(2) { e.push(shared Sl(Mutex(c))) }\nval x = e[0]\nval y = e[1]', base=SL, sides=('x.hit()', 'y.hit()'))
+    two('one_set', into % ('mk()', 'mk()') + '\ne.put(0, c)\ne.put(1, c)', base=ENP)
+    two('one_init', 'val e = shared En(c, c)', base=ENI)
+    two('one_init_calls', 'val e = [shared Sj(c), shared Sj(c)]\nval x = e[0]\nval y = e[1]', 'object Sj {\n    val s: Sl\n    init(c: shared Cell) { self.s = Sl(Mutex(c)) }\n    readonly func hit() { self.s.hit() }\n}\n',
+        base=SL, sides=('x.hit()', 'y.hit()'))
+    two('init_twice', 'val e = shared En(mk())', base=ENI.replace('y: shared Cell', '').replace('shared Cell, )', 'shared Cell)').replace('Mutex(y)', 'Mutex(x)'))
+    two('init_local', 'val e = shared En(1)', base=ENI.replace('x: shared Cell, y: shared Cell', 'n: Int').replace('self.a = Mutex(x)', 'val x = shared Cell(n)\n        self.a = Mutex(x)').replace('Mutex(y)', 'Mutex(x)'))
+    two('init_twice_owned', 'val e = En(mk())', base=ENI.replace('y: shared Cell', '').replace('shared Cell, )', 'shared Cell)').replace('Mutex(y)', 'Mutex(x)'))
+    two('one_generic', 'val e = [shared Gx(c), shared Gx(c)]\nval x = e[0]\nval y = e[1]', 'object Gx[T] {\n    val m: Mutex[T]\n    init(v: T) { self.m = Mutex(v) }\n}\nfunc hit(g: shared Gx[shared Cell]) { for i in range(10000) { g.m.lock().get().v += 1 } }\n',
+        sides=('hit(x)', 'hit(y)'))
+    two('one_kept', 'val e = shared Ek(mk())', '''object Ek {
+    val a: Mutex[shared Cell]
+    val b: Mutex[shared Cell]
+    init(x: shared Cell) {
+        self.a = Mutex(shared Cell(0))
+        self.b = Mutex(shared Cell(0))
+        self.a.lock().set(x)
+        self.b.lock().set(x)
+    }
+    readonly func hit(k: Int) { for i in range(10000) { if k == 0 { self.a.lock().get().v += 1 } else { self.b.lock().get().v += 1 } } }
+}
+''')
+    two('object_shared', 'val d = D(c, 1)\nval e = shared Em(Mutex(d), Mutex(D(c, 2)))', '''object Em {
+    val a: Mutex[D]
+    val b: Mutex[D]
+    readonly func hit(k: Int) { for i in range(10000) { if k == 0 { self.a.lock().get().c.v += 1 } else { self.b.lock().get().c.v += 1 } } }
+}
+''')
+    two('named_outside', into % ('c', 'mk()'), sides=('rd(c)', 'e.hit(0)'))
+    two('set_named_before', new, base=filled('g.set(mk())').replace('    val g = m.lock()\n    g.set(mk())', '    val n = mk()\n    for i in range(1) {\n        val g = m.lock()\n        g.set(n)\n    }\n    for i in range(10000) { n.v += 1 }'),
+        sides=('e.fill(0)', 'for i in range(20) { e.hit(0) }'))
+    two('set_in_two', new, base=EN.replace('}\nfunc mk()', '''    readonly func both() {
+        val g = self.a.lock()
+        val h = self.b.lock()
+        val n = mk()
+        g.set(n)
+        h.set(n)
+    }
+}
+func mk()''') , sides=('e.both()\n        e.hit(0)', 'for i in range(20) { e.hit(1) }'))
+    two('interface', 'val x: Sh = Cs(0)\nval o = shared x.take()\nval e = shared Ef(Mutex(o), Mutex(o))', '''interface Sh { func up() }
+object Ef {
+    val a: Mutex[shared Sh]
+    val b: Mutex[shared Sh]
+    readonly func hit(k: Int) { for i in range(10000) { if k == 0 { self.a.lock().get().up() } else { self.b.lock().get().up() } } }
+}
+object Cs impl Sh {
+    var v: Int
+    init(v: Int) { self.v = v }
+    func up() { self.v += 1 }
+}
+''')
+
+    GAPS['many.set_named_before'] = (3866, REJECT.pop('many.set_named_before'))
+
+    # A callee that only puts another value in the lock uses no object in it.
+    keep = 'val keep = [shared Mutex([shared Cell(0)]), shared Mutex([shared Cell(0)])]\nval named = [shared Cell(1), shared Cell(2)]\n'
+    clear = keep + 'func clear(i: Int) {\n    val g = keep[i].lock()\n    g.set([])\n}\n'
+    fillk = 'for i in range(2) { keep[i].lock().set([named[i]]) }'
+    one('replaced', fillk, clear, sides=('clear(0)', 'clear(1)'))
+    one('replaced_argument', 'val k = shared Mutex([c])', 'func clear(k: shared Mutex[[shared Cell]]) { k.lock().set([]) }\n', sides=('clear(k)', 'println("{c.v}")'))
+    two('replaced_and_read', fillk.replace('named[i]', 'named[0]'), clear.replace('    g.set([])', '    for x in range(10000) {\n        val l = g.get()\n        val o = l[0]\n        o.v += 1\n    }'), sides=('clear(0)', 'clear(1)'))
+    two('replaced_by_helper', fillk.replace('named[i]', 'named[0]'), clear.replace('    g.set([])', '    up(g)\n    g.set([])') + 'func up(g: MutexGuard[[shared Cell]]) { for x in range(20000) {\n        val l = g.get()\n        val o = l[0]\n        o.v += 1\n    } }\n', sides=('clear(0)', 'clear(1)'))
+    two('replaced_by_value', fillk.replace('named[i]', 'named[0]'), clear.replace('clear(i: Int)', 'clear(i: Int, f: func(MutexGuard[[shared Cell]]) -> Void)').replace('    g.set([])', '    f(g)\n    g.set([])')
+        + 'func up(g: MutexGuard[[shared Cell]]) { for x in range(20000) {\n        val l = g.get()\n        val o = l[0]\n        o.v += 1\n    } }\n', sides=('clear(0, up)', 'clear(1, up)'))
+    dr = '''object Dr {
+    val c: shared Cell
+    drop { for i in range(20000) { self.c.v += 1 } }
+}
+'''
+    two('replaced_runs_a_block', 'val ks = shared Mutex([Dr(c)])\nval kt = shared Mutex([Dr(c)])', dr + 'func clear(k: shared Mutex[[Dr]]) { k.lock().set([]) }\n', sides=('clear(ks)', 'clear(kt)'))
+    one('replaced_plain_block', 'val ks = shared Mutex([shared Dn(1)])\nval kt = shared Mutex([shared Dn(2)])', 'object Dn {\n    var n: Int\n    init(n: Int) { self.n = n }\n    drop { println("{self.n > 0}") }\n}\n'
+        'func clear(k: shared Mutex[[shared Dn]]) { k.lock().set([]) }\n', sides=('clear(ks)', 'clear(kt)'))
 
 
 def interfaces():
@@ -677,7 +849,7 @@ def leaving():
 
 
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names, interfaces, functions, leaving):
+    for part in (ways, guards, locks, neighbours, parts, pools, many_locks, read_guards, channels, names, interfaces, functions, leaving):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
@@ -690,7 +862,7 @@ def run(cmd, env=None, cwd=None):
 
 
 def verdict(ironc, want, path, mode):
-    rc, text = run([ironc, 'check', path] + ([f'--borrow-check={mode}'] if mode != 'default' else []))
+    rc, text = run([ironc, 'check', path] + [f'--borrow-check={mode}'])
     codes = sorted(set(re.findall(r'^error\[(E\d+)\]', text, re.M)))
     ok = rc == 0 if want in ('accept', 'gap', 'unmarked') else rc != 0 and codes == ['E0379']
     return ok, ','.join(codes) or ('accepted' if rc == 0 else f'exit {rc}')
@@ -700,7 +872,7 @@ def sanitized(ironc, want, path):
     """An unchecked build under ThreadSanitizer: three runs of a program with
     no race, up to twelve of one with a race, which a run may miss."""
     exe = path[:-5] + '.bin'
-    rc, text = run([ironc, 'build', path, '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
+    rc, text = run([ironc, 'build', path, '--borrow-check=off', '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
     if rc != 0:
         # (The turns of a parallel `for` are checked by every build.)
         return want == 'reject' and 'E0379' in text, 'not built'

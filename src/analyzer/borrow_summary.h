@@ -230,6 +230,11 @@ typedef struct Iron_BorrowSummary {
      * (iron_borrow_global_holds_handle). Inferred only; B7 reads it: a
      * handle to the same object may be held outside the lock (#1318). */
     bool                     handle_lock;
+    /* It takes a value with a handle in it out of a guard, itself or through
+     * what it calls (`g.get()`). A function that does not only replaces what
+     * a lock holds: it uses none of the objects in it (#3700). Inferred
+     * only; meaningful when the summary is complete. */
+    bool                     takes_held;
     /* It runs, itself or through what it calls, a function value that
      * nothing in it shows the function of, whatever the value's type
      * (iron_borrow_call_runs_unknown). Inferred only; B7's rule for a lock
