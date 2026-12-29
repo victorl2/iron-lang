@@ -90,7 +90,8 @@
  * line does none of that. It adds the function `__iron_changes_code_<name>`
  * under the line of what the functions a public global holds start (#3673).
  * In a stub of an older format a block may write what its value reaches,
- * and starts nothing. */
+ * and starts nothing. The items of format 13 are also stated of a parameter
+ * that is a function, for what it returns (#3699). */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 

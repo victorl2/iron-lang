@@ -98,7 +98,9 @@ typedef struct Iron_BorrowParamSummary {
      * the hint syntax `writes-shared(a)`, `writes-within(a)`,
      * `hands(a>result)`, `hands(a.part>result)`, `hands-part(a>result)`,
      * `hands-part(a>b)` and
-     * `hands-part(a>self.f)`. */
+     * `hands-part(a>self.f)`. Of a parameter that is a function they are
+     * about what it returns when it is called: `writes-shared(k)` for
+     * `k().v = 1`, `hands-part(k>f)` for `f(k())` (#3699). */
     uint8_t     shared_writes;
     uint64_t    hands;
     /* Of what goes to `self`: the one field it is stored under, NULL when

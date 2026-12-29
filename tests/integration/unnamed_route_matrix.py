@@ -137,11 +137,7 @@ OVER = {
 
 # Races that are still accepted, each with its open issue. When one is refused
 # the test fails: move it to the cells that are.
-GAPS = {
-    'function.given.result_of_param': (3699, program(READER % 'both(poke, get)', (
-        'func both(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }\n'
-        'func get() -> shared Cell { return g }\nfunc poke(c: shared Cell) { c.v += 1 }\n'))),
-}
+GAPS = {}
 
 
 def put(pair, text):

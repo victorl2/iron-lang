@@ -4628,6 +4628,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "unnamed_route_matrix OK")
 
+    # What a function does with the result of a function it is given (#3699):
+    # `f(k())`, `k().v += 1`. Each use of the result by each way to write the
+    # function that gives it, beside a task that reads or writes the object.
+    add_test(NAME test_function_result_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/function_result_matrix.py
+            $<TARGET_FILE:ironc> --jobs 4)
+    set_tests_properties(test_function_result_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "function_result_matrix OK")
+
     # The same change made by a `drop` block that runs as the task ends
     # (#3182): the task came out of a call, so no expression names it, and the
     # view is pinned while it is read (#3004). What the task holds, what the

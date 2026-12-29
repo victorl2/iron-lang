@@ -118,8 +118,68 @@ OWN = {   # a closure that gives the local `cell`
 READER = 'val t = spawn("t") { println("{look(a)}") return 0 }\n'
 WRITER = 'val t = spawn("t") { add(a) return 0 }\n'
 
-# Correct programs that are refused, and why.
-OVER = {}
+AP = 'func ap(k: func() -> shared Cell) { k().v += 1 }\n'
+HOOK = 'object Hook { val f: func() -> shared Cell }\n'
+REG = ('object Reg {\n    val c: shared Cell\n    init(k: func() -> shared Cell) { self.c = k() }\n'
+       '    func hit() { self.c.v += 1 }\n}\n')
+KEEP = ('object Keep {\n    val f: func() -> shared Cell\n    init(k: func() -> shared Cell) { self.f = k }\n'
+        '    func hit() {\n        val f = self.f\n        f().v += 1\n    }\n}\n')
+AT = 'func at(i: Int) -> shared Cell { return g }\n'
+# Other ways for the result to come to a write, each on its own.
+MORE = {
+    'made_by_function': ('func mk() -> func() -> shared Cell { return get }\n' + AP, 'ap(mk())'),
+    'made_in_callee':   ('func mk() -> func() -> shared Cell { return get }\nfunc run() {\n    val f = mk()\n    f().v += 1\n}\n', 'run()'),
+    'function_of_function': ('func mk() -> func() -> shared Cell { return get }\nfunc ap(k: func() -> func() -> shared Cell) {\n    val f = k()\n    f().v += 1\n}\n', 'ap(mk)'),
+    'interface':   ('interface Src { func go(k: func() -> shared Cell) }\nobject A impl Src {\n    val n: Int\n    func go(k: func() -> shared Cell) { k().v += 1 }\n}\n', 'var s: Src = A(1)\ns.go(get)'),
+    'init':        (REG, 'var r = Reg(get)\nr.hit()'),
+    'init_callee': (REG + 'func run(k: func() -> shared Cell) {\n    var r = Reg(k)\n    r.hit()\n}\n', 'run(get)'),
+    'kept':        (KEEP, 'var r = Keep(get)\nr.hit()'),
+    'kept_callee': (KEEP + 'func run() {\n    var r = Keep(get)\n    r.hit()\n}\n', 'run()'),
+    'global_object': (HOOK + 'val H = Hook(get)\nfunc run() {\n    val f = H.f\n    f().v += 1\n}\n', 'run()'),
+    'global_list': ('val L: [func() -> shared Cell] = [get]\nfunc run() { L[0]().v += 1 }\n', 'run()'),
+    'global_loop': ('val L: [func() -> shared Cell] = [get]\nfunc run() { for f in L { f().v += 1 } }\n', 'run()'),
+    'field_call':  (HOOK + 'func run(h: Hook) { h.f().v += 1 }\n', 'run(Hook(get))'),
+    'map':         (AT + 'func run(l: [Int], k: func(Int) -> shared Cell) {\n    var r = l.map(k)\n    r[0].v += 1\n}\n', 'run([1], at)'),
+    'map_named':   (AT + 'func run() {\n    var r = [1].map(at)\n    r[0].v += 1\n}\n', 'run()'),
+    'middle':      ('func ap(f: func(shared Cell) -> Void, i: func(shared Cell) -> shared Cell, k: func() -> shared Cell) { f(i(k())) }\nfunc same(c: shared Cell) -> shared Cell { return g }\n', 'ap(poke, same, fresh)'),
+    'var_param':   ('func ap(var c: shared Cell, k: func() -> shared Cell) { c = k() }\nfunc run(k: func() -> shared Cell) {\n    var c = shared Cell(1)\n    ap(c, k)\n    c.v += 1\n}\n', 'run(get)'),
+    'recursive':   ('func ap(k: func() -> shared Cell, n: Int) { if n == 0 { k().v += 1 } else { ap(k, n - 1) } }\n', 'ap(get, 3)'),
+    'wrapped':     (AP + 'func outer(k: func() -> shared Cell) { ap(func() -> shared Cell { return k() }) }\n', 'outer(get)'),
+    'tuple':       ('func two() -> (shared Cell, Int) { return (g, 1) }\nfunc ap(k: func() -> (shared Cell, Int)) {\n    val (c, n) = k()\n    c.v += n\n}\n', 'ap(two)'),
+    'generic':     ('func ap[T](k: func() -> T) -> T { return k() }\nfunc run() { ap(get).v += 1 }\n', 'run()'),
+    'weak':        ('func gw() -> weak Cell { return g.weak() }\nfunc ap(k: func() -> weak Cell) {\n    val c = k().shared()\n    if c != null { c.v += 1 }\n}\n', 'ap(gw)'),
+    'branch':      ('func ap(k: func() -> shared Cell, b: Bool) {\n    var c: shared Cell? = null\n    if b { c = k() }\n    if c != null { c.v += 1 }\n}\n', 'ap(get, true)'),
+    'pushed':      ('func ap(k: func() -> shared Cell) {\n    var l: [shared Cell] = []\n    l.push(k())\n    l[0].v += 1\n}\n', 'ap(get)'),
+    'threadsafe':  ('func ap(k: threadsafe func() -> shared Cell) { k().v += 1 }\n', 'ap(get)'),
+    'deferred':    ('func ap(k: func() -> shared Cell) {\n    defer k().v += 1\n    println("x")\n}\n', 'ap(get)'),
+}
+# Nothing here writes the object of `g`.
+APART = {
+    'number':   ('func ap(k: func() -> Int) { println("{k()}") }\nfunc n() -> Int { return g.v }\n', 'ap(n)'),
+    'new_node': ('func ap(k: func() -> shared Tray) { k().c = shared Cell(2) }\nfunc mk() -> shared Tray { return shared Tray(g) }\n', 'ap(mk)'),
+    'unused':   ('func ap(k: func() -> shared Cell, f: func(shared Cell) -> Void) {\n    f(shared Cell(1))\n    println("{k().v}")\n}\n', 'ap(get, poke)'),
+}
+# The task and the code beside it are in the function that was given `k`.
+TOLD = (HOOK + AP + 'func rd(k: func() -> shared Cell) { println("{k().v}") }\n'
+        'func fr(k: func() -> shared Pot) { k().n += 1 }\nfunc np() -> shared Pot { return shared Pot(1) }\n'
+        'func run(h: Hook) {\n    val f = h.f\n    f().v += 1\n}\n')
+INSIDE = {
+    'writes':    (True, F, 'val a = k()\n' + READER + 'ap(k)\nawait t', 'inner(get)'),
+    'reads':     (True, F, 'val a = k()\n' + WRITER + 'rd(k)\nawait t', 'inner(get)'),
+    'in_task':   (True, 'k: threadsafe func() -> shared Cell', 'val a = k()\nval t = spawn("t") { ap(k) return 0 }\nprintln("{look(a)}")\nawait t', 'inner(get)'),
+    'held':      (True, 'h: Hook', 'val f = h.f\nval a = f()\n' + READER + 'run(h)\nawait t', 'inner(Hook(get))'),
+    'both_read': (False, F, 'val a = k()\n' + READER + 'rd(k)\nawait t', 'inner(get)'),
+    'joined':    (False, F, 'val a = k()\n' + READER + 'await t\nap(k)', 'inner(get)'),
+    'other_type': (False, F + ', p: func() -> shared Pot', 'val a = k()\n' + READER + 'fr(p)\nawait t', 'inner(get, np)'),
+}
+
+# Correct programs that are refused, each by a rule that was there before: a
+# lambda is taken to write the global it names, and a function value to write
+# the object that a closure of its type captured; two objects of one type
+# that no name tells apart are one.
+OVER = ({f'{how}.{who}.both_read' for how in USES for who in ('lambda', 'made', 'captured') if how != 'in_callee'} |
+        {f'{how}.new.writes' for how in ('given_lambda', 'returned', 'returned_named', 'returned_in', 'stored')} |
+        {'stored.getter.both_read', 'stored.local.both_read'})
 
 
 def program(main, code, extra=''):
@@ -138,6 +198,8 @@ def cells_of():
         for who, (setup, k, extra) in GIVES[kind].items():
             if how == 'in_callee' and setup:
                 continue
+            if how == 'stored' and who.startswith(('global', 'listed')):
+                continue   # E0377: a function of a global is called with an object lent
             pre = 'val a = g\n' + (setup + '\n' if setup else '')
             n = f'{how}.{who}'
             w = (fill(call, k, WRITE), extra + fill(decls, k, WRITE))
@@ -172,6 +234,17 @@ def cells_of():
         good[f'starts.{who}.both_read'] = program(pre + f'ap({k})\nprintln("{{look(g)}}")', WRITE, extra + go % 'println("{look(c)}")')
         good[f'starts.{who}.before'] = program(pre + f'add(g)\nap({k})', WRITE, extra + go % 'println("{look(c)}")')
         good[f'starts.{who}.other_type'] = program(pre + f'val b = shared Pot(0)\nap({k})\npour(b)', WRITE, extra + go % 'add(c)')
+    for name, (extra, call) in MORE.items():
+        bad[f'more.{name}'] = program('val a = g\n' + READER + call + '\nawait t', WRITE, extra)
+    for name, (extra, call) in APART.items():
+        good[f'apart.{name}'] = program('val a = g\n' + READER + call + '\nawait t', WRITE, extra)
+    for name, (want, params, body, call) in INSIDE.items():
+        (bad if want else good)[f'inside.{name}'] = program(
+            call, WRITE, TOLD + '//iron:borrow\nfunc inner(' + params + ') {\n' + body + '\n}\n')
+    # The object is one that only the closure a global holds can give.
+    for how, extra, call in (('beside', '', 'ap(S)'), ('in_callee', 'func mid() { ap(S) }\n', 'mid()')):
+        bad[f'state.{how}'] = program('val a = S()\n' + READER + call + '\nawait t', WRITE,
+                                      MAKER + 'val S: func() -> shared Cell = maker(shared Cell(0))\n' + TOLD + extra)
     # One function gives the object and another a new one: which of them is
     # written, or called at all, is the callee's to say.
     two = 'func ap(k: func() -> shared Cell, o: func() -> shared Cell) {\n    val c = k()\n    c.v += 1\n    println("{o().v}")\n}\n'
