@@ -1533,9 +1533,12 @@ bool iron_string_from_utf16(Iron_String *out, const uint16_t *units, int64_t cou
     if (bytes < 0) return false;
     char *dst;
     iron_string_alloc_bytes(out, (size_t)bytes, &dst);
-    iron__utf16_to_utf8(units, count, dst, bytes);
+    int64_t written = iron__utf16_to_utf8(units, count, dst, bytes);
     iron_string_seal_bytes(out, (size_t)bytes);
-    return true;
+    if (written == bytes) return true;
+    iron_string_release(out);                     /* changed while it was read */
+    memset(out, 0, sizeof(*out));
+    return false;
 }
 
 int64_t iron_utf16_from_utf8(const char *utf8, int64_t bytes, bool terminate,
@@ -1562,28 +1565,33 @@ int64_t iron_utf16_from_utf8(const char *utf8, int64_t bytes, bool terminate,
         i += k;
     }
     if (!out || capacity < need) return need;
-    int64_t o = 0;
+    /* The text is read a second time here, and is the caller's: when other
+     * code changes it meanwhile, neither what is read nor what is written
+     * leaves the two buffers. */
+    int64_t o = 0, room = need - (terminate ? 1 : 0);
     for (int64_t i = 0; i < bytes; ) {
-        uint32_t c = p[i];
-        if (c < 0x80) {
+        uint8_t seq[4] = {0};
+        memcpy(seq, p + i, (size_t)(bytes - i < 4 ? bytes - i : 4));
+        int k = iron__utf8_seq(seq, bytes - i);
+        if (!k || o + (k == 4 ? 2 : 1) > room) return -1;
+        uint32_t c = seq[0];
+        if (k == 1) {
             out[o++] = (uint16_t)c;
-            i += 1;
-        } else if (c < 0xE0) {
-            out[o++] = (uint16_t)((c & 0x1F) << 6 | (p[i + 1] & 0x3F));
-            i += 2;
-        } else if (c < 0xF0) {
-            out[o++] = (uint16_t)((c & 0x0F) << 12 | (uint32_t)(p[i + 1] & 0x3F) << 6
-                                  | (p[i + 2] & 0x3F));
-            i += 3;
+        } else if (k == 2) {
+            out[o++] = (uint16_t)((c & 0x1F) << 6 | (seq[1] & 0x3F));
+        } else if (k == 3) {
+            out[o++] = (uint16_t)((c & 0x0F) << 12 | (uint32_t)(seq[1] & 0x3F) << 6
+                                  | (seq[2] & 0x3F));
         } else {
-            uint32_t cp = (c & 0x07) << 18 | (uint32_t)(p[i + 1] & 0x3F) << 12
-                          | (uint32_t)(p[i + 2] & 0x3F) << 6 | (p[i + 3] & 0x3F);
+            uint32_t cp = (c & 0x07) << 18 | (uint32_t)(seq[1] & 0x3F) << 12
+                          | (uint32_t)(seq[2] & 0x3F) << 6 | (seq[3] & 0x3F);
             cp -= 0x10000;
             out[o++] = (uint16_t)(0xD800 + (cp >> 10));
             out[o++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
-            i += 4;
         }
+        i += k;
     }
+    if (o != room) return -1;
     if (terminate) out[o++] = 0;
     return need;
 }
@@ -1602,10 +1610,31 @@ Iron_String iron_bytes_to_string_exact(Iron_View_uint8_t b) {
     return iron_string_from_cstr((const char *)b.ptr, (size_t)(b.len > 0 ? b.len : 0));
 }
 
+/* The bytes of a string as a view of it. */
+static Iron_View_uint8_t string_view(Iron_String *s) {
+    return (Iron_View_uint8_t){ (uint8_t *)iron_string_cstr(s), (int64_t)iron_string_byte_len(s) };
+}
+
+/* The bytes behind a view may be those of a mapped file, which another
+ * process can write at any time (#3610). So what is checked is the copy that
+ * the String keeps, never the view it was made from. */
+bool iron_bytes_to_text(Iron_View_uint8_t b, Iron_String *out) {
+    /* Longer than a String can be: an error where it is no text, and the
+     * copy stops the program where it is. */
+    if (b.len >= (int64_t)UINT32_MAX && !iron_bytes_valid_utf8(b)) return false;
+    *out = iron_bytes_to_string_exact(b);
+    if (iron_bytes_valid_utf8(string_view(out))) return true;
+    iron_string_release(out);
+    memset(out, 0, sizeof(*out));
+    return false;
+}
+
 /* A copy of the bytes with each maximal invalid sequence replaced by
  * U+FFFD (one per byte that starts no valid sequence). */
-Iron_String iron_bytes_to_string(Iron_View_uint8_t b) {
-    if (iron_bytes_valid_utf8(b)) return iron_bytes_to_string_exact(b);
+Iron_String iron_bytes_to_string(Iron_View_uint8_t from) {
+    Iron_String copy = iron_bytes_to_string_exact(from);
+    Iron_View_uint8_t b = string_view(&copy);
+    if (iron_bytes_valid_utf8(b)) return copy;
     size_t cap = (size_t)b.len * 3 + 1, w = 0;
     char *buf = (char *)malloc(cap);
     if (!buf) iron_oom_abort("iron_bytes_to_string");
@@ -1617,6 +1646,7 @@ Iron_String iron_bytes_to_string(Iron_View_uint8_t b) {
     }
     Iron_String s = iron_string_from_cstr(buf, w);
     free(buf);
+    iron_string_release(&copy);
     return s;
 }
 
