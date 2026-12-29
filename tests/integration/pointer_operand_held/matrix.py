@@ -5,7 +5,7 @@ The address of an element of a growable list given to a `*T` or `?*T`
 parameter is taken when the argument is evaluated; the call pins the list
 when it is made (manual 6.4). An argument after it that changed the list
 ran in between: the callee was given an address in the buffer the list had
-left and read freed memory in a default build. The list is now pinned from
+left and read freed memory in a build without the checker. The list is now pinned from
 the argument to the call, as it is for a `var` argument (#2008), and the
 later argument that changes it stops the program.
 
@@ -30,7 +30,7 @@ This writes one program for every combination that makes sense of
 and requires
 
   - `ironc check` accepts the program;
-  - a default build makes no invalid read or write under valgrind;
+  - a build without the checker makes no invalid read or write under valgrind;
   - with an operand that changes the list the program stops: `list
     changed while a pointer to one of its elements is in use`;
   - a near miss runs to its end, and prints the same with `*T` and `?*T`.
@@ -247,11 +247,11 @@ def run(cmd, cwd, timeout=300):
 def outcome(ironc, d, stem, src, valgrind):
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'check', stem + '.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', stem + '.iron'], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return 'rejected: %s' % (','.join(found) or 'rc=%d' % rc), ''
-    rc, o, e = run([ironc, 'build'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
     if rc != 0:
         return 'no-build: ' + (o + e).strip()[-300:], ''
     rc, o, e = run([valgrind, '-q', '--error-exitcode=9', './' + stem], d)

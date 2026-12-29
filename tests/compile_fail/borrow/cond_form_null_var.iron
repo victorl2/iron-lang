@@ -1,0 +1,29 @@
+// A `var` that is given null between the tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+//iron:borrow
+func read(start: Int?) {
+    var q: Int? = start
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if q != null {
+        v = V(a)
+    }
+    free a
+    q = null
+    if q == null {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(1)
+}
