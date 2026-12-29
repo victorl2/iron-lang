@@ -52,7 +52,7 @@ fi
 # Platform-agnostic symbol grep (macOS adds a leading _ to symbols, and `_`
 # is a word character so a `\bhello\b` match would silently fail on
 # `_Iron_hello`. Use a plain substring grep.)
-nm target/libmylib.a 2>/dev/null | grep -q hello \
+nm target/libmylib.a 2>/dev/null | grep hello > /dev/null \
     || { echo "FAIL: 'hello' symbol not in archive"; nm target/libmylib.a; exit 1; }
 
 # Archive contains exactly one .o (TEST-03 ar t check). Filter on `.o$`

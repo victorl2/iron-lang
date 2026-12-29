@@ -1,0 +1,47 @@
+-- The lanes of a Simd.shuffle are numbers in the call, and the C compiler gets
+-- them as such (iron_simd.h, iron_t_simd_shuffle_lanes): every width, both
+-- operands, results narrower and wider than them, and the order in which the
+-- operands are evaluated.
+func seen(name: String, v: Simd[Int32, 4]) -> Simd[Int32, 4] {
+    println("operand {name}")
+    return v
+}
+
+func main() {
+    val a2 = Simd[Int64, 2](10, 11)
+    val b2 = Simd[Int64, 2](20, 21)
+    for n in Simd.shuffle(a2, b2, [3, 0]).to_array() { print("{n} ") }
+    println("")
+    for n in Simd.shuffle(a2, b2, [3, 0, 1, 2]).to_array() { print("{n} ") }
+    println("")
+    val a4 = Simd[Int32, 4](1, 2, 3, 4)
+    val b4 = Simd[Int32, 4](-1, -2, -3, -4)
+    for n in Simd.shuffle(seen("first", a4), seen("second", b4), [0, 4, 1, 5]).to_array() { print("{n} ") }
+    println("")
+    for n in Simd.shuffle(a4, b4, [7, 0]).to_array() { print("{n} ") }
+    println("")
+    val f = Simd[Float32, 4](0.5, 1.5, 2.5, 3.5)
+    for n in Simd.shuffle(f, -f, [7, 6, 0, 0]).to_array() { print("{n} ") }
+    println("")
+    val low = Simd[UInt8, 32].iota()
+    val high = low + 32
+    -- 32 lanes that stay in their half, that cross it, and that repeat.
+    for n in Simd.shuffle(low, high, [0, 8, 1, 40, 9, 2, 3, 10, 33, 48, 11, 41, 34, 33, 4, 5, 16, 24, 17, 56, 25, 18, 19, 26, 49, 48, 27, 57, 50, 49, 20, 21]).to_array() { print("{n} ") }
+    println("")
+    for n in Simd.shuffle(low, high, [63, 0, 62, 1, 61, 2, 60, 3, 59, 4, 58, 5, 57, 6, 56, 7, 55, 8, 54, 9, 53, 10, 52, 11, 51, 12, 50, 13, 49, 14, 48, 15]).to_array() { print("{n} ") }
+    println("")
+    val wide = Simd.concat(low, high)
+    val back = Simd.shuffle(wide, wide + 64, [
+        127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113, 112,
+        0, 64, 1, 65, 2, 66, 3, 67, 4, 68, 5, 69, 6, 70, 7, 71,
+        63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48,
+        5, 5, 5, 5, 100, 100, 100, 100, 31, 32, 33, 34, 95, 96, 97, 98,
+    ])
+    for n in back.to_array() { print("{n} ") }
+    println("")
+    for n in Simd.shuffle(low, high, [40, 3, 41, 4, 42, 5, 43, 6, 44, 7, 45, 8, 46, 9, 47, 10]).to_array() { print("{n} ") }
+    println("")
+    val words = Simd[Int16, 32].iota() * -3
+    for n in Simd.shuffle(words, words + 1000, [0, 32, 1, 33, 2, 34, 3, 35, 4, 36, 5, 37, 6, 38, 7, 39, 31, 63, 30, 62, 29, 61, 28, 60, 27, 59, 26, 58, 25, 57, 24, 56]).to_array() { print("{n} ") }
+    println("")
+}
