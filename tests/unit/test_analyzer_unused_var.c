@@ -221,6 +221,58 @@ void test_val_05_bounded_vector_push_no_warn(void) {
     TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR));
 }
 
+/* Removing var in a method that implements this signature is E0353 (#3662). */
+void test_val_06_interface_requires_static_var(void) {
+    analyze_src("interface Load { static func load(var n: Int) -> Int }\n"
+                "object Row impl Load {\n"
+                "    static func load(var n: Int) -> Int { return n }\n"
+                "}\n"
+                "func main() {\n"
+                "    var n = 3\n"
+                "    println(\"{Row.load(n)}\")\n"
+                "}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+}
+
+void test_val_06_interface_requires_instance_var(void) {
+    analyze_src("interface Load { readonly func load(k: Int, var n: Int) -> Int }\n"
+                "object Row { val id: Int }\n"
+                "patch object Row impl Load {\n"
+                "    readonly func load(k: Int, var x: Int) -> Int { return k + x }\n"
+                "    readonly func other(var x: Int) -> Int { return x }\n"
+                "}\n"
+                "object Plain {\n"
+                "    readonly func load(k: Int, var n: Int) -> Int { return k + n }\n"
+                "}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(2, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+}
+
+void test_val_06_interface_default_keeps_var(void) {
+    analyze_src("interface Load {\n"
+                "    static func load(var n: Int) -> Int {\n"
+                "        var local = n\n"
+                "        return local\n"
+                "    }\n"
+                "}\n"
+                "object Row impl Load {}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_INT(0, count_with_code(IRON_WARN_UNUSED_VAR_PARAM));
+    TEST_ASSERT_EQUAL_INT(1, count_with_code(IRON_WARN_UNUSED_VAR));
+}
+
+void test_val_06_interface_missing_var_is_error(void) {
+    analyze_src("interface Load { static func load(var n: Int) -> Int }\n"
+                "object Row impl Load {\n"
+                "    static func load(n: Int) -> Int { return n }\n"
+                "}\n"
+                "func main() {}\n");
+    TEST_ASSERT_EQUAL_INT(1, count_with_code(IRON_ERR_IFACE_SIGNATURE));
+}
+
 /* A var interface param mutated through a method is used for mutation. */
 void test_val_06_interface_mutating_call_no_warn(void) {
     analyze_src("interface Tick {\n"
@@ -297,6 +349,10 @@ int main(void) {
     RUN_TEST(test_val_05_lambda_write_no_warn);
     RUN_TEST(test_val_05_lambda_read_no_warn);
     RUN_TEST(test_val_05_bounded_vector_push_no_warn);
+    RUN_TEST(test_val_06_interface_requires_static_var);
+    RUN_TEST(test_val_06_interface_requires_instance_var);
+    RUN_TEST(test_val_06_interface_default_keeps_var);
+    RUN_TEST(test_val_06_interface_missing_var_is_error);
     RUN_TEST(test_val_06_interface_mutating_call_no_warn);
     RUN_TEST(test_val_05_plain_unused_var_still_warns);
     RUN_TEST(test_val_06_task_take_keeps_var_param);
