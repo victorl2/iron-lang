@@ -295,7 +295,8 @@ func __png_pixels(file: __PngFile, data: Bytes, layout: PixelLayout, out: ViewMu
     for i in range(file.parts.len() / 2) {
         joined.push_bytes(data.slice(file.parts[2 * i], file.parts[2 * i] + file.parts[2 * i + 1]))
     }
-    return __png_unpack(file, joined.finish(), layout, out)
+    val packed = joined.finish()
+    return __png_unpack(file, packed, layout, out)
 }
 
 -- Decompresses `packed`, which has to hold the whole picture, and undoes the

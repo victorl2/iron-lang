@@ -103,7 +103,7 @@ def compare(tool, data, what, under=()):
     line, rows = expected(data)
     got = tool.run("decode", data, under)
     if rows is None:
-        check(got.split("(")[0] == line, f"{what}: {got}, not {line}")
+        check(got.split("(")[0][4:] in line[4:].split("|"), f"{what}: {got}, not {line}")
         return
     check(got == line, f"{what}: {got}, not {line}")
     if got == line:
@@ -419,7 +419,7 @@ def sweep(tool, files, what):
         if line == "err TooLarge" and rows is None:
             # The reference has no limits, and refuses the file for another reason.
             line = want
-        check(line == want, f"{what} {i}: {line}, not {want}: {data.hex()[:3000]}")
+        check(line == want or rows is None and line[4:] in want[4:].split("|"), f"{what} {i}: {line}, not {want}: {data.hex()[:3000]}")
     return good
 
 

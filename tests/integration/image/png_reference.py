@@ -163,7 +163,13 @@ def read(data):
             raise Bad("BadChecksum")
         raise Bad("Corrupt")
     if len(raw) > need:
-        raise Bad("Corrupt")
+        # Where the data is cut as well, a reader may say either.
+        whole = zlib.decompressobj()
+        try:
+            whole.decompress(packed, 1 << 24)
+        except zlib.error:
+            raise Bad("Corrupt")
+        raise Bad("Corrupt" if whole.eof else "Corrupt|Truncated")
     if not inflate.eof or len(raw) < need:
         raise Bad("Truncated")
     out = [[None] * width for _ in range(height)]
