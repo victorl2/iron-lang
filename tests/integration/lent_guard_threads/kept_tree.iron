@@ -1,0 +1,39 @@
+-- #3558: an object declared `nocopy` handed down a tree of tasks, with a
+-- guard for every call on every thread, while the tasks release objects of
+-- their own: each release asks about the guards of all threads, and none of
+-- them is on what is released.
+import atomic
+
+nocopy object Crew {
+    val workers: Pool
+    val asked: AtomicInt
+    init(n: Int) {
+        self.workers = Pool("crew", n)
+        self.asked = AtomicInt.new(0)
+    }
+}
+object Res {
+    var n: Int
+    init(i: Int) { self.n = i }
+    drop { self.n = 0 }
+}
+func number(r: Res) -> Int { return r.n }
+func hand_on(r: Res) -> Int { return number(r) }
+
+func leaf(crew: Crew) -> Int {
+    var r = Res(1)
+    val before = hand_on(r)
+    r = Res(2)
+    crew.asked.add(before + hand_on(r))
+    return 1
+}
+func tree(crew: Crew, d: Int) -> Int {
+    if d == 0 { return leaf(crew) }
+    val left = spawn("left", crew.workers) { return tree(crew, d - 1) }
+    val right = tree(crew, d - 1)
+    return (await left) + right
+}
+func main() {
+    val crew = Crew(4)
+    println("{tree(crew, 10)} {crew.asked.get()}")
+}

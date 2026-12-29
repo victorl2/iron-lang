@@ -10026,6 +10026,35 @@ its capacity, the list cleared, the list assigned, the handle replaced). Fixture
 `lent_guard_places/released/{heap_binding,heap_binding_receiver,arena_binding,columns_element,columns_part,columns_receiver,rows_beside_columns,rows_beside_columns_cleared,get_computed,get_computed_receiver,shared_receiver,shared_receiver_element,pointer_receiver,pointer_call_field,view_element,view_parameter_element}`,
 `operand_kept/stopped_lent_heap_binding`, `kept_lent_guard_places`, `kept_lent_handle_in_columns`.
 
+**Where the guard of a call is kept (#3558).** The guard of #2390 is taken
+and given back once for each call that hands a lent object on, by every
+thread, and is asked about only where a part it answers for is released,
+replaced or moved. In one table behind one lock, a tree of tasks that hands
+its `Pool` down spent three quarters of its time on that lock. The guard is
+the same as before, and is kept as follows:
+
+- `iron_lent_guard_object` puts it on a shelf of the thread that takes it
+  (`GuardShelf`, iron_heap_track.c), under a lock of that shelf, and
+  `iron_lent_unguard` and `iron_match_unhold` end it there. A full shelf
+  and every other kind of guard go to the table `s_guards`, as before.
+- `pin_lock()` moves what lies on every shelf into the table before it
+  returns. Whoever holds the lock therefore sees every guard there is, and
+  no question, move or walk over the table knows about shelves. A guard
+  that was moved stays in the table, and its end finds it there.
+- `pin_lock_no_guards()` leaves the shelves alone. It is for functions that
+  touch only the pins, the holds or the rows. **A function that reads
+  `s_guards` or `s_gone` takes `pin_lock()`.**
+- `iron_lent_guard_count` and `iron_match_hold_count` count a shelf that
+  holds something as one, before the guard is taken, so the checks written
+  in the generated code go on asking whenever there is a guard.
+- A shelf is never freed. A thread that ends puts its guards into the table,
+  where they go on answering, and its shelf goes to another thread.
+
+Tests: the last seven of `test_runtime_match_hold`, and
+`test_lent_guard_threads` (programs in every kind of build with the checker
+off and on, under valgrind and the address and thread sanitizers). With a
+`pin_lock` that leaves the shelves alone both fail.
+
 **A `nocopy` object changed where it is (#2391, operator decision
 of 2026-12-18).** The guard of #2320 stops a part that is replaced, dropped
 or moved out. A part that is changed where it is by a method runs no `drop`
