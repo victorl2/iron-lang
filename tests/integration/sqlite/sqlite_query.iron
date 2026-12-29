@@ -1,0 +1,95 @@
+-- sqlite_query.iron -- runs SELECT statements for sqlite_select.py (#3381).
+--
+--   DATABASE STATEMENTS    each line of the file STATEMENTS is a statement
+--                          in hexadecimal, then its parameters as values (the bits of a float as a signed
+--                          integer)
+--
+-- and prints, for each, "columns NAME...", a line "row VALUE..." for every
+-- row and "end", or "error TEXT". Values are N, I<int>, F<bits>, T<hex>,
+-- B<hex>, and names in hexadecimal.
+import io
+import sqlite
+
+func hex(s: String) -> String {
+    val digits = "0123456789abcdef"
+    var out = StringBuilder.new()
+    for i in range(s.byte_len()) {
+        out.push_byte((digits.byte_at(s.byte_at(i) >> 4)).to_uint8_or(0))
+        out.push_byte((digits.byte_at(s.byte_at(i) & 15)).to_uint8_or(0))
+    }
+    return out.finish()
+}
+
+func nibble(c: Int) -> Int {
+    if c >= 97 { return c - 87 }
+    return c - 48
+}
+
+func unhex(s: String) -> String {
+    var out = StringBuilder.new()
+    for i in range(s.byte_len() / 2) {
+        val high = nibble(s.byte_at(2 * i))
+        val low = nibble(s.byte_at(2 * i + 1))
+        out.push_byte((high * 16 + low).to_uint8_or(0))
+    }
+    return out.finish()
+}
+
+func show(value: DbValue) -> String {
+    match value {
+        DbValue.Null -> { return "N" }
+        DbValue.Int(n) -> { return "I{n}" }
+        DbValue.Float(x) -> { return "F{x.to_bits()}" }
+        DbValue.Text(s) -> { return "T{hex(s)}" }
+        DbValue.Blob(s) -> { return "B{hex(s)}" }
+    }
+    return ""
+}
+
+func parse(word: String) -> DbValue {
+    val rest = word.byte_slice(1, word.byte_len())
+    if word.starts_with("I") { return DbValue.Int(rest.to_int().expect("an integer")) }
+    if word.starts_with("F") { return DbValue.Float(Float.from_bits(UInt64(rest.to_int().expect("the bits of a float").to_bits()))) }
+    if word.starts_with("T") { return DbValue.Text(unhex(rest)) }
+    if word.starts_with("B") { return DbValue.Blob(unhex(rest)) }
+    return DbValue.Null
+}
+
+func run(db: shared Database, line: String) -> Result[Void, DbError] {
+    val words = line.split(" ")
+    var statement = try db.prepare(unhex(words[0]))
+    for i in range(words.len() - 1) { statement.bind(i + 1, parse(words[i + 1])) }
+    -- twice: a statement that was reset gives the same rows
+    for turn in range(2) {
+        if turn == 1 { statement.reset() }
+        var names = "columns"
+        for i in range(statement.column_count()) { names += " {hex(statement.column_name(i))}" }
+        var rows: [String] = [names]
+        while try statement.step() {
+            var row = "row"
+            for i in range(statement.column_count()) { row += " {show(statement.value(i))}" }
+            rows.push(row)
+        }
+        if turn == 1 {
+            for row in rows { println(row) }
+        }
+    }
+    println("end")
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    val text = IO.read_file(args[1]).expect("the statements")
+    match Database.open(args[0]) {
+        Result.Ok(db) -> {
+            for line in text.split("\n") {
+                if line == "" { continue }
+                match run(db, line) {
+                    Result.Ok(_) -> {}
+                    Result.Err(e) -> println("error {hex(Database.describe(e))}")
+                }
+            }
+        }
+        Result.Err(e) -> println("error {hex(Database.describe(e))}")
+    }
+}

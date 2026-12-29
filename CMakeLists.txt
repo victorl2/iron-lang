@@ -4959,6 +4959,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
         set_tests_properties(test_sqlite_read PROPERTIES
             LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
+        # SELECT statements, the same rows as SQLite gives for them: a list of
+        # them, some made at random and some with words changed (#3381).
+        add_test(NAME test_sqlite_select
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_select.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_select)
+        set_tests_properties(test_sqlite_select PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite select OK")
         # IO.replace_file: the order of its calls, what is left when each
         # step fails or the process is killed there (a preloaded library
         # injects the fault, on Linux), and several writers at once (#3269).

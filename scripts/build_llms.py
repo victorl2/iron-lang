@@ -92,7 +92,8 @@ PRIMARY_MODULES = {
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
-    "sqlite": "Database: SQLite 3 files read by an engine written in Iron, tables and indexes row by row (experimental)",
+    "sqlite": "Database: SQLite 3 files read by an engine written in Iron, row by row or with SELECT (experimental)",
+    "sqlite_sql": "sqlite: the SELECT statements of `db.prepare(sql)`",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {
