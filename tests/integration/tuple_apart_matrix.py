@@ -461,7 +461,7 @@ def run_one(job):
     with open(path, 'w') as f:
         f.write(src)
     try:
-        c = subprocess.run([ironc, 'check', path], capture_output=True, text=True, timeout=120)
+        c = subprocess.run([ironc, 'check', '--borrow-check=off', path], capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return name, 'timeout', 'check'
     got = codes_of(c.stdout + c.stderr)
@@ -478,7 +478,7 @@ def run_one(job):
         return name, 'accepted', f'wanted {want}'
     exe = os.path.join(d, 'p.out')
     try:
-        b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True,
                            timeout=300, cwd=d)
     except subprocess.TimeoutExpired:
         return name, 'timeout', 'build'

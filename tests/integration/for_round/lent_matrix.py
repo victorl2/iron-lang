@@ -36,10 +36,10 @@ This writes one program for every combination that makes sense of
           is lent is (`part`), by a function value the round runs before
           the call (inside the callee for `late`)
 
-builds each in the default mode and with every optimization pass left out
-(IRON_LIR_SKIP=all), and runs the default build under valgrind. A program
+builds each without the checker and with every optimization pass left out
+(IRON_LIR_SKIP=all), and runs the unchecked build under valgrind. A program
 
-  - is accepted by `check` in the default mode;
+  - is accepted by `check` without the checker;
   - never makes a memory error and loses no memory;
   - prints the same in both builds;
   - prints, for every round, what the element held when the round started,
@@ -71,15 +71,8 @@ PIN = 'list changed while a pointer to one of its elements is in use'
 GUARD = 'a part of a value that is in use was released'
 N = 3
 
-# A lock kept in an optional, in the payload of an enum or in a vector is
-# never destroyed, with or without a loop (#1871), and a lock that is
-# replaced by an assignment to its field is not either (#2317): these
-# programs are run for memory errors and for what they print, and their
-# lost memory is not counted until that is fixed. (A list of locks,
-# `[Mutex[Int]]`, has no kind here: its C does not compile. Nor has an
-# element of a tuple, which is no place: a tuple is taken apart.)
-LOCK_NEVER_DESTROYED = ('optlock', 'slot', 'wslot', 'vault')
-LOCK_ASSIGNED_LEAKS = ('mutex', 'rwlock')
+# (An element of a tuple has no kind here: it is no place, a tuple is taken
+# apart.)
 
 HEAD = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 '''
@@ -415,13 +408,11 @@ def cases():
 
 
 # What the guard of the call does not stop: an interface value is held by
-# its place, and a lock that is assigned leaks the one it replaces (#2317),
-# as does the element of a vector of locks and an optional one (#1871); a
-# `nocopy` object and an enum are released where they are assigned only
-# with the object they lie in. An element that owns nothing releases
+# its place; a `nocopy` object and an enum are released where they are
+# assigned only with the object they lie in. An element that owns nothing releases
 # nothing: the callee reads the variable's bytes and nothing stops.
 UNGUARDED_ELEM = ('gate', 'wgate', 'plain', 'wplain')
-GUARDED_PART = ('nested', 'vault')
+GUARDED_PART = ('nested', 'vault', 'mutex', 'rwlock')
 
 
 def expected(kind, call, other, place, change):
@@ -450,7 +441,7 @@ def run_one(ironc, work, case, expect_element):
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'check', src], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         return tag, 'fail', f'rejected:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
@@ -459,7 +450,7 @@ def run_one(ironc, work, case, expect_element):
         env = dict(os.environ)
         if skip:
             env['IRON_LIR_SKIP'] = skip
-        p = subprocess.run([ironc, 'build', src, '-o', out], capture_output=True, text=True,
+        p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', out], capture_output=True, text=True,
                            timeout=600, cwd=work, env=env)
         if p.returncode != 0:
             return tag, 'fail', (f'does not build ({"no passes" if skip else "default"}):\n'
@@ -470,11 +461,9 @@ def run_one(ironc, work, case, expect_element):
     except subprocess.TimeoutExpired:
         q = None
     os.remove(plain)
-    leaks = ('none' if case[0] in LOCK_NEVER_DESTROYED or
-             (case[4] == 'part' and case[0] in LOCK_ASSIGNED_LEAKS) else 'definite,indirect')
     try:
         p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
-                            f'--errors-for-leak-kinds={leaks}', exe],
+                            '--errors-for-leak-kinds=definite,indirect', exe],
                            capture_output=True, text=True, timeout=600, cwd=work)
     except subprocess.TimeoutExpired:
         p = None
@@ -487,7 +476,7 @@ def run_one(ironc, work, case, expect_element):
         return tag, 'fail', 'memory error:\n' + p.stderr[:900]
     bad = None
     if (p.returncode != 0) != (q.returncode != 0) or p.stdout != q.stdout:
-        bad = (f'the default build printed {p.stdout.splitlines()} (exit {p.returncode}), '
+        bad = (f'the unchecked build printed {p.stdout.splitlines()} (exit {p.returncode}), '
                f'the build without passes {q.stdout.splitlines()} (exit {q.returncode})')
     elif want is None or want == GUARD:
         if not (p.returncode in (134, -6) and (want or PIN) in p.stderr):

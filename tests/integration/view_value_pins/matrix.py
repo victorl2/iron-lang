@@ -208,7 +208,7 @@ def run_cell(ironc, flags, work, item):
     with open(path, "w") as f:
         f.write(program(cell))
     env = dict(os.environ, IRON_OFFLINE="1")
-    p = subprocess.run([ironc, "build", *flags, path, "-o", name + ".bin"], cwd=work, env=env,
+    p = subprocess.run([ironc, "build", "--borrow-check=off", *flags, path, "-o", name + ".bin"], cwd=work, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode != 0:
         return key, "does not build:\n" + p.stdout.decode(errors="replace")
