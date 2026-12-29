@@ -33,6 +33,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_keep_nocopy_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A global is an owner like a local (#3832): naming one nocopy value in
+    # the initializer of another global is the marked error on each marked
+    # line of global_nocopy_shapes.iron and nothing else, in every mode.
+    add_test(
+        NAME test_global_nocopy_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc global_nocopy_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_global_nocopy_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # `set_unchecked` stores in a list as `set` does (#2782): the marked
     # error on each marked line of list_store_shapes.iron and nothing
     # else, in every mode.
@@ -44,6 +55,19 @@ if(NOT WIN32)
     )
     set_tests_properties(test_list_store_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A JsonStream ends by finish() on every way out and its result is
+    # used, and what a reader lends ends with its next step (#3332): the
+    # marked error on each marked line and nothing else, in every mode.
+    foreach(shapes json_stream_shapes json_lent_shapes)
+        add_test(
+            NAME test_${shapes}
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                    ${CMAKE_BINARY_DIR}/ironc ${shapes}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_${shapes} PROPERTIES
+            LABELS "integration;compile-fail")
+    endforeach()
     # A place declared `T` given to a `var` parameter of type `T?`
     # (#2491): E0217 on each marked line of var_param_optional_place.iron
     # and nothing else, in every mode.
@@ -54,6 +78,17 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_var_param_optional_place PROPERTIES
+        LABELS "integration;compile-fail")
+    # `self` as a whole in an `init` before every field is assigned (#3241):
+    # the marked error on each marked line of the init_partial_self*
+    # fixtures and nothing else, in every mode.
+    add_test(
+        NAME test_init_partial_self_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc init_partial_self
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_init_partial_self_positions PROPERTIES
         LABELS "integration;compile-fail")
     # `rows.get(i)` on a list of lists is the element `rows[i]` (#1982):
     # the marked error on each marked line of list_get_shapes.iron and
@@ -226,6 +261,18 @@ if(NOT WIN32)
     )
     set_tests_properties(test_var_param_function_place PROPERTIES
         LABELS "integration;compile-fail")
+    # E0208 for the other elements of a list whose own element the turns of
+    # a parallel `for` write, when the list is the value of a map: every way
+    # to hold the list by every write and every use, in every mode, with
+    # what stays accepted (#2575).
+    add_test(
+        NAME test_parallel_turn_map_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/compile_fail/turn_map_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+    )
+    set_tests_properties(test_parallel_turn_map_matrix PROPERTIES
+        LABELS "integration;compile-fail"
+        PASS_REGULAR_EXPRESSION "turn map matrix: .* 0 wrong" TIMEOUT 300)
     # Every other pair of types that differ (#3401), the same way.
     add_test(
         NAME test_var_param_other_places
@@ -247,6 +294,26 @@ if(NOT WIN32)
     )
     set_tests_properties(test_parallel_write_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A name declared at the end of the body changes no error of the
+    # loop: generated programs and the fixtures, as they are and with the
+    # names of the outer bindings declared again there (#2306).
+    add_test(
+        NAME test_parallel_same_name
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/parallel_same_name.py
+                ${CMAKE_BINARY_DIR}/ironc ${CMAKE_BINARY_DIR}/parallel_same_name 1 100 -j2
+    )
+    set_tests_properties(test_parallel_same_name PROPERTIES
+        LABELS "integration;compile-fail;borrow" PROCESSORS 2)
+    # The closures a turn runs, by what they change and how the turn comes
+    # to them, beside the same closures that only read (#3790).
+    add_test(
+        NAME test_parallel_closure_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/parallel_closure_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc -j2
+    )
+    set_tests_properties(test_parallel_closure_matrix PROPERTIES
+        LABELS "integration;compile-fail;borrow" PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "parallel_closure_matrix OK")
     # E0379 for the turns of a parallel `for` in every build: the
     # parallel_for_* fixtures with their marker taken out are rejected in
     # the default mode too, and accepted there without `parallel` (#2216).
@@ -259,4 +326,17 @@ if(NOT WIN32)
     set_tests_properties(test_parallel_turns_every_build PROPERTIES
         LABELS "integration;compile-fail"
         PASS_REGULAR_EXPRESSION "parallel_turns_every_build OK")
+    # A parallel `for` whose turns call a function held in a field (#2437):
+    # the ways a turn reaches the function by what the function does, E0380
+    # in every mode, and the programs beside the rule, which a build without
+    # the borrow checker accepts.
+    add_test(
+        NAME test_field_call_turn_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/field_call_turn_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_field_call_turn_matrix PROPERTIES
+        LABELS "integration;compile-fail;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "field_call_turn_matrix OK")
 endif()

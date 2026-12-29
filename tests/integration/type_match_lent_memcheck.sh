@@ -12,7 +12,7 @@
 #       field. The arms read the value they matched, and most replace the
 #       subject first (an assignment, a method, a function, a closure) or
 #       leave by `return`, `break` or `continue`. Every mode accepts each.
-#       Built in the default mode, with --release, --debug and
+#       Built without the checker, with --release, --debug and
 #       --no-optimize, each prints its expected output, in which no drop
 #       block runs twice, and runs without a memory error or a leak. The
 #       binding of the match was a second owner of the bytes in the place:
@@ -47,7 +47,7 @@
 #       keeps the nocopy object in a list or a map of its own.
 #       view_element.iron is a match on an element of a view of an array
 #       and on a part of one (#3172), which was a copy that was dropped.
-#   type_match_lent/default_*.iron  accepted in the default mode only (the
+#   type_match_lent/default_*.iron  accepted without the checker only (the
 #       borrow checker rejects the call, E0377): a part of an enum
 #       parameter whose place the caller holds for the call (#2431). What
 #       the callee replaces there is parked until the call returns, the
@@ -69,6 +69,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "type_match_lent_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -78,7 +81,7 @@ lent=0
 stops=0
 for f in "${TESTS}"/integration/type_match_lent/*.iron; do
     name="$(basename "${f}" .iron)"
-    modes=("" "--borrow-check=on" "--borrow-check=strict")
+    modes=("--borrow-check=off" "--borrow-check=on" "--borrow-check=strict")
     case "${name}" in default_*) modes=("") ;; esac
     for mode in "${modes[@]}"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
@@ -127,7 +130,7 @@ done
 [ "${stops}" -ge 2 ] || fail "no fixture that stops found"
 
 quiet="${TESTS}/integration/type_match_lent_quiet.iron"
-for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
     out="$("${IRONC}" check "${quiet}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${quiet}"; }
 done
 (cd "${work}" && cp "${quiet}" quiet.iron && "${IRONC}" build --emit-c quiet.iron > quiet.log 2>&1) ||

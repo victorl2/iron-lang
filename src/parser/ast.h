@@ -224,6 +224,13 @@ enum {
      * compiler reject a program; an accepted one behaves the same without. */
     IRON_HINT_BORROW   = 1u << 3,
     IRON_HINT_NOBORROW = 1u << 4,
+    /* `//iron:must_end`, in the standard library alone: every value of the
+     * method's object is ended by this method (analyzer/must_end.h). */
+    IRON_HINT_MUST_END = 1u << 5,
+    /* `//iron:lends`, in the standard library alone: the view the method
+     * returns is a view of its receiver, which ends with the next change
+     * of the receiver (analyzer/view_check.c). */
+    IRON_HINT_LENDS    = 1u << 6,
 };
 
 enum {
@@ -278,6 +285,13 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* The text of each top-level declaration, those of generic instances
+     * after the others (parser/decl_text.h). NULL unless the parser was
+     * asked (Iron_Parser.want_text). */
+    struct Iron_DeclText *texts, *last_text;
+    /* What runs before main, including the libraries this one uses. */
+    uint8_t       initializer_caps;
+    bool          initializer_caps_known;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -377,6 +391,7 @@ typedef struct Iron_ObjectDecl {
      * (the patch holds it). */
     Iron_Span    *implements_spans;
     int           own_implements_count;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -465,6 +480,11 @@ typedef struct {
      * which tokens are the declaration's. The borrow checker's result cache
      * keys on it (analyzer/borrow_cache.h). */
     uint64_t           token_hash;
+    /* What its text says, and which of the declarations of that text it is
+     * (parser/decl_text.h). NULL unless the parser was asked. */
+    struct Iron_DeclText *text;
+    int                text_part;
+    uint8_t            reuse;     /* for analyzer/check_reuse.c */
     /* A standard library function the program cannot reach: its body was
      * set aside for this analysis and `body` is an empty block
      * (analyzer/stdlib_reach.h). Its facts must never be read. */
@@ -480,6 +500,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_FuncDecl;
 
 typedef struct {
@@ -572,6 +593,9 @@ typedef struct {
      * params[] holds only the declared parameters, there is no `self`. */
     bool               is_static;
     uint64_t           token_hash;   /* as Iron_FuncDecl.token_hash */
+    struct Iron_DeclText *text;      /* as Iron_FuncDecl.text */
+    int                text_part;
+    uint8_t            reuse;
     bool               body_elided;  /* as Iron_FuncDecl.body_elided */
     uint8_t            caps;         /* as Iron_FuncDecl.caps */
     bool               caps_known;
@@ -582,6 +606,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_MethodDecl;
 
 /* What follows the type's name in the name of the function a `copy` block is
@@ -833,6 +858,18 @@ typedef struct {
     bool               match_arm_leaves_loop;
 } Iron_VarDecl;
 
+/* What the type checker proved about the operand that can make an operation
+ * stop the program: a divisor that is not zero, a shift count that is not
+ * negative, an index inside an array of fixed size. A node checked more
+ * than once is SAFE only when every check proved it. Read by
+ * `--report-panics` (analyzer/may.h); the code generated does not depend
+ * on it. */
+typedef enum {
+    IRON_OPERAND_UNCHECKED = 0,  /* no such operand, or never looked at */
+    IRON_OPERAND_SAFE,
+    IRON_OPERAND_MAY_STOP,
+} Iron_OperandProof;
+
 typedef struct {
     Iron_Span     span;
     Iron_NodeKind kind;  /* IRON_NODE_ASSIGN */
@@ -843,6 +880,7 @@ typedef struct {
      * receives it (Iron_VarDecl.match_result): an initialization, not a
      * reassignment. */
     bool          match_arm_value;
+    unsigned char operand_proof;  /* `x /= n`, `x <<= n`: see Iron_OperandProof */
 } Iron_AssignStmt;
 
 typedef struct {
@@ -1054,6 +1092,10 @@ typedef struct {
      * is never copied implicitly, and the value of its Ok moves out of it
      * (#2245). The call is lowered as that move, not as a call. */
     bool                result_moves;
+    /* Set by the type checker on `self` where a field of it is named
+     * (`self.x`) or a method is called on it (`self.m()`): not a use of the
+     * object as a whole (E0249 in an `init`, #3241). */
+    bool                names_part;
 } Iron_Ident;
 
 typedef struct {
@@ -1071,6 +1113,7 @@ typedef struct {
      * assignment mirrors the Phase 93 is_pub explicit-assignment audit
      * convention so future maintainers can grep all init sites at once. */
     bool               is_string_concat;
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_BinaryExpr;
 
 typedef struct {
@@ -1141,6 +1184,12 @@ typedef struct {
     bool               is_memberwise : 1;
     bool               is_builtin_len : 1;  /* list or hash container length, without user code */
     bool               is_task_take : 1;  /* consumes a Task[T] ticket */
+    /* The `to_string()` call typecheck.c writes for an interpolated `T?` of
+     * an object (#451, #3686). The receiver is typed `T`, as a null check
+     * would leave it, so every rule reads the call of a plain value; its
+     * value is the `T?`. hir_lower.c gives "null" when there is none, and
+     * the call runs only when there is one. */
+    bool               receiver_is_optional : 1;
     /* `x.copy()` on a type that is copied implicitly (#1846): the value
      * itself, copied by whatever receives it as naming `x` would be. */
     bool               is_value_copy : 1;
@@ -1228,6 +1277,7 @@ typedef struct {
     Iron_Node        **type_args;
     int                type_arg_count;
     bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_IndexExpr;
 
 typedef struct {

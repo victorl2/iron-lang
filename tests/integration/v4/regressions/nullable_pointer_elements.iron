@@ -1,0 +1,39 @@
+-- A list may hold nullable pointers whether or not the list is nullable (#1565).
+object P { val id: Int }
+
+func read(p: ?*P) -> Int {
+    if p != null { return p.id }
+    return -1
+}
+
+//iron:noborrow
+func raw() {
+    val x = P(8)
+    val p: *unchecked P = Ptr.of(x)
+    val xs: [?*unchecked P] = [null, p]
+    println("{xs[0] == null} {xs[1] == p}")
+}
+
+func main() {
+    var xs: [?*P] = []
+    println("{xs.len()}")
+    val x = P(7)
+    val p: *P = x
+    val some: ?*P = p
+    val none: ?*P = null
+    xs.push(some)
+    xs.push(none)
+    println("{read(xs[0])} {read(xs[1])}")
+    val list: [?*P] = [p, null]
+    val fixed: [?*P; 2] = [null, some]
+    val few: [?*P; <=4] = [some, none]
+    println("{read(list[0])} {read(list[1])} {read(fixed[0])} {read(fixed[1])} {read(few[0])} {read(few[1])}")
+    val absent: [?*P]? = null
+    val optional: [*P]? = null
+    println("{absent == null} {optional == null}")
+    val pair: (?*P, Int) = (some, 2)
+    val (q, n) = pair
+    val table = Map[Int, ?*P]()
+    println("{read(q)} {n} {table.len()}")
+    raw()
+}

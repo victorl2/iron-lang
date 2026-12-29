@@ -483,7 +483,7 @@ func poke_part(p: Part) {
 
 
 # What the stop does not reach yet: each program reads the mix (`73`) in a
-# default build. A cell that stops, or reads the value as it was, fails
+# unchecked build. A cell that stops, or reads the value as it was, fails
 # here so that it is moved to the cells above when its issue is closed.
 GAP_BASE = """interface Shape {
     readonly func total() -> Int
@@ -2350,7 +2350,7 @@ def run_cell(ironc, work, cell, valgrind, release):
     exe = os.path.join(work, name + ".bin")
     with open(src, "w") as f:
         f.write(text)
-    cmd = [ironc, "build", name + ".iron", "-o", name + ".bin"] + (["--release"] if release else [])
+    cmd = [ironc, "build", "--borrow-check=off", name + ".iron", "-o", name + ".bin"] + (["--release"] if release else [])
     try:
         b = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:

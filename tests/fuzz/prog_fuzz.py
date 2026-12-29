@@ -262,7 +262,7 @@ def program_executable(directory, stem):
 def asan_build(ironc, src, workdir, exe, rtlib, flavor='asan', build_args=()):
     name = os.path.splitext(os.path.basename(src))[0]
     # --emit-c uses the output basename; choose it explicitly on every host.
-    emit = [ironc, 'build', *build_args, '--emit-c', os.path.abspath(src), '-o', name]
+    emit = [ironc, 'build', '--borrow-check=off', *build_args, '--emit-c', os.path.abspath(src), '-o', name]
     b = subprocess.run(emit, cwd=workdir, capture_output=True, text=True)
     if b.returncode != 0:
         return b
@@ -366,7 +366,7 @@ def check_fusible(ironc, d, name, src_text, expected, mode, rtlib):
         csrc = os.path.join(cg, f'{name}.iron')
         with open(csrc, 'w', encoding='utf-8') as f:
             f.write(text)
-        b = subprocess.run([ironc, 'build'] + list(args) + ['--emit-c', csrc, '-o', name], cwd=cg,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off'] + list(args) + ['--emit-c', csrc, '-o', name], cwd=cg,
                            capture_output=True, text=True, encoding='utf-8', errors='replace')
         cfile = os.path.join(cg, '.iron-build', f'{name}.c')
         if b.returncode != 0 or not os.path.exists(cfile):
@@ -408,7 +408,7 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
     if os.path.exists(exe):
         os.remove(exe)
     if mode == 'opts':
-        for flags in ([], ['--no-optimize'], ['--debug']):
+        for flags in ([], ['--no-optimize'], ['--debug', '--no-check-overflow']):
             st = check_text(ironc, d, name, src_text, expected, 'plain', rtlib, flags)
             if st[0] != 'ok':
                 return (st[0], '[' + (' '.join(flags) or 'default') + '] ' + st[1], st[2])
@@ -418,7 +418,7 @@ def check_text(ironc, d, name, src_text, expected, mode='plain', rtlib=None,
     elif mode in ('helgrind', 'drd') and rtlib:
         b = asan_build(ironc, src, d, exe, rtlib, 'vg', build_args)
     else:
-        b = subprocess.run([ironc, 'build'] + list(build_args) + [src, '-o', exe], capture_output=True, text=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off'] + list(build_args) + [src, '-o', exe], capture_output=True, text=True,
                            encoding='utf-8', errors='replace')
     out = b.stdout + b.stderr
     if getattr(expected, 'check_modes', False):

@@ -120,6 +120,7 @@ void  *(iron_mem_calloc)(size_t count, size_t size)       { return calloc(count 
 void  *(iron_mem_realloc)(void *ptr, size_t size) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    IRON_LENT_BLOCK_GONE(ptr);
     return realloc(ptr, size ? size : 1);
 }
 /* (Out of line, and ends in the free, so that a free with nothing pinned
@@ -127,6 +128,7 @@ void  *(iron_mem_realloc)(void *ptr, size_t size) {
 static __attribute__((noinline, cold)) void mem_free_checked(void *ptr) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
+    IRON_LENT_BLOCK_GONE(ptr);
     free(ptr);
 }
 void   iron_mem_free(void *ptr) {
@@ -2144,6 +2146,7 @@ void iron_mem_free_aligned(void *p) {
     _aligned_free(p);
 #else
     IRON_VIEW_FREE_CHECK(p);
+    IRON_LENT_BLOCK_GONE(p);
     free(p);
 #endif
 }

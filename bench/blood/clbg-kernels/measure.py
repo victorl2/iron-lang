@@ -20,7 +20,14 @@ import time
 
 SIZES = {"nbody": "5000000", "spectral-norm": "2500", "mandelbrot": "4000",
          "fannkuch-redux": "10", "binary-trees": "16"}
-SIDES = ("iron", "blood", "blood-thin", "c")
+# What each side does when the result of integer arithmetic does not fit: the
+# rows of the table say it, since a check costs time.
+SIDES = {"iron": "iron (overflow wraps)",
+         "iron-checked": "iron --check-overflow (overflow stops)",
+         "blood": "blood (overflow stops)", "blood-thin": "blood-thin (overflow stops)",
+         "blood-wrap": "blood, changed source (overflow wraps)",
+         "blood-thin-wrap": "blood-thin, changed source (overflow wraps)",
+         "c": "c (no checks)"}
 MAC = platform.system() == "Darwin"
 
 
@@ -80,7 +87,7 @@ def main():
         total = {side: statistics.median(counts[side]) if counts[side] else None for side in commands}
         for side in commands:
             instructions = f"{total[side] / 1e6:,.0f} M | {total[side] / total['c']:.3f}" if total[side] else "- | -"
-            print(f"| {kernel} | {side} | {wall[side] * 1e3:.1f} ms | {wall[side] / wall['c']:.3f} | {instructions} |",
+            print(f"| {kernel} | {SIDES[side]} | {wall[side] * 1e3:.1f} ms | {wall[side] / wall['c']:.3f} | {instructions} |",
                   flush=True)
     print(f"\n{platform.system()} {platform.machine()}, {args.rounds} rounds, load {before:.1f} before and "
           f"{os.getloadavg()[0]:.1f} after")
