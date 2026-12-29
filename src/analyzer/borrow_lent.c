@@ -129,6 +129,14 @@ typedef struct {
     Place             *places;   /* stb_ds */
 } Followed;
 
+/* A write by a call of what a global shares, or, where `param` is set, of
+ * what the function that parameter is (or holds) returns. */
+typedef struct {
+    Iron_BorrowGlobal  global;
+    const Iron_Node   *param;
+    bool               within;
+} GivenWrite;
+
 typedef struct {
     Iron_Program               *program;
     Iron_BorrowResult          *result;
@@ -140,6 +148,10 @@ typedef struct {
     /* The function being read, and what stands around each of its nodes. */
     Iron_BorrowFunc            *fn;
     ParentOf                   *parents;
+    /* What each call of it writes of what globals share, when the call is
+     * given a function (#3699). */
+    struct GivenWrites { const Iron_Node *key; GivenWrite *value; } *given;
+    bool                        given_built;
     /* The body whose locals are followed: the function's, or that of another
      * one that stores in a global. */
     const Iron_Node            *scope;
@@ -924,11 +936,18 @@ static void forget_followed(Lent *c) {
     c->walks = 0;
 }
 
+static void forget_given(Lent *c) {
+    for (ptrdiff_t i = 0; i < hmlen(c->given); i++) arrfree(c->given[i].value);
+    hmfree(c->given);
+    c->given_built = false;
+}
+
 static void enter_function(Lent *c, Iron_BorrowFunc *fn) {
     if (c->fn == fn) return;
     hmfree(c->parents);
     hmfree(c->block_reads);
     forget_followed(c);
+    forget_given(c);
     c->fn = fn;
     c->scope = fn->decl;
     if (c->blocks) iron_borrow_runs_read(c->summaries, fn->decl);
@@ -1108,10 +1127,27 @@ static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
     arrfree(all);
 }
 
+/* The objects the function, or the functions, in the parameter return: which
+ * they are is not known here, so it is the type that says. */
+static void use_result(Doing *d, const Iron_Node *param, bool within, bool write) {
+    const void **objects = NULL;
+    const Iron_Param *p = (const Iron_Param *)param;
+    hidden_on(d->c);
+    iron_borrow_type_returned_objects(p->resolved_type, within, &objects);
+    d->text = p->name;
+    for (ptrdiff_t k = 0; k < arrlen(objects); k++)
+        add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k], .name = p->name, .open = true,
+                            .unnamed = true, .renamed = true, .by_pointer = true },
+                write, false);
+    d->text = NULL;
+    arrfree(objects);
+}
+
 /* What running the function value `f` may do. A `threadsafe func` was held
  * to what a task may do where it was made. The body of a lambda in view
- * is read by whoever walks the code that runs it. */
-static void use_function_value(Doing *d, const Iron_Node *f) {
+ * is read by whoever walks the code that runs it. `given`: a callee runs
+ * it, so its result has no name here. */
+static void use_function_value(Doing *d, const Iron_Node *f, bool given) {
     const Iron_Type *t = bare(type_of(f));
     if (t && t->kind == IRON_TYPE_FUNC && t->func.is_threadsafe) return;
     const Iron_Node *held = iron_borrow_function_value(f);
@@ -1122,6 +1158,8 @@ static void use_function_value(Doing *d, const Iron_Node *f) {
     } else if (held && held->kind == IRON_NODE_PARAM) {
         const char *name = ((const Iron_Param *)held)->name;
         add_use(d, (Place){ .root = ROOT_CALLS, .id = held, .name = name ? name : "?" }, true, false);
+        /* (whoever runs it reads what it returns) */
+        if (given) use_result(d, held, false, false);
     } else {
         add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
     }
@@ -1285,6 +1323,42 @@ static bool view_lent(Lent *c, const Iron_Node *call, const Iron_Node *arg, int 
     return !(to && to->kind == IRON_TYPE_VIEW && !to->view.is_mut);
 }
 
+static void put_given(Lent *c, const Iron_Node *at, GivenWrite w) {
+    if (at->kind != IRON_NODE_CALL && at->kind != IRON_NODE_METHOD_CALL && at->kind != IRON_NODE_CONSTRUCT) return;
+    ptrdiff_t i = hmgeti(c->given, at);
+    if (i < 0) {
+        hmput(c->given, at, NULL);
+        i = hmgeti(c->given, at);
+    }
+    arrput(c->given[i].value, w);
+}
+
+static void add_given(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
+    put_given(ctx, at, (GivenWrite){ .global = { .decl = global, .name = name } });
+}
+
+static void add_result(void *ctx, const Iron_Node *at, const Iron_Node *param, bool within) {
+    put_given(ctx, at, (GivenWrite){ .param = param, .within = within });
+}
+
+/* `ap(poke)` and `ap(get)`: what the call does with the global whose handle
+ * `ap` gives to the one, or gets from the other. No argument names it, so
+ * borrow_handles.c says which it is. Asked of a call that is
+ * given a function, or a value that holds one. */
+static void use_given(Doing *d, const Iron_Node *n) {
+    Lent *c = d->c;
+    if (!c->given_built) {
+        c->given_built = true;
+        iron_borrow_given_writes(c->fn->decl, c->summaries, add_given, add_result, c);
+    }
+    ptrdiff_t i = hmgeti(c->given, n);
+    for (ptrdiff_t k = 0; i >= 0 && k < arrlen(c->given[i].value); k++) {
+        const GivenWrite *w = &c->given[i].value[k];
+        if (w->param) use_result(d, w->param, w->within, true);
+        else use_changed_global(d, &w->global, true);
+    }
+}
+
 static void use_call(Doing *d, const Iron_Node *n) {
     Lent *c = d->c;
     Iron_Node **args;
@@ -1321,9 +1395,14 @@ static void use_call(Doing *d, const Iron_Node *n) {
     }
     const Iron_Node *held = NULL;
     bool value = !target && iron_borrow_value_call(c->summaries, n, &held);
-    if (value && n->kind == IRON_NODE_CALL) use_function_value(d, ((const Iron_CallExpr *)n)->callee);
+    if (value && n->kind == IRON_NODE_CALL) use_function_value(d, ((const Iron_CallExpr *)n)->callee, false);
     else if (value) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value", .by_value = true }, true, false);
     use_globals(d, s);
+    bool functions = n->kind == IRON_NODE_METHOD_CALL &&
+                     iron_borrow_type_holds_function(type_of(((const Iron_MethodCallExpr *)n)->object));
+    for (int i = 0; !functions && i < argc; i++)
+        functions = args[i] && iron_borrow_type_holds_function(type_of(args[i]));
+    if (functions) use_given(d, n);
     /* (a function value the code shows to be one function) */
     const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;
@@ -1359,12 +1438,7 @@ static void use_call(Doing *d, const Iron_Node *n) {
             use_value(d, args[i], true, false);
         else if (is_shared(t) && !iron_sync_type(behind(t))) use_value(d, args[i], false, false);
         else if (t && t->kind == IRON_TYPE_FUNC && (value || (slot >= 0 && iron_borrow_summary_param(s, slot)->calls)))
-            use_function_value(d, args[i]);
-        /* `apply(poke)`, where `apply` gives it the handle of a global. */
-        for (int g = 0; s && t && t->kind == IRON_TYPE_FUNC && g < s->handed_global_count; g++)
-            if (s->handed_globals[g].decl && iron_borrow_global_given_to(&s->handed_globals[g], slot) &&
-                iron_borrow_function_writes_given(c->summaries, args[i]))
-                use_changed_global(d, &s->handed_globals[g], true);
+            use_function_value(d, args[i], true);
     }
 }
 
@@ -2140,7 +2214,7 @@ static void use_at_call(Lent *c, const Use *u, const Iron_Node *callee, const Ir
             body_uses(c, ((const Iron_LambdaExpr *)f)->body, &does);
         } else {
             Doing d = { c, arg, &does, NULL };
-            use_function_value(&d, arg);
+            use_function_value(&d, arg, false);
         }
         for (ptrdiff_t i = 0; i < arrlen(does); i++) {
             does[i].span = u->span;
@@ -2325,6 +2399,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     hmfree(c.copied);
     arrfree(c.following);
     forget_followed(&c);
+    forget_given(&c);
     iron_method_index_free(c.methods);
     for (ptrdiff_t i = 0; i < hmlen(c.pairs); i++) arrfree(c.pairs[i].value);
     hmfree(c.pairs);

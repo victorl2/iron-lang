@@ -25,6 +25,15 @@ typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iro
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
 
+/* The same, and `result` for a write of what a function returns that the
+ * function `decl` was given: `ap(k)`, where `k` is, or holds, the function
+ * and `param` the parameter it came in (#3699). `within`: the write may be of
+ * any object reached from the result, not only of the one it is a handle
+ * to. */
+typedef void (*Iron_BorrowResultWrite)(void *ctx, const Iron_Node *at, const Iron_Node *param, bool within);
+void iron_borrow_given_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
+                              Iron_BorrowHandleWrite write, Iron_BorrowResultWrite result, void *ctx);
+
 /* May the function value `f` write an object behind a handle it is given?
  * What the code shows it to be answers (a function by its summary, for a
  * global `val` the one it is bound to); any other may. For a lambda of the

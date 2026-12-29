@@ -2248,38 +2248,63 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
-/* What the functions a value of type `t` holds captured (hidden_row), and
- * nothing else the value reaches. */
-static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth) {
+/* What the functions a value of type `t` holds captured (hidden_row), or the
+ * objects behind the handles they return, and nothing else the value
+ * reaches. RESULT is only what the result itself is a handle to. */
+typedef enum { FUNCTIONS_CAPTURED, FUNCTIONS_RESULT, FUNCTIONS_RESULT_WITHIN } FunctionsReach;
+
+static void function_reaches(const Iron_Type *f, FunctionsReach what, const void ***out, const void ***seen,
+                             int depth) {
+    if (what == FUNCTIONS_CAPTURED) {
+        reach_types_in(f, out, seen, false, depth);
+        return;
+    }
+    const Iron_Type *r = f->func.return_type;
+    if (what == FUNCTIONS_RESULT) {
+        while (r && r->kind == IRON_TYPE_NULLABLE) r = r->nullable.inner;
+        const Iron_Type *in = !r ? NULL : r->kind == IRON_TYPE_RC ? r->rc.inner
+                                        : r->kind == IRON_TYPE_WEAK_RC ? r->weak_rc.inner : NULL;
+        if (in && in->kind == IRON_TYPE_OBJECT && in->object.decl) {
+            arrput(*out, (const void *)in->object.decl);
+            return;
+        }
+    }
+    const void **met = NULL;
+    reach_types(r, out, &met, 0);
+    arrfree(met);
+}
+
+static void functions_reach(const Iron_Type *t, FunctionsReach what, const void ***out, const void ***seen,
+                            int depth) {
     if (!t || depth > 64) return;
     switch ((int)t->kind) {
-        case IRON_TYPE_FUNC:     reach_types_in(t, out, seen, false, depth); return;
-        case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_RC:       functions_reach(t->rc.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_WEAK_RC:  functions_reach(t->weak_rc.inner, out, seen, depth + 1); return;
-        case IRON_TYPE_PTR:      functions_reach(t->ptr.pointee, out, seen, depth + 1); return;
-        case IRON_TYPE_ARRAY:    functions_reach(t->array.elem, out, seen, depth + 1); return;
+        case IRON_TYPE_FUNC:     function_reaches(t, what, out, seen, depth); return;
+        case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_RC:       functions_reach(t->rc.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_WEAK_RC:  functions_reach(t->weak_rc.inner, what, out, seen, depth + 1); return;
+        case IRON_TYPE_PTR:      functions_reach(t->ptr.pointee, what, out, seen, depth + 1); return;
+        case IRON_TYPE_ARRAY:    functions_reach(t->array.elem, what, out, seen, depth + 1); return;
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                functions_reach(t->tuple.elem_types[i], out, seen, depth + 1);
+                functions_reach(t->tuple.elem_types[i], what, out, seen, depth + 1);
             return;
         case IRON_TYPE_ENUM:
             for (int v = 0; t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
-                    functions_reach(t->enu.variant_payload_types[v][k], out, seen, depth + 1);
+                    functions_reach(t->enu.variant_payload_types[v][k], what, out, seen, depth + 1);
             }
             return;
         case IRON_TYPE_OBJECT: {
             const Iron_ObjectDecl *od = t->object.decl;
-            functions_reach(t->object.elem, out, seen, depth + 1);
-            functions_reach(t->object.elem2, out, seen, depth + 1);
+            functions_reach(t->object.elem, what, out, seen, depth + 1);
+            functions_reach(t->object.elem2, what, out, seen, depth + 1);
             for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
                 if ((*seen)[i] == (const void *)od) return;
             arrput(*seen, (const void *)od);
             for (int i = 0; od && i < od->field_count; i++) {
                 const Iron_Field *f = (const Iron_Field *)od->fields[i];
-                if (f) functions_reach(f->resolved_type, out, seen, depth + 1);
+                if (f) functions_reach(f->resolved_type, what, out, seen, depth + 1);
             }
             return;
         }
@@ -2297,7 +2322,7 @@ static void global_function_accesses(const Ctx *c, const Iron_Node *call, CallAc
     const void **types = NULL, **seen = NULL;
     for (int i = 0; i < s->read_global_count; i++)
         if (s->read_globals[i].decl)
-            functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), &types, &seen, 0);
+            functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), FUNCTIONS_CAPTURED, &types, &seen, 0);
     for (ptrdiff_t i = 0; i < arrlen(types); i++)
         arrput(*out, ((CallAccess){ NULL, types[i], NULL, false, NULL, NULL }));
     arrfree(types);
@@ -4746,6 +4771,12 @@ void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
 void iron_borrow_type_shared_objects(const Iron_Type *t, const void ***objects) {
     const void **seen = NULL;
     reach_types(t, objects, &seen, 0);
+    arrfree(seen);
+}
+
+void iron_borrow_type_returned_objects(const Iron_Type *t, bool within, const void ***objects) {
+    const void **seen = NULL;
+    functions_reach(t, within ? FUNCTIONS_RESULT_WITHIN : FUNCTIONS_RESULT, objects, &seen, 0);
     arrfree(seen);
 }
 
