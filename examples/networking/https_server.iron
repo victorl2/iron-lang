@@ -28,8 +28,12 @@ func serve(server: HttpsServer) {
         -- TLS ClientHello. Each handler owns its bounded handshake.
         match HttpsServer.accept_tcp(server, 60000) {
             Result.Ok(pending) -> {
+                -- Nothing awaits this task, so it reports its own failure.
                 spawn("https-request") {
-                    return handle(pending)
+                    match handle(pending) {
+                        Result.Ok(_) -> {}
+                        Result.Err(e) -> println("request failed: {e}")
+                    }
                 }
             }
             Result.Err(_) -> {}

@@ -81,7 +81,26 @@ static _Thread_local uint8_t      g_default;
 static _Thread_local CapsPathRule g_rules[IRON_CAPS_PATH_MAX];
 static _Thread_local int          g_rule_count;
 
+typedef struct {
+    char   *prefix;   /* vendor/<name>/ */
+    size_t  len;
+    char   *library;
+    uint8_t caps;
+} CapsLimit;
+
+static _Thread_local CapsLimit *g_limits;
+static _Thread_local int        g_limit_count;
+
+#define VENDOR_PREFIX "vendor/"
+
 void iron_caps_config_reset(void) {
+    for (int i = 0; i < g_limit_count; i++) {
+        free(g_limits[i].prefix);
+        free(g_limits[i].library);
+    }
+    free(g_limits);
+    g_limits = NULL;
+    g_limit_count = 0;
     for (int i = 0; i < g_rule_count; i++) free(g_rules[i].prefix);
     g_rule_count = 0;
     g_has_default = false;
@@ -118,6 +137,53 @@ bool iron_caps_config_add_path_arg(const char *arg) {
     return true;
 }
 
+bool iron_caps_file_is_vendored(const char *filename) {
+    return filename && strncmp(filename, VENDOR_PREFIX, sizeof(VENDOR_PREFIX) - 1) == 0;
+}
+
+bool iron_caps_config_add_limit_arg(const char *arg) {
+    const char *eq = arg ? strrchr(arg, '=') : NULL;
+    const size_t head = sizeof(VENDOR_PREFIX) - 1;
+    uint8_t caps;
+    if (!eq || !iron_caps_file_is_vendored(arg) || !iron_caps_parse(eq + 1, &caps, NULL, NULL))
+        return false;
+    size_t len = (size_t)(eq - arg);
+    if (len < head + 2 || arg[len - 1] != '/') return false;
+    CapsLimit *grown = (CapsLimit *)realloc(g_limits, sizeof(*grown) * (size_t)(g_limit_count + 1));
+    if (!grown) return false;
+    g_limits = grown;
+    CapsLimit l = { (char *)malloc(len + 1), len, (char *)malloc(len), caps };
+    if (!l.prefix || !l.library) {
+        free(l.prefix);
+        free(l.library);
+        return false;
+    }
+    memcpy(l.prefix, arg, len);
+    l.prefix[len] = '\0';
+    memcpy(l.library, arg + head, len - head - 1);
+    l.library[len - head - 1] = '\0';
+    g_limits[g_limit_count++] = l;
+    return true;
+}
+
+bool iron_caps_has_limits(void) { return g_limit_count > 0; }
+
+bool iron_caps_limit_for_file(const char *filename, uint8_t *limit, const char **library) {
+    for (int i = 0; filename && i < g_limit_count; i++) {
+        if (strncmp(filename, g_limits[i].prefix, g_limits[i].len) != 0) continue;
+        *limit = g_limits[i].caps;
+        *library = g_limits[i].library;
+        return true;
+    }
+    return false;
+}
+
+bool iron_caps_default_bound(uint8_t *bound) {
+    if (!g_has_default || g_default == IRON_CAP_ALL) return false;
+    *bound = g_default;
+    return true;
+}
+
 bool iron_caps_bound_for_file(const char *filename, uint8_t *bound) {
     if (!filename) return false;
     if (iron_stdlib_origin_classify(filename) == 1 || iron_origin_is_library_stub(filename))
@@ -128,11 +194,9 @@ bool iron_caps_bound_for_file(const char *filename, uint8_t *bound) {
         if (strncmp(filename, r->prefix, r->len) != 0) continue;
         if (!best || r->len > best->len) best = r;
     }
-    uint8_t b = best ? best->bound : g_default;
-    if (!best && !g_has_default) return false;
-    /* `all` bounds nothing. */
-    if (b == IRON_CAP_ALL) return false;
-    *bound = b;
+    if (!best) return iron_caps_default_bound(bound);
+    if (best->bound == IRON_CAP_ALL) return false;
+    *bound = best->bound;
     return true;
 }
 
@@ -189,6 +253,9 @@ void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
             fputs(", \"bound\": ", out);
             if (f->has_bound) json_caps(out, f->bound);
             else fputs("null", out);
+            fputs(", \"limit\": ", out);
+            if (f->has_limit) json_caps(out, f->limit);
+            else fputs("null", out);
             fputs(", \"via\": {", out);
             bool first = true;
             for (int c = 0; c < IRON_CAP_COUNT; c++) {
@@ -218,6 +285,7 @@ void iron_caps_report(const Iron_CapsResult *result, FILE *out, bool json) {
                 f->name ? f->name : "?", f->is_initializer ? " (initializer)" : "",
                 f->file ? f->file : "", f->line);
         if (f->has_bound) fprintf(out, "  [caps %s]", iron_caps_text(f->bound, buf, sizeof(buf)));
+        if (f->has_limit) fprintf(out, "  [limit %s]", iron_caps_text(f->limit, buf, sizeof(buf)));
         fputc('\n', out);
     }
     fprintf(out, "functions: %d, %d with no capability, %d bounded\n", count - inits, none, bounded);

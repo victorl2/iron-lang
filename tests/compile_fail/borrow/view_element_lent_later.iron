@@ -1,0 +1,17 @@
+-- B3 (#3081): the change is made by an argument written after the element,
+-- which the call has the address of by then.
+object P {
+    var tag: String
+    init(tag: String) { self.tag = tag }
+}
+var ps: [P] = [P("first"), P("second")]
+func turned() -> Int {
+    ps.reverse()
+    return 1
+}
+func show(p: *P, k: Int) { println("{p.tag} {k}") }
+//iron:borrow
+func main() {
+    val v = ps.view()
+    show(v[0], turned())
+}

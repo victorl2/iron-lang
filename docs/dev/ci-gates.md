@@ -146,6 +146,30 @@ rule and the times measured on the hosted runner.
 merge with `--admin` passes over the ruleset; the rule is then held by
 whoever merges.
 
+## The C of every accepted program compiles
+
+`ironc check` accepts a program and the C compiler refuses it: this was the
+most frequent kind of bug here (#2454). The suites build each program the one
+way they run it, so a program that is only checked, or whose `--debug` build
+nobody tries, showed the bug to the first user who built it.
+
+`tests/integration/accepted_c.py` takes every `.iron` file of `tests/` and
+`examples/` that `ironc check` accepts and gives its C to clang with
+`-fsyntax-only`, once as `ironc build` writes it and once as
+`ironc build --debug` does. Nothing is linked or run. It is a step of the
+`native-release` job of `ci.yml`, not a `ctest` row and not part of `quick`.
+To run it, or a part of it, after a change of the emitter:
+
+```sh
+python3 tests/integration/accepted_c.py build/ironc . --jobs 4
+python3 tests/integration/accepted_c.py build/ironc . --only conventional/accept
+```
+
+`tests/integration/accepted_c_known.txt` names the programs that fail today,
+each with its open issue. The step fails on a failure that is not listed and
+on a listed program that compiles: a fix removes its lines, and a new failure
+is fixed, or filed and listed.
+
 ## No test asserts on wall-clock time
 
 A test of the suite passes or fails by what the code under test does, never
@@ -350,7 +374,10 @@ The hosted Windows job (`build-and-test-windows`) also runs
 `test_windows_broker_standin`, natively against the runtime it builds
 from the checkout (#2449). `test_windows_adapter_imports` checks its lists
 everywhere and is reported Skipped where there is neither Windows nor Wine
-to run its probe.
+to run its probe. `test_windows_import_homes` checks that each function the
+runtime imports comes from the DLL it belongs to, and that Wine's DLL of that
+name exports it (#1813). To check a published bundle by hand, unpack it and
+run `python3 tests/windows/import_homes.py build/ironc --bundle DIR`.
 
 ## Required status checks
 

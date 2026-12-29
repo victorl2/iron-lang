@@ -1,0 +1,151 @@
+# The tasks of the guide evaluation. README.md has the protocol.
+# `prompt` is all that the writer of a program is given besides the cards.
+# `expect` is the exact standard output; `status` the exit status (0 when
+# absent). `args`, `stdin` and `files` are what the program is run with; a
+# file is made in the directory the program runs in. `mode = "test"` runs the
+# test blocks of the program instead of its main.
+
+[[task]]
+name = "calculator"
+prompt = """
+Read arithmetic expressions from standard input, one per line, until the end of the input. Each has integers, `+ - * /`, parentheses and spaces; the usual precedence; `/` divides integers and truncates. Print the value of each, or `error: division by zero`, or `error: syntax` for a line that is not an expression. Continue with the next line after an error.
+"""
+stdin = "1 + 2 * 3\n(1 + 2) * 3\n10 / (5 - 5)\n2 * (3 + \n7 - 2 - 1\n4 4\n"
+expect = "7\n9\nerror: division by zero\nerror: syntax\n4\nerror: syntax\n"
+
+[[task]]
+name = "word_count"
+prompt = """
+The first argument is the path of a text file. Print the three words that occur most often, one per line as `word count`, the most frequent first, and words of the same count in alphabetical order. A word is a run of letters; upper and lower case are the same word, printed in lower case. If the file cannot be read, print `cannot read <path>` to standard error and end with status 1.
+"""
+args = ["text.txt"]
+files = { "text.txt" = "The cat saw the dog.\nThe dog ran; the cat did not.\nA bird saw it.\n" }
+expect = "the 4\ncat 2\ndog 2\n"
+
+[[task]]
+name = "worker_pool"
+prompt = """
+Start four worker tasks that take integers from one channel and send the sum of the decimal digits of each to another channel. Give them the integers 1 to 1000. Print the sum of all the results. Every worker must end before the program does; then print `done`.
+"""
+expect = "13501\ndone\n"
+
+[[task]]
+name = "bank"
+prompt = """
+A bank holds accounts by name with a balance in whole cents. Write `deposit`, `withdraw` and `transfer`, which report failure with an error type of your own: unknown account (with the name), insufficient funds (with the missing amount), invalid amount (zero or negative). A failed transfer changes nothing. Then: open `ana` with 10000 and `bob` with 500; transfer 2500 from ana to bob; transfer 5000 from bob to ana; transfer 1 from ana to eve; deposit -5 to ana. After each of these four operations print `ok` or the error as `insufficient funds: missing N`, `unknown account: NAME` or `invalid amount`. Last print both balances as `ana N` and `bob N`.
+"""
+expect = "ok\ninsufficient funds: missing 2000\nunknown account: eve\ninvalid amount\nana 7500\nbob 3000\n"
+
+[[task]]
+name = "lru_cache"
+prompt = """
+Write a cache with a fixed capacity, for `Int` keys and `String` values, that drops the entry used least recently when a new key does not fit. `get` and `put` both count as a use. With capacity 2: put 1 `one`, put 2 `two`, get 1, put 3 `three`, get 2, get 3, put 1 `uno`, get 1. Print the result of each `get`: the value, or `-` when the key is absent.
+"""
+expect = "one\n-\nthree\nuno\n"
+
+[[task]]
+name = "json_orders"
+prompt = '''
+Parse this JSON text, which the program holds as a string: `[{"customer":"bo","items":[{"price":2.5,"count":2}]},{"customer":"al","items":[{"price":1.25,"count":4},{"price":10,"count":1}]},{"customer":"bo","items":[]}]`. Print the total of each customer (price times count, over all their orders) as `name total` with two decimals, sorted by name. Then try to parse the text `[1, 2` and print `bad json` if that fails.
+'''
+expect = "al 15.00\nbo 5.00\nbad json\n"
+
+[[task]]
+name = "search_tree"
+prompt = """
+Write a binary search tree of integers, without balancing and without duplicates, with `insert` (returns whether the value was new), `contains`, `height` (0 for an empty tree) and a function that gives the values in order as a list. Insert 50, 30, 70, 20, 40, 60, 80, 30. Print on one line each: how many of the inserts were new; the values in order separated by spaces; the height; whether it contains 60; whether it contains 65.
+"""
+expect = "7\n20 30 40 50 60 70 80\n3\ntrue\nfalse\n"
+
+[[task]]
+name = "shapes"
+prompt = """
+Define an interface for shapes with an area and a name, and three implementations: circle (radius), rectangle (width, height), and a group that contains any number of other shapes and whose area is the sum of theirs. Build a group named `all` of a circle of radius 1, a rectangle of 2 by 3, and a group named `inner` with one rectangle of 1 by 1. Print `name area` with two decimals for the three members of the outer group and then for the outer group itself. The names of the simple shapes are `circle` and `rectangle`.
+"""
+expect = "circle 3.14\nrectangle 6.00\ninner 1.00\nall 10.14\n"
+
+[[task]]
+name = "generic_queue"
+prompt = """
+Write a generic queue `Queue[T]` with a fixed capacity on a ring buffer: `push` returns false when it is full, `pop` returns an optional, `len` gives the count. Use it once with integers (capacity 3: push 1, 2, 3, 4, pop twice, push 5, then pop three times) and once with strings (capacity 1: push `a`, pop, pop). Print the result of every operation on its own line, `none` for an empty pop.
+"""
+expect = "true\ntrue\ntrue\nfalse\n1\n2\ntrue\n3\n5\nnone\ntrue\na\nnone\n"
+
+[[task]]
+name = "roman_tests"
+prompt = """
+Write a function that converts an integer from 1 to 3999 to a Roman numeral and one that converts back, both reporting bad input instead of stopping, and test blocks for them: known values (4 is IV, 1994 is MCMXCIV), the round trip of every number from 1 to 3999, and the refusal of 0, 4000 and the text `IIX`. The program is run as tests.
+"""
+mode = "test"
+
+[[task]]
+name = "line_filter"
+prompt = """
+A small `grep`: the first argument is a text to look for. Read standard input and print each line that contains it as `number:line`, counting from 1. With the option `-i` before the text, ignore the case of ASCII letters. At the end write the number of matching lines to standard error. End with status 0 if a line matched, 1 if none did, 2 if the arguments are wrong.
+"""
+args = ["-i", "iron"]
+stdin = "Iron is a metal\ncopper too\nan IRON will\nirony\n"
+expect = "1:Iron is a metal\n3:an IRON will\n4:irony\n"
+
+[[task]]
+name = "csv_table"
+prompt = '''
+Parse CSV text with quoted fields: a quoted field may contain commas, line breaks, and quotes written twice. The program holds this text as a string (shown here with \n for a line break): `name,note\nana,"likes a, b"\nbob,"says ""hi"""\n"c d","two\nlines"\n`. Print for each record the number of fields and then the fields, with a line break inside a field shown as `/`, in the form `2|ana|likes a, b`. Report a quote that is never closed as an error: parse `a,"b` too and print `error: open quote`.
+'''
+expect = "2|name|note\n2|ana|likes a, b\n2|bob|says \"hi\"\n2|c d|two/lines\nerror: open quote\n"
+
+[[task]]
+name = "shared_counters"
+prompt = """
+Eight tasks run at the same time. Task number t (0 to 7) records 1000 events, event e (0 to 999) in the category `(t + e) % 5`. All tasks write to one table of counts by category name (`c0` to `c4`), which must be safe to use from all of them. When all have ended, print each category and its count in the order of the names, then the total alone on a line.
+"""
+expect = "c0 1600\nc1 1600\nc2 1600\nc3 1600\nc4 1600\n8000\n"
+
+[[task]]
+name = "shortest_path"
+prompt = """
+Dijkstra's algorithm on a directed graph with named nodes. Edges: a-b 7, a-c 3, c-b 1, b-d 2, c-d 8, d-e 3, f-a 1. Write a function that gives the path and its length, or nothing when there is no path. Print the way from a to e as `a c b d e 9`, then the way from a to f as `no path`.
+"""
+expect = "a c b d e 9\nno path\n"
+
+[[task]]
+name = "binary_record"
+prompt = """
+Encode a record as bytes: a 2-byte big-endian unsigned id, one byte with the length of the name, the name as UTF-8, and a last byte with the sum of all bytes before it modulo 256. Encode id 513 with the name `née`, and print the bytes in two-digit lower-case hexadecimal separated by spaces. Decode them again and print `513 née`. Change the third byte from the end and decode again: print `bad checksum`. Decode only the first three bytes: print `too short`.
+"""
+expect = "02 01 04 6e c3 a9 65 46\n513 née\nbad checksum\ntoo short\n"
+
+[[task]]
+name = "scoped_resource"
+prompt = """
+A lease on a named resource prints `open NAME` when it is made and `close NAME` when it ends, exactly once and on every way out, and cannot be duplicated. Write a function that takes a list of numbers, opens a lease `a`, then a lease `b`, returns an error at the first negative number, and otherwise returns the sum. Call it with 1, 2, 3 and print the sum; then with 1, -2, 3 and print `failed at -2`.
+"""
+expect = "open a\nopen b\nclose b\nclose a\n6\nopen a\nopen b\nclose b\nclose a\nfailed at -2\n"
+
+[[task]]
+name = "vending_machine"
+prompt = """
+A vending machine as a state machine. States: idle; has money, with the amount in cents; out of order, with a reason. Events: coin (cents), select (an item with a price), cancel, fail (a reason). A selection with enough money gives the item and the change; with too little it says how much is missing and keeps the money; cancel gives the money back; a coin or a selection in a state that does not take it is ignored. Run these events from idle: select water 100; coin 50; select water 100; coin 100; select water 100; coin 20; cancel; fail jam; coin 10. Print one line for each: `ignored`, `credit N`, `missing N`, `water, change N`, `returned N` or `out of order: REASON`. A coin prints the credit after it.
+"""
+expect = "ignored\ncredit 50\nmissing 50\ncredit 150\nwater, change 50\ncredit 20\nreturned 20\nout of order: jam\nignored\n"
+
+[[task]]
+name = "file_tree"
+prompt = """
+A tree of folders in memory: a folder has a name, children, and knows its parent, without leaking memory through the cycle. Write a function that gives the path of a folder by walking up through the parents. Build `root` with the child `usr`, which has the children `bin` and `lib`. Print the path of `lib` as `/root/usr/lib`, then the number of folders in the whole tree. Then keep only the folder `bin`, drop everything else, and print the path of `bin`: `/bin`, because its parent no longer exists.
+"""
+expect = "/root/usr/lib\n4\n/bin\n"
+
+[[task]]
+name = "c_functions"
+prompt = """
+Call the C library: `int toupper(int c)`, `long long atoll(const char *text)` and `size_t strlen(const char *text)`. Print the text `iron` in capitals made with `toupper` byte by byte, the number that `atoll` reads from `9000000000 bytes`, and the `strlen` of `née`.
+"""
+expect = "IRON\n9000000000\n4\n"
+
+[[task]]
+name = "train_line"
+prompt = """
+With the `ml` library, on the processor, fit a linear layer to the points x = 0, 1, 2, 3, 4 and y = 3x - 2, with the mean squared error and stochastic gradient descent. Train until the loss is below 0.0001 or 5000 steps have passed. Print `trained` if the loss got there, and then the prediction for x = 10 rounded to a whole number. Report an error of the library with its message.
+"""
+expect = "trained\n28\n"

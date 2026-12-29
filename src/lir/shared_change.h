@@ -107,6 +107,20 @@ IronLIR_SharedChangeEntry *iron_lir_implementor_write_compute(IronLIR_Module *mo
 bool iron_lir_instr_writes_implementor(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                        IronLIR_SharedChangeEntry *map);
 
+/* The first table for the guard on the bytes a lent value lies in
+ * (`$lent_guard`, #2390): only the release or the move of a value that is or
+ * owns a part whose release runs code or gives a resource back (an object
+ * with a `drop` block or declared `nocopy`, a lock, a channel, a file, an
+ * interface value or a function value, for which this cannot be told).
+ * Nothing else asks a guard: a function that is `false` in it can replace a
+ * list of numbers behind a `var` parameter and still ends no guarded part
+ * (#3478). `true` here is `true` in the first table.
+ * `iron_lir_instr_releases_part` asks it of one instruction between a guard
+ * and its end, where a local counts as any other place. */
+IronLIR_SharedChangeEntry *iron_lir_part_release_compute(IronLIR_Module *module);
+bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no
@@ -177,6 +191,12 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * place that is not its own: the slot then holds the bits of the value it
  * was read from and owns nothing. */
 int iron_lir_hold_lent_params(IronLIR_Module *module);
+
+/* Whether a value of type `t` is made of numbers and nothing else: a number,
+ * an array of fixed size or an object of them, without a `drop` or `copy`
+ * block. A change of one frees nothing, moves nothing and runs no code of
+ * the program. Needs IronLIR_Module.user_glue. */
+bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
 
 /* Whether a value of type `t` is or holds in its own bytes an interface
  * value: directly, in an optional, a tuple, an array of fixed size, a

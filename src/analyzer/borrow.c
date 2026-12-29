@@ -1,9 +1,11 @@
 #include "analyzer/borrow.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/stdlib_reach.h"
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/borrow_elide.h"
+#include "analyzer/borrow_entry.h"
 #include "analyzer/borrow_contract.h"
 #include "analyzer/borrow_ratchet.h"
 #include "analyzer/borrow_stub.h"
@@ -29,7 +31,7 @@ const char *iron_borrow_stamp_name(Iron_BorrowStamp stamp) {
     return "?";
 }
 
-static const char *group_name(Iron_BorrowGroup g) {
+const char *iron_borrow_group_name(Iron_BorrowGroup g) {
     return g == IRON_BORROW_GROUP_STDLIB ? "stdlib"
          : g == IRON_BORROW_GROUP_LIBRARY ? "library"
          : g == IRON_BORROW_GROUP_VENDOR ? "vendor" : "package";
@@ -433,6 +435,9 @@ Iron_BorrowResult *iron_borrow_check_cached(Iron_Program *program, Iron_Arena *a
     clock_t close_started = trace ? clock() : 0;
     iron_borrow_keys_free(keys);
     iron_borrow_cache_close(cache);
+    /* What a task is lent and the code beside it uses under another name:
+     * read off the whole program on every check, never from the table. */
+    iron_borrow_lent_check(program, result, arena, diags, cancel_flag);
     /* The rules are done: the effect table and the method index they
      * shared go with them, not with the next check on this thread. */
     iron_borrow_structural_end();
@@ -598,7 +603,7 @@ static int cmp_funcs(const void *a, const void *b) {
     return strcmp(x->name, y->name);
 }
 
-static void json_string(FILE *out, const char *s) {
+void iron_borrow_json_string(FILE *out, const char *s) {
     fputc('"', out);
     for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
         if (*p == '"' || *p == '\\') fprintf(out, "\\%c", *p);
@@ -634,26 +639,26 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
     qsort(sorted, (size_t)count, sizeof(*sorted), cmp_funcs);
 
     if (json) {
-        fputs("{\n  \"version\": 1,\n  \"functions\": [", out);
+        fputs("{\n  \"version\": 2,\n  \"functions\": [", out);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowFunc *f = sorted[i];
             fputs(i ? ",\n    {" : "\n    {", out);
-            fputs("\"group\": ", out);        json_string(out, group_name(f->group));
-            fputs(", \"file\": ", out);       json_string(out, f->file);
+            fputs("\"group\": ", out);        iron_borrow_json_string(out, iron_borrow_group_name(f->group));
+            fputs(", \"file\": ", out);       iron_borrow_json_string(out, f->file);
             fprintf(out, ", \"line\": %u", (unsigned)f->line);
-            fputs(", \"name\": ", out);       json_string(out, f->name);
-            fputs(", \"stamp\": ", out);      json_string(out, iron_borrow_stamp_name(f->stamp));
+            fputs(", \"name\": ", out);       iron_borrow_json_string(out, f->name);
+            fputs(", \"stamp\": ", out);      iron_borrow_json_string(out, iron_borrow_stamp_name(f->stamp));
             if (f->library)
                 fprintf(out, ", \"library\": true, \"full\": %s", f->full ? "true" : "false");
             fputs(", \"enforcement\": ", out);
-            json_string(out, iron_borrow_mode_name(f->enforcement.mode));
+            iron_borrow_json_string(out, iron_borrow_mode_name(f->enforcement.mode));
             fputs(", \"summary\": ", out);
-            json_string(out, f->summary ? f->summary : "none");
+            iron_borrow_json_string(out, f->summary ? f->summary : "none");
             fprintf(out, ", \"violations\": %d, \"reason\": ", f->violations);
             if (f->reason_code) {
                 fprintf(out, "{\"code\": \"E%04d\", \"line\": %u, \"message\": ",
                         f->reason_code, (unsigned)f->reason_span.line);
-                json_string(out, f->reason_message);
+                iron_borrow_json_string(out, f->reason_message);
                 fputc('}', out);
             } else {
                 fputs("null", out);
@@ -662,23 +667,24 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
             fprintf(out, ", \"fully_verified\": %s", f->fully_verified ? "true" : "false");
             if (f->vouch_reason) {
                 fputs(", \"vouch\": {\"reason\": ", out);
-                if (f->vouch_reason[0]) json_string(out, f->vouch_reason);
+                if (f->vouch_reason[0]) iron_borrow_json_string(out, f->vouch_reason);
                 else fputs("null", out);
                 fprintf(out, ", \"needed\": %s, \"new\": %s}", f->vouch_needed ? "true" : "false",
                         f->vouch_new ? "true" : "false");
             }
             if (f->unverified_path) {
                 fputs(", \"unverified_path\": ", out);
-                json_string(out, f->unverified_path);
+                iron_borrow_json_string(out, f->unverified_path);
             }
             if (f->foreign_call_count > 0) {
                 fputs(", \"foreign\": [", out);
                 for (int k = 0; k < f->foreign_call_count; k++) {
                     if (k) fputs(", ", out);
-                    json_string(out, f->foreign_calls[k]);
+                    iron_borrow_json_string(out, f->foreign_calls[k]);
                 }
                 fputc(']', out);
             }
+            fprintf(out, ", \"origin\": \"%s\"", iron_borrow_origin_name(f->origin));
             fputc('}', out);
         }
         fputs(count ? "\n  ],\n" : "],\n", out);
@@ -690,24 +696,28 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
                 continue;
             fprintf(out, "%s\n    \"%s\": {\"verified\": %d, \"vouched\": %d, "
                          "\"unverified\": %d, \"foreign\": %d}",
-                    g ? "," : "", group_name((Iron_BorrowGroup)g),
+                    g ? "," : "", iron_borrow_group_name((Iron_BorrowGroup)g),
                     totals[g][IRON_BORROW_STAMP_VERIFIED], totals[g][IRON_BORROW_STAMP_VOUCHED],
                     totals[g][IRON_BORROW_STAMP_UNVERIFIED], totals[g][IRON_BORROW_STAMP_FOREIGN]);
         }
         fputs("\n  },\n  \"fully_verified\": {", out);
         for (int g = 0; g < 3; g++)
-            fprintf(out, "%s\"%s\": %d", g ? ", " : "", group_name((Iron_BorrowGroup)g), full[g]);
+            fprintf(out, "%s\"%s\": %d", g ? ", " : "", iron_borrow_group_name((Iron_BorrowGroup)g), full[g]);
         fprintf(out, "},\n  \"foreign_boundary\": {\"runtime\": %d, \"extern\": %d, "
                      "\"assumed\": %d, \"functions\": [",
                 result ? result->foreign_runtime : 0, result ? result->foreign_extern : 0,
                 result ? result->foreign_assumed : 0);
         for (int i = 0; result && i < result->foreign_count; i++) {
             fputs(i ? ", {\"name\": " : "{\"name\": ", out);
-            json_string(out, result->foreign[i].name);
+            iron_borrow_json_string(out, result->foreign[i].name);
             fprintf(out, ", \"kind\": \"%s\"%s}", result->foreign[i].is_extern ? "extern" : "runtime",
                     result->foreign[i].assumed ? ", \"summary\": \"assumed\"" : "");
         }
         fputs("]}", out);
+        fputs(",\n  \"entry\": ", out);
+        iron_borrow_entry_json(out, result);
+        fputs(",\n  \"rule_limits\": ", out);
+        iron_borrow_rule_limits_json(out);
         fputs(",\n  \"elision\": ", out);
         iron_borrow_elide_report_rules(out, true);
         if (result && result->cached)
@@ -783,6 +793,7 @@ void iron_borrow_report(const Iron_BorrowResult *result, FILE *out, bool json) {
         fprintf(out, "foreign boundary: %d of them take or return a pointer, a view or a function "
                      "and declare no summary: the checker assumes they keep nothing\n",
                 result->foreign_assumed);
+    iron_borrow_entry_text(out, result);
     iron_borrow_elide_report_rules(out, false);
     if (result && result->cached)
         fprintf(out, "cache: %d analyzed, %d loaded\n", result->analyzed, result->loaded);

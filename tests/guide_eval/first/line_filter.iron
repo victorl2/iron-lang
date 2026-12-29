@@ -1,0 +1,57 @@
+import io
+import os
+
+// Lower-cases the ASCII letters only; every other byte stays as it is.
+func ascii_lower(s: String) -> String {
+    var b = StringBuilder.new()
+    for i in range(s.byte_len()) {
+        val c = s.byte_at(i)
+        if c >= 65 and c <= 90 {
+            b.push_str(String.from_byte(c + 32))
+        } else {
+            b.push_str(String.from_byte(c))
+        }
+    }
+    return b.finish()
+}
+
+// Prints the matching lines of standard input and gives their number.
+func filter_lines(wanted: String, ignore_case: Bool) -> Int {
+    var number = 0
+    var matched = 0
+    var finished = false
+    while not finished {
+        val line = IO.read_line()
+        if line != null {
+            number += 1
+            var haystack: String = line
+            if ignore_case { haystack = ascii_lower(line) }
+            if haystack.contains(wanted) {
+                println("{number}:{line}")
+                matched += 1
+            }
+        } else {
+            finished = true
+        }
+    }
+    return matched
+}
+
+func main(args: [String]) {
+    var ignore_case = false
+    var needle = ""
+    if args.len() == 1 and args[0] != "-i" {
+        needle = args[0]
+    } elif args.len() == 2 and args[0] == "-i" {
+        ignore_case = true
+        needle = args[1]
+    } else {
+        val _ = IO.write_stderr("usage: line_filter [-i] text\n")
+        OS.exit(2)
+    }
+    var wanted = needle
+    if ignore_case { wanted = ascii_lower(needle) }
+    val matched = filter_lines(wanted, ignore_case)
+    val _ = IO.write_stderr("{matched}\n")
+    if matched == 0 { OS.exit(1) }
+}

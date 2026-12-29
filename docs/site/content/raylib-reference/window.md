@@ -137,6 +137,12 @@ Window.set_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_TOPMOST])
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+```iron
+Window.set_state([ConfigFlags.WINDOW_RESIZABLE, ConfigFlags.WINDOW_TOPMOST])
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1957) · [ConfigFlags reference](/raylib/reference/enums.html#configflags)
 
 ## Properties {#properties}
@@ -348,6 +354,13 @@ Window.set_config_flags(ConfigFlags.MSAA_4X_HINT)
 Window.set_trace_log_level(TraceLogLevel.WARNING)
 ```
 -->
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.MSAA_4X_HINT, ConfigFlags.WINDOW_HIGHDPI])
+Window.set_trace_log_level(TraceLogLevel.WARNING)
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron

@@ -1,0 +1,45 @@
+// A lease prints `open` when it is made and `close` once, when its
+// owner ends, on every way out. `nocopy`: it has one owner.
+nocopy object Lease {
+    val name: String
+
+    init(name: String) {
+        self.name = name
+        println("open {name}")
+    }
+
+    drop {
+        println("close {self.name}")
+    }
+}
+
+enum SumError {
+    Negative(Int),
+}
+
+func leased_sum(numbers: [Int]) -> Result[Int, SumError] {
+    val a = Lease("a")
+    val b = Lease("b")
+    var sum = 0
+    for n in numbers {
+        if n < 0 { return Result.Err(SumError.Negative(n)) }
+        sum += n
+    }
+    return Result.Ok(sum)
+}
+
+func report(r: Result[Int, SumError]) {
+    match r {
+        Result.Ok(sum) -> println("{sum}")
+        Result.Err(e) -> {
+            match e {
+                SumError.Negative(n) -> println("failed at {n}")
+            }
+        }
+    }
+}
+
+func main() {
+    report(leased_sum([1, 2, 3]))
+    report(leased_sum([1, -2, 3]))
+}

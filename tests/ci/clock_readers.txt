@@ -8,6 +8,7 @@
 tests/benchmark/fusible/fusible_bench.iron 24
 tests/benchmark/reflection_hash_bench.iron 4
 tests/benchmark/soa/soa_bench.iron 28
+tests/ci/test_mysql_server.py 2
 tests/compile_fail/caps/time.iron 1
 tests/fuzz/dbg_fuzz.py 5
 tests/fuzz/fmt_fuzz.py 3
@@ -17,6 +18,7 @@ tests/fuzz/pf_mathlib.py 8
 tests/fuzz/pf_net.py 3
 tests/fuzz/pf_ws.py 4
 tests/hir/test_hir_to_lir.c 1
+tests/integration/accepted_c.py 2
 tests/integration/borrow_corpora.py 4
 tests/integration/borrow_why.py 2
 tests/integration/borrow_why_time.py 2
@@ -31,7 +33,7 @@ tests/integration/ordering/calls_order.iron 1
 tests/integration/result_cache_smoke.sh 1
 tests/integration/schedule_seed.py 4
 tests/integration/time_failure/signal_awake.iron 2
-tests/integration/time_failure/sleep_signal.iron 9
+tests/integration/time_failure/sleep_signal.iron 11
 tests/integration/v3-archive/smoke_test.iron 1
 tests/integration/v3-archive/test_time.iron 1
 tests/integration/v3-archive/time_additions.iron 2
@@ -67,8 +69,8 @@ tests/support/result_cache.sh 1
 tests/unit/lsp/obs/test_parent_watch_prctl.c 2
 tests/unit/lsp/obs/test_rss_current_bytes.c 1
 tests/unit/test_runtime_deadline.c 6
-tests/unit/test_runtime_elastic_pool.c 4
-tests/unit/test_stdlib_net_dns.c 6
+tests/unit/test_runtime_elastic_pool.c 8
+tests/unit/test_stdlib_net_dns.c 8
 tests/unit/test_stdlib_net_tcp.c 4
 tests/unit/test_stdlib_net_udp.c 2
 tests/unit/test_stdlib_time_failure.c 4

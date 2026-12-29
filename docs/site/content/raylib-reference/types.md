@@ -194,6 +194,13 @@ val np = NPatchInfo(source_rec, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+```iron
+val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(source_rec, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L681) · [Textures reference](/raylib/reference/tex.html)
 
 ### `object GlyphInfo` {#glyphinfo}
@@ -541,7 +548,7 @@ Sound.play(bounce)
 <!-- released:
 ```released iron
 val bounce = Sound.load("tests/assets/bounce.wav")
-Sound.play(bounce)
+val _ = Sound.play(bounce)
 ```
 -->
 
@@ -562,7 +569,7 @@ Music.play(bgm)
 <!-- released:
 ```released iron
 val bgm = Music.load("tests/assets/loop.ogg")
-Music.play(bgm)
+val _ = Music.play(bgm)
 ```
 -->
 

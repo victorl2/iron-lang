@@ -33,6 +33,7 @@ def main() -> int:
         "prog_fuzz_conc",
         "prog_fuzz_arena",
         "prog_fuzz_sync",
+        "prog_fuzz_mutpair",
         "prog_fuzz_nocopy",
         "prog_fuzz_stdlib",
         "prog_fuzz_edges_num",

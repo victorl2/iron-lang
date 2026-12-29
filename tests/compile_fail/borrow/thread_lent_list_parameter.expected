@@ -1,0 +1,1 @@
+error[E0379]: `bids` and `feed` are one value in this call (`feed`): task `reader` of `publish` reads the one while the code beside it writes the other

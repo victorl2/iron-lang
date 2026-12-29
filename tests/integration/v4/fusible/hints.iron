@@ -50,6 +50,33 @@ func counts(x: Int) -> Int {  // @w0618: writes the global 'counter'
     return x
 }
 
+object Ticks {
+    val n: Int
+
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+object Loud {
+    val n: Int
+
+    init(n: Int) {
+        self.n = n
+        println("loud {n}")
+    }
+}
+
+//iron:fusible
+func ticks(x: Int) -> Ticks {
+    return Ticks(x)
+}
+
+//iron:fusible
+func loud(x: Int) -> Loud {  // @w0618: calls 'loud_init'
+    return Loud(x)
+}
+
 //iron:fusible
 func divides(x: Int) -> Int {  // @w0618: divides by a value that may be zero
     return 12 / x
@@ -106,4 +133,6 @@ func main() {
     println("{xs.map(label).len()}")
     var out: [Int] = []
     println("{grow(out, 4)} {out.len()}")
+    println("{xs.map(ticks).map(func(t: Ticks) -> Int { return t.n }).sum()}")  // @fused: map map sum
+    println("{xs.map(loud).map(func(t: Loud) -> Int { return t.n }).sum()}")  // @fused: map sum
 }

@@ -287,6 +287,12 @@ Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2322) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 
 ### `Gestures.is_detected(gesture: Gesture) -> Bool / Gestures.get_detected() -> Gesture` {#gestures-is-detected}

@@ -3,19 +3,20 @@
 [Blood](https://blood-lang.org) is a systems language that publishes
 benchmarks of its standard library and tools. These are the ones it features
 most, with an Iron program for each: the same input, the same work, one
-thread, and the same bytes printed. The figures are in
-[RESULTS.md](RESULTS.md).
+thread, and the same bytes printed. The figures are the receipts in
+`results/`, [METHOD.md](METHOD.md) says how they are taken, and
+[RESULTS.md](RESULTS.md) has the notes of earlier runs.
 
 ```sh
 IRONC=build/ironc BLOOD=/path/to/blood bench/blood/run.sh            # everything
-bench/blood/run.sh --only "log " --runs 31                           # some cases
+bench/blood/run.sh --only log- --runs 31                             # some cases
 ```
 
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
-`SHA256SUMS`, builds every program, and measures. It needs clang or gcc,
-Python 3, git, curl and unzip; `rg` and `jq` are measured too when they are
-on `PATH`. It is run by hand and is not a test.
+`SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
+run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
 installer takes `--version 0.0.25 --root DIR`. The archive for macOS arm64 has the
@@ -32,6 +33,7 @@ for Linux x86-64
 | log count | `bgrep -j1 -c ERROR` over the same log | `log_search.iron count` |
 | json filter | `bjq -r '.[] \| select(.status >= 500) \| .id'` on a 15 MB array | `json_filter.iron`, `JsonReader` |
 | json stream | `benches/json`, mode `pull`: reads every value of a document and hashes every string, 20 to 80 passes | `json_stream.iron`, `JsonReader` |
+| json filter and json stream, other ways to read | the same | `json_filter_modes.iron`, `json_stream_modes.iron`: `lent` (`JsonReader.parse`, keys and strings lent), `stream` (`JsonReader.stream`), `stream-lent` (both), `doc` (`JsonDoc.vector` and its tree). No suite of `suites.py`: run by hand, `bin/iron_json_filter_modes MODE FILE` and `bin/iron_json_stream_modes MODE FILE PASSES` |
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `gzip_files.iron`, `Gzip` |
 
@@ -61,14 +63,22 @@ way, with the standard library where it has the piece.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 
+- **What the work is written in.** Blood's reader is written in Blood. The
+  steps of Iron's readers are C in the runtime (`src/stdlib/iron_json_reader.h`,
+  `src/stdlib/iron_json_stream.h`), and so is `String.to_float`; only the check
+  that `JsonReader.parse` makes first is Iron. RESULTS.md says for each JSON
+  row which it is. Only a row whose work is done by safe Iron says something
+  about the language; the others say what a program that uses the library
+  gets. The mode `doc` is there for that: its scan is Iron.
+
 Blood's JPEG decoder and the size of its WebAssembly output, two other
 published figures, are left out: Iron's standard library has no JPEG decoder,
 and the two web targets do not produce the same kind of module.
 
 ## Files
 
-`cases.py` lists the commands of every case; `measure.py` runs them in turn,
-so that a slow moment of the machine falls on all of them, stops when the
-outputs of a case differ, and prints the table. `gen_corpus.py` writes the
-log and the records of Blood's command-line suite (`cli-suite-corpus-v3`),
-byte for byte.
+`suites.py` lists the programs and the commands of every suite; `capture.py`
+runs them and prints the tables or writes the receipts; `stats.py` and
+`gates.py` hold what it computes, and `validate_receipts.py` checks it.
+`gen_corpus.py` writes the log and the records of Blood's command-line suite
+(`cli-suite-corpus-v3`), byte for byte.

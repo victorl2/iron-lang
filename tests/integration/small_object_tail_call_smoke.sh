@@ -86,6 +86,14 @@ func wide(p: Wide, left: Int) -> Int {
     if left == 0 { return p.a + p.b + p.c }
     return wide(Wide(p.b, p.c, p.a + left % 3), left - 1)
 }
+func hop(p: Ticks, left: Int) -> Ticks {
+    if left == 0 { return p }
+    return skip(p.plus(Ticks(left % 3)), left - 1)
+}
+func skip(p: Ticks, left: Int) -> Ticks {
+    if left == 0 { return p }
+    return hop(p.plus(Ticks(left % 3)), left - 1)
+}
 func main() {
     val n = 2000000
     println("raw {raw(0, n)}")
@@ -105,6 +113,7 @@ func main() {
     if m != null { println("maybe {m}") }
     println("wide {wide(Wide(0, 0, 0), 1000)}")
     println("total {total(Ticks(0), [Ticks(0), Ticks(1), Ticks(2)], n).n}")
+    println("two functions {hop(Ticks(0), n).n}")
 }
 IRON
 cat > expected <<'OUT'
@@ -122,6 +131,7 @@ pair 2000001 2000000
 maybe 1
 wide 1000
 total 2000001
+two functions 2000001
 OUT
 ulimit -S -s 8192 2>/dev/null || true
 for flags in "" "--release" "--release --borrow-check=on" "--borrow-check=off"; do
@@ -133,7 +143,7 @@ done
 # The struct that is passed in memory still opts out.
 "${IRONC}" build --debug-build tail.iron -o tail > /dev/null
 grep -q 'IRON_NO_TRE int64_t Iron_wide(' .iron-build/tail.c || { echo "FAIL: wide() lost IRON_NO_TRE"; exit 1; }
-if grep -E 'IRON_NO_TRE ' .iron-build/tail.c | grep -v 'Iron_wide('; then
+if grep -E 'IRON_NO_TRE ' .iron-build/tail.c | grep -v 'Iron_wide(\|_iron_dispatch'; then
     echo "FAIL: a function whose arguments travel in registers has IRON_NO_TRE"; exit 1
 fi
 echo "small_object_tail_call_smoke: PASS"

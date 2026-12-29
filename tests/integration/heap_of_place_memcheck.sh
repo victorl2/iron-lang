@@ -16,14 +16,15 @@
 #   heap_of_place/arena_*.iron  the same into an arena with
 #       allow_drop_skip: the arena does not drop the copy (6.6), so only a
 #       memory error counts, not what is left at exit.
-# map.iron, optional.iron and tuple.iron are not built with --debug, which
-# does not build a heap Map, optional or tuple (#2942). The values that cannot be copied
-# are heap_copy_shapes.iron in tests/compile_fail (E0286, E0328 in every
+# The values that cannot be copied are heap_copy_shapes.iron in tests/compile_fail (E0286, E0328 in every
 # mode).
 # Usage: heap_of_place_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "heap_of_place_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -32,15 +33,13 @@ trap 'rm -rf "${work}"' EXIT
 count=0
 for f in "${TESTS}"/integration/heap_of_place/*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
     leaks=(--leak-check=full --errors-for-leak-kinds=definite)
     case "${name}" in arena_*) leaks=(--leak-check=no) ;; esac
     flavors=("" "--release" "--debug" "--no-optimize")
-    # (a heap Map, optional or tuple does not build with --debug yet, #2942)
-    case "${name}" in map|optional|tuple) flavors=("" "--release" "--no-optimize") ;; esac
     for flavor in "${flavors[@]}"; do
         (cd "${work}" && "${IRONC}" build ${flavor} "${f}" -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${flavor:-default}): ${f}"; }

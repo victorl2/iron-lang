@@ -10,14 +10,14 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 353 in all. all_modules.iron sees the 25
+# Stubs with a declared summary: 355 in all. all_modules.iron sees the 27
 # outside raylib; raylib.iron sees raylib's 328 (callbacks, resource consumption,
-# and main-thread calls) and those 25 less the 4 of json,
+# and main-thread calls) and those 27 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-DECLARED_ALL=25
-DECLARED_RAYLIB=354
+DECLARED_ALL=27
+DECLARED_RAYLIB=356
 
 report() {
     local f="$1" out
@@ -46,6 +46,8 @@ expect "${rows}" "__Array.reduce"             "self>result, init>result, f>resul
 expect "${rows}" "__Array.forEach"            "calls(f)"
 expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
+expect "${rows}" "Channel.send_or_stop"   "value>self"
+expect "${rows}" "Channel.recv_or_stop"   "self>result"
 expect "${rows}" "Mutex.new"              "value>result"
 expect "${rows}" "Mutex.lock"             "self>result, result>self"
 expect "${rows}" "MutexGuard.get"         "self>result"

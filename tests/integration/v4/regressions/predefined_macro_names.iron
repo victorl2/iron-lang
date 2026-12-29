@@ -1,0 +1,91 @@
+-- section: 5-functions
+-- A name of the program that the C compiler or a header of the generated C
+-- defines as a macro (`linux`, `unix`, `INT32_MAX`) is an ordinary name
+-- (#2523): a field spelled `unix` expanded to `1` in the C and did not
+-- compile. A build with --debug keeps the names of locals and parameters.
+
+interface Clock {
+    readonly func unix() -> Int
+}
+
+object Stamp impl Clock {
+    val linux: Int
+    val i386: Int
+    val WIN32: Int
+    val INT32_MAX: Int
+    val SIZE_MAX: Int
+    val ATOMIC_FLAG_INIT: Int
+    val atomic_init: func(Int) -> Int
+    val TARGET_OS_MAC: String
+
+    readonly func unix() -> Int { return self.linux + self.i386 }
+}
+
+object Epoch {
+    var unix: Int
+    init(unix: Int) { self.unix = unix }
+    init linux(linux: Int) { self.unix = linux * 2 }
+    func WIN64(unix: Int) { self.unix += unix }
+}
+
+object WINNT {
+    var unix: Epoch
+    init() { self.unix = Epoch(8) }
+}
+
+enum System {
+    WIN64(Int, String),
+    TARGET_OS_LINUX,
+}
+
+enum Plain { INT64_MIN, INT16_MAX }
+
+val UINT8_MAX = 255
+var WIN32 = 1
+
+func unix(linux: Int) -> Int { return linux + 1 }
+
+func generic[T](unix: T) -> T { return unix }
+
+func swap(var linux: Int, unix: Int) { linux = unix }
+
+func named(s: System) -> String {
+    match s {
+        System.WIN64(linux, i386) -> { return "{linux} {i386}" }
+        System.TARGET_OS_LINUX -> { return "none" }
+    }
+}
+
+func main() {
+    val s = Stamp(1, 2, 3, 4, 5, 6, func(unix: Int) -> Int { return unix * 10 }, "mac")
+    println("{s.unix()} {s.linux} {s.i386} {s.WIN32} {s.INT32_MAX} {s.SIZE_MAX} {s.ATOMIC_FLAG_INIT}")
+    println("{s.atomic_init(7)} {s.TARGET_OS_MAC}")
+    val c: Clock = s
+    println("{c.unix()}")
+
+    var e = Epoch.linux(5)
+    e.WIN64(3)
+    e.unix += 1
+    println("{e.unix}")
+    var w = WINNT()
+    w.unix.unix = 9
+    println("{w.unix.unix}")
+
+    println("{named(System.WIN64(4, "x"))} {named(System.TARGET_OS_LINUX)}")
+    val p = Plain.INT16_MAX
+    println("{p == Plain.INT64_MIN} {UINT8_MAX} {WIN32}")
+    WIN32 = 2
+
+    var linux = unix(1)
+    swap(linux, 40)
+    val i386 = func(WINT_MAX: Int) -> Int {
+        linux += 1
+        return linux + WINT_MAX
+    }
+    println("{i386(1)} {linux} {generic(WIN32)}")
+    for SIZE_MAX in range(2) { print("{SIZE_MAX} ") }
+    val (WINNT_, INT8_MAX) = (1, 2)
+    println("{WINNT_ + INT8_MAX}")
+    val t = spawn("t") { return linux + 1 }
+    println("{await t}")
+}

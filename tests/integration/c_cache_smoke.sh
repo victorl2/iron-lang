@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The C object cache of native builds (src/cli/cc_cache.h), through the
-# real CLI: a second build reuses every object; --release, --debug and
-# IRON_CFLAGS key their own entries; a changed runtime source or header is
+# real CLI: a second build reuses every object; --release, whose C flags are
+# those of a default build, reuses them too; --debug and IRON_CFLAGS key
+# their own entries; a changed runtime source or header is
 # recompiled; IRON_NO_C_CACHE=1 and --no-c-cache compile everything from
 # source and leave the cache alone; an unusable cache directory falls back
 # to compiling; parallel builds on a cold cache all succeed. Every build
@@ -15,7 +16,7 @@ SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX}"' EXIT
 cd "${SANDBOX}"
 export IRON_CACHE_DIR="${SANDBOX}/cache"
-unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS
+unset IRON_NO_C_CACHE IRON_CFLAGS IRON_CC_FLAGS IRON_C_UNITS
 
 cat > hello.iron <<'IRON'
 func main() {
@@ -59,17 +60,15 @@ build warm --
 [ "$(dirs)" = 1 ] || fail "expected one cache directory, found $(dirs)"
 
 build release -- --release
-[ "${NOTE}" = "0 ${units}" ] || fail "--release must not reuse default objects: ${NOTE}"
-build release-warm -- --release
-[ "${NOTE}" = "${units} 0" ] || fail "--release warm: ${NOTE}"
+[ "${NOTE}" = "${units} 0" ] || fail "--release should reuse the default objects: ${NOTE}"
 # --debug compiles the program in the link command; the rest is cached.
 build debug -- --debug
-[ "${NOTE}" = "0 $((units - 1))" ] || fail "--debug must not reuse release or default objects: ${NOTE}"
+[ "${NOTE}" = "0 $((units - 1))" ] || fail "--debug must not reuse default objects: ${NOTE}"
 build debug-warm -- --debug
 [ "${NOTE}" = "$((units - 1)) 0" ] || fail "--debug warm: ${NOTE}"
 build cflags IRON_CFLAGS=-DIRON_C_CACHE_SMOKE=1 --
 [ "${NOTE}" = "0 ${units}" ] || fail "IRON_CFLAGS must key its own objects: ${NOTE}"
-[ "$(dirs)" = 4 ] || fail "expected four cache directories, found $(dirs)"
+[ "$(dirs)" = 3 ] || fail "expected three cache directories, found $(dirs)"
 
 # Opting out: nothing read or written.
 before=$(find "${IRON_CACHE_DIR}" -type f | wc -l)
@@ -86,17 +85,22 @@ build unusable IRON_CACHE_DIR="${SANDBOX}/not-a-dir/cache" --
 grep -q "C object cache unavailable" "${SANDBOX}/err.log" || fail "no note about the unusable cache"
 
 # A changed runtime source or header is recompiled. A copy of the library
-# directory keys its own entries (its paths are in the flags).
+# directory keys its own entries (its paths are in the flags). An object is
+# not kept when a file it reads changed less than a clock tick before its
+# compilation began (iron_cc_unchanged_since), so an edit is given a moment.
 mkdir lib
 cp -R "${SRC_DIR}/src/." lib/
+sleep 0.2
 build lib-cold IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "0 ${units}" ] || fail "library copy cold: ${NOTE}"
 build lib-warm IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "${units} 0" ] || fail "library copy warm: ${NOTE}"
 echo "/* changed */" >> lib/runtime/iron_fmt.c
+sleep 0.2
 build source-changed IRON_LIB_DIR="${SANDBOX}/lib" --
 [ "${NOTE}" = "$((units - 1)) 1" ] || fail "a changed runtime source should recompile only itself: ${NOTE}"
 echo "/* changed */" >> lib/runtime/iron_runtime.h
+sleep 0.2
 build header-changed IRON_LIB_DIR="${SANDBOX}/lib" --
 read -r reused compiled <<< "${NOTE}"
 [ "${compiled}" -gt 1 ] && [ "$((reused + compiled))" = "${units}" ] || fail "a changed header should recompile its includers: ${NOTE}"

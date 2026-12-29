@@ -1,0 +1,30 @@
+// B1: as loan_pair_field_freed. The write of the other field between the
+// free and the read says nothing of this one (#3309).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+object Pair {
+    var a: *P
+    var b: *P
+    init(a: *P, b: *P) {
+        self.a = a
+        self.b = b
+    }
+}
+//iron:borrow
+func main() {
+    val first = heap P(1)
+    val second = heap P(2)
+    var pair = Pair(second, second)
+    pair.a = first
+    free first
+    pair.b = second
+    println("{pair.a.hp}")
+    free second
+}

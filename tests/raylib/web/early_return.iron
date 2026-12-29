@@ -1,0 +1,38 @@
+-- Two ways out of the program: a `return` in the loop skips what follows it.
+import raylib
+
+var frames_seen = 0
+
+object Log {
+    val name: String
+
+    init(name: String) {
+        self.name = name
+    }
+
+    drop {
+        println("closed {self.name} after {frames_seen}")
+    }
+}
+
+func main() {
+    Window.init(64, 48, "return")
+    val log = Log("log")
+    var left = 3
+    while not Window.should_close() {
+        frames_seen += 1
+        left -= 1
+        for i in range(5) {
+            if i == 2 { continue }
+            if i > left { break }
+            println("{frames_seen}: {i}")
+        }
+        if left == 0 {
+            println("return from {log.name}")
+            return
+        }
+        Draw.begin()
+        Draw.end()
+    }
+    println("not reached")
+}

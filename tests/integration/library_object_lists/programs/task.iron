@@ -1,0 +1,5 @@
+func main() {
+    val t = spawn("rows") { return rows(1) }
+    val b = await t
+    println("{b.len()}")
+}

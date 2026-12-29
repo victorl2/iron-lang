@@ -1,0 +1,3 @@
+func main() {
+    println("{rows(1).len()} {total(rows(3))}")
+}

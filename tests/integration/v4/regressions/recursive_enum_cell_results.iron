@@ -1,0 +1,98 @@
+-- A function whose result becomes a child of a recursive value returns it in
+-- the child's cell (tests/lir/check_recursive_enum_cells.py). The function
+-- does the same whichever way it is called, with every kind of parameter,
+-- and what it owns is released once.
+
+enum Expr {
+    Zero,
+    Num(Int),
+    Name(String),
+    Add(Expr, Expr),
+    Neg(Expr),
+}
+
+func show(e: Expr) -> String {
+    match e {
+        Expr.Zero -> { return "0" }
+        Expr.Num(n) -> { return "{n}" }
+        Expr.Name(s) -> { return s.copy() }
+        Expr.Add(a, b) -> { return "({show(a)} + {show(b)})" }
+        Expr.Neg(a) -> { return "-{show(a)}" }
+    }
+}
+
+-- Every way out: a variant without payload, plain and owned payloads, and
+-- children that are calls.
+func tree(depth: Int, name: String) -> Expr {
+    if depth < 0 { return Expr.Zero }
+    if depth == 0 { return Expr.Name("{name}{depth}") }
+    if depth == 1 { return Expr.Num(depth) }
+    return Expr.Add(tree(depth - 1, "{name}l"), Expr.Neg(tree(depth - 3, name)))
+}
+
+-- A list read, a list written, a number written, and a deferred statement.
+func parse(tokens: [String], var seen: [Int], var at: Int) -> Expr {
+    defer { seen.push(at) }
+    if at >= tokens.len() { return Expr.Zero }
+    val token = tokens[at].copy()
+    at += 1
+    if token == "+" { return Expr.Add(parse(tokens, seen, at), parse(tokens, seen, at)) }
+    if token == "-" { return Expr.Neg(parse(tokens, seen, at)) }
+    return Expr.Name(token)
+}
+
+-- Two functions that call each other.
+func even(n: Int) -> Expr {
+    if n == 0 { return Expr.Zero }
+    return Expr.Neg(odd(n - 1))
+}
+
+func odd(n: Int) -> Expr {
+    if n == 0 { return Expr.Num(1) }
+    return Expr.Neg(even(n - 1))
+}
+
+object Maker {
+    var made: Int
+    init() { self.made = 0 }
+    func leaf() -> Expr {
+        self.made += 1
+        return Expr.Num(self.made)
+    }
+    func pair() -> Expr {
+        return Expr.Add(self.leaf(), self.leaf())
+    }
+}
+
+func apply(f: func(Int) -> Expr, n: Int) -> Expr {
+    return Expr.Neg(f(n))
+}
+
+func main() {
+    println(show(tree(4, "x")))
+    val kept = tree(3, "y")
+    println(show(kept))
+
+    var seen: [Int] = []
+    var at = 0
+    val tokens = ["+", "-", "a", "+", "b", "-", "c"]
+    println(show(parse(tokens, seen, at)))
+    println("{at} {seen.len()} {seen[0]} {seen[seen.len() - 1]}")
+    println(show(Expr.Add(parse(tokens, seen, at), Expr.Zero)))
+
+    println(show(even(3)))
+    println(show(Expr.Neg(odd(2))))
+
+    var maker = Maker()
+    println(show(maker.pair()))
+    println(show(maker.leaf()))
+    println("{maker.made}")
+
+    println(show(apply(even, 1)))
+    var total = 0
+    for i in range(200) {
+        val e = Expr.Add(tree(i % 5, "t"), even(i % 4))
+        total += show(e).len()
+    }
+    println("{total}")
+}

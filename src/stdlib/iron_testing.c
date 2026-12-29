@@ -1,12 +1,17 @@
-/* iron_testing.c: the generated input of `test` blocks. See iron_testing.h
- * for how the test runner names a case, and testing.iron for the values. */
+/* iron_testing.c: the generated input of `test` blocks, and the regions of
+ * `iron test --allocations`. See iron_testing.h for how the test runner
+ * names a case, and testing.iron for the values. */
 
 #include "iron_testing.h"
+
+#include "runtime/iron_spin.h"
+#include "util/os.h"   /* clock_gettime on Windows */
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -348,3 +353,93 @@ int64_t Iron_testingnative_pick_begin(int64_t count) {
     }
     return i;
 }
+
+/* ── Regions of `iron test --allocations` ────────────────────────────── */
+
+#ifdef IRON_COUNT_ALLOCATIONS
+
+void Iron_testingnative_region_begin(Iron_String name) { iron_alloc_region_begin(iron_string_cstr(&name)); }
+void Iron_testingnative_region_end(Iron_String name) { iron_alloc_region_end(iron_string_cstr(&name)); }
+
+#else
+
+/* The build without counters is run a second time for the time of each
+ * region, and does nothing here in an ordinary run. The clock is read last
+ * at the start of a pass and first at its end. */
+enum { MAX_REGIONS = 32, MAX_OPEN = 16 };
+static struct { char name[96]; uint64_t passes, counted, total, least; } s_timed[MAX_REGIONS];
+static int         s_ntimed;
+static iron_spin_t s_times_lock = IRON_SPIN_INIT;
+static _Thread_local struct { int region; uint64_t start; } t_open[MAX_OPEN];
+static _Thread_local int t_nopen;
+
+static uint64_t clock_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+static uint64_t warmup(void) {
+    const char *n = getenv("IRON_TEST_WARMUP");
+    return n && *n ? strtoull(n, NULL, 10) : 1;
+}
+
+static void write_times(void) {
+    FILE *f = fopen(getenv("IRON_TEST_TIMES"), "w");
+    if (!f) return;
+    for (int r = 0; r < s_ntimed; r++) {
+        if (s_timed[r].counted == 0) continue;
+        fprintf(f, "time of region \"%s\", from a run without the counters: %.3f us a pass, the fastest %.3f us\n",
+                s_timed[r].name, (double)s_timed[r].total / (double)s_timed[r].counted / 1e3,
+                (double)s_timed[r].least / 1e3);
+    }
+    fclose(f);
+}
+
+static bool timing(void) {
+    static _Atomic int s_on;       /* 0: not asked yet, 1: no, 2: yes */
+    int on = atomic_load_explicit(&s_on, memory_order_acquire);
+    if (on == 0) {
+        iron_spin_lock(&s_times_lock);
+        on = atomic_load(&s_on);
+        if (on == 0) {
+            const char *path = getenv("IRON_TEST_TIMES");
+            on = path && *path ? 2 : 1;
+            if (on == 2) atexit(write_times);
+            atomic_store_explicit(&s_on, on, memory_order_release);
+        }
+        iron_spin_unlock(&s_times_lock);
+    }
+    return on == 2;
+}
+
+void Iron_testingnative_region_begin(Iron_String name) {
+    if (!timing()) return;
+    char key[sizeof(s_timed[0].name)];
+    snprintf(key, sizeof(key), "%s", iron_string_cstr(&name));
+    int r = 0;
+    iron_spin_lock(&s_times_lock);
+    while (r < s_ntimed && strcmp(s_timed[r].name, key) != 0) r++;
+    if (r == s_ntimed && r < MAX_REGIONS) memcpy(s_timed[s_ntimed++].name, key, sizeof(key));
+    iron_spin_unlock(&s_times_lock);
+    if (r == MAX_REGIONS || t_nopen == MAX_OPEN) return;   /* the run with the counters has said so */
+    t_open[t_nopen].region = r;
+    t_open[t_nopen++].start = clock_ns();
+}
+
+void Iron_testingnative_region_end(Iron_String name) {
+    (void)name;
+    if (!timing()) return;
+    uint64_t now = clock_ns();
+    if (t_nopen == 0) return;
+    int r = t_open[--t_nopen].region;
+    uint64_t took = now - t_open[t_nopen].start;
+    iron_spin_lock(&s_times_lock);
+    if (++s_timed[r].passes > warmup()) {
+        if (s_timed[r].counted++ == 0 || took < s_timed[r].least) s_timed[r].least = took;
+        s_timed[r].total += took;
+    }
+    iron_spin_unlock(&s_times_lock);
+}
+
+#endif

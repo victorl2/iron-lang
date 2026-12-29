@@ -1,0 +1,6 @@
+-- free() leaves the list empty, so a `val` list has none (#2345).
+func main() {
+    val xs = [1, 2, 3]
+    xs.free() // E0235
+    println("{xs.len()}")
+}

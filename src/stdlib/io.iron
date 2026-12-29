@@ -18,6 +18,28 @@ object FileInfo {
     val modified_unix: Int
 }
 
+-- How much of a replacement by IO.replace_file is on the device.
+enum ReplaceSync {
+    -- The contents and the entry of the directory: after a power failure
+    -- the path has the new contents.
+    Complete,
+    -- The contents, but not surely the entry: the system has no way to
+    -- sync a directory (Windows, some file systems). After a power failure
+    -- the path has the new contents or the old ones, whole.
+    ContentsOnly,
+}
+
+-- Why IO.replace_file failed, and what the path has now.
+enum ReplaceError {
+    -- Nothing was replaced: the path is as it was before the call.
+    NotReplaced(IOError),
+    -- The path was replaced (or the system can no longer say), but the
+    -- replacement is not known to be on the device. A program that reads
+    -- the path finds the new contents; after a power failure it finds the
+    -- new contents or the old ones, whole.
+    Uncertain(IOError),
+}
+
 patch object IO {
     -- The whole file as one String, with its exact bytes (a String holds
     -- any bytes, so the same call reads text and binary files).
@@ -89,6 +111,23 @@ patch object IO {
             return Result.Err(__io_error(source))
         }
         return Result.Ok()
+    }
+
+    -- Replaces the file at `path` with one that holds `content`, creating
+    -- it when it does not exist, so that a crash or a power failure at any
+    -- moment leaves the old contents or the new, whole. In order: a new
+    -- file with a name of its own (".iron-replace-...") in the directory of
+    -- `path`, all of `content`, a sync of it, an atomic replacement, a sync
+    -- of the directory. Never a copy, and never a file of another device.
+    -- One call replaces one file: a program whose checkpoint names other
+    -- files makes those durable first.
+    static func replace_file(path: String, content: String) -> Result[ReplaceSync, ReplaceError] {
+        return match IO._replace(path, content) {
+            0 -> Result.Ok(ReplaceSync.Complete)
+            1 -> Result.Ok(ReplaceSync.ContentsOnly)
+            2 -> Result.Err(ReplaceError.NotReplaced(__io_error(path)))
+            else -> Result.Err(ReplaceError.Uncertain(__io_error(path)))
+        }
     }
 
     -- Whether the path names something, and whether that is a directory.
@@ -166,6 +205,7 @@ patch object IO {
     static func _copy(source: String, destination: String, overwrite: Bool) -> Int {}
     static func _move(source: String, destination: String, overwrite: Bool) -> Int {}
     static func _error_on_destination() -> Bool {}
+    static func _replace(path: String, content: String) -> Int {}
     static func _info(path: String) -> FileInfo {}
     static func _create_dir(path: String) -> Int {}
     static func _delete(path: String) -> Int {}

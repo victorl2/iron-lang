@@ -1,0 +1,62 @@
+-- The element of the round left its array by value and lies behind a handle
+-- (#3234). Under the call other owners of such objects are replaced, and so
+-- is one of the two handles that share it: nothing stops.
+nocopy object Conn {
+    var open: Bool
+    var name: Int
+    init(i: Int) {
+        self.open = true
+        self.name = i
+    }
+}
+interface Named { readonly func nm() -> Int }
+object H {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+object R impl Named {
+    var xs: [H; 2]
+    init(i: Int) { self.xs = [H(i), H(i + 1)] }
+    readonly func nm() -> Int { return self.xs[0].c.name }
+}
+object Plain impl Named {
+    val n: Int
+    readonly func nm() -> Int { return self.n }
+}
+var rs: [R] = [R(10), R(20)]
+var one: shared R = shared R(30)
+var two: shared R = shared R(40)
+var lists: [[R]] = [[R(50)], [R(60)]]
+var m: Map[Int, R] = Map()
+var box: Box[R] = Box(R(70))
+var named: Named = R(80)
+var row: [Named] = [R(81), Plain(1)]
+var maybe: shared R? = null
+func use(p: H, f: func() -> Void) -> Int {
+    f()
+    return p.c.name
+}
+func others() {
+    two = shared R(41)
+    lists[0] = [R(51), R(52)]
+    lists = [[R(53)]]
+    m.put(1, R(91))
+    m.put(1, R(92))
+    box = Box(R(71))
+    named = Plain(82)
+    named = R(83)
+    row[0] = R(84)
+    row[1] = R(85)
+    row = [R(86)]
+    maybe = shared R(87)
+    maybe = null
+}
+func main() {
+    for x in rs[0].xs {
+        one = shared rs.remove(0)
+        two = one
+        println("{use(x, func() { others() })} {one.xs[0].c.name} {two.xs[0].c.name}")
+        break
+    }
+    println("{lists.len()} {lists[0][0].nm()} {named.nm()} {row[0].nm()}")
+}

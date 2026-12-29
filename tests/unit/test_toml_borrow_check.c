@@ -232,6 +232,42 @@ void test_the_borrow_table(void) {
     }
 }
 
+/* [vendor.NAME]: the program's limit on a vendored library (#3275). */
+void test_the_vendor_tables(void) {
+    IronProject *p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
+    TEST_ASSERT_EQUAL_INT(0, p->vendor_count);
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    p = parse_manifest("[package]\nname = \"x\"\nversion = \"0.1.0\"\n[vendor.csv]\n"
+                       "caps = \"none\"\n[vendor.\"my.lib\"]\ncaps = \"io net\"\n");
+    TEST_ASSERT_NULL(p->error);
+    TEST_ASSERT_EQUAL_INT(2, p->vendor_count);
+    TEST_ASSERT_EQUAL_STRING("csv", p->vendor[0].name);
+    TEST_ASSERT_EQUAL_STRING("none", p->vendor[0].caps);
+    TEST_ASSERT_EQUAL_INT(4, p->vendor[0].line);
+    TEST_ASSERT_EQUAL_STRING("my.lib", p->vendor[1].name);
+    TEST_ASSERT_EQUAL_STRING("io net", p->vendor[1].caps);
+    TEST_ASSERT_NULL(p->caps); /* not the package's */
+    iron_toml_free(p);
+    unlink(g_tmp_path);
+    static const char *const bad[] = {
+        "[vendor]\ncaps = \"none\"", "[vendor.]\ncaps = \"none\"",
+        "[vendor.a/b]\ncaps = \"none\"", "[vendor.\"..\"]\ncaps = \"none\"",
+        "[vendor.\"a]\ncaps = \"none\"", "[vendor.a.b]\ncaps = \"none\"",
+        "[vendor.a]", "[vendor.a]\ncaps = \"disk\"", "[vendor.a]\ncaps = \"\"",
+        "[vendor.a]\ncaps = \"io\"\ncaps = \"all\"", "[vendor.a]\nversion = \"1\"",
+        "[vendor.a]\ncaps = \"io\"\n[vendor.a]\ncaps = \"all\"",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char src[256];
+        snprintf(src, sizeof(src), "[package]\nname = \"x\"\nversion = \"0.1.0\"\n%s\n", bad[i]);
+        p = parse_manifest(src);
+        TEST_ASSERT_NOT_NULL_MESSAGE(p->error, bad[i]);
+        iron_toml_free(p);
+        unlink(g_tmp_path);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_absent_is_null);
@@ -241,6 +277,7 @@ int main(void) {
     RUN_TEST(test_key_outside_package_is_an_error);
     RUN_TEST(test_unknown_names_are_errors);
     RUN_TEST(test_known_names_are_accepted);
+    RUN_TEST(test_the_vendor_tables);
     RUN_TEST(test_elide_checks_values);
     RUN_TEST(test_warnings_as_errors_values);
     return UNITY_END();

@@ -1,0 +1,11 @@
+-- #2496: the same through a checked pointer, with a method the value has.
+-- A null check of the pointer says nothing about the optional.
+object P {
+    val n: Int
+    readonly func get() -> Int { return self.n }
+}
+func read(q: *P?) { q.get() }
+func main() {
+    val p: P? = P(1)
+    read(p)
+}

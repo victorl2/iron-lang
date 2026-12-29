@@ -26,7 +26,7 @@ func main() {
                 Result.Ok(_) -> { errors = errors + " ok" }
                 Result.Err(e) -> { errors = errors + " " + cause(e) }
             }
-            val s = HttpConnection.send_response(acc, Http.text_response(400, "rejected"), 5000)
+            val _ = HttpConnection.send_response(acc, Http.text_response(400, "rejected"), 5000)
             HttpConnection.close(acc)
         }
         return errors
@@ -38,7 +38,7 @@ func main() {
     ]
     for req in requests {
         val sock = Net.tcp_dial("127.0.0.1", port, 5000).expect("dial")
-        val written = TcpSocket.write(sock, req, 5000)
+        val _ = TcpSocket.write(sock, req, 5000)
         var got = ""
         var reading = true
         while reading {

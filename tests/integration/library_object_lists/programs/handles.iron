@@ -1,0 +1,4 @@
+func main() {
+    val b = handles(1)
+    println("{b[0].xs[0]}")
+}

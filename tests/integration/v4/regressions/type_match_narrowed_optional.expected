@@ -1,0 +1,26 @@
+dot 3
+dot again 3
+named n! 4
+other 4
+drop n!
+none
+drop n!
+3 4 -1
+changed 4
+drop from dot!
+true
+lambda dot 3
+lambda named n!
+drop n!
+loop dot 3
+loop none
+loop named n!
+while dot 3
+while named n!
+drop n!
+drop n!
+plain dot 3
+plain other
+value 3
+global dot 3
+end

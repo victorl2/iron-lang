@@ -1,0 +1,92 @@
+import encoding
+
+// Layout: id (2 bytes, big-endian), name length (1 byte), the name as
+// UTF-8, and a checksum byte: the sum of all bytes before it, modulo 256.
+enum RecordError {
+    IdOutOfRange(Int),
+    NameTooLong(Int),
+    TooShort,
+    TooLong,
+    BadChecksum,
+}
+
+object Record {
+    val id: Int
+    val name: String
+}
+
+func encode(r: Record) -> Result[String, RecordError] {
+    if r.id < 0 or r.id > 65535 { return Result.Err(RecordError.IdOutOfRange(r.id)) }
+    val name_len = r.name.byte_len()
+    if name_len > 255 { return Result.Err(RecordError.NameTooLong(name_len)) }
+    var bytes: [Int] = []
+    bytes.push((r.id >> 8) & 255)
+    bytes.push(r.id & 255)
+    bytes.push(name_len)
+    for i in range(name_len) { bytes.push(r.name.byte_at(i)) }
+    var sum = 0
+    for b in bytes { sum = (sum + b) % 256 }
+    bytes.push(sum)
+    var out = ""
+    for b in bytes { out += String.from_byte(b) }
+    return Result.Ok(out)
+}
+
+func decode(data: String) -> Result[Record, RecordError] {
+    if data.byte_len() < 4 { return Result.Err(RecordError.TooShort) }
+    val name_len = data.byte_at(2)
+    val size = 3 + name_len + 1
+    if data.byte_len() < size { return Result.Err(RecordError.TooShort) }
+    if data.byte_len() > size { return Result.Err(RecordError.TooLong) }
+    var sum = 0
+    for i in range(size - 1) { sum = (sum + data.byte_at(i)) % 256 }
+    if sum != data.byte_at(size - 1) { return Result.Err(RecordError.BadChecksum) }
+    val id = data.byte_at(0) * 256 + data.byte_at(1)
+    return Result.Ok(Record(id, data.byte_slice(3, 3 + name_len)))
+}
+
+func describe(e: RecordError) -> String {
+    return match e {
+        RecordError.IdOutOfRange(id) -> "id out of range: {id}"
+        RecordError.NameTooLong(n) -> "name too long: {n} bytes"
+        RecordError.TooShort -> "too short"
+        RecordError.TooLong -> "too long"
+        RecordError.BadChecksum -> "bad checksum"
+    }
+}
+
+func show_decoded(data: String) {
+    match decode(data) {
+        Result.Ok(r) -> println("{r.id} {r.name}")
+        Result.Err(e) -> println(describe(e))
+    }
+}
+
+func hex_bytes(data: String) -> String {
+    var parts: [String] = []
+    for i in range(data.byte_len()) {
+        parts.push(Hex.encode(String.from_byte(data.byte_at(i))))
+    }
+    return " ".join(parts)
+}
+
+func run() -> Result[Void, RecordError] {
+    val data = try encode(Record(513, "née"))
+    println(hex_bytes(data))
+    show_decoded(data)
+
+    val k = data.byte_len() - 3
+    val changed = String.from_byte((data.byte_at(k) + 1) % 256)
+    val broken = data.byte_slice(0, k) + changed + data.byte_slice(k + 1, data.byte_len())
+    show_decoded(broken)
+
+    show_decoded(data.byte_slice(0, 3))
+    return Result.Ok()
+}
+
+func main() {
+    match run() {
+        Result.Ok(_) -> return
+        Result.Err(e) -> println(describe(e))
+    }
+}

@@ -1,0 +1,65 @@
+// A queue of fixed capacity on a ring buffer. The slots are created as
+// the queue first fills; after that, `head` and `count` move around them.
+object Queue[T] {
+    val capacity: Int
+    var slots: [T]
+    var head: Int
+    var count: Int
+
+    init(capacity: Int) {
+        assert(capacity > 0, "a queue needs room for one value")
+        self.capacity = capacity
+        self.slots = []
+        self.head = 0
+        self.count = 0
+    }
+
+    // Gives false, and keeps nothing, when the queue is full.
+    func push(v: T) -> Bool {
+        if self.count == self.capacity { return false }
+        val tail = (self.head + self.count) % self.capacity
+        if tail == self.slots.len() {
+            self.slots.push(v.copy())
+        } else {
+            self.slots[tail] = v.copy()
+        }
+        self.count += 1
+        return true
+    }
+
+    func pop() -> T? {
+        if self.count == 0 { return null }
+        val v = self.slots[self.head].copy()
+        self.head = (self.head + 1) % self.capacity
+        self.count -= 1
+        return v
+    }
+
+    readonly func len() -> Int {
+        return self.count
+    }
+}
+
+func show_int(v: Int?) -> String {
+    if v == null { return "none" }
+    return "{v}"
+}
+
+func show_text(v: String?) -> String {
+    if v == null { return "none" }
+    return v
+}
+
+func main() {
+    var numbers = Queue[Int](3)
+    for n in [1, 2, 3, 4] { println("{numbers.push(n)}") }
+    println(show_int(numbers.pop()))
+    println(show_int(numbers.pop()))
+    println("{numbers.push(5)}")
+    while numbers.len() > 0 { println(show_int(numbers.pop())) }
+
+    var words = Queue[String](1)
+    println("{words.push("a")}")
+    println(show_text(words.pop()))
+    println(show_text(words.pop()))
+}

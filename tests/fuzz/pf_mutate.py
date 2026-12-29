@@ -25,6 +25,11 @@ Mutations (one to three per mutant):
     names         shadow a binding (`val x = ...` again in the block),
                   misplace a keyword (return, break, continue, defer,
                   spawn, await, else, match, free, leak) at a statement
+
+What such a mutant should do is not known. The other half of this file,
+`known_mutant`, makes the mutations whose outcome is: a program marked by
+its generator (pf_mutpair.py, #3342) says where, and pf_mutpair.py checks
+that each mutant is refused, stops or fails its test.
 """
 import os
 import random
@@ -282,6 +287,67 @@ def mutant(src, r):
     return out
 
 
+# ---------------------------------------------- mutations with a known outcome
+#
+# A mark is a comment `//@WORD` at the end of a line, or alone on it:
+#   //@free          (move_free) what ends the value; all such lines move
+#   //@to [if COND]  (move_free) the place they move to, under a condition
+#   //@guard         (invert_guard) the line whose `if` or `while` is inverted
+#   //@bound         (le_bound) the line whose ` < ` becomes ` <= `
+#   //@hash A -> B   (break_hash) the line where A becomes B
+#   //@keep          a line the pair is about: pf_mutpair.minimize keeps it
+
+MARK = re.compile(r'\s*//@(\w+)(?: (.*))?$')
+
+
+def marks(text):
+    """(line without its mark, mark, argument) of each line."""
+    out = []
+    for l in text.split('\n'):
+        m = MARK.search(l)
+        out.append((l[:m.start()], m.group(1), m.group(2)) if m else (l, None, None))
+    return out
+
+
+def strip_marks(text):
+    return '\n'.join(l for l, mark, _ in marks(text) if l.strip() or mark is None)
+
+
+def known_mutant(rule, text):
+    """The marked program with the mutation `rule` made in it."""
+    out, done = [], 0
+    rows = marks(text)
+    if rule == 'move_free':
+        moved = [l.strip() for l, mark, _ in rows if mark == 'free']
+        for (l, mark, arg), raw in zip(rows, text.split('\n')):
+            if mark == 'free':
+                continue
+            if mark == 'to':
+                pad = re.match(r'\s*', raw).group(0)
+                if arg:
+                    out += [f'{pad}{arg} {{'] + [f'{pad}    {m}' for m in moved] + [pad + '}']
+                else:
+                    out += [pad + m for m in moved]
+                done += len(moved)
+                continue
+            out.append(l)
+    else:
+        for l, mark, arg in rows:
+            new = l
+            if rule == 'invert_guard' and mark == 'guard':
+                new = re.sub(r'\b(if|while) (.*) \{$', r'\1 not (\2) {', l)
+            elif rule == 'le_bound' and mark == 'bound':
+                new = l.replace(' < ', ' <= ', 1)
+            elif rule == 'break_hash' and mark == 'hash':
+                a, b = arg.split(' -> ')
+                new = l.replace(a, b, 1)
+            done += new != l
+            out.append(new)
+    if not done:
+        raise ValueError(f'{rule}: no mark in the program')
+    return '\n'.join(out)
+
+
 def classify(b, timed_out, log):
     """None when the ironc run is acceptable, else (kind, message)."""
     if timed_out:
@@ -328,7 +394,7 @@ def check_mutant(ironc, d, name, text):
     if bad or b.returncode != 0:
         return bad
     exe = program_executable(d, name)
-    b, to, log = run_ironc(ironc, ['build', src, '-o', exe], d)
+    b, to, log = run_ironc(ironc, ['build', '--borrow-check=off', src, '-o', exe], d)
     bad = classify(b, to, log)
     if bad or b.returncode != 0:
         return bad

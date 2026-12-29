@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--pointers] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -110,7 +110,9 @@ plain, with `--closures`, with `--parallel`, with `--turns` and in a
 default build.
 With `--elements` as well, the lists whose elements the turns of a
 parallel `for` use hold such objects, and each element is reached through
-`get`: the turn's own is `xs.get(q)`.
+`get`: the turn's own is `xs.get(q)`. With `--mapped` too (#2575) each of
+those lists is the value of a map, `xs.get(0).get(q)`; the trees and the
+documented verdicts are the ones without it.
 
 With `--objects` every `var` of a program holds an object, or an
 interface value, instead of an `Int` (#1829), and is written and read the
@@ -218,9 +220,17 @@ with `--default` the result is one more:
             do not race and that the rule of such a build (manual 6.9.8)
             accepts. Always a failure.
 
-With `--default` the program is built as conventional code is: `main` has
-no `//iron:borrow` and the check is `ironc check` with no `--borrow-check`
-(#2216). Such a build compares the turns of a parallel `for` and reports
+With `--owned` (#3284) a list global is declared whose elements the turns
+of a parallel `for` each write their own of, in `main` or in a function,
+beside one or more other uses of the list: by the turns, by a task that
+may run at the same time, by the first thread; by name, through a
+function, and through a parameter the list is lent for, which a task of
+the function may read under that name. `suite` runs it plain, with
+`--turns --parallel` and with `--wrapped --parallel`.
+
+With `--default` the program is checked as a build without the checker
+does: `main` has no `//iron:borrow` and the check is `ironc check
+--borrow-check=off` (#2216). Such a build compares the turns of a parallel `for` and reports
 `E0208`; the other thread checks are those of the checked modes. So only
 a race between two turns of one loop counts (a task a turn starts is in
 the turn): accepted with one is `MISSED`, except where only a check of
@@ -1509,6 +1519,70 @@ def turn_globals(prog, seed):
     return tags
 
 
+def owned_turns(prog, seed):
+    """The writing `--owned` (#3284): a list global of which the turns of
+    a parallel `for` write their own elements, in `main` or in a function,
+    beside other uses of the list: by the turns themselves, by a task that
+    may run at the same time, by the first thread, by name, through a
+    function, and as a parameter the list is lent for. In most trees
+    nothing else is left, so that the one use decides. Drawn from a stream
+    of its own. Returns the tags of what was added."""
+    r = random.Random(seed * 86028121 + 3284)
+    tags = {'owned'}
+    name = 'ox1'
+    reads, writes = ['first', 'len', 'sum', 'at'], ['put', 'sort', 'ownfn']
+
+    def loop():
+        if r.random() < 0.35:
+            tags.add('owned_in_function')
+            return ('tg', 'fill', name, 'w')
+        inner = [('tg', 'own', name, 'w') for _ in range(r.choice([1, 1, 2]))]
+        if r.random() < 0.3:
+            how = r.choice(reads + writes)
+            tags.add('owned_turn_' + how)
+            inner.insert(r.randint(0, len(inner)), ('tg', how, name, 'r' if how in reads else 'w'))
+        if r.random() < 0.1:
+            tags.add('owned_nested')
+            return ('pfor', [('pfor', inner)])
+        return ('pfor', inner)
+
+    def use():
+        how = r.choice(reads + reads + ['put', 'sort'])
+        return ('tg', how, name, 'r' if how in reads else 'w')
+
+    new = []
+    for i in range(r.randint(1, 3)):
+        what = r.choice(['alone', 'alone', 'first', 'task', 'task', 'two', 'beside', 'in_task'])
+        tags.add('owned_' + what)
+        if what == 'alone':
+            new.append(loop())
+        elif what == 'first':
+            new += r.sample([loop(), use()], 2)
+        elif what == 'task':
+            # awaited before the loop, or while it runs
+            seq = [('spawn', f'otask{i}', [use()]), loop(), ('await', f'otask{i}')]
+            if r.random() < 0.4:
+                seq = [seq[0], seq[2], seq[1]]
+            new += seq
+        elif what == 'two':
+            new += [('spawn', f'otask{i}', [('tg', 'fill', name, 'w')]), loop(),
+                    ('await', f'otask{i}')]
+        elif what == 'beside':
+            new.append(('tg', 'beside', name, 'w'))
+        else:
+            new += [('spawn', f'otask{i}', [loop()]), ('await', f'otask{i}')]
+    if r.random() < 0.7:
+        prog.body = new
+    else:
+        body = list(prog.body)
+        first = max([i for i, s in enumerate(body) if s[0] in ('decl', 'slots', 'gstore')] +
+                    [-1]) + 1
+        body[r.randint(first, len(body)):0] = new
+        prog.body = body
+    prog.turn_globals = list(prog.turn_globals) + [(name, 'tlist')]
+    return tags
+
+
 def pointer_turns(prog, seed):
     """The writing `--pointers` (#2329): lists of their own that a turn
     reaches under a second name made before the loop. A
@@ -1597,6 +1671,9 @@ def generate(seed, handles=False, closures=False, globals_=False, blocks=False, 
     # no other writing rewrites its statements.
     if os.environ.get('THREAD_FUZZ_TURNS') == '1':
         g.tags |= turn_globals(p, seed)
+    # `--owned` (#3284): the same.
+    if os.environ.get('THREAD_FUZZ_OWNED') == '1':
+        g.tags |= owned_turns(p, seed)
     if deep:
         g.tags.add('deep')
     p.tags = sorted(g.tags)
@@ -2254,7 +2331,7 @@ CASES = {
 
 def DEFAULT_BUILD():
     """`--default`: the program has no `//iron:borrow` and is checked with
-    no `--borrow-check`, as conventional code is built."""
+    `--borrow-check=off`: what a build without the checker rejects."""
     return os.environ.get('THREAD_FUZZ_DEFAULT') == '1'
 
 
@@ -2262,7 +2339,7 @@ def check(ironc, path):
     """'accept', 'reject', 'other' or 'ELIDE', and the first error line.
     'ELIDE': the check with the standard library bodies the program cannot
     reach left out (the default, #1288) says other than the whole one."""
-    mode = [] if DEFAULT_BUILD() else ['--borrow-check']
+    mode = ['--borrow-check=off' if DEFAULT_BUILD() else '--borrow-check=on']
     p = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
                        text=True, timeout=120)
     whole = subprocess.run([ironc, 'check'] + mode + [path], capture_output=True,
@@ -2388,7 +2465,8 @@ def shrink(ironc, outdir, name, prog, want):
 def _stem(handles, closures, globals_=False, blocks=False, values=False, deep=False,
           objects=False, unfollowed=False, places=False, parallel=False):
     return ('n' if DEFAULT_BUILD() else '') + \
-        ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
+        ('q' if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') + \
+        ('y' if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') + ('m' if tm.made() else '') + ('w' if tm.wrapped() else '') + ('l' if tm.started() else '') + \
         ('x' if os.environ.get('THREAD_FUZZ_TAKES') == '1' else '') + \
         ('e' if tm.lent() else '') + \
         ('s' if os.environ.get('THREAD_FUZZ_PROMISED') == '1' else '') + \
@@ -2463,9 +2541,12 @@ def run(ironc, outdir, seeds, jobs=1, reduce=False, quiet=False, handles=False, 
           (' in a lambda or a task' if parallel and tm.wrapped() else '') +
           (', globals the turns use through functions'
            if os.environ.get('THREAD_FUZZ_TURNS') == '1' else '') +
+          (', own elements of a global list'
+           if os.environ.get('THREAD_FUZZ_OWNED') == '1' else '') +
+          (', lists that a map holds' if tm.mapped() else '') +
           (', cells made by a function' if tm.made() else '') +
           (', tasks started by a lambda' if tm.started() else '') +
-          (', no marker and no --borrow-check' if DEFAULT_BUILD() else '') +
+          (', no marker and --borrow-check=off' if DEFAULT_BUILD() else '') +
           (' (shared handles): ' if handles else ': ') + ', '.join(f'{k} {v}' for k, v in sorted(tot.items())), flush=True)
     return results, tot
 
@@ -2516,13 +2597,13 @@ def cases(ironc, outdir, handles=False):
 # THREAD_FUZZ_* variables the group sets (every other one is unset while it
 # runs), the writing passed to `run`, the last seed (the first is 1) and what
 # fails the group. `plain`: a MISSED, ELIDE or loose program, or more than 20
-# `other`; `split`: those and a SPLIT; `unmarked` (no marker and no
-# `--borrow-check`, #2216): those of `plain` but loose, which the default
-# build is allowed. A new group goes at the end of this list; when
+# `other`; `split`: those and a SPLIT; `unmarked` (no marker and
+# `--borrow-check=off`, #2216): those of `plain` but loose, which a build
+# without the checker is allowed. A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
 SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
-             'TURNS', 'POINTERS', 'STARTED', 'LENT')
+             'TURNS', 'POINTERS', 'STARTED', 'LENT', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
     ((), {'handles': True}, 400, 'plain'),
@@ -2560,7 +2641,7 @@ SUITE = [
     (('VIEWS',), {}, 300, 'plain'),
     (('VIEWS',), {'parallel': True}, 300, 'plain'),
     (('VIEWS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
-    # #2216: the same programs with no marker and no `--borrow-check`.
+    # #2216: the same programs with no marker and `--borrow-check=off`.
     (('DEFAULT',), {'parallel': True}, 300, 'unmarked'),
     (('DEFAULT',), {'handles': True, 'parallel': True}, 300, 'unmarked'),
     # #2214: new objects made by a function.
@@ -2596,11 +2677,19 @@ SUITE = [
     # and the turn's own element of a list that lends its elements
     (('LENT', 'ELEMENTS'), {'parallel': True}, 300, 'plain'),
     (('LENT', 'ELEMENTS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #3284: a turn's own element of a list global, beside every other use.
+    (('OWNED',), {}, 400, 'plain'),
+    (('OWNED', 'TURNS'), {'parallel': True}, 300, 'plain'),
+    (('OWNED', 'WRAPPED'), {'parallel': True}, 200, 'plain'),
+    # #2575: a turn's own element of a list that is the value of a map.
+    (('LENT', 'ELEMENTS', 'MAPPED'), {'parallel': True}, 300, 'plain'),
+    (('LENT', 'ELEMENTS', 'MAPPED', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
 ]
 # A part of `suite` holds at most this many seeds: about 30 s on an
 # unsanitized Linux build and an estimated 400 s on the sanitized macOS job,
 # whose limit is 900 s (#2452).
 PART_SEEDS = 2000
+SUITE_ENV += ('MAPPED',)
 
 
 def group_name(group):
@@ -2700,6 +2789,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_TAKES'] = '1'
     if '--lent' in argv:
         os.environ['THREAD_FUZZ_LENT'] = '1'
+    if '--mapped' in argv:
+        os.environ['THREAD_FUZZ_MAPPED'] = '1'
     if '--promised' in argv:
         os.environ['THREAD_FUZZ_PROMISED'] = '1'
     if '--elements' in argv:
@@ -2715,6 +2806,8 @@ def main(argv):
         os.environ['THREAD_FUZZ_DEFAULT'] = '1'
     if '--turns' in argv:
         os.environ['THREAD_FUZZ_TURNS'] = '1'
+    if '--owned' in argv:
+        os.environ['THREAD_FUZZ_OWNED'] = '1'
     if '--made' in argv:
         os.environ['THREAD_FUZZ_MADE'] = '1'
     if '--wrapped' in argv:

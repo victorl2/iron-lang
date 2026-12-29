@@ -1,0 +1,11 @@
+-- B3 (#3167): a view of an array of fixed size in an element of a bounded
+-- vector, which a function that is called takes out.
+object Pair { val two: [Int; 2] }
+var g: [Pair; <=3] = [Pair([1, 2]), Pair([3, 4])]
+func change() { val last = g.pop() }
+//iron:borrow
+func main() {
+    val v = g[1].two.view()
+    change()
+    println("{v[0]}")
+}

@@ -2,7 +2,9 @@
 -- program (manual 7.1). Until then it reads the globals, so they are not
 -- released under it (#1929): main used to free them and the task read
 -- freed memory for the last moments of the process. The `drop` block of
--- a global does not run in that case.
+-- a global does not run in that case. One task is a job of the default
+-- pool; the other has a thread of its own, and its handle is in a global,
+-- since the end of a local handle waits for its task (#3296).
 import atomic
 
 object Journal {
@@ -15,6 +17,7 @@ object Journal {
 val journal = Journal("orders")
 val names = ["alpha-long-enough-to-be-on-the-heap", "beta-long-enough-to-be-on-the-heap"]
 val hits = AtomicInt.new(0)
+var kept: Task[Int]? = null
 
 func main() {
     val started = Channel[Int](1)
@@ -31,6 +34,7 @@ func main() {
         }
         return n
     }
+    kept = h.take()
     val one = started.recv()
     println("main ends after {one} with {names.len()} names")
 }

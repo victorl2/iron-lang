@@ -90,6 +90,13 @@ if Gestures.is_detected(Gesture.TAP) { }
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+```iron
+Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])
+if Gestures.is_detected(Gesture.TAP) { }
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L585) · [Input reference](/raylib/reference/input.html#gestures)
 
 ## System enums {#system-enums}
@@ -111,6 +118,13 @@ Window.init(800, 600, "vsynced")
 ```iron
 Window.set_config_flags([ConfigFlags.VSYNC_HINT, ConfigFlags.WINDOW_RESIZABLE])
 Window.init(800, 600, "vsynced").expect("Window.init")
+```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.VSYNC_HINT, ConfigFlags.WINDOW_RESIZABLE])
+Window.init(800, 600, "vsynced")
 ```
 <!-- /unreleased -->
 
@@ -252,6 +266,13 @@ val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
 val np = NPatchInfo(src, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
 -->
+
+<!-- unreleased -->
+```iron
+val src = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(src, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron

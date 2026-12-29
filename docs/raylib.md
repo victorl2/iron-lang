@@ -311,7 +311,7 @@ Audio.init()
 val bounce: Sound = Sound.load("tests/assets/bounce.wav")
 
 if Sound.is_valid(bounce) {
-    val played = Sound.play(bounce)
+    val _ = Sound.play(bounce)
 }
 
 Sound.unload(bounce)

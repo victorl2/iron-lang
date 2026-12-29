@@ -95,7 +95,7 @@ Iron_MlHandleResult   Iron_mlnative_cuda_memory_stat(int64_t device_type, int64_
 Iron_MlStatusResult   Iron_mlnative_cuda_reset_peak_memory_stats(int64_t device_type,
                                                                  int64_t device_index);
 Iron_MlStatusResult   Iron_mlnative_cuda_empty_cache(void);
-void                  Iron_mlnative_manual_seed(int64_t seed);
+Iron_MlStatusResult   Iron_mlnative_manual_seed(int64_t seed);
 Iron_String           Iron_mlnative_backend_kind(void);
 Iron_String           Iron_mlnative_backend_version(void);
 int64_t               Iron_mlnative_abi_version(void);

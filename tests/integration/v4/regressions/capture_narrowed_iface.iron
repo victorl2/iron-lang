@@ -1,0 +1,116 @@
+-- A lambda, a task or a parallel loop that captures a variable of interface
+-- type inside the block where `is` narrowed it (#2503). The environment has
+-- the narrowed type and was filled with the interface value, so the C did not
+-- compile. The capture is read through the narrowing.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Shape {
+    readonly func label() -> String
+    func retag(n: Int)
+}
+interface Sized { readonly func size() -> Int }
+object Dot impl Shape, Sized {
+    var tag: String
+    var xs: [String]
+    init(s: Int) { self.tag = name(s)  self.xs = ["x{s}"] }
+    readonly func label() -> String { return self.tag }
+    readonly func size() -> Int { return self.xs.len() }
+    func retag(n: Int) { self.tag = name(n) }
+}
+object Pt impl Shape {
+    val n: Int
+    readonly func label() -> String { return "pt {self.n}" }
+    func retag(n: Int) { }
+}
+object Str impl Shape {
+    var t: String
+    init(s: String) { self.t = s + " and a tail for the heap" }
+    readonly func label() -> String { return self.t }
+    func retag(n: Int) { }
+}
+nocopy object One impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func label() -> String { return "one {self.n}" }
+    func retag(n: Int) { self.n = n }
+}
+func run(f: func() -> Void) { f() }
+func show(s: Shape) { println("show {s.label()}") }
+func param(s: Shape) {
+    if s is Dot { run(func() { println(s.tag)  println(s.xs[0])  show(s)  println(s.label()) }) }
+    if s is One { run(func() { println("{s.n}") }) }
+    if s is Str { run(func() { println(s.t) }) }
+    if s is Pt {
+        run(func() {
+            run(func() { println("nested {s.n}") })
+            println("outer {s.n}")
+        })
+    }
+}
+func early(s: Shape) -> func() -> String {
+    if not (s is Str) { return func() -> String { return "no" } }
+    return func() -> String { return s.t }
+}
+func opt(s: Shape?) {
+    if s is Str { run(func() { println("opt {s.t}") }) }
+    if s != null {
+        run(func() { println("opt label {s.label()}") })
+        if s is Pt { run(func() { println("opt pt {s.n}") }) }
+    }
+}
+func other_interface(s: Shape) {
+    if s is Sized {
+        run(func() { println("size {s.size()}") })
+        if s is Dot { run(func() { println("dot {s.xs[0]} {s.size()}") }) }
+    }
+}
+func pair() -> (Int, Shape) { return (1, Pt(3)) }
+val g: Shape = Pt(9)
+func destructured() {
+    val (a, b) = pair()
+    if b is Pt { run(func() { println("pair {a} {b.n}") }) }
+}
+func global_value() {
+    if g is Pt { run(func() { println("global {g.n}") }) }
+}
+func used_as_the_interface() {
+    val c: Shape = Pt(2)
+    if c is Pt and c.n > 1 {
+        run(func() {
+            val d: Shape = c
+            println("{d.label()} {c.n}")
+        })
+    }
+}
+func main() {
+    val y: Shape = Dot(4)
+    if y is Dot { run(func() { println(y.tag) }) }
+    param(Dot(1))
+    param(One(2))
+    param(Str("s"))
+    param(Pt(3))
+    println(early(Str("early"))())
+    println(early(Pt(1))())
+    opt(Str("o"))
+    opt(Pt(6))
+    opt(null)
+    val xs: [Shape] = [Dot(7), Str("list"), Pt(8), One(9)]
+    var fs: [func() -> String] = []
+    for x in xs {
+        if x is Dot { run(func() { println("for {x.tag}") }) }
+        if x is Str { fs.push(func() -> String { return x.t }) }
+        if x is Pt {
+            val t = spawn("w") { return x.n * 2 }
+            val r = await t
+            println("{r}")
+            for i in range(2) parallel { if x.n + i > 100 { println("no") } }
+        }
+        if x is One { run(func() { println("one {x.n}") }) }
+    }
+    for f in fs { println(f()) }
+    run(func() { if y is Dot { println("inside {y.tag}") } else { println(y.label()) } })
+    other_interface(Dot(11))
+    other_interface(Pt(4))
+    destructured()
+    global_value()
+    used_as_the_interface()
+}

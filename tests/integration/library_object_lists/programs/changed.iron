@@ -1,0 +1,15 @@
+func main() {
+    var b = rows(1)
+    b.push(rows(5)[0].copy())
+    println("pushed")
+    b[0] = b[1].copy()
+    println("replaced")
+    bump(b)
+    println("bumped")
+    b.remove(0)
+    println("removed")
+    b = rows(8)
+    println("assigned")
+    b.clear()
+    println("cleared {b.len()}")
+}

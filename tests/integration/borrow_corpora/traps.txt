@@ -22,6 +22,7 @@ tests/integration/keep_move/stops/room_in_columns.iron | list-changed | E0377
 tests/integration/keep_move/stops/room_in_rows.iron | list-changed | E0377
 tests/integration/v4-fail/regressions/spawn_captured_list_mutation.iron | race | E0379
 tests/integration/v4-fail/regressions/spawn_reads_mutable_list.iron | race | E0379
+tests/integration/v4-fail/regressions/spawn_write_before_same_name.iron | race | E0379
 tests/integration/v4/10-tooling/boundary_debug_allocator_uaf.iron | stale | E0375
 tests/integration/v4/3.2-heap/panic_use_after_free.iron | stale | E0376
 tests/integration/v4/3.7-arena/panic_after_reset.iron | stale | E0376
@@ -84,6 +85,7 @@ tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_helper_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_parameter_store.iron | dangling | E0376
 tests/integration/v4/regressions/heap_capture_after_free.iron | stale | E0375
+tests/integration/v4/regressions/heap_list_element_to_pointer_grown_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/heap_mut_method_after_free.iron | stale | E0375
 tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376
@@ -98,6 +100,7 @@ tests/integration/v4/regressions/iface_list_elem_var_param_holder_object_grown.i
 tests/integration/v4/regressions/iface_list_elem_var_param_iface_method_outer_grown.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_elem_var_param_list_freed.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_elem_var_param_outer_grown.iron | list-changed | E0377
+tests/integration/v4/regressions/iface_list_free_in_loop.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_field_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
@@ -169,7 +172,7 @@ tests/integration/v4/regressions/ptr_iface_payload_nested.iron | stale | missed:
 tests/integration/v4/regressions/ptr_iface_payload_replaced.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_replaced_by_function.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_shared_holder.iron | stale | missed: checker-gap
-tests/integration/v4/regressions/ptr_iface_payload_task_reads.iron | stale | missed: needs-threads-rule
+tests/integration/v4/regressions/ptr_iface_payload_task_reads.iron | stale | E0379
 tests/integration/v4/regressions/ptr_iface_payload_view_callee.iron | stale | E0376
 tests/integration/v4/regressions/ptr_iface_payload_view_unbound.iron | stale | E0376
 tests/integration/v4/regressions/ptr_list_aos_auto_addr_kept.iron | stale | E0376

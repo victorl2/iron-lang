@@ -42,9 +42,7 @@
 # the same options. Three things differ from the published bundle:
 #   - the export tables are read from the SDK's import libraries, not from
 #     the DLLs of a Windows installation, so ucrtbase.lib carries the names
-#     the SDK declares rather than everything ucrtbase.dll exports, and a
-#     function comes from the DLL the SDK names for it (timeBeginPeriod
-#     from winmm, where a Windows installation's kernel32 exports it too);
+#     the SDK declares rather than everything ucrtbase.dll exports;
 #   - there is no OpenSSL (its Windows build needs nmake): the bundle has no
 #     iron_tls.lib, libssl.lib or libcrypto.lib, the manifest says
 #     `tls none`, and a program that imports http, websocket, crypto or
@@ -80,7 +78,7 @@
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
-    sed -n '2,81p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,77p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 target=$1 version=$2
@@ -220,7 +218,7 @@ sources=$(cd "$here" && ls src/util/stb_ds_impl.c src/util/arena.c src/util/strb
     src/runtime/iron_os.c \
     src/stdlib/iron_math.c src/stdlib/iron_io.c src/stdlib/iron_time.c src/stdlib/iron_log.c \
     src/stdlib/iron_hint.c src/stdlib/iron_net.c src/stdlib/iron_http.c src/stdlib/iron_websocket.c \
-    src/stdlib/iron_encoding.c src/stdlib/iron_json.c src/stdlib/iron_testing.c \
+    src/stdlib/iron_encoding.c src/stdlib/iron_json.c src/stdlib/iron_regex.c src/stdlib/iron_testing.c \
     src/stdlib/iron_compress.c src/stdlib/iron_compress_zstd.c src/stdlib/iron_compress_lz4.c \
     src/stdlib/iron_compress_zlib.c src/stdlib/iron_compress_inflate.c \
     src/stdlib/iron_compress_inftrees.c src/stdlib/iron_compress_inffast.c)
@@ -272,7 +270,8 @@ done
 
 # 3. Import libraries. Every symbol the runtime, OpenSSL and the entry point leave
 #    undefined, minus what the bundle itself defines, must be exported by
-#    one of the system DLLs; it goes into that DLL's .def file.
+#    one of the system DLLs; it goes into that DLL's .def file
+#    (scripts/rt/assign_imports.sh decides when several export it).
 echo "== import libraries"
 inputs=("$work"/objs/*.obj "$work"/tls/*.obj "$work"/raylib/*.obj "$dest/lib/iron_crt0.obj")
 [ -z "$ossl_prefix" ] || inputs+=("$dest/lib/libssl.lib" "$dest/lib/libcrypto.lib")
@@ -333,15 +332,8 @@ for d in $dlls; do
             if ($4 ~ /^\(forwarded/ || NF == 3) print $3; else print $4
         }' | sort -u > "$work/$d.exports"
 done
-: > "$work/unresolved.txt"
-for d in $dlls; do : > "$work/$d.syms"; done
-while read -r sym; do
-    found=
-    for d in $dlls; do
-        if grep -qxF "$sym" "$work/$d.exports"; then echo "$sym" >> "$work/$d.syms"; found=1; break; fi
-    done
-    [ -n "$found" ] || echo "$sym" >> "$work/unresolved.txt"
-done < "$work/needed.txt"
+# shellcheck disable=SC2086
+bash "$here/scripts/rt/assign_imports.sh" "$work" $dlls
 # Programs can declare C functions that no runtime object calls. Ship the
 # named UCRT exports as import stubs; lld extracts only referenced members.
 grep -E '^[A-Za-z_][A-Za-z0-9_]*$' "$work/ucrtbase.exports" >> "$work/ucrtbase.syms"

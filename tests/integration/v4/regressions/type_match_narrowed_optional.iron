@@ -1,0 +1,143 @@
+-- A type match on a binding of optional interface type that a null check
+-- narrowed (#2432): the subject is stored as the optional.
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    var n: Int
+    init(i: Int) { self.n = i }
+    readonly func area() -> Int { return self.n }
+}
+object Named impl Shape {
+    var name: String
+    var parts: [Int]
+    init(name: String) {
+        self.name = name + "!"
+        self.parts = [1, 2, 3, 4]
+    }
+    readonly func area() -> Int { return self.parts.len() }
+    drop { println("drop {self.name}") }
+}
+
+func make(k: Int) -> Shape? {
+    if k == 0 { return Dot(3) }
+    if k == 1 { return Named("n") }
+    return null
+}
+
+func local(k: Int) {
+    var s = make(k)
+    if s != null {
+        match s {
+            Dot(d) -> { println("dot {d.n}") }
+            Named(w) -> { println("named {w.name} {w.parts.len()}") }
+        }
+        match s {
+            Dot(d) -> { println("dot again {d.area()}") }
+            else -> { println("other {s.area()}") }
+        }
+    } else {
+        println("none")
+    }
+}
+
+func param(s: Shape?) -> Int {
+    if s == null { return -1 }
+    match s {
+        Dot(d) -> { return d.n }
+        Named(w) -> { return w.parts[3] }
+    }
+}
+
+func changed(var s: Shape?) {
+    if s != null {
+        match s {
+            Dot -> { s = Named("from dot") }
+            Named -> { s = null }
+        }
+    }
+}
+
+func run(f: func() -> Void) { f() }
+
+func captured(k: Int) {
+    val s = make(k)
+    if s != null {
+        run(func() {
+            match s {
+                Dot(d) -> { println("lambda dot {d.n}") }
+                Named(w) -> { println("lambda named {w.name}") }
+            }
+        })
+    }
+}
+
+func looped() {
+    val xs: [Shape?] = [make(0), null, make(1)]
+    for x in xs {
+        if x != null {
+            match x {
+                Dot(d) -> { println("loop dot {d.n}") }
+                Named(w) -> { println("loop named {w.name}") }
+            }
+        } else {
+            println("loop none")
+        }
+    }
+    var i = 0
+    while i < 3 {
+        val y = make(i)
+        i += 1
+        if y == null { continue }
+        match y {
+            Dot(d) -> { println("while dot {d.n}") }
+            Named(w) -> { println("while named {w.name}") }
+        }
+    }
+}
+
+func not_narrowed(k: Int) {
+    val s = make(k)
+    match s {
+        Dot(d) -> { println("plain dot {d.n}") }
+        else -> { println("plain other") }
+    }
+}
+
+val stored: Shape? = make(0)
+
+func value_match() {
+    val s = make(0)
+    if s != null {
+        val n = match s {
+            Dot(d) -> d.n
+            Named(w) -> w.parts.len()
+        }
+        println("value {n}")
+    }
+    if stored != null {
+        match stored {
+            Dot(d) -> { println("global dot {d.n}") }
+            Named(w) -> { println("global named {w.name}") }
+        }
+    }
+}
+
+func main() {
+    local(0)
+    local(1)
+    local(2)
+    println("{param(make(0))} {param(make(1))} {param(make(2))}")
+    var s = make(0)
+    changed(s)
+    if s != null { println("changed {s.area()}") }
+    changed(s)
+    println("{s == null}")
+    captured(0)
+    captured(1)
+    looped()
+    not_narrowed(0)
+    not_narrowed(2)
+    value_match()
+    println("end")
+}

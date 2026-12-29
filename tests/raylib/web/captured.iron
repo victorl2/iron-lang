@@ -1,0 +1,35 @@
+-- Closures over the locals of `main`, made before the loop and in it, and an
+-- object the loop holds through `shared`.
+import raylib
+
+object Counter {
+    var n: Int
+
+    init(n: Int) {
+        self.n = n
+    }
+}
+
+func twice(work: func() -> Void) {
+    work()
+    work()
+}
+
+func main() {
+    Window.init(64, 48, "captured")
+    var hits = 0
+    var log = ""
+    val counter = shared Counter(10)
+    val other = counter
+    val add = func() { hits += 1 }
+    while not Window.should_close() {
+        twice(add)
+        twice(func() { log = log + "." })
+        other.n += hits
+        val frame = hits / 2
+        println("frame {frame} hits {hits} log {log} counter {counter.n}")
+        Draw.begin()
+        Draw.end()
+    }
+    println("after {hits} {log} {counter.n}")
+}
