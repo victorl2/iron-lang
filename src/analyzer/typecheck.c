@@ -8416,6 +8416,7 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         recv = IRON_INTR_RECV_INT | (intr_is_signed(recv_t) ? IRON_INTR_RECV_SIGNED : 0);
     else if (iron_type_is_float(recv_t)) recv = IRON_INTR_RECV_FLOAT;
     else if (recv_t->kind == IRON_TYPE_STRING) recv = IRON_INTR_RECV_STRING;
+    else if (recv_t->kind == IRON_TYPE_BOOL) recv = IRON_INTR_RECV_BOOL;
     else if (recv_t->kind == IRON_TYPE_ARRAY) recv = IRON_INTR_RECV_LIST;
     else if (recv_t->kind == IRON_TYPE_VIEW)
         recv = IRON_INTR_RECV_VIEW |
@@ -8507,6 +8508,28 @@ static Iron_Type *check_intrinsic_method(TypeCtx *ctx, Iron_MethodCallExpr *mc,
         case IRON_INTR_TO_BITS:
             if (!intr_argc(ctx, mc, 0, info)) return intr_error(mc);
             return intr_finish(mc, info->id, intr_unsigned_of(recv_t));
+
+        /* The primitive keys admitted by the Hashable constraint (#3351).
+         * Their equality compares two keys of the same type, without
+         * constructing an interface value. Keep explicit patch methods. */
+        case IRON_INTR_KEY_HASH:
+        case IRON_INTR_KEY_EQUALS: {
+            const char *name = iron_type_to_string(recv_t, ctx->arena);
+            if (iron_method_index_find(tc_methods(ctx), name, mc->method, NULL)) return NULL;
+            if (mc->generic_arg_count) {
+                emit_error(ctx, IRON_ERR_ARG_COUNT, mc->span,
+                           "a key method takes no type arguments", info->signature);
+                return intr_error(mc);
+            }
+            bool eq = info->id == IRON_INTR_KEY_EQUALS;
+            if (!intr_argc(ctx, mc, eq ? 1 : 0, info)) return intr_error(mc);
+            reject_type_as_value(ctx, mc->object);
+            if (eq) {
+                intr_arg(ctx, mc, 0, recv_t);
+                reject_type_as_value(ctx, mc->args[0]);
+            }
+            return intr_finish(mc, info->id, eq ? bool_t : int_t);
+        }
 
         /* ── views ── */
         case IRON_INTR_STRING_BYTES:

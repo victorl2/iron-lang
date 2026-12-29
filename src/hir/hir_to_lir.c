@@ -7233,7 +7233,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
     TempOwned *temps = NULL;
     if (!is_static) {
         IronLIR_ValueId self = lower_expr(ctx, want_handle(obj));
-        if (is_nocopy_object(recv_t)) self = note_owned_temp(ctx, &temps, obj, self, span);
+        if (is_nocopy_object(recv_t) || id == IRON_INTR_KEY_HASH)
+            self = note_owned_temp(ctx, &temps, obj, self, span);
         arrput(args, self);
     }
     for (int i = 0; i < expr->method_call.arg_count; i++) {
@@ -7357,6 +7358,13 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
         case IRON_INTR_HINT_LIKELY:   r = intr_call(ctx, "iron_hint_likely", NULL, args, argc, type, false, span); break;
         case IRON_INTR_HINT_UNLIKELY: r = intr_call(ctx, "iron_hint_unlikely", NULL, args, argc, type, false, span); break;
 
+        case IRON_INTR_KEY_HASH:
+            /* Same functions as hash_key_expr for Map and Set. */
+            if (recv_t->kind == IRON_TYPE_STRING)
+                r = intr_call(ctx, "iron_string_hash", NULL, args, argc, type, true, span);
+            else
+                r = intr_call(ctx, "iron_hash_u64", NULL, args, argc, type, false, span);
+            break;
         case IRON_INTR_STRING_BYTES:  r = intr_call(ctx, "iron_string_bytes", NULL, args, argc, type, true, span); break;
         case IRON_INTR_LIST_VIEW:
         case IRON_INTR_LIST_VIEW_MUT:
