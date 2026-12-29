@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Every source file the runtime bundle scripts name exists (#3710).
+"""The runtime bundle scripts can compile what they name (#3710).
 
 The scripts (scripts/rt/build_*_bundle.sh) run only in the Release workflow,
-so a wrong name in their lists is otherwise found when a release is built.
+so what they cannot compile is otherwise found when a release is built. Every
+source file they name exists, and no file of the runtime or the library
+includes a header of the Linux kernel: the Linux bundles are compiled against
+musl, which has none.
 """
 import pathlib
 import re
@@ -21,6 +24,11 @@ for script in scripts:
                 bad.append(f"{script.relative_to(ROOT)}:{number}: no file {name}")
 if len(scripts) < 3 or seen < 60:
     bad.append(f"only {seen} source names found in {len(scripts)} scripts: has their form changed?")
+for folder in ("src/util", "src/runtime", "src/stdlib"):
+    for path in sorted((ROOT / folder).glob("*.[ch]")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if re.match(r"\s*#\s*include\s*<(linux|asm|asm-generic)/", line):
+                bad.append(f"{path.relative_to(ROOT)}:{number}: a kernel header, which musl does not have: {line.strip()}")
 print("\n".join(bad))
 if bad:
     sys.exit(1)
