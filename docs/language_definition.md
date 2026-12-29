@@ -1844,7 +1844,8 @@ Iron: 3 0.75 abc true true
 (`E0101` names named arguments as unsupported) and a trailing comma is
 allowed. `x.field` reads a field, `x.method(args)` calls a method,
 `Type.method(args)` calls a named init, a static function (section 5.3) or
-a standard library function, and
+a standard library function,<!-- unreleased --> `Type.method(x, args)` with an `x` of that type is the call
+`x.method(args)`, held to the same rules,<!-- /unreleased --> and
 `Type(args)` constructs an object (section 5.3). Arguments are evaluated
 from left to right, after the receiver of a method call (section 7.5.1).
 `xs[i]` indexes a list,
@@ -13805,6 +13806,7 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
 | <!-- unreleased -->`h.read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads the next bytes into `out` and gives their number, by the rules of `read(out.len())`: `out` is filled unless the file ends first, and 0 is the end of the file (or an empty `out`). No `String` is made: the read for bytes that are not text, and for a buffer that is used again<!-- /unreleased --> |
 | `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
+| <!-- unreleased -->`h.read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads into `out` from `offset` on, by the rules of `read_into`; the position does not move<!-- /unreleased --> |
 | `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
 | `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
 | `h.seek(offset: Int) -> Result[Void, IOError]` | sets the position to `offset` bytes from the start; past the end is allowed (a read there finds the end, a write there extends the file) |
@@ -13812,6 +13814,10 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.size() -> Result[Int, IOError]` | the size of the file now |
 | `h.truncate(size: Int) -> Result[Void, IOError]` | cuts the file to `size` bytes, or extends it with zero bytes; the position does not move |
 | `h.sync() -> Result[Void, IOError]` | returns when the system reports the bytes written so far on the device |
+| <!-- unreleased -->`h.try_lock(offset: Int, length: Int) -> Result[Bool, IOError]` | takes a lock on a range of bytes that no other open file can hold with it, or gives `false`; it does not wait<!-- /unreleased --> |
+| <!-- unreleased -->`h.try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError]` | the same for a lock that others can hold as well<!-- /unreleased --> |
+| <!-- unreleased -->`h.unlock(offset: Int, length: Int) -> Result[Void, IOError]` | gives back the locks of this file on the range<!-- /unreleased --> |
+| <!-- unreleased -->`h.is_locked(offset: Int, length: Int) -> Result[Bool, IOError]` | whether another open file holds a lock on any byte of the range<!-- /unreleased --> |
 | `h.close()` | closes the file now |
 
 Nothing is buffered in the program: each call is done by the system when
@@ -13851,6 +13857,23 @@ closes the file finishes on that file, and the next one is
 `IOError.Closed`. The position is one for all of them, so tasks that read
 or write the same file at places of their own use `read_at` and
 `write_at`, which do not depend on it.
+
+<!-- unreleased -->**Locks.** Programs that share a file agree with locks on ranges of its
+bytes. The bytes need not exist: a lock on a fixed offset past the end is a
+common sign for "I am writing". On Linux and macOS a lock keeps out only
+those that ask for one; on Windows the system also refuses reads and writes
+of bytes another file has locked, so lock bytes that hold no data. A lock
+belongs to the open file and not to the process. Two handles of one program
+that opened the same path exclude each other, all references to one handle
+hold its locks together, and closing another handle of the file drops none
+of them. It ends with `unlock`, with `close`, and with the program, however
+it ends. `try_lock` needs a file opened for writing and `try_lock_shared`
+one opened for reading. Taking the other kind of lock on a range the file
+has locked already changes the lock on Linux and macOS; on Windows the
+first has to be given back before. The locks are open-file-description
+locks on Linux and macOS, which the older `fcntl` locks of other programs
+respect, and `LockFileEx` on Windows. A file system that has no locks
+answers with an error.<!-- /unreleased -->
 
 A `LineReader` reads a file one line at a time, in the memory of one
 piece of it. `LineReader.open(path) -> Result[LineReader, IOError]` opens
@@ -15149,6 +15172,14 @@ independent data. <!-- released: Release a sound alias with `unload_alias()` bef
 unloading the source sound. --><!-- unreleased -->A sound and its aliases (`Sound.alias()`) play the same samples:
 unload each of them once, in any order, and the last one frees the samples.<!-- /unreleased -->
 
+<!-- unreleased -->
+What raylib, the file system, the graphics driver or the sound device can
+refuse returns a `Result` whose error is a `RaylibError`: `Window.init`,
+`Audio.init`, every loader and writer, and `play()`. A window that cannot be
+opened is `RaylibError.Platform`, a file that cannot be read
+`RaylibError.File(IOError)`.
+<!-- /unreleased -->
+
 raylib is not thread-safe. Its window, input, timing and drawing functions,
 and everything that touches the graphics context (loading a `Texture`, a
 `Shader`, a `Font` or a `Model`, uploading a `Mesh`), belong to the thread
@@ -15283,7 +15314,7 @@ money: it cannot hold `0.1`.
 <!-- unreleased -->
 ### 9.15 `compress` (import)
 
-`import compress` gives `Zstd`, `Gzip` and `Lz4`: compression and
+`import compress` gives `Zstd`, `Gzip`, `Zlib` and `Lz4`: compression and
 decompression of whole buffers, and readers and writers that work on a
 file piece by piece, so that an archive larger than memory is read in the
 memory of one piece.
@@ -15292,7 +15323,7 @@ A program names the format it expects. Nothing looks at the name of a
 file or at its first bytes to choose one, and `FileHandle.open` keeps
 giving the bytes of the file as they are.
 
-The three objects have the same members:
+The four objects have the same members:
 
 | Member | Result |
 |--------|--------|
@@ -15307,21 +15338,23 @@ Binary data is a `String` (section 9.12): measure and cut it with
 `byte_len` and `byte_slice`.
 
 **Formats.** The formats are those of the reference tools: zstd frames
-(`.zst`), gzip members (`.gz`, RFC 1952; not zlib streams and not raw
-deflate) and lz4 frames (`.lz4`; not the legacy format of `lz4 -l`).
+(`.zst`), gzip members (`.gz`, RFC 1952), zlib streams (RFC 1950, the form
+in which PNG, git and PDF hold deflate; raw deflate is not read) and lz4
+frames (`.lz4`; not the legacy format of `lz4 -l`).
 Several frames one after the other are one stream, as the tools read them
 (`cat a.gz b.gz`), and zstd and lz4 skippable frames are skipped. After a
 complete frame, bytes that do not start another frame are an error, with
 one exception the gzip tool makes: zero bytes from the last gzip member
 to the end of the input, the padding of a file written in blocks, are
-passed over. An empty input holds no archive and is `Truncated`. What is written has a
+passed over. A zlib stream is always one: any byte after it is an error,
+also when it starts another stream. An empty input holds no archive and is `Truncated`. What is written has a
 checksum of the data (zstd and lz4 frames with the content checksum, as
-their tools write; gzip always has one), and a gzip header with no file
+their tools write; gzip always has a CRC-32 and zlib an Adler-32), and a gzip header with no file
 name and no time, so the same data at the same level gives the same
 bytes.
 
-**Levels.** `Zstd` takes levels 1 to 22, `Gzip` 1 to 9 and `Lz4` 1 to 12,
-as the tools number them; the tools' defaults are 3, 6 and 1. A level
+**Levels.** `Zstd` takes levels 1 to 22, `Gzip` and `Zlib` 1 to 9 and `Lz4`
+1 to 12, as the tools number them; the tools' defaults are 3, 6 and 1. A level
 outside the range stops the program (`iron: Zstd.compress with a level
 outside 1 to 22`), as a negative count given to a `FileHandle` does: it is
 a mistake of the program, not of the data.
@@ -15335,8 +15368,8 @@ returns a `Result` with a `CompressError`:
 | `Corrupt` | the bytes are not what the format allows |
 | `BadChecksum` | the data decoded and its checksum does not match |
 | `NotThisFormat` | the input does not start as this format does |
-| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB |
-| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes) |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame or a zlib stream that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
+| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes), or does not fit the buffer that `Lz4.compress_block` and its companions were given (its length) |
 | `OutOfMemory` | the system has no memory for the operation |
 | `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
 
@@ -15432,6 +15465,135 @@ reader each get whole pieces and whole lines, every byte once; which task
 gets which is not decided. A reader relies on the position of its file: a
 program that keeps its own reference to the file and reads or seeks
 through it moves the position under the reader.
+
+**zlib.** `Zlib` is for data that another format or protocol holds as a zlib
+stream. The program cuts the stream out and gives all of it to
+`decompress`, which compares the checksum:
+
+```iron
+import compress
+
+func main() {
+    val rows = "9:30,1050.25\n9:31,1050.50\n9:32,1050.25\n9:33,1050.50\n"
+    val packed = Zlib.compress(rows, 6).expect("compress")
+    val back = Zlib.decompress(packed).expect("decompress")
+    println("{back == rows}")
+
+    match Zlib.decompress(packed + "x") {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+    match Gzip.decompress(packed) {
+        Result.Ok(_) -> println("read")
+        Result.Err(e) -> println(Compress.describe(e))
+    }
+}
+```
+
+```output
+true
+the compressed data is corrupt
+the data is not in this compression format
+```
+
+**LZ4 on the program's own buffers.** `Lz4` has six more members. They
+read a `Bytes` and write into a `ViewMut[UInt8]` that the program
+provides, so nothing is copied into a `String` and one buffer serves many
+calls:
+
+| Member | Result |
+|--------|--------|
+| `Lz4.block_bound(length: Int)` | `Int`: the most bytes that a block of `length` bytes takes |
+| `Lz4.compress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one block in `out`; the number of bytes written |
+| `Lz4.decompress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the block `data`; the number of bytes written |
+| `Lz4.frame_bound(length: Int)` | `Int`: the most bytes that a frame of `length` bytes takes |
+| `Lz4.compress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one frame in `out`; the number of bytes written |
+| `Lz4.decompress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the frames in `data`; the number of bytes written |
+
+A block is the lz4 format without a header: it has no length and no
+checksum, so the program keeps the length of the block and the length of
+the data, and a changed block may decode to other data without an error.
+A frame is what the `lz4` tool reads and writes. `compress_block` writes
+the bytes that liblz4's `LZ4_compress_default` writes, and
+`compress_frame` those of `LZ4F_compressFrame` with independent blocks of
+up to 4 MiB, the length of the data and its checksum. `decompress_frame`
+reads every frame that `Lz4.decompress` reads and compares every checksum
+there is; only a frame that names a dictionary is `Unsupported`.
+
+When the result does not fit `out`, the error is `TooLarge` with the
+length of `out`. After a call, the bytes of `out` past the count (all of
+them after an error) may have changed; bytes outside `out` never do.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Lz4.block_bound(data.len()), UInt8(0))
+    val size = Lz4.compress_block(data, packed.view_mut()).expect("compress")
+    println("{data.len()} bytes in {size}")
+
+    var plain = fill(data.len(), UInt8(0))
+    val block = packed.view().slice(0, size)
+    val count = Lz4.decompress_block(block, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Lz4.decompress_block(block, plain.view_mut().slice(0, 20)) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes in 21
+54 bytes back
+the result is larger than 20 bytes
+```
+
+**zlib streams on the program's own buffers.** `Zlib` has three such
+members:
+
+| Member | Result |
+|--------|--------|
+| `Zlib.bound(length: Int)` | `Int`: the most bytes that the stream of `length` bytes takes |
+| `Zlib.compress_into(data: Bytes, level: Int, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one zlib stream in `out`; the number of bytes written |
+| `Zlib.decompress_into(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the zlib stream `data`; the number of bytes written |
+
+They are written in Iron and do not use the zlib library. Levels are 1 to
+9, as in `Zlib.compress`, but the compressed bytes are others: any reader
+of the format takes both. `decompress_into` accepts and refuses what
+`Zlib.decompress` does, with the same errors. `TooLarge` and the bytes of
+`out` past the count are as for `Lz4`.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Zlib.bound(data.len()), UInt8(0))
+    val size = Zlib.compress_into(data, 6, packed.view_mut()).expect("compress")
+
+    var plain = fill(data.len(), UInt8(0))
+    val stream = packed.view().slice(0, size)
+    val count = Zlib.decompress_into(stream, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Zlib.decompress_into(packed.view().slice(0, size - 1), plain.view_mut()) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes back
+the compressed data ends before its end mark
+```
 
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module
@@ -16125,6 +16287,83 @@ first, makes `find_all` look at it once for each match.
 
 The module is not available for the web target: `import regex` is an error
 there.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.19 `sqlite` (import, experimental)
+
+`import sqlite` gives `Database`: SQLite 3 database files, read by an engine
+written in Iron. It is not the SQLite library and does not need it. What
+there is today opens a file and reads its tables and indexes row by row.
+There is no SQL and no writing yet, and the interface may change.
+
+```iron
+import sqlite
+
+func total(path: String) -> Result[Float, DbError] {
+    val db = try Database.open(path)
+    var rows = try db.scan("trades")
+    var sum = 0.0
+    while try rows.next() {
+        sum += try rows.float_or(2, 0.0)
+    }
+    return Result.Ok(sum)
+}
+
+func main() {
+    match total("trades.db") {
+        Result.Ok(sum) -> println("{sum}")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `Database.open(path) -> Result[shared Database, DbError]` | opens a file for reading, under SQLite's own locks |
+| `Database.open_immutable(path) -> Result[shared Database, DbError]` | opens a file nobody writes meanwhile, without locks |
+| `Database.from_bytes(image: Bytes) -> Result[shared Database, DbError]` | a database whose file is in memory |
+| `db.tables()`, `db.indexes()` | `Result[[DbTable], DbError]`, `Result[[DbIndex], DbError]`: what the file holds |
+| `db.scan(table)`, `db.scan_index(index)` | `Result[DbRows, DbError]`: the rows of a table, the entries of an index, in their order |
+| `db.set_cache_size(bytes)`, `db.close()` | how much of the file is kept in memory (2048 pages at first); the end |
+| `rows.next() -> Result[Bool, DbError]` | goes to the next row, false after the last |
+| `rows.seek(rowid) -> Result[Bool, DbError]` | goes to the row with this rowid; when there is none, `next` gives the first row after it |
+| `rows.rowid() -> Int`, `rows.column_count()`, `rows.restart()` | the rowid of the row; the number of its values; back before the first row |
+| `rows.value(i) -> Result[DbValue, DbError]` | the value of column `i` (from 0): `Null`, `Int`, `Float`, `Text` or `Blob` |
+| `rows.int(i)`, `rows.float(i)`, `rows.text(i)`, `rows.blob(i)` | the value as `Int?`, `Float?`, `String?`, in a `Result`; `null` for a NULL |
+| `rows.int_or(i, d)`, `rows.float_or(i, d)`, `rows.text_or(i, d)` | the same with `d` for a NULL |
+
+**Values.** SQLite keeps a type with each value and not with the column, so
+a column declared `INTEGER` can hold a text. Nothing is converted: a value
+that is not what was asked for is `DbError.WrongType`. The one exception is
+that `float` takes an integer that is a float exactly. A column added to
+the table after a row was stored gives its `DEFAULT`, as in SQLite.
+`DbTable.columns` has the name, the declared type and the place in the
+primary key of each column. A blob is a `String` of any bytes.
+
+**Other programs.** A scan holds SQLite's shared lock from the time it is
+made until the `DbRows` ends, so it sees one state of the database, and a
+program that wants to write waits for it. End a scan soon: put it in a
+function or a block of its own. While another connection is in the middle
+of writing the file, the answer is `DbError.Busy`. When a program stopped
+in the middle of a write, the answer is `DbError.NeedsRecovery`: the file
+is not read, because half of a change may be in it, and opening it once
+with a program that writes makes it whole.
+
+**Damaged files.** Each number in the file that leads somewhere is checked
+before it is followed. A file that breaks the rules of the format gives
+`DbError.Corrupt` with the page and the reason; it does not stop the
+program. The format has no checksums, so a value that was changed and is
+still well formed cannot be told from a good one.
+
+**What is refused,** each with `DbError.Unsupported` and a text that names
+it: UTF-16 databases, databases in write-ahead mode (`open_immutable` reads
+one whose log is empty), virtual tables (they are not listed), generated
+columns that are not stored, and an added column whose default is not a
+constant. A name of a table that does not exist is `DbError.NotFound`.
+
+A `Database` and its rows belong to one task. Another task opens the file
+for itself.
 <!-- /unreleased -->
 
 ---

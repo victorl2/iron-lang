@@ -15777,7 +15777,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Func *cfn0 = emit_find_ir_func(ctx, callee_ir_name ? callee_ir_name
                                                                            : callee_any_name);
                 Iron_Type *p0t = (cfn0 && cfn0->param_count > 0) ? cfn0->params[0].type : NULL;
-                if (fn->is_mut_receiver_method && arg_id == 1 && column_object(ctx, p0t)) {
+                /* `self` of the enclosing method is a pointer: a callee that
+                 * takes its receiver by value, a method of a `nocopy` object
+                 * written in C among them, is given what it points to. */
+                if (fn->is_mut_receiver_method && arg_id == 1 && p0t &&
+                    (column_object(ctx, p0t) ||
+                     (p0t->kind == IRON_TYPE_OBJECT && !cfn0->is_mut_receiver_method &&
+                      !(cfn0->param_is_lent && cfn0->param_is_lent[0]) &&
+                      !(cfn0->param_is_var && cfn0->param_is_var[0])))) {
                     emit_read_place(sb, ctx, p0t, arg_id);
                     continue;
                 }

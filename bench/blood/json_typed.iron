@@ -1,0 +1,678 @@
+-- json_typed.iron -- a JSON document read straight into objects, with the
+-- fields and the sums of the typed tier of Blood's JSON benchmark.
+--
+-- usage: json_typed canada|citm|twitter <file> <passes>
+import io
+import json
+import os
+
+-- What the other programs write by hand too: ids in quotes, colours, pairs.
+func quoted_id(var r: JsonStream) -> Result[UInt64, JsonDecodeError] {
+    if r.peek() != JsonKind.String { return Result.Err(Json.invalid("expected an id in quotes")) }
+    val id = digits(r.string_bytes())
+    if id < 0 { return Result.Err(Json.invalid("expected an id in quotes")) }
+    return Result.Ok(UInt64(id))
+}
+
+-- The number `text` is, or -1.
+func digits(text: Bytes) -> Int {
+    val n = text.len()
+    if n == 0 or n > 18 { return -1 }
+    var v = 0
+    for i in range(n) {
+        val d = Int(text[i]) - 48
+        if d < 0 or d > 9 { return -1 }
+        v = v * 10 + d
+    }
+    return v
+}
+
+object Id {
+    val v: UInt64
+}
+patch object Id impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Id, JsonDecodeError] {
+        val v = try quoted_id(r)
+        return Result.Ok(Id(v))
+    }
+}
+
+object Color {
+    val v: UInt32
+}
+patch object Color impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Color, JsonDecodeError] {
+        if r.peek() != JsonKind.String { return Result.Err(Json.invalid("expected a colour")) }
+        val s = r.string_bytes()
+        if s.len() != 6 { return Result.Err(Json.invalid("expected a colour")) }
+        var v = 0
+        for i in range(6) {
+            val c = Int(s[i])
+            var d = 16
+            if c >= 48 and c <= 57 { d = c - 48 }
+            elif c >= 65 and c <= 70 { d = c - 55 }
+            elif c >= 97 and c <= 102 { d = c - 87 }
+            if d > 15 { return Result.Err(Json.invalid("expected a colour")) }
+            v = v * 16 + d
+        }
+        return Result.Ok(Color(UInt32(v & 0xFFFFFFFF)))
+    }
+}
+
+object Indices {
+    val a: UInt8
+    val b: UInt8
+}
+patch object Indices impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Indices, JsonDecodeError] {
+        if not r.begin_array() or not r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        val a = try Json.read[UInt8](r)
+        if not r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        val b = try Json.read[UInt8](r)
+        if r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        return Result.Ok(Indices(a, b))
+    }
+}
+
+object Point {
+    val lat: Float32
+    val lon: Float32
+}
+patch object Point impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Point, JsonDecodeError] {
+        if not r.begin_array() or not r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        val lat = try Json.read[Float32](r)
+        if not r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        val lon = try Json.read[Float32](r)
+        if r.next_item() { return Result.Err(Json.invalid("expected two numbers")) }
+        return Result.Ok(Point(lat, lon))
+    }
+}
+
+-- An enum kept in an object of its own, which reads it.
+enum Lang { ZhCn, En, Es, It, Ja, Zh }
+object Language {
+    val lang: Lang
+}
+patch object Language impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Language, JsonDecodeError] {
+        if r.peek() != JsonKind.String { return Result.Err(Json.invalid("expected a language")) }
+        val s = r.string_bytes()
+        if s.equals("en".bytes()) { return Result.Ok(Language(Lang.En)) }
+        if s.equals("ja".bytes()) { return Result.Ok(Language(Lang.Ja)) }
+        if s.equals("zh-cn".bytes()) { return Result.Ok(Language(Lang.ZhCn)) }
+        if s.equals("es".bytes()) { return Result.Ok(Language(Lang.Es)) }
+        if s.equals("it".bytes()) { return Result.Ok(Language(Lang.It)) }
+        if s.equals("zh".bytes()) { return Result.Ok(Language(Lang.Zh)) }
+        return Result.Err(Json.invalid("not a language of this document"))
+    }
+}
+func lang_id(l: Language) -> UInt64 {
+    return match l.lang {
+        Lang.ZhCn -> UInt64(1)
+        Lang.En -> UInt64(2)
+        Lang.Es -> UInt64(3)
+        Lang.It -> UInt64(4)
+        Lang.Ja -> UInt64(5)
+        Lang.Zh -> UInt64(6)
+    }
+}
+
+enum Shape { FeatureCollection, Feature, Polygon }
+object ShapeName {
+    val shape: Shape
+}
+patch object ShapeName impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[ShapeName, JsonDecodeError] {
+        if r.peek() != JsonKind.String { return Result.Err(Json.invalid("expected a type")) }
+        val s = r.string_bytes()
+        if s.equals("Feature".bytes()) { return Result.Ok(ShapeName(Shape.Feature)) }
+        if s.equals("Polygon".bytes()) { return Result.Ok(ShapeName(Shape.Polygon)) }
+        if s.equals("FeatureCollection".bytes()) { return Result.Ok(ShapeName(Shape.FeatureCollection)) }
+        return Result.Err(Json.invalid("not a type of this document"))
+    }
+}
+func shape_id(s: ShapeName) -> UInt64 {
+    return match s.shape {
+        Shape.FeatureCollection -> UInt64(1)
+        Shape.Feature -> UInt64(2)
+        Shape.Polygon -> UInt64(3)
+    }
+}
+
+-- A key that is null in every document.
+object Nothing impl JsonDecodable {
+    val none: Bool?   //json:skip
+}
+
+object Canada impl JsonDecodable {
+    val kind: ShapeName   //json:type
+    val features: [Feature]
+}
+
+object Feature impl JsonDecodable {
+    val kind: ShapeName   //json:type
+    val properties: Map[String, String]
+    val geometry: Geometry
+}
+
+object Geometry impl JsonDecodable {
+    val kind: ShapeName   //json:type
+    val coordinates: [[Point]]
+}
+
+object Names {
+    val m: Map[Int, String]
+}
+patch object Names impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Names, JsonDecodeError] {
+        if not r.begin_object() { return Result.Err(Json.invalid("expected an object")) }
+        var m = Map[Int, String]()
+        while r.next_item() {
+            val id = digits(r.key_bytes())
+            if id < 0 { return Result.Err(Json.invalid("expected a number as key")) }
+            m.put(id, try Json.read[String](r))
+        }
+        return Result.Ok(Names(m.take()))
+    }
+}
+
+object Events {
+    val m: Map[Int, Event]
+}
+patch object Events impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Events, JsonDecodeError] {
+        if not r.begin_object() { return Result.Err(Json.invalid("expected an object")) }
+        var m = Map[Int, Event]()
+        while r.next_item() {
+            val id = digits(r.key_bytes())
+            if id < 0 { return Result.Err(Json.invalid("expected a number as key")) }
+            m.put(id, try Json.read[Event](r))
+        }
+        return Result.Ok(Events(m.take()))
+    }
+}
+
+object Topics {
+    val m: Map[Int, [UInt32]]
+}
+patch object Topics impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Topics, JsonDecodeError] {
+        if not r.begin_object() { return Result.Err(Json.invalid("expected an object")) }
+        var m = Map[Int, [UInt32]]()
+        while r.next_item() {
+            val id = digits(r.key_bytes())
+            if id < 0 { return Result.Err(Json.invalid("expected a number as key")) }
+            m.put(id, try Json.read[[UInt32]](r))
+        }
+        return Result.Ok(Topics(m.take()))
+    }
+}
+
+object Citm impl JsonDecodable {
+    val area_names: Names   //json:areaNames
+    val audience_sub_category_names: Names   //json:audienceSubCategoryNames
+    val block_names: Names   //json:blockNames
+    val events: Events
+    val performances: [Performance]
+    val seat_category_names: Names   //json:seatCategoryNames
+    val sub_topic_names: Names   //json:subTopicNames
+    val subject_names: Names   //json:subjectNames
+    val topic_names: Names   //json:topicNames
+    val topic_sub_topics: Topics   //json:topicSubTopics
+    val venue_names: Map[String, String]   //json:venueNames
+}
+
+object Event impl JsonDecodable {
+    val description: Nothing?
+    val id: UInt32
+    val logo: String?
+    val name: String
+    val sub_topic_ids: [UInt32]   //json:subTopicIds
+    val subject_code: Nothing?   //json:subjectCode
+    val subtitle: Nothing?
+    val topic_ids: [UInt32]   //json:topicIds
+}
+
+object Performance impl JsonDecodable {
+    val event_id: UInt32   //json:eventId
+    val id: UInt32
+    val logo: String?
+    val name: Nothing?
+    val prices: [Price]
+    val seat_categories: [SeatCategory]   //json:seatCategories
+    val seat_map_image: Nothing?   //json:seatMapImage
+    val start: UInt64
+    val venue_code: String   //json:venueCode
+}
+
+object Price impl JsonDecodable {
+    val amount: UInt32
+    val audience_sub_category_id: UInt32   //json:audienceSubCategoryId
+    val seat_category_id: UInt32   //json:seatCategoryId
+}
+
+object SeatCategory impl JsonDecodable {
+    val areas: [Area]
+    val seat_category_id: UInt32   //json:seatCategoryId
+}
+
+object Area impl JsonDecodable {
+    val area_id: UInt32   //json:areaId
+    val block_ids: [Nothing]   //json:blockIds
+}
+
+object Twitter impl JsonDecodable {
+    val statuses: [Status]
+    val search_metadata: SearchMetadata
+}
+
+object Status impl JsonDecodable {
+    val metadata: Metadata
+    val created_at: String
+    val id: UInt64
+    val id_str: Id
+    val text: String
+    val source: String
+    val truncated: Bool
+    val in_reply_to_status_id: UInt64?
+    val in_reply_to_status_id_str: Id?
+    val in_reply_to_user_id: UInt32?
+    val in_reply_to_user_id_str: Id?
+    val in_reply_to_screen_name: String?
+    val user: User
+    val geo: Nothing?
+    val coordinates: Nothing?
+    val place: Nothing?
+    val contributors: Nothing?
+    val retweeted_status: Boxed?
+    val retweet_count: UInt32
+    val favorite_count: UInt32
+    val entities: StatusEntities
+    val favorited: Bool
+    val retweeted: Bool
+    val possibly_sensitive: Bool?
+    val lang: Language
+}
+
+object Metadata impl JsonDecodable {
+    val result_type: String
+    val iso_language_code: Language
+}
+
+object User impl JsonDecodable {
+    val id: UInt32
+    val id_str: Id
+    val name: String
+    val screen_name: String
+    val location: String
+    val description: String
+    val url: String?
+    val entities: UserEntities
+    val is_protected: Bool   //json:protected
+    val followers_count: UInt32
+    val friends_count: UInt32
+    val listed_count: UInt32
+    val created_at: String
+    val favourites_count: UInt32
+    val utc_offset: Int32?
+    val time_zone: String?
+    val geo_enabled: Bool
+    val verified: Bool
+    val statuses_count: UInt32
+    val lang: Language
+    val contributors_enabled: Bool
+    val is_translator: Bool
+    val is_translation_enabled: Bool
+    val profile_background_color: Color
+    val profile_background_image_url: String
+    val profile_background_image_url_https: String
+    val profile_background_tile: Bool
+    val profile_image_url: String
+    val profile_image_url_https: String
+    val profile_banner_url: String?
+    val profile_link_color: Color
+    val profile_sidebar_border_color: Color
+    val profile_sidebar_fill_color: Color
+    val profile_text_color: Color
+    val profile_use_background_image: Bool
+    val default_profile: Bool
+    val default_profile_image: Bool
+    val following: Bool
+    val follow_request_sent: Bool
+    val notifications: Bool
+}
+
+object UserEntities impl JsonDecodable {
+    val url: UserUrl?
+    val description: UserUrl
+}
+
+object UserUrl impl JsonDecodable {
+    val urls: [Url]
+}
+
+object Url impl JsonDecodable {
+    val url: String
+    val expanded_url: String
+    val display_url: String
+    val indices: Indices
+}
+
+object StatusEntities impl JsonDecodable {
+    val hashtags: [Hashtag]
+    val symbols: [Nothing]
+    val urls: [Url]
+    val user_mentions: [UserMention]
+    val media: [Media]?
+}
+
+object Hashtag impl JsonDecodable {
+    val text: String
+    val indices: Indices
+}
+
+object UserMention impl JsonDecodable {
+    val screen_name: String
+    val name: String
+    val id: UInt32
+    val id_str: Id
+    val indices: Indices
+}
+
+object Media impl JsonDecodable {
+    val id: UInt64
+    val id_str: Id
+    val indices: Indices
+    val media_url: String
+    val media_url_https: String
+    val url: String
+    val display_url: String
+    val expanded_url: String
+    val kind: String   //json:type
+    val sizes: Sizes
+    val source_status_id: UInt64?
+    val source_status_id_str: Id?
+}
+
+object Sizes impl JsonDecodable {
+    val medium: Size
+    val small: Size
+    val thumb: Size
+    val large: Size
+}
+
+object Size impl JsonDecodable {
+    val w: UInt16
+    val h: UInt16
+    val resize: String
+}
+
+object SearchMetadata impl JsonDecodable {
+    val completed_in: Float32
+    val max_id: UInt64
+    val max_id_str: Id
+    val next_results: String
+    val query: String
+    val refresh_url: String
+    val count: UInt8
+    val since_id: UInt64
+    val since_id_str: Id
+}
+
+object Sums {
+    var a: UInt64
+    var b: UInt64
+    var c: UInt64
+    var d: UInt64
+    var e: UInt64
+    var f: UInt64
+    var g: UInt64
+    var h: UInt64
+    var i: UInt64
+    init() {
+        val z = UInt64(0)
+        self.a = z
+        self.b = z
+        self.c = z
+        self.d = z
+        self.e = z
+        self.f = z
+        self.g = z
+        self.h = z
+        self.i = z
+    }
+}
+
+func num(n: Int) -> UInt64 { return UInt64(n) }
+
+func on(b: Bool, n: Int) -> UInt64 {
+    if b { return UInt64(n) }
+    return UInt64(0)
+}
+
+func sum_canada(c: Canada, var s: Sums) {
+    s.a += shape_id(c.kind)
+    s.b += num(c.features.len())
+    for f in c.features {
+        s.a += shape_id(f.kind) + shape_id(f.geometry.kind)
+        s.c += num(f.properties.len())
+        for (k, v) in f.properties {
+            s.d += num(k.byte_len())
+            s.e += num(v.byte_len())
+        }
+        s.f += num(f.geometry.coordinates.len())
+        for ring in f.geometry.coordinates {
+            s.g += num(ring.len())
+            for p in ring {
+                s.h += UInt64(p.lat.to_bits())
+                s.i += UInt64(p.lon.to_bits())
+            }
+        }
+    }
+}
+
+func sum_names(n: Names, var s: Sums) {
+    s.a += num(n.m.len())
+    for (k, v) in n.m {
+        s.b += num(k)
+        s.c += num(v.byte_len())
+    }
+}
+
+func opt_len(t: String?) -> UInt64 {
+    if t != null { return num(t.byte_len()) }
+    return UInt64(0)
+}
+
+func sum_citm(c: Citm, var s: Sums) {
+    sum_names(c.area_names, s)
+    sum_names(c.audience_sub_category_names, s)
+    sum_names(c.block_names, s)
+    sum_names(c.seat_category_names, s)
+    sum_names(c.sub_topic_names, s)
+    sum_names(c.subject_names, s)
+    sum_names(c.topic_names, s)
+    s.a += num(c.venue_names.len())
+    for (k, v) in c.venue_names { s.c += num(k.byte_len() + v.byte_len()) }
+    s.a += num(c.events.m.len())
+    for (k, e) in c.events.m {
+        s.b += num(k) + UInt64(e.id)
+        s.c += num(e.name.byte_len()) + opt_len(e.logo)
+        for x in e.sub_topic_ids { s.b += UInt64(x) }
+        for x in e.topic_ids { s.b += UInt64(x) }
+    }
+    s.a += num(c.topic_sub_topics.m.len())
+    for (k, l) in c.topic_sub_topics.m {
+        s.b += num(k)
+        for x in l { s.b += UInt64(x) }
+    }
+    s.d += num(c.performances.len())
+    for p in c.performances {
+        s.b += UInt64(p.id) + UInt64(p.event_id) + p.start
+        s.c += num(p.venue_code.byte_len()) + opt_len(p.logo)
+        s.e += num(p.prices.len())
+        for x in p.prices { s.b += UInt64(x.amount) + UInt64(x.audience_sub_category_id) + UInt64(x.seat_category_id) }
+        s.f += num(p.seat_categories.len())
+        for x in p.seat_categories {
+            s.b += UInt64(x.seat_category_id)
+            s.g += num(x.areas.len())
+            for a in x.areas { s.b += UInt64(a.area_id) }
+        }
+    }
+}
+
+func sum_pair(i: Indices) -> UInt64 { return UInt64(i.a) + UInt64(i.b) }
+
+func sum_urls(urls: [Url], var s: Sums) {
+    s.b += num(urls.len())
+    for u in urls {
+        s.c += num(u.url.byte_len() + u.expanded_url.byte_len() + u.display_url.byte_len())
+        s.d += sum_pair(u.indices)
+    }
+}
+
+func sum_size(z: Size) -> UInt64 { return UInt64(z.w) + UInt64(z.h) }
+
+func sum_user(u: User, var s: Sums) {
+    s.d += UInt64(u.id) + u.id_str.v + UInt64(u.followers_count) + UInt64(u.friends_count)
+    s.d += UInt64(u.listed_count) + UInt64(u.favourites_count) + UInt64(u.statuses_count) + lang_id(u.lang)
+    s.d += UInt64(u.profile_background_color.v) + UInt64(u.profile_link_color.v) + UInt64(u.profile_sidebar_border_color.v)
+    s.d += UInt64(u.profile_sidebar_fill_color.v) + UInt64(u.profile_text_color.v)
+    val offset = u.utc_offset
+    if offset != null { s.d += UInt64(Int(offset)) }
+    s.d += on(u.is_protected, 32) + on(u.geo_enabled, 64) + on(u.verified, 128) + on(u.contributors_enabled, 256)
+    s.d += on(u.is_translator, 512) + on(u.is_translation_enabled, 1024) + on(u.profile_background_tile, 2048)
+    s.d += on(u.profile_use_background_image, 4096) + on(u.default_profile, 8192) + on(u.default_profile_image, 16384)
+    s.d += on(u.following, 32768) + on(u.follow_request_sent, 65536) + on(u.notifications, 131072)
+    s.c += num(u.name.byte_len() + u.screen_name.byte_len() + u.location.byte_len() + u.description.byte_len())
+    s.c += num(u.created_at.byte_len() + u.profile_background_image_url.byte_len())
+    s.c += num(u.profile_background_image_url_https.byte_len() + u.profile_image_url.byte_len() + u.profile_image_url_https.byte_len())
+    s.c += opt_len(u.url) + opt_len(u.time_zone) + opt_len(u.profile_banner_url)
+    if u.entities.url != null { sum_urls(u.entities.url.urls, s) }
+    sum_urls(u.entities.description.urls, s)
+}
+
+object Boxed {
+    val status: [Status]
+}
+patch object Boxed impl JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Boxed, JsonDecodeError] {
+        val status = try Json.read[Status](r)
+        return Result.Ok(Boxed([status.take()]))
+    }
+}
+
+func sum_media(m: Media, var s: Sums) {
+    s.d += m.id + m.id_str.v + sum_pair(m.indices)
+    s.c += num(m.media_url.byte_len() + m.media_url_https.byte_len() + m.url.byte_len())
+    s.c += num(m.display_url.byte_len() + m.expanded_url.byte_len() + m.kind.byte_len())
+    s.d += sum_size(m.sizes.medium) + sum_size(m.sizes.small) + sum_size(m.sizes.thumb) + sum_size(m.sizes.large)
+    val id = m.source_status_id
+    if id != null { s.d += id }
+    if m.source_status_id_str != null { s.d += m.source_status_id_str.v }
+}
+
+func sum_all_media(list: [Media], var s: Sums) {
+    s.b += num(list.len())
+    for m in list { sum_media(m, s) }
+}
+
+func sum_status(t: Status, var s: Sums) {
+    s.a += UInt64(1)
+    s.d += lang_id(t.metadata.iso_language_code) + lang_id(t.lang) + t.id + t.id_str.v
+    s.d += UInt64(t.retweet_count) + UInt64(t.favorite_count)
+    s.d += on(t.truncated, 1) + on(t.favorited, 2) + on(t.retweeted, 4)
+    val sensitive = t.possibly_sensitive
+    if sensitive != null { s.d += on(sensitive, 8) + on(not sensitive, 16) }
+    val status_id = t.in_reply_to_status_id
+    if status_id != null { s.d += status_id }
+    if t.in_reply_to_status_id_str != null { s.d += t.in_reply_to_status_id_str.v }
+    val user_id = t.in_reply_to_user_id
+    if user_id != null { s.d += UInt64(user_id) }
+    if t.in_reply_to_user_id_str != null { s.d += t.in_reply_to_user_id_str.v }
+    s.c += opt_len(t.in_reply_to_screen_name)
+    s.c += num(t.created_at.byte_len() + t.text.byte_len() + t.source.byte_len())
+    sum_user(t.user, s)
+    s.b += num(t.entities.hashtags.len())
+    for h in t.entities.hashtags {
+        s.c += num(h.text.byte_len())
+        s.d += sum_pair(h.indices)
+    }
+    sum_urls(t.entities.urls, s)
+    s.b += num(t.entities.user_mentions.len())
+    for m in t.entities.user_mentions {
+        s.c += num(m.screen_name.byte_len() + m.name.byte_len())
+        s.d += UInt64(m.id) + m.id_str.v + sum_pair(m.indices)
+    }
+    if t.entities.media != null {
+        sum_all_media(t.entities.media, s)
+    }
+    if t.retweeted_status != null { sum_status(t.retweeted_status.status[0], s) }
+}
+
+func sum_twitter(t: Twitter, var s: Sums) {
+    for x in t.statuses { sum_status(x, s) }
+    val m = t.search_metadata
+    s.d += UInt64(m.completed_in.to_bits()) + m.max_id + m.max_id_str.v + UInt64(m.count) + m.since_id + m.since_id_str.v
+    s.c += num(m.next_results.byte_len() + m.query.byte_len() + m.refresh_url.byte_len())
+}
+
+func hex(v: UInt64) -> String {
+    var out = StringBuilder()
+    for i in range(16) {
+        val d = Int((v >> UInt64(60 - 4 * i)) & UInt64(15))
+        out.push_byte(if_letter(d))
+    }
+    return out.finish()
+}
+func if_letter(d: Int) -> UInt8 {
+    if d < 10 { return UInt8(48 + (d & 15)) }
+    return UInt8(87 + (d & 15))
+}
+
+func passes_of(t: String) -> Int {
+    val n = digits(t.bytes())
+    if n < 1 { OS.exit(2) }
+    return n
+}
+
+func bad(e: JsonDecodeError) {
+    println(Json.describe_decode(e))
+    OS.exit(1)
+}
+
+func main(args: [String]) {
+    if args.len() != 3 {
+        println("usage: json_typed canada|citm|twitter <file> <passes>")
+        OS.exit(2)
+    }
+    val text = IO.read_file(args[1]).expect("the file can be read")
+    val passes = passes_of(args[2])
+    var s = Sums()
+    for i in range(passes) {
+        if args[0] == "canada" {
+            match Json.decode[Canada](text) {
+                Result.Ok(c) -> sum_canada(c, s)
+                Result.Err(e) -> bad(e)
+            }
+        } elif args[0] == "citm" {
+            match Json.decode[Citm](text) {
+                Result.Ok(c) -> sum_citm(c, s)
+                Result.Err(e) -> bad(e)
+            }
+        } else {
+            match Json.decode[Twitter](text) {
+                Result.Ok(t) -> sum_twitter(t, s)
+                Result.Err(e) -> bad(e)
+            }
+        }
+    }
+    if args[0] == "canada" {
+        println("iters={passes} types={s.a} features={s.b} props={s.c} pkb={s.d} pvb={s.e} rings={s.f} points={s.g} lat_bits={hex(s.h)} lon_bits={hex(s.i)}")
+    } elif args[0] == "citm" {
+        println("iters={passes} entries={s.a} perfs={s.d} prices={s.e} scats={s.f} areas={s.g} str_b={s.c} id_sum={hex(s.b)}")
+    } else {
+        println("iters={passes} statuses={s.a} entities={s.b} str_b={s.c} isum={hex(s.d)}")
+    }
+}

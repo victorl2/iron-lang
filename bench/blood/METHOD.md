@@ -54,22 +54,24 @@ and compare of memory do not count, on any side. The validator refuses an Iron
 row under `idiomatic-safe` whose hot path is anything else, and one that names a
 C file and does not say `runtime-c`.
 
-Two kinds of rows are `iron-safe` today:
+These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
+| `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
+| `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 
-The receipts of a version before these two were in Iron say `runtime-c` for
-them, which was true of it. The others are `runtime-c`:
+The receipts of a version before one of these was in Iron say `runtime-c` for
+it, which was true then. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
-| `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
-| `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
+| `json-filter`, `stream-*`, `typed-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
+| `sched-*` | starting, waking and awaiting tasks, channels and locks (`iron_threads.c`); the tasks themselves are Iron |
 
-The rows of the second table say how fast a program of a user is. They are not evidence of what
+The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
 code written in Iron does, and are not to be the headline of their suite.
 
 ## Publishable or exploratory
@@ -97,6 +99,44 @@ shows and fails the gate.
 Instructions and cycles are of user mode on Linux and of user and kernel mode
 together on macOS, where the kernel keeps one count per process. They compare
 the programs of one receipt, not two receipts of different systems.
+
+## The scheduler suite
+
+Its programs use eight threads and print their own time, from the first task
+to the last, with the number of operations and a checksum. So `threads.py`
+runs them and not `bbench`, which pins a program to one processor and compares
+every byte: it checks that all programs did the same operations with the same
+checksum, in every run, and takes the time they print. The order, the warm-up
+and the rounds are those of the other suites. The instructions and cycles are
+of the whole process with all its threads, on both kinds of cores where the
+processor has two. `p99` is what the workload measures one by one: how late a
+task woke, or how long a submit took.
+
+There is no receipt of this suite yet: the gate "pinned to one processor" has
+no counterpart for eight threads. A table is indicative, and on a machine with
+other work the times say little; the instructions are steadier.
+
+## The connection suite
+
+`connections.py --bin $BLOOD_BENCH_DIR/bin` measures it, on Linux. A sample is
+a server and a client, and one of them is the program that is measured; the
+other is always the C program. It counts only when all the connections were
+open at the same moment on both sides, none failed and the checksum of the
+exchanges is that of the others. A program with a sample that does not count
+is left out of the row. The rows, the shards (2 for 10,000 connections, 8 for
+100,000) and the time limits are Blood's.
+
+What the machine has to allow: more open files than connections in each
+process (`ulimit -n`); 100,000 connections need more local ports than one
+address has, so the shards listen on 127.0.0.1 to 127.0.0.8; the queue of a
+listener is as long as `net.core.somaxconn`, and when it overflows a
+connection is lost, which happens to the C server too. Go reads that number
+from `/proc` and takes 128 where the file is hidden, as in some containers;
+its servers then lose connections and have no figures.
+
+Most of the processor time is the kernel's, so the times of the programs are
+close; the instructions and cycles are of user mode. There is no receipt of
+this suite yet, for the reason above.
 
 ## Receipts
 

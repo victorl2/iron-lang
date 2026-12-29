@@ -1718,6 +1718,7 @@ static void resolve_node(ResolveCtx *ctx, Iron_Node *node) {
                     mc_slot->moves_binding         = false;
                     mc_slot->take_rejected         = false;
                     mc_slot->moves_place           = false;
+                    mc_slot->receiver_is_arg       = false;
                     mc_slot->generic_args         = NULL;
                     mc_slot->generic_arg_count    = 0;
                     mc_slot->is_generated         = is_generated;
@@ -2357,7 +2358,7 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "csv", "decimal", "encoding", "filehandle", "float",
-    "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math", "regex",
+    "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math", "regex", "sqlite",
     "ml", "mutex", "mysql", "net", "os",
     "ptr", "raylib", "rwlock", "set", "string", "testing", "time", "url",
     "websocket", NULL
@@ -2469,7 +2470,7 @@ static bool in_prelude(const char *file) {
 static const char *const k_import_modules[] = {
     "testing",
     "math", "io", "time", "log", "hint", "os", "atomic", "net", "http", "websocket", "url",
-    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", "binary", "csv", "regex", NULL
+    "json", "crypto", "encoding", "mysql", "ml", "raylib", "decimal", "compress", "binary", "csv", "regex", "sqlite", NULL
 };
 
 /* The module of k_import_modules that the prelude file `file` belongs to

@@ -44,25 +44,6 @@ patch object RegexMatch {
     }
 }
 
--- The engine in C (src/stdlib/iron_regex.h) that this one was written after.
--- Nothing here uses it: tests/integration/regex compares the two.
-//iron:caps none
-object RegexNative {}
-
-patch object RegexNative {
-    static func compile(pattern: String, bytes: Bool) -> Int {}
-    static func error_kind() -> Int {}
-    static func error_at() -> Int {}
-    static func error_text() -> String {}
-    static func free(handle: Int) {}
-    static func group_count(handle: Int) -> Int {}
-    static func group_index(handle: Int, name: String) -> Int {}
-    static func is_match(handle: Int, text: Bytes) -> Bool {}
-    static func find(handle: Int, text: Bytes, from: Int, var start: Int, var end: Int) -> Bool {}
-    static func find_after(handle: Int, text: Bytes, var start: Int, var end: Int) -> Bool {}
-    static func captures(handle: Int, text: Bytes, after: Bool, start: Int, end: Int, var slots: [Int]) -> Bool {}
-}
-
 -- A compiled pattern.
 //iron:caps none
 object Regex {

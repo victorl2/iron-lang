@@ -10,7 +10,7 @@ func show(label: String, c: Color) {
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.WARNING)
-    Window.init(Int32(320), Int32(240), "window_draw2d")
+    Window.init(Int32(320), Int32(240), "window_draw2d").expect("Window.init")
     println("ready {Window.is_ready()} size {Window.get_screen_width()}x{Window.get_screen_height()} render {Window.get_render_width()}x{Window.get_render_height()}")
     println("monitors {Window.get_monitor_count()} monitor 0 is {Window.get_monitor_width(Int32(0))}x{Window.get_monitor_height(Int32(0))}")
     Window.set_title("renamed")
@@ -19,7 +19,7 @@ func main() -> Int32 {
     Window.set_clipboard_text("iron clip")
     println("clip '{Window.get_clipboard_text()}'")
 
-    val rt = RenderTexture.load(Int32(64), Int32(64))
+    val rt = RenderTexture.load(Int32(64), Int32(64)).expect("RenderTexture.load")
     println("rt valid {rt.is_valid()} tex {rt.texture.width}x{rt.texture.height}")
     Draw.begin_texture_mode(rt)
     Draw.clear(BLACK)
@@ -29,7 +29,7 @@ func main() -> Int32 {
     Draw.triangle(Vector2(Float32(8.0), Float32(60.0)), Vector2(Float32(24.0), Float32(60.0)), Vector2(Float32(16.0), Float32(44.0)), YELLOW)
     Draw.text("A", Int32(40), Int32(44), Int32(20), WHITE)
     Draw.end_texture_mode()
-    val img = Image.from_texture(rt.texture)
+    val img = Image.from_texture(rt.texture).expect("Image.from_texture")
     println("img {img.width}x{img.height} valid {img.is_valid()}")
     -- render textures are stored bottom-up
     val flipped = img.flip_vertical()
