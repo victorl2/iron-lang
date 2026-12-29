@@ -2372,12 +2372,12 @@ __attribute__((noreturn))
 #endif
 void iron_panic_no_window(const char *call);
 
-/* A raylib list of paths used after its unload (#1945). Called by the
- * shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
+/* A format of Text.format_* that does not take the value (#1888). Called by
+ * the shims of src/stdlib/iron_raylib.c. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_unloaded_list(const char *call);
+void iron_panic_text_format(const char *call, const char *takes, const char *format);
 
 /* IO.read_range with a negative offset or a negative max_bytes (#1851):
  * `what` names the argument. Called by src/stdlib/iron_io.c. Definition
