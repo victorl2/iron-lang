@@ -147,6 +147,10 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
+        if c.strip() in ("#else", "#endif"):
+            # Between the two forms of a declaration (a vector type, a clone):
+            # what the arms declare is compared by itself.
+            continue
         h = TYPE_HELPER.match(c.strip())
         if h and h.group(1).rsplit("_", 1)[0] in known:
             continue

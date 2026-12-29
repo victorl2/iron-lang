@@ -132,6 +132,11 @@ OPTIONAL_MODULES = {
     "ml_serialize": "ml: archives and checkpoints in LibTorch's format",
     "ml_cuda": "ml: the memory counters of a CUDA device",
     "time_zones": "time: the generated table of the zones Zone.named knows (no declarations to call)",
+    "regex_parse": "regex: the parser of the engine written in Iron (no declarations to call)",
+    "regex_program": "regex: the compiler of the engine written in Iron (no declarations to call)",
+    "regex_search": "regex: the searches of the engine written in Iron (no declarations to call)",
+    "regex_engine": "regex: the engine written in Iron (no declarations to call)",
+    "regex_unicode": "regex: the generated tables of the Unicode classes (no declarations to call)",
 }
 
 SUMMARY = (

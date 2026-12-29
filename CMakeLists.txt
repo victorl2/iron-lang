@@ -475,7 +475,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
 # ── iron_regex static library ──────────────────────────────────────────────
-# The engine of the regex module (#3291), which `ironc build` compiles into
+# The engine in C of the regex module (#3291), which `ironc build` compiles into
 # a program that imports regex. Built here as well so that every platform
 # and every sanitizer build compiles it, and for tests/fuzz/regex.
 add_library(iron_regex STATIC src/stdlib/iron_regex.c)
@@ -5058,6 +5058,12 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
+        # The engine written in Iron beside the one in C (#3396).
+        add_test(NAME test_regex_engines
+            COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
+                $<TARGET_FILE:ironc> 20000 1)
+        set_tests_properties(test_regex_engines PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex engines OK")
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once
         # (#2209, #2299).

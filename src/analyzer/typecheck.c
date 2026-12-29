@@ -5509,6 +5509,20 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
     return base;
 }
 
+/* The type of a field of `od` as its declaration names it, whatever
+ * declaration is being checked: an object of the library can name a type of
+ * a module that the program does not import (AtomicInt in regex_engine.iron,
+ * #3396). */
+static Iron_Type *declared_field_type(TypeCtx *ctx, Iron_ObjectDecl *od, Iron_Field *f) {
+    Iron_Scope *global = ctx->global_scope, *current = ctx->current_scope;
+    Iron_Scope *scope = iron_decl_scope(global, (Iron_Node *)od, ctx->arena);
+    if (scope != global) ctx->global_scope = ctx->current_scope = scope;
+    Iron_Type *t = resolve_type_annotation(ctx, f->type_ann);
+    ctx->global_scope = global;
+    ctx->current_scope = current;
+    return t;
+}
+
 /* ── Type tests on bindings other code can replace (#2022) ───────────────── */
 
 /* `x is T` reads the binding as a view of its T payload. A binding that
@@ -7654,7 +7668,7 @@ static Iron_Type *check_generated_fields_call(TypeCtx *ctx, Iron_MethodCallExpr 
     for (int i = 0; i < mc->arg_count; i++) {
         Iron_Field *f = (Iron_Field *)od->fields[i];
         Iron_Type *ft = f ? (f->resolved_type ? f->resolved_type
-                                              : resolve_type_annotation(ctx, f->type_ann))
+                                              : declared_field_type(ctx, od, f))
                           : NULL;
         Iron_Type *at = check_field_value(ctx, od->name, f, &mc->args[i], ft, f->name);
         if (at && ft && at->kind != IRON_TYPE_ERROR && ft->kind != IRON_TYPE_ERROR &&
@@ -12164,7 +12178,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     } else {
                         for (int i = 0; i < ce->arg_count; i++) {
                             Iron_Field *fld = (Iron_Field *)od->fields[i];
-                            Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
+                            Iron_Type *fld_t = declared_field_type(ctx, od, fld);
                             Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                             if (arg_t && fld_t &&
                                 arg_t->kind  != IRON_TYPE_ERROR &&
@@ -14747,7 +14761,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             for (int i = 0; od && i < od->field_count; i++) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 if (f && f->name && strcmp(f->name, fa->field) == 0) {
-                    field_type    = resolve_type_annotation(ctx, f->type_ann);
+                    field_type    = declared_field_type(ctx, od, f);
                     matched_field = f;
                     break;
                 }
@@ -14944,7 +14958,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 } else {
                     for (int i = 0; i < ce->arg_count; i++) {
                         Iron_Field *fld = (Iron_Field *)od->fields[i];
-                        Iron_Type *fld_t = resolve_type_annotation(ctx, fld->type_ann);
+                        Iron_Type *fld_t = declared_field_type(ctx, od, fld);
                         Iron_Type *arg_t = check_field_value(ctx, od->name, fld, &ce->args[i], fld_t, fld->name);
                         if (arg_t && fld_t &&
                             arg_t->kind  != IRON_TYPE_ERROR &&
@@ -19881,7 +19895,7 @@ static bool compute_has_user_copy_rec(Iron_Type *t, TypeCtx *ctx,
         for (int i = 0; i < od->field_count && !result; i++) {
             Iron_Field *f = (Iron_Field *)od->fields[i];
             if (!f || !f->type_ann) continue;
-            Iron_Type *ft = resolve_type_annotation(ctx, f->type_ann);
+            Iron_Type *ft = declared_field_type(ctx, od, f);
             /* Cache the field's resolved type for emit_helpers.c codegen use */
             if (!f->field_type_cached) f->field_type_cached = ft;
             if (compute_has_user_copy_rec(ft, ctx, &here))
@@ -19984,7 +19998,7 @@ static void cyc_walk_decl(CycWalk *w, Iron_Node *decl, Iron_Type *enum_t) {
             /* (field_type_cached may hold a type from an earlier round,
              * before a generic instance existed.) */
             Iron_Type *ft = f->resolved_type ? f->resolved_type
-                          : resolve_type_annotation(ctx, f->type_ann);
+                          : declared_field_type(ctx, od, f);
             cyc_walk_type(w, ft, 0);
         }
     } else if (decl->kind == IRON_NODE_INTERFACE_DECL) {
@@ -20138,7 +20152,7 @@ static bool arena_type_has_nontrivial_dtor(Iron_Type *t, TypeCtx *ctx,
         if (!f || !f->type_ann) continue;
         Iron_Type *ft = f->field_type_cached
                         ? f->field_type_cached
-                        : resolve_type_annotation(ctx, f->type_ann);
+                        : declared_field_type(ctx, od, f);
         if (arena_type_has_nontrivial_dtor(ft, ctx, seen)) return true;
     }
     return false;
@@ -20231,7 +20245,7 @@ static bool is_readonly_compatible_type(const Iron_Type *t, TypeCtx *ctx) {
                  * Iron_Field has no resolved_type field — field types are obtained
                  * via resolve_type_annotation (RESEARCH Pitfall 3 / FIX-03 §1). */
                 Iron_Type *ft = f->type_ann
-                    ? resolve_type_annotation(ctx, f->type_ann)
+                    ? declared_field_type(ctx, od, f)
                     : NULL;
                 if (!ft || !is_readonly_compatible_type(ft, ctx)) {
                     ((Iron_Type *)t)->is_readonly_compatible = false;
