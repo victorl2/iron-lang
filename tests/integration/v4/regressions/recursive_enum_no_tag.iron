@@ -1,0 +1,216 @@
+-- An enum of two variants, one without payload and one with a payload of the
+-- enum itself, is kept without a tag (#3480). The shapes that read or write
+-- which variant a value is: the variant with the payload first or last, the
+-- recursive payload first or last, other payloads that own memory, generics,
+-- optionals, tuples, lists, maps, objects, equality, names and copies.
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+enum Chain {
+    Link(String, [Int], Chain),
+    End,
+}
+
+enum Stack[T] {
+    Nothing,
+    Cell(T, Stack[T]),
+}
+
+object Probe {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { println("end of {self.name}") }
+}
+
+enum Watch {
+    Off,
+    On(Probe, Watch),
+}
+
+object Garden {
+    var tree: Tree
+    var spare: Tree?
+    init(tree: Tree) {
+        self.tree = tree
+        self.spare = null
+    }
+}
+
+object Bed {
+    var tree: Tree
+    var name: String
+    init(tree: Tree, name: String) {
+        self.tree = tree
+        self.name = name
+    }
+}
+
+object Park {
+    var row: [Tree; 3]
+    var beds: [Bed; 2]
+    var more: [Bed]
+    init() {
+        self.row = [Tree.Empty, full(1), full(2)]
+        self.beds = [Bed(full(2), "a bed whose name needs memory"), Bed(Tree.Empty, "b")]
+        self.more = [Bed(Tree.Empty, "c"), Bed(full(1), "a third bed whose name needs memory")]
+    }
+    readonly func size() -> Int {
+        var n = 0
+        for t in self.row { n = n * 10 + count(t) }
+        for b in self.beds { n = n * 10 + count(b.tree) + b.name.len() }
+        for b in self.more {
+            match b.tree {
+                Tree.Empty -> n += 1
+                Tree.Node(l, _) -> n += 100 + count(l)
+            }
+        }
+        return n
+    }
+}
+
+-- The loop copies the array when it starts: a stored function, which the
+-- checker does not follow, replaces elements while the loop runs.
+object Walk {
+    var row: [Tree; 2]
+    var chains: [Chain; 2]
+    var hook: func(Int) -> Void
+    init() {
+        self.row = [full(1), full(2)]
+        self.chains = [chain(2), Chain.End]
+        self.hook = func(i: Int) {}
+    }
+    func run() {
+        var i = 0
+        for t in self.row {
+            self.hook(i)
+            match t {
+                Tree.Node(l, r) -> {
+                    self.hook(1 - i)
+                    println("node {count(l) + count(r)} {count(t)}")
+                }
+                Tree.Empty -> println("empty")
+            }
+            i += 1
+        }
+        i = 0
+        for c in self.chains {
+            self.hook(i)
+            println("chain {total(c)}")
+            i += 1
+        }
+    }
+}
+var walk = Walk()
+func change_walk(i: Int) {
+    walk.row[i] = Tree.Empty
+    walk.chains[1 - i] = chain(i + 1)
+}
+
+func full(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Empty }
+    return Tree.Node(full(depth - 1), full(depth - 1))
+}
+
+func count(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> return 1 + count(l) + count(r)
+    }
+}
+
+func total(c: Chain) -> Int {
+    match c {
+        Chain.Link(name, nums, rest) -> return name.len() + nums.sum() + total(rest)
+        Chain.End -> return 0
+    }
+}
+
+func chain(n: Int) -> Chain {
+    var c = Chain.End
+    for k in range(n) {
+        c = Chain.Link("a name that needs memory {k}", [k, k + 1], c)
+    }
+    return c
+}
+
+func height[T](s: Stack[T]) -> Int {
+    match s {
+        Stack.Nothing -> return 0
+        Stack.Cell(_, rest) -> return 1 + height(rest)
+    }
+}
+
+func watch(n: Int) -> Watch {
+    if n == 0 { return Watch.Off }
+    return Watch.On(Probe("probe {n}"), watch(n - 1))
+}
+
+func find(depth: Int) -> Tree? {
+    if depth < 0 { return null }
+    return full(depth)
+}
+
+func main() {
+    var t = full(3)
+    println("{t} {count(t)} {Tree.Empty}")
+    val kept = t.copy()
+    t = Tree.Empty
+    println("{t} {count(t)} {count(kept)} {t == Tree.Empty} {kept == Tree.Empty} {kept == full(3)} {kept != full(2)}")
+    t = Tree.Node(Tree.Empty, full(1))
+    println("{t == Tree.Node(Tree.Empty, full(1))} {count(t)}")
+
+    var c = chain(4)
+    println("{c} {total(c)}")
+    c = Chain.End
+    println("{c} {total(c)}")
+
+    val s = Stack.Cell("one text of more than sixteen bytes", Stack.Cell("two", Stack.Nothing))
+    val none: Stack[Int] = Stack.Nothing
+    println("{height(s)} {height(none)}")
+
+    var g = Garden(full(2))
+    println("{count(g.tree)} {g.spare == null}")
+    g.spare = full(1)
+    if g.spare != null { println("{g.spare}") }
+    g.tree = Tree.Empty
+    println("{g.tree} {count(g.tree)}")
+
+    var many: [Tree] = [Tree.Empty, full(1), full(2)]
+    many.push(Tree.Empty)
+    many[0] = full(3)
+    many[2] = Tree.Empty
+    for x in many { println("{x} {count(x)}") }
+
+    var named = Map[String, Tree]()
+    named.put("empty", Tree.Empty)
+    named.put("full", full(2))
+    println("{count(named.get("full"))} {named.get("empty")}")
+
+    val (one, two) = (full(1), Tree.Empty)
+    println("{one} {two}")
+    val a = find(2)
+    val b = find(-1)
+    println("{a} {b == null}")
+
+    var park = Park()
+    println("{park.size()}")
+    val other = park.copy()
+    park.row[1] = Tree.Empty
+    park.row[0] = full(3)
+    park.beds[0].tree = Tree.Empty
+    park.more[0].tree = full(2)
+    println("{park.size()} {other.size()} {park.row[0] == other.row[0]} {park.row[1] == Tree.Empty}")
+
+    walk.run()
+    walk.hook = change_walk
+    walk.run()
+    println("{walk.row[0]} {walk.row[1]} {total(walk.chains[0])} {total(walk.chains[1])}")
+
+    var w = watch(3)
+    println("{w}")
+    w = Watch.Off
+    println("{w}")
+    w = watch(1)
+}

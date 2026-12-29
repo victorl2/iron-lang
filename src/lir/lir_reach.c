@@ -252,6 +252,7 @@ int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOption
     }
     arrsetlen(module->funcs, kept);
     module->func_count = kept;
+    iron_lir_module_funcs_removed(module);
 
     for (ptrdiff_t i = 0; i < shlen(rc.by_name); i++) arrfree(rc.by_name[i].value);
     shfree(rc.by_name);
@@ -421,6 +422,26 @@ static void types_collect(TypeReach *tr, const IronLIR_Module *module, const boo
     if (tr->ifaces && tr->ifaces->map)
         for (ptrdiff_t i = 0; i < shlen(tr->ifaces->map); i++)
             types_visit_iface(tr, tr->ifaces->map[i].key);
+}
+
+void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceRegistry *ifaces) {
+    if (!module || !ifaces || !ifaces->map) return;
+    TypeReach tr = { NULL, NULL, ifaces };
+    sh_new_strdup(tr.names);
+    types_collect(&tr, module, NULL);
+    /* (An implementor found here was walked with its fields already: keeping
+     * it brings no other type into use, and one walk is enough.) */
+    for (ptrdiff_t i = 0; i < shlen(ifaces->map); i++) {
+        Iron_IfaceEntry *e = &ifaces->map[i].value;
+        for (int k = 0; k < e->impl_count; k++) {
+            Iron_IfaceImpl *impl = &e->impls[k];
+            if (impl->is_alive || !impl->type_name || shgeti(tr.names, impl->type_name) < 0) continue;
+            impl->is_alive = true;
+            e->alive_count++;
+        }
+    }
+    shfree(tr.names);
+    hmfree(tr.seen);
 }
 
 int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces) {

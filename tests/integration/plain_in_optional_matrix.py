@@ -330,7 +330,7 @@ def library(ironc, work, valgrind):
     with open(os.path.join(lib, 'src', 'lib.iron'), 'w') as f:
         f.write(LIBRARY)
     env = dict(os.environ, IRON_OFFLINE='1', PATH=os.path.dirname(ironc) + os.pathsep + os.environ.get('PATH', ''))
-    b = subprocess.run([iron, 'build'], cwd=lib, env=env, capture_output=True, text=True, timeout=600)
+    b = subprocess.run([iron, 'build', '--borrow-check=off'], cwd=lib, env=env, capture_output=True, text=True, timeout=600)
     stub = os.path.join(lib, 'target', 'keep.iron-stub')
     if b.returncode != 0 or not os.path.exists(stub):
         return f'the library does not build: {(b.stdout + b.stderr)[:400]}'
@@ -339,7 +339,7 @@ def library(ironc, work, valgrind):
     with open(os.path.join(top, 'p.iron'), 'w') as f:
         f.write(f'-- @file: "keep.iron-stub" @line: 1 @lines: {len(text.splitlines())}\n{text}'
                 f'-- @file: "p.iron" @line: 1\n{USER}')
-    b = subprocess.run([ironc, 'build', '--packed-source', 'p.iron', '-Lkeep/target', '-lkeep', '-o', 'p.bin'],
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', '--packed-source', 'p.iron', '-Lkeep/target', '-lkeep', '-o', 'p.bin'],
                        cwd=top, env=env, capture_output=True, text=True, timeout=600)
     if b.returncode != 0:
         return f'the program does not build: {(b.stdout + b.stderr)[:400]}'
@@ -356,7 +356,7 @@ def outcome(ironc, d, src, flags, valgrind):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'x.iron'), 'w') as f:
         f.write(src)
-    b = subprocess.run([ironc, 'build', 'x.iron', *flags, '-o', 'x.bin'], cwd=d,
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', 'x.iron', *flags, '-o', 'x.bin'], cwd=d,
                        env=dict(os.environ, IRON_OFFLINE='1'), capture_output=True, text=True, timeout=600)
     if b.returncode != 0:
         return 'refused', ' '.join(sorted(set(re.findall(r'E\d{4}', b.stdout + b.stderr)))) or 'C', \

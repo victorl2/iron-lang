@@ -248,12 +248,12 @@ void test_threads_start_when_the_system_allows(void) {
 
 /* ── Channel capacity ────────────────────────────────────────────────────── */
 
-static void channel_zero(void)      { (Iron_channel_create_i64)(0, "prog.iron", 7); }
-static void channel_negative(void)  { (Iron_channel_create_i64)(-1, "prog.iron", 8); }
-static void channel_lowest(void)    { (Iron_channel_create_i64)(INT64_MIN, "prog.iron", 9); }
-static void channel_above_int(void) { (Iron_channel_create_i64)(2147483648LL, "prog.iron", 10); }
+static void channel_zero(void)      { (Iron_channel_create_of)(0, sizeof(void *), "prog.iron", 7); }
+static void channel_negative(void)  { (Iron_channel_create_of)(-1, sizeof(void *), "prog.iron", 8); }
+static void channel_lowest(void)    { (Iron_channel_create_of)(INT64_MIN, sizeof(void *), "prog.iron", 9); }
+static void channel_above_int(void) { (Iron_channel_create_of)(2147483648LL, sizeof(void *), "prog.iron", 10); }
 /* 2^32 + 1: the cast to a C int made this a channel of capacity 1. */
-static void channel_wraps_to_1(void) { (Iron_channel_create_i64)(4294967297LL, "prog.iron", 11); }
+static void channel_wraps_to_1(void) { (Iron_channel_create_of)(4294967297LL, sizeof(void *), "prog.iron", 11); }
 static void channel_c_zero(void)    { Iron_channel_create(0); }
 
 void test_channel_capacity_below_one_panics_with_the_line(void) {
@@ -292,7 +292,7 @@ void test_channel_create_from_c_checks_too(void) {
 }
 
 void test_channel_capacity_one_holds_one_item(void) {
-    Iron_Channel *ch = (Iron_channel_create_i64)(1, "prog.iron", 12);
+    Iron_Channel *ch = (Iron_channel_create_of)(1, sizeof(void *), "prog.iron", 12);
     int value = 7;
     void *out = NULL;
     TEST_ASSERT_FALSE(Iron_channel_try_recv(ch, &out));
@@ -306,7 +306,7 @@ void test_channel_capacity_one_holds_one_item(void) {
 static void channel_through_macro(void) {
 #undef IRON_SITE
 #define IRON_SITE "macro.iron", 33
-    Iron_channel_create_i64(0);
+    Iron_channel_create_of(0, sizeof(void *));
 }
 
 void test_channel_macro_passes_the_site(void) {
