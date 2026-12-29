@@ -384,6 +384,62 @@ def pairs():
         made = 'val done = shared Channel[Int](2)\n' if name == 'channel' else 'val done = shared Mutex(0)\n'
         good[f'service.shared_{name}'] = program(made + 'var a = Job(done)\na.start()\nvar b = Job(done)\nb.start()', two)
         bad[f'service.shared_{name}_twice'] = program(made + 'var a = Job(done)\na.start()\na.start()', two)
+    # The same service behind an interface: the call goes to a signature,
+    # which states what every type that implements it does (#2555).
+    face = 'interface Runs {\n    func start()\n    func hand() -> shared Cell\n    func take(c: shared Cell)\n}\n'
+    impl = ('object %s impl Runs {\n    var c: shared Cell\n    init(c: shared Cell) { self.c = c }\n'
+            '    func start() {\n        %s\n        spawn("t") { for k in range(2000) { c.v += 1 } return 0 }\n    }\n'
+            '    func hand() -> shared Cell { return self.c }\n    func take(c: shared Cell) { self.c = c }\n}\n')
+    isvc = face + impl % ('Svc', 'val c = self.c')
+    a, b = 'var a: Runs = Svc(shared Cell(0))\n', 'var b: Runs = Svc(shared Cell(0))\n'
+    good['interface.two'] = program(a + b + 'a.start()\nb.start()', isvc)
+    good['interface.per_turn'] = program('for i in range(3) {\n    var a: Runs = Svc(shared Cell(i))\n    a.start()\n}', isvc)
+    good['interface.given_new'] = program(a + b + 'a.take(shared Cell(1))\na.start()\nb.start()', isvc)
+    good['interface.beside_cell'] = program(a + 'a.start()\n' + WRITES, isvc)
+    bad['interface.on_cell'] = program('var a: Runs = Svc(cell)\na.start()\n' + WRITES, isvc)
+    bad['interface.twice'] = program(a + 'a.start()\na.start()', isvc)
+    bad['interface.each_turn'] = program(a + 'for i in range(3) { a.start() }', isvc)
+    bad['interface.one_cell'] = program('var a: Runs = Svc(cell)\nvar b: Runs = Svc(cell)\na.start()\nb.start()', isvc)
+    bad['interface.per_turn_of_outer'] = program('for i in range(3) {\n    var a: Runs = Svc(cell)\n    a.start()\n}', isvc)
+    bad['interface.copied'] = program(a + 'var b = a.copy()\na.start()\nb.start()', isvc)
+    bad['interface.replaced'] = program(a + b + 'a = Svc(cell)\nb = Svc(cell)\na.start()\nb.start()', isvc)
+    bad['interface.of_other'] = program(a + 'var b: Runs = Svc(a.hand())\na.start()\nb.start()', isvc)
+    bad['interface.handed'] = program(a + 'val d = a.hand()\na.start()\nd.v += 1', isvc)
+    bad['interface.given_one'] = program(a + b + 'a.take(cell)\nb.take(cell)\na.start()\nb.start()', isvc)
+    # One of the types that implement it takes its object from elsewhere.
+    queue = ('val Q: Channel[shared Cell] = Channel[shared Cell](2)\n' + isvc +
+             impl % ('Queued', 'self.c = Q.recv()\n        val c = self.c'))
+    bad['interface.other_type'] = program(
+        'Q.send(same(cell))\nQ.send(same(cell))\n' + (a + b).replace('Svc(', 'Queued(') + 'a.start()\nb.start()', queue)
+    # The callee is reached, or gets the handle, in other ways (#2555).
+    c = 'spawn("t") { println("task {look(c)}") return 0 }'
+    ways = {
+        'interface_lent': (isvc + 'func run(var s: Runs) { s.start() }\n', 'var s = Svc(cell)\nrun(s)'),
+        'interface_generic': (isvc + 'func run[T: Runs](var s: T) { s.start() }\n', 'var s = Svc(cell)\nrun(s)'),
+        'interface_element': (isvc, 'var l: [Runs] = []\nl.push(Svc(cell))\nl[0].start()'),
+        'interface_default': ('interface Gives {\n    func hand() -> shared Cell\n    func start() {\n        val c = self.hand()\n        ' + c +
+                              '\n    }\n}\nobject Giver impl Gives {\n    val c: shared Cell\n    func hand() -> shared Cell { return self.c }\n}\n',
+                              'var s = Giver(cell)\ns.start()'),
+        'init': ('object Sys {\n    val c: shared Cell\n    init(h: Holder) {\n        self.c = h.c\n        val c = h.c\n        ' +
+                 c.replace(' return 0', '') + '\n    }\n}\n', 'val s = Sys(Holder(cell))'),
+        'generic_object': ('object Of[T] {\n    val c: shared Cell\n    val t: T\n    init(c: shared Cell, t: T) {\n        self.c = c\n        self.t = t\n    }\n'
+                           '    func go() {\n        val c = self.c\n        ' + c + '\n    }\n}\n', 'var s = Of[Int](cell, 1)\ns.go()'),
+        'map_field': ('object InMap {\n    var m: Map[Int, shared Cell]\n    init(c: shared Cell) {\n        self.m = Map[Int, shared Cell]()\n        self.m.put(1, c)\n    }\n'
+                      '    func go() {\n        val c = self.m.get(1)\n        if c == null { return }\n        ' + c + '\n    }\n}\n',
+                      'var s = InMap(cell)\ns.go()'),
+        'weak_field': ('object Weak { val w: weak Cell }\nfunc go(h: Weak) {\n    val c = h.w.shared()\n    if c == null { return }\n    ' + c + '\n}\n',
+                       'go(Weak(cell.weak()))'),
+        'defer': (start + 'func outer(h: Holder) {\n    defer go(h)\n    println("x")\n}\n', 'outer(Holder(cell))'),
+        'in_a_task': (start + 'func outer(h: Holder) {\n    val g = h.c\n    val t = spawn("u") { go(Holder(g)) return 0 }\n    val r = await t\n}\n',
+                      'outer(Holder(cell))'),
+        'function_element': (start, 'val fs = [go]\nfs[0](Holder(cell))'),
+        'function_result': (start + 'func pick() -> func(Holder) -> Void { return go }\n', 'pick()(Holder(cell))'),
+    }
+    for name, (decls, call) in ways.items():
+        bad[f'way.{name}'] = program(call + '\n' + WRITES, decls)
+        # (A function value counts as started where it is made.)
+        if not name.startswith('function_'):
+            good[f'way.{name}.before'] = program(WRITES + '\n' + call, decls)
     return bad, good
 
 
