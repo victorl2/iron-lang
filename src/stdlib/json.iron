@@ -4820,7 +4820,7 @@ val JSON_KEY: Int = 9
 // (float_text.iron).
 
 // Whether the readers take their steps in C.
-val JSON_STEPS_IN_C: Bool = true
+val JSON_STEPS_IN_C: Bool = false
 
 // What the letter behind a backslash stands for: 0 for `u` and for what is no
 // escape. Of the letters of a text nothing is known before, so a table is
