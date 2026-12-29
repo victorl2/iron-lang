@@ -595,7 +595,7 @@ nocopy object CsvReader {
     // Where input comes from: 0 `text`, 1 `map`, 2 `file`; and the next byte
     // of the first two.
     val source: Int
-    val text: String
+    val input: String
     val map: shared MappedFile?
     val file: shared FileHandle?
     var taken: Int
@@ -634,7 +634,7 @@ nocopy object CsvReader {
     // Where the record starts, when its first field does not say so: some
     // fields were decoded or trimmed. Otherwise -1.
     var moved: Int
-    var record: CsvRecord
+    var single: CsvRecord
     // The number of fields of the first record, or -1.
     var expected: Int
     var names: [String]
@@ -644,7 +644,7 @@ nocopy object CsvReader {
         self.options = options
         self.bytes = __csv_bytes(options)
         self.source = source
-        self.text = text
+        self.input = text
         self.map = map
         self.file = file
         self.taken = 0
@@ -668,7 +668,7 @@ nocopy object CsvReader {
         self.count = 0
         self.done = 0
         self.moved = -1
-        self.record = CsvRecord()
+        self.single = CsvRecord()
         self.expected = -1
         self.names = []
         self.failed = null
@@ -892,18 +892,18 @@ patch object CsvReader {
     func _one_record() -> Int {
         while true {
             self._room_to_decode(self.filled - self.s.after, self.filled)
-            self.record.behind = self.filled
+            self.single.behind = self.filled
             val found = __csv_record(self.piece.view_mut(), self.filled, self.s.after, self.last, self.bytes,
                                      self.options.trim, self.options.lax_quotes, self.options.max_fields,
-                                     self.options.max_field_bytes, self.spans.view_mut(), self.record)
-            val at = self.record.next
+                                     self.options.max_field_bytes, self.spans.view_mut(), self.single)
+            val at = self.single.next
             match found {
                 CsvFound.Record -> {
                     self.s.after = at
                     self.s.stopped = self.bytes.escape < 256
                     self.scanned = false
-                    self.count = self.record.count
-                    self.moved = self.record.start
+                    self.count = self.single.count
+                    self.moved = self.single.start
                     if self.count == 1 and self._blank() {
                         self.count = 0
                         return 0
@@ -919,7 +919,7 @@ patch object CsvReader {
                 CsvFound.AfterQuote -> { self._fail(CsvError.AfterQuote(self._place(at))) }
                 CsvFound.UnclosedQuote -> { self._fail(CsvError.UnclosedQuote(self._place(at))) }
                 CsvFound.ManyFields -> {
-                    if self.record.count < self.options.max_fields {
+                    if self.single.count < self.options.max_fields {
                         self.spans = fill(2 * self.spans.len(), UInt32(0))
                         continue
                     }
@@ -940,7 +940,7 @@ patch object CsvReader {
         // A quarter of a piece is enough for all but the shortest fields,
         // for which one piece takes several scans.
         var most = __CSV_PIECE / 4
-        if self.source == 0 and self.text.byte_len() < most { most = self.text.byte_len() }
+        if self.source == 0 and self.input.byte_len() < most { most = self.input.byte_len() }
         self.spans = fill(2 * most + 264, UInt32(0))
         self.rows = fill(most + 130, UInt32(0))
         self.pairs = fill(most + 130, UInt32(0))
@@ -987,7 +987,7 @@ patch object CsvReader {
         var size = __CSV_PIECE
         if kept > size { size = kept }
         if self.source == 0 {
-            val left = self.text.byte_len() - self.taken
+            val left = self.input.byte_len() - self.taken
             if left <= size {
                 size = left
                 self.last = true
@@ -1007,7 +1007,7 @@ patch object CsvReader {
             self.piece.commit(more)
         }
         if self.source == 0 {
-            self.piece.view_mut().slice(kept, kept + size).copy_from(self.text.bytes().slice(self.taken, self.taken + size))
+            self.piece.view_mut().slice(kept, kept + size).copy_from(self.input.bytes().slice(self.taken, self.taken + size))
         } elif self.source == 1 {
             val map = self.map
             if map != null {
