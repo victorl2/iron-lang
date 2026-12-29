@@ -2,13 +2,13 @@
 """The thread rule (B7) against its reference model (#1211,
 tests/fuzz/thread_model.py).
 
-    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers]
+    thread_fuzz.py run IRONC OUTDIR FIRST COUNT [-jN] [--reduce] [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers]
     thread_fuzz.py suite IRONC OUTDIR [--part K/N]
                                              fixed seeds and the stored cases; with --part,
                                              part K of them (0 the stored cases, 1 to N the
                                              seeds of SUITE, at most PART_SEEDS each)
     thread_fuzz.py parts [N]                 list the parts; fails unless there are N
-    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--views] [--turns] [--owned] [--pointers] [--single]
+    thread_fuzz.py show SEED [--handles] [--closures] [--globals] [--blocks] [--values] [--unfollowed] [--promised] [--deep] [--objects] [--lent] [--receivers] [--takes] [--places] [--parallel] [--elements] [--twins] [--second] [--views] [--turns] [--owned] [--pointers] [--single]
                                              print the program of a seed
     thread_fuzz.py cases IRONC OUTDIR        the stored cases only
 
@@ -167,6 +167,13 @@ or a method that hands both on. The function reads through either name.
 The tree is the one of `--elements`: the run, its races and the
 documented verdict are those of the same seed without the flag. `suite`
 runs it plain, with `--parallel` and with `--default --parallel`.
+
+With `--second` (#2429, which implies `--twins`) the object that holds a
+list is made behind a `shared` handle, and the function is given another
+handle to it: a binding of the first, a copy, a `var` assigned it, an
+element of a list, or a closure's parameter. `suite` runs it with
+`--default --parallel`: the checked modes refuse any handle a function
+gives to a task, whatever the turns do.
 
 With `--views` (#2323) some of what a turn does with a list of `--elements`
 is done through a view: a writable view (`view_mut()`) used to write
@@ -2630,7 +2637,7 @@ def cases(ironc, outdir, handles=False):
 # without the checker is allowed. A new group goes at the end of this list; when
 # `thread_fuzz.py parts` then reports more parts, the count in
 # CMakeLists.txt (IRON_THREAD_FUZZ_PARTS) is raised with it (#2452).
-SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
+SUITE_ENV = ('TAKES', 'PROMISED', 'ELEMENTS', 'TWINS', 'SECOND', 'VIEWS', 'DEFAULT', 'MADE', 'WRAPPED',
              'TURNS', 'POINTERS', 'STARTED', 'LENT', 'RECEIVERS', 'OWNED')
 SUITE = [
     ((), {}, 400, 'plain'),
@@ -2665,6 +2672,8 @@ SUITE = [
     (('ELEMENTS', 'TWINS'), {}, 300, 'plain'),
     (('ELEMENTS', 'TWINS'), {'parallel': True}, 300, 'plain'),
     (('ELEMENTS', 'TWINS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
+    # #2429: the same in a default build with two handles to one object.
+    (('ELEMENTS', 'TWINS', 'SECOND', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2323: views of those lists, marked and not.
     (('VIEWS',), {}, 300, 'plain'),
     (('VIEWS',), {'parallel': True}, 300, 'plain'),
@@ -2689,6 +2698,7 @@ SUITE = [
     (('POINTERS',), {}, 300, 'plain'),
     (('POINTERS',), {'parallel': True}, 300, 'plain'),
     (('POINTERS', 'ELEMENTS'), {'handles': True, 'parallel': True}, 300, 'plain'),
+    (('POINTERS', 'DEFAULT'), {'parallel': True}, 300, 'unmarked'),
     # #2353: a task with no handle started through a lambda.
     (('STARTED',), {}, 400, 'plain'),
     (('STARTED',), {'handles': True}, 300, 'plain'),
@@ -2837,6 +2847,10 @@ def main(argv):
     if '--elements' in argv:
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     if '--twins' in argv:
+        os.environ['THREAD_FUZZ_TWINS'] = '1'
+        os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
+    if '--second' in argv:
+        os.environ['THREAD_FUZZ_SECOND'] = '1'
         os.environ['THREAD_FUZZ_TWINS'] = '1'
         os.environ['THREAD_FUZZ_ELEMENTS'] = '1'
     if '--views' in argv:

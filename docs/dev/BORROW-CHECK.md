@@ -3475,9 +3475,10 @@ call (borrow_tasks.c); it is now reported in the function as well, which
 is where the loop is.
 
 **What is not changed.** A spawn surely awaited may still capture a
-pointer. A pointer the turn takes itself is the turn's own. The report is
-an error of a borrow-checked function and of the checked modes: a default
-build with no marker still accepts the loop (#2429).
+pointer. A pointer the turn takes itself is the turn's own. The report was
+an error of a borrow-checked function and of the checked modes; since
+#2429 it is one of every build ("Second names in a build without the
+checker", below).
 
 **Model.** `--pointers` (thread_fuzz.py, thread_model.py), on a stream of
 its own and with any other flag, adds lists that a turn reaches under a
@@ -3492,13 +3493,11 @@ writes its own element of a row. On main the writing finds the hole in
 16 of the first 300 seeds (accepted with a race) and 15 more that the
 rule as decided rejects and main accepts without a race.
 
-Fixtures: `tests/compile_fail/borrow/thread_parallel_for_pointer_capture.iron`,
+Fixtures: `tests/compile_fail/borrow/parallel_for_pointer_capture.iron`,
 `_in_field`, `_optional`, `_array_element`, `_from_parameter` (each
 races under ThreadSanitizer when built by the compiler before the fix)
-and `_read_only` (rejected without a race), named `thread_...` and not
-`parallel_for_...` because `test_parallel_turns_every_build` holds every
-`parallel_for_*` fixture that expects `E0379` to a default build, which
-this report is not yet (#2429);
+and `_read_only` (rejected without a race), all of them held to a build
+without the checker by `test_parallel_turns_every_build`;
 `tests/conventional/reject/tasks/parallel_for_reference_bar_pointer.iron`;
 and what stays accepted in
 `tests/integration/borrow_accept/thread_parallel_for_pointer_near.iron`
@@ -4045,12 +4044,10 @@ another writing changes. On main it finds the hole in 7 of the first
 300 seeds.
 
 **Not closed here**, each accepted before and after, with an issue:
-a default build accepts the turns that reach another turn's element
-through a closure made before the loop, a second binding of a handle, a
-kept pointer or a function value, which the checked modes reject
-(#2429); a second name the function makes itself before the loop (a
-pointer, a view kept in a `val`: #2329, closed in the section above for
-the checked modes, and #2323); an own element of an
+a build without the checker accepted the turns that reach another turn's
+element through a closure made before the loop, a second binding of a
+handle, a kept pointer or a function value (#2429, closed by the next
+section); an own element of an
 array of lists or strings, whose assignment copies the whole array
 (#2418). One over-rejection is known: an argument whose type holds a
 fixed array or a bounded vector of values that own storage is copied in
@@ -4060,6 +4057,104 @@ the element that is not plain data, read where the write does not
 replace what is read or handed whole to a function that reads only its
 plain fields, and an interface value given directly from a list of
 them, which the call pins (#2443).
+
+### Second names in a build without the checker (#2429)
+
+`E0208` is what every build runs, and it knew a value by its root binding.
+A second name of the list hid the race from it: the thread rule refused
+such a loop by the type of the capture, in the checked modes only, and
+`--borrow-check=off` ran it.
+
+**Pointers** (decided on the issue, option A). `check_captures` reports a
+capture whose type is or holds a checked pointer with
+`iron_borrow_violation_always`. `iron_thread_holds_pointer` looks behind
+handles as well and is asked first, so the message names the pointer. The
+type of a function or an interface value does not show a pointer that a
+closure captured or an implementor holds: `HiddenPart.pointer`
+(thread_safety.c) finds the closures and the implementors of that type
+that hold one, and a closure given to a parameter is compared by what its
+pointer is to (`turn_held_points`), as is one that a function the turns
+run reads from a global.
+
+**Names** (`turn_origin`, concurrency.c). A name that holds a handle, a
+pointer or a view is followed to what it was made from before the pair of
+places is compared: another binding, each value a `var` or a parameter is
+assigned (every combination, up to 4096, then the loop is refused), the
+view argument of a function that returns a view, and the views given
+beside a `var` view parameter the name is given to. What each binding is
+given is read once for the program (`turn_name_of`). A step from the name
+itself (`n = n.next`) is some object of its type; `rest = rest.slice(1,
+n)` adds nothing. A view bound inside the loop body is not followed: its
+initializer is a use of the body and is compared there. A handle bound
+there is.
+
+**Functions the turns run.** The turns run what the body names: a
+function, a closure made outside the loop, a method (for an interface,
+that of every type that implements it), an `init` and a method a `patch
+object` gave any type. The uses of a closure are walked with what it
+captures as roots (`TR_CAPTURE`); a `drop` or `copy` block of what the
+turn binds, replaces, is given by a call or lets a list let go of runs too
+(`turn_blocks_run`); what a function reads whoever calls it
+is a `TR_RUNS` fact, compared once every loop is walked
+(`turn_waits_close`, `turn_runs_reach`). A function with a parameter
+known (`TurnFrame`: `apply(rd)`) is read again with that parameter. A
+function value that nothing in view shows (a `var`, an element, a field,
+the result of a call) may be any function of its type that the program
+stores somewhere (`turn_stored`): it is refused only when one of those
+reaches the element. A closure that runs a parameter of the function
+around it holds what that was given (`turn_param_held`). `E0380` often
+says the same of a global that a called function reads, but nothing here
+leaves a pair to it: the thread rule is silent for a loop with a lock or a
+call it cannot see through (`ordered`, #3811).
+
+**Two handles to one type** may hold one object (`turn_may_be_one`)
+unless one of them is sole: a local or a global that is only given new
+objects and never gives the handle away (`turn_sole`). A use of a handle
+that reaches into the object gives nothing away, nor does a function that
+only does that (`turn_handle_kept`, over the functions it is given to; one
+whose body is in C keeps what it is given).
+A handle that an expression gives (`h.kid().run(m)`, `h.run([h])`,
+`TR_VALUE`) is some object of its type, unless every `return` of the
+function gives a new one (`turn_fresh`). It is asked at the call where
+both are nameable, so `a.run(b)` is right for two new objects. A handle
+that the callers of a function cannot name is carried to them as some
+object of its type (`TR_SOME`). A handle, or a value with one in it, that
+is given whole to a call (`TurnRef.end`: `o.top()`, `total(o)`) reaches
+whatever its type can reach (`turn_type_holds`), and so does a place whose
+root is what a call gives (`cur().xs[0]`, `turn_fact_below`).
+
+**Writable views from outside the loop** (`par_view_use`). Every use is
+refused but these: `v[k]` read, `v[i] = ...`, a `readonly` method or a
+view operation that only reads, a `View` parameter, a loop over it, a
+slice that is only read, a slice whose start names something of the turn,
+and a vector's `store` at an offset that does. The reads are then
+compared with the own element as those of the list. A task the turn
+starts is held to the same.
+
+**The model.** `thread_fuzz.py --second` is `--twins` with the list in a
+`shared` object that is given under a second handle. The suite runs it,
+and `--pointers`, without the checker.
+
+**Tests.** `tests/integration/turn_second_name_matrix.py`
+(`test_turn_second_name_matrix`): the ways by the second name, each beside
+its near misses.
+
+**Known over-rejections**, all of them refused by the checked modes too.
+The rule does not follow the order of statements, so two `var` views or
+handles that the function swaps are one value to it: keep the two lists,
+not views of them. Two halves of one view, bound by literal slices, are
+not told apart. A function value from a table may be any function of its
+type that the program stores, so a table of callbacks of which one reads
+the list is refused for all of them. Two fields that hold different objects may hold one, in a
+call as in the loop itself (#2216).
+
+**Not closed here.** Two turns that slice one view at places they compute
+may overlap (`v.slice(i % 2, 3)`), and only the checked modes refuse it
+(#3800, `view_part_computed` in the matrix). A function kept in a field
+that a turn calls (#2437), a closure that writes (#3790) and a function
+that writes a global beside a call the thread rule cannot see through
+(#3811) are other causes. A `drop` block that a function value hides (a
+closure that captured the object, ended by the turn) is not looked for.
 
 ### The turns of a parallel `for` in every build (#2216, #2214, #2301)
 

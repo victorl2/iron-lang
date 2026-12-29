@@ -3005,6 +3005,19 @@ if(NOT WIN32)
         set_tests_properties(test_view_global_positions PROPERTIES
             LABELS "integration;borrow")
     endif()
+    # The turns of a parallel `for` reach another turn's element by a second
+    # name of the list (#2429): an error in the three modes, its correct
+    # neighbours accepted without the checker. (`--run` runs them all.)
+    if(NOT WIN32)
+        add_test(
+            NAME test_turn_second_name_matrix
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/turn_second_name_matrix.py
+                    $<TARGET_FILE:ironc> --jobs 2
+        )
+        set_tests_properties(test_turn_second_name_matrix PROPERTIES
+            LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+            PASS_REGULAR_EXPRESSION "turn_second_name_matrix OK")
+    endif()
     # A value a task was lent under one name and its owner uses under
     # another (#3494): each way to lend it is E0379 in the three modes and
     # its correct neighbours are accepted. (`--tsan` runs them all.)
@@ -5235,7 +5248,7 @@ if(Python3_EXECUTABLE)
     # stays within its limit on the sanitized macOS job as groups are added.
     # thread_fuzz_parts fails when the table needs more parts than are
     # registered here; raise the count with it.
-    set(IRON_THREAD_FUZZ_PARTS 11)
+    set(IRON_THREAD_FUZZ_PARTS 12)
     foreach(k RANGE 0 ${IRON_THREAD_FUZZ_PARTS})
         add_test(NAME thread_fuzz_${k}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/thread_fuzz.py

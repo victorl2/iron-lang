@@ -5262,7 +5262,10 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
          * for a parallel `for`: its turns run beside each other, a turn may
          * write its own element of a list, and the pointer is a second name
          * of the list or of one element that another turn writes (#2329). */
-        bool bad = iron_thread_unsafe_type(cap->type, waited && task->kind == IRON_NODE_SPAWN, false, &part);
+        const bool pointer = task->kind == IRON_NODE_FOR && iron_thread_holds_pointer(cap->type, &part);
+        bool bad = pointer;
+        if (!bad)
+            bad = iron_thread_unsafe_type(cap->type, waited && task->kind == IRON_NODE_SPAWN, false, &part);
         /* A function value itself: the closure it was made from says more
          * than its type does, when it is in view. */
         bool own_func = bad && hidden_func_itself(cap->type, &part);
@@ -5302,7 +5305,11 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                                         "while the task may run"),
                         part_hint(&part));
                 else
-                    iron_borrow_violation_labeled(
+                    /* A pointer the turns hold is a second name of what
+                     * one of them may be writing: an error of every build
+                     * (#2429). */
+                    (pointer
+                         ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
                         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
                         "used by the task here", cap->sym ? cap->sym->span : task->span,
                         cap->sym ? "declared here" : NULL, part_hint(&part));
