@@ -13805,6 +13805,7 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.read(max_bytes: Int) -> Result[String, IOError]` | the next bytes, at most `max_bytes`, and the position moves past them; `""` at the end of the file. On a file the piece is `max_bytes` long unless the file ends first; on a pipe or a terminal it is what is there (at least one byte, unless the other side has closed) |
 | <!-- unreleased -->`h.read_into(out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads the next bytes into `out` and gives their number, by the rules of `read(out.len())`: `out` is filled unless the file ends first, and 0 is the end of the file (or an empty `out`). No `String` is made: the read for bytes that are not text, and for a buffer that is used again<!-- /unreleased --> |
 | `h.read_at(offset: Int, max_bytes: Int) -> Result[String, IOError]` | the bytes from `offset` on, as `IO.read_range` gives them; the position does not move |
+| <!-- unreleased -->`h.read_into_at(offset: Int, out: ViewMut[UInt8]) -> Result[Int, IOError]` | reads into `out` from `offset` on, by the rules of `read_into`; the position does not move<!-- /unreleased --> |
 | `h.write(data: String) -> Result[Void, IOError]` | writes all of `data` at the position (at the end, for `Append`) and moves the position past it |
 | `h.write_at(offset: Int, data: String) -> Result[Void, IOError]` | writes all of `data` at `offset`, extending the file when it ends before; the position does not move |
 | `h.seek(offset: Int) -> Result[Void, IOError]` | sets the position to `offset` bytes from the start; past the end is allowed (a read there finds the end, a write there extends the file) |
@@ -13812,6 +13813,10 @@ or the next `write` replaces; it starts at 0. The operations:
 | `h.size() -> Result[Int, IOError]` | the size of the file now |
 | `h.truncate(size: Int) -> Result[Void, IOError]` | cuts the file to `size` bytes, or extends it with zero bytes; the position does not move |
 | `h.sync() -> Result[Void, IOError]` | returns when the system reports the bytes written so far on the device |
+| <!-- unreleased -->`h.try_lock(offset: Int, length: Int) -> Result[Bool, IOError]` | takes a lock on a range of bytes that no other open file can hold with it, or gives `false`; it does not wait<!-- /unreleased --> |
+| <!-- unreleased -->`h.try_lock_shared(offset: Int, length: Int) -> Result[Bool, IOError]` | the same for a lock that others can hold as well<!-- /unreleased --> |
+| <!-- unreleased -->`h.unlock(offset: Int, length: Int) -> Result[Void, IOError]` | gives back the locks of this file on the range<!-- /unreleased --> |
+| <!-- unreleased -->`h.is_locked(offset: Int, length: Int) -> Result[Bool, IOError]` | whether another open file holds a lock on any byte of the range<!-- /unreleased --> |
 | `h.close()` | closes the file now |
 
 Nothing is buffered in the program: each call is done by the system when
@@ -13851,6 +13856,23 @@ closes the file finishes on that file, and the next one is
 `IOError.Closed`. The position is one for all of them, so tasks that read
 or write the same file at places of their own use `read_at` and
 `write_at`, which do not depend on it.
+
+<!-- unreleased -->**Locks.** Programs that share a file agree with locks on ranges of its
+bytes. The bytes need not exist: a lock on a fixed offset past the end is a
+common sign for "I am writing". On Linux and macOS a lock keeps out only
+those that ask for one; on Windows the system also refuses reads and writes
+of bytes another file has locked, so lock bytes that hold no data. A lock
+belongs to the open file and not to the process. Two handles of one program
+that opened the same path exclude each other, all references to one handle
+hold its locks together, and closing another handle of the file drops none
+of them. It ends with `unlock`, with `close`, and with the program, however
+it ends. `try_lock` needs a file opened for writing and `try_lock_shared`
+one opened for reading. Taking the other kind of lock on a range the file
+has locked already changes the lock on Linux and macOS; on Windows the
+first has to be given back before. The locks are open-file-description
+locks on Linux and macOS, which the older `fcntl` locks of other programs
+respect, and `LockFileEx` on Windows. A file system that has no locks
+answers with an error.<!-- /unreleased -->
 
 A `LineReader` reads a file one line at a time, in the memory of one
 piece of it. `LineReader.open(path) -> Result[LineReader, IOError]` opens
@@ -16089,6 +16111,83 @@ first, makes `find_all` look at it once for each match.
 
 The module is not available for the web target: `import regex` is an error
 there.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.19 `sqlite` (import, experimental)
+
+`import sqlite` gives `Database`: SQLite 3 database files, read by an engine
+written in Iron. It is not the SQLite library and does not need it. What
+there is today opens a file and reads its tables and indexes row by row.
+There is no SQL and no writing yet, and the interface may change.
+
+```iron
+import sqlite
+
+func total(path: String) -> Result[Float, DbError] {
+    val db = try Database.open(path)
+    var rows = try db.scan("trades")
+    var sum = 0.0
+    while try rows.next() {
+        sum += try rows.float_or(2, 0.0)
+    }
+    return Result.Ok(sum)
+}
+
+func main() {
+    match total("trades.db") {
+        Result.Ok(sum) -> println("{sum}")
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `Database.open(path) -> Result[shared Database, DbError]` | opens a file for reading, under SQLite's own locks |
+| `Database.open_immutable(path) -> Result[shared Database, DbError]` | opens a file nobody writes meanwhile, without locks |
+| `Database.from_bytes(image: Bytes) -> Result[shared Database, DbError]` | a database whose file is in memory |
+| `db.tables()`, `db.indexes()` | `Result[[DbTable], DbError]`, `Result[[DbIndex], DbError]`: what the file holds |
+| `db.scan(table)`, `db.scan_index(index)` | `Result[DbRows, DbError]`: the rows of a table, the entries of an index, in their order |
+| `db.set_cache_size(bytes)`, `db.close()` | how much of the file is kept in memory (2048 pages at first); the end |
+| `rows.next() -> Result[Bool, DbError]` | goes to the next row, false after the last |
+| `rows.seek(rowid) -> Result[Bool, DbError]` | goes to the row with this rowid; when there is none, `next` gives the first row after it |
+| `rows.rowid() -> Int`, `rows.column_count()`, `rows.restart()` | the rowid of the row; the number of its values; back before the first row |
+| `rows.value(i) -> Result[DbValue, DbError]` | the value of column `i` (from 0): `Null`, `Int`, `Float`, `Text` or `Blob` |
+| `rows.int(i)`, `rows.float(i)`, `rows.text(i)`, `rows.blob(i)` | the value as `Int?`, `Float?`, `String?`, in a `Result`; `null` for a NULL |
+| `rows.int_or(i, d)`, `rows.float_or(i, d)`, `rows.text_or(i, d)` | the same with `d` for a NULL |
+
+**Values.** SQLite keeps a type with each value and not with the column, so
+a column declared `INTEGER` can hold a text. Nothing is converted: a value
+that is not what was asked for is `DbError.WrongType`. The one exception is
+that `float` takes an integer that is a float exactly. A column added to
+the table after a row was stored gives its `DEFAULT`, as in SQLite.
+`DbTable.columns` has the name, the declared type and the place in the
+primary key of each column. A blob is a `String` of any bytes.
+
+**Other programs.** A scan holds SQLite's shared lock from the time it is
+made until the `DbRows` ends, so it sees one state of the database, and a
+program that wants to write waits for it. End a scan soon: put it in a
+function or a block of its own. While another connection is in the middle
+of writing the file, the answer is `DbError.Busy`. When a program stopped
+in the middle of a write, the answer is `DbError.NeedsRecovery`: the file
+is not read, because half of a change may be in it, and opening it once
+with a program that writes makes it whole.
+
+**Damaged files.** Each number in the file that leads somewhere is checked
+before it is followed. A file that breaks the rules of the format gives
+`DbError.Corrupt` with the page and the reason; it does not stop the
+program. The format has no checksums, so a value that was changed and is
+still well formed cannot be told from a good one.
+
+**What is refused,** each with `DbError.Unsupported` and a text that names
+it: UTF-16 databases, databases in write-ahead mode (`open_immutable` reads
+one whose log is empty), virtual tables (they are not listed), generated
+columns that are not stored, and an added column whose default is not a
+constant. A name of a table that does not exist is `DbError.NotFound`.
+
+A `Database` and its rows belong to one task. Another task opens the file
+for itself.
 <!-- /unreleased -->
 
 ---

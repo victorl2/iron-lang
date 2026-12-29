@@ -5269,6 +5269,21 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # Reads at an offset into a buffer, and locks between handles and
+        # between programs (#3713).
+        add_test(NAME test_filehandle_locks
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_locks/run.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_filehandle_locks PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "filehandle locks OK")
+        # Databases SQLite wrote, read by the sqlite module and compared row
+        # for row; damaged files, and files other programs write (#3381).
+        # docs/dev/fuzzing.md has the longer runs.
+        add_test(NAME test_sqlite_read
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_read.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_read)
+        set_tests_properties(test_sqlite_read PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite read OK")
         # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
         # a file that is cut while it is mapped, the handler of SIGBUS beside
         # those of C code, and the views that would outlive the mapping.
