@@ -194,6 +194,17 @@
 #       the same through a view: held in a `val`, given to a function (the
 #       element has moved), of an array in the variable of another loop, and
 #       of a list that is cleared under the call.
+#       changed_captured_* and changed_interface_list_captured_loop_variable
+#       (#3107): the same lent from a lambda, a lambda in a lambda or a
+#       task that captured the variable: of a loop over a list, an array
+#       whose elements moved, a view, a list kept in columns and a list of
+#       interface values (also in a round under a method of the element),
+#       and of a loop in the lambda over an array in the variable; the object
+#       itself (_object) and the receiver of a method (_receiver).
+#       changed_columns_element (`xs[0]`), changed_columns_loop_variable and
+#       changed_rows_loop_variable_beside_columns: the call in the loop
+#       itself, for a list kept in columns and for one in rows of a type
+#       another list keeps in columns.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -652,7 +663,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 63 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 92 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"
@@ -691,6 +702,7 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # through a handle in a field (#3497).
         quiet_param_*) pat='iron_rc_retain' ;;
         quiet_pin_*) pat='_rcpin' ;;
+        quiet_view_*) pat='iron_view_pin' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -706,13 +718,14 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         kept_guard_*) pat='iron_lent_guard' ;;
         kept_param_*) pat='iron_rc_retain' ;;
         kept_pin_*) pat='_rcpin' ;;
+        kept_view_*) pat='iron_view_pin' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 68 ] && [ "${costly}" -ge 71 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 72 ] && [ "${costly}" -ge 78 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 # An operation on an atomic number is over with its one access (#3497).
 for fn in atomicint_get atomicint_add atomicint_compare_and_set atomicbool_get atomicbool_set; do
     b="$(body "${fn}")"

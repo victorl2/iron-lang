@@ -11502,7 +11502,61 @@ things are different:
   call that is lent an element by its index through a view
   (`use(v[i], ...)`) asks the same (`IRON_LENT_GUARD_OF_VIEW`).
 
-Fixtures: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
+**The same for a variable a lambda or a task has captured (#3107).** The
+lambda has the address of the variable and nothing else: the element, the
+counter and the slot of the round are values of the function that has the
+loop, so the record was taken on the variable, for a loop over a list as
+well. A round whose variable is captured (`is_captured` of the HIR variable)
+says what the variable stands for when it starts: `$loop_guard_track_var` on
+the slot of the variable (`loop_track_captured`), which marks the note of the
+round with the address. A loop over a list notes its elements for that as
+well. In the lambda, after an operation that is lent a
+borrowed capture or a part of its bytes has been guarded and recorded,
+`iron_lent_guard_to_element(key)` moves what lies in such a variable to the
+element (`emit_captured_guard`). What lies in no variable of a loop stays. A
+loop in the lambda over an array in the variable finds its elements the same
+way, by address (`tracks_through_var`, for `iron_lent_track_span` and
+`iron_lent_track_at`).
+
+The variable of a loop over a list of interface values had the same fault,
+for an implementor declared `nocopy` and for one that owns a list (#2384).
+The implementor lies in the array of its class, and the round notes it with
+the copy its hold is told of (`iron_lent_track_object`). Only the record of
+what the call reads goes there, not the guard against a release, since the
+hold of the round parks what an assignment replaces. In a round that starts
+while a method runs on its element the captured variable is a descriptor of
+the element (#2473), and the record is taken behind it (`_lent_ref_guard`).
+
+An object declared `nocopy` that a lambda lends out of the variable to a
+parameter of its own type, or as the receiver of a method, is the loop's copy
+there as well (#3106). A lifted body declares a variable of its own for each
+capture, and `is_loop_copy` of the HIR variable passes on that it stands for
+the variable of a loop (`alloc_lifted_capture`), which `operand_is_loop_copy`
+asks. Not for a variable that was narrowed before it was captured: that
+capture is a read of the element in the list, so the function sees the change.
+A function that itself replaces the element goes on with the copy, which the
+round keeps, as in a loop over an array. Left: an object lent through a view
+of an array in the variable, with or without a lambda (#3688).
+
+An element `xs[i]` of a list of a type that some list of the program keeps in
+columns, lent as it is, had no record at all: only the guard against a release
+was taken, member by member. The record is taken there too
+(`emit_converted_row_record`), in rows only when the operation is given a copy.
+
+Fixtures: `operand_kept/changed_captured_*`,
+`changed_interface_list_captured_loop_variable`,
+`changed_columns_element`, `changed_columns_loop_variable`, `changed_rows_loop_variable_beside_columns`,
+`kept_lent_captured_loop_variable_gone`,
+`borrow_accept/for_captured_lent_nocopy_near_misses.iron`,
+`test_guard_of_a_captured_loop_variable`,
+`test_record_of_a_captured_interface_value`,
+`test_record_of_a_captured_row_of_columns` and
+`test_captured_loop_variable_whose_element_left` in
+`tests/unit/test_runtime_match_hold.c`, and the programs of
+`lent_nocopy_matrix.py` whose name ends in `lambda`, `nested`, `task` or
+`loop`.
+
+Fixtures of #3105: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
 `borrow_accept/for_view_lent_nocopy_near_misses.iron`, `test_track_of_*` in
 `tests/unit/test_runtime_match_hold.c`, and the programs of
 `lent_nocopy_matrix.py` whose name ends in `view`, `held` or `given`.
@@ -11517,8 +11571,7 @@ of the same array, which a loop by name does.
 
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
-Not followed: an element handed out by value and stored again (#3104). Not
-noted: the variable read by a lambda it is captured by (#3107).
+The variable read by a lambda that captured it is described below (#3107).
 The narrowed variable of a loop over a list of optional elements (`[H?]`,
 after `if h != null`) had the same fault for another reason, its place was
 the variable; `narrowed_element_place` names the element for the guard.
@@ -11531,10 +11584,10 @@ Fixtures: `operand_kept/changed_array_*`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (18,707 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (85,838 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 97th).
+it; the suite runs every 211th).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
@@ -18056,6 +18109,18 @@ as well.
 
 A stop is exact, as for any pin: it is made where what the view reads is
 freed, moves or leaves its place, so two places that differ never stop.
+
+*A view of bytes (#3508).* A pin costs an entry in a table, and a function
+that is given a text and grows a list of numbers took one for each call. The
+memory a `Bytes` reads belongs to a `String`, to a list, an array or a
+bounded vector of numbers of one byte, to a `StringBuilder` or to a native.
+A view of bytes is therefore pinned over an instruction only when that, or a
+function it calls, may release, replace or move something that owns such
+memory (`iron_lir_instr_changes_bytes`, a table of `shared_change.c` filled
+by the types of what is released and of the places that are written). An
+interface value, a function value, a value with a `drop` block and a native
+that is not known may do so, and keep the pin; an operation on an atomic
+number, taking a lock and reading the value behind it do not.
 
 `tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
 whether the two are one place, and two pairs of views of which one is

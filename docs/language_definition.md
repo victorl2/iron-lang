@@ -4077,6 +4077,54 @@ from the borrow check: `--report-borrow` does not show them.
 
 The checks run in every build; the cost is one pass over the call graph
 the borrow checker already builds.
+<!-- unreleased -->
+
+**What may allocate, what may panic (prototype).** `--report-allocs` and
+`--report-panics` list, over the same call graph, whether each function of
+the program may ask for memory and whether something may stop it, with one
+path to where that happens:
+
+```text
+no       Ratio.scaled  p.iron:7
+may      Ratio.per  p.iron:4
+           p.iron:5  Ratio.per: divides by a value that may be zero
+unknown  poll  p.iron:14
+           p.iron:15  poll: calls `c_poll`
+           p.iron:12  c_poll: an `extern func`: what C code does is not known
+panics: may 1, unknown 1, no 1
+```
+
+They report and enforce nothing: no annotation goes with them, and their
+form may change. `may` is an operation the function can reach that does it
+for some value, not for the values this program has. `unknown` is a call of
+code nothing states it for: an `extern func`, a library read through its
+stub, a function value that is stored, a runtime function the report has no
+fact about. A function that calls a function it is given as a parameter is
+answered for its own code and names the parameter (`[and what it is given:
+f]`); what the value does counts in the function that writes it.
+
+- *Counted as an allocation:* a list, a map or a set that gets elements, a
+  copy of one, a String that is built, `heap`, `shared`, a container of the
+  runtime, a closure with captures, a task, a value of a recursive enum.
+  Buffers of the C library are not.
+- *Counted as a panic:* a broken contract of an operation. That is a divisor
+  that may be zero, a shift count that may be negative, an index or a range
+  that may be outside, `pop` of a list that may be empty, `assert`,
+  `OS.exit`. The report knows a divisor, a count or an index of a fixed array where a test
+  or a loop around it bounds a local or a parameter (`if n != 0 { ... }`).
+  An index of a growable list always counts. The checks that a pointer is
+  live and that a value is not changed while it is held count only in a
+  function the borrow checker did not verify (6.9), at what it found. A
+  mistake the borrow checker is known to miss is missed here too.
+- *Counted as neither:* a resource that runs out (memory, the stack, a
+  thread the system refuses). It can happen at any call, so every answer
+  would be `may`.
+
+`=json` prints one JSON object: `report` (`allocates` or `panics`),
+`functions`, each with `name`, `kind`, `file`, `line`, `answer`, `calls`
+(the parameters it calls) and `path` (steps of `function`, `file`, `line`
+and `what`, empty for `no`), and `totals`.
+<!-- /unreleased -->
 
 ---
 
@@ -8355,7 +8403,8 @@ keeps an operand that is in use by value, in every mode:
   the operation goes on only after that. A task started there that its
   block always awaits stops where it writes; any other stops the code that
   waits for it, at the `await`, where the pool it runs on ends, or at the
-  `recv` (or the `send` into a full channel) that a message of the task
+  `recv` (or the `send` into a full channel, or the `next` that finds the
+  channel closed) that a message of the task
   lets go on, when the operation is still running there. The order may
   pass through other tasks. A task that is waited for after the operation
   is done stops nothing, whenever it wrote. Not seen: a write that only a
@@ -8516,6 +8565,8 @@ keeps an operand that is in use by value, in every mode:
   variable of a loop over a view, which stands for the element the view
   read when the round began, and for a view of an array in the variable of
   another loop, which stands for the array in the element of that loop. A
+  lambda or a task that captured the variable and lends it to a call lends
+  the same element. A
   `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
@@ -9326,7 +9377,8 @@ the program has ("Values that hide state" below).
   new object, as `shared T(...)` is, when the channel only ever carries
   objects made in the send: `ch` is a local `val` made in this function
   (`Channel[T](n)` or `shared Channel[T](n)`), used in it, its closures
-  and tasks included, only as the receiver of `send` and `recv`, and
+  and tasks included, only as the receiver of `send` and `recv`<!-- unreleased -->, `next` and
+  `close` too<!-- /unreleased -->, and
   every value sent is written in the send and new at every depth
   (`ch.send(shared Cell(i))`, not a binding and not a value built from
   one that is named again). Nothing names such an object but the channel,
@@ -11356,14 +11408,66 @@ of the program and a panic, "Channel with a capacity below 1" or "Channel
 with a capacity above 2147483647", which names the line of the call and
 the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
-it is empty. Channels are `nocopy` and are closed when their
-owner goes out of scope; there is no explicit close and no non-blocking
+it is empty. Channels are `nocopy` and <!-- unreleased -->are released<!-- /unreleased --><!-- released: are closed --> when their
+owner goes out of scope; there is <!-- unreleased -->no<!-- /unreleased --><!-- released: no explicit close and no --> non-blocking
 receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
 `ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
 `xs.take()`), `recv` moves the item out, and items still queued when the
 channel goes away are dropped.
+
+<!-- unreleased -->
+**The end of the items.** `ch.close()` says that no more items come, and
+`ch.next()` reads to that end: it waits as `recv` does and gives a `T?`, which
+is `null` once the channel is closed and every item that was queued has been
+received, and stays `null`.
+
+```iron
+func main() {
+    val jobs = Channel[Int](4)
+    var workers: [Task[Int]] = []
+    for i in range(3) {
+        val w = spawn("worker") {
+            var sum = 0
+            while true {
+                val job = jobs.next()        -- Int?: null when no more come
+                if job == null { break }
+                sum += job
+            }
+            return sum
+        }
+        workers.push(w.take())
+    }
+    for i in range(10) { jobs.send(i) }
+    jobs.close()
+    var total = 0
+    while workers.len() > 0 { total += await workers.pop() }
+    println("{total}")
+}
+```
+
+```output
+45
+```
+
+| On a closed channel | |
+|---|---|
+| `ch.send(v)` | stops the program: `send on a closed channel`, with the line of the call. So does a `send` that is waiting for room when the channel is closed: its value would be lost |
+| `ch.recv()` | gives the items still queued, in order. With none left, also when it is waiting for one, it stops the program: `recv on a closed channel that is empty` |
+| `ch.next() -> T?` | gives the items still queued, in order, and then `null` |
+| `ch.recv_or_stop() -> T?` | the same, and `null` at once in a task that was asked to stop (7.6); `Tasks.cancelled()` tells which it was |
+| `ch.send_or_stop(v) -> Bool` | gives `false`, also when it is waiting for room, and the value is dropped |
+| `ch.close()` | does nothing |
+
+Closing wakes everybody who waits on the channel. Any task that has the channel
+may close it, and the channel is not consumed; a channel cannot be opened
+again. Close it when nobody sends any more: the only task that sends does it
+when it is done, and where several send, the code that awaits them all.
+`next` does not end for a task that is asked to stop: use `recv_or_stop` there.
+A channel whose element type is optional has no `next` (`E0220`): a `null` item
+and the end would look the same. A channel need not be closed to be released.
+<!-- /unreleased -->
 
 ### 7.3 `Mutex[T]` and `RWLock[T]`
 
@@ -11847,7 +11951,7 @@ sees the last write to the same place that happens before it. The edges:
 |------|-----------|
 | `spawn` | everything before the `spawn` (or the parallel `for`) happens before the first statement of the task's body; for a spawn statement on a pool (7.1) as for a bound spawn |
 | `await` | everything the task's body did happens before `await` returns; every iteration of a parallel `for` happens before the statement after the loop |
-| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns |
+| `Channel` | a `send` happens before the `recv` that takes its value; the values of one sender arrive in the order it sent them; when the channel is full, the `recv` that makes room happens before the waiting `send` returns<!-- unreleased -->. The `close` that closes the channel happens before a `next` or a `recv_or_stop` that gives `null` because no more items come<!-- /unreleased --> |
 | `Mutex` | releasing a guard (when it leaves scope, 7.3) happens before the next `lock()` of the same mutex returns |
 | `RWLock` | releasing a write guard happens before every later `read()` or `write()` returns; releasing a read guard happens before a later `write()` returns |
 | `AtomicInt`, `AtomicBool` | every operation is sequentially consistent: all of them take place in one order that every thread sees, and a store happens before each load that reads its value, so what the storing thread did before it is seen after the load |
@@ -12007,15 +12111,15 @@ before:
 | Wait | In a task that is asked to stop |
 |---|---|
 | `Time.sleep(ms)`, `Time.sleep_ns(ns)` | returns early |
-| `ch.recv_or_stop() -> T?` | gives `null`, also when messages are queued: they stay in the channel. Otherwise it is `recv`. Not for a channel whose element type is optional (`E0220`), where `null` could be a message |
-| `ch.send_or_stop(v) -> Bool` | gives up where it would have to wait for room, and says whether it sent. With room it sends. When it gives `false` the value is dropped |
+| `ch.recv_or_stop() -> T?` | gives `null`, also when messages are queued: they stay in the channel. Otherwise it is `next` (7.2). Not for a channel whose element type is optional (`E0220`), where `null` could be a message |
+| `ch.send_or_stop(v) -> Bool` | gives up where it would have to wait for room, and says whether it sent. With room it sends, unless the channel is closed (7.2). When it gives `false` the value is dropped |
 | a socket, HTTP, a WebSocket, MySQL | `Err` with the case `Cancelled` of its error enum. A call made after the task was asked sends nothing and takes nothing; one under way ends at its next wait, within about ten milliseconds. `Cancelled` says what is known: the bytes written, the phase of the request, whether the statement can have reached the server ([networking](networking.md), [MySQL](mysql.md)) |
 
 Everything else goes on until it is done, and only then does the task notice:
 
 | Wait | In a task that is asked to stop |
 |---|---|
-| `ch.recv()`, `ch.send(v)` | keeps waiting, however long. Whoever asked waits too: a task that may be asked to stop uses the two methods above |
+| `ch.recv()`, `ch.next()`, `ch.send(v)` | keeps waiting, however long. Whoever asked waits too: a task that may be asked to stop uses the two methods above |
 | `m.lock()`, `rw.read()`, `rw.write()` | keeps waiting: there would be no guard to give |
 | `await` of another task, the end of a handle, a `Pool` or a group, a parallel `for` | keeps waiting |
 | `Net.tcp_listen`, `Net.udp_bind` and `Net.tcp_dial` while the system looks up a name; files; a child process | keeps waiting |
