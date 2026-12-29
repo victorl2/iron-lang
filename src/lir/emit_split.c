@@ -143,14 +143,14 @@ static void note_round_element(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *ca
     shput(ctx->iface_elem_round, emit_mangle_name(elem->interface.decl->name, ctx->arena), true);
 }
 
-void emit_prescan_split_collections(EmitCtx *ctx) {
+bool emit_prescan_split_collections(EmitCtx *ctx) {
     /* P7 local auto-narrowing applies to every module, not only modules that
      * happen to have an interface registry.  Field compression shares the
      * same analysis context but is likewise independent of split detection. */
     ctx->value_range.arena = ctx->arena;
     iron_vr_analyze(&ctx->value_range, ctx->module, ctx->iface_reg);
 
-    if (!ctx->iface_reg) return;
+    if (!ctx->iface_reg) return false;
 
     /* An interface a library and the program that links it both know
      * (#2546). The facts below are read from the code of this build, and
@@ -252,11 +252,11 @@ void emit_prescan_split_collections(EmitCtx *ctx) {
         }
     }
 
-    if (shlen(ctx->iface_ordered_lit) || shlen(ctx->iface_unordered_lit)) {
-        ctx->layout.arena = ctx->arena;
-        iron_layout_analyze(&ctx->layout, ctx->module, ctx->iface_reg);
-        iron_layout_select(&ctx->layout, ctx->module, ctx->iface_reg);
-    }
+    if (!shlen(ctx->iface_ordered_lit) && !shlen(ctx->iface_unordered_lit)) return false;
+    ctx->layout.arena = ctx->arena;
+    iron_layout_analyze(&ctx->layout, ctx->module, ctx->iface_reg);
+    iron_layout_select(&ctx->layout, ctx->module, ctx->iface_reg);
+    return true;
 }
 
 /* ── The order index ──────────────────────────────────────────────────────── */

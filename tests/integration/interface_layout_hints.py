@@ -82,7 +82,19 @@ def collisions():
         yield text, "8 10" if first == "A" else "10 8", [], [first + "1_Stor", second + "1"]
 
 
-def check(compiler, root, case):
+def single_type():
+    # The same prescan enables specialization of a single-implementor literal.
+    text = SHAPES.split("func main()")[0] + """
+func main() {
+    var xs: [Shape] = [Sq(3, 1)]
+    xs = []
+    println("{xs.len()}")
+}
+"""
+    return text, "0", [], []
+
+
+def check(compiler, root, case, plain=None):
     text, output, columns, structs = case
     src = root / "main.iron"
     src.write_text(text, encoding="utf-8")
@@ -93,6 +105,8 @@ def check(compiler, root, case):
     warnings = re.findall(r"for (\w+)\. Annotation honored\.", log)
     if sorted(warnings) != sorted(columns):
         raise AssertionError((text, warnings, columns, log))
+    if plain and f"IRON_LIST_IMPL(Iron_{plain}, Iron_{plain})" not in code:
+        raise AssertionError((text, "missing specialized list", plain))
     for name in columns:
         if f"/* SoA layout for {name} */" not in code:
             raise AssertionError((text, "missing columns", name))
@@ -111,3 +125,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         for program in (*shapes(), *collisions()):
             check(Path(sys.argv[1]).resolve(), Path(tmp), program)
+        check(Path(sys.argv[1]).resolve(), Path(tmp), single_type(), plain="Sq")
