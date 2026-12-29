@@ -432,10 +432,10 @@ def run_one(args, cell):
         fh.write(source)
     exe = os.path.join(work, name + '.bin')
     try:
-        chk = subprocess.run([args.ironc, 'check', src], cwd=work, capture_output=True, text=True, timeout=300)
+        chk = subprocess.run([args.ironc, 'check', '--borrow-check=off', src], cwd=work, capture_output=True, text=True, timeout=300)
         if chk.returncode != 0:
             return name, 'fail', 'check rejects it:\n' + chk.stdout + chk.stderr
-        cmd = [args.ironc, 'build', src, '-o', exe]
+        cmd = [args.ironc, 'build', '--borrow-check=off', src, '-o', exe]
         if args.release:
             cmd.insert(2, '--release')
         bld = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=600)

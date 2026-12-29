@@ -10,5 +10,5 @@ SRC="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 WORK="$(mktemp -d -t iron-perf-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 cd "${WORK}"
-"${IRONC}" build --release "${SRC}"
+"${IRONC}" build --release --borrow-check=off "${SRC}"
 "./$(basename "${SRC}" .iron)"

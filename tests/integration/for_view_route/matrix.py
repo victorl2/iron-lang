@@ -39,7 +39,7 @@ and holds each program to this:
     the list is not behind `self`, is E0377 in the three modes
     (must_reject);
   - a program that `check --borrow-check=strict` accepts is accepted in
-    the default mode too, builds, and under valgrind makes no memory
+    the unchecked mode too, builds, and under valgrind makes no memory
     error: it runs to its end or is stopped by a panic;
   - an accepted program that adds to a builder of the element before the
     round reads its variable is stopped by the pin of the builder's
@@ -54,7 +54,7 @@ and holds each program to this:
 --default-build (#2759) writes each program without `//iron:borrow`, so
 that nothing is checked, for the cells whose change leaves the view a view
 of its elements (the elements, a part of each, the array or the object
-around it replaced where it lies: view_stays). A default build of each may
+around it replaced where it lies: view_stays). A build without the checker of each may
 make no memory error: it runs to its end or is stopped by a panic (the
 cells of builder_stops by that of the builder). The cells of default_gap,
 each with the open issue that holds it, may; there is none. --elems
@@ -277,25 +277,25 @@ def view_stays(c):
 
 
 def default_gap(c):
-    """The open issue that holds this cell in a default build, or None."""
+    """The open issue that holds this cell in a build without the checker, or None."""
     return None
 
 
 def run_default(ironc, work, c):
     """The same program without `//iron:borrow`: nothing is checked, and a
-    default build of it may make no memory error (#2759). It runs to its
+    unchecked build of it may make no memory error (#2759). It runs to its
     end or is stopped by a panic."""
     tag = "-".join(c)
     path = os.path.join(work, tag + ".iron")
     with open(path, "w") as f:
         f.write(program(*c, marker=False))
-    rc, out = sh([ironc, "check", path], 120)
+    rc, out = sh([ironc, "check", "--borrow-check=off", path], 120)
     if rc != 0:
         if codes(out) == ["E0377"]:
             return tag, "rejected", "E0377", ""
         return tag, "fail", "-", f"check: rc={rc} {codes(out)}"
     exe = os.path.join(work, tag + ".bin")
-    rc, out = sh([ironc, "build", path, "-o", exe], 300)
+    rc, out = sh([ironc, "build", "--borrow-check=off", path, "-o", exe], 300)
     if rc != 0:
         return tag, "fail", "ok", f"does not build: {out[-300:]}"
     rc, out = sh(["valgrind", "-q", "--error-exitcode=77", exe], 300)
@@ -338,7 +338,7 @@ def run_one(ironc, work, c):
     with open(path, "w") as f:
         f.write(program(*c))
     verdicts = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = sh([ironc, "check", path] + mode, 120)
         if rc == 0:
             verdicts.append("ok")
@@ -356,7 +356,7 @@ def run_one(ironc, work, c):
     if must_reject(c):
         return tag, "fail", "ok", "accepted: the loop over a view is not held"
     exe = os.path.join(work, tag + ".bin")
-    rc, out = sh([ironc, "build", path, "-o", exe], 300)
+    rc, out = sh([ironc, "build", "--borrow-check=off", path, "-o", exe], 300)
     if rc != 0:
         return tag, "fail", "ok", f"does not build: {out[-300:]}"
     rc, out = sh(["valgrind", "-q", "--error-exitcode=77", exe], 300)
