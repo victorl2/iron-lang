@@ -21,8 +21,8 @@
 // it came from is dropped.
 //
 // Operations that can fail return MlResult[T] (or, when they have no value,
-// MlError? that is null on success); nothing here panics on a LibTorch
-// error. The upstream operators are generated into ml_ops.iron from the
+// MlError? that is null on success). The few calls that have no error to
+// return and panic instead are listed in docs/ml.md, "Results and errors". The upstream operators are generated into ml_ops.iron from the
 // pinned schemas (src/ml/gen/ml_ops.py). Iron has neither overloading nor
 // default parameters, so each upstream overload has its own name, derived
 // from it: mul_tensor and mul_scalar are the Tensor and Scalar overloads of
@@ -996,10 +996,13 @@ object Tensor {
         return null
     }
 
-    // The accumulated gradient, or null while it is undefined.
+    // The accumulated gradient, or null while it is undefined. Null means
+    // that and nothing else: a gradient the backend could not hand over (it
+    // is out of memory) is a panic.
     readonly func grad() -> Tensor? {
         val (h, code, message) = MlNative.grad(self.owner.raw)
-        if code != 0 or h == 0 {
+        assert(code == 0, "Tensor.grad: {message}")
+        if h == 0 {
             return null
         }
         return MlSupport.adopt(h)
@@ -1042,9 +1045,13 @@ object Ml {
         return MlSupport.tensor(h, code, message, "Ml.from_bools")
     }
 
-    // Seed every generator LibTorch uses (upstream torch::manual_seed).
-    static func manual_seed(seed: Int) {
-        MlNative.manual_seed(seed)
+    // Seed every generator LibTorch uses (upstream torch::manual_seed). An
+    // error says that a generator was not seeded, for example that of a
+    // CUDA device that cannot be used: the numbers that follow then do not
+    // repeat from seed.
+    static func manual_seed(seed: Int) -> MlError? {
+        val (code, message) = MlNative.manual_seed(seed)
+        return MlSupport.status(code, message, "Ml.manual_seed")
     }
 
     // Everything a run needs to repeat bit for bit on the same machine and
@@ -1057,8 +1064,11 @@ object Ml {
     // as they are: see set_num_threads.
     //iron:caps random
     static func enable_full_determinism(seed: Int) -> MlError? {
-        MlNative.manual_seed(seed)
         var failed: [String] = []
+        val s = Ml.manual_seed(seed)
+        if s != null {
+            failed.push(s.message)
+        }
         if MlNative.cublas_workspace_config() == "" {
             val e = Ml.set_cublas_workspace_config(":4096:8")
             if e != null {
@@ -1345,7 +1355,7 @@ patch object MlNative {
     static func cuda_device_name(index: Int) -> (String, Int, String) {}
     static func synchronize(device_type: Int, device_index: Int) -> (Int, String) {}
     //iron:caps random
-    static func manual_seed(seed: Int) {}
+    static func manual_seed(seed: Int) -> (Int, String) {}
     static func backend_kind() -> String {}
     static func backend_version() -> String {}
     static func abi_version() -> Int {}

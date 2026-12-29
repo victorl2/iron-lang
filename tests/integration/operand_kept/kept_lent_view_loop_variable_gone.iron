@@ -1,0 +1,55 @@
+-- The variable of a loop over a view is lent to a call after its element was
+-- replaced, or the list it lay in was cleared or freed (#3105): the object
+-- the call reads is not the one that lies there now, and changing that one
+-- stops nothing. (The checked modes reject the change under the loop.)
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var fixed: [Host; 2] = [Host(1), Host(2)]
+var some: [Host] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    f()
+    return h.c.open
+}
+func put() { fixed[0] = Host(7) }
+func empty() {
+    some.clear()
+    some.push(Host(8))
+}
+func release() { some = [Host(9), Host(10)] }
+func main() {
+    val a = fixed.view()
+    for h in a {
+        put()
+        println("replaced {use(h, func() { fixed[0].c.close() })} {fixed[0].n} {fixed[0].c.open}")
+        break
+    }
+    val b = some.view()
+    for h in b {
+        empty()
+        println("cleared {use(h, func() { some[0].c.close() })} {some[0].n} {some[0].c.open}")
+        break
+    }
+    some = [Host(3), Host(4)]
+    val c = some.view()
+    for h in c {
+        release()
+        println("freed {use(h, func() { some[0].c.close() })} {some[0].n} {some[0].c.open}")
+        break
+    }
+    println("end")
+}

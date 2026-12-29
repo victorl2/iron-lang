@@ -203,7 +203,7 @@ def run_one(ironc, work, name, src, want, memcheck):
     exe = os.path.join(work, name + '.bin')
     with open(path, 'w') as f:
         f.write(src)
-    b = subprocess.run([ironc, 'build', path, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], cwd=work, capture_output=True, text=True, timeout=300)
     text = b.stdout + b.stderr
     if b.returncode:
         m = re.search(r'error[^\n]*', text)

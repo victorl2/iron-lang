@@ -9,6 +9,13 @@ enum Shape {
     Empty,
 }
 
+-- Kept without a tag (#3480): the formatters read the variant off the
+-- pointer to the first Tree of a Node.
+enum Tree {
+    Leaf,
+    Node(Int, Tree, Tree),
+}
+
 object Point {
     var x: Int
     var y: Int
@@ -46,6 +53,8 @@ func main() {
     val color = Color.Green
     val rect = Shape.Rect(2, 3)
     val empty = Shape.Empty
+    val tree = Tree.Node(1, Tree.Leaf, Tree.Node(2, Tree.Leaf, Tree.Leaf))
+    val leaf = Tree.Leaf
     val ok = parse(5)
     val err = parse(-1)
     val shared_ = shared Point(3, 4)
@@ -55,5 +64,5 @@ func main() {
     val letters: shared [String] = shared ["a", "b"]
     val k = 10
     val add = func(x: Int) -> Int { return x + k + len(letters) }
-    println("{greeting} {nums.len()} {ages.len()} {tags.len()} {add(1)} {also.y} {child.name} {ok.is_ok()} {err.is_err()}")
+    println("{greeting} {nums.len()} {ages.len()} {tags.len()} {add(1)} {also.y} {child.name} {ok.is_ok()} {err.is_err()} {tree == leaf}")
 }
