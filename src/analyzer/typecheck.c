@@ -2941,6 +2941,11 @@ static bool fold_int_impl(Iron_Node *node, long long *out, int depth, int *bindi
     }
     if (node->kind == IRON_NODE_UNARY) {
         Iron_UnaryExpr *ue = (Iron_UnaryExpr *)node;
+        /* Read the sign with the magnitude before strtoll sees it alone. */
+        if (iron_is_int_min_literal(node)) {
+            *out = LLONG_MIN;
+            return true;
+        }
         long long v;
         if (!fold_int_impl(ue->operand, &v, depth + 1, bindings)) return false;
         if (ue->op == IRON_TOK_MINUS) {
@@ -2996,9 +3001,7 @@ static bool try_get_constant_int(Iron_Node *node, long long *out) {
     return fold_constant_int(node, out, 0);
 }
 
-/* `-9223372036854775808`, the one spelling of the smallest Int: its literal
- * alone does not fit in Int, so the fold above has no value for it. */
-static bool is_int_min_literal(const Iron_Node *node) {
+bool iron_is_int_min_literal(const Iron_Node *node) {
     if (!node || node->kind != IRON_NODE_UNARY) return false;
     const Iron_UnaryExpr *ue = (const Iron_UnaryExpr *)node;
     if (ue->op != IRON_TOK_MINUS || !ue->operand ||
@@ -19136,18 +19139,12 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                         neg_operand = ((Iron_UnaryExpr *)orig)->operand;
                     bool is_lit = orig->kind == IRON_NODE_INT_LIT || neg_operand;
                     /* The arm's value: signed (`sv`), or above the largest
-                     * Int (`big`, `uv`). The signed fold refuses a literal
-                     * above the largest Int and `-9223372036854775808`
-                     * (it folds the literal before the minus); the
-                     * unsigned fold has no unary operators. */
+                     * Int (`big`, `uv`). */
                     long long sv = 0;
                     unsigned long long uv = 0;
                     bool have = false, big = false;
                     if (try_get_constant_int(orig, &sv)) {
                         have = true;
-                    } else if (is_int_min_literal(orig)) {
-                        have = true;
-                        sv = LLONG_MIN;
                     } else if (fold_constant_u64(orig, &uv, 0)) {
                         have = true;
                         big = uv > (unsigned long long)LLONG_MAX;
@@ -19610,8 +19607,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                     unsigned long long ucv;
                     if (mc->pattern->kind == IRON_NODE_INT_LIT ||
                         try_get_constant_int(mc->pattern, &cv) ||
-                        fold_constant_u64(mc->pattern, &ucv, 0) ||
-                        is_int_min_literal(mc->pattern)) {
+                        fold_constant_u64(mc->pattern, &ucv, 0)) {
                         /* a constant */
                     } else if (is_constant_int_shape(mc->pattern, 0)) {
                         emit_error(ctx, IRON_ERR_MATCH_ARM_NOT_CONSTANT, mc->pattern->span,
