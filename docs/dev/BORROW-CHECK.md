@@ -6548,6 +6548,20 @@ The parts:
   copy takes no count of its own (`emit_rc_receiver_needs_pin`): nothing
   writes the parameter or the field, and the copy counts the handle until
   the function returns.
+- A parameter that every caller holds is not held again
+  (`mark_held_by_callers`, `IRON_LIR_PARAM_HOLD_GIVEN`, #3526). Each call
+  must lend a value that stays until the call returns: a local of the caller
+  that owns it and that nothing else can replace, release or free (not
+  boxed, not captured, its address given to nobody, not given by address to
+  the same call), a parameter of the caller that is held or given in turn,
+  or a chain of `val` fields from one of these. The answer starts at "given"
+  for every parameter and takes back what a call does not grant until nothing
+  changes. A function reached in a way that is not a call by name (used as a
+  value, run by an interface, a `drop`, `copy`, `hash`, `equals` or
+  `to_string`, a task, exported by a library) keeps its hold.
+- The guard of a lock in a `val` field of an object that stays in this sense
+  counts neither the lock nor, where the handle is let go before the guard
+  and nothing sets the value in between, the handle `get` gives (`lend_locks`).
 - A parameter that is not held (a list, a map, an object whose copy is a
   clone or runs a block) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522

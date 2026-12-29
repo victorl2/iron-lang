@@ -1511,6 +1511,18 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "%s"
         "    return out;\n"
         "}\n"
+        /* (for a lock and a handle that stay without a count, lend_locks in
+         * shared_change.c) */
+        "static %s Iron_MutexGuard_%s_lent_lock(Iron_Mutex *const *m%s) {\n"
+        "    %s guard; guard.owner = *m;\n"
+        "%s"
+        "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
+        "    return guard;\n"
+        "}\n"
+        "static %s Iron_MutexGuard_%s_lent_get(%s *g) { return *g->valptr; }\n"
+        "static void Iron_MutexGuard_%s_lent_unlock(%s *g) {\n"
+        "    if (g && g->owner) { Iron_mutex_unlock(g->owner);%s g->owner = NULL; }\n"
+        "}\n"
         "static void Iron_MutexGuard_%s_set(%s *g, %s value) {\n"
         "%s"
         "    *g->valptr = value;\n"
@@ -1520,6 +1532,8 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "}\n\n",
         /* _lock */   guard_name, esc, site, guard_name, taken, elem_c,
         /* _get */    elem_c, esc, guard_name, elem_c, copy_out,
+        /* lent */    guard_name, esc, site, guard_name, taken, elem_c, elem_c, esc, guard_name,
+                      esc, guard_name, released,
         /* _set */    esc, guard_name, elem_c, drop_slot,
         /* _unlock */ esc, guard_name, released, esc);
     /* Mutex(value, rank): a build that checks no order drops the rank. */
@@ -1532,7 +1546,9 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         esc, elem_c, esc, ranks ? "Iron_mutex_set_rank(m, rank);" : "(void)rank;");
     if (ranks)
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n", esc, esc);
+            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n"
+            "#define Iron_MutexGuard_%s_lent_lock(m) (Iron_MutexGuard_%s_lent_lock)((m), IRON_SITE)\n",
+            esc, esc, esc, esc);
     iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 

@@ -19617,7 +19617,7 @@ static IronLIR_Module *lower_module(IronHIR_Module *hir, Iron_Program *program,
     /* The keeps of handles that no operation on a view needs (#2982). */
     iron_lir_prune_view_handles(lir_module);
     iron_lir_settle_round_ends(lir_module);
-    iron_lir_hold_lent_params(lir_module);
+    iron_lir_hold_lent_params(lir_module, ctx.program);
     /* The holds of `for` rounds that no round needs (#2218). */
     iron_lir_prune_round_holds(lir_module);
     /* The view keeps of rounds that need none (#2505). */

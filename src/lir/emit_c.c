@@ -3105,10 +3105,13 @@ static bool emit_rc_receiver_needs_pin(IronLIR_Func *fn, IronLIR_ValueId v, int 
         /* A `val` field of a parameter that the function holds a copy of
          * for its whole body (iron_lir_hold_lent_params): nothing writes
          * the parameter or that field, and the copy keeps a count of the
-         * handle until the function returns (#3497). */
+         * handle until the function returns (#3497), or its callers do
+         * (#3526). */
         IronLIR_ValueId o = d->field.object;
         if (o < 1 || o > (IronLIR_ValueId)fn->param_count || !fn->param_hold ||
-            fn->param_hold[o - 1] != IRON_LIR_PARAM_HOLD_COPY || !d->field.field)
+            (fn->param_hold[o - 1] != IRON_LIR_PARAM_HOLD_COPY &&
+             fn->param_hold[o - 1] != IRON_LIR_PARAM_HOLD_GIVEN) ||
+            !d->field.field)
             return true;
         Iron_Type *ot = fn->params[o - 1].type;
         Iron_ObjectDecl *od = ot && ot->kind == IRON_TYPE_OBJECT ? ot->object.decl : NULL;

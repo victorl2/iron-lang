@@ -6,9 +6,11 @@
  * harmless counts as a change. */
 
 #include "lir/shared_change.h"
+#include "lir/lir_optimize.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* ── Types ───────────────────────────────────────────────────────────────── */
@@ -1572,14 +1574,723 @@ static bool param_read_after_change(IronLIR_Module *module, IronLIR_Func *fn, in
     return read;
 }
 
-int iron_lir_hold_lent_params(IronLIR_Module *module) {
+/* ── What the callers hold (#3526) ───────────────────────────────────────── */
+
+/* A parameter that is held for the body needs no count of its own when every
+ * call of the function is known and each lends a value that stays for the
+ * call. Starts from "every caller holds it" and takes back what a call does
+ * not grant, until nothing changes. */
+typedef struct {
+    IronLIR_Module *module;
+    struct { char *key; int value; } *by_name;      /* holders_key -> function, -1: more than one */
+    bool *open;                                     /* reached in a way that is not a call seen here */
+    bool *called;
+    bool **given;                                   /* by value: every caller holds it */
+    bool **kept;                                    /* by address: the object stays where it is */
+    bool **unsteady;                                /* per slot: its address goes further than a call */
+    struct { const void *key; bool value; } *replaced;  /* objects that are written whole where they lie */
+    bool replaced_any;
+    struct { const void *key; bool value; } *freed; /* objects a `heap` or arena binding may name: such a
+                                                     * binding has the type of the object and is a pointer */
+} Holders;
+
+/* Names the emitter could resolve to one C symbol share a key (lir_reach.c). */
+static const char *holders_key(const char *name, char *buf, size_t cap) {
+    if (strncmp(name, "Iron_", 5) == 0) name += 5;
+    size_t n = 0;
+    for (; name[n] && n + 1 < cap; n++)
+        buf[n] = name[n] >= 'A' && name[n] <= 'Z' ? (char)(name[n] - 'A' + 'a') : name[n];
+    buf[n] = '\0';
+    return buf;
+}
+
+static int holders_find(Holders *h, const char *name) {
+    char buf[512];
+    if (!name) return -1;
+    ptrdiff_t i = shgeti(h->by_name, holders_key(name, buf, sizeof buf));
+    return i < 0 ? -1 : h->by_name[i].value;
+}
+
+static void holders_open(Holders *h, const char *name) {
+    int fi = holders_find(h, name);
+    if (fi >= 0) h->open[fi] = true;
+}
+
+/* A parameter the function is given the address of. */
+static bool param_by_address(const IronLIR_Func *fn, int p) {
+    return (fn->param_is_lent && fn->param_is_lent[p]) || (fn->param_is_var && fn->param_is_var[p]) ||
+           (fn->param_lends_source && fn->param_lends_source[p]) ||
+           (p == 0 && (fn->is_mut_receiver_method || fn->is_init));
+}
+
+static bool arg_by_address(const IronLIR_Instr *call, int i) {
+    return (i == 0 && call->call.self_by_addr) || (call->call.args_by_addr && call->call.args_by_addr[i]);
+}
+
+/* Notes the objects a value of type `t` holds in its own bytes. */
+static void note_replaced(Holders *h, const Iron_Type *t) {
+    if (!t) { h->replaced_any = true; return; }
+    switch ((int)t->kind) {
+    case IRON_TYPE_NULLABLE: note_replaced(h, t->nullable.inner); return;
+    case IRON_TYPE_ARRAY:
+        if (t->array.is_bounded || t->array.size >= 0) note_replaced(h, t->array.elem);
+        return;
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            note_replaced(h, t->tuple.elem_types ? t->tuple.elem_types[i] : NULL);
+        return;
+    case IRON_TYPE_ENUM:
+        /* (what lies in an enum or an interface value is never the object a
+         * chain of fields goes through) */
+        return;
+    case IRON_TYPE_OBJECT: {
+        const Iron_ObjectDecl *od = t->object.decl;
+        if (!od) { h->replaced_any = true; return; }
+        if (hmgeti(h->replaced, (const void *)od) >= 0) return;
+        hmput(h->replaced, (const void *)od, true);
+        for (int i = 0; i < od->field_count; i++) note_replaced(h, field_type(od->fields[i]));
+        return;
+    }
+    default: return;
+    }
+}
+
+/* The type behind handles, pointers and optionals. */
+static const Iron_Type *type_behind(const Iron_Type *t) {
+    while (t) {
+        if (t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+        else if (t->kind == IRON_TYPE_RC) t = t->rc.inner;
+        else if (t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+        else break;
+    }
+    return t;
+}
+
+static const Iron_Field *plain_field(const Iron_Type *t, const char *name) {
+    if (!t || t->kind != IRON_TYPE_OBJECT || !name || !object_is_plain_decl(t->object.decl) ||
+        t->object.elem || t->object.elem2)
+        return NULL;
+    for (int i = 0; i < t->object.decl->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)t->object.decl->fields[i];
+        if (f && f->name && strcmp(f->name, name) == 0) return f;
+    }
+    return NULL;
+}
+
+/* The objects `in` may write whole at a place that is not a variable of its
+ * own function: the `val` fields of such an object do not stay. */
+static void note_writes(Holders *h, IronLIR_Func *fn, IronLIR_Instr *in) {
+    switch ((int)in->kind) {
+    case IRON_LIR_HEAP_ALLOC:
+    case IRON_LIR_ARENA_ALLOC:
+    case IRON_LIR_FREE: {
+        const Iron_Type *ft = type_behind(in->kind == IRON_LIR_FREE ? value_type(fn, in->free_instr.value)
+                                                                    : in->type);
+        if (ft && ft->kind == IRON_TYPE_OBJECT && ft->object.decl)
+            hmput(h->freed, (const void *)ft->object.decl, true);
+        note_replaced(h, ft);
+        return;
+    }
+    case IRON_LIR_STORE:
+        if (own_slot(fn, in->store.ptr)) return;
+        note_replaced(h, type_behind(value_type(fn, in->store.ptr)));
+        return;
+    case IRON_LIR_PTR_STORE:
+        note_replaced(h, type_behind(value_type(fn, in->ptr_store.fp)));
+        return;
+    case IRON_LIR_SET_FIELD: {
+        const Iron_Type *ot = type_behind(value_type(fn, in->field.object));
+        const Iron_Field *f = plain_field(ot, in->field.field);
+        note_replaced(h, f ? field_type((const Iron_Node *)f) : value_type(fn, in->field.value));
+        return;
+    }
+    case IRON_LIR_SET_INDEX:
+        note_replaced(h, value_type(fn, in->index.value));
+        return;
+    case IRON_LIR_CALL: {
+        /* Code without a body here: what it is given by address. */
+        const char *name = callee_name(fn, in);
+        IronLIR_Func *cf = name ? find_func(h->module, name) : NULL;
+        if (cf && !cf->is_extern && cf->block_count > 0) return;
+        for (int i = 0; i < in->call.arg_count; i++) {
+            IronLIR_ValueId a = in->call.args[i];
+            IronLIR_Instr *d = value_def(fn, a);
+            bool glue = name && name[0] == '$';
+            if (!arg_by_address(in, i) && !(d && d->kind == IRON_LIR_ALLOCA) && !glue) continue;
+            if (own_slot(fn, a)) continue;
+            /* (a keep and its end write nothing) */
+            if (glue && (strstr(name, "hold") || strstr(name, "pin") || strstr(name, "guard"))) continue;
+            note_replaced(h, type_behind(value_type(fn, a)));
+        }
+        return;
+    }
+    default: return;
+    }
+}
+
+static bool holders_replaced(Holders *h, const Iron_ObjectDecl *od) {
+    return h->replaced_any || hmgeti(h->replaced, (const void *)od) >= 0;
+}
+
+/* Whether what the slot `slot` holds may be a pointer to an object that is
+ * freed by a statement and not by the end of the variable. */
+static bool slot_may_name_freed(Holders *h, IronLIR_Func *fn, IronLIR_ValueId slot) {
+    const Iron_Type *t = type_behind(value_type(fn, slot));
+    return !t || (t->kind == IRON_TYPE_OBJECT && hmgeti(h->freed, (const void *)t->object.decl) >= 0);
+}
+
+/* The slot of `fn` the address `v` lies in, INVALID behind a handle. */
+static IronLIR_ValueId slot_of_address(IronLIR_Func *fn, IronLIR_ValueId v) {
+    for (int guard = 0; guard < 64; guard++) {
+        IronLIR_Instr *d = value_def(fn, v);
+        if (!d) return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_ALLOCA) return v;
+        const Iron_Type *t = value_type(fn, v);
+        if (guard > 0 && t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_PTR))
+            return IRON_LIR_VALUE_INVALID;
+        if (d->kind == IRON_LIR_LOAD) v = d->load.ptr;
+        else if (d->kind == IRON_LIR_GET_FIELD) v = d->field.object;
+        else if (d->kind == IRON_LIR_GET_INDEX) v = d->index.array;
+        else if (d->kind == IRON_LIR_CAST) v = d->cast.value;
+        else return IRON_LIR_VALUE_INVALID;
+    }
+    return IRON_LIR_VALUE_INVALID;
+}
+
+/* The slots of `fn` whose address is used by more than loads, stores and
+ * calls, and the slots of parameters that are written again. */
+static bool *unsteady_slots(IronLIR_Func *fn) {
+    size_t n = (size_t)arrlen(fn->value_table);
+    bool *out = calloc(n ? n : 1, sizeof *out);
+    if (!out) iron_oom_abort("shared_change.c:unsteady_slots");
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind == IRON_LIR_STORE) {
+                IronLIR_ValueId s = in->store.ptr;
+                if (s > (IronLIR_ValueId)fn->param_count && s <= (IronLIR_ValueId)(2 * fn->param_count) &&
+                    in->store.value != s - (IronLIR_ValueId)fn->param_count)
+                    out[s] = true;
+                if (value_def(fn, in->store.value) &&
+                    value_def(fn, in->store.value)->kind == IRON_LIR_ALLOCA)
+                    out[in->store.value] = true;
+                continue;
+            }
+            if (in->kind == IRON_LIR_CALL) {
+                for (int i = 0; i < in->call.arg_count; i++) {
+                    IronLIR_ValueId s = slot_of_address(fn, in->call.args[i]);
+                    if (s <= (IronLIR_ValueId)(2 * fn->param_count) && s != IRON_LIR_VALUE_INVALID &&
+                        (s == in->call.args[i] || arg_by_address(in, i)))
+                        out[s] = true;
+                }
+                continue;
+            }
+            if (in->kind == IRON_LIR_LOAD || in->kind == IRON_LIR_GET_FIELD ||
+                in->kind == IRON_LIR_GET_INDEX || in->kind == IRON_LIR_SET_FIELD ||
+                in->kind == IRON_LIR_SET_INDEX)
+                continue;
+            if (in->kind == IRON_LIR_ADDR_OF) {
+                IronLIR_ValueId s = slot_of_address(fn, in->addr_of.target);
+                if (s != IRON_LIR_VALUE_INVALID) out[s] = true;
+                continue;
+            }
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            while (iron_lir_next_operand(&ops, &o)) {
+                IronLIR_Instr *d = value_def(fn, o);
+                if (d && d->kind == IRON_LIR_ALLOCA) out[o] = true;
+            }
+        }
+    return out;
+}
+
+static bool type_is_handle(const Iron_Type *t) {
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && t->kind == IRON_TYPE_RC;
+}
+
+/* Whether a value of type `t` has an array in its own bytes: a view of it
+ * is a way to the elements that names no slot. */
+static bool type_has_inline_array(const Iron_Type *t, Iron_TypeSeen *seen) {
+    IRON_TYPE_WALK_START(bool, seen, type_has_inline_array(t, &start));
+    if (!t) return true;
+    if (!iron_type_enter(seen, t)) return false;
+    switch ((int)t->kind) {
+    case IRON_TYPE_ARRAY:    return t->array.is_bounded || t->array.size >= 0;
+    case IRON_TYPE_NULLABLE: return type_has_inline_array(t->nullable.inner, seen);
+    case IRON_TYPE_TUPLE:
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (!t->tuple.elem_types || type_has_inline_array(t->tuple.elem_types[i], seen)) return true;
+        return false;
+    case IRON_TYPE_ENUM:     return !t->enu.decl || t->enu.decl->has_payloads;
+    case IRON_TYPE_OBJECT:
+        if (!object_is_plain_decl(t->object.decl)) return true;
+        for (int i = 0; i < t->object.decl->field_count; i++)
+            if (type_has_inline_array(field_type(t->object.decl->fields[i]), seen)) return true;
+        return false;
+    default: return false;
+    }
+}
+
+/* Whether the temporary `v` is released, or the slot it was stored in is
+ * dropped, after `call` in the same block: it is this function's until then. */
+static bool released_after(IronLIR_Func *fn, IronLIR_ValueId v, const IronLIR_Instr *call) {
+    IronLIR_ValueId slot = IRON_LIR_VALUE_INVALID;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        bool after = false;
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in == call) { after = true; continue; }
+            if (!after) {
+                if (in->kind == IRON_LIR_STORE && in->store.value == v && own_local_slot(fn, in->store.ptr))
+                    slot = in->store.ptr;
+                else if (in->kind == IRON_LIR_STORE && in->store.ptr == slot)
+                    slot = IRON_LIR_VALUE_INVALID;
+                continue;
+            }
+            if (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.target == v) return true;
+            if (slot == IRON_LIR_VALUE_INVALID) continue;
+            if (in->kind == IRON_LIR_STORE && in->store.ptr == slot) return false;
+            const char *name = in->kind == IRON_LIR_CALL ? callee_name(fn, in) : NULL;
+            if (name && strcmp(name, "$drop") == 0 && in->call.arg_count == 1 && in->call.args[0] == slot)
+                return true;
+        }
+        if (after) return false;
+    }
+    return false;
+}
+
+/* Whether `slot` is a variable of `fn` that owns its value and that nothing
+ * but the statements of `fn` can reach while `call` runs. */
+static bool owned_slot_stays(Holders *h, int fi, IronLIR_ValueId slot, const IronLIR_Instr *call) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    IronLIR_Instr *d = value_def(fn, slot);
+    if (!call || !own_local_slot(fn, slot) || d->round_keep != 0 || d->round_at != -1 ||
+        d->alloca.capture != 0 || d->alloca.for_variable || h->unsteady[fi][slot] || slot_may_name_freed(h, fn, slot))
+        return false;
+    for (int i = 0; i < call->call.arg_count; i++) {
+        IronLIR_ValueId a = call->call.args[i];
+        if (a != slot && !arg_by_address(call, i)) continue;
+        if (slot_of_address(fn, a) == slot) return false;
+    }
+    return true;
+}
+
+/* The parameter `v` is, or is read from the slot of; -1 for anything else. */
+static int parameter_of(IronLIR_Func *fn, IronLIR_ValueId v) {
+    IronLIR_ValueId n = (IronLIR_ValueId)fn->param_count;
+    if (v >= 1 && v <= n) return (int)v - 1;
+    IronLIR_Instr *d = value_def(fn, v);
+    IronLIR_ValueId s = d && d->kind == IRON_LIR_LOAD ? d->load.ptr : v;
+    d = value_def(fn, s);
+    if (!d || d->kind != IRON_LIR_ALLOCA || d->alloca.global_name || d->alloca.is_boxed) return -1;
+    if (d->alloca.reference_param >= 1 && d->alloca.reference_param <= n)
+        return (int)d->alloca.reference_param - 1;
+    return s > n && s <= 2 * n ? (int)(s - n) - 1 : -1;
+}
+
+/* Whether the value `v` of `fn` keeps what it owns while `call` runs, or for
+ * as long as `fn` runs when `call` is NULL:
+ *   - a parameter given by value that is held, by `fn` or by its callers;
+ *   - a variable of `fn` that owns its value, and that the call is not given
+ *     by address;
+ *   - a temporary that `fn` releases after the call;
+ *   - a `val` field of one of these, in place or behind a handle, where no
+ *     object of the type the field is in is ever written whole. */
+static bool value_stays(Holders *h, int fi, IronLIR_ValueId v, const IronLIR_Instr *call, int depth) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    if (depth > 16 || v == IRON_LIR_VALUE_INVALID) return false;
+    int p = parameter_of(fn, v);
+    if (p >= 0) {
+        IronLIR_ValueId slot = (IronLIR_ValueId)(fn->param_count + p + 1);
+        return !param_by_address(fn, p) && fn->param_hold &&
+               fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE && param_slot_ok(fn, p) &&
+               !h->unsteady[fi][slot];
+    }
+    IronLIR_Instr *d = value_def(fn, v);
+    if (!d) return false;
+    const Iron_Type *t = value_type(fn, v);
+    /* A `val` without a slot, which owns the value it was bound to until its
+     * scope ends (round_mark_owned): nothing can write it. */
+    if (call && d->kind != IRON_LIR_ALLOCA && d->round_keep == 0 && d->round_at == -1 && type_is_handle(t))
+        return true;
+    switch ((int)d->kind) {
+    case IRON_LIR_CONST_STRING:
+    case IRON_LIR_CONST_NULL:
+        return true;
+    case IRON_LIR_LOAD:
+        return owned_slot_stays(h, fi, d->load.ptr, call);
+    case IRON_LIR_CALL:
+    case IRON_LIR_RC_ALLOC:
+    case IRON_LIR_INTERP_STRING:
+        return call && released_after(fn, v, call);
+    case IRON_LIR_CAST:
+        return type_is_handle(t) && type_is_handle(value_type(fn, d->cast.value)) &&
+               value_stays(h, fi, d->cast.value, call, depth + 1);
+    case IRON_LIR_GET_FIELD: {
+        IronLIR_ValueId o = d->field.object;
+        const Iron_Type *ot = value_type(fn, o);
+        bool behind = ot && ot->kind == IRON_TYPE_RC;
+        const Iron_Type *in = behind ? ot->rc.inner : ot;
+        const Iron_Field *f = plain_field(in, d->field.field);
+        if (!f || f->is_var) return false;
+        int q = parameter_of(fn, o);
+        if (q >= 0 && !behind && param_by_address(fn, q))
+            return h->kept[fi] && h->kept[fi][q] && !holders_replaced(h, in->object.decl);
+        if (behind && holders_replaced(h, in->object.decl)) return false;
+        IronLIR_Instr *od = value_def(fn, o);
+        if (od && od->kind == IRON_LIR_ALLOCA) return owned_slot_stays(h, fi, o, call);
+        return value_stays(h, fi, o, call, depth + 1);
+    }
+    default:
+        return false;
+    }
+}
+
+/* Whether the object argument `i` of `call` is the address of stays where it
+ * is while the call runs. Its `val` fields are asked about by type. */
+static bool address_stays(Holders *h, int fi, IronLIR_Instr *call, int i, IronLIR_ValueId v, int depth) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    const Iron_Type *t = value_type(fn, v);
+    if (depth > 16 || !t) return false;
+    IronLIR_Instr *d = value_def(fn, v);
+    if (t->kind == IRON_TYPE_RC) {
+        /* (The emitter keeps a receiver read out of a field or an element
+         * for the call, emit_rc_receiver_needs_pin.) */
+        if (depth == 0 && i == 0 && call->call.self_by_addr && d &&
+            (d->kind == IRON_LIR_GET_FIELD || d->kind == IRON_LIR_GET_INDEX))
+            return true;
+        return value_stays(h, fi, v, call, 0);
+    }
+    if (t->kind != IRON_TYPE_OBJECT) return false;
+    int q = parameter_of(fn, v);
+    if (q >= 0)
+        return param_by_address(fn, q) ? h->kept[fi] && h->kept[fi][q] : value_stays(h, fi, v, call, 0);
+    if (!d) return false;
+    IronLIR_ValueId s = d->kind == IRON_LIR_LOAD ? d->load.ptr : v;
+    IronLIR_Instr *sd = value_def(fn, s);
+    if (sd && sd->kind == IRON_LIR_ALLOCA)
+        return own_local_slot(fn, s) && sd->round_keep == 0 && sd->round_at == -1 &&
+               sd->alloca.capture == 0 && !sd->alloca.for_variable && !h->unsteady[fi][s] && !slot_may_name_freed(h, fn, s);
+    /* (a field of a plain object: replacing the object notes the types of
+     * its fields, which it cannot for a generic one) */
+    if (d->kind == IRON_LIR_GET_FIELD &&
+        plain_field(type_behind(value_type(fn, d->field.object)), d->field.field))
+        return address_stays(h, fi, call, i, d->field.object, depth + 1);
+    return false;
+}
+
+/* Whether the emitter or the runtime may call `fn` without a call in the
+ * module: main, a lifted body, a hook of a type, and a method named like one
+ * of an interface (the roots of lir_reach.c, taken by name alone). */
+static bool names_method(const char *key, const char *method) {
+    size_t n = strlen(key), m = strlen(method);
+    return n > m + 1 && key[n - m - 1] == '_' && strcmp(key + n - m, method) == 0;
+}
+
+static bool called_unseen(const Iron_Program *program, IronLIR_Func *fn) {
+    static const char *const hooks[] = { "drop", "copy", "hash", "equals", "to_string" };
+    char key[512], method[256];
+    if (fn->dispatch_of || strncmp(fn->name, "__", 2) == 0 || strncmp(fn->name, "lambda_", 7) == 0 ||
+        strncmp(fn->name, "spawn_", 6) == 0 || strncmp(fn->name, "parallel_", 9) == 0)
+        return true;
+    holders_key(fn->name, key, sizeof key);
+    if (strcmp(key, "main") == 0) return true;
+    for (size_t i = 0; i < sizeof hooks / sizeof hooks[0]; i++)
+        if (names_method(key, hooks[i])) return true;
+    for (int di = 0; di < program->decl_count; di++) {
+        if (!program->decls[di] || program->decls[di]->kind != IRON_NODE_INTERFACE_DECL) continue;
+        const Iron_InterfaceDecl *id = (const Iron_InterfaceDecl *)program->decls[di];
+        for (int m = 0; m < id->method_count; m++) {
+            const Iron_FuncDecl *sig = (const Iron_FuncDecl *)id->method_sigs[m];
+            if (sig && sig->name && names_method(key, holders_key(sig->name, method, sizeof method)))
+                return true;
+        }
+    }
+    return false;
+}
+
+static void holders_scan(Holders *h, int fi) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    h->unsteady[fi] = unsteady_slots(fn);
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            note_writes(h, fn, in);
+            if (in->kind == IRON_LIR_MAKE_CLOSURE) holders_open(h, in->make_closure.lifted_func_name);
+            if (in->kind == IRON_LIR_SPAWN) holders_open(h, in->spawn.lifted_func_name);
+            if (in->kind == IRON_LIR_PARALLEL_FOR) holders_open(h, in->parallel_for.chunk_func_name);
+            if (in->kind == IRON_LIR_CALL) {
+                if (in->call.func_decl) holders_open(h, in->call.func_decl->name);
+                else {
+                    int cf = holders_find(h, callee_name(fn, in));
+                    if (cf >= 0) h->called[cf] = true;
+                }
+                for (int i = 0; i < in->call.arg_count; i++) {
+                    IronLIR_Instr *d = value_def(fn, in->call.args[i]);
+                    if (d && d->kind == IRON_LIR_FUNC_REF) holders_open(h, d->func_ref.func_name);
+                }
+                continue;
+            }
+            /* A function used as a value. */
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            while (iron_lir_next_operand(&ops, &o)) {
+                IronLIR_Instr *d = value_def(fn, o);
+                if (d && d->kind == IRON_LIR_FUNC_REF) holders_open(h, d->func_ref.func_name);
+            }
+        }
+}
+
+/* Takes back what the calls written in function `fi` do not grant. */
+static bool holders_take_back(Holders *h, int fi) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    bool changed = false;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind != IRON_LIR_CALL) continue;
+            int ci = holders_find(h, callee_name(fn, in));
+            if (ci < 0 || !h->given[ci]) continue;
+            IronLIR_Func *cf = h->module->funcs[ci];
+            for (int p = 0; p < cf->param_count; p++) {
+                bool ok = in->call.arg_count == cf->param_count;
+                IronLIR_ValueId a = ok ? in->call.args[p] : IRON_LIR_VALUE_INVALID;
+                if (h->given[ci][p] &&
+                    !(ok && !arg_by_address(in, p) &&
+                      iron_type_equals(value_type(fn, a), cf->params[p].type) &&
+                      value_stays(h, fi, a, in, 0)))
+                    h->given[ci][p] = false, changed = true;
+                if (h->kept[ci][p] && !(ok && address_stays(h, fi, in, p, a, 0)))
+                    h->kept[ci][p] = false, changed = true;
+            }
+        }
+    return changed;
+}
+
+/* A count taken and given back in one block, of a value that stays for as
+ * long as the function runs, is taken for nothing. */
+static void drop_pairs_of_kept(Holders *h, int fi) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *blk = fn->blocks[bi];
+        for (int ii = 0; ii < blk->instr_count; ii++) {
+            IronLIR_Instr *in = blk->instrs[ii];
+            if (in->kind != IRON_LIR_RC_RETAIN || in->rc_retain.for_kept_receiver ||
+                !value_stays(h, fi, in->rc_retain.target, NULL, 0))
+                continue;
+            for (int k = ii + 1; k < blk->instr_count; k++) {
+                IronLIR_Instr *rel = blk->instrs[k];
+                if (rel->kind != IRON_LIR_RC_RELEASE || rel->rc_release.target != in->rc_retain.target) continue;
+                arrdel(blk->instrs, k);
+                arrdel(blk->instrs, ii);
+                blk->instr_count -= 2;
+                ii--;
+                break;
+            }
+        }
+    }
+}
+
+/* ── What a held lock keeps ─────────────────────────────────────────────── */
+
+static bool calls_guard(IronLIR_Func *fn, IronLIR_Instr *in, const char *what) {
+    char name[64] = "Iron_MutexGuard_%s_";
+    if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 1) return false;
+    strcat(name, what);
+    const char *called = callee_name(fn, in);
+    return called && strcmp(called, name) == 0;
+}
+
+static void call_instead(IronLIR_Func *fn, IronLIR_Instr *call, const char *name) {
+    IronLIR_Instr *ref = value_def(fn, call->call.func_ptr);
+    if (ref && ref->kind == IRON_LIR_FUNC_REF) ref->func_ref.func_name = name;
+}
+
+/* A variable `slot` that holds the guard of a lock from its declaration to
+ * its unlock, and is given to nothing but the calls of the guard itself: the
+ * one store that fills it, or NULL. */
+static IronLIR_Instr *guard_of_own(Holders *h, int fi, IronLIR_ValueId slot) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    IronLIR_Instr *store = NULL;
+    if (!own_local_slot(fn, slot) || value_def(fn, slot)->alloca.capture != 0 || h->unsteady[fi][slot])
+        return NULL;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind == IRON_LIR_LOAD && in->load.ptr == slot) continue;
+            if (in->kind == IRON_LIR_STORE && in->store.ptr == slot) {
+                if (store) return NULL;
+                store = in;
+                continue;
+            }
+            IronLIR_Operands ops = iron_lir_operands(in);
+            IronLIR_ValueId o;
+            for (int k = 0; iron_lir_next_operand(&ops, &o); k++) {
+                IronLIR_Instr *d = value_def(fn, o);
+                if (o != slot && !(d && d->kind == IRON_LIR_LOAD && d->load.ptr == slot)) continue;
+                bool own = k == 1 && (calls_guard(fn, in, "get") || calls_guard(fn, in, "lent_get") ||
+                                      calls_guard(fn, in, "set") || calls_guard(fn, in, "unlock") ||
+                                      calls_guard(fn, in, "lent_unlock"));
+                if (!own) return NULL;
+            }
+        }
+    return store;
+}
+
+/* The handle that `get` reads is the one the lock protects, which only a
+ * `set` of the guard replaces: when it is let go in the same block, before
+ * the guard is used again, it takes no count. */
+static void lend_from_guard(IronLIR_Func *fn, IronLIR_Block *blk, int at, IronLIR_ValueId slot) {
+    IronLIR_Instr *get = blk->instrs[at];
+    if (!type_is_handle(get->type)) return;
+    for (int k = at + 1; k < blk->instr_count; k++) {
+        IronLIR_Instr *in = blk->instrs[k];
+        if (in->kind == IRON_LIR_RC_RELEASE && in->rc_release.target == get->id) {
+            call_instead(fn, get, "Iron_MutexGuard_%s_lent_get");
+            arrdel(blk->instrs, k);
+            blk->instr_count--;
+            return;
+        }
+        if (in->kind != IRON_LIR_CALL) continue;
+        for (int i = 0; i < in->call.arg_count; i++) {
+            IronLIR_Instr *d = value_def(fn, in->call.args[i]);
+            if (in->call.args[i] == slot || (d && d->kind == IRON_LIR_LOAD && d->load.ptr == slot)) return;
+        }
+    }
+}
+
+/* The guard of a lock counts the lock, so that it can be unlocked when
+ * nothing else keeps it, and what `get` gives out is counted. Neither is
+ * needed where the lock is a `val` field of an object that stays for as long
+ * as the function runs, and for a handle read under the lock. */
+static void lend_locks(Holders *h, int fi) {
+    IronLIR_Func *fn = h->module->funcs[fi];
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            if (in->kind == IRON_LIR_STORE) {
+                IronLIR_Instr *lock = value_def(fn, in->store.value);
+                if (!lock || !calls_guard(fn, lock, "lock") || guard_of_own(h, fi, in->store.ptr) != in ||
+                    !value_stays(h, fi, lock->call.args[0], NULL, 0))
+                    continue;
+                call_instead(fn, lock, "Iron_MutexGuard_%s_lent_lock");
+                for (int b = 0; b < fn->block_count; b++)
+                    for (int i = 0; i < fn->blocks[b]->instr_count; i++) {
+                        IronLIR_Instr *u = fn->blocks[b]->instrs[i];
+                        if (calls_guard(fn, u, "unlock") && u->call.args[0] == in->store.ptr)
+                            call_instead(fn, u, "Iron_MutexGuard_%s_lent_unlock");
+                    }
+            }
+            if (calls_guard(fn, in, "get")) {
+                IronLIR_Instr *d = value_def(fn, in->call.args[0]);
+                IronLIR_ValueId slot = d && d->kind == IRON_LIR_LOAD ? d->load.ptr : in->call.args[0];
+                IronLIR_Instr *store = value_def(fn, slot) ? guard_of_own(h, fi, slot) : NULL;
+                if (store) lend_from_guard(fn, fn->blocks[bi], ii, slot);
+            }
+        }
+}
+
+/* Marks the parameters every caller holds (IRON_LIR_PARAM_HOLD_GIVEN). The
+ * parameters each function is to hold are decided by now. */
+static void mark_held_by_callers(IronLIR_Module *module, const Iron_Program *program) {
+    /* A library is called by programs this build does not see. */
+    if (!program || iron_lir_archive_abi()) return;
+    int n = module->func_count;
+    Holders h = { 0 };
+    h.module = module;
+    h.open = calloc((size_t)n, sizeof *h.open);
+    h.called = calloc((size_t)n, sizeof *h.called);
+    h.given = calloc((size_t)n, sizeof *h.given);
+    h.kept = calloc((size_t)n, sizeof *h.kept);
+    h.unsteady = calloc((size_t)n, sizeof *h.unsteady);
+    if (!h.open || !h.called || !h.given || !h.kept || !h.unsteady)
+        iron_oom_abort("shared_change.c:mark_held_by_callers");
+    sh_new_strdup(h.by_name);
+    for (int fi = 0; fi < n; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        char buf[512];
+        if (!fn->name) { h.open[fi] = true; continue; }
+        ptrdiff_t i = shgeti(h.by_name, holders_key(fn->name, buf, sizeof buf));
+        if (i >= 0) {
+            h.open[fi] = true;
+            if (h.by_name[i].value >= 0) h.open[h.by_name[i].value] = true;
+            h.by_name[i].value = -1;
+        } else {
+            shput(h.by_name, buf, fi);
+        }
+        if (fn->is_extern || fn->is_library_decl || fn->block_count == 0) h.open[fi] = true;
+    }
+    for (int fi = 0; fi < n; fi++)
+        if (module->funcs[fi]->block_count > 0) holders_scan(&h, fi);
+    for (int fi = 0; fi < n; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (h.open[fi] || !h.called[fi] || fn->param_count == 0 || called_unseen(program, fn)) continue;
+        h.given[fi] = calloc((size_t)fn->param_count, sizeof **h.given);
+        h.kept[fi] = calloc((size_t)fn->param_count, sizeof **h.kept);
+        if (!h.given[fi] || !h.kept[fi]) iron_oom_abort("shared_change.c:mark_held_by_callers");
+        for (int p = 0; p < fn->param_count; p++) {
+            const Iron_Type *t = fn->params[p].type;
+            if (param_by_address(fn, p))
+                h.kept[fi][p] = t && t->kind == IRON_TYPE_OBJECT && object_is_plain_decl(t->object.decl) &&
+                                !t->object.elem && !t->object.elem2;
+            else if (fn->param_hold && fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE)
+                h.given[fi][p] = param_slot_ok(fn, p) && !type_has_inline_array(t, 0) &&
+                                 !iron_lir_type_holds_iface(t, 0) &&
+                                 !h.unsteady[fi][fn->param_count + p + 1];
+        }
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int fi = 0; fi < n; fi++)
+            if (module->funcs[fi]->block_count > 0 && holders_take_back(&h, fi)) changed = true;
+    }
+    for (int fi = 0; fi < n; fi++)
+        if (module->funcs[fi]->block_count > 0) {
+            drop_pairs_of_kept(&h, fi);
+            lend_locks(&h, fi);
+        }
+    for (int fi = 0; fi < n; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        for (int p = 0; h.given[fi] && p < fn->param_count; p++) {
+            const Iron_Type *t = fn->params[p].type;
+            bool kept = h.kept[fi][p] && !holders_replaced(&h, t->object.decl);
+            if (!h.given[fi][p] && !kept) continue;
+            if (!fn->param_hold) {
+                fn->param_hold = iron_arena_alloc(fn->arena, (size_t)fn->param_count, 1);
+                if (!fn->param_hold) iron_oom_abort("shared_change.c:mark_held_by_callers");
+                memset(fn->param_hold, 0, (size_t)fn->param_count);
+            }
+            fn->param_hold[p] = IRON_LIR_PARAM_HOLD_GIVEN;
+        }
+        free(h.given[fi]);
+        free(h.kept[fi]);
+        free(h.unsteady[fi]);
+    }
+    shfree(h.by_name);
+    hmfree(h.replaced);
+    hmfree(h.freed);
+    free(h.open);
+    free(h.called);
+    free(h.given);
+    free(h.kept);
+    free(h.unsteady);
+}
+
+/* Whether `fn` holds parameter `p` itself: a caller may not. */
+static bool holds_for_body(const IronLIR_Func *fn, int p) {
+    return fn->param_hold[p] == IRON_LIR_PARAM_HOLD_RC || fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY;
+}
+
+int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *program) {
     if (!module) return 0;
     IronLIR_SharedChangeEntry *map = NULL, *writes = NULL;
     /* An interface value in the held one: its implementor may lie behind a
      * pointer, and is then read where it lies without the copy, so a number
      * written into an implementor keeps the copy too (#2490). */
     IronLIR_SharedChangeEntry *written = NULL;
-    bool computed = false;
+    bool computed = false, wanted = false;
     int held = 0;
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
@@ -1613,6 +2324,20 @@ int iron_lir_hold_lent_params(IronLIR_Module *module) {
                     !param_read_after_change(module, fn, p, map))
                     fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
         }
+        for (int p = 0; p < fn->param_count; p++) {
+            /* The body reads the parameter itself, and the copy is made in
+             * the parameter's slot: that is one value only when the copy
+             * leaves the value as it was. */
+            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY &&
+                (!param_slot_ok(fn, p) || !copy_keeps_value(module, fn->params[p].type, 0)))
+                fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
+            if (fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE) wanted = true;
+        }
+    }
+    if (wanted) mark_held_by_callers(module, program);
+    for (int fi = 0; wanted && fi < module->func_count; fi++) {
+        IronLIR_Func *fn = module->funcs[fi];
+        if (fn->is_extern || fn->block_count == 0 || !fn->param_hold || !fn->name) continue;
         IronLIR_Block *entry = fn->blocks[0];
         /* After the stores that fill the parameters' slots. */
         int at = 0;
@@ -1624,19 +2349,7 @@ int iron_lir_hold_lent_params(IronLIR_Module *module) {
                 at = ii + 1;
         }
         for (int p = 0; p < fn->param_count; p++) {
-            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_NONE) continue;
-            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY && !param_slot_ok(fn, p)) {
-                fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
-                continue;
-            }
-            /* The body reads the parameter itself, and the copy is made in
-             * the parameter's slot: that is one value only when the copy
-             * leaves the value as it was. */
-            if (fn->param_hold[p] == IRON_LIR_PARAM_HOLD_COPY &&
-                !copy_keeps_value(module, fn->params[p].type, 0)) {
-                fn->param_hold[p] = IRON_LIR_PARAM_HOLD_NONE;
-                continue;
-            }
+            if (!holds_for_body(fn, p)) continue;
             int before = entry->instr_count;
             emit_hold(fn, entry, p, false);
             int added = entry->instr_count - before;
@@ -1651,7 +2364,7 @@ int iron_lir_hold_lent_params(IronLIR_Module *module) {
                 int before = blk->instr_count;
                 /* Released in the reverse of the order they were held. */
                 for (int p = fn->param_count - 1; p >= 0; p--)
-                    if (fn->param_hold[p] != IRON_LIR_PARAM_HOLD_NONE) emit_hold(fn, blk, p, true);
+                    if (holds_for_body(fn, p)) emit_hold(fn, blk, p, true);
                 int added = blk->instr_count - before;
                 move_appended(blk, before, ii);
                 ii += added;
