@@ -551,7 +551,7 @@ def other_stubs(tools, work):
         r = run([os.path.join(tools, 'ironc'), 'check', '--borrow-check=on', '--packed-source', *flags, path])
         return ' '.join(sorted(set(re.findall(r'^error\[(E\d+)\]', r.stdout, re.M)))) or ('ok' if not r.returncode else 'crash')
 
-    for what, stub in (('format 15', old), ('unnamed', unnamed)):
+    for what, stub in (('format 16', old), ('unnamed', unnamed)):
         if stub == silent:
             problems.append(f'{what}: the stub was not changed')
         for use, want in (('beside', 'E0379'), ('after', 'ok')):

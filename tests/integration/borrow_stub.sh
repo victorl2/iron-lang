@@ -541,7 +541,7 @@ out="$(check --borrow-check=strict)" || { echo "${out}"; fail "format 2: the blo
 sed 's/^-- iron-stub-borrow: 18$/-- iron-stub-borrow: 19/' lib/target/shapes.iron-stub > newer.stub
 pack newer.stub result.iron
 out="$(check)" || { echo "${out}"; fail "newer format: rejected"; }
-[ "$(grep -c 'warning\[W0619\]: `shapes.iron-stub` states borrow format 17' <<< "${out}")" = "1" ] \
+[ "$(grep -c 'warning\[W0619\]: `shapes.iron-stub` states borrow format 19' <<< "${out}")" = "1" ] \
     || { echo "${out}"; fail "newer format: not exactly one warning"; }
 grep -q 'E03[78][0-9]' <<< "${out}" && { echo "${out}"; fail "newer format: its hints were used"; }
 json="$(check --report-borrow=json)"
