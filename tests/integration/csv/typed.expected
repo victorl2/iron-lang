@@ -1,0 +1,28 @@
+2 trades
+  AAPL 1.5 100 X true
+  MS"FT 2 -3 no venue not said
+1 trades
+  A 0.25 7 no venue not said
+0 trades
+0 trades
+column 'px', line 2, column 1: no value; column 'Trade Size', line 2, column 1: no value
+column 'px', line 3, column 3: expected a number, found 'x'; column 'Trade Size', line 3, column 5: '99999999999' does not fit Int32; column 'live', line 3, column 17: expected true or false, found 'yes'
+column 'px', line 2, column 3: no value; column 'Trade Size', line 2, column 4: no value
+there are two columns 'px'
+a record of 2 fields where the first has 3, line 2, column 1
+-9223372036854775808 -128 -32768 -2147483648 0 0 0 0.5 true -0 null []
+9223372036854775807 127 32767 2147483647 255 65535 4294967295 1 false 1.25 12 [x y]
+column 'a', line 2, column 1: '9223372036854775808' does not fit Int; column 'b', line 2, column 21: '128' does not fit Int8; column 'c', line 2, column 25: '32768' does not fit Int16; column 'd', line 2, column 31: '2147483648' does not fit Int32; column 'e', line 2, column 42: '256' does not fit UInt8; column 'f', line 2, column 46: '65536' does not fit UInt16; column 'g', line 2, column 52: '4294967296' does not fit UInt32; column 'i', line 2, column 65: expected true or false, found '1'; column 'j', line 2, column 67: expected a number, found '.'; column 'k', line 2, column 69: expected an integer, found '1.5'
+column 'b', line 2, column 20: '-129' does not fit Int8; column 'c', line 2, column 25: '-32769' does not fit Int16; column 'd', line 2, column 32: '-2147483649' does not fit Int32; column 'e', line 2, column 44: '-1' does not fit UInt8; column 'f', line 2, column 47: '-1' does not fit UInt16; column 'g', line 2, column 50: '-1' does not fit UInt32; column 'k', line 2, column 62: expected an integer, found '12:4'
+column 'k', line 2, column 42: expected an integer, found '1/2'
+7 3
+column 'high', line 2, column 3: no value
+20261229 A 2
+column 'ask', line 3, column 1: is below the bid
+column 'day', line 4, column 3: expected an integer, found 'x'
+20261230 D 0
+read
+there is no column 'day'
+1 A
+column 'day', line 1, column 3: expected an integer, found 'A'
+3000 of 3000 records are the same

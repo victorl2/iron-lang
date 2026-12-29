@@ -2487,7 +2487,7 @@ static void emit_lent_list_hit(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, 
     const char *row = column_object(ctx, self_t);
     if (row)
         iron_strbuf_appendf(sb, "(IRON_LENT_HIT(%s, sizeof(*%s)) || "
-                                "(atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 && "
+                                "(IRON_LENT_GUARDS() && "
                                 "Iron_List_%s_lent_holds(%s)))", self_c, self_c, row, self_c);
     else
         iron_strbuf_appendf(sb, "IRON_LENT_HIT(%s, sizeof(*%s))", self_c, self_c);
@@ -7646,7 +7646,7 @@ static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx 
              * about member by member (#2938). */
             if (emit_column_element(ctx, fn, rd, t)) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "%s_lent_holds_at(",
                     emit_type_to_c(emit_get_value_type(fn, rd->index.array), ctx));
                 emit_expr_to_buf(sb, rd->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -7660,7 +7660,7 @@ static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx 
             const char *row = column_object(ctx, (Iron_Type *)ot);
             if (row) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_holds(", row);
                 emit_receiver_addr(sb, fn, ctx, cur, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
@@ -8685,6 +8685,70 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
     }
 }
 
+/* Escapes a literal for C source embedding: the value holds raw bytes
+ * (newlines, quotes, control bytes, zero bytes), each control byte written
+ * through a C escape. Octal escapes are always three digits, so a following
+ * digit cannot extend them. */
+static void emit_c_escape(Iron_StrBuf *out, const char *sv, size_t slen) {
+    for (size_t i = 0; i < slen; i++) {
+        unsigned char ch = (unsigned char)sv[i];
+        switch (ch) {
+            case '\n': iron_strbuf_appendf(out, "\\n");  break;
+            case '\r': iron_strbuf_appendf(out, "\\r");  break;
+            case '\t': iron_strbuf_appendf(out, "\\t");  break;
+            case '\\': iron_strbuf_appendf(out, "\\\\"); break;
+            case '"':  iron_strbuf_appendf(out, "\\\""); break;
+            default:
+                if (ch < 0x20 || ch == 0x7f) {
+                    iron_strbuf_appendf(out, "\\%03o", ch);
+                } else if (ch >= 0x80) {
+                    /* A valid UTF-8 sequence is copied as is; a byte
+                     * that does not start one (`\xFF`) is escaped, so
+                     * the C file stays valid UTF-8. */
+                    size_t n = utf8_seq_len((const unsigned char *)sv + i, slen - i);
+                    if (n == 0) {
+                        iron_strbuf_appendf(out, "\\%03o", ch);
+                    } else {
+                        iron_strbuf_append(out, sv + i, n);
+                        i += n - 1;
+                    }
+                } else {
+                    iron_strbuf_append_char(out, (char)ch);
+                }
+                break;
+        }
+    }
+}
+
+/* The length of a string constant: it may hold zero bytes (`\0`, `\x00`,
+ * #453), so strlen is only the fallback for constants built without one. */
+static size_t emit_const_string_len(const IronLIR_Instr *instr, const char *sv) {
+    return instr->const_str.len ? instr->const_str.len : strlen(sv);
+}
+
+/* The text of `assert(condition, "text")` when nothing else reads it: the
+ * test is made where the call stands and the String only where it failed
+ * (iron_assert_text). NULL for every other call. */
+static IronLIR_Instr *emit_assert_text(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr *call) {
+    if (call->kind != IRON_LIR_CALL || call->call.func_decl || call->call.arg_count != 2 ||
+        !ctx->opt_info || !ctx->opt_info->use_counts) return NULL;
+    IronLIR_Instr *ref = emit_def_instr(fn, call->call.func_ptr);
+    if (!ref || ref->kind != IRON_LIR_FUNC_REF || strcmp(ref->func_ref.func_name, "assert") != 0) return NULL;
+    IronLIR_Instr *text = emit_def_instr(fn, call->call.args[1]);
+    if (!text || text->kind != IRON_LIR_CONST_STRING) return NULL;
+    ptrdiff_t uses = hmgeti(ctx->opt_info->use_counts, text->id);
+    return uses >= 0 && ctx->opt_info->use_counts[uses].value == 1 ? text : NULL;
+}
+
+/* Finds the texts emit_assert_text gives, which are not made by themselves. */
+static void emit_find_assert_texts(IronLIR_Func *fn, EmitCtx *ctx) {
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *text = emit_assert_text(fn, ctx, fn->blocks[bi]->instrs[ii]);
+            if (text) hmput(ctx->assert_texts, text->id, true);
+        }
+}
+
 /* The macro that repeats the expectation of `if Hint.likely(c)` on the branch,
  * NULL when the condition has none. The hint's own result goes through a
  * variable, and clang reads expectations before variables become values, so
@@ -8853,45 +8917,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         break;
 
     case IRON_LIR_CONST_STRING: {
+        if (hmgeti(ctx->assert_texts, instr->id) >= 0) break;
         const char *sv = instr->const_str.value ? instr->const_str.value : "";
-        /* The literal's byte length: it may hold zero bytes (`\0`, `\x00`,
-         * #453), so strlen is only the fallback for constants built
-         * without one. */
-        size_t slen = instr->const_str.len ? instr->const_str.len : strlen(sv);
-        /* Escape the literal for C source embedding: the value holds raw
-         * bytes (newlines, quotes, control bytes, zero bytes), each
-         * control byte written through a C escape. Octal escapes are always three digits, so a
-         * following digit cannot extend them. The escaped text is also
-         * the interning key, so literals with zero bytes stay distinct. */
+        size_t slen = emit_const_string_len(instr, sv);
+        /* Each control byte is written through a C escape, so literals
+         * with zero bytes stay distinct: the escaped text is also the
+         * interning key. */
         Iron_StrBuf esc = iron_strbuf_create(slen * 2 + 8);
-        for (size_t i = 0; i < slen; i++) {
-            unsigned char ch = (unsigned char)sv[i];
-            switch (ch) {
-                case '\n': iron_strbuf_appendf(&esc, "\\n");  break;
-                case '\r': iron_strbuf_appendf(&esc, "\\r");  break;
-                case '\t': iron_strbuf_appendf(&esc, "\\t");  break;
-                case '\\': iron_strbuf_appendf(&esc, "\\\\"); break;
-                case '"':  iron_strbuf_appendf(&esc, "\\\""); break;
-                default:
-                    if (ch < 0x20 || ch == 0x7f) {
-                        iron_strbuf_appendf(&esc, "\\%03o", ch);
-                    } else if (ch >= 0x80) {
-                        /* A valid UTF-8 sequence is copied as is; a byte
-                         * that does not start one (`\xFF`) is escaped, so
-                         * the C file stays valid UTF-8. */
-                        size_t n = utf8_seq_len((const unsigned char *)sv + i, slen - i);
-                        if (n == 0) {
-                            iron_strbuf_appendf(&esc, "\\%03o", ch);
-                        } else {
-                            iron_strbuf_append(&esc, sv + i, n);
-                            i += n - 1;
-                        }
-                    } else {
-                        iron_strbuf_append_char(&esc, (char)ch);
-                    }
-                    break;
-            }
-        }
+        emit_c_escape(&esc, sv, slen);
         const char *esc_text = iron_strbuf_get(&esc);
         emit_indent(sb, ind);
         if (!is_hoisted) iron_strbuf_appendf(sb, "Iron_String ");
@@ -10972,6 +11005,23 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
         }
 
+        {
+            IronLIR_Instr *text = emit_assert_text(fn, ctx, instr);
+            if (text) {
+                const char *sv = text->const_str.value ? text->const_str.value : "";
+                size_t slen = emit_const_string_len(text, sv);
+                Iron_StrBuf esc = iron_strbuf_create(slen * 2 + 8);
+                emit_c_escape(&esc, sv, slen);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "iron_assert_text(");
+                emit_expr_to_buf(sb, instr->call.args[0], fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, ", \"");
+                iron_strbuf_append(sb, iron_strbuf_get(&esc), esc.len);
+                iron_strbuf_appendf(sb, "\", %zu);\n", slen);
+                iron_strbuf_free(&esc);
+                break;
+            }
+        }
         if (instr->call.checks_cell && instr->call.arg_count > 0 && ctx->capture_alias_map) {
             ptrdiff_t cell_ci = hmgeti(ctx->capture_alias_map, instr->call.args[0]);
             if (cell_ci >= 0) {
@@ -11634,7 +11684,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Instr *win = emit_def_instr(fn, instr->call.args[0]);
                 if (wt && emit_column_element(ctx, fn, win, wt)) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                    iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                             "%s_lent_replaced_at(",
                         emit_type_to_c(emit_get_value_type(fn, win->index.array), ctx));
                     emit_expr_to_buf(sb, win->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -11645,7 +11695,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* (a place whose address may be a row lent out of
                      * such a list) */
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                    iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                             "Iron_List_%s_lent_replaced(", column_object(ctx, wt));
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
@@ -11833,7 +11883,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* (asked of the element first, as below: #2938) */
                     if (emit_type_lent_unkept(ctx, mt)) {
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                        iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                                 "%s_lent_released_at(",
                             emit_type_to_c(emit_get_value_type(fn, gin->index.array), ctx));
                         emit_expr_to_buf(sb, gin->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -20623,6 +20673,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         ctx->boxed_early = NULL;
         hmfree(ctx->value_block);
         ctx->value_block = NULL;
+        hmfree(ctx->assert_texts);
+        ctx->assert_texts = NULL;
 
         if (ctx->opt_info) {
             /* Block ownership is also required by structured-loop lexical
@@ -20640,6 +20692,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
             hmfree(ctx->opt_info->use_counts);
             ctx->opt_info->use_counts = NULL;
             iron_lir_compute_use_counts(fn, ctx->opt_info);
+            emit_find_assert_texts(fn, ctx);
 
             hmfree(ctx->opt_info->inline_eligible);
             ctx->opt_info->inline_eligible = NULL;
@@ -21144,7 +21197,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * row where they lie (#2938). */
             const char *row = column_object(ctx, self_t);
             if (row)
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_holds(%s)) iron_lent_changed_panic();\n", row, self_c);
             else
                 iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
@@ -21220,8 +21273,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     for (int i = 0; fn->param_is_var && i < fn->param_count; i++) {
         if (!fn->param_is_var[i]) continue;
         emit_indent(sb, 1);
-        iron_strbuf_appendf(sb, "const uint64_t *_iron_var_gens = iron_stk.var_gens; "
-                                "iron_stk.var_gens = NULL; (void)_iron_var_gens;\n");
+        iron_strbuf_appendf(sb, "const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;\n");
         break;
     }
     /* Receiver provenance (#542): the generation the caller handed over,
@@ -22367,18 +22419,58 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
     }
 }
 
-/* The package whose archive is being written; NULL for a program. */
-/* Whether any emitted code pins the place of an optional's value or an
- * element of a bounded vector. */
-static bool emit_pins_optional(EmitCtx *ctx) {
-    Iron_StrBuf *code[] = {&ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
+/* Whether the code of the program, with the helpers of its types, has one
+ * of the texts `any` (NULL ends them). */
+static bool emit_code_has(EmitCtx *ctx, const char *const *any) {
+    Iron_StrBuf *code[] = {&ctx->struct_bodies, &ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
     for (size_t i = 0; i < sizeof(code) / sizeof(code[0]); i++) {
         const char *text = iron_strbuf_get(code[i]);
-        if (text && (strstr(text, "iron_opt_pin(") || strstr(text, "iron_bvec_pin("))) return true;
+        for (int k = 0; text && any[k]; k++)
+            if (strstr(text, any[k])) return true;
     }
     return false;
 }
 
+/* Changes ask at run time what calls that are still running rely on. Only
+ * generated code sets that up, by a call of the runtime with a name of its
+ * own: a program without one of those calls has nothing to ask, and its
+ * questions are defined away here. The runtime itself still asks, of tables
+ * that stay empty. A library cannot tell what the program that calls it
+ * does, nor a program what a library does that calls a function of the
+ * program: both keep them all. */
+static void emit_pin_questions(EmitCtx *ctx) {
+    /* The value of an optional, or an element of a bounded vector, under a
+     * call (IRON_OPT_PIN_CHECK, #2336). */
+    static const char *const opt[] = {"iron_opt_pin(", "iron_bvec_pin(", NULL};
+    /* The bytes a lent value was read from (iron_lent_guard_count, #2088,
+     * #2391). Every way to record some; the two that go on with what is
+     * recorded (iron_lent_guard_cells_next, _span_next) are behind the
+     * question themselves. */
+    static const char *const guard[] = {
+        "iron_lent_guard(", "iron_lent_guard_object(", "iron_lent_guard_cell(", "iron_lent_guard_round(",
+        "iron_lent_guard_round_held(", "iron_lent_guard_span(", "iron_lent_guard_span_held(",
+        "iron_lent_guard_to_round(", "iron_lent_copy_guard(", "iron_lent_copy_guard_object(",
+        "iron_lent_copy_guard_place(", NULL};
+    /* What a call reads through a copy of the value that owns it
+     * (IRON_LENT_WRITE_CHECK, #2876): recorded only by a walk with a key. */
+    static const char *const range[] = {"iron_lent_walk_key = _", "iron_lent_walk_key = (", "iron_lent_range_pin(", NULL};
+    if (!emit_code_has(ctx, opt))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_OPT_PIN_CHECK\n"
+                                            "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
+    if (!emit_code_has(ctx, guard))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_LENT_GUARDS\n"
+                                            "#define IRON_LENT_GUARDS() 0 /* nothing here guards */\n");
+    if (!emit_code_has(ctx, range))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_LENT_WRITE_CHECK\n"
+                                            "#define IRON_LENT_WRITE_CHECK(addr) ((void)sizeof(addr)) /* nothing here is read through a copy */\n");
+    /* The generations a call hands to `var` parameters. */
+    static const char *const gens[] = {"iron_stk.var_gens = _vgen", NULL};
+    if (!emit_code_has(ctx, gens))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_TAKE_VAR_GENS\n"
+                                            "#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL) /* no call here hands any */\n");
+}
+
+/* The package whose archive is being written; NULL for a program. */
 static const char *g_emit_library_package = NULL;
 
 void iron_lir_emit_set_library_package(const char *package) {
@@ -22564,6 +22656,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
 
     ctx.emitted_optionals = NULL;
     ctx.literal_cache = NULL;
+    ctx.assert_texts = NULL;
     ctx.literal_cache_count = 0;
     ctx.boxed_vids = NULL;
     ctx.cell_drop_fns = NULL;
@@ -23225,14 +23318,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
         emit_library_init(&ctx);
     }
 
-    /* A write asks the pins of its thread whether it took the value of an
-     * optional, or an element of a bounded vector, from under a call
-     * (IRON_OPT_PIN_CHECK, #2336). Only generated code pins one: in a program
-     * that never does there is nothing to ask. A library cannot tell what
-     * the program that calls it pins. */
-    if (!g_emit_library_package && !emit_pins_optional(&ctx))
-        iron_strbuf_appendf(&ctx.includes, "#undef IRON_OPT_PIN_CHECK\n"
-                                           "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
+    if (!g_emit_library_package && module->library_init_count == 0) emit_pin_questions(&ctx);
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */
     Iron_StrBuf output = iron_strbuf_create(8192);

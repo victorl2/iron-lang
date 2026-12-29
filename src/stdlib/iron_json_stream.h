@@ -616,9 +616,3 @@ bool Iron_jsonnative_stream_finish(Iron_JsonStream *s) {
     js_ended(s, n);
     return good;
 }
-
-/* The end of a stream's life. */
-void Iron_jsonnative_stream_end(int64_t state) {
-    if (state != JS_FINISHED)
-        jw_panic("JsonStream: a reader ended without finish(), so an error in its text would have gone unnoticed");
-}

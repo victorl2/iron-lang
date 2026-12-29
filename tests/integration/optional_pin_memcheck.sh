@@ -114,6 +114,36 @@ grep -qF "${none}" "${work}/.iron-build/cost.c" && fail "cost.iron pins places a
 (cd "${work}" && cp "${dir}/nothing_pinned.iron" . && "${IRONC}" build nothing_pinned.iron --emit-c > none.log 2>&1) ||
     { cat "${work}/none.log"; fail "does not build: nothing_pinned.iron"; }
 grep -qF "${none}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron has pins, or asks for them"
+# The same for the bytes a lent value was read from (#3517): the questions
+# are gone where nothing records any, and only there.
+guards='#define IRON_LENT_GUARDS() 0'
+writes='#define IRON_LENT_WRITE_CHECK(addr) ((void)sizeof(addr))'
+for text in "${guards}" "${writes}"; do
+    grep -qF "${text}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron guards nothing and asks: ${text}"
+done
+(cd "${work}" && cp "${dir}/something_guarded.iron" . && "${IRONC}" build something_guarded.iron --emit-c > some.log 2>&1) ||
+    { cat "${work}/some.log"; fail "does not build: something_guarded.iron"; }
+for text in "${guards}" "${writes}"; do
+    if grep -qF "${text}" "${work}/.iron-build/something_guarded.c"; then
+        fail "something_guarded.iron records lent bytes and does not ask: ${text}"
+    fi
+done
+# And for the generations a call hands to `var` parameters.
+grep -qF '#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL)' "${work}/.iron-build/nothing_pinned.c" ||
+    fail "nothing_pinned.iron hands no generations and takes them"
+# The compiler decides that by the names of the functions that record (the
+# lists of emit_pin_questions). Each function the runtime declares is one of
+# them, or one that only reads or moves what is recorded.
+runtime="${dir}/../../../src/runtime/iron_runtime.h"
+emitter="${dir}/../../../src/lir/emit_c.c"
+for name in $(grep -oE '^(IRON_[A-Z_]+ |static inline )*void +(iron_lent_(copy_)?guard[a-z_]*|iron_lent_range_pin|iron_opt_pin|iron_bvec_pin)\(' "${runtime}" | grep -oE '[a-z_]+\($' | sort -u); do
+    case "${name}" in
+        iron_lent_guard_cells_next\(|iron_lent_guard_span_next\(|iron_lent_guard_moved_slow\(|iron_lent_guarded_panic\() continue ;;
+    esac
+    grep -qF "\"${name}\"" "${emitter}" || fail "emit_pin_questions does not know ${name})"
+    known=$((${known:-0} + 1))
+done
+[ "${known:-0}" -ge 14 ] || fail "found only ${known:-0} functions that record"
 native="$(grep -B14 '^ *\(.* = \)\{0,1\}Iron_jsonnative_prepare_members(' "${work}/.iron-build/nothing_pinned.c")" ||
     fail "nothing_pinned.iron does not call the native"
 grep -q 'var_gens = _vgen' <<< "${native}" && { echo "${native}"; fail "a native is handed generations"; }

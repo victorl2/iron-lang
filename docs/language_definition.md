@@ -3056,7 +3056,7 @@ methods or static functions, are `E0201`.
 **`self` and `Self`.** Inside a method `self` is the receiver;
 outside a method it is an error (`E0210`). The identifier `Self` names the
 enclosing object type: it may be used as a type anywhere in a method or
-static function (`Self`, `Self?`, `[Self]`), and `Self(args)` and
+static function (`Self`, `Self?`, `[Self]`<!-- unreleased -->, `Result[Self, E]`<!-- /unreleased -->), and `Self(args)` and
 `Self.f(args)` construct and call through the enclosing type.
 
 **Visibility.** Fields and methods are private to the file that declares
@@ -11884,7 +11884,10 @@ interface default. If `T` has a zero-argument `init`, construction calls it so
 its defaults are preserved. Otherwise the compiler constructs the object
 field by field. `b.(f) = value` marks a field present, `b.missing()` returns
 the first missing non-nullable field name as `String?`, and `b.build()` returns
-the completed `T`. Nullable fields are not required.
+the completed `T`. Nullable fields are not required.<!-- unreleased --> A field may be of an
+enum type or a `Map`. The method may return `Result[Self, E]`; an object that
+holds a list or a `Map` is then moved into the result,
+`Result.Ok(b.build().take())`.<!-- /unreleased -->
 
 Reflection forms are compile-time-only. Using one where no concrete reflected
 type is available is `E0357`; reflecting a non-object is `E0358`; a condition
@@ -11903,7 +11906,9 @@ module object are called as `Module.function(args)`; methods are called on
 values. A module function may be generic, like a top-level function
 (section 5.2): its type arguments are inferred from the arguments, as in
 `Json.encode_list(points)` (`func Json.encode_list[T: JsonEncodable](xs:
-[T]) -> String`).
+[T]) -> String`).<!-- unreleased --> Where the arguments do not say them, they are written
+at the call, as in `Json.decode[Order](text)`. The same holds for a static
+method of a program's own type.<!-- /unreleased -->
 
 The library's helper functions, tables, `extern` declarations and the
 fields that hold a runtime handle are private to it (section 5.10).
@@ -14094,6 +14099,22 @@ as `Bytes` instead of copying it: a view of the reader (section 2.3.1),
 which any later step of the reader ends (`E0370`). They stop the program
 where there is no key or no string; `next_item()` and `peek()` ask first.
 The [JSON guide](json.md) has examples of both.
+
+`Json.decode[T](text)` reads a text into a `T`, a
+`Result[T, JsonDecodeError]`. T is a type that says `impl JsonDecodable`, a
+number, a `String`, a `Bool`, a `Json`, or a list, a `Map` from `String` or an
+optional of these. The default body of `JsonDecodable` is generated from the
+fields of the type (section 8.1): each is read from the key of its name, or
+the one that `//json:NAME` gives, and `//json:skip` leaves one out. Keys that
+no field has are ignored; a `T?` field may be absent or `null`; an integer is
+accepted for a `Float`, and not `3.0` for an `Int`. With an `init` without
+parameters, fields that the text does not mention keep their value. The error
+is `JsonDecodeError.Text(JsonError)` for a text that is not JSON, and
+`JsonDecodeError.Fields([JsonFieldError])`, with the path and the problem of
+every field that does not fit, for one that is. A type that defines its own
+`read_json(var r: JsonStream)` is read by that. A field whose type cannot be
+read, and a `//json:` directive that the library does not know, are `E0232` at
+the field.
 <!-- /unreleased -->
 
 ```iron
@@ -14818,6 +14839,263 @@ byte 8: 8 bytes needed, 3 left
 <!-- /unreleased -->
 
 <!-- unreleased -->
+### 9.17 `csv` (import)
+
+`import csv` reads and writes delimited text: `CsvReader`, `CsvWriter`,
+their `CsvOptions`, and `Csv` for a whole text at once. The format is RFC
+4180 with what files in use need beyond it. A file that is not regular is an
+error with its place and never a guess: a quote read the wrong way moves
+every column after it without a sign.
+
+```iron
+import csv
+
+func total(text: String) -> Result[Float, CsvError] {
+    var r = CsvReader.of(text)
+    try r.read_header()
+    val price = try r.column("price")
+    val size = try r.column("size")
+    var sum = 0.0
+    while try r.next() { sum += try r.float(price) * try r.float(size) }
+    return Result.Ok(sum)
+}
+
+func main() {
+    for text in ["price,size\n10.5,2\n3,4\n", "price,size\n10.5,two\n"] {
+        match total(text) {
+            Result.Ok(sum) -> println("{sum}")
+            Result.Err(e) -> println(Csv.describe(e))
+        }
+    }
+}
+```
+
+```output
+33
+column 'size', line 2, column 6: expected a number, found 'two'
+```
+
+#### 9.17.1 Reading
+
+| | reads |
+|---|---|
+| `CsvReader.of(text)` | a `String` |
+| `CsvReader.open(path)` | the file `path` (a `Result`) |
+| `CsvReader.from_file(file)` | an open `FileHandle`, from where it stands |
+| `CsvReader.mapped(file)` | a `shared MappedFile` (section 9.5) |
+
+Each has a form with options, `of_with(text, options)` and so on. The input
+may be of any size: the reader takes in 64 KiB at a time, and its memory is
+that or the longest record.
+
+The reader is the record: `next()` goes to the next one and is `Ok(false)`
+after the last.
+
+- `len()` is the number of fields, and `field(i)`, from 0, lends the bytes of
+  one: without its quotes, and with `""` as `"`. They are gone with the next
+  `next()`, and reading them after it is an error (`E0370`). An index that
+  the record does not have stops the program.
+- `text(i)` is a copy, checked to be UTF-8. `int(i)`, `float(i)` and
+  `bool(i)` read the field as `to_int()` and `to_float()` do, and as `true`
+  or `false` in any case. An empty field and one that is something else are
+  errors and never 0. `is_empty(i)` says whether a field is empty, or
+  missing at the end of the record. `record()` is the record as `[String]`.
+- `read_header()` takes the next record for the names of the columns, and
+  `set_header(names)` gives them to a file without one. `column(name)` is the
+  index of a column; a name that is missing or there twice is an error.
+  Without either call the first record is a record like the others.
+- `position()` is where the record starts, and `place(i)` where field `i`
+  does: a `CsvPosition` with the byte `offset` from 0, and the `line` and
+  `column` from 1.
+
+`Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
+the number of records.
+
+**What is a record.** LF, CR LF and CR each end one, also mixed. Inside
+quotes a line end belongs to the field, byte for byte. The last record needs
+none. A blank line is passed over (`blank_lines = true` makes it a record
+with one empty field); a line that is `""` is a record. A UTF-8 byte order
+mark at the start is passed over.
+
+**What is an error.** All are a `CsvError`; `Csv.describe(e)` is one as text.
+
+| | |
+|---|---|
+| `BareQuote(at)` | a quote inside a field that does not start with one |
+| `AfterQuote(at)` | text between a closing quote and the next delimiter or line end |
+| `UnclosedQuote(at)` | the input ends inside the quotes that open there |
+| `FieldCount(expected, found, at)` | a record has another number of fields than the first |
+| `TooLarge(limit, value, at)` | more than a limit of the options allows |
+| `Encoding(what, at)` | a field asked for as text is not UTF-8, or the file is in UTF-16 |
+| `NoColumn(name)`, `TwoColumns(name)` | `column(name)` found none, or two |
+| `Fields(list)` | a field is not the number or `Bool` asked for: a `CsvFieldError` with its `column`, `position` and `problem` |
+| `Io(error)` | the file could not be read or written |
+
+After `FieldCount` the next `next()` goes on with the record behind it. Every
+other error of `next()` ends the reading, and later calls give it again.
+
+#### 9.17.2 Reading into objects
+
+`impl CsvDecodable` is all an object needs to be read from a record. Each
+field is read from the column of its name.
+
+```iron
+import csv
+
+object Trade impl CsvDecodable {
+    val symbol: String
+    val price: Float       //csv:px
+    val size: Int
+    val venue: String?
+    val note: String?      //csv:skip
+}
+
+func show(text: String) {
+    match Csv.decode[Trade](text) {
+        Result.Ok(trades) -> { for t in trades { println("{t.size} {t.symbol} at {t.price}") } }
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+func main() {
+    show("symbol,px,size\nABC,10.5,200\nXYZ,3,75\n")
+    show("symbol,px,size\nABC,ten,2.5\n")
+}
+```
+
+```output
+200 ABC at 10.5
+75 XYZ at 3
+column 'px', line 2, column 5: expected a number, found 'ten'; column 'size', line 2, column 9: expected an integer, found '2.5'
+```
+
+- `Csv.decode[T](text)` takes the first record for the header and gives every
+  record after it as `[T]`; `decode_with(text, options)` is the same with
+  options. The first record that is wrong ends the reading.
+- `r.read[T]()` gives the current record of a `CsvReader` as a T, for input
+  that is not to be in memory at once: after `try r.read_header()`,
+  `while try r.next() { val t = try r.read[Trade]() }`. After an error of
+  `read` the next `next()` goes on with the record behind it.
+- `//csv:NAME` gives the column another name, which may have spaces, and
+  `//csv:skip` leaves a field out: it needs a value without the file, so it
+  is optional, or the type has an `init` without parameters. `//csv:-`,
+  `//csv:omitempty` and others that mean something elsewhere are errors of
+  the compiler and not the names of columns.
+- A field may be a `String`, `Int`, `Float`, `Bool`, `Float32`, a whole
+  number of 8, 16 or 32 bits, or one of them made optional. An optional field
+  is `null` when its field is empty or its column is not there.
+- Any other field needs a value. An empty field is an error, also for a type
+  with an `init`, whose value stands only when there is no such column. Text
+  is the exception: an empty field is the `String` `""`.
+- All fields of a record that are wrong are in the one `CsvError.Fields`.
+
+A type that a record holds in another way, or a file without a header, has a
+`read_csv` of its own, and `r.invalid(i, message)` is the error for what it
+finds wrong with field `i`:
+
+```iron
+import csv
+
+object Level impl CsvDecodable {
+    val price: Int
+    val size: Int
+    static func read_csv(var r: CsvReader) -> Result[Level, CsvError] {
+        val size = try r.int(1)
+        if size <= 0 { return Result.Err(r.invalid(1, "a level has a size")) }
+        return Result.Ok(Level(try r.int(0), size))
+    }
+}
+
+func levels(text: String) -> Result[Int, CsvError] {
+    var r = CsvReader.of(text)
+    var sum = 0
+    while try r.next() { sum += (try r.read[Level]()).size }
+    return Result.Ok(sum)
+}
+
+func main() {
+    println("{levels("100,5\n101,7\n").value_or(0)}")
+    match levels("100,5\n101,0\n") {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+12
+column '2', line 2, column 5: a level has a size
+```
+
+#### 9.17.3 Options
+
+`CsvOptions()` is a file with commas and `CsvOptions.tsv()` one with tabs.
+Every field may be set. A delimiter, a quote, an escape and a comment are one
+byte each and all different; anything else stops the program.
+
+| Field | At first | |
+|---|---|---|
+| `delimiter` | `","` | between two fields |
+| `quote` | `"\""` | around a field; `""` for a file without quotes |
+| `escape` | `""` | before a byte that is taken as it is, for files that write `\"` and not `""` |
+| `comment` | `""` | a line that starts with it is no record |
+| `trim` | `false` | leaves out spaces and tabs around a field, outside its quotes |
+| `blank_lines` | `false` | a blank line is a record with one empty field |
+| `ragged` | `false` | records may have different numbers of fields |
+| `lax_quotes` | `false` | a field with a quote out of place is kept as it stands, with its quotes |
+| `crlf` | `false` | a writer ends records with CR LF |
+| `max_field_bytes` | 16 MiB | the longest field |
+| `max_fields` | 65,536 | the most fields of a record |
+| `max_record_bytes` | 64 MiB | the longest record that is kept in memory |
+
+#### 9.17.4 Writing
+
+`CsvWriter.text()` builds a `String`, `CsvWriter.create(path)` writes a new
+file or replaces one, and `CsvWriter.to_file(file)` writes to an open
+`FileHandle` (opened with `OpenMode.Append`, it adds to a file). Each has a
+form with options.
+
+`field(text)`, `int(n)`, `float(x)`, `bool(b)`, `bytes_field(view)` and
+`empty()` add a field, `end_record()` ends the record, and `record(list)`
+writes a whole one from a `[String]`. `finish()` ends the writing and is a
+`Result`: the text, or `""` for a file. A writer that is not finished is an
+error (`E0315`). The first error of any call is kept, the calls after it do
+nothing, and `finish()` gives it.
+
+A field is written in quotes when it holds the delimiter, a quote or a line
+end, starts or ends with a space or a tab, or would be taken for a comment, a
+blank line or a byte order mark. A `Float` is written as the shortest text
+that reads back as the same number. Records have as many fields as the first
+one unless `ragged` is set.
+
+```iron
+import csv
+
+func main() {
+    var w = CsvWriter.text()
+    w.record(["symbol", "price", "note"])
+    w.field("ABC")
+    w.float(10.25)
+    w.field("half day, \"thin\"")
+    w.end_record()
+    match w.finish() {
+        Result.Ok(text) -> print(text)
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+symbol,price,note
+ABC,10.25,"half day, ""thin"""
+```
+
+A field that starts with `=`, `+`, `-` or `@` is written as it is. A
+spreadsheet program may run such a field as a formula: a program that writes
+text from others for people to open in one has to change those fields itself.
+<!-- /unreleased -->
+
+<!-- unreleased -->
 ### 9.18 `regex` (import)
 
 `import regex` gives `Regex`: regular expressions over text or bytes. The
@@ -14991,170 +15269,6 @@ first, makes `find_all` look at it once for each match.
 
 The module is not available for the web target: `import regex` is an error
 there.
-<!-- /unreleased -->
-
-<!-- unreleased -->
-### 9.17 `csv` (import)
-
-`import csv` reads and writes delimited text: `CsvReader`, `CsvWriter`,
-their `CsvOptions`, and `Csv` for a whole text at once. The format is RFC
-4180 with what files in use need beyond it. A file that is not regular is an
-error with its place and never a guess: a quote read the wrong way moves
-every column after it without a sign.
-
-```iron
-import csv
-
-func total(text: String) -> Result[Float, CsvError] {
-    var r = CsvReader.of(text)
-    try r.read_header()
-    val price = try r.column("price")
-    val size = try r.column("size")
-    var sum = 0.0
-    while try r.next() { sum += try r.float(price) * try r.float(size) }
-    return Result.Ok(sum)
-}
-
-func main() {
-    for text in ["price,size\n10.5,2\n3,4\n", "price,size\n10.5,two\n"] {
-        match total(text) {
-            Result.Ok(sum) -> println("{sum}")
-            Result.Err(e) -> println(Csv.describe(e))
-        }
-    }
-}
-```
-
-```output
-33
-column 'size', line 2, column 6: expected a number, found 'two'
-```
-
-#### 9.17.1 Reading
-
-| | reads |
-|---|---|
-| `CsvReader.of(text)` | a `String` |
-| `CsvReader.open(path)` | the file `path` (a `Result`) |
-| `CsvReader.from_file(file)` | an open `FileHandle`, from where it stands |
-| `CsvReader.mapped(file)` | a `shared MappedFile` (section 9.5) |
-
-Each has a form with options, `of_with(text, options)` and so on. The input
-may be of any size: the reader takes in 64 KiB at a time, and its memory is
-that or the longest record.
-
-The reader is the record: `next()` goes to the next one and is `Ok(false)`
-after the last.
-
-- `len()` is the number of fields, and `field(i)`, from 0, lends the bytes of
-  one: without its quotes, and with `""` as `"`. They are gone with the next
-  `next()`, and reading them after it is an error (`E0370`). An index that
-  the record does not have stops the program.
-- `text(i)` is a copy, checked to be UTF-8. `int(i)`, `float(i)` and
-  `bool(i)` read the field as `to_int()` and `to_float()` do, and as `true`
-  or `false` in any case. An empty field and one that is something else are
-  errors and never 0. `is_empty(i)` says whether a field is empty, or
-  missing at the end of the record. `record()` is the record as `[String]`.
-- `read_header()` takes the next record for the names of the columns, and
-  `set_header(names)` gives them to a file without one. `column(name)` is the
-  index of a column; a name that is missing or there twice is an error.
-  Without either call the first record is a record like the others.
-- `position()` is where the record starts, and `place(i)` where field `i`
-  does: a `CsvPosition` with the byte `offset` from 0, and the `line` and
-  `column` from 1.
-
-`Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
-the number of records.
-
-**What is a record.** LF, CR LF and CR each end one, also mixed. Inside
-quotes a line end belongs to the field, byte for byte. The last record needs
-none. A blank line is passed over (`blank_lines = true` makes it a record
-with one empty field); a line that is `""` is a record. A UTF-8 byte order
-mark at the start is passed over.
-
-**What is an error.** All are a `CsvError`; `Csv.describe(e)` is one as text.
-
-| | |
-|---|---|
-| `BareQuote(at)` | a quote inside a field that does not start with one |
-| `AfterQuote(at)` | text between a closing quote and the next delimiter or line end |
-| `UnclosedQuote(at)` | the input ends inside the quotes that open there |
-| `FieldCount(expected, found, at)` | a record has another number of fields than the first |
-| `TooLarge(limit, value, at)` | more than a limit of the options allows |
-| `Encoding(what, at)` | a field asked for as text is not UTF-8, or the file is in UTF-16 |
-| `NoColumn(name)`, `TwoColumns(name)` | `column(name)` found none, or two |
-| `Fields(list)` | a field is not the number or `Bool` asked for: a `CsvFieldError` with its `column`, `position` and `problem` |
-| `Io(error)` | the file could not be read or written |
-
-After `FieldCount` the next `next()` goes on with the record behind it. Every
-other error of `next()` ends the reading, and later calls give it again.
-
-#### 9.17.2 Options
-
-`CsvOptions()` is a file with commas and `CsvOptions.tsv()` one with tabs.
-Every field may be set. A delimiter, a quote, an escape and a comment are one
-byte each and all different; anything else stops the program.
-
-| Field | At first | |
-|---|---|---|
-| `delimiter` | `","` | between two fields |
-| `quote` | `"\""` | around a field; `""` for a file without quotes |
-| `escape` | `""` | before a byte that is taken as it is, for files that write `\"` and not `""` |
-| `comment` | `""` | a line that starts with it is no record |
-| `trim` | `false` | leaves out spaces and tabs around a field, outside its quotes |
-| `blank_lines` | `false` | a blank line is a record with one empty field |
-| `ragged` | `false` | records may have different numbers of fields |
-| `lax_quotes` | `false` | a field with a quote out of place is kept as it stands, with its quotes |
-| `crlf` | `false` | a writer ends records with CR LF |
-| `max_field_bytes` | 16 MiB | the longest field |
-| `max_fields` | 65,536 | the most fields of a record |
-| `max_record_bytes` | 64 MiB | the longest record that is kept in memory |
-
-#### 9.17.3 Writing
-
-`CsvWriter.text()` builds a `String`, `CsvWriter.create(path)` writes a new
-file or replaces one, and `CsvWriter.to_file(file)` writes to an open
-`FileHandle` (opened with `OpenMode.Append`, it adds to a file). Each has a
-form with options.
-
-`field(text)`, `int(n)`, `float(x)`, `bool(b)`, `bytes_field(view)` and
-`empty()` add a field, `end_record()` ends the record, and `record(list)`
-writes a whole one from a `[String]`. `finish()` ends the writing and is a
-`Result`: the text, or `""` for a file. A writer that is not finished is an
-error (`E0315`). The first error of any call is kept, the calls after it do
-nothing, and `finish()` gives it.
-
-A field is written in quotes when it holds the delimiter, a quote or a line
-end, starts or ends with a space or a tab, or would be taken for a comment, a
-blank line or a byte order mark. A `Float` is written as the shortest text
-that reads back as the same number. Records have as many fields as the first
-one unless `ragged` is set.
-
-```iron
-import csv
-
-func main() {
-    var w = CsvWriter.text()
-    w.record(["symbol", "price", "note"])
-    w.field("ABC")
-    w.float(10.25)
-    w.field("half day, \"thin\"")
-    w.end_record()
-    match w.finish() {
-        Result.Ok(text) -> print(text)
-        Result.Err(e) -> println(Csv.describe(e))
-    }
-}
-```
-
-```output
-symbol,price,note
-ABC,10.25,"half day, ""thin"""
-```
-
-A field that starts with `=`, `+`, `-` or `@` is written as it is. A
-spreadsheet program may run such a field as a formula: a program that writes
-text from others for people to open in one has to change those fields itself.
 <!-- /unreleased -->
 
 ---

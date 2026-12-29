@@ -1,0 +1,12 @@
+// A field that no field of a record can hold is refused where the type is
+// read (#3377).
+import csv
+
+object Trade impl CsvDecodable {
+    val price: Float
+    val fills: [Int]
+}
+
+func main() {
+    println("{Csv.decode[Trade]("").is_ok()}")
+}
