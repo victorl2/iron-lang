@@ -1,0 +1,10 @@
+-- #3284: every turn of the loop around it runs the loop.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func main() {
+    for k in range(2) parallel {
+        for i in range(4) parallel {
+            G[i] = k
+        }
+    }
+}

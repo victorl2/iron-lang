@@ -38,6 +38,7 @@ typedef struct {
      * cycle-aware and refuses aliases/unknown stores so narrowing can never
      * alter an ABI or an address-observable object. */
     IronVR_LocalFuncAnalysis *local_functions;
+    struct { IronLIR_Func *key; ptrdiff_t value; } *local_by_func;  /* index in local_functions */
     Iron_Arena *arena;
 } ValueRangeAnalysis;
 
