@@ -104,7 +104,7 @@ object __PngFile {
     }
 
     readonly func info() -> ImageInfo {
-        return ImageInfo(ImageFormat.Png, self.width, self.height, self.layout())
+        return ImageInfo(ImageFormat.Png, self.width, self.height, self.layout(), 1)
     }
 
     -- Bits of a pixel in the file.

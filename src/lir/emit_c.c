@@ -8430,6 +8430,18 @@ static const Iron_Type *emit_lent_place_type(IronLIR_Func *fn, IronLIR_ValueId v
     return t ? t : emit_get_value_type(fn, v);
 }
 
+/* The list of lanes of a Simd.shuffle when each of them is a number here,
+ * NULL otherwise. */
+static const IronLIR_Instr *emit_shuffle_constants(IronLIR_Func *fn, IronLIR_ValueId list) {
+    const IronLIR_Instr *d = emit_def_instr(fn, list);
+    if (!d || d->kind != IRON_LIR_ARRAY_LIT || d->array_lit.element_count <= 0) return NULL;
+    for (int i = 0; i < d->array_lit.element_count; i++) {
+        const IronLIR_Instr *lane = emit_def_instr(fn, d->array_lit.elements[i]);
+        if (!lane || lane->kind != IRON_LIR_CONST_INT) return NULL;
+    }
+    return d;
+}
+
 /* The elements of the list `lv` are written: the one at `index`, or any
  * of them (IRON_LIR_VALUE_INVALID). The element is asked about where it
  * lies, so one that was added within the capacity after the operation
@@ -14893,6 +14905,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
 
         bool has_env_arg = false;  /* set true when closure .env is emitted as first arg */
+        const IronLIR_Instr *shuffle_lanes = NULL;  /* the list, when the lanes are written in the call */
         EmitDebugListCall dbg_list = { 0 };
         if (g_emit_line_directives && instr->call.self_by_addr && !instr->call.func_decl)
             dbg_list.method = emit_debug_list_method(fn, ctx, instr, &dbg_list.split);
@@ -14927,6 +14940,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     while (lt && (lt->kind == IRON_TYPE_PTR || lt->kind == IRON_TYPE_RC))
                         lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
                     if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
+                }
+                if (strcmp(c_name, "iron_t_simd_shuffle") == 0 && instr->call.arg_count == 3) {
+                    shuffle_lanes = emit_shuffle_constants(fn, instr->call.args[2]);
+                    if (shuffle_lanes) c_name = "iron_t_simd_shuffle_lanes";
                 }
                 iron_strbuf_appendf(sb, "%s%s(", c_name, cell_result ? "__cell" : "");
                 emitted_direct = true;
@@ -15121,6 +15138,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             first_arg = false;
         }
         for (int i = 0; i < instr->call.arg_count; i++) {
+            if (i == 2 && shuffle_lanes) {
+                for (int k = 0; k < shuffle_lanes->array_lit.element_count; k++)
+                    iron_strbuf_appendf(sb, ", %lld", (long long)emit_def_instr(
+                        fn, shuffle_lanes->array_lit.elements[k])->const_int.value);
+                continue;
+            }
             if (i > 0 && i <= 2) dbg_list.arg_end[i - 1] = sb->len;
             if (!first_arg) iron_strbuf_appendf(sb, ", ");
             first_arg = false;
@@ -19909,6 +19932,16 @@ static void emit_simd_clone_body(EmitCtx *ctx, Iron_StrBuf *out, Iron_StrBuf *bo
     }
 }
 
+/* A vector wider than 128 bits in the signature: the type checker lets only
+ * the copies of functions with the same list call it. */
+static bool simd_signature_is_wide(const IronLIR_Func *fn) {
+    for (int i = -1; i < fn->param_count; i++) {
+        const Iron_Type *t = i < 0 ? fn->return_type : fn->params[i].type;
+        if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128) return true;
+    }
+    return false;
+}
+
 /* A dispatcher's address and ABI stay constant. Each clone compiles the same
  * body with its architecture's target attribute. Renaming the symbol in the
  * clone also keeps recursive calls within the selected implementation. */
@@ -19924,6 +19957,10 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
         raw = debug;
     }
     Iron_StrBuf *out = &ctx->implementations;
+    /* Such a function gets no dispatcher, since nothing can call it: only
+     * its copies call each other. A program may leave them all uncalled. */
+    const bool wide = simd_signature_is_wide(fn);
+    const char *unused = wide ? " __attribute__((unused))" : "";
     IronLIR_Func **callees = simd_direct_callees(ctx, fn);
     iron_strbuf_appendf(out, "\n#if defined(IRON_SIMD_BASELINE) || !(0");
     for (size_t i = 0; i < SIMD_TARGET_COUNT; i++)
@@ -19932,15 +19969,15 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     iron_strbuf_appendf(out, ")\n#define IRON_SIMD_CLONE\n");
     iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
     iron_strbuf_appendf(out, "\n#undef IRON_SIMD_CLONE\n#else\n"
-                             "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static\n", name, name);
+                             "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static%s\n", name, name, unused);
     emit_simd_clone_body(ctx, out, &raw, callees, "base");
     iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n", name);
     for (size_t i = 0; i < SIMD_TARGET_COUNT; i++) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
-                                 "#define IRON_SIMD_CLONE static __attribute__((%s))\n",
-                                 t->arch, name, name, t->feature, t->attr);
+                                 "#define IRON_SIMD_CLONE static __attribute__((%s))%s\n",
+                                 t->arch, name, name, t->feature, t->attr, unused);
         iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
         char suffix[12];
         snprintf(suffix, sizeof(suffix), "%u", t->feature);
@@ -19950,6 +19987,11 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     }
     arrfree(callees);
     iron_strbuf_free(&raw);
+    if (wide) {
+        iron_strbuf_appendf(out, "#endif\n");
+        emit_line_reset(out);
+        return;
+    }
     emit_func_signature(out, fn, ctx, false);
     iron_strbuf_appendf(out, " {\n    typedef __typeof__(&iron__simd_%s_base) __iron_simd_impl_t;\n"
                              "    static _Atomic(__iron_simd_impl_t) __iron_simd_cached;\n"

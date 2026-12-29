@@ -1,8 +1,9 @@
--- image.iron -- pictures in memory, and PNG files.
+-- image.iron -- pictures in memory, and PNG and JPEG files.
 --
--- A Bitmap holds the pixels of a picture; Png reads and writes the format.
--- A program names the format it expects, as with the formats of `compress`:
--- nothing here looks at a file's name. Everything works on whole buffers.
+-- A Bitmap holds the pixels of a picture; Png and Jpeg read and write the
+-- formats. A program names the format it expects, or takes any of them with
+-- Bitmap.decode, which looks at the first bytes: nothing here looks at a
+-- file's name. Everything works on whole buffers.
 --
 -- All of it is written in Iron, with the checks of an ordinary build. Bad
 -- data is never a panic: a file that is cut short, changed or of another
@@ -10,7 +11,8 @@
 -- level or a region that makes no sense is a panic: it is a mistake of the
 -- program and not of the data.
 --
--- The files are image.iron (what every format uses) and image_png.iron.
+-- The files are image.iron (what every format uses), image_png.iron and
+-- image_jpeg.iron.
 -- The deflate data of a PNG is read and written by the codec of `Zlib` in
 -- compress.iron.
 
@@ -54,6 +56,7 @@ enum ImageError {
 -- The formats this library reads and writes.
 enum ImageFormat {
     Png,
+    Jpeg,
 }
 
 -- What the header of a file says. `layout` is the one that keeps every
@@ -63,6 +66,11 @@ object ImageInfo {
     val width: Int
     val height: Int
     val layout: PixelLayout
+    -- How the picture has to be turned to be upright, as the EXIF data of a
+    -- camera says it: 1 is not at all, 3 half a turn, 6 a quarter to the
+    -- right and 8 to the left; 2, 4, 5 and 7 are the same in a mirror. The
+    -- pixels are given as they are in the file.
+    val orientation: Int
 }
 
 -- The largest picture a program is ready to read. They are compared with the
@@ -161,6 +169,27 @@ patch object Bitmap {
         return __image_pixel_bytes(layout)
     }
 
+    -- The format that the first bytes of `data` announce, or null. It says
+    -- nothing about the rest of the file.
+    static func format_of(data: Bytes) -> ImageFormat? {
+        if data.starts_with("\x89PNG\r\n\x1a\n") { return ImageFormat.Png }
+        if data.len() >= 3 and data[0] == 255 and data[1] == 0xd8 and data[2] == 255 { return ImageFormat.Jpeg }
+        return null
+    }
+
+    -- The picture in a file of any of the formats, as the `decode` of its
+    -- format gives it. Data of none of them is ImageError.NotThisFormat.
+    static func decode(data: Bytes) -> Result[Bitmap, ImageError] {
+        if data.len() == 0 { return Result.Err(ImageError.Truncated) }
+        val format = Bitmap.format_of(data)
+        if format == null { return Result.Err(ImageError.NotThisFormat) }
+        match format {
+            ImageFormat.Png -> return Png.decode(data)
+            ImageFormat.Jpeg -> return Jpeg.decode(data)
+        }
+        return Result.Err(ImageError.NotThisFormat)
+    }
+
     -- The error as one line of text.
     static func describe(error: ImageError) -> String {
         match error {
@@ -174,6 +203,35 @@ patch object Bitmap {
         }
         return ""
     }
+}
+
+-- The orientation in EXIF data, or 1.
+func __image_orientation(tiff: Bytes) -> Int {
+    if tiff.len() < 8 { return 1 }
+    val little = tiff[0] == 73 and tiff[1] == 73
+    if not little and not (tiff[0] == 77 and tiff[1] == 77) { return 1 }
+    if __image_tiff(tiff, 2, 2, little) != 42 { return 1 }
+    val at = __image_tiff(tiff, 4, 4, little)
+    for i in range(__image_tiff(tiff, at, 2, little)) {
+        val entry = at + 2 + 12 * i
+        if entry + 12 > tiff.len() { return 1 }
+        if __image_tiff(tiff, entry, 2, little) == 0x0112 {
+            val value = __image_tiff(tiff, entry + 8, 2, little)
+            if __image_tiff(tiff, entry + 2, 2, little) == 3 and value >= 1 and value <= 8 { return value }
+            return 1
+        }
+    }
+    return 1
+}
+
+-- A number of `size` bytes; 0 when it is not inside the data.
+func __image_tiff(tiff: Bytes, at: Int, size: Int, little: Bool) -> Int {
+    if at + size > tiff.len() { return 0 }
+    var value = 0
+    for i in range(size) {
+        if little { value |= Int(tiff[at + i]) << (8 * i) } else { value = value << 8 | Int(tiff[at + i]) }
+    }
+    return value
 }
 
 func __image_check_size(width: Int, height: Int) {
