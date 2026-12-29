@@ -73,18 +73,21 @@ int64_t Iron_time_now_ns(void) {
 
 /* ── Sleep ───────────────────────────────────────────────────────────────── */
 
-void Iron_time_sleep(int64_t ms) {
+static void web_sleep_ms(double ms) {
     /* Web: blocks the main thread. Do NOT use for >10ms sleeps in a browser
      * context — use emscripten_set_main_loop instead for frame pacing.
      * This implementation exists so programs calling time.sleep() still
      * link; Asyncify-based sleep is rejected (-sASYNCIFY=1 is banned per
      * locked project decision). */
     if (ms <= 0) return;
-    double deadline = emscripten_get_now() + (double)ms;
+    double deadline = emscripten_get_now() + ms;
     while (emscripten_get_now() < deadline) {
         /* busy wait — no yield available without Asyncify */
     }
 }
+
+void Iron_time_sleep(int64_t ms) { web_sleep_ms((double)ms); }
+void Iron_time_sleep_ns(int64_t ns) { web_sleep_ms((double)ns / 1.0e6); }
 
 /* ── Elapsed time ────────────────────────────────────────────────────────── */
 

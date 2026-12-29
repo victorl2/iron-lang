@@ -41,6 +41,155 @@ func canon(v: Json) -> String {
     return "?"
 }
 
+-- The same form from the readers: `reader` and `stream` with Strings of
+-- their own, `reader_lent` and `stream_lent` with the lending reads.
+func walk_reader(var r: JsonReader) -> String {
+    match r.peek() {
+        JsonKind.Null -> {
+            r.null()
+            return "null"
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { return "true" }
+            return "false"
+        }
+        JsonKind.Int -> return "i:{r.int_or(0)}"
+        JsonKind.Float -> return "f:" + Json.float(r.float_or(0.0)).to_string()
+        JsonKind.String -> return "s:" + Hex.encode(r.string_or(""))
+        JsonKind.Array -> {
+            var parts: [String] = []
+            r.begin_array()
+            while r.next_item() { parts.push(walk_reader(r)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonKind.Object -> {
+            var parts: [String] = []
+            r.begin_object()
+            var key = r.next_key()
+            while key != null {
+                parts.push("s:" + Hex.encode(key) + ":" + walk_reader(r))
+                key = r.next_key()
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+}
+
+func walk_reader_lent(var r: JsonReader) -> String {
+    match r.peek() {
+        JsonKind.Null -> {
+            r.null()
+            return "null"
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { return "true" }
+            return "false"
+        }
+        JsonKind.Int -> return "i:{r.int_or(0)}"
+        JsonKind.Float -> return "f:" + Json.float(r.float_or(0.0)).to_string()
+        JsonKind.String -> return "s:" + Hex.encode(r.string_bytes().to_string())
+        JsonKind.Array -> {
+            var parts: [String] = []
+            r.begin_array()
+            while r.next_item() { parts.push(walk_reader_lent(r)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonKind.Object -> {
+            var parts: [String] = []
+            r.begin_object()
+            while r.next_item() {
+                val key = "s:" + Hex.encode(r.key_bytes().to_string())
+                parts.push(key + ":" + walk_reader_lent(r))
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+}
+
+func walk_stream(var r: JsonStream) -> String {
+    match r.peek() {
+        JsonKind.Null -> {
+            r.null()
+            return "null"
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { return "true" }
+            return "false"
+        }
+        JsonKind.Int -> return "i:{r.int_or(0)}"
+        JsonKind.Float -> return "f:" + Json.float(r.float_or(0.0)).to_string()
+        JsonKind.String -> return "s:" + Hex.encode(r.string_or(""))
+        JsonKind.Array -> {
+            var parts: [String] = []
+            r.begin_array()
+            while r.next_item() { parts.push(walk_stream(r)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonKind.Object -> {
+            var parts: [String] = []
+            r.begin_object()
+            var key = r.next_key()
+            while key != null {
+                parts.push("s:" + Hex.encode(key) + ":" + walk_stream(r))
+                key = r.next_key()
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+}
+
+func walk_stream_lent(var r: JsonStream) -> String {
+    match r.peek() {
+        JsonKind.Null -> {
+            r.null()
+            return "null"
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { return "true" }
+            return "false"
+        }
+        JsonKind.Int -> return "i:{r.int_or(0)}"
+        JsonKind.Float -> return "f:" + Json.float(r.float_or(0.0)).to_string()
+        JsonKind.String -> return "s:" + Hex.encode(r.string_bytes().to_string())
+        JsonKind.Array -> {
+            var parts: [String] = []
+            r.begin_array()
+            while r.next_item() { parts.push(walk_stream_lent(r)) }
+            return "[" + ",".join(parts) + "]"
+        }
+        JsonKind.Object -> {
+            var parts: [String] = []
+            r.begin_object()
+            while r.next_item() {
+                val key = "s:" + Hex.encode(r.key_bytes().to_string())
+                parts.push(key + ":" + walk_stream_lent(r))
+            }
+            return "\{" + ",".join(parts) + "}"
+        }
+    }
+}
+
+func streamed(doc: String, lent: Bool) -> Result[String, JsonError] {
+    var r = JsonReader.stream(doc)
+    var text = ""
+    if lent { text = walk_stream_lent(r) } else { text = walk_stream(r) }
+    try r.finish()
+    return Result.Ok(text)
+}
+
+func read(doc: String, lent: Bool) -> Result[String, JsonError] {
+    var r = try JsonReader.parse(doc)
+    if lent { return Result.Ok(walk_reader_lent(r)) }
+    return Result.Ok(walk_reader(r))
+}
+
+func told(r: Result[String, JsonError]) {
+    match r {
+        Result.Ok(text) -> println("OK " + text)
+        Result.Err(e) -> println("ERR " + kind(e))
+    }
+}
+
 func kind(e: JsonError) -> String {
     match e {
         JsonError.Expected(_, _, _) -> return "Expected"
@@ -55,7 +204,9 @@ func kind(e: JsonError) -> String {
 }
 
 func main(args: [String]) {
-    val vector = args.len() > 1 and args[0] == "--vector"
+    var mode = ""
+    if args.len() > 1 { mode = args[0] }
+    val vector = mode == "--vector"
     val path = args[args.len() - 1]
     var input = ""
     match IO.read_file_max(path, 1073741824) {
@@ -72,6 +223,14 @@ func main(args: [String]) {
         var doc = ""
         if line != "-" {
             doc = Hex.decode(line).expect("valid hex")
+        }
+        if mode == "--reader" or mode == "--reader-lent" {
+            told(read(doc, mode == "--reader-lent"))
+            continue
+        }
+        if mode == "--stream" or mode == "--stream-lent" {
+            told(streamed(doc, mode == "--stream-lent"))
+            continue
         }
         if vector {
             val tape = JsonDoc.vector(doc)

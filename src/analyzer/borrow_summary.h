@@ -382,6 +382,14 @@ const char *iron_borrow_direct_store_field(const Iron_Node *decl);
 
 const Iron_Node *iron_borrow_callee_of(const Iron_BorrowSummaries *table, const Iron_Node *call);
 
+/* A method of the standard library whose view is a view of its receiver
+ * (`//iron:lends`): `r.key_bytes()`. `method` may be NULL. */
+static inline bool iron_method_lends_receiver(const Iron_Node *method) {
+    return method && method->kind == IRON_NODE_METHOD_DECL &&
+           !((const Iron_MethodDecl *)method)->is_static &&
+           (((const Iron_MethodDecl *)method)->hints & IRON_HINT_LENDS) != 0;
+}
+
 /* The arguments of `call` (an IRON_NODE_CALL or an IRON_NODE_METHOD_CALL
  * that returns a view) that its result may be a view of: the positions
  * are written to `at` (up to `max`) and their number is returned. E0369
