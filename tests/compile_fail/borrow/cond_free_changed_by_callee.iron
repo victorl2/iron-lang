@@ -1,0 +1,26 @@
+// The condition is changed by a function it is lent to (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+func flip(var x: Bool) {
+    x = not x
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    flip(first)
+    if not first {
+        println("{a.hp}")
+        free a
+    }
+}
+func main() {
+    read(true)
+}
