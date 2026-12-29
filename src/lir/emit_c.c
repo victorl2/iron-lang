@@ -232,14 +232,7 @@ static bool emit_func_use_sret(const IronLIR_Func *fn) {
  * ABI). */
 static IronLIR_Func *emit_find_lir_func_by_name(const EmitCtx *ctx,
                                                         const char *name) {
-    if (!ctx || !ctx->module || !name) return NULL;
-    for (int i = 0; i < ctx->module->func_count; i++) {
-        if (ctx->module->funcs[i] && ctx->module->funcs[i]->name &&
-            strcmp(ctx->module->funcs[i]->name, name) == 0) {
-            return ctx->module->funcs[i];
-        }
-    }
-    return NULL;
+    return ctx ? iron_lir_module_find_func(ctx->module, name) : NULL;
 }
 
 /* An indirect call can still point directly at a named function in LIR. */
@@ -1594,12 +1587,8 @@ static void emit_mark_call_pointers(IronLIR_Func *fn, EmitCtx *ctx) {
             IronLIR_Instr *ref = emit_def_instr(fn, in->call.func_ptr);
             const char *cname = in->call.func_decl ? in->call.func_decl->name
                               : ref && ref->kind == IRON_LIR_FUNC_REF ? ref->func_ref.func_name : NULL;
-            IronLIR_Func *cf = NULL;
+            IronLIR_Func *cf = iron_lir_module_find_func(ctx->module, cname);
             bool value_stays = false;
-            for (int i = 0; cname && ctx->module && i < ctx->module->func_count; i++) {
-                IronLIR_Func *f = ctx->module->funcs[i];
-                if (f->name && strcmp(f->name, cname) == 0) { cf = f; break; }
-            }
             if (cf && !cf->is_extern && cf->block_count > 0) {
                 if (!ctx->call_summaries_made) {
                     ctx->call_summaries = iron_lir_compute_func_summaries(ctx->module);
@@ -5689,6 +5678,10 @@ iron_strbuf_appendf(sb, "IRON_RECV_PIN_CHECK_IN(&_bv->data[_bv->len - 1], sizeof
             iron_strbuf_appendf(sb, "IRON_MATCH_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
             emit_indent(sb, ind + 1);
         }
+        if (ctx->module->ends_run_code && iron_type_has_inline_handle(bt->array.elem)) {
+            iron_strbuf_appendf(sb, "IRON_ENDED_HANDLES_REVERSED(_bv->data, (size_t)_bv->len, sizeof(%s));\n", elem_c);
+            emit_indent(sb, ind + 1);
+        }
         /* `len` is unsigned: without the cast an empty vector had its last
          * index at 4294967295 (#3016). */
         iron_strbuf_appendf(sb,
@@ -5871,6 +5864,11 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         snprintf(body, sizeof(body),
                  "if (((%s *)p)->has_value) iron_rc_release((void *)((%s *)p)->value);", tc, tc);
     } else if (t->kind == IRON_TYPE_ARRAY && t->array.size < 0 && !t->array.is_bounded) {
+        /* (`Box[[Node]]` in Node: the functions of the list come after the
+         * struct of its element. The list of an interface comes first.) */
+        if (t->array.elem && t->array.elem->kind != IRON_TYPE_INTERFACE &&
+            emit_type_waits_for_union(ctx, t->array.elem))
+            snprintf(proto, sizeof(proto), "IRON_ARCHIVE_LOCAL void %s_free(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_free((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_ARRAY && t->array.is_bounded &&
                bvec_needs_glue(ctx, t, false)) {
@@ -5882,6 +5880,7 @@ const char *emit_cell_drop_fn(EmitCtx *ctx, Iron_Type *t) {
         snprintf(proto, sizeof(proto), "static void %s_drop(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_ENUM && enum_needs_glue(ctx, t, false)) {
+        snprintf(proto, sizeof(proto), "static void %s_drop(%s *self);\n", tc, tc);
         snprintf(body, sizeof(body), "%s_drop((%s *)p);", tc, tc);
     } else if (t->kind == IRON_TYPE_TUPLE && tuple_needs_glue(ctx, t, false)) {
         /* A tuple that owns something: a map's value `([Int], Int)` (the
@@ -7329,6 +7328,7 @@ static void emit_debug_list_check(Iron_StrBuf *sb, const EmitDebugListCall *d, i
 }
 
 static bool g_emit_line_directives;
+static bool g_emit_count_allocations;
 
 /* Before an interface list's edit helper (emit_split.c): record the Iron
  * line of the call, so the helper's bounds panic names it in every build
@@ -7360,14 +7360,7 @@ static void emit_line_directive(Iron_StrBuf *sb, unsigned line, const char *file
  * ensured before anything is written to lifted_funcs by the caller. */
 static void emit_ff_spawn_call(Iron_StrBuf *out, EmitCtx *ctx, const char *func_name,
                                const char *c_func_name, const char *arg) {
-    IronLIR_Func *lifted_fn = NULL;
-    for (int fi = 0; fi < ctx->module->func_count; fi++) {
-        if (ctx->module->funcs[fi]->name &&
-            strcmp(ctx->module->funcs[fi]->name, func_name) == 0) {
-            lifted_fn = ctx->module->funcs[fi];
-            break;
-        }
-    }
+    IronLIR_Func *lifted_fn = iron_lir_module_find_func(ctx->module, func_name);
     Iron_Type *rt = lifted_fn ? lifted_fn->return_type : NULL;
     if (!rt || rt->kind == IRON_TYPE_VOID) {
         iron_strbuf_appendf(out, "    %s(%s);\n", c_func_name, arg ? arg : "");
@@ -7784,12 +7777,8 @@ static bool emit_may_null_optional(IronLIR_Func *fn, EmitCtx *ctx, IronLIR_Instr
             reaches = emit_type_reaches_optional(at, 0);
         }
         if (!reaches) return false;
-        for (int i = 0; ctx->module && i < ctx->module->func_count; i++) {
-            IronLIR_Func *cf = ctx->module->funcs[i];
-            if (cf->name && strcmp(cf->name, name) == 0)
-                return cf->is_extern || cf->block_count == 0;
-        }
-        return true;
+        const IronLIR_Func *cf = iron_lir_module_find_func(ctx->module, name);
+        return !cf || cf->is_extern || cf->block_count == 0;
     }
     default:
         return false;
@@ -7872,6 +7861,15 @@ static void emit_site(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLIR_Func *fn, E
         ctx->site_fn = fn;
         ctx->site_file = instr->span.filename;
         ctx->site_line = instr->span.line;
+    }
+    /* Stored again at each instruction: a loop comes back to an earlier
+     * line, which the text above does not show. The library's lines are not
+     * stored: what it allocates counts for the program's line that runs. */
+    if (g_emit_count_allocations && instr->span.filename && instr->span.line > 0 && sb->len > 0 &&
+        iron_strbuf_get(sb)[sb->len - 1] == '\n' &&
+        iron_stdlib_origin_classify(instr->span.filename) != 1) {
+        emit_indent(sb, ctx->indent);
+        iron_strbuf_appendf(sb, "IRON_ALLOC_AT(IRON_SITE);\n");
     }
 }
 
@@ -11802,6 +11800,21 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     iron_strbuf_appendf(sb, ");\n");
                     break;
                 }
+                /* A list and a function value keep what they own elsewhere,
+                 * and nothing follows them to the copy. One in an array of
+                 * fixed size may be ending (#2832). */
+                if (!replaced && (mt->kind == IRON_TYPE_FUNC ||
+                                  (mt->kind == IRON_TYPE_ARRAY && mt->array.size < 0 &&
+                                   !mt->array.is_bounded))) {
+                    if (iron_lir_drop_runs_code(ctx->module, mt)) {
+                        emit_indent(sb, ind);
+                        iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                        emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                        iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c(mt, ctx),
+                                            emit_type_to_c(mt, ctx));
+                    }
+                    break;
+                }
                 /* An element that is or holds a part nothing keeps, in
                  * an array inside a value an operation was given a copy
                  * of: it is about to be released, and the program stops
@@ -13085,10 +13098,32 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 break;
             }
             /* The globals end where they lie (`__iron_module_deinit`,
-             * #2805): `$ending` before the first, `$ended` after each. */
-            if (gname && strcmp(gname, "$ending") == 0) {
+             * #2805): `$ending` before each, `$ended` after it. */
+            if (gname && strcmp(gname, "$ending") == 0 && instr->call.arg_count == 1) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "iron_ending_begin();\n");
+                iron_strbuf_appendf(sb, "iron_ending_global(");
+                emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n",
+                                    emit_type_to_c(emit_get_value_type(fn, instr->call.args[0]), ctx));
+                break;
+            }
+            /* The place is about to be assigned: a handle in it that has
+             * ended gets the share its release gives back (#2831). */
+            if (gname && strcmp(gname, "$replaced_ended") == 0 && instr->call.arg_count == 1) {
+                const Iron_Type *et = emit_get_value_type(fn, instr->call.args[0]);
+                /* (the `drop` block of the new value would never run) */
+                if (iron_lir_drop_runs_code(ctx->module, et)) {
+                    emit_indent(sb, ind);
+                    iron_strbuf_appendf(sb, "IRON_ENDING_CHECK(");
+                    emit_place_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id, true);
+                    iron_strbuf_appendf(sb, ", sizeof(%s), \"%s\");\n", emit_type_to_c((Iron_Type *)et, ctx),
+                                        emit_type_to_c((Iron_Type *)et, ctx));
+                }
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb, "IRON_ENDED_HANDLES(");
+                emit_place_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id, true);
+                iron_strbuf_appendf(sb, ", sizeof(%s));\n",
+                                    emit_type_to_c(emit_get_value_type(fn, instr->call.args[0]), ctx));
                 break;
             }
             /* The value `$replaced` moved to the slot was released. */
@@ -13106,7 +13141,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 iron_strbuf_appendf(&at, "(*");
                 emit_receiver_addr(&at, fn, ctx, ev, ctx->current_block_id);
                 iron_strbuf_appendf(&at, ")");
-                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at));
+                emit_value_left(ctx, sb, emit_get_value_type(fn, ev), iron_strbuf_get(&at), true);
                 emit_indent(sb, ind);
                 iron_strbuf_appendf(sb, "iron_ended_global(&%s, sizeof(%s));\n", iron_strbuf_get(&at),
                                     emit_type_to_c(emit_get_value_type(fn, ev), ctx));
@@ -14766,14 +14801,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 fn->value_table[fptr] != NULL &&
                 fn->value_table[fptr]->kind == IRON_LIR_FUNC_REF) {
                 const char *ref_name = fn->value_table[fptr]->func_ref.func_name;
-                for (int fi = 0; fi < ctx->module->func_count; fi++) {
-                    if (strcmp(ctx->module->funcs[fi]->name, ref_name) == 0 &&
-                        ctx->module->funcs[fi]->is_extern &&
-                        ctx->module->funcs[fi]->extern_c_name) {
-                        is_extern_call = true;
-                        break;
-                    }
-                }
+                for (int fi = iron_lir_module_first_func(ctx->module, ref_name);
+                     fi >= 0 && !is_extern_call;
+                     fi = iron_lir_module_next_func(ctx->module, fi))
+                    is_extern_call = ctx->module->funcs[fi]->is_extern &&
+                                     ctx->module->funcs[fi]->extern_c_name;
             }
         }
 
@@ -15866,7 +15898,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 drop_fn_arg = drop_fn_name_buf;
             }
         } else if (od && od_has_rc_drop_need(ctx, od)) {
-            emit_ensure_rc_drop(ctx, val_type, od);
+            emit_ensure_rc_drop(ctx, val_type, instr->type->rc.inner);
             int n = snprintf(drop_fn_name_buf, sizeof(drop_fn_name_buf),
                              "%s_rc_drop", val_type);
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf)) {
@@ -15881,7 +15913,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             Iron_Type *in = instr->type->rc.inner;
             const char *esc = emit_elem_c_escaped(ctx, in);
             char lv[320];
-            int ln = snprintf(lv, sizeof(lv), "(*(%s *)p)", val_type);
+            int ln = snprintf(lv, sizeof(lv), "(*(%s *)self_void)", val_type);
             int n = esc ? snprintf(drop_fn_name_buf, sizeof(drop_fn_name_buf),
                                    "Iron_rc_value_drop_%s", esc) : -1;
             if (n > 0 && (size_t)n < sizeof(drop_fn_name_buf) && ln > 0 &&
@@ -15897,8 +15929,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     if (!key) iron_oom_abort("emit_c RC_ALLOC value drop name");
                     shput(ctx->mono_registry, key, body.len > 0);
                     if (body.len > 0)
-                        iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(void *p) {\n%s}\n",
-                                            drop_fn_name_buf, iron_strbuf_get(&body));
+                        emit_shared_cell_drop(ctx, drop_fn_name_buf, iron_strbuf_get(&body), in, lv);
                     iron_strbuf_free(&body);
                     have = shgeti(ctx->mono_registry, drop_fn_name_buf);
                 }
@@ -17389,14 +17420,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_free(&wrapper_sb);
 
             /* Look up the lifted function to determine its return type */
-            IronLIR_Func *lifted_fn = NULL;
-            for (int fi = 0; fi < ctx->module->func_count; fi++) {
-                if (ctx->module->funcs[fi]->name &&
-                    strcmp(ctx->module->funcs[fi]->name, func_name) == 0) {
-                    lifted_fn = ctx->module->funcs[fi];
-                    break;
-                }
-            }
+            IronLIR_Func *lifted_fn = iron_lir_module_find_func(ctx->module, func_name);
 
             bool has_return = lifted_fn && lifted_fn->return_type &&
                               lifted_fn->return_type->kind != IRON_TYPE_VOID;
@@ -19319,6 +19343,10 @@ void iron_lir_emit_set_line_directives(bool on) {
     g_emit_line_directives = on;
 }
 
+void iron_lir_emit_set_count_allocations(bool on) {
+    g_emit_count_allocations = on;
+}
+
 bool iron_lir_emit_debug_build(void) {
     return g_emit_line_directives;
 }
@@ -21020,6 +21048,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     ctx->signature_form = EMIT_SIG_PLAIN;
     iron_strbuf_appendf(sb, " {\n");
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
+    if (g_emit_count_allocations) iron_strbuf_appendf(sb, "    IRON_ALLOC_FUNCTION;\n");
     emit_tre_layout_checks(sb, fn, ctx);
 
     ctx->indent = 1;
@@ -22491,6 +22520,8 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
     if (target) target->emit_includes(&ctx);
     if (g_emit_line_directives)
         iron_strbuf_appendf(&ctx.includes, "#define IRON_DEBUG_TRAPS 1\n");
+    if (g_emit_count_allocations)
+        iron_strbuf_appendf(&ctx.includes, "#define IRON_ALLOC_COUNT_GENERATED 1\n");
     iron_strbuf_appendf(&ctx.includes,
                          "#include \"runtime/iron_runtime.h\"\n");
 

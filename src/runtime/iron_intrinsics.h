@@ -341,10 +341,31 @@ static inline void iron_list_free_bytes(void *p, size_t align) {
     if (align > 16) iron_list_aligned_free(p, align);
     else iron_mem_free(p);
 }
+#ifdef IRON_COUNT_ALLOCATIONS
+/* Counted under the name of the list's function (a copy, a push). */
+static inline void *iron_list_alloc_counted(size_t bytes, size_t align, const char *op) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, bytes, false, op);
+    void *p = iron_list_alloc_bytes(bytes, align);
+    iron_alloc_leave();
+    return p;
+}
+static inline void *iron_list_grow_counted(void *p, size_t old_bytes, size_t bytes, size_t natural,
+                                           uint16_t *stored, const char *op) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, bytes, p != NULL, op);
+    void *q = iron_list_grow_storage(p, old_bytes, bytes, natural, stored);
+    iron_alloc_leave();
+    return q;
+}
+#define IRON_LIST_ALLOC(T, align, bytes) \
+    iron_list_alloc_counted((bytes), iron_list_alignment(_Alignof(T), (align)), __func__)
+#define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
+    iron_list_grow_counted((p), (old_bytes), (new_bytes), _Alignof(T), &(align), __func__)
+#else
 #define IRON_LIST_ALLOC(T, align, bytes) \
     iron_list_alloc_bytes((bytes), iron_list_alignment(_Alignof(T), (align)))
 #define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
     iron_list_grow_storage((p), (old_bytes), (new_bytes), _Alignof(T), &(align))
+#endif
 #define IRON_LIST_FREE(T, align, p) \
     iron_list_free_bytes((p), iron_list_alignment(_Alignof(T), (align)))
 
@@ -649,10 +670,37 @@ IRON_INTR_FN void *iron_list_spare_marker(void *items, int64_t count,
            }                                                                               \
        }                                                                                   \
        _r; })
+/* Whether n bytes are the same. Up to 16 are compared here with two loads that
+ * overlap, which read those bytes and no others: a call of memcmp costs more
+ * than comparing the few bytes of a word, and one that is not expected does
+ * not take the registers of the loop around it. A length the C compiler knows
+ * is left to it. */
+static inline __attribute__((always_inline)) bool iron_bytes_same(const void *a, const void *b, size_t n) {
+    const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;
+    if (__builtin_constant_p(n)) return __builtin_memcmp(p, q, n) == 0;
+    if (__builtin_expect(n > 16, 0)) return __builtin_memcmp(p, q, n) == 0;
+    if (n >= 8) {
+        uint64_t x[2], y[2];
+        __builtin_memcpy(&x[0], p, 8);
+        __builtin_memcpy(&y[0], q, 8);
+        __builtin_memcpy(&x[1], p + n - 8, 8);
+        __builtin_memcpy(&y[1], q + n - 8, 8);
+        return ((x[0] ^ y[0]) | (x[1] ^ y[1])) == 0;
+    }
+    if (n >= 4) {
+        uint32_t x[2], y[2];
+        __builtin_memcpy(&x[0], p, 4);
+        __builtin_memcpy(&y[0], q, 4);
+        __builtin_memcpy(&x[1], p + n - 4, 4);
+        __builtin_memcpy(&y[1], q + n - 4, 4);
+        return ((x[0] ^ y[0]) | (x[1] ^ y[1])) == 0;
+    }
+    return n == 0 || ((p[0] ^ q[0]) | (p[n >> 1] ^ q[n >> 1]) | (p[n - 1] ^ q[n - 1])) == 0;
+}
 #define IRON_VIEW_SAME(p, q, n, isf)                                            \
     ({ bool _s = true;                                                          \
        if (isf) { for (int64_t _i = 0; _i < (n); _i++) if (!((p)[_i] == (q)[_i])) { _s = false; break; } } \
-       else if ((n) > 0) _s = __builtin_memcmp((p), (q), (size_t)(n) * sizeof(*(p))) == 0; \
+       else if ((n) > 0) _s = iron_bytes_same((p), (q), (size_t)(n) * sizeof(*(p)));  \
        _s; })
 #define iron_view_starts_with(v, o)                                             \
     ({ __typeof__(v) _v = (v); __typeof__(v) _o = (o);                          \
