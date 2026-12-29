@@ -122,6 +122,10 @@ PROBES = [
     probe("a method that is called changes", NAMES +
           "object Box@ { val n: Int\n func change() -> Int { val n = 1\n return n } }\n" +
           VIEW % "val k = Box@(1).change()", swap=("{ val n = 1\n", "{ gs@ = [name@(3)]\n val n = 1\n")),
+    # A directive is about the declaration below it.
+    probe("a function gets a directive", "func other@() -> Int { return 1 }\n\n"
+          "func walks@(n: Int) -> Int {\n    if n <= 0 { return 0 }\n    return walks@(n - 1)\n}\n",
+          calls="println(\"{walks@(3)}\")", swap=("func walks@(", "//iron:inline\nfunc walks@(")),
     # One warning, always there: the second check has to say it again.
     probe("a warning is said each time", "func warns@() -> Int {\n    var n = 1\n    return n\n}\n",
           "func other@() {}\n", calls="println(\"{warns@()}\")"),
