@@ -60,9 +60,9 @@ def test(work):
             # Top-level declarations share a namespace. A second definition
             # is illegal, even for an unmarked stdlib function. Exercise these
             # names with the other imports as well as checking the rejection.
-            # (tls.iron comes with http and websocket only; decimal.iron and
-            # binary.iron have helpers that only a program importing them holds)
-            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary"}
+            # (tls.iron comes with http and websocket only; decimal.iron,
+            # binary.iron and compress.iron have helpers that only a program importing them holds)
+            excluded = {"raylib"} if file == "all_modules.iron" else {"json", "ml", "tls", "decimal", "binary", "compress"}
             # (so have time.iron and its zone table, which comes with time,
             # math.iron, sqlite.iron with its statements, and the engine of
             # regex)
