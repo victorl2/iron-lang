@@ -249,7 +249,7 @@ for _w in ('push', 'push_twice', 'insert', 'list_literal', 'list_literal_typed',
            'lambda_body', 'generic_body', 'method_body', 'nested_match', 'block_arm', 'map_put',
            'optional_push', 'set_method', 'assign_element'):
     SKIP[('tuple', _w)] = 'a list cannot hold tuples'
-SKIP[('shared', 'shared_cell')] = '`shared` of a handle fails in the C compiler or leaks (#2684)'
+SKIP[('shared', 'shared_cell')] = '`shared` of a handle is E0297'
 SKIP[('shared', 'heap_cell')] = '`heap` of a handle fails in the C compiler (#2393)'
 SKIP[('int', 'heap_cell')] = 'heap cannot allocate a number (E0202)'
 

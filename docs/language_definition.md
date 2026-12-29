@@ -4307,7 +4307,9 @@ runs and the memory is released. All handles see the same object, and a
 field may be written, or a method that changes the object called, through
 any handle, including a `val` one. Handles
 are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
-(`E0214`). The type `shared T` may be used for fields, parameters and results.
+(`E0214`). <!-- unreleased -->`shared` of a value that is a handle already,
+strong or weak, is `E0297`, as the types `shared shared T` and
+`shared weak T` are.<!-- /unreleased --> The type `shared T` may be used for fields, parameters and results.
 
 A `shared` allocation copies an object read from an existing binding, field
 or list element; a list or an interface value read from one is copied
