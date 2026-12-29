@@ -1854,12 +1854,13 @@ func __jpeg_dividers(steps: View[Int]) -> [UInt16] {
 }
 
 -- Numbers of tables of codes, for the light and the colours.
-val __JPEG_CODES = 4608
+val __JPEG_CODES = 5120
 
 -- For each of the two: 256 codes of the first numbers by symbol, 256 of the
 -- others, and 4096 codes with the bits of the number, by the zeros before it
--- (from bit 8) and the number as a byte. An entry has its length in the low
--- 5 bits; 0 stands for a number that a byte does not hold.
+-- (from bit 8) and the number as a byte, and 512 of the first numbers with
+-- their bits, for -256 to 255. An entry has its length in the low 5 bits; 0
+-- stands for a number that a byte does not hold.
 func __jpeg_written_codes() -> [UInt32] {
     var all = fill(2 * __JPEG_CODES, UInt32(0))
     for t in range(4) {
@@ -1884,6 +1885,10 @@ func __jpeg_written_codes() -> [UInt32] {
             if value == 0 or value == 127 or value == -128 { continue }
             val size = 64 - abs(value).leading_zeros()
             all[base + 512 + i] = __jpeg_with_bits(all[base + 256 + (i >> 8) * 16 + size], value, size)
+        }
+        for i in range(512) {
+            val size = 64 - abs(i - 256).leading_zeros()
+            all[base + 4608 + i] = __jpeg_with_bits(all[base + size], i - 256, size)
         }
     }
     return all.take()
@@ -2005,13 +2010,14 @@ func __jpeg_pair_sums(line: Bytes, at: Int) -> Simd[UInt16, 16] {
 -- ones, and gives the bytes written and the bits that do not fill one: the
 -- last `valid` of `word`.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colour_stride: Int, kind: Int, across: Int, narrow: Bool, low: Bool, divide: View[UInt16], codes: View[UInt32], before: ViewMut[Int], first_word: UInt64, first_valid: Int, raw: ViewMut[UInt8]) -> (Int, UInt64, Int) {
+func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colour_stride: Int, kind: Int, across: Int, narrow: Bool, low: Bool, divide: View[UInt16], codes: View[UInt32], first_before: ViewMut[Int], first_word: UInt64, first_valid: Int, raw: ViewMut[UInt8]) -> (Int, UInt64, Int) {
     var word = first_word
     var valid = first_valid
     var pos = 0
     var numbers = fill(384, Int16(0))
     var bytes = fill(384, UInt8(0))
-    var others = fill(6, UInt64(0))
+    var others: [UInt64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    var before = [first_before[0], first_before[1], first_before[2], 0]
     val for_light = divide.slice(0, 384)
     val for_colours = divide.slice(384, 768)
     var u = 0
@@ -2022,24 +2028,38 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
         if kind == __JPEG_420 {
             units = 1
             blocks = 6
-            __jpeg_forward(light.slice(16 * u, 16 * u + 7 * stride + 8), light.slice(16 * u + 8, 16 * u + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(0, 128), bytes.view_mut().slice(0, 128), others.view_mut().slice(0, 2))
+            val (first_1, second_1) = __jpeg_forward(light.slice(16 * u, 16 * u + 7 * stride + 8), light.slice(16 * u + 8, 16 * u + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(0, 128), bytes.view_mut().slice(0, 128))
+            others[0] = first_1
+            others[1] = second_1
             if low {
                 others[2] = 0
                 others[3] = 0
             } else {
                 val at = 16 * u + 8 * stride
-                __jpeg_forward(light.slice(at, at + 7 * stride + 8), light.slice(at + 8, at + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(128, 256), bytes.view_mut().slice(128, 256), others.view_mut().slice(2, 4))
+                val (first_2, second_2) = __jpeg_forward(light.slice(at, at + 7 * stride + 8), light.slice(at + 8, at + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(128, 256), bytes.view_mut().slice(128, 256))
+                others[2] = first_2
+                others[3] = second_2
             }
-            __jpeg_forward(blue.slice(8 * u, 8 * u + 7 * colour_stride + 8), red.slice(8 * u, 8 * u + 7 * colour_stride + 8), colour_stride, for_colours, numbers.view_mut().slice(256, 384), bytes.view_mut().slice(256, 384), others.view_mut().slice(4, 6))
+            val (first_3, second_3) = __jpeg_forward(blue.slice(8 * u, 8 * u + 7 * colour_stride + 8), red.slice(8 * u, 8 * u + 7 * colour_stride + 8), colour_stride, for_colours, numbers.view_mut().slice(256, 384), bytes.view_mut().slice(256, 384))
+            others[4] = first_3
+            others[5] = second_3
         } else {
             val alone = u == across - 1
-            __jpeg_forward(light.slice(8 * u, 8 * u + 7 * stride + 8), light.slice(8 * u + 8, 8 * u + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(0, 128), bytes.view_mut().slice(0, 128), others.view_mut().slice(0, 2))
+            val (first_4, second_4) = __jpeg_forward(light.slice(8 * u, 8 * u + 7 * stride + 8), light.slice(8 * u + 8, 8 * u + 7 * stride + 16), stride, for_light, numbers.view_mut().slice(0, 128), bytes.view_mut().slice(0, 128))
+            others[0] = first_4
+            others[1] = second_4
             if alone { blocks = 1 }
             if kind == __JPEG_444 {
                 blocks *= 3
-                __jpeg_forward(blue.slice(8 * u, 8 * u + 7 * stride + 8), red.slice(8 * u, 8 * u + 7 * stride + 8), stride, for_colours, numbers.view_mut().slice(128, 256), bytes.view_mut().slice(128, 256), others.view_mut().slice(2, 4))
+                val (first_5, second_5) = __jpeg_forward(blue.slice(8 * u, 8 * u + 7 * stride + 8), red.slice(8 * u, 8 * u + 7 * stride + 8), stride, for_colours, numbers.view_mut().slice(128, 256), bytes.view_mut().slice(128, 256))
+                others[2] = first_5
+                others[3] = second_5
                 val at = 8 * u + 8
-                if not alone { __jpeg_forward(blue.slice(at, at + 7 * stride + 8), red.slice(at, at + 7 * stride + 8), stride, for_colours, numbers.view_mut().slice(256, 384), bytes.view_mut().slice(256, 384), others.view_mut().slice(4, 6)) }
+                if not alone {
+                    val (first_6, second_6) = __jpeg_forward(blue.slice(at, at + 7 * stride + 8), red.slice(at, at + 7 * stride + 8), stride, for_colours, numbers.view_mut().slice(256, 384), bytes.view_mut().slice(256, 384))
+                    others[4] = first_6
+                    others[5] = second_6
+                }
             }
         }
         for b in range(blocks) {
@@ -2059,12 +2079,15 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
             var rest: UInt64 = 0
             if not outside {
                 val first = Int(numbers[128 * (slot >> 1) + 8 * (slot & 1)])
-                change = first - before[part]
-                before[part] = first
-                rest = others[slot] & 0xfffffffffffffffe
+                change = first - before[part & 3]
+                before[part & 3] = first
+                rest = others[slot & 7] & 0xfffffffffffffffe
             }
-            val size = 64 - abs(change).leading_zeros()
-            var entry = __jpeg_with_bits(table[size & 255], change, size)
+            var entry = table[4608 + ((change + 256) & 511)]
+            if Hint.unlikely(change < -256 or change > 255) {
+                val size = 64 - abs(change).leading_zeros()
+                entry = __jpeg_with_bits(table[size & 255], change, size)
+            }
             word = word << UInt64(entry & 31) | UInt64(entry >> 5)
             valid += Int(entry & 31)
             -- (at most 27 + 63 * 27 bits and 63 / 16 long runs of 11)
@@ -2077,7 +2100,7 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
                 __jpeg_store_word(to, at, word, valid)
                 at += valid >> 3
                 valid = valid & 7
-                -- Two numbers at a time: 7 bits and 54 fit a word.
+                -- Two numbers at a time fit into a word.
                 for turn_ in range(2) {
                     val k = rest.trailing_zeros() & 63
                     var run = k - last - 1
@@ -2100,6 +2123,9 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
                     }
                     entry = table[512 + ((run & 15) << 8 | Int(small[k]))]
                     if Hint.unlikely(entry == 0) {
+                        __jpeg_store_word(to, at, word, valid)
+                        at += valid >> 3
+                        valid = valid & 7
                         val value = max(-1023, min(1023, Int(numbers[128 * (slot >> 1) + 8 * (slot & 1) + __JPEG_ORDER[k]])))
                         val bits = 64 - abs(value).leading_zeros()
                         entry = __jpeg_with_bits(table[256 + (run << 4 | bits) & 511], value, bits)
@@ -2109,10 +2135,8 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
                     if rest == 0 { break }
                 }
             }
+            -- (at most 7 bits, two numbers of 23, or one of them of 26, and 4)
             if not full {
-                __jpeg_store_word(to, at, word, valid)
-                at += valid >> 3
-                valid = valid & 7
                 entry = table[256]
                 word = word << UInt64(entry & 31) | UInt64(entry >> 5)
                 valid += Int(entry & 31)
@@ -2123,6 +2147,7 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
         }
         u += units
     }
+    for i in range(3) { first_before[i] = before[i] }
     return (pos, word, valid)
 }
 
@@ -2141,11 +2166,11 @@ func __jpeg_store_word(out: ViewMut[UInt8], at: Int, word: UInt64, valid: Int) {
 -- The cosine transform of two blocks and the division by their steps. Into
 -- `numbers` go the results, row by row beside each other; into `bytes` the
 -- same for each block in the order of the file, where a number that a byte
--- does not hold is 127 or -128; and into `others` a bit for each that is not
--- 0. It is the transform of libjpeg's jfdctint.c, as __jpeg_transform is
+-- does not hold is 127 or -128. What it gives has for each block a bit for
+-- each number that is not 0. It is the transform of libjpeg's jfdctint.c, as __jpeg_transform is
 -- that of jidctint.c.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_forward(a: Bytes, b: Bytes, stride: Int, divide: View[UInt16], numbers: ViewMut[Int16], bytes: ViewMut[UInt8], others: ViewMut[UInt64]) {
+func __jpeg_forward(a: Bytes, b: Bytes, stride: Int, divide: View[UInt16], numbers: ViewMut[Int16], bytes: ViewMut[UInt8]) -> (UInt64, UInt64) {
     val rows = __jpeg_turn([__jpeg_row(a, b, 0), __jpeg_row(a, b, stride), __jpeg_row(a, b, 2 * stride), __jpeg_row(a, b, 3 * stride),
         __jpeg_row(a, b, 4 * stride), __jpeg_row(a, b, 5 * stride), __jpeg_row(a, b, 6 * stride), __jpeg_row(a, b, 7 * stride)])
     val r = __jpeg_forward_pass(__jpeg_turn(__jpeg_forward_pass(rows, true)), false)
@@ -2197,8 +2222,8 @@ func __jpeg_forward(a: Bytes, b: Bytes, stride: Int, divide: View[UInt16], numbe
     val m1 = (z1 != 0).bits()
     val m2 = (z2 != 0).bits()
     val m3 = (z3 != 0).bits()
-    others[0] = (m0 & 65535) | (m1 & 65535) << 16 | (m2 & 65535) << 32 | m3 << 48
-    others[1] = (m0 >> 16) | (m1 >> 16) << 16 | (m2 >> 16) << 32 | (m3 >> 16) << 48
+    return ((m0 & 65535) | (m1 & 65535) << 16 | (m2 & 65535) << 32 | m3 << 48,
+        (m0 >> 16) | (m1 >> 16) << 16 | (m2 >> 16) << 32 | (m3 >> 16) << 48)
 }
 
 -- A row of both blocks, where 0 is the middle.
