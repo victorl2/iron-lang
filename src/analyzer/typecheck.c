@@ -380,9 +380,6 @@ typedef struct {
     /* The receiver of the method call being checked: Void there is E0220,
      * which names the method. */
     const Iron_Node   *void_receiver;
-    /* The call with an optional receiver being checked
-     * (Iron_MethodCallExpr.receiver_is_optional). */
-    const Iron_MethodCallExpr *optional_call;
     /* Set by the caller for the next annotation resolved: it is the pointee
      * of `*unchecked`, a type argument of an enum or of `Ptr.cast`, where a
      * bare `Void` is allowed. Read and cleared on entry. */
@@ -404,6 +401,9 @@ typedef struct {
     Iron_MethodIndex  *methods;
     /* Its objects by name (tc_objects), for iron_generics_is_template. */
     Iron_ObjectIndex  *objects;
+    /* The call with an optional receiver being checked
+     * (Iron_MethodCallExpr.receiver_is_optional). */
+    const Iron_MethodCallExpr *optional_call;
     /* The file of the function or method whose body is being checked. The
      * nodes of a reflection loop's expansion carry the span of the field
      * they were expanded for, which may be in another file: what the
@@ -10723,13 +10723,13 @@ static bool is_void_source(const Iron_Node *node) {
 }
 
 static Iron_Type *check_expr(TypeCtx *ctx, Iron_Node *node) {
-    /* Read before the operands are checked: a lambda among them has
-     * statements of its own. */
-    bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
     const Iron_MethodCallExpr *outer_optional = ctx->optional_call;
     if (node && node->kind == IRON_NODE_METHOD_CALL &&
         ((Iron_MethodCallExpr *)node)->receiver_is_optional)
         ctx->optional_call = (Iron_MethodCallExpr *)node;
+    /* Read before the operands are checked: a lambda among them has
+     * statements of its own. */
+    bool is_stmt = node && (ctx->stmt_expr == node || ctx->void_receiver == node);
     Iron_Type *t = check_expr_impl(ctx, node);
     ctx->optional_call = outer_optional;
     /* The receiver of the call of an interpolated `T?` is the `T`: the call
