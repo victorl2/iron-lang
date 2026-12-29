@@ -1888,15 +1888,31 @@ patch object Font {
     readonly func measure_codepoints(codepoints: [Int32], fontSize: Float32, spacing: Float32) -> Vector2 {}
 -- ── Plan 67-02 Task 2: Font.* glyph lookup (TEXT-11)
 --
--- get_glyph_index: 0-based atlas slot for `codepoint`; returns the `?`
--- fallback index on miss.
+-- The three are null for a codepoint the font has no glyph of; the drawing
+-- functions put the glyph of `?` in its place.
+-- get_glyph_index: 0-based atlas slot for `codepoint`.
 -- get_glyph_info returns a glyph with its own image. Unload that image after use.
 -- get_glyph_atlas_rec: source Rectangle inside the font's atlas
 -- texture; useful for manual Texture.draw_rec uploads of a single
 -- glyph bitmap.
-    readonly func get_glyph_index(codepoint: Int32) -> Int32 {}
-    readonly func get_glyph_info(codepoint: Int32) -> GlyphInfo {}
-    readonly func get_glyph_atlas_rec(codepoint: Int32) -> Rectangle {}
+    readonly func get_glyph_index(codepoint: Int32) -> Int32? {
+        val at = self._get_glyph_index(codepoint)
+        if RaylibFailure._code() != 0 { return null }
+        return at
+    }
+    readonly func _get_glyph_index(codepoint: Int32) -> Int32 {}
+    readonly func get_glyph_info(codepoint: Int32) -> GlyphInfo? {
+        val glyph = self._get_glyph_info(codepoint)
+        if RaylibFailure._code() != 0 { return null }
+        return glyph.take()
+    }
+    readonly func _get_glyph_info(codepoint: Int32) -> GlyphInfo {}
+    readonly func get_glyph_atlas_rec(codepoint: Int32) -> Rectangle? {
+        val rectangle = self._get_glyph_atlas_rec(codepoint)
+        if RaylibFailure._code() != 0 { return null }
+        return rectangle
+    }
+    readonly func _get_glyph_atlas_rec(codepoint: Int32) -> Rectangle {}
     readonly func gen_image_atlas(glyphs: [GlyphInfo], fontSize: Int32, padding: Int32, packMethod: Int32) -> (Image, [Rectangle]) {}
     //iron:summary consumes(glyphs)
     readonly func unload_data(glyphs: [GlyphInfo]) {}
@@ -1939,7 +1955,12 @@ patch object Text {
     readonly func measure(text: String, fontSize: Int32) -> Int32 {}
     readonly func set_line_spacing(spacing: Int32) {}
     readonly func load_codepoints(text: String) -> [Int32] {}
-    readonly func codepoint_to_utf8(codepoint: Int32) -> String {}
+    static func codepoint_to_utf8(codepoint: Int32) -> String? {
+        val text = Text._codepoint_to_utf8(codepoint)
+        if RaylibFailure._code() != 0 { return null }
+        return text
+    }
+    static func _codepoint_to_utf8(codepoint: Int32) -> String {}
     readonly func load_utf8(codepoints: [Int32]) -> String {}
     readonly func codepoint_count(text: String) -> Int32 {}
     readonly func codepoint_at(text: String, offset: Int32) -> (Int32, Int32) {}
@@ -1956,7 +1977,12 @@ patch object Text {
     readonly func insert(text: String, insert: String, position: Int32) -> String {}
     readonly func join(parts: [String], delimiter: String) -> String {}
     readonly func split(text: String, delimiter: String) -> [String] {}
-    readonly func find_index(text: String, find: String) -> Int32 {}
+    static func find_index(text: String, find: String) -> Int32? {
+        val at = Text._find_index(text, find)
+        if RaylibFailure._code() != 0 { return null }
+        return at
+    }
+    static func _find_index(text: String, find: String) -> Int32 {}
     readonly func to_upper(text: String) -> String {}
     readonly func to_lower(text: String) -> String {}
     readonly func to_pascal(text: String) -> String {}
@@ -2002,8 +2028,8 @@ patch object Text {
 -- The offset of the three readers is a byte offset in 0..length, where
 -- the length ends at the first NUL as for the other Text functions. At
 -- `length` codepoint_at and codepoint_next read the end of the text,
--- (0, 1). An offset outside 0..length reads nothing and gives (0, 0),
--- and so does codepoint_previous at offset 0, where nothing comes before.
+-- (0, 1), and codepoint_previous at offset 0, where nothing comes
+-- before, gives (0, 0). An offset outside 0..length stops the program.
 
 -- Text.codepoint_next: read next codepoint from byte-offset. Returns
 -- (codepoint, byteSize). Typical iteration pattern:
@@ -2197,26 +2223,71 @@ patch object Window {
     readonly func get_monitor_count() -> Int32 {}
     //iron:summary main-thread
     readonly func get_current_monitor() -> Int32 {}
+    static func get_monitor_position(monitor: Int32) -> Vector2? {
+        val position = Window._get_monitor_position(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return position
+    }
     //iron:summary main-thread
-    readonly func get_monitor_position(monitor: Int32) -> Vector2 {}
+    static func _get_monitor_position(monitor: Int32) -> Vector2 {}
+    static func get_monitor_width(monitor: Int32) -> Int32? {
+        val size = Window._get_monitor_width(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return size
+    }
     //iron:summary main-thread
-    readonly func get_monitor_width(monitor: Int32) -> Int32 {}
+    static func _get_monitor_width(monitor: Int32) -> Int32 {}
+    static func get_monitor_height(monitor: Int32) -> Int32? {
+        val size = Window._get_monitor_height(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return size
+    }
     //iron:summary main-thread
-    readonly func get_monitor_height(monitor: Int32) -> Int32 {}
+    static func _get_monitor_height(monitor: Int32) -> Int32 {}
+    static func get_monitor_physical_width(monitor: Int32) -> Int32? {
+        val size = Window._get_monitor_physical_width(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return size
+    }
     //iron:summary main-thread
-    readonly func get_monitor_physical_width(monitor: Int32) -> Int32 {}
+    static func _get_monitor_physical_width(monitor: Int32) -> Int32 {}
+    static func get_monitor_physical_height(monitor: Int32) -> Int32? {
+        val size = Window._get_monitor_physical_height(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return size
+    }
     //iron:summary main-thread
-    readonly func get_monitor_physical_height(monitor: Int32) -> Int32 {}
+    static func _get_monitor_physical_height(monitor: Int32) -> Int32 {}
+    static func get_monitor_refresh_rate(monitor: Int32) -> Int32? {
+        val rate = Window._get_monitor_refresh_rate(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return rate
+    }
     //iron:summary main-thread
-    readonly func get_monitor_refresh_rate(monitor: Int32) -> Int32 {}
+    static func _get_monitor_refresh_rate(monitor: Int32) -> Int32 {}
+    static func get_monitor_name(monitor: Int32) -> String? {
+        val text = Window._get_monitor_name(monitor)
+        if RaylibFailure._code() != 0 { return null }
+        return text
+    }
     //iron:summary main-thread
-    readonly func get_monitor_name(monitor: Int32) -> String {}
+    static func _get_monitor_name(monitor: Int32) -> String {}
+    static func get_clipboard_text() -> String? {
+        val text = Window._get_clipboard_text()
+        if RaylibFailure._code() != 0 { return null }
+        return text
+    }
     //iron:summary main-thread
-    readonly func get_clipboard_text() -> String {}
+    static func _get_clipboard_text() -> String {}
     //iron:summary main-thread
     readonly func set_clipboard_text(text: String) {}
+    static func get_clipboard_image() -> Image? {
+        val image = Window._get_clipboard_image()
+        if RaylibFailure._code() != 0 { return null }
+        return image.take()
+    }
     //iron:summary main-thread
-    readonly func get_clipboard_image() -> Image {}
+    static func _get_clipboard_image() -> Image {}
     static func take_screenshot(filename: String) -> Result[Void, RaylibError] {
         if not Window._take_screenshot(filename) { return Result.Err(RaylibFailure._error()) }
         return Result.Ok()
@@ -2288,15 +2359,16 @@ patch object Window {
 
 -- Screen and window geometry (WIN-05)
 
--- Monitor enumeration (WIN-06)
+-- Monitor enumeration (WIN-06). A question about a monitor is null for a
+-- number that is no monitor and for what the system does not know (the
+-- physical size, the refresh rate); set_monitor stops the program there.
 
 -- Clipboard (WIN-07)
 --
 -- `get_clipboard_text` and `get_clipboard_image` copy the data into
 -- Iron-managed storage, so the returned values are stable across
--- subsequent raylib calls. `get_clipboard_image` may return an
--- Image with _data=0 / width=0 / height=0 if the system clipboard
--- contains no image — user code should check dimensions before use.
+-- subsequent raylib calls. Each is null when the clipboard holds nothing
+-- of its kind.
 
 -- Screenshot (WIN-09)
 -- `take_screenshot` writes a PNG to `filename`. raylib infers format
@@ -2395,9 +2467,14 @@ patch object Keyboard {
     //iron:summary main-thread
     readonly func get_char_pressed() -> Int32 {}
 -- What the key types on the keyboard layout in use: "q" for KeyboardKey.A on
--- an AZERTY keyboard. Empty for a key that types nothing (Enter, F1).
+-- an AZERTY keyboard; null for a key that types nothing (Enter, F1).
+    static func get_name(key: KeyboardKey) -> String? {
+        val text = Keyboard._get_name(key)
+        if RaylibFailure._code() != 0 { return null }
+        return text
+    }
     //iron:summary main-thread
-    readonly func get_name(key: KeyboardKey) -> String {}
+    static func _get_name(key: KeyboardKey) -> String {}
     //iron:summary main-thread
     readonly func set_exit_key(key: KeyboardKey) {}
 }
@@ -2466,19 +2543,23 @@ patch object Mouse {
 --
 -- `set_vibration` drives both motors with duration in seconds;
 -- `set_mappings` installs a SDL_GameControllerDB-format mapping
--- string and returns the count of new mappings registered.
--- `get_name` is the empty string for a gamepad raylib has no name for,
--- and for a number outside 0..3.
--- A gamepad number outside 0..3 is a gamepad that is not connected:
--- `is_available` and the button queries are false, `get_axis_count` is 0,
+-- string.
+-- For a gamepad that is not connected `is_available` and the button
+-- queries are false, `get_name` is null, `get_axis_count` is 0,
 -- `get_axis_movement` is the resting value (-1 for a trigger, 0 for a
--- stick) and `set_vibration` does nothing.
+-- stick) and `set_vibration` does nothing. A number outside 0..3 stops
+-- the program.
 //iron:caps io
 patch object Gamepad {
     //iron:summary main-thread
     readonly func is_available(gamepad: Int32) -> Bool {}
+    static func get_name(gamepad: Int32) -> String? {
+        val text = Gamepad._get_name(gamepad)
+        if RaylibFailure._code() != 0 { return null }
+        return text
+    }
     //iron:summary main-thread
-    readonly func get_name(gamepad: Int32) -> String {}
+    static func _get_name(gamepad: Int32) -> String {}
     //iron:summary main-thread
     readonly func is_button_pressed(gamepad: Int32, button: GamepadButton) -> Bool {}
     //iron:summary main-thread
@@ -2505,8 +2586,8 @@ patch object Gamepad {
 -- Touch (INPUT-11)
 --
 -- Raylib tracks up to N simultaneous touch points. `get_point_count`
--- returns the active count; indices 0..N-1 are valid for the other
--- accessors. `get_position(0)` / `get_x` / `get_y` cover the most
+-- returns the active count; indices 0..N-1 are the touched points for the
+-- other accessors, and an index outside 0..7 stops the program. `get_position(0)` / `get_x` / `get_y` cover the most
 -- common single-touch case without requiring a loop.
 //iron:caps io
 patch object Touch {
@@ -3199,6 +3280,8 @@ patch object Wave {
     readonly func _export_as_code(filePath: String) -> Bool {}
 -- ── AUDIO-03 Wave manipulation (4 methods; Wave.to_sound in 68-03) ──
 -- Wave.copy returns a fresh Wave by value.
+-- Wave.crop keeps the frames initFrame up to finalFrame, not included; a
+-- range that is empty or leaves the wave stops the program.
 -- Wave.crop and Wave.format use mutating-return-by-value: raylib
 -- mutates an internal copy, shim returns the mutated Wave as a fresh
 -- value. Iron sees value semantics (no aliasing). Phase 66-03 template.
@@ -3824,11 +3907,21 @@ patch object Shader {
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
 -- SHADER-02: Location resolution (3 entries; set_location is Iron-side helper)
--- Returns -1 if uniform/attrib is optimized out by the GLSL compiler.
+-- Null for a name the shader does not use: the GLSL compiler leaves it out.
+    readonly func get_location(uniform_name: String) -> Int32? {
+        val at = self._get_location(uniform_name)
+        if RaylibFailure._code() != 0 { return null }
+        return at
+    }
     //iron:summary main-thread
-    readonly func get_location(uniform_name: String) -> Int32 {}
+    readonly func _get_location(uniform_name: String) -> Int32 {}
+    readonly func get_location_attrib(attrib_name: String) -> Int32? {
+        val at = self._get_location_attrib(attrib_name)
+        if RaylibFailure._code() != 0 { return null }
+        return at
+    }
     //iron:summary main-thread
-    readonly func get_location_attrib(attrib_name: String) -> Int32 {}
+    readonly func _get_location_attrib(attrib_name: String) -> Int32 {}
 -- set_location is the ONLY Iron-side invented helper in Phase 71.
 -- raylib has no C-side setter; users write shader.locs[i] = loc directly in C.
 -- Iron hides _locs as opaque pointer; shim writes `((int *)shader._locs)[(int)index] = (int)loc` in C.
@@ -3880,8 +3973,8 @@ patch object Shader {
 
 -- FILE-06: Random (4 entries under the new Random.* namespace declared line 964)
 -- Pitfall 8: set_seed takes UInt32 — negative Int32 would silently wrap mod 2^32.
--- Pitfall 9: load_sequence returns empty [Int32] when count > (max - min + 1)
---           because raylib guarantees unique values.
+-- load_sequence: the values are all different, so a count above
+-- max - min + 1 stops the program.
 -- Q3: unload_sequence is an intentional NO-OP — raylib's int* already freed internally
 --     at the end of load_sequence; Iron's [Int32] is GC-managed. The method exists
 --     purely for raylib-parity so ported code finds it where expected.

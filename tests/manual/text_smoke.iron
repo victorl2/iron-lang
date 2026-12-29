@@ -145,7 +145,7 @@ func main() -> Int32 {
 
     Draw.end()
 
-    glyph_info.image.unload()
+    if glyph_info != null { glyph_info.image.unload() }
     Font.unload(f)
 
     Window.close()

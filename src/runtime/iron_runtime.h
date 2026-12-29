@@ -2430,12 +2430,23 @@ void iron_panic_test_input(const char *what);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
-void iron_panic_short_pixels(const char *call, int64_t need, int64_t have);
+void iron_panic_short_pixels(const char *call, bool pixels, int64_t need, int64_t have);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
 void iron_panic_rectangle_outside(const char *call, bool whole, int64_t x, int64_t y, int64_t width,
                                   int64_t height, int64_t in_width, int64_t in_height);
+/* A rectangle with no pixel on its image, and an index, an offset or a
+ * count outside its range (#1888). Called by src/stdlib/iron_raylib.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_rectangle_beside(const char *call, double x, double y, double width, double height,
+                                 int64_t in_width, int64_t in_height);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_argument_range(const char *call, const char *what, int64_t value, int64_t low, int64_t high);
 
 /* A shift by a negative count. Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)

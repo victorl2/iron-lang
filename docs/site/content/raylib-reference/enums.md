@@ -306,7 +306,7 @@ Category: [Material](#material-enums) · raylib: `enum ShaderLocationIndex`
 ```iron
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc = Shader.get_location(shader, "u_value")
-Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
+if loc != null { Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc) }
 ```
 <!-- /unreleased -->
 <!-- released:
@@ -331,7 +331,7 @@ val fx = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
 val loc = Shader.get_location(shader, "u_value")
 val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
-Shader.set_value(fx, loc, intensity_bytes, ShaderUniformDataType.FLOAT)
+if loc != null { Shader.set_value(fx, loc, intensity_bytes, ShaderUniformDataType.FLOAT) }
 ```
 <!-- /unreleased -->
 <!-- released:

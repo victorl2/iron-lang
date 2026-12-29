@@ -2,9 +2,19 @@
 -- tables, an offset into a text, or a count or a size that goes with a
 -- list (#1944). Each call here was a read or a write outside the table,
 -- the text or the list, or an allocation smaller than what was written
--- to it. The three programs of the report come first.
+-- to it.
 
 import raylib
+
+-- The location of a uniform the shader has.
+func uniform(shader: Shader, name: String) -> Int32 {
+    val at = shader.get_location(name)
+    if at == null {
+        println("no uniform {name}")
+        return Int32(-1)
+    }
+    return at
+}
 
 func main() -> Int32 {
     Window.set_trace_log_level(TraceLogLevel.ERROR)
@@ -14,29 +24,23 @@ func main() -> Int32 {
     val far = Int32(100000000)
     val back = Int32(-100000000)
 
-    println("axes {Gamepad.get_axis_count(far)}")
-    println("available {Gamepad.is_available(back)}")
-    val (cp, size) = Text.codepoint_next("abc", far)
-    println("cp={cp} size={size}")
+    -- Slots of the tables with nothing in them. A number outside a table
+    -- stops the program (tests/raylib/nowindow/out_of_range.iron).
+    val pad = Int32(3)
+    println("pad {Gamepad.is_available(pad)} name {Gamepad.get_name(pad)} axes {Gamepad.get_axis_count(pad)} down {Gamepad.is_button_down(pad, GamepadButton.LEFT_FACE_UP)}")
+    println("stick {Gamepad.get_axis_movement(pad, GamepadAxis.LEFT_X) == Float32(0.0)} trigger {Gamepad.get_axis_movement(pad, GamepadAxis.LEFT_TRIGGER) == Float32(-1.0)}")
+    Gamepad.set_vibration(pad, Float32(1.0), Float32(1.0), Float32(0.1))
+    val touch = Touch.get_position(Int32(7))
+    println("touch {touch.x == Float32(0.0) and touch.y == Float32(0.0)} id {Touch.get_point_id(Int32(7))}")
 
-    -- Gamepad and touch tables.
-    println("gamepad name '{Gamepad.get_name(back)}' axes {Gamepad.get_axis_count(back)} down {Gamepad.is_button_down(far, GamepadButton.LEFT_FACE_UP)} up {Gamepad.is_button_up(back, GamepadButton.LEFT_FACE_UP)}")
-    println("stick {Gamepad.get_axis_movement(back, GamepadAxis.LEFT_X) == Float32(0.0)} trigger {Gamepad.get_axis_movement(far, GamepadAxis.LEFT_TRIGGER) == Float32(-1.0)}")
-    Gamepad.set_vibration(back, Float32(1.0), Float32(1.0), Float32(0.1))
-    val touch = Touch.get_position(back)
-    println("touch {touch.x == Float32(-1.0) and touch.y == Float32(-1.0)} id {Touch.get_point_id(back)} id {Touch.get_point_id(far)}")
-
-    -- Offsets into a text.
-    val (cp_a, size_a) = Text.codepoint_at("abc", back)
+    -- The two ends of a text.
     val (cp_p, size_p) = Text.codepoint_previous("abc", Int32(0))
-    val (cp_q, size_q) = Text.codepoint_previous("abc", far)
+    val (cp_n, size_n) = Text.codepoint_next("abc", Int32(3))
     val (cp_c, size_c) = Text.codepoint_previous("abc", Int32(3))
-    println("at {cp_a},{size_a} previous {cp_p},{size_p} {cp_q},{size_q} {cp_c},{size_c}")
+    println("previous {cp_p},{size_p} next {cp_n},{size_n} previous {cp_c},{size_c}")
 
     -- A font that is empty has no glyph table.
-    val glyph = bad.get_glyph_info(Int32(65))
-    val rec = bad.get_glyph_atlas_rec(Int32(65))
-    println("glyph {glyph.value} rec {rec.width == Float32(0.0)} index {bad.get_glyph_index(Int32(65))}")
+    println("glyph {bad.get_glyph_info(Int32(65)) == null} rec {bad.get_glyph_atlas_rec(Int32(65)) == null} index {bad.get_glyph_index(Int32(65))}")
 
     -- A count larger than its list, and a list with nothing in it.
     val points: [Vector2] = [Vector2.of(Float32(10.0), Float32(10.0)), Vector2.of(Float32(10.0), Float32(60.0)), Vector2.of(Float32(60.0), Float32(60.0)), Vector2.of(Float32(60.0), Float32(10.0))]
@@ -94,28 +98,23 @@ func main() -> Int32 {
     val cylinder = Mesh.cylinder(Float32(1.0), Float32(1.0), Int32(12))
     println("made {sphere.vertexCount > Int32(0)} {plane.vertexCount > Int32(0)} {poly.vertexCount > Int32(0)} {cylinder.vertexCount > Int32(0)}")
 
-    -- Mesh.update_buffer: the index of the vertex buffer, and a size
-    -- larger than the list.
+    -- Mesh.update_buffer: a size larger than the list.
     val bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0)]
     val no_bytes: [UInt8] = []
-    Mesh.update_buffer(sphere, Int32(7), bytes, Int32(12), Int32(0))
-    Mesh.update_buffer(sphere, far, bytes, Int32(12), Int32(0))
-    Mesh.update_buffer(sphere, back, bytes, Int32(12), Int32(0))
     Mesh.update_buffer(sphere, Int32(0), bytes, far, Int32(0))
     Mesh.update_buffer(sphere, Int32(0), no_bytes, Int32(12), Int32(0))
-    Mesh.update_buffer(sphere, Int32(0), bytes, Int32(12), back)
     Mesh.update_buffer(m1, Int32(0), bytes, Int32(12), Int32(0))
     println("buffers updated")
 
-    -- Shader.set_value: a list shorter than the uniform, a count larger
+    -- Shader.set_value: a location and a list; set_value_v: a count larger
     -- than the list.
     val fs = "#version 330\nin vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\nuniform vec4 u_tint;\nuniform float u_gains[4];\nout vec4 finalColor;\nvoid main() \{ finalColor = texture(texture0, fragTexCoord) * fragColor * u_tint * u_gains[3]; \}\n"
     val sh = Shader.load_from_memory("", fs).expect("Shader.load_from_memory")
-    val tint = sh.get_location("u_tint")
-    val gains = sh.get_location("u_gains")
+    val tint = uniform(sh, "u_tint")
+    val gains = uniform(sh, "u_gains")
     println("shader {sh.is_valid()} locations {tint >= Int32(0)} {gains >= Int32(0)}")
-    sh.set_value(tint, bytes, ShaderUniformDataType.VEC4)
-    sh.set_value(tint, no_bytes, ShaderUniformDataType.VEC4)
+    val white: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63), UInt8(0), UInt8(0), UInt8(128), UInt8(63), UInt8(0), UInt8(0), UInt8(128), UInt8(63), UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
+    sh.set_value(tint, white, ShaderUniformDataType.VEC4)
     sh.set_value_v(gains, bytes, ShaderUniformDataType.FLOAT, far)
     sh.set_value_v(gains, bytes, ShaderUniformDataType.FLOAT, back)
     sh.set_value_v(gains, no_bytes, ShaderUniformDataType.FLOAT, Int32(4))

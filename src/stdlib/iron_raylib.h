@@ -450,18 +450,18 @@ struct Iron_Vector2 Iron_window_get_window_scale_dpi(void);
 /* Monitor enumeration (WIN-06) */
 int32_t Iron_window_get_monitor_count(void);
 int32_t Iron_window_get_current_monitor(void);
-struct Iron_Vector2 Iron_window_get_monitor_position(int32_t monitor);
-int32_t Iron_window_get_monitor_width(int32_t monitor);
-int32_t Iron_window_get_monitor_height(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_width(int32_t monitor);
-int32_t Iron_window_get_monitor_physical_height(int32_t monitor);
-int32_t Iron_window_get_monitor_refresh_rate(int32_t monitor);
-Iron_String Iron_window_get_monitor_name(int32_t monitor);
+struct Iron_Vector2 Iron_window__get_monitor_position(int32_t monitor);
+int32_t Iron_window__get_monitor_width(int32_t monitor);
+int32_t Iron_window__get_monitor_height(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_width(int32_t monitor);
+int32_t Iron_window__get_monitor_physical_height(int32_t monitor);
+int32_t Iron_window__get_monitor_refresh_rate(int32_t monitor);
+Iron_String Iron_window__get_monitor_name(int32_t monitor);
 
 /* Clipboard (WIN-07) */
-Iron_String Iron_window_get_clipboard_text(void);
+Iron_String Iron_window__get_clipboard_text(void);
 void Iron_window_set_clipboard_text(Iron_String text);
-struct Iron_Image Iron_window_get_clipboard_image(void);
+struct Iron_Image Iron_window__get_clipboard_image(void);
 
 /* Screenshot (WIN-09) */
 bool Iron_window__take_screenshot(Iron_String filename);
@@ -504,7 +504,7 @@ bool    Iron_keyboard_is_released(int32_t key);
 bool    Iron_keyboard_is_up(int32_t key);
 int32_t Iron_keyboard_get_pressed(void);     /* returns KeyboardKey ordinal or 0 (NULL) */
 int32_t Iron_keyboard_get_char_pressed(void); /* returns unicode codepoint or 0 — NOT an enum */
-Iron_String Iron_keyboard_get_name(int32_t key); /* "" for a key that types nothing */
+Iron_String Iron_keyboard__get_name(int32_t key); /* nothing for a key that types nothing */
 void    Iron_keyboard_set_exit_key(int32_t key);
 
 /* Mouse (INPUT-04, INPUT-05, INPUT-06, INPUT-07) */
@@ -525,7 +525,7 @@ void                 Iron_mouse_set_cursor(int32_t cursor);
 
 /* Gamepad (INPUT-08, INPUT-09, INPUT-10) */
 bool         Iron_gamepad_is_available(int32_t gamepad);
-Iron_String  Iron_gamepad_get_name(int32_t gamepad);
+Iron_String  Iron_gamepad__get_name(int32_t gamepad);
 bool         Iron_gamepad_is_button_pressed(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_down(int32_t gamepad, int32_t button);
 bool         Iron_gamepad_is_button_released(int32_t gamepad, int32_t button);
@@ -1434,16 +1434,16 @@ struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_Lis
                                                  float font_size, float spacing);
 
 /* Glyph lookup (TEXT-11) — get_glyph_info is first GlyphInfo RETURN */
-int32_t                Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint);
-struct Iron_GlyphInfo  Iron_font_get_glyph_info(struct Iron_Font font, int32_t codepoint);
-struct Iron_Rectangle  Iron_font_get_glyph_atlas_rec(struct Iron_Font font,
+int32_t                Iron_font__get_glyph_index(struct Iron_Font font, int32_t codepoint);
+struct Iron_GlyphInfo  Iron_font__get_glyph_info(struct Iron_Font font, int32_t codepoint);
+struct Iron_Rectangle  Iron_font__get_glyph_atlas_rec(struct Iron_Font font,
                                                       int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 1 probe: [Int32] RETURN ─── */
 Iron_List_int32_t Iron_text_load_codepoints(Iron_String text);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Encode a single codepoint ─── */
-Iron_String Iron_text_codepoint_to_utf8(int32_t codepoint);
+Iron_String Iron_text__codepoint_to_utf8(int32_t codepoint);
 
 /* ── UTF-8 / codepoint (TEXT-12) — Task 3 bulk ─────────────────────
  *
@@ -1508,7 +1508,7 @@ Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t 
 Iron_String           Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter);
 Iron_List_Iron_String Iron_text_split(Iron_String text, Iron_String delimiter);
 
-int32_t     Iron_text_find_index(Iron_String text, Iron_String find);
+int32_t     Iron_text__find_index(Iron_String text, Iron_String find);
 
 Iron_String Iron_text_to_upper(Iron_String text);
 Iron_String Iron_text_to_lower(Iron_String text);
@@ -1954,8 +1954,8 @@ bool               Iron_shader_is_valid(struct Iron_Shader shader);
 void               Iron_shader_unload(struct Iron_Shader shader);
 
 /* SHADER-02: Location resolution (3) */
-int32_t Iron_shader_get_location(struct Iron_Shader shader, Iron_String uniform_name);
-int32_t Iron_shader_get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
+int32_t Iron_shader__get_location(struct Iron_Shader shader, Iron_String uniform_name);
+int32_t Iron_shader__get_location_attrib(struct Iron_Shader shader, Iron_String attrib_name);
 void    Iron_shader_set_location(struct Iron_Shader shader, int32_t index, int32_t loc);
 
 /* SHADER-03: Uniform setters (4) */

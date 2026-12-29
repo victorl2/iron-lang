@@ -31,8 +31,6 @@ static void text_results(void) {
     expect(Iron_text_insert(str("abcde"), str("1234567"), 2), "ab1234567cde");
     expect(Iron_text_insert(str("abcde"), str(""), 2), "abcde");
     expect(Iron_text_insert(str(""), str("x"), 0), "x");
-    expect(Iron_text_insert(str("abcde"), str("x"), 6), "");
-    expect(Iron_text_insert(str("abcde"), str("x"), -1), "");
     expect(Iron_text_insert(str("ab"), str("xyz"), 2), "abxyz");
     Iron_List_Iron_String parts = Iron_text_split(str(",x,,y,"), str(",unused"));
     assert(parts.count == 5);
@@ -53,9 +51,14 @@ static void text_results(void) {
     expect(Iron_text_to_pascal(str("_one_two")), "_oneTwo");
     expect(Iron_text_to_camel(str("___")), "_");
     expect(Iron_text_to_camel(str("")), "");
-    expect(Iron_text_codepoint_to_utf8(0x1f642), "🙂");
-    expect(Iron_text_codepoint_to_utf8(0x110000), "");
-    Iron_String nul = Iron_text_codepoint_to_utf8(0);
+    expect(Iron_text__codepoint_to_utf8(0x1f642), "🙂");
+    int32_t no_codepoint[] = {0x110000, 0xd800, 0xdfff, -1, INT32_MIN};
+    for (int i = 0; i < 5; i++) {
+        expect(Iron_text__codepoint_to_utf8(no_codepoint[i]), "");
+        assert(Iron_raylibfailure__code() != 0);
+    }
+    Iron_String nul = Iron_text__codepoint_to_utf8(0);
+    assert(Iron_raylibfailure__code() == 0);
     assert(iron_string_byte_len(&nul) == 1 && iron_string_cstr(&nul)[0] == 0);
     int32_t cps[] = {'a', 0xe9, 0x20ac, 0x1f642, 0x110000, 'z', 0, 'x'};
     expect(Iron_text_load_utf8((Iron_List_int32_t){.items = cps, .count = 8}), "aé€🙂z");

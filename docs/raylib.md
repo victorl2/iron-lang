@@ -601,8 +601,8 @@ val loc_intensity = Shader.get_location(fx_invert, "u_intensity")
 -- Float32(1.0) is 0x3F800000: [0x00, 0x00, 0x80, 0x3F] little endian.
 val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
 
--- raylib ignores the write when the uniform was not found (location -1).
-if loc_intensity >= Int32(0) {
+-- The location is null when the shader does not use that uniform.
+if loc_intensity != null {
     Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
 }
 Window.close()
@@ -755,6 +755,45 @@ read, whatever its header says.
 
 raylib indexes its own tables, and reads the lists and texts it is given,
 with the numbers that come with them, and checks few of them. The binding
+<!-- unreleased -->
+checks them before raylib sees them, so a number a program computed wrongly
+is never a read or a write outside a table, a list or a text.
+
+An index or an offset outside its range is a mistake in the program and
+stops it, as the index of a list does, with the call, the argument and the
+range:
+
+```text
+iron: Gamepad.get_name with gamepad outside 0 to 3
+  gamepad: 4
+```
+
+- **An index of one of raylib's tables.** A gamepad is 0 to 3, a touch point
+  0 to 7, the vertex buffer of `Mesh.update_buffer` 0 to 6, a monitor given
+  to `Window.set_monitor` one there is, and `Model.set_mesh_material` takes a
+  mesh and a material of the model. A gamepad in the table that is not
+  connected is an ordinary answer: `Gamepad.is_available` and the button
+  queries are false, `get_axis_count` is 0, `get_axis_movement` is the
+  resting value.
+- **An offset into a text.** `Text.codepoint_at`, `codepoint_next` and
+  `codepoint_previous` take a byte offset in 0..length, and `Text.insert` a
+  position in it. `codepoint_previous` at offset 0 returns `(0, 0)`, no
+  codepoint and no bytes consumed.
+- **A place in an image or a wave.** `Image.get_color` takes a pixel of the
+  image, `Image.crop` and `Image.from_rectangle` a rectangle that has a pixel
+  on it, `Wave.crop` a range with a frame that lies in the wave.
+- **A count of different values.** `Random.load_sequence` gives values that
+  are all different, so the count is at most the size of the range.
+
+A question that may have no answer returns `null`: the clipboard, a monitor
+that is not there, the name of a key or a gamepad, `Shader.get_location`,
+`Text.find_index`, a glyph the font does not have, a number that is no
+codepoint.
+
+The other numbers have an answer:
+
+<!-- /unreleased -->
+<!-- released:
 checks them before raylib sees them, so a number a program computed wrongly
 is never a read or a write outside a table, a list or a text. What such a
 call answers is what the function answers when there is nothing there:
@@ -770,6 +809,7 @@ call answers is what the function answers when there is nothing there:
   `codepoint_previous` take a byte offset in 0..length; outside it they
   return `(0, 0)`, no codepoint and no bytes consumed, and so does
   `codepoint_previous` at offset 0.
+-->
 - **A count or a size that comes with a list.** The count is held to the
   length of the list: `Draw.triangle_fan`, `triangle_strip`, `line_strip`,
   the five `Draw.spline_*` and `Draw.triangle_strip_3d` (points),
@@ -779,9 +819,12 @@ call answers is what the function answers when there is nothing there:
   the `data_size` of<!-- released:  `Image.load_from_memory`,
   `Image.load_anim_from_memory`, `Wave.load_from_memory`,
   `Music.load_from_memory`, `Font.from_memory`, `Font.load_data` and-->
-  `Mesh.update_buffer`. A list too short for the request does nothing or
+  `Mesh.update_buffer`. A list too short for the request does nothing<!-- released:  or
   loads nothing: `Shader.set_value` with fewer bytes than the uniform has,
+  `Image.kernel_convolution` with a `kernel_size` larger than the kernel.--><!-- unreleased -->:
   `Image.kernel_convolution` with a `kernel_size` larger than the kernel.
+  `Shader.set_value` with fewer bytes than the uniform has stops the
+  program.<!-- /unreleased -->
 - **The pixels of a texture.** `Texture.update` and `update_rec` take the
   pixels as a list of bytes and need the whole texture's, or the whole
   rectangle's, in the texture's format
@@ -807,8 +850,8 @@ call answers is what the function answers when there is nothing there:
 <!-- unreleased -->
 - **A rectangle or a point beside an image.** `Image.from_rectangle`, `crop`
   and `draw` use the part of a rectangle that lies on its image, in whole
-  pixels. With no part left (or a NaN) `from_rectangle` returns the empty
-  image and the other two the image as it was. A shape is drawn where it
+  pixels. With no part left (or a NaN) `draw` returns the image as it was,
+  and the other two stop the program. A shape is drawn where it
   meets the image, whatever its coordinates. `Image.rotate` and `to_pot`
   return the image as it was when the new size is one no image can have, and
   `Image.text_ex` returns the empty image for such a font size or spacing.
@@ -823,10 +866,9 @@ call answers is what the function answers when there is nothing there:
   shape of the layout.
 <!-- /unreleased -->
 <!-- unreleased -->
-- **An empty font**, which only `Font.default()` before a window gives:
-  `Font.get_glyph_info` and `get_glyph_atlas_rec` return the zero glyph and
-  rectangle, and `Font.draw_codepoint` and `draw_codepoints` draw with the
-  default font.
+- **An empty font**, which only `Font.default()` before a window gives: it
+  has no glyphs, and `Font.draw_codepoint` and `draw_codepoints` draw with
+  the default font.
 <!-- /unreleased -->
 <!-- released:
 - **A handle of a load that failed.** `Font.get_glyph_info` and
@@ -836,10 +878,16 @@ call answers is what the function answers when there is nothing there:
   the stream processors do nothing.
 -->
 
+<!-- unreleased -->
+How the rest of the library reports what fails is in
+[failure-convention.md](failure-convention.md).
+<!-- /unreleased -->
+<!-- released:
 These answers are the ones the functions already gave for a number too
 large where raylib did check. Reporting them as failures instead, by the
 convention of [failure-convention.md](failure-convention.md), is the
 subject of #1888.
+-->
 
 ## Running without a person
 

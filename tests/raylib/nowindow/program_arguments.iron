@@ -34,12 +34,10 @@ func main() -> Int32 {
     println("unfinished: [{Text.format_i("%", Int32(1))}] [{Text.format_i("50%", Int32(1))}] [{Text.format_i("%5.", Int32(1))}]")
     println("too wide: [{Text.format_i("%1024d", Int32(1))}] [{Text.format_s("%99999999999s", "x")}]")
 
-    val width = Int32(4)
     val list = Files.list(".")
     val count = list.count()
     println("FilePathList.get: {count > Int32(0)} {list.get(Int32(0)).len() > 0} [{list.get(count)}] [{list.get(Int32(-1))}] [{list.get(Int32(2147483647))}]")
     Files.unload_list(list)
 
-    println("Gamepad.get_name: [{Gamepad.get_name(Int32(-1))}] [{Gamepad.get_name(width)}] [{Gamepad.get_name(Int32(100000000))}]")
     return Int32(0)
 }

@@ -25,7 +25,8 @@ func main() -> Int32 {
         if Keyboard.is_pressed(KeyboardKey.ENTER) { println("pressed ENTER typed '{typed}'") }
         var ch = Keyboard.get_char_pressed()
         while ch > Int32(0) {
-            typed = typed + Text.codepoint_to_utf8(ch)
+            val letter = Text.codepoint_to_utf8(ch)
+            if letter != null { typed = typed + letter }
             println("char {ch}")
             ch = Keyboard.get_char_pressed()
         }

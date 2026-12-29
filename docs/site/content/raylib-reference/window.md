@@ -217,7 +217,7 @@ Window.set_opacity(Float32(0.9))
 
 Category: [Properties](#properties) · raylib: `SetWindowMonitor`
 
-Move window to monitor index (0-based).
+Move window to monitor index (0-based).<!-- unreleased --> A number that is no monitor stops the program.<!-- /unreleased -->
 
 ```iron
 Window.set_monitor(Int32(1))
@@ -283,7 +283,7 @@ val n = Window.get_monitor_count()
 
 Category: [Monitors](#monitors) · raylib: `GetMonitor*`
 
-Per-monitor metadata by index. `get_monitor_position` returns `Vector2`; physical w/h are in mm; refresh rate in Hz.
+Per-monitor metadata by index. `get_monitor_position` returns `Vector2`; physical w/h are in mm; refresh rate in Hz.<!-- unreleased --> Each returns an optional value, `null` for a number that is no monitor and for what the system does not know.<!-- /unreleased -->
 
 ```iron
 val pos = Window.get_monitor_position(Int32(0))
@@ -298,7 +298,7 @@ val name = Window.get_monitor_name(Int32(0))
 
 Category: [Clipboard](#clipboard) · raylib: `GetClipboardText / SetClipboardText / GetClipboardImage`
 
-OS clipboard access. Text is UTF-8; image is a screenshot-style `Image` that must be `Image.unload(...)`'d after use.
+OS clipboard access. Text is UTF-8; image is a screenshot-style `Image` that must be `Image.unload(...)`'d after use.<!-- unreleased --> `get_clipboard_text` returns `String?` and `get_clipboard_image` returns `Image?`: `null` when the clipboard holds nothing of the kind.<!-- /unreleased -->
 
 ```iron
 Window.set_clipboard_text("copied!")

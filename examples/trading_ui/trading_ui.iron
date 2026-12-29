@@ -199,8 +199,9 @@ func main() -> Int32 {
         if editing {
             var ch = Keyboard.get_char_pressed()
             while ch > Int32(0) {
-                if filter.len() < 12 {
-                    filter = filter + Text.to_upper(Text.codepoint_to_utf8(ch))
+                val letter = Text.codepoint_to_utf8(ch)
+                if letter != null and filter.len() < 12 {
+                    filter = filter + Text.to_upper(letter)
                 }
                 ch = Keyboard.get_char_pressed()
             }

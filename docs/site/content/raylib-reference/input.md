@@ -70,7 +70,7 @@ val c = Keyboard.get_char_pressed()
 ```
 
 <!-- unreleased -->
-`Keyboard.get_name(key: KeyboardKey) -> String` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is empty for a key that types nothing, such as Enter, on the web, and with no window open.
+`Keyboard.get_name(key: KeyboardKey) -> String?` (`GetKeyName`) is what a key types on the keyboard layout in use: `"q"` for `KeyboardKey.A` on an AZERTY keyboard. Show it when you tell a player which key to press. It is `null` for a key that types nothing, such as Enter, on the web, and with no window open.
 <!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2179) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
@@ -171,7 +171,7 @@ if Gamepad.is_available(Int32(0)) { }
 
 Category: [Gamepad](#gamepad) · raylib: `GetGamepadName`
 
-Human-readable gamepad name from OS/SDL mapping database.
+Human-readable gamepad name from OS/SDL mapping database.<!-- unreleased --> Returns `String?`: `null` for a gamepad that is not connected. A gamepad outside 0 to 3 stops the program, here and in the calls below.<!-- /unreleased -->
 
 ```iron
 val name = Gamepad.get_name(Int32(0))
@@ -256,7 +256,7 @@ Gamepad.set_vibration(Int32(0), Float32(1.0), Float32(1.0), Float32(0.25))
 
 Category: [Touch](#touch) · raylib: `GetTouchX / Y / Position / PointId / PointCount`
 
-Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.
+Multi-touch state (mobile + touch-enabled desktops). Indexed 0..point\_count-1.<!-- unreleased --> An index outside 0 to 7 stops the program.<!-- /unreleased -->
 
 raylib tracks 8 touch points. For an index outside 0..7 `get_position` is `(-1, -1)` and `get_point_id` is -1.
 

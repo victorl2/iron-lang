@@ -76,9 +76,9 @@ func main() -> Int32 {
             }
         }
 
-        -- Set u_intensity on the invert shader every frame. raylib no-ops if
-        -- loc_intensity == -1.
-        if loc_intensity >= Int32(0) {
+        -- Set u_intensity on the invert shader every frame. The location is
+        -- null when the shader does not use that uniform.
+        if loc_intensity != null {
             Shader.set_value(fx_invert, loc_intensity, intensity_bytes, ShaderUniformDataType.FLOAT)
         }
 

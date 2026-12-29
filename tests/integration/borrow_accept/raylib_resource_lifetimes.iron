@@ -28,8 +28,10 @@ func devices(font_path: String, model_path: String) {
     val font = Font.load(font_path).expect("Font.load")
     val glyph = font.get_glyph_info(Int32(65))
     font.unload()
-    println("{glyph.image.width}")
-    glyph.image.unload()
+    if glyph != null {
+        println("{glyph.image.width}")
+        glyph.image.unload()
+    }
 
     val mesh = Mesh.cube(Float32(1), Float32(1), Float32(1))
     println("{mesh.vertexCount}")

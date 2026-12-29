@@ -9,7 +9,6 @@ func main() {
     println(Text.insert("ac", "b", Int32(1)))
     println(Text.insert("ac", "b", Int32(2)))
     println(Text.insert("helloworld", ", ", Int32(5)))
-    println("[{Text.insert("ac", "b", Int32(3))}] [{Text.insert("ac", "b", Int32(-1))}]")
     println(Text.replace("one two one", "one", "three"))
     println(Text.replace("one two one", "one", "1"))
     println("[{Text.replace("one", "one", "")}]")
