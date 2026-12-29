@@ -5,6 +5,7 @@ global shares, and no write names the global.
     race    every turn writes one object: the handle is the global itself or
             is reached from it by fields alone. E0380 in every mode, a build
             without the checker too.
+            An element that no turn chooses is on such a way too (#3794).
     own     each turn writes an object of its own (an element, a new object),
             or only reads. Accepted without the checker.
     locked  something could order the turns: left to the checked modes.
@@ -81,6 +82,27 @@ object Shelf {
     readonly func at(i: Int) -> shared Page { return self.pages[i % 4] }
 }
 
+object Sweeper {
+    val shelf: shared Shelf
+    val k: Int
+    init(shelf: shared Shelf, k: Int) {
+        self.shelf = shelf
+        self.k = k
+    }
+    readonly func all() { for h in self.shelf.pages { h.n += 1 } }
+    readonly func one() {
+        var at = 0
+        for h in self.shelf.pages {
+            if at == self.k { h.n += 1 }
+            at += 1
+        }
+    }
+    readonly func at_own() {
+        val h = self.shelf.pages[self.k]
+        h.n += 1
+    }
+}
+
 object Top {
     var hold: Hold
     init() { self.hold = Hold(shared Page(), shared Page()) }
@@ -126,6 +148,7 @@ enum Slot {
     Full(shared Page)
 }
 
+val FIRST = 1
 val page = shared Page()
 var vpage: shared Page = shared Page()
 val linked = shared Page()
@@ -209,6 +232,49 @@ func same(h: shared Page) -> shared Page { return h }
 func first(h: Hold) -> shared Page { return h.page }
 func pick(h: Shelf, i: Int) -> shared Page { return h.pages[i % 4] }
 func pick_of(xs: [shared Page], i: Int) -> shared Page { return xs[i % 4] }
+func poke_yes(h: shared Page) -> Bool {
+    h.n += 1
+    return true
+}
+func bump_if(h: shared Page, k: Int, i: Int) { if k == i { h.n += 1 } }
+func bump_own(h: shared Page) { if h.n < 100 { h.n += 1 } }
+func mine(h: shared Page, k: Int, i: Int) -> shared Page {
+    if k != i { return shared Page() }
+    return h
+}
+func search(i: Int) -> shared Page {
+    var k = 0
+    for h in pages {
+        if k == i % 4 { return h }
+        k += 1
+    }
+    return pages[0]
+}
+func nth_or_first(i: Int) -> shared Page {
+    if i < 4 { return pages[i] }
+    return pages[0]
+}
+func head_of(xs: [shared Page]) -> shared Page { return xs[0] }
+func head() -> shared Page { return pages[0] }
+func all_pages() -> [shared Page] { return pages.copy() }
+func sweep(xs: [shared Page]) { for h in xs { h.n += 1 } }
+func sweep_index(xs: [shared Page]) { for k in range(xs.len()) { poke(xs[k]) } }
+func sweep_chain(from: shared Page) {
+    var cur: shared Page? = from
+    while cur != null {
+        cur.n += 1
+        cur = cur.next
+    }
+}
+func sweep_one(xs: [shared Page], i: Int) {
+    var k = 0
+    for h in xs {
+        if k == i % 4 { h.n += 1 }
+        k += 1
+    }
+}
+func clear_rows(h: shared Page) { for k in range(4) { h.rows[k] = 0 } }
+func clear_part(h: shared Page, lo: Int, count: Int) { for k in range(count) { h.rows[lo + k] = 0 } }
 func both(h: shared Page) -> (shared Page, shared Page) { return (h, shared Page()) }
 func keep[T](x: T) -> T { return x }
 '''
@@ -278,6 +344,55 @@ RACES = {
     'handle_copied': 'val h = page.copy(); h.n += 1',
     'handle_in_alias': 'val w = shared Hold(page, shared Page()); val z = w; z.page.n += 1',
     'wrapper_in_loop': 'for k in range(3) { val w = Hold(page, shared Page()); w.page.n += 1 }',
+    # an element that no turn chooses (#3794)
+    'first_element': 'val h = pages[0]; h.n += 1',
+    'first_element_on_one_path': 'if i % 2 == 0 { poke(pages[0]) }',
+    'first_element_and_another': 'if i % 2 == 0 { poke(pages[0]) }; poke(pages[1])',
+    'first_element_direct': 'pages[0].add()',
+    'first_element_text': 'pages[0].text.push_str("x")',
+    'first_element_helper': 'poke(pages[0])',
+    'first_element_get': 'val h = pages.get(0); if h != null { h.n += 1 }',
+    'first_element_returned': 'head().n += 1',
+    'first_element_of_given': 'head_of(pages).n += 1',
+    'first_element_field': 'val h = sshelf.pages[1]; h.n += 1',
+    'first_element_object': 'val b = holds[2]; b.page.n += 1',
+    'first_element_object_helper': 'poke_hold(holds[2])',
+    'first_element_weak': 'val h = pages[0].weak().shared(); if h != null { h.n += 1 }',
+    'first_element_next': 'val h = linked.next; if h != null { val k = h.next; if k != null { k.n += 1 } }',
+    'first_element_copied_list': 'val xs = pages.copy(); poke(xs[0])',
+    'named_index': 'val k = 1; val h = pages[k]; h.n += 1',
+    'named_index_global': 'poke(pages[FIRST])',
+    'key_of_map': 'val h = table.get(1); if h != null { h.n += 1 }',
+    'list_of_one': 'val xs = [page]; val h = xs[0]; h.n += 1',
+    'list_of_two': 'val xs = [shared Page(), page]; val h = xs[1]; h.n += 1',
+    'list_of_two_looped': 'for h in [shared Page(), page] { h.n += 1 }',
+    'every_element': 'for h in pages { h.n += 1 }',
+    'every_element_helper': 'for h in pages { poke(h) }',
+    'every_element_method': 'for h in pages { h.add() }',
+    'every_element_local': 'for h in pages { val x = h; x.n += 1 }',
+    'every_element_of_field': 'for h in sshelf.pages { h.n += 1 }',
+    'every_element_of_object': 'for b in holds { b.page.n += 1 }',
+    'every_element_of_call': 'for h in all_pages() { h.n += 1 }',
+    'every_element_of_map': 'for h in table.values() { h.n += 1 }',
+    'every_element_given': 'sweep(pages)',
+    'every_element_given_index': 'sweep_index(pages)',
+    'every_element_of_self': 'val s = Sweeper(sshelf, i); s.all()',
+    'every_element_wrapped': 'for h in pages { val w = Hold(h, shared Page()); w.page.n += 1 }',
+    'every_element_index': 'for k in range(4) { poke(pages[k]) }',
+    'every_element_len': 'for k in range(pages.len()) { val h = pages[k]; h.n += 1 }',
+    'every_element_while': 'var k = 0; while k < pages.len() { poke(pages[k]); k += 1 }',
+    'every_element_if_own': 'for h in pages { if h.n < 100 { h.n += 1 } }',
+    'every_element_own_helper': 'for h in pages { bump_own(h) }',
+    'every_element_if_turn': 'if i < 100 { for h in pages { h.n += 1 } }',
+    'every_element_twice': 'for h in pages { for q in range(3) { h.n += 1 } }',
+    'every_element_then_continue': 'var k = 0; for h in pages { h.n += 1; k += 1; if k == i { continue }; k += 0 }',
+    'every_element_inner_break': 'for h in pages { for q in range(4) { if q == i { break } }; h.n += 1 }',
+    'last_element': 'var last = pages[0]; for h in pages { last = h }; last.n += 1',
+    'last_of_chain': 'var h = linked; while h.next != null { val k = h.next; if k != null { h = k } }; h.n += 1',
+    'every_of_chain': 'sweep_chain(linked)',
+    'rows_first': 'val h = page; h.rows[0] = i',
+    'rows_first_set': 'val h = page; h.rows.set(0, i)',
+    'rows_cleared': 'clear_rows(page)',
     # kinds of write
     'var_parameter': 'val h = page; poke_var(h.n)',
     'rows_sorted': 'val h = page; h.rows.sort()',
@@ -308,6 +423,45 @@ OWN = {
     'element_weak': 'val h = pages[i % 4].weak().shared(); if h != null { h.n += 1 }',
     'element_searched': 'for k in range(4) { if k == i % 4 { val h = pages[k]; h.n += 1 } }',
     'element_looped': 'var k = 0; for h in pages { if k == i % 4 { h.n += 1 }; k += 1 }',
+    'element_chosen_by_two': 'if i == 0 { poke(pages[0]) } else { if i == 1 { poke(pages[1]) } }',
+    'element_matched': 'match i { 0 -> { poke(pages[0]) } 1 -> { poke(pages[1]) } else -> {} }',
+    'element_searched_call': 'search(i).n += 1',
+    'element_or_first': 'nth_or_first(i).n += 1',
+    'element_of_all_helper': 'var k = 0; for h in pages { bump_if(h, k, i); k += 1 }',
+    'element_of_all_index': 'for k in range(4) { bump_if(pages[k], k, i) }',
+    'element_of_all_returned': 'var k = 0; for h in pages { mine(h, k, i).n += 1; k += 1 }',
+    'element_of_all_and': 'for k in range(4) { val yes = k == i % 4 and poke_yes(pages[k]) }',
+    'element_of_all_continue': 'var k = 0; for h in pages { k += 1; if k - 1 != i { continue }; h.n += 1 }',
+    'element_of_all_return': 'var k = 0; for h in pages { if k == i { h.n += 1; return }; k += 1 }',
+    'element_of_all_inner_continue': 'for k in range(4) { for h in pages { if k != i { continue }; poke(pages[k]) } }',
+    'element_of_all_break': 'var k = 0; var at = pages[0]; for h in pages { at = h; if k == i { break }; k += 1 }; at.n += 1',
+    'element_of_all_kept': 'var k = 0; var at = pages[0]; for h in pages { if k == i { at = h }; k += 1 }; at.n += 1',
+    'element_of_all_kept_far': 'var k = 0; for h in pages { val x = h; var y = shared Page(); if k == i { y = x }; y.n += 1; k += 1 }',
+    'element_of_all_flag': 'var k = 0; for h in pages { var yes = false; if k == i { yes = true }; if yes { h.n += 1 }; k += 1 }',
+    'element_of_all_box': 'var b = Board(); b.n = i; var k = 0; for h in pages { if b.n == k { h.n += 1 }; k += 1 }',
+    'element_of_all_box_alias': 'val b = shared Board(); val c = b; c.n = i; var k = 0; for h in pages { if b.n == k { h.n += 1 }; k += 1 }',
+    'element_of_all_list': 'var ks = [0]; ks[0] = i; var k = 0; for h in pages { if ks[0] == k { h.n += 1 }; k += 1 }',
+    'element_of_all_pushed': 'var ks: [Int] = []; ks.push(i); var k = 0; for h in pages { if ks[0] == k { h.n += 1 }; k += 1 }',
+    'element_of_all_times': 'var k = 0; for h in pages { for q in range(4) { if q == k and q == i { h.n += 1 } }; k += 1 }',
+    'element_of_all_lambda': 'val f = func(h: shared Page, k: Int) { if k == i { h.n += 1 } }; for k in range(4) { f(pages[k], k) }',
+    'element_of_all_given': 'sweep_one(pages, i)',
+    'element_of_all_self': 'val s = Sweeper(sshelf, i); s.one()',
+    'element_of_self': 'val s = Sweeper(sshelf, i); s.at_own()',
+    'element_of_all_replaced': 'var k = 0; for h in pages { var x = h; if k != i { x = shared Page() }; x.n += 1; k += 1 }',
+    'element_counted': 'var k = 0; for q in range(i) { k += 1 }; val h = pages[k]; h.n += 1',
+    'element_counted_while': 'var k = 0; while k < i { k += 1 }; val h = pages[k]; h.n += 1',
+    'element_counted_break': 'var k = 0; for q in range(4) { if q == i { break }; k += 1 }; val h = pages[k]; h.n += 1',
+    'element_computed': 'val k = (i * 3 + 1) % 4; val h = pages[k]; h.n += 1',
+    'list_of_own': 'val xs = [pages[i % 4]]; val h = xs[0]; h.n += 1',
+    'list_of_two_other': 'val xs = [shared Page(), page]; val h = xs[0]; h.n += 1',
+    'list_element_replaced': 'var xs = [page]; xs[0] = shared Page(); xs[0].n += 1',
+    'list_given_own': 'sweep([pages[i % 4]])',
+    'list_of_new_looped': 'for h in [shared Page(), shared Page()] { h.next = page; h.n += 1 }',
+    'copied_list_replaced': 'var xs = pages.copy(); xs[0] = shared Page(); xs[0].n += 1',
+    'rows_part': 'clear_part(page, i, 1)',
+    'rows_part_looped': 'val h = page; for k in range(1) { h.rows[i + k] = 0 }',
+    'chain_searched': 'var cur: shared Page? = linked; var k = 0; while cur != null { if k == i { cur.n += 1 }; k += 1; cur = cur.next }',
+    'chain_counted': 'var cur = linked; var k = 0; while k < i { val x = cur.next; if x != null { cur = x }; k += 1 }; cur.n += 1',
     'part_element': 'val h = page; h.rows[i % 4] = i',
     'part_element_set': 'val h = page; h.rows.set(i % 4, i)',
     'part_element_method': 'val h = page; h.put(i)',
@@ -388,14 +542,13 @@ LOCKED = {
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
 }
 KNOWN = {
-    # an index stands on the way: all turns take the same element
-    'fixed_element': 'val h = pages[0]; h.n += 1',
-    'list_of_one': 'val xs = [page]; val h = xs[0]; h.n += 1',
-    'every_element': 'for h in pages { h.n += 1 }',
     # the function names a global that holds a lock, which it does not take
     'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
-    # how far it is differs, or not
-    'last_of_chain': 'var h = linked; while h.next != null { val k = h.next; if k != null { h = k } }; h.n += 1',
+    # which element, or whether, is said by a parameter that no turn varies
+    'index_given': 'val h = pick_of(pages, 0); h.n += 1',
+    'every_element_changed_by_call': 'for h in pages { if h.n < 100 { h.add() } }',
+    # the turns choose between two elements, some the same one
+    'one_of_two': 'if i % 2 == 0 { poke(pages[0]) } else { poke(pages[1]) }',
     # a part of a new value that a call made
     'tuple_from_call': 'val (a, b) = both(page); a.n += 1',
 }

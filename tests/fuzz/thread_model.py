@@ -1649,6 +1649,13 @@ TURN_ROUTES = {
     'weak': ['val c = {n}.weak().shared()', 'if c != null {{ c.v = c.v + 1 }}'],
     'wrapped': ['val b = TBox({n})', 'b.c.v = b.c.v + 1'],
     'wrapped_method': ['val b = TBox({n})', 'b.hit()'],
+    # an element that no turn chooses (#3794)
+    'element': ['val c = {n}_all[1]', 'c.v = c.v + 1'],
+    'element_given': ['{n}_poke({n}_all[1])'],
+    'each': ['for c in {n}_all {{', '    c.v = c.v + 1', '}}'],
+    'each_given': ['for c in {n}_all {{', '    {n}_poke(c)', '}}'],
+    'counted': ['for k in range(2) {{', '    val c = {n}_all[k]', '    c.v = c.v + 1', '}}'],
+    'swept': ['{n}_sweep({n}_all)'],
 }
 
 
@@ -1660,6 +1667,9 @@ def _turn_route_lines(prog):
            '    readonly func hit() {', '        val h = self.c', '        h.v = h.v + 1', '    }', '}']
     for n in sorted(prog.turn_routes):
         out += [f'val {n}_box = TBox({n})',
+                f'val {n}_all: [shared Cell] = [shared Cell(0), {n}]',
+                f'func {n}_sweep(cells: [shared Cell]) {{', '    for c in cells {',
+                '        c.v = c.v + 1', '    }', '}',
                 f'func {n}_poke(c: shared Cell) {{', '    c.v = c.v + 1', '}',
                 f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}']
     return out

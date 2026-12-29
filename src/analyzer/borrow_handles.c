@@ -31,12 +31,16 @@
  *
  * Of each handle found it is kept whether the way to it is fixed (#3788):
  * the value of a global or a parameter itself, and fields of it, with no
- * index, no element of a loop and no new value in between. A write at the
+ * new value in between and no element that a turn may choose. An element is
+ * on a fixed way when nothing that decides which one it is comes from a
+ * parameter (#3794): `pages[0]`, `for h in pages { .. }`, `pages[k]` for a
+ * `k` that counts. "Who decides" below says what a value depends on. A write at the
  * end of such a way is of one place, whoever makes it. The rest of this file
  * says what MAY be written; this says what surely is one place, so anything
  * the walk cannot tell apart takes it away: what was stored since
- * (`changed_since`), and a number of steps that the function decides
- * (`cur = cur.next` in a loop, or in a function that calls itself).
+ * (`changed_since`), and a number of steps that a parameter decides
+ * (`cur = cur.next` in a loop) or that is not followed (in a function that
+ * calls itself).
  *
  * A lock, a channel or an atomic orders its users: what comes out of one is
  * not followed, as a global that is one is not listed (I4). */
@@ -51,6 +55,7 @@
 #include "analyzer/thread_safety.h"
 #include "analyzer/types.h"
 #include "hir/stdlib_origin.h"
+#include "lexer/lexer.h"
 #include "vendor/stb_ds.h"
 
 #include <limits.h>
@@ -62,7 +67,8 @@ typedef enum {
     VALUE_WHOLE,   /* the binding is given this value */
     VALUE_PART,    /* it is given a part of it: a loop variable, a payload */
     VALUE_INTO,    /* it is stored somewhere under the binding */
-    VALUE_CHANGED  /* a call changes something in the binding: no value of its own */
+    VALUE_CHANGED, /* a call changes something in the binding: no value of its own */
+    VALUE_DATA     /* a value with no handle in it is stored under the binding: only depends() reads it */
 } ValueHow;
 
 typedef struct {
@@ -79,16 +85,32 @@ typedef struct {
 /* A node with statements under it, as the numbers of its first node and of
  * the first one after it. */
 typedef enum { SCOPE_PLAIN, SCOPE_LOOP, SCOPE_LATER } ScopeKind;   /* LATER: a closure or a `defer` */
-typedef struct { const Iron_Node *node; ScopeKind kind; int start, end, up; } Scope;
+typedef struct {
+    const Iron_Node *node;
+    ScopeKind        kind;
+    int              start, end, up;
+    bool             judged;   /* `by` is known */
+    uint64_t         by;       /* what decides whether, or how often, what is in it runs (depends) */
+} Scope;
 
 typedef struct { const Iron_Node *key; Value *value; } ValueMap;
 typedef struct { const Iron_Type *key; bool value; } TypeMemo;
 
 typedef enum { ASK_ITSELF, ASK_WITHIN, ASK_STORAGE } Ask;
 /* The way from the value asked about to the one being read: is it fixed, and
- * the first field below the value being read (NULL: none yet, or no field). */
-typedef struct { bool fixed; const char *field; } Way;
-typedef struct { const Iron_Node *decl; const char *name; const char *field; const char *below; int ask; int seq; int fixed; } SeenKey;
+ * the first field below the value being read (NULL: none yet, or no field).
+ * Below a list it may be one element, by its number, or each of them. What
+ * decides whether the places on the way run at all is kept in two parts:
+ * what may choose between the elements of a loop, and all of it. */
+enum { ELEM_NONE = -1, ELEM_EACH = -2 };
+typedef struct { bool fixed; const char *field; long elem; uint64_t chosen, all; } Way;
+typedef struct {
+    const Iron_Node *decl;
+    const char      *name, *field, *below;
+    uint64_t         chosen, all;
+    long             elem;
+    int              ask, seq, fixed;
+} SeenKey;
 typedef struct { SeenKey key; int value; } SeenMap;
 
 /* Where a handle came from. */
@@ -99,7 +121,13 @@ typedef struct {
     bool                     fixed;    /* the way there is */
     const char              *field;    /* of a parameter: the first field on it */
     bool                     direct;   /* the place names the parameter: only `fixed` is new */
+    bool                     every;    /* `fixed`, and no other parameter decides whether it is reached */
 } Origin;
+
+/* A `return`, a `break` or a `continue`: what follows in the loop, or the
+ * closure, it leaves is not run (-1: the function). After a `continue` the
+ * loop goes on. */
+typedef struct { int seq, loop; bool goes_on; } Leave;
 
 typedef struct {
     const Iron_Node            *decl;
@@ -112,6 +140,9 @@ typedef struct {
     const Iron_Node           **returns; /* stb_ds */
     int                        *return_seqs; /* stb_ds, beside `returns` */
     const Iron_Node           **bodies;  /* stb_ds: closures around the node */
+    Leave                      *leaves;  /* stb_ds */
+    const Iron_Node           **picks;   /* stb_ds: what reads an element: an index, a method, a loop */
+    struct { const void *key; int value; } *met;   /* stb_ds: of the depends() being answered */
     Scope                      *scopes;  /* stb_ds, in the order they start */
     int                         scope;   /* the one around the node, or -1 */
     int                         seq;     /* the number of the node met */
@@ -130,6 +161,7 @@ typedef struct {
 } Handles;
 
 static int slot_of(const Handles *h, const Iron_Symbol *sym);
+static void add_guards(Handles *h, int at);
 
 static const Iron_Type *type_of(const Iron_Node *e) {
     return e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
@@ -259,10 +291,17 @@ static ScopeKind scope_kind(const Iron_Node *n) {
     }
 }
 
+/* `a and b`: whether `b` runs is up to `a`. */
+static bool is_choice(const Iron_Node *n) {
+    Iron_OpKind op = ((const Iron_BinaryExpr *)n)->op;
+    return op == (Iron_OpKind)IRON_TOK_AND || op == (Iron_OpKind)IRON_TOK_OR;
+}
+
 static bool opens_scope(const Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_BLOCK: case IRON_NODE_IF: case IRON_NODE_MATCH: case IRON_NODE_MATCH_CASE:
         case IRON_NODE_IN_ARENA: return true;
+        case IRON_NODE_BINARY: return is_choice(n);
         default: return scope_kind(n) != SCOPE_PLAIN;
     }
 }
@@ -413,7 +452,8 @@ static void store_into(Handles *h, const Iron_Node *place, Value v, bool whole) 
     const char *field = v.field && *v.field != '*' ? v.field : NULL;
     while (place->kind == IRON_NODE_UNARY) place = ((const Iron_UnaryExpr *)place)->operand;
     v.field = place->kind == IRON_NODE_IDENT ? field : first_field(place);
-    if (v.global || carries(h, type_of(v.expr))) add_value(h, sym->decl_node, v);
+    if (!v.global && !carries(h, type_of(v.expr))) v.how = VALUE_DATA;
+    add_value(h, sym->decl_node, v);
 }
 
 static void pattern_values(Handles *h, const Iron_Node *pattern, const Iron_Node *subject) {
@@ -511,7 +551,7 @@ static void call_values(Handles *h, const Iron_Node *n) {
 static void enter(Handles *h, const Iron_Node *n) {
     h->seq++;
     if (!opens_scope(n)) return;
-    arrput(h->scopes, ((Scope){ n, scope_kind(n), h->seq, INT_MAX, h->scope }));
+    arrput(h->scopes, ((Scope){ .node = n, .kind = scope_kind(n), .start = h->seq, .end = INT_MAX, .up = h->scope }));
     h->scope = (int)arrlen(h->scopes) - 1;
 }
 
@@ -519,6 +559,13 @@ static void leave(Handles *h, const Iron_Node *n) {
     if (h->scope < 0 || h->scopes[h->scope].node != n) return;
     h->scopes[h->scope].end = h->seq + 1;
     h->scope = h->scopes[h->scope].up;
+}
+
+/* The scope that a statement here leaves: a `return` leaves every loop. */
+static int leaves_loop(const Handles *h, bool returns) {
+    int i = h->scope;
+    while (i >= 0 && h->scopes[i].kind != SCOPE_LATER && (returns || h->scopes[i].kind != SCOPE_LOOP)) i = h->scopes[i].up;
+    return i;
 }
 
 static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
@@ -544,7 +591,15 @@ static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
         case IRON_NODE_VAR_DECL:
             add_value(h, n, (Value){ .how = VALUE_WHOLE, .expr = ((const Iron_VarDecl *)n)->init });
             break;
+        case IRON_NODE_INDEX:
+            arrput(h->picks, (const Iron_Node *)n);
+            break;
+        case IRON_NODE_BREAK:
+        case IRON_NODE_CONTINUE:
+            arrput(h->leaves, ((Leave){ h->seq, leaves_loop(h, false), n->kind == IRON_NODE_CONTINUE }));
+            break;
         case IRON_NODE_FOR:
+            arrput(h->picks, (const Iron_Node *)n);
             add_value(h, n, (Value){ .how = VALUE_PART, .expr = ((const Iron_ForStmt *)n)->iterable });
             break;
         case IRON_NODE_MATCH: {
@@ -566,12 +621,16 @@ static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
             }
             break;
         }
-        case IRON_NODE_CALL:
         case IRON_NODE_METHOD_CALL:
+            arrput(h->picks, (const Iron_Node *)n);
+            call_values(h, n);
+            break;
+        case IRON_NODE_CALL:
         case IRON_NODE_CONSTRUCT:
             call_values(h, n);
             break;
         case IRON_NODE_RETURN: {
+            arrput(h->leaves, ((Leave){ h->seq, leaves_loop(h, true), false }));
             const Iron_Node *value = ((const Iron_ReturnStmt *)n)->value;
             if (!value) break;
             if (arrlen(h->bodies) == 0) {
@@ -625,7 +684,8 @@ static void spread(Handles *h) {
     Item *work = NULL;
     for (ptrdiff_t i = 0; i < hmlen(h->values); i++)
         for (ptrdiff_t k = 0; k < arrlen(h->values[i].value); k++)
-            if ((h->values[i].value[k].how == VALUE_INTO || h->values[i].value[k].how == VALUE_CHANGED) &&
+            if ((h->values[i].value[k].how == VALUE_INTO || h->values[i].value[k].how == VALUE_CHANGED ||
+                 h->values[i].value[k].how == VALUE_DATA) &&
                 h->values[i].value[k].shared)
                 arrput(work, ((Item){ h->values[i].key, h->values[i].value[k] }));
     while (arrlen(work)) {
@@ -663,6 +723,376 @@ static void spread(Handles *h) {
     arrfree(work);
 }
 
+/* ── Who decides ─────────────────────────────────────────────────────────── */
+
+/* What a value depends on, as bits: the parameters it may come from
+ * (slot_bit), BY_ANY for what is not followed (what a call returned, a
+ * closure's parameter, the counter of a parallel `for`), and BY_COUNT when
+ * it may differ from one turn of a loop in the function to the next. With no
+ * bit, or BY_COUNT alone, two calls of the function find the same values in
+ * the same order: a global is the same for both. The answer is never too
+ * small. Without the order of the statements: every value a local is given
+ * counts, and whatever decides whether it is given. */
+#define BY_ANY   ((uint64_t)1 << 63)
+#define BY_COUNT ((uint64_t)1 << 62)
+
+typedef struct { uint64_t chosen, all; } Guards;
+
+static uint64_t depends_on(Handles *h, const Iron_Node *e, bool inside);
+
+/* The first question of the kind, or one already being answered? */
+static bool meet(Handles *h, const void *what) {
+    if (hmgeti(h->met, what) >= 0) return false;
+    hmput(h->met, what, 1);
+    return true;
+}
+
+/* As carries(), whatever object is asked about. */
+static bool holds_handles(Handles *h, const Iron_Type *t) {
+    const void *object = h->object;
+    h->object = NULL;
+    bool yes = carries(h, t);
+    h->object = object;
+    return yes;
+}
+
+/* The parameters whose value holds handles. Which object such a one leads
+ * to is a part of the way to it: whoever asks where the way starts is told
+ * the parameter. */
+static uint64_t handle_params(Handles *h) {
+    uint64_t bits = 0;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(h->table, h->decl);
+    if (s && s->has_self) bits |= slot_bit(0);
+    Iron_Node **params = h->decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)h->decl)->params
+                                                              : ((const Iron_MethodDecl *)h->decl)->params;
+    int count = h->decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)h->decl)->param_count
+                                                     : ((const Iron_MethodDecl *)h->decl)->param_count;
+    for (int i = 0; i < count; i++) {
+        const Iron_Type *t = params[i] && params[i]->kind == IRON_NODE_PARAM
+                                 ? ((const Iron_Param *)params[i])->resolved_type : NULL;
+        int slot = t && t->kind != IRON_TYPE_GENERIC_PARAM && holds_handles(h, t) ? iron_borrow_summary_slot(s, h->decl, i) : -1;
+        if (slot >= 0 && slot < IRON_BORROW_HANDS_SLOTS - 1) bits |= slot_bit(slot);
+    }
+    return bits;
+}
+
+/* How often a loop turns. The elements of a list of handles are on the
+ * way to what is written; for those only what picks the list counts. */
+static uint64_t depends_on_loop(Handles *h, const Iron_ForStmt *f) {
+    if (f->is_parallel) return BY_ANY;
+    const Iron_Node *e = f->iterable;
+    if (e && e->kind == IRON_NODE_ARRAY_LIT) return 0;
+    if (!holds_handles(h, type_of(e))) return depends_on(h, e, true);
+    if (e->kind != IRON_NODE_CALL && e->kind != IRON_NODE_METHOD_CALL) return depends_on(h, e, true) & ~handle_params(h);
+    Call c;
+    call_of(h, e, &c);
+    uint64_t by = 0;
+    for (ptrdiff_t i = 0; i < arrlen(c.args); i++) by |= depends_on(h, c.args[i].expr, true);
+    arrfree(c.args);
+    return by & ~handle_params(h);
+}
+
+/* What decides whether the statements in the scope run. */
+static uint64_t depends_on_scope(Handles *h, int scope) {
+    if (h->scopes[scope].judged) return h->scopes[scope].by;
+    const Iron_Node *n = h->scopes[scope].node;
+    if (!meet(h, n)) return 0;
+    switch ((int)n->kind) {
+        case IRON_NODE_IF: {
+            const Iron_IfStmt *f = (const Iron_IfStmt *)n;
+            uint64_t by = depends_on(h, f->condition, false);
+            for (int i = 0; i < f->elif_count; i++) by |= depends_on(h, f->elif_conds[i], false);
+            return by;
+        }
+        case IRON_NODE_WHILE:  return depends_on(h, ((const Iron_WhileStmt *)n)->condition, false);
+        case IRON_NODE_FOR:    return depends_on_loop(h, (const Iron_ForStmt *)n);
+        case IRON_NODE_MATCH:  return depends_on(h, ((const Iron_MatchStmt *)n)->subject, true);
+        case IRON_NODE_MATCH_CASE: {
+            const Iron_Node *p = ((const Iron_MatchCase *)n)->pattern;
+            return !p || p->kind == IRON_NODE_PATTERN || p->kind == IRON_NODE_TYPE_ANNOTATION ? 0 : depends_on(h, p, true);
+        }
+        case IRON_NODE_BINARY: return depends_on(h, ((const Iron_BinaryExpr *)n)->left, false);
+        default:               return 0;
+    }
+}
+
+/* The outermost loop, or closure, around the node of that number, or -1. A
+ * closure may be called from a loop. */
+static int outer_loop(const Handles *h, int at) {
+    int outer = -1;
+    for (int i = scope_at(h, at, -1); i >= 0; i = h->scopes[i].up)
+        if (h->scopes[i].kind != SCOPE_PLAIN) outer = i;
+    return outer;
+}
+
+/* It is in the loop, and leaves more than that. */
+static bool returns_from(const Handles *h, const Leave *l, int loop) {
+    return loop >= 0 && in_scope(h, loop, l->seq) && (l->loop < 0 || h->scopes[l->loop].start < h->scopes[loop].start);
+}
+
+/* What decides whether a local is given the value of that number, as a part
+ * of the question being answered: each loop is looked at once. */
+static uint64_t depends_on_way_to(Handles *h, int at) {
+    uint64_t by = 0;
+    int outer = outer_loop(h, at);
+    for (int i = scope_at(h, at, -1); i >= 0; i = h->scopes[i].up) {
+        by |= depends_on_scope(h, i);
+        if (h->scopes[i].kind == SCOPE_PLAIN || !meet(h, &h->scopes[i].node->kind)) continue;
+        for (ptrdiff_t k = 0; k < arrlen(h->leaves); k++) {
+            const Leave *l = &h->leaves[k];
+            if (l->loop != i && (i != outer || !returns_from(h, l, outer))) continue;
+            for (int j = scope_at(h, l->seq, -1); j != i; j = h->scopes[j].up) by |= depends_on_scope(h, j);
+        }
+    }
+    return by;
+}
+
+/* The same as a question of its own. */
+static uint64_t judge_scope(Handles *h, int scope) {
+    if (!h->scopes[scope].judged) {
+        hmfree(h->met);
+        h->met = NULL;
+        uint64_t by = depends_on_scope(h, scope);
+        h->scopes[scope].by = by;
+        h->scopes[scope].judged = true;
+    }
+    return h->scopes[scope].by;
+}
+
+/* What decides whether the node of that number runs: the conditions around
+ * it, and those of a `return`, a `break` or a `continue` that would have
+ * passed it by. `chosen`: of these, what may differ between the turns of a
+ * loop around it, so that one turn has it and another has not. */
+static Guards guards_at(Handles *h, int at) {
+    Guards g = { 0, 0 };
+    if (at == NOWHERE) return g;
+    int outer = outer_loop(h, at);
+    for (ptrdiff_t k = -1; k < arrlen(h->leaves); k++) {
+        const Leave *l = k < 0 ? NULL : &h->leaves[k];
+        int seq = l ? l->seq : at;
+        bool same = outer >= 0 && (!l || returns_from(h, l, outer) || (l->loop >= 0 && in_scope(h, l->loop, at)));
+        if (l && ((!same && l->loop >= 0) || (seq > at && (!same || l->goes_on)))) continue;
+        for (int i = scope_at(h, seq, -1); i >= 0; i = h->scopes[i].up) {
+            uint64_t by = judge_scope(h, i);
+            g.all |= by & ~BY_COUNT;
+            if (same && (by & (BY_COUNT | BY_ANY))) g.chosen |= by & ~BY_COUNT;
+            if (i == outer) same = false;
+        }
+    }
+    return g;
+}
+
+/* The way goes by the node of that number. */
+static void add_guards(Handles *h, int at) {
+    if (!h->way.fixed) return;
+    Guards g = guards_at(h, at);
+    h->way.chosen |= g.chosen;
+    h->way.all |= g.all;
+}
+
+/* The way goes through a function whose other arguments decide. */
+static void by_callee(Handles *h) {
+    h->way.chosen |= BY_ANY;
+    h->way.all |= BY_ANY;
+}
+
+/* A local, or a parameter. `inside`: what is read is behind the handle the
+ * local is, when it is one. */
+static uint64_t depends_on_binding(Handles *h, const Iron_Symbol *sym, bool handle, bool inside) {
+    const Iron_Node *d = sym->decl_node;
+    int slot = d->kind == IRON_NODE_PARAM || d == h->decl ? slot_of(h, sym) : -1;
+    uint64_t by = slot_bit(slot);
+    ptrdiff_t at = hmgeti(h->values, d);
+    if (at < 0) return slot < 0 ? BY_ANY : by;
+    if (!inside && !handle) inside = true;
+    if (!meet(h, inside ? (const void *)sym : (const void *)((const char *)sym + 1))) return by;
+    const Value *values = h->values[at].value;
+    int given = 0;
+    for (ptrdiff_t i = 0; i < arrlen(values); i++) {
+        const Value *v = &values[i];
+        if (v->name && sym->name && strcmp(v->name, sym->name) != 0) continue;
+        bool behind = v->how != VALUE_WHOLE && v->how != VALUE_PART;
+        if (behind && !inside && v->shared) continue;
+        if (v->how == VALUE_CHANGED || v->global || !v->expr) return BY_ANY;
+        given += !behind;
+        by |= d->kind != IRON_NODE_FOR ? depends_on(h, v->expr, inside)
+            : ((const Iron_ForStmt *)d)->is_parallel ? BY_ANY : depends_on(h, v->expr, true) | BY_COUNT;
+        by |= depends_on_way_to(h, v->seq);
+        if (behind) by |= BY_COUNT;
+    }
+    return given > 1 || (slot >= 0 && given) ? by | BY_COUNT : by;
+}
+
+/* Reads of a built-in value that give the same for the same arguments. */
+static bool plain_read(const Iron_Node *recv, const char *m) {
+    static const char *const names[] = { "len", "get", "get_unchecked", "get_or", "find", "contains", "has", "is_empty",
+                                         "weak", "shared", "copy", "keys", "values", NULL };
+    const Iron_Type *t = behind(type_of(recv));
+    bool built_in = t && (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_VIEW ||
+                          iron_builtin_receiver_use(t, m) != IRON_RECEIVER_UNKNOWN || is_handle(type_of(recv)));
+    if (is_handle(type_of(recv)) && t && t->kind != IRON_TYPE_ARRAY &&
+        iron_builtin_receiver_use(t, m) == IRON_RECEIVER_UNKNOWN)
+        built_in = strcmp(m, "weak") == 0 || strcmp(m, "shared") == 0;
+    for (int i = 0; built_in && names[i]; i++)
+        if (strcmp(names[i], m) == 0) return true;
+    return false;
+}
+
+static bool is_null(const Iron_Node *e) { return e && e->kind == IRON_NODE_NULL_LIT; }
+
+/* `inside`: also on what the handle it is leads to. */
+static uint64_t depends_on(Handles *h, const Iron_Node *e, bool inside) {
+    if (!e) return 0;
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT: case IRON_NODE_BOOL_LIT:
+        case IRON_NODE_NULL_LIT: case IRON_NODE_COMPTIME:
+            return 0;
+        case IRON_NODE_INTERP_STRING: {
+            uint64_t by = 0;
+            for (int i = 0; i < ((const Iron_InterpString *)e)->part_count; i++)
+                by |= depends_on(h, ((const Iron_InterpString *)e)->parts[i], true);
+            return by;
+        }
+        case IRON_NODE_IDENT: {
+            const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+            if (is_type_name(e)) return 0;
+            if (!sym || !sym->decl_node) return BY_ANY;
+            if (is_global(sym->decl_node)) return orders(type_of(e)) ? BY_ANY : 0;
+            return depends_on_binding(h, sym, is_handle(type_of(e)), inside);
+        }
+        case IRON_NODE_FIELD_ACCESS: return depends_on(h, ((const Iron_FieldAccess *)e)->object, true);
+        case IRON_NODE_INDEX:
+            return depends_on(h, ((const Iron_IndexExpr *)e)->object, true) |
+                   depends_on(h, ((const Iron_IndexExpr *)e)->index, true);
+        case IRON_NODE_SLICE:
+            return depends_on(h, ((const Iron_SliceExpr *)e)->object, true) |
+                   depends_on(h, ((const Iron_SliceExpr *)e)->start, true) |
+                   depends_on(h, ((const Iron_SliceExpr *)e)->end, true);
+        case IRON_NODE_UNARY: return depends_on(h, ((const Iron_UnaryExpr *)e)->operand, inside);
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
+            if (is_null(b->left) || is_null(b->right)) {
+                /* Whether a handle is there is a part of the way to it. */
+                const Iron_Node *x = is_null(b->left) ? b->right : b->left;
+                uint64_t by = depends_on(h, x, false);
+                return is_handle(type_of(x)) ? by & ~handle_params(h) : by;
+            }
+            return depends_on(h, b->left, true) | depends_on(h, b->right, true);
+        }
+        case IRON_NODE_IS: return depends_on(h, ((const Iron_IsExpr *)e)->expr, true);
+        case IRON_NODE_ARRAY_LIT: {
+            uint64_t by = 0;
+            for (int i = 0; i < ((const Iron_ArrayLit *)e)->element_count; i++)
+                by |= depends_on(h, ((const Iron_ArrayLit *)e)->elements[i], true);
+            return by;
+        }
+        case IRON_NODE_CALL: {
+            const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
+            const Iron_Ident *f = ce->callee && ce->callee->kind == IRON_NODE_IDENT ? (const Iron_Ident *)ce->callee : NULL;
+            if (!f || !f->name || !f->resolved_sym || f->resolved_sym->decl_node ||
+                (strcmp(f->name, "range") != 0 && strcmp(f->name, "len") != 0 && strcmp(f->name, "min") != 0 &&
+                 strcmp(f->name, "max") != 0))
+                return BY_ANY;
+            uint64_t by = 0;
+            for (int i = 0; i < ce->arg_count; i++) by |= depends_on(h, ce->args[i], true);
+            return by;
+        }
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+            if (is_type_name(mc->object) || orders(type_of(mc->object)) || !mc->method || !plain_read(mc->object, mc->method))
+                return BY_ANY;
+            uint64_t by = depends_on(h, mc->object, true);
+            /* How many handles a list has is a part of the way to them. */
+            if (strcmp(mc->method, "len") == 0 && holds_handles(h, type_of(mc->object))) by &= ~handle_params(h);
+            for (int i = 0; i < mc->arg_count; i++) by |= depends_on(h, mc->args[i], true);
+            return by;
+        }
+        default: return BY_ANY;
+    }
+}
+
+/* ── Elements ────────────────────────────────────────────────────────────── */
+
+/* A built-in method that gives an element of what it is called on, or all
+ * of them, as they are. */
+static bool gives_element(const Iron_Node *recv, const Iron_MethodCallExpr *mc) {
+    static const char *const names[] = { "get", "get_unchecked", "get_or", "find", "copy", "values", NULL };
+    if (!mc || !mc->method || iron_builtin_receiver_use(type_of(recv), mc->method) == IRON_RECEIVER_UNKNOWN) return false;
+    for (int i = 0; names[i]; i++)
+        if (strcmp(mc->method, names[i]) == 0) return true;
+    return false;
+}
+
+static const Iron_Node *picked_from(const Iron_Node *pick) {
+    if (pick->kind == IRON_NODE_INDEX) return ((const Iron_IndexExpr *)pick)->object;
+    if (pick->kind == IRON_NODE_FOR) return ((const Iron_ForStmt *)pick)->iterable;
+    return ((const Iron_MethodCallExpr *)pick)->object;
+}
+
+/* Does the function also reach an element of the same list in another way?
+ * Which one it is may then be up to the turn: `if i == 0 { a[0] } else
+ * { a[1] }`, `for x in a { if x.id == i { return x } }; return a[0]`. */
+static bool picks_another(const Handles *h, const Iron_Node *list, const Iron_Node *index) {
+    const Iron_Symbol *root = root_of(list);
+    for (ptrdiff_t i = 0; i < arrlen(h->picks); i++) {
+        const Iron_Node *p = h->picks[i];
+        const Iron_Node *from = picked_from(p);
+        const Iron_Symbol *other = root_of(from);
+        if (root ? other != root : other != NULL) continue;
+        const Iron_Node *at = NULL;
+        if (p->kind == IRON_NODE_INDEX) {
+            at = ((const Iron_IndexExpr *)p)->index;
+        } else if (p->kind == IRON_NODE_METHOD_CALL) {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)p;
+            if (!gives_element(from, mc)) continue;
+            at = mc->arg_count > 0 ? mc->args[0] : NULL;
+        }
+        if (at == index) continue;
+        if (at && index && at->kind == IRON_NODE_INT_LIT && index->kind == IRON_NODE_INT_LIT &&
+            strcmp(((const Iron_IntLit *)at)->value, ((const Iron_IntLit *)index)->value) == 0)
+            continue;
+        if (at && index && at->kind == IRON_NODE_IDENT && index->kind == IRON_NODE_IDENT &&
+            ((const Iron_Ident *)at)->resolved_sym == ((const Iron_Ident *)index)->resolved_sym)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+/* `e` reads or names an element, by an index or a built-in method, on a way
+ * that is fixed so far: is it still? The way below it is then that of the
+ * list. */
+static bool element_on_way(Handles *h, const Iron_Node *e) {
+    const Iron_Node *index = NULL, *list;
+    h->way.elem = ELEM_NONE;
+    if (e->kind == IRON_NODE_INDEX) {
+        index = ((const Iron_IndexExpr *)e)->index;
+        list = ((const Iron_IndexExpr *)e)->object;
+    } else if (e->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)e;
+        list = mc->object;
+        if (is_type_name(list) || !mc->method) return false;
+        if (mc->arg_count == 0) {
+            if (!gives_element(list, mc)) return false;
+            h->way.elem = ELEM_EACH;
+            return true;
+        }
+        index = mc->args[0];
+    } else {
+        return false;
+    }
+    if (!h->way.fixed) return false;
+    hmfree(h->met);
+    h->met = NULL;
+    uint64_t by = depends_on(h, index, true);
+    if (by & ~BY_COUNT) return false;
+    add_guards(h, h->asked);
+    if (by & BY_COUNT) return h->way.chosen == 0;
+    if (h->way.all && picks_another(h, list, index)) return false;
+    if (index->kind == IRON_NODE_INT_LIT) h->way.elem = strtol(((const Iron_IntLit *)index)->value, NULL, 0);
+    return true;
+}
+
 /* ── Following a handle ──────────────────────────────────────────────────── */
 
 static void ask(Handles *h, const Iron_Node *e, Ask what);
@@ -673,14 +1103,23 @@ static void found(Handles *h, Origin o) {
         if (f->slot != o.slot || f->direct != o.direct) continue;
         if (o.slot >= 0) {
             if (f->shared == o.shared && f->fixed == o.fixed &&
-                (f->field == o.field || (f->field && o.field && strcmp(f->field, o.field) == 0)))
+                (f->field == o.field || (f->field && o.field && strcmp(f->field, o.field) == 0))) {
+                f->every |= o.every;
                 return;
+            }
         } else if (f->global->decl == o.global->decl && strcmp(f->global->name, o.global->name) == 0) {
             f->fixed |= o.fixed;
             return;
         }
     }
     arrput(h->found, o);
+}
+
+/* Does no other parameter decide whether the way to the parameter is taken?
+ * What the object of a handle holds is the same for all who have it. */
+static bool on_every_call(Handles *h, int slot, bool own) {
+    add_guards(h, h->asked);
+    return h->way.fixed && (h->way.all & ~(own && slot < IRON_BORROW_HANDS_SLOTS - 1 ? slot_bit(slot) : 0)) == 0;
 }
 
 /* The global an identifier names, as a summary lists it. */
@@ -722,6 +1161,9 @@ static bool first_time(Handles *h, const Iron_Node *decl, const char *name, cons
     k.seq = h->asked;
     k.fixed = h->way.fixed;
     k.below = h->way.fixed ? h->way.field : NULL;
+    k.elem = h->way.fixed ? h->way.elem : ELEM_NONE;
+    k.chosen = h->way.fixed ? h->way.chosen : 0;
+    k.all = h->way.fixed ? h->way.all : 0;
     if (hmgeti(h->seen, k) >= 0) return false;
     hmput(h->seen, k, 1);
     return true;
@@ -773,7 +1215,8 @@ static bool mention_visit(Iron_Visitor *v, Iron_Node *n) {
 }
 
 /* `cur = cur.next` in a loop, also by way of another local (`val n =
- * cur.next`, `cur = n`): how far the binding has gone is not in the way. */
+ * cur.next`, `cur = n`): how far the binding has gone is not in the way, and
+ * is up to a parameter. */
 static bool walks(Handles *h, const Value *values, const Iron_Node *decl, const char *name) {
     for (ptrdiff_t i = 0; i < arrlen(values); i++) {
         const Value *v = &values[i];
@@ -786,13 +1229,24 @@ static bool walks(Handles *h, const Value *values, const Iron_Node *decl, const 
         ptrdiff_t at = !m.found && by && by->decl_node != decl ? hmgeti(h->values, by->decl_node) : -1;
         for (ptrdiff_t k = 0; at >= 0 && !m.found && k < arrlen(h->values[at].value); k++)
             if (h->values[at].value[k].expr) iron_ast_walk((Iron_Node *)h->values[at].value[k].expr, &see);
-        if (m.found) return true;
+        if (m.found && (guards_at(h, v->seq).chosen || h->way.chosen)) return true;
     }
     return false;
 }
 
+/* The binding still holds what it was given at `seq` unless a later value
+ * took its place: what decides that is a guard of the way too. */
+static void add_replaced(Handles *h, const Value *values, const char *name, int seq) {
+    for (ptrdiff_t i = 0; h->way.fixed && i < arrlen(values); i++) {
+        const Value *w = &values[i];
+        if (w->how != VALUE_WHOLE || w->seq == seq || (name && w->name && strcmp(name, w->name) != 0)) continue;
+        if (before(h, w->seq, h->asked) && (w->seq > seq || turns_back(h, w->seq, h->asked, seq))) add_guards(h, w->seq);
+    }
+}
+
 /* `field`: only what is in that field of the binding is asked about. */
 static void ask_values(Handles *h, const Iron_Node *decl, const char *name, const char *field, Ask what) {
+    add_guards(h, h->asked);
     if (!first_time(h, decl, name, field, what)) return;
     ptrdiff_t at = hmgeti(h->values, decl);
     /* Whatever is stored in what a handle shares, the handle is the same. */
@@ -801,7 +1255,7 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
     if (at >= 0 && way.fixed && walks(h, h->values[at].value, decl, name)) way.fixed = h->way.fixed = false;
     for (ptrdiff_t i = 0; at >= 0 && i < arrlen(h->values[at].value); i++, h->way = way) {
         Value v = h->values[at].value[i];
-        if (v.how == VALUE_CHANGED) continue;
+        if (v.how == VALUE_CHANGED || v.how == VALUE_DATA) continue;
         if (v.name && name && strcmp(v.name, name) != 0) continue;
         if (v.how == VALUE_INTO) {
             if (!field && what != ASK_WITHIN) continue;
@@ -814,8 +1268,12 @@ static void ask_values(Handles *h, const Iron_Node *decl, const char *name, cons
         } else if (!holds_at(h, h->values[at].value, name, v.seq, h->asked)) {
             continue;
         } else {
-            if (changed || (v.how == VALUE_PART && !v.fixed)) h->way.fixed = false;
+            add_replaced(h, h->values[at].value, name, v.seq);
+            bool each = v.how == VALUE_PART && decl->kind == IRON_NODE_FOR && !((const Iron_ForStmt *)decl)->is_parallel &&
+                        !h->way.chosen;
+            if (changed || (v.how == VALUE_PART && !v.fixed && !each)) h->way.fixed = false;
             if (v.how == VALUE_PART) h->way.field = NULL;
+            if (v.how == VALUE_PART) h->way.elem = each ? ELEM_EACH : ELEM_NONE;
         }
         int asked = h->asked;
         if (asked != NOWHERE) h->asked = v.seq;
@@ -856,6 +1314,8 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
                 (!p->hands_field || *p->hands_field == '*' || strcmp(p->hands_field, field) == 0)) {
                 Way way = h->way;
                 h->way.field = NULL;
+                h->way.elem = ELEM_NONE;
+                if (!(p->fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_SELF))) by_callee(h);
                 ask_along(h, c.args[i].expr, ASK_WITHIN,
                           (p->fixed & IRON_BORROW_FIXED_SELF) && p->hands_field && *p->hands_field != '*');
                 h->way = way;
@@ -872,6 +1332,7 @@ static void ask_field(Handles *h, const Iron_Node *object, const char *field, As
     }
     Way way = h->way;
     h->way.field = field;
+    h->way.elem = ELEM_NONE;
     ask(h, object, ASK_WITHIN);
     h->way = way;
 }
@@ -889,6 +1350,7 @@ static void ask_binding(Handles *h, const Iron_Symbol *sym, const Iron_Type *t, 
     ptrdiff_t given = slot >= 0 ? hmgeti(h->values, d) : -1;
     if (slot >= 0 && (given < 0 || holds_at(h, h->values[given].value, sym->name, NOWHERE, h->asked)))
         found(h, (Origin){ .slot = slot, .field = h->way.field,
+                           .every = on_every_call(h, slot, what == ASK_ITSELF && is_handle(t)),
                            .fixed = h->way.fixed && !(h->steps & slot_bit(slot)) && (given < 0 || what == ASK_ITSELF ||
                                                      !changed_since(h, h->values[given].value, sym->name, h->way.field)),
                            .shared = what == ASK_STORAGE ? 0
@@ -901,7 +1363,8 @@ static void ask_binding(Handles *h, const Iron_Symbol *sym, const Iron_Type *t, 
  * not that it is of one place. */
 static void found_direct(Handles *h, const Iron_Symbol *sym) {
     int slot = h->way.fixed && !is_global(sym->decl_node) ? slot_of(h, sym) : -1;
-    if (slot >= 0) found(h, (Origin){ .slot = slot, .fixed = true, .direct = true });
+    if (slot >= 0) found(h, (Origin){ .slot = slot, .fixed = true, .direct = true,
+                                       .every = on_every_call(h, slot, false) });
 }
 
 /* The place `e` names, or the place a pointer leads to, is written: whose
@@ -915,7 +1378,10 @@ static void ask_place(Handles *h, const Iron_Node *e, bool renamed) {
         else if (e->kind == IRON_NODE_METHOD_CALL && iron_ast_get_lends(e))
             in = ((const Iron_MethodCallExpr *)e)->object;
         if (in) {
-            if (e->kind != IRON_NODE_FIELD_ACCESS) h->way.fixed = false;
+            if (e->kind != IRON_NODE_FIELD_ACCESS) {
+                h->way.fixed = h->way.fixed && element_on_way(h, e);
+                h->way.field = NULL;
+            }
             /* The nearest handle or pointer on the way in holds the place. */
             if (is_handle(type_of(in)) || is_pointer(type_of(in))) {
                 /* `g.v`, `c.v` of a pointer `c`: the direct record has it,
@@ -941,7 +1407,7 @@ static void ask_place(Handles *h, const Iron_Node *e, bool renamed) {
             found_global(h, sym);
         } else {
             int slot = slot_of(h, sym);
-            if (slot >= 0) found(h, (Origin){ .slot = slot, .fixed = h->way.fixed });
+            if (slot >= 0) found(h, (Origin){ .slot = slot, .fixed = h->way.fixed, .every = on_every_call(h, slot, false) });
         }
         return;
     }
@@ -1006,6 +1472,10 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
             bool fixed = !makes && (iron_borrow_summary_param(c.s, c.args[i].slot)->fixed & IRON_BORROW_FIXED_RESULT);
             if (what == ASK_STORAGE && !makes && iron_borrow_summary_param(c.s, c.args[i].slot)->to_result)
                 hands |= itself;
+            Way before = h->way;
+            if (i == 0 && c.recv && gives_element(c.recv, mc)) fixed = element_on_way(h, n);
+            else if (!(iron_borrow_summary_param(c.s, c.args[i].slot)->fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_RESULT)))
+                by_callee(h);
             if (hands & itself) {
                 Way way = h->way;
                 h->way.fixed = way.fixed && fixed && what != ASK_STORAGE;
@@ -1013,11 +1483,10 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
                 else ask(h, c.args[i].expr, what);
                 h->way = way;
             }
-            Way way = h->way;
             h->way.field = NULL;   /* the callee's fields come before those of here */
             if (!makes && (hands & IRON_BORROW_HANDS_OUT_OF)) ask_along(h, c.args[i].expr, ASK_WITHIN, fixed);
             if ((hands & within) && any) ask_along(h, c.args[i].expr, ASK_WITHIN, fixed);
-            h->way = way;
+            h->way = before;
         }
         for (int g = 0; g < c.s->handed_global_count; g++)
             if ((c.s->handed_globals[g].hands & itself) ||
@@ -1035,7 +1504,13 @@ static void ask_call(Handles *h, const Iron_Node *n, Ask what) {
     } else {
         /* Built in, or not Iron: what comes out is some part of what goes
          * in. */
-        for (ptrdiff_t i = 0; i < arrlen(c.args); i++) ask_along(h, c.args[i].expr, ASK_WITHIN, false);
+        for (ptrdiff_t i = 0; i < arrlen(c.args); i++) {
+            Way way = h->way;
+            bool fixed = i == 0 && c.recv && gives_element(c.recv, mc) && way.fixed && element_on_way(h, n);
+            if (fixed) h->way.field = NULL;
+            ask_along(h, c.args[i].expr, ASK_WITHIN, fixed);
+            h->way = way;
+        }
     }
     arrfree(c.args);
 }
@@ -1061,7 +1536,14 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
         case IRON_NODE_FIELD_ACCESS:
             ask_field(h, ((const Iron_FieldAccess *)e)->object, ((const Iron_FieldAccess *)e)->field, what);
             return;
-        case IRON_NODE_INDEX:        ask_along(h, ((const Iron_IndexExpr *)e)->object, ASK_WITHIN, false); return;
+        case IRON_NODE_INDEX: {
+            Way way = h->way;
+            bool fixed = way.fixed && element_on_way(h, e);
+            h->way.field = NULL;
+            ask_along(h, ((const Iron_IndexExpr *)e)->object, ASK_WITHIN, fixed);
+            h->way = way;
+            return;
+        }
         case IRON_NODE_SLICE:        ask_along(h, ((const Iron_SliceExpr *)e)->object, what, false); return;
         case IRON_NODE_UNARY: {
             const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
@@ -1103,8 +1585,12 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
             if (what == ASK_WITHIN) ask_along(h, ((const Iron_HeapExpr *)e)->inner, what, false);
             return;
         case IRON_NODE_ARRAY_LIT:
-            for (int i = 0; what == ASK_WITHIN && i < ((const Iron_ArrayLit *)e)->element_count; i++)
-                ask_along(h, ((const Iron_ArrayLit *)e)->elements[i], what, false);
+            for (int i = 0; what == ASK_WITHIN && i < ((const Iron_ArrayLit *)e)->element_count; i++) {
+                Way way = h->way;
+                h->way.elem = ELEM_NONE;
+                ask_along(h, ((const Iron_ArrayLit *)e)->elements[i], what, way.elem == ELEM_EACH || way.elem == i);
+                h->way = way;
+            }
             return;
         case IRON_NODE_ENUM_CONSTRUCT:
             for (int i = 0; what == ASK_WITHIN && i < ((const Iron_EnumConstruct *)e)->arg_count; i++)
@@ -1118,7 +1604,7 @@ static void ask(Handles *h, const Iron_Node *e, Ask what) {
 static void begin(Handles *h, const void *object) {
     h->object = object;
     h->now = h->asked = h->seq;
-    h->way = (Way){ .fixed = true };
+    h->way = (Way){ .fixed = true, .elem = ELEM_NONE };
     hmfree(h->seen);
     h->seen = NULL;
     arrsetlen(h->found, 0);
@@ -1149,8 +1635,9 @@ static void written(Handles *h) {
         if (o->fixed) {
             uint8_t fixed = o->shared == 0 ? IRON_BORROW_FIXED_STORAGE
                           : o->shared == IRON_BORROW_SHARED_OWN ? IRON_BORROW_FIXED_OWN : IRON_BORROW_FIXED_WITHIN;
-            if (fixed & ~p->fixed) {
-                p->fixed |= fixed;
+            uint16_t facts = o->every ? fixed | IRON_BORROW_FIXED_EVERY(fixed) : fixed;
+            if (facts & ~p->fixed) {
+                p->fixed |= facts;
                 h->changed = true;
             }
             if (fixed == IRON_BORROW_FIXED_WITHIN && iron_borrow_summary_join_field(&p->fixed_field, o->field))
@@ -1177,10 +1664,24 @@ static bool writes_an_element(const char *m) {
     return false;
 }
 
-/* `fixed`: what writes it writes the same part of it each time. */
-static void write_storage(Handles *h, const Iron_Node *e, bool fixed) {
-    begin(h, object_behind(type_of(e)));
-    h->way.fixed = fixed;
+/* What a write says of the place it is given: nothing, that it is of the
+ * same part of it each time, or that no other argument decides whether
+ * there is one, either. */
+typedef enum { WRITES_SOME, WRITES_ONE, WRITES_ONE_ALWAYS } Part;
+
+static Part part_of(uint16_t facts, uint8_t fixed) {
+    return !(facts & fixed) ? WRITES_SOME
+         : facts & IRON_BORROW_FIXED_EVERY(fixed) ? WRITES_ONE_ALWAYS : WRITES_ONE;
+}
+
+static void begin_write(Handles *h, const void *object, Part part) {
+    begin(h, object);
+    h->way.fixed = part != WRITES_SOME;
+    if (part == WRITES_ONE) by_callee(h);
+}
+
+static void write_storage(Handles *h, const Iron_Node *e, Part part) {
+    begin_write(h, object_behind(type_of(e)), part);
     /* `g.bump()`, `poke(g)` for a pointer: recorded where the place names
      * the global. */
     const Iron_Node *place = e;
@@ -1191,7 +1692,7 @@ static void write_storage(Handles *h, const Iron_Node *e, bool fixed) {
     written(h);
 }
 
-static void write_place(Handles *h, const Iron_Node *place, bool fixed) {
+static void write_place(Handles *h, const Iron_Node *place, Part part) {
     const void *object = NULL;
     for (const Iron_Node *x = place; x && !object;) {
         if (x->kind == IRON_NODE_FIELD_ACCESS) x = ((const Iron_FieldAccess *)x)->object;
@@ -1203,8 +1704,7 @@ static void write_place(Handles *h, const Iron_Node *place, bool fixed) {
         object = object_behind(type_of(x));
         if (is_handle(type_of(x))) break;
     }
-    begin(h, object);
-    h->way.fixed = fixed;
+    begin_write(h, object, part);
     ask_place(h, place, false);
     written(h);
 }
@@ -1217,26 +1717,33 @@ static void write_shared(Handles *h, const Iron_Node *e, uint8_t shared) { write
 /* `p`: the parameter it is given to, or NULL for one that is not known. */
 static void write_given(Handles *h, const Iron_Node *e, uint8_t shared, const Iron_BorrowParamSummary *p) {
     if ((shared & IRON_BORROW_SHARED_OWN) && is_handle(type_of(e))) {
-        begin(h, object_behind(type_of(e)));
-        h->way.fixed = p && (p->fixed & IRON_BORROW_FIXED_OWN);
+        begin_write(h, object_behind(type_of(e)), p ? part_of(p->fixed, IRON_BORROW_FIXED_OWN) : WRITES_SOME);
         ask(h, e, ASK_ITSELF);
         written(h);
     }
     if ((shared & IRON_BORROW_SHARED_WITHIN) || ((shared & IRON_BORROW_SHARED_OWN) && !is_handle(type_of(e)))) {
-        bool fixed = p && (p->fixed & IRON_BORROW_FIXED_WITHIN);
-        bool one = fixed && p->fixed_field && *p->fixed_field != '*';
-        begin(h, NULL);
-        h->way.fixed = fixed && !one;
+        Part part = p ? part_of(p->fixed, IRON_BORROW_FIXED_WITHIN) : WRITES_SOME;
+        bool one = part != WRITES_SOME && p->fixed_field && *p->fixed_field != '*';
+        begin_write(h, NULL, one ? WRITES_SOME : part);
         ask(h, e, ASK_WITHIN);
         written(h);
         if (!one) return;
         /* What is in that field, which the rest of the value is not. */
-        begin(h, NULL);
+        begin_write(h, NULL, part);
         ask_field(h, e, p->fixed_field, ASK_WITHIN);
         for (ptrdiff_t i = arrlen(h->found) - 1; i >= 0; i--)
             if (!h->found[i].fixed) arrdel(h->found, i);
         written(h);
     }
+}
+
+/* A built-in method that writes the same part of what it is called on each
+ * time: all of it, or an element that no parameter chooses. */
+static bool writes_one(Handles *h, const Iron_Node *n) {
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+    if (!writes_an_element(mc->method)) return true;
+    begin(h, NULL);
+    return strncmp(mc->method, "set", 3) == 0 && element_on_way(h, n);
 }
 
 static void call_writes(Handles *h, const Iron_Node *n) {
@@ -1247,7 +1754,7 @@ static void call_writes(Handles *h, const Iron_Node *n) {
     if (mc && c.recv && !orders(type_of(c.recv))) {
         /* (a declared method is a callee: its summary is read below) */
         if (iron_builtin_receiver_use(type_of(c.recv), mc->method) == IRON_RECEIVER_CHANGED)
-            write_storage(h, c.recv, !writes_an_element(mc->method));
+            write_storage(h, c.recv, writes_one(h, n) ? WRITES_ONE_ALWAYS : WRITES_SOME);
     }
     int recv = c.recv ? 1 : 0;
     int first = c.decl && c.decl->kind == IRON_NODE_METHOD_DECL
@@ -1259,10 +1766,10 @@ static void call_writes(Handles *h, const Iron_Node *n) {
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(c.s, slot);
         /* A `var` parameter writes the place it was given back, whatever
          * the place holds. */
-        if (i >= recv && is_var_param(c.decl, first + (int)i - recv)) write_place(h, x, p->fixed & IRON_BORROW_FIXED_STORAGE);
+        if (i >= recv && is_var_param(c.decl, first + (int)i - recv)) write_place(h, x, part_of(p->fixed, IRON_BORROW_FIXED_STORAGE));
         else if ((iron_borrow_summary_writes_slot(c.s, slot) || p->changes) && !orders(type_of(x)))
-            write_storage(h, x, (p->fixed & IRON_BORROW_FIXED_STORAGE) ||
-                                    (i < recv && iron_native_method_changes_self(c.decl)));
+            write_storage(h, x, i < recv && iron_native_method_changes_self(c.decl)
+                                    ? WRITES_ONE_ALWAYS : part_of(p->fixed, IRON_BORROW_FIXED_STORAGE));
         if (p->shared_writes) write_given(h, x, p->shared_writes, p);
     }
     /* State that native code keeps for `self` is one place (#2446). The
@@ -1298,7 +1805,7 @@ static bool writes_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_ASSIGN) {
         const Iron_Node *target = ((const Iron_AssignStmt *)n)->target;
         if (target && target->kind != IRON_NODE_IDENT) {
-            write_place(h, target, true);
+            write_place(h, target, WRITES_ONE_ALWAYS);
         } else if (target && ((const Iron_Ident *)target)->resolved_sym) {
             begin(h, NULL);
             found_direct(h, ((const Iron_Ident *)target)->resolved_sym);
@@ -1333,8 +1840,9 @@ static void hand(Handles *h, uint64_t where, uint8_t fixed, const char *field) {
             h->own->params[o->slot].hands |= bit;
             h->changed = true;
         }
-        if (o->fixed && o->slot >= 0 && o->slot < h->own->param_count && (fixed & ~h->own->params[o->slot].fixed)) {
-            h->own->params[o->slot].fixed |= fixed;
+        uint16_t facts = o->every ? fixed | IRON_BORROW_FIXED_EVERY(fixed) : fixed;
+        if (o->fixed && o->slot >= 0 && o->slot < h->own->param_count && (facts & ~h->own->params[o->slot].fixed)) {
+            h->own->params[o->slot].fixed |= facts;
             h->changed = true;
         }
     }
@@ -1380,8 +1888,9 @@ static void handed(Handles *h) {
         bool self = slot == 0 && h->own->has_self;
         for (ptrdiff_t k = 0; k < arrlen(h->values[i].value); k++) {
             Value v = h->values[i].value[k];
-            if (v.how == VALUE_CHANGED) continue;
+            if (v.how == VALUE_CHANGED || v.how == VALUE_DATA) continue;
             begin(h, NULL);
+            add_guards(h, v.seq);
             if (v.expr && !hands_on(h, type_of(v.expr))) continue;
             if (v.global) found(h, (Origin){ .slot = -1, .global = v.global });
             else ask(h, v.expr, ASK_WITHIN);
@@ -1425,6 +1934,9 @@ static void run(Handles *h) {
     arrfree(h->return_seqs);
     arrfree(h->scopes);
     arrfree(h->bodies);
+    arrfree(h->leaves);
+    arrfree(h->picks);
+    hmfree(h->met);
     hmfree(h->carries);
     for (ptrdiff_t i = 0; i < arrlen(h->named); i++) free(h->named[i]);
     arrfree(h->named);

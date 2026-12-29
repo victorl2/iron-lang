@@ -49,7 +49,8 @@ typedef enum {
 #define IRON_BORROW_ANY_FIELD "*"
 
 /* The same place on every call (#3788): the way from the parameter, or from
- * the global, goes by fields alone, with no index and no new value on it.
+ * the global, goes by fields and by elements that no parameter chooses
+ * (#3794: `[0]`, each one in a loop), with no new value on it.
  * What two turns of a parallel `for` write that way is one place, whatever
  * the turns do. Each is said beside the fact it narrows: a write of the
  * parameter's own storage, of the object it is a handle to, of one reached
@@ -59,6 +60,10 @@ typedef enum {
 #define IRON_BORROW_FIXED_WITHIN  4u
 #define IRON_BORROW_FIXED_RESULT  8u
 #define IRON_BORROW_FIXED_SELF    16u
+/* The same fact, where no other parameter decides whether it happens
+ * (#3794): a caller that gives each element of a list in a loop then knows
+ * that it happens to each. Beside the plain fact. */
+#define IRON_BORROW_FIXED_EVERY(fact) ((uint16_t)((fact) << 8))
 #define IRON_BORROW_HANDS_SLOTS     61
 
 typedef struct Iron_BorrowParamSummary {
@@ -121,7 +126,7 @@ typedef struct Iron_BorrowParamSummary {
      * written, or IRON_BORROW_ANY_FIELD. Inferred only: no stub says it,
      * since a function of a library is not in view of the one rule that
      * asks (turn_callee). */
-    uint8_t     fixed;
+    uint16_t    fixed;
     const char *fixed_field;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint

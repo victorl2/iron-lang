@@ -4575,6 +4575,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_shared_object_matrix OK")
 
+    # Random functions whose turns write elements of a list, their own, one
+    # they look for or all of them (#3794): the program run one turn after
+    # the other says which, and none that keep apart may be refused.
+    add_test(NAME turn_element_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_element_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_element_fuzz 1 24 -j2)
+    set_tests_properties(turn_element_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
+
     # The matrix of #2436: a writable view given to a function is a write
     # of an element whatever the function does. How the view is held by
     # what it is given to (a function, a generic one, a lambda, a function

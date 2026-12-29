@@ -9012,9 +9012,12 @@ the program has ("Values that hide state" below).
   writes the global under another name too: `val h = page` and then
   `h.n += 1`, `poke(page)` where `poke` writes through its parameter, a
   handle that a function returns, and one read from a field of the global,
-  because every turn then has the same object. An object read from an
-  element (`pages[i]`), and an element of an object (`h.rows[i] = v`), may
-  be the turn's own, and is left to the checked modes. <!-- /unreleased -->And where a turn
+  because every turn then has the same object. So it has where nothing the
+  function is given decides which element it is: `val h = pages[0]`, and
+  each `h` of `for h in pages { h.n += 1 }`. An object read from an element
+  that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
+  loop), and such an element of an object (`h.rows[i] = v`), may be the
+  turn's own, and is left to the checked modes. <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock

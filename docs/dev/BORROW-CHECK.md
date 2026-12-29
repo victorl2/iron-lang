@@ -3532,12 +3532,42 @@ global under another name, and only the first is the same object for every
 turn. So the walk carries, beside each handle it finds, whether the way to
 it is *fixed*: the value of the global or the parameter itself, and fields
 of it, through handles, `weak` upgrades, optional and enum payloads. An
-index, the variable of a loop, a slice, a built-in lookup and a new value (a
-construction, a list, `shared T(...)`) end it. A local is taken for what it
+element that a parameter may choose (next paragraphs), a slice and a new
+value (a construction, `shared T(...)`) end it. A local is taken for what it
 was given only while nothing was stored in it, and no call changed it, since
 (`changed_since`). The same holds of the write: `n.xs[i] = v`,
 `n.xs.set(i, v)` and a method that does so are not fixed, as each turn may
 have its own element.
+
+**An element no turn chooses (#3794).** `nodes[0]`, and each `n` of
+`for n in nodes { .. }`, is one object for every turn too. An element stays
+on a fixed way when nothing that decides which one it is comes from a
+parameter. `depends_on` answers that for an expression, as the set of
+parameters its value may come from: through locals (every value one is given,
+and the conditions around each), fields, built-in reads and arithmetic. What
+is not followed (the result of a call, a lambda's parameter, the counter of
+a parallel `for`, a lock or an atomic) counts as chosen by the turn, so an
+answer of "nothing" is right. Three cases:
+
+- the index is the same each time (`nodes[0]`, `nodes[K]`, `table.get("a")`):
+  one place. When a condition on a parameter is on the way and the function
+  reaches the same list in another way as well (`if i == 0 { a[0] } else
+  { a[1] }`, a search that falls back to `a[0]`), the turns may choose
+  between them, and it is not;
+- the index counts (`for k in range(4)`, a `while`), or the element is the
+  variable of a loop over the list: every turn reaches each of them, unless
+  something on the way chooses (`if k == i`, a `continue`, a `break`). Only a
+  condition whose value may differ between the turns of the inner loop can
+  choose (`BY_COUNT`): `if i == 0 { for n in nodes { .. } }` is a write on one
+  path, as `if i == 0 { g.v = 1 }` is;
+- the steps of a walk (`cur = cur.next` in a loop): one place, or each one,
+  when no parameter says how many there are.
+
+The conditions are gathered along the whole way (`Way.chosen`, `Way.all`): at
+the write, and where each local on it was given its value or lost it. A callee
+may choose as well (`hit_if(n, k, i)`), so each fact of a parameter has a
+second form, `IRON_BORROW_FIXED_EVERY`: no other parameter decides whether it
+happens. A caller that gives the elements of a loop asks for that one.
 
 The facts are `fixed` on a parameter (its storage, the object it is a handle
 to, one reached from it and by which first field, what goes to the result,
@@ -3548,9 +3578,13 @@ that is not in view of the one rule that asks (`turn_callee`,
 loop to the checked modes, as for a write by name.
 
 Accepted by a default build though the turns race, since the way does not
-show it: a constant index (`nodes[0]`), a loop over all elements in each
-turn, a list made in the turn that holds the global, and a part of a tuple
-that a call made. `turn_shared_object_matrix.py` lists them as `known`.
+show it: a part of a tuple that a call made, an index the callee is given
+(`at(nodes, 0)`), a loop that writes an element under a condition on what a
+call changes in it, and two elements that several turns choose alike
+(`i % 2`). `turn_shared_object_matrix.py` lists them as `known`.
+`turn_element_fuzz.py` writes random functions of this kind, runs them one
+turn after the other to see which element each turn writes, and fails when
+one whose turns keep apart is refused.
 
 **Refused without a race.** A global is written whole, and E0379 tells
 objects apart by type, so a function that writes `h` beside a task that

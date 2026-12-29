@@ -229,7 +229,8 @@ with `--default` the result is one more:
 With `--renamed` beside it (#3788) one global is always a `shared Cell`,
 used more than the others, and the function that writes it does so under
 another name: a local, a function it gives the handle to, a returned handle,
-a field, a method, a weak handle, an object made around it. What the program
+a field, a method, a weak handle, an object made around it, an element of a
+list that no turn chooses (#3794). What the program
 does, and so the verdict, is that of the write by name.
 
 With `--owned` (#3284) a list global is declared whose elements the turns

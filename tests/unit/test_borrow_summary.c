@@ -175,7 +175,16 @@ void test_fixed_ways_are_inferred(void) {
         "func n2(i: Int) { at(i).v = 1 }\n"
         "func n3(i: Int) { part(g, i) }\n"
         "func n4(i: Int) { val n = g\n n.put(i) }\n"
-        "func n5() { for c in cs { c.v = 1 } }\n"
+        /* An element is one place unless a parameter chooses it (#3794). */
+        "func poke_if(c: shared Cell, i: Int) { if i == 1 { c.v = 1 } }\n"
+        "func f7() { for c in cs { c.v = 1 } }\n"
+        "func f8() { val n = cs[0]\n n.v = 1 }\n"
+        "func f9() { for c in cs { poke(c) } }\n"
+        "func n5(i: Int) { for c in cs { if c.v == i { c.v = 1 } } }\n"
+        "func n7(i: Int) { for c in cs { poke_if(c, i) } }\n"
+        "func n8(i: Int) { var k = 0\n while k < i { k += 1 }\n val n = cs[k]\n n.v = 1 }\n"
+        "func n9(i: Int) { val n = if_first(i)\n n.v = 1 }\n"
+        "func if_first(i: Int) -> shared Cell { if i > 0 { return cs[i] }\n return cs[0] }\n"
         "func n6() { var w = t\n w.renew()\n w.a.v = 1 }\n"
         "func main() {}\n",
         "app.iron");
@@ -183,15 +192,18 @@ void test_fixed_ways_are_inferred(void) {
     TEST_ASSERT_TRUE(summary(res, "Cell.add")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
     TEST_ASSERT_FALSE(summary(res, "Cell.put")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
     TEST_ASSERT_TRUE(summary(res, "poke")->params[0].fixed & IRON_BORROW_FIXED_OWN);
+    TEST_ASSERT_TRUE(summary(res, "poke")->params[0].fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_OWN));
+    TEST_ASSERT_TRUE(summary(res, "poke_if")->params[0].fixed & IRON_BORROW_FIXED_OWN);
+    TEST_ASSERT_FALSE(summary(res, "poke_if")->params[0].fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_OWN));
     TEST_ASSERT_FALSE(summary(res, "part")->params[0].fixed & IRON_BORROW_FIXED_OWN);
     TEST_ASSERT_TRUE(summary(res, "Two.fill")->params[0].fixed & IRON_BORROW_FIXED_WITHIN);
     TEST_ASSERT_EQUAL_STRING("a", summary(res, "Two.fill")->params[0].fixed_field);
     TEST_ASSERT_TRUE(summary(res, "Two.init")->params[1].fixed & IRON_BORROW_FIXED_SELF);
     TEST_ASSERT_TRUE(summary(res, "get")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
     TEST_ASSERT_FALSE(summary(res, "at")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
-    static const char *const one[] = { "f1", "f2", "f3", "f4", "f5", "f6" };
-    static const char *const own[] = { "n1", "n2", "n3", "n4", "n5", "n6" };
-    for (int i = 0; i < 6; i++) {
+    static const char *const one[] = { "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9" };
+    static const char *const own[] = { "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9" };
+    for (int i = 0; i < 9; i++) {
         const Iron_BorrowSummary *s = summary(res, one[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, one[i]);
         TEST_ASSERT_TRUE_MESSAGE(s->changed_globals[0].fixed, one[i]);
