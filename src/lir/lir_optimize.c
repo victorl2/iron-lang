@@ -8849,7 +8849,9 @@ static const char *iter_pin_glue(IronLIR_Func *fn, IronLIR_Instr *in) {
      * handed out to be written (#2420): it takes, releases and writes
      * nothing. */
     if (n && in->call.arg_count == 1 && strncmp(n, "$lent_changed", 13) == 0) return n;
-    if (in->call.arg_count != 1 && !iron_lir_hold_yields(fn, in)) return NULL;
+    /* (The pin of a list for an element given where it is has the index of
+     * the element too, #3153.) */
+    if (in->call.arg_count != 1 && !in->call.pin_row && !iron_lir_hold_yields(fn, in)) return NULL;
     if (n && (strcmp(n, "$iter_pin") == 0 || strcmp(n, "$iter_unpin") == 0 ||
               strcmp(n, "$hold_pin") == 0 || strcmp(n, "$hold_unpin") == 0 ||
               strcmp(n, "$lent_pin") == 0 || strcmp(n, "$lent_unpin") == 0 ||

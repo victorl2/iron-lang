@@ -1427,6 +1427,29 @@ void iron_lent_value_null_panic(void) {
     abort();
 }
 
+/* reverse() or sort() of an array of fixed size while a call has one of its
+ * elements where it is (#3153): the call would go on with another one. */
+void iron_elem_moved_panic(void) {
+    fflush(stdout);
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) {
+        iron_destructor_panic_rule("array reversed or sorted while a call that uses one of its elements is running", NULL, 0, "B3");
+    }
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"array_element_moved\"}\n", stderr);
+    } else {
+        fputs("iron: array reversed or sorted while a call that uses one of its elements is running\n", stderr);
+        fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
+              "  argument, is still running and would go on with another element; reverse\n"
+              "  or sort the array after the call returns, or give the call a copy\n"
+              "  (`var v = array[i].copy()`)\n", stderr);
+    }
+    iron_borrow_audit_note(NULL, 0, "B3");
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* An optional place was left null while a call given the address of the
  * value in it was running (#2336): a method that changes its receiver, or
  * a `var` parameter. */
@@ -1438,7 +1461,8 @@ void iron_opt_pinned_panic(void) {
      * vector written over the vector or over what it lies in. */
     if (iron_opt_pinned_was_moved()) {
         /* The element is still there, in another slot (#3000):
-         * `remove(j)` or `insert(j, v)` before it. */
+         * `remove(j)` or `insert(j, v)` before it, `reverse()` or `sort()`
+         * (#3160). */
         if (iron_in_destructor) {
             iron_destructor_panic_rule("an element moved in its bounded vector while a call that uses it is running", NULL, 0, "B3");
         }
@@ -1448,8 +1472,8 @@ void iron_opt_pinned_panic(void) {
             fputs("iron: an element moved in its bounded vector while a call that uses it is running\n", stderr);
             fputs("  a method called on the element, or a call given it as a `var` or a pointer\n"
                   "  argument, is still running; an element before it cannot be removed or\n"
-                  "  inserted until the call returns (bind the value first: `val v = vector[i]`,\n"
-                  "  or change the vector afterwards)\n", stderr);
+                  "  inserted, nor the vector reversed or sorted, until the call returns (bind\n"
+                  "  the value first: `val v = vector[i]`, or change the vector afterwards)\n", stderr);
         }
         iron_borrow_audit_note(NULL, 0, "B3");
         fflush(stdout);
@@ -1736,7 +1760,8 @@ void iron_list_pinned_panic(const void *buf) {
         fputs("  a call that received a pointer into the list, a method called on one of\n"
               "  its elements, a for loop over the list or a match arm that reads the payload\n"
               "  of one of its elements is still running; the list cannot grow past its\n"
-              "  capacity, lose elements or be freed until it is done\n"
+              "  capacity, lose elements or be freed until it is done, nor be reversed or\n"
+              "  sorted while a call has one of its elements\n"
               "  (a list, a map or a set given to a call, and every one owned by a value\n"
               "  given to a call, is held the same way while the other arguments of the\n"
               "  call are evaluated and while the call runs)\n", stderr);

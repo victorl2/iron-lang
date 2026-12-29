@@ -5015,7 +5015,11 @@ which that walk already goes through, is held to the same.
   the element of each bounded vector on the way as well:
   `$hold_elem(vector, index)` yields a token (the address of the length)
   that `$hold_elem_end` is given before the call. `prune_iter_pins`
-  removes the pair where nothing in between may shorten a vector.
+  removes the pair where nothing in between may shorten a vector. A place
+  behind a handle, or in the buffer of a list, that an element holds is
+  not in the vector and does not have it pinned (#3160): the handle is
+  retained and the buffer pinned, and the call goes on with the object it
+  was given wherever the element goes (`bounded_pin/kept_reverse`).
 - **A task.** The pins are those of a thread, and what a task did to the
   vector was looked at after an `await`, by the length. A thread that
   starts work on another one while it has elements pinned enters them in
@@ -5026,9 +5030,15 @@ which that walk already goes through, is held to the same.
   and pays nothing otherwise. A task started before the call was given the
   element is not told of it.
 
-`reverse()`, `sort`, the element assigned and a vector at least as long
-assigned go on as before: the slot holds an element, the callee reads the
-value now there, and nothing it reads was released.
+The element assigned and a vector at least as long assigned go on as
+before: the slot holds the same element with another value, the callee
+reads it, and nothing it reads was released. `reverse()` and `sort` of a
+bounded vector went on too until #3160 (decided 2026-12-26: one rule for a
+list, an array of fixed size and a bounded vector). They ask for the pins
+with `IRON_BVEC_REORDER_CHECK`, the look of `IRON_ARRAY_REORDER_CHECK`
+(#3153, below) with the message of a moved element: the middle one of an
+odd number stays under a `reverse()`, and a `sort` of two or more stops
+under any.
 
 Tests: `tests/integration/bounded_pin_matrix.py`
 (`test_bounded_pin_matrix`): where the vector is (a global, a field of a
@@ -5036,16 +5046,16 @@ global, a field of `self`, of an element of a list, also named through a
 view of the list, of an element of another bounded vector, of the value of an optional field), how the
 element is given (receiver, `var`, a part as the receiver, `*T`, `?*T`,
 a pointer or a receiver with a later argument that makes the change),
-27 changes and two kinds of element: 2,002 programs, 984 that must stop
+28 changes and two kinds of element: 2,088 programs, 1,070 that must stop
 after "before" and 1,018 that must print what the script computes, under
 valgrind. The compiler before #3000 (83b100ff) does not stop 590 of the
 984; every one of the 1,018 prints the same with it. `bounded_pin_memcheck.sh`
-(`test_bounded_pin_memcheck`): `bounded_pin/stopped_*` (22 programs: the
+(`test_bounded_pin_memcheck`): `bounded_pin/stopped_*` (24 programs: the
 three of #2483, a String and a number as the element, a lambda over
 a local vector, a function value, a `drop` block run by `clear()` of a
 list in the element, an array of vectors, an inlined callee, and for #3000 the vector by its
 name and through a view of the list around it, an outer vector, numbers,
-a later argument, a task), in the
+a later argument, a task, and for #3160 a reverse and a sort), in the
 default build, the release build and with `--borrow-check=strict` (where the
 checker sees the change it is `E0377`, or `E0380` for a task); `kept_values` (36 calls that go on, a call under a
 call, an early return, 80 calls deep, 200 calls and then the vector
@@ -5195,8 +5205,9 @@ carried the generation of the vector's storage: read after `pop()`,
 element had released (accepted in every mode; 274 of the 726 programs of
 the matrix that must stop ran on with main's compiler, valgrind reporting
 the reads of freed memory for an element that owns a list). The pointer
-now has a generation of its own that ends when the slot is left without
-an element, by the same rule as the pin: POINTER-SAFETY.md I3, "An
+now has a generation of its own that ends when the element leaves its
+slot, by the same rule as the pin (since #3160 also for another slot: a
+`remove` or an `insert` before it, a `reverse()`, a `sort`): POINTER-SAFETY.md I3, "An
 element of a bounded vector". No rule of the checker changed: the stop is
 the check of the dereference (`stale pointer dereference`), in every
 build. That the checker does not report the read where it can see the
@@ -5216,9 +5227,10 @@ optional), how the pointer is made (a
 binding, a place inside the element, the result of a function given a
 `*T`, of a method, of a function given a `var` parameter, kept in a field
 of a global object by the callee, an element of a vector inside the
-element), 20 changes and two kinds of element, and three programs whose
-pointer is kept by a function of an Iron library: 1,487 programs, 726
-that must stop at the read and 761 that must print what the script
+element), 24 changes and two kinds of element, three programs whose
+pointer is kept by a function of an Iron library, and a pointer to each
+element of a vector and of an array of fixed size that is reversed or
+sorted: 1,877 programs, 1,126 that must stop at the read and 751 that must print what the script
 computes, under valgrind.
 
 **An interface value in a null-checked field (#2336).** `self.t.peek()`
@@ -9546,9 +9558,9 @@ the implementors and frees nothing, so no other reader of the list minds
 it: a loop and an arm go on with the order as it is. The question is
 therefore whether an element is lent by its position *now*, and it is
 answered at run time. The pin such a lend takes on the registry of the
-list's buffers counts apart in the same entry of the table
-(`iron_list_row_pin` for the call, `iron_list_row_hold` while the later
-operands of the call run, `call.pin_row` of a `$hold_pin`), and the
+list's buffers is an entry of its own in the table, which has the index of
+the element (`iron_list_row_pin` for the call, `iron_list_row_hold` while
+the later operands of the call run, `call.pin_row` of a `$hold_pin`), and the
 reverse of two elements or more asks for it (`IRON_LIST_ROW_CHECK`). The
 registry is the same in a library and in the program that links it, so
 each sees what the other lends.
@@ -9634,6 +9646,51 @@ reads the element where it lies; the two programs of
 `for_round_iface_under_method_stops/` stop at the receiver pin. With the
 checker on each is E0377 at the call that runs the method ("The clashes
 of a call through an interface", below).
+
+**A reverse and a sort of any other list, and of an array of fixed size,
+under a lent element (#3153).** The stop of #2884 above, for the lists that
+have no positions. An element of any other list is given by its address in the buffer. A
+reverse and a sort leave the buffer where it is and put another element at
+the address, with nothing freed and nothing for valgrind to see. The call
+did pin the list, but neither asked. The pins of an element, or of a part
+of one, are now row pins in every list:
+
+- the pin of the call (`emit_reorder_moves_place`, `emit_c.c`), and that of
+  a place while the later operands run (`hold_address_place`,
+  `hir_to_lir.c`): of the innermost list the place is in only. A list
+  around it moves the header of the inner one, whose buffer was read
+  already. The same goes for a place behind a `shared` handle that is an
+  element, and for a receiver that is the handle: the call has the object;
+- which element it is: the pin has the index (`row` in its entry), and the
+  pins of two elements of a list are two entries. A reverse leaves the
+  middle one of an odd number where it is, and the call that has that one
+  goes on, in a list, in the order of a list of interface values and in an
+  array (`narrowed_pin/kept_reverse_middle` asked for it before);
+- who asks: `iron_list_reversing_slow` for a list in rows (the one branch
+  of `IRON_LIST_REVERSING` when nothing is pinned is the same as before),
+  `Iron_List_<T>_reverse` itself for one in columns, and `sort` where it is
+  written out (`emit_list_contains_or_sort`). An iteration pin does not
+  count, so a loop that reorders its list goes on.
+
+An array of fixed size has the layout of a bounded vector, and a call
+pinned its elements like those of one already (`iron_bvec_pin`, the address
+of the length and the index). `$hold_elem` (#3000) pins them while the later
+operands run too, which it did not where `was_fixed`: nothing but a reverse
+and a sort takes an element of such an array from its slot.
+`IRON_ARRAY_REORDER_CHECK` looks for an entry that is an element of the
+array, or lies in the bytes of one, before the elements move, among the pins
+of the thread and those a call has handed to a task it started (#3176). A
+bounded vector asks the same with the message of its own (#3160, "The
+element has to keep its slot").
+
+Left open: #3177, the checked modes, which accept the change; and an
+element reached through a view (#3081).
+
+Evidence: `tests/integration/list_reorder_lent/matrix.py`
+(`test_list_reorder_lent`; 1,701 runs: what has the element, by kind of
+list and where it is kept, as one program and against a library). The
+compiler before the change lets all 583 go on that must stop, and agrees on
+the others.
 
 **A pointer made from the view** (`emit_place_gen`) refers to what the
 view is at when the pointer is made, and its generation says how long
@@ -18014,8 +18071,7 @@ function whose caller gives one object twice (`run(cs[0], cs[0])` with
 names" (#3001), below. A pointer that
 outlives its call and an operand that nothing kept are the next section.
 An element of a bounded vector shifted by `remove` under the pointer
-(#3000) reads the element that is at the index then, which is what the
-manual says of a bounded vector by its name as well (section 6.4,
+stops the program, as by the name of the vector (#3000; section 6.4,
 "Elements of a bounded vector").
 
 **Tests.** `tests/integration/view_element_held/matrix.py` writes 1,799

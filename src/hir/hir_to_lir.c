@@ -434,9 +434,10 @@ typedef struct {
  * whose object is kept for the call (#2419) is retained until the keep has
  * ended. `value` is the read of the object through that handle. */
 static const char KEPT_RECEIVER_HANDLE[] = "$kept_receiver";
-/* `for_callee` of a pinned list one of whose elements is given by its
- * position (#2884): the pin is let go as the kind it was taken as. */
-static const char LENT_BY_POSITION[] = "$lent_by_position";
+/* `for_callee` of a pinned list one of whose elements is given where it is
+ * (#2884, #3153): the pin is let go as the kind it was taken as. `value` is
+ * the read of the element, which names the list and the index. */
+static const char LENT_IN_PLACE[] = "$lent_in_place";
 
 typedef struct {
     IronLIR_ValueId slot;
@@ -1656,6 +1657,7 @@ static const char *list_elem_suffix(HIR_to_LIR_Ctx *ctx, Iron_Type *elem) {
 
 static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId list,
                                     Iron_Span span);
+static void emit_row_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId element, Iron_Span span);
 static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
                                 Iron_Span span) {
     for (int ti = 0; ti < (int)arrlen(*temps); ti++) {
@@ -1668,12 +1670,13 @@ static void release_owned_temps(HIR_to_LIR_Ctx *ctx, TempOwned **temps,
             emit_lifecycle_glue_call(ctx, "$lent_unpin", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin && !(*temps)[ti].type)   /* the token of a held map */
             intr_call(ctx, "iron_list_iter_unpin", NULL, &(*temps)[ti].value, 1, NULL, false, span);
+        else if ((*temps)[ti].pin && (*temps)[ti].for_callee == LENT_IN_PLACE)
+            emit_row_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin && (*temps)[ti].type->kind == IRON_TYPE_PTR)   /* of an element of a bounded vector */
             emit_hold_pin(ctx, "$hold_elem_end", (*temps)[ti].value, span);
         else if ((*temps)[ti].pin) {
             IronLIR_Instr *unpin = emit_hold_pin(ctx, "$hold_unpin", (*temps)[ti].value, span);
             if (unpin) unpin->call.pin_grows = (*temps)[ti].grows;
-            if (unpin) unpin->call.pin_row = (*temps)[ti].for_callee == LENT_BY_POSITION;
         }
         else if ((*temps)[ti].is_slot) {
             IronLIR_Instr *drop = emit_drop_glue_call(ctx, (*temps)[ti].value, span);
@@ -3507,6 +3510,18 @@ static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronL
     if (!ref) return NULL;
     IronLIR_ValueId args[1] = { list };
     return iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 1, NULL, span);
+}
+
+/* The pin of the list whose element `element` (a GET_INDEX) an operand is
+ * given where it is, or its end: the glue has the index as well (#3153). */
+static void emit_row_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronLIR_ValueId element, Iron_Span span) {
+    if (!ctx->current_block || block_is_terminated(ctx->current_block)) return;
+    const IronLIR_Instr *d = ctx->current_func->value_table[element];
+    IronLIR_ValueId args[2] = { d->index.array, d->index.index };
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, glue, NULL, span);
+    if (!ref) return;
+    IronLIR_Instr *pin = iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, NULL, span);
+    if (pin) pin->call.pin_row = true;
 }
 
 /* The slot of the round that says where the element is that `e`, the
@@ -5476,15 +5491,17 @@ static void note_view_of_round(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronLIR_Val
  *   - each list the place is, or lies in, an element of is pinned
  *     ($hold_pin): a later operand that would move or free its buffer stops
  *     the program with the panic a `for` loop over the list gives, and so
- *     does one that reverses a list of interface values whose element is
- *     the place (LENT_BY_POSITION). The pin
+ *     does one that reverses or sorts the list the place is in
+ *     (LENT_IN_PLACE). The pin
  *     ends before the call itself (`pins`); what the callee does to the list
  *     is the emitter's pin for the call (#543);
  *   - each bounded vector the place is, or lies in, an element of has the
  *     slot of that element pinned ($hold_elem, #3000): a later operand that
  *     takes the element out of the vector, or moves another one into its
  *     slot, stops the program, as the pin the call takes itself (#2483)
- *     does for the callee;
+ *     does for the callee. So has an array of fixed size, for a later
+ *     operand that reverses or sorts it (#3153). A place behind a handle
+ *     or in the buffer of a list is in no slot of the vector around it;
  *   - each `shared` handle the place is reached through is retained until
  *     the call returns (`temps`): the callee writes to the object that was
  *     named, as a receiver that is a handle is kept (#1522).
@@ -5523,6 +5540,13 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
     const IronHIR_Expr *he = e;
     IronLIR_Func *fn = ctx->current_func;
     IronLIR_ValueId v = place;
+    /* Whether the place is in the bytes of what the walk is at: a list
+     * around the innermost one, and a list whose element is the handle the
+     * place is behind, can be put in another order. The buffer and the
+     * handle were read already. A receiver that is a handle is one of
+     * those itself. */
+    IronLIR_Instr *pd = place < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[place] : NULL;
+    bool in_list = !(i == 0 && pd && type_is_rc_like(pd->type));
     for (int depth = 0; depth < 256; depth++) {
         IronLIR_Instr *d = v != IRON_LIR_VALUE_INVALID && v < (IronLIR_ValueId)arrlen(fn->value_table)
                            ? fn->value_table[v] : NULL;
@@ -5553,19 +5577,27 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
             /* nothing to keep at this step */
         } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 &&
             !bt->array.is_bounded && !fat_handle_value_source(ctx, below, &gen_source)) {
-            /* An element of a list of interface values is given by its
-             * position in the order of the list, which a reverse gives to
-             * another element (#2884). */
-            bool row = v == place && bt->array.elem && bt->array.elem->kind == IRON_TYPE_INTERFACE;
-            IronLIR_Instr *pin = emit_hold_pin(ctx, "$hold_pin", below, span);
-            if (pin) pin->call.pin_row = row;
-            TempOwned lp = { below, bt, false, false, true, false, NULL, false, false, false };
-            if (row) lp.for_callee = LENT_BY_POSITION;
+            /* A reverse or a sort of the innermost list puts another
+             * element where the place is (#3153). In a list of interface
+             * values that is so for an element, which is given by its
+             * position in the order of the list (#2884), and not for a
+             * part of one. */
+            bool row = in_list && (v == place || !bt->array.elem ||
+                                   bt->array.elem->kind != IRON_TYPE_INTERFACE);
+            if (row) emit_row_pin(ctx, "$hold_pin", v, span);
+            else emit_hold_pin(ctx, "$hold_pin", below, span);
+            TempOwned lp = { row ? v : below, bt, false, false, true, false, NULL, false, false, false };
+            if (row) lp.for_callee = LENT_IN_PLACE;
             arrput(*pins, lp);
-        } else if (d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
-                   bt->array.is_bounded && !bt->array.was_fixed) {
-            /* The element lies in the vector itself: the pin is of its
-             * slot, and yields the token its end is given. */
+        } else if (in_list && d->kind == IRON_LIR_GET_INDEX && bt && bt->kind == IRON_TYPE_ARRAY &&
+                   bt->array.is_bounded) {
+            /* The element lies in the vector itself, or in an array of
+             * fixed size, which has the same layout: the pin is of its
+             * slot, and yields the token its end is given. A place behind
+             * a handle or in the buffer of a list is not in the vector:
+             * the handle is retained and the buffer is pinned, and the
+             * element that names them may go anywhere (#3160), as it may
+             * while the callee runs. */
             Iron_Type *token_t = iron_type_make_ptr(ctx->lir_arena,
                                                     iron_type_make_primitive(IRON_TYPE_UINT8), true);
             IronLIR_ValueId hargs[2] = { below, d->index.index };
@@ -5578,6 +5610,9 @@ static void hold_address_place(HIR_to_LIR_Ctx *ctx, TempOwned **temps, TempOwned
             TempOwned to = { below, bt, false, false, false, false, NULL, false, false, false };
             arrput(*temps, to);
         }
+        if (bt && (type_is_rc_like(bt) || bt->kind == IRON_TYPE_PTR ||
+                   (bt->kind == IRON_TYPE_ARRAY && bt->array.size < 0 && !bt->array.is_bounded)))
+            in_list = false;
         v = below;
     }
 }
