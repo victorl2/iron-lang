@@ -3612,6 +3612,16 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_iface_list OK"
         TIMEOUT 300
     )
+    # The copies of an interface's default methods, and the methods a patch
+    # gives an implementor, are in the stub of their library (#2886).
+    add_test(
+        NAME test_stub_iface_defaults
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_iface_defaults.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_iface_defaults PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_iface_defaults OK"
+        TIMEOUT 600
+    )
     # An interface default of a library names a private implementor of its
     # consumer only through Self (#1594).
     add_test(
