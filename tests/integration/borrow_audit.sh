@@ -14,6 +14,9 @@
 set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 IRONC="$(dirname "${IRON}")/ironc"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 WORK="$(mktemp -d -t iron-borrow-audit-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }

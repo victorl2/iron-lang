@@ -28,6 +28,9 @@ set -uo pipefail
 IRON_BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 shift
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=tests/support/borrow_mode.sh
+. "$REPO/tests/support/borrow_mode.sh"
+export -f borrow_flag
 if [ "$#" -eq 0 ]; then
     set -- "$REPO/tests/integration/v4" "$REPO/tests/algorithms" \
            "$REPO/tests/integration/borrow_accept" "$REPO/tests/composite"
@@ -101,7 +104,8 @@ check_one() {
     if echo "$head20" | grep -qE '@compile-only|@expected-pass-after|@skip-no-optimize|@file:'; then
         echo "SKIP $rel"; return 0
     fi
-    local name dir fixture_timeout
+    local name dir fixture_timeout borrow
+    borrow=$(borrow_flag "$f")
     name=$(basename "$f" .iron)
     dir="$WORK/$(echo "$rel" | tr '/' '_')"
     mkdir -p "$dir/c" "$dir/e"
@@ -109,9 +113,9 @@ check_one() {
     fixture_timeout=$(( ${fixture_timeout:-$TIMEOUT} * TIMEOUT_SCALE ))
 
     # The C first: when elision changed nothing, the binaries are the same.
-    (cd "$dir/c" && "$IRON_BIN" build --release --emit-c "$f" >/dev/null 2>&1)
+    (cd "$dir/c" && "$IRON_BIN" build $borrow --release --emit-c "$f" >/dev/null 2>&1)
     local cc=$?
-    (cd "$dir/e" && "$IRON_BIN" build --release --emit-c --elide-checks --report-elided "$f" \
+    (cd "$dir/e" && "$IRON_BIN" build $borrow --release --emit-c --elide-checks --report-elided "$f" \
         >/dev/null 2>"$dir/e.report")
     local ce=$?
     if [ $cc -ne 0 ] && [ $ce -ne 0 ]; then echo "SKIP $rel (does not build)"; return 0; fi
@@ -122,8 +126,8 @@ check_one() {
     local dropped
     dropped=$(sed -nE 's/^note: --report-elided: ([0-9]+) check.*/\1/p' "$dir/e.report")
 
-    (cd "$dir/c" && "$IRON_BIN" build --release -o "$dir/c/$name" "$f" >/dev/null 2>"$dir/c.err"); cc=$?
-    (cd "$dir/e" && "$IRON_BIN" build --release --elide-checks -o "$dir/e/$name" "$f" >/dev/null 2>"$dir/e.err"); ce=$?
+    (cd "$dir/c" && "$IRON_BIN" build $borrow --release -o "$dir/c/$name" "$f" >/dev/null 2>"$dir/c.err"); cc=$?
+    (cd "$dir/e" && "$IRON_BIN" build $borrow --release --elide-checks -o "$dir/e/$name" "$f" >/dev/null 2>"$dir/e.err"); ce=$?
     if [ $cc -ne 0 ] || [ $ce -ne 0 ]; then
         echo "BUILD $rel (checked rc=$cc, elided rc=$ce)"; return 0
     fi

@@ -1,0 +1,126 @@
+// Near misses of compile_fail/borrow/cond_free_*: an object that is released
+// under a condition nothing can change, and used and released only where it
+// did not hold (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+// The program of the issue.
+func complement(first: Bool) {
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    if not first {
+        println("complement {a.hp}")
+        free a
+    }
+}
+// The `else` of a second test.
+func other_branch(first: Bool) {
+    val a = heap P(2)
+    if first {
+        println("early {a.hp}")
+        free a
+    }
+    println("between")
+    if first {
+        println("gone")
+    } else {
+        println("late {a.hp}")
+        free a
+    }
+}
+// A comparison of values that do not change, written twice.
+func comparison(n: Int, limit: Int) {
+    val a = heap P(3)
+    if n < limit {
+        free a
+    }
+    if not (n < limit) {
+        println("comparison {a.hp}")
+        free a
+    }
+}
+// `and` and `or`: each side decides.
+func logic(x: Bool, y: Bool) {
+    val a = heap P(5)
+    if x and y {
+        free a
+    }
+    if not (x and y) {
+        println("and {a.hp}")
+        free a
+    }
+    val b = heap P(6)
+    if x or y {
+        free b
+    }
+    if not (x or y) {
+        println("or {b.hp}")
+        free b
+    }
+}
+// Inside one turn of a loop, and a condition from outside of it.
+func turns(n: Int, once: Bool) {
+    for i in range(n) {
+        val a = heap P(10 + i)
+        if i == 0 {
+            free a
+        }
+        if not (i == 0) {
+            println("turn {a.hp}")
+            free a
+        }
+    }
+    val b = heap P(7)
+    if once {
+        free b
+    }
+    for i in range(n) {
+        if not once {
+            println("kept {b.hp}")
+        }
+    }
+    if not once {
+        free b
+    }
+}
+// A new object where the first one was released.
+func again(first: Bool) {
+    var a = heap P(8)
+    if first {
+        free a
+        a = heap P(9)
+    }
+    println("again {a.hp}")
+    free a
+}
+// The release that is left is deferred.
+func deferred(first: Bool) {
+    val a = heap P(20)
+    if first {
+        println("now {a.hp}")
+        free a
+    }
+    defer if not first {
+        println("deferred {a.hp}")
+        free a
+    }
+    println("body")
+}
+func main() {
+    for first in [false, true] {
+        complement(first)
+        other_branch(first)
+        logic(first, true)
+        logic(first, false)
+        turns(2, first)
+        again(first)
+        deferred(first)
+    }
+    comparison(1, 2)
+    comparison(2, 1)
+}

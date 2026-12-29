@@ -1,0 +1,20 @@
+func text(i: Int) -> String { return "name {i} long enough for the heap" }
+object V { val n: Int
+    val s: String
+    init(n: Int) { self.n = n
+        self.s = text(n) } }
+object D { var k: Int
+    init() { self.k = 1 }
+    drop { val h = spawn("w") { val g = keep.lock()
+            g.set([]) }
+        await h
+        println("ended {gl.n} [{gl.s}]")
+        val again = gl
+        println("ended {again.n}") } }
+val keep = Mutex[[shared V]]([])
+val d = D()
+val gl = shared V(41)
+func main() { put()
+    println("end") }
+func put() { val g = keep.lock()
+    g.set([gl]) }

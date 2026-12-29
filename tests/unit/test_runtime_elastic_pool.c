@@ -1,6 +1,6 @@
 /* test_runtime_elastic_pool.c — Unity tests for the Phase 59 P01b elastic
  * Iron_Pool extension, Iron_io_pool global, Iron_PoolWait abandoned-flag
- * coordination primitive, and Iron_pool_mark_one_leaked bookkeeping.
+ * coordination primitive, and Iron_pool_mark_leaked bookkeeping.
  *
  * Covers:
  *   1. test_iron_io_pool_wired       — iron_threads_init() wires Iron_io_pool
@@ -12,8 +12,13 @@
  *      signaler returns 0 after ~100ms.
  *   4. test_poolwait_completes       — worker finishes, wait returns 1,
  *      Iron_poolwait_completed() is true.
- *   5. test_pool_mark_one_leaked     — Iron_pool_mark_one_leaked increments
- *      pool->leaked_count.
+ *   5. test_poolwait_woken_without_a_signal: a wake-up that completes
+ *      nothing does not end the wait before its time is up.
+ *   6. test_pool_leaked_worker_is_counted_out_once,
+ *      test_pool_mark_leaked_without_a_stuck_worker: what
+ *      Iron_pool_mark_leaked counts out, and what it leaves alone.
+ *   7. test_elastic_two_jobs_for_one_idle_worker: a job that finds the
+ *      idle worker woken for another one gets a worker of its own.
  *
  * Uses the existing iron_threads_init / iron_threads_shutdown lifecycle
  * (not iron_runtime_init — that wiring lives in P01c).
@@ -43,6 +48,7 @@ extern bool Iron_pool_is_elastic(const Iron_Pool *p);
 extern int  Iron_pool_max_threads(const Iron_Pool *p);
 extern int  Iron_pool_live_thread_count(const Iron_Pool *p);
 extern int  Iron_pool_leaked_count(const Iron_Pool *p);
+extern int  Iron_pool_idle_count(const Iron_Pool *p);
 
 /* ── Unity boilerplate ───────────────────────────────────────────────────── */
 
@@ -52,11 +58,6 @@ void setUp(void)    { iron_threads_init(); gate_init(); }
 void tearDown(void) { iron_threads_shutdown(); }
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
-
-static void noop_work_fn(void *arg) {
-    (void)arg;
-    /* intentionally trivial — just let the worker finish fast */
-}
 
 /* Work that stays on its worker until the test opens the gate: the test
  * reads the pool while a worker is known to be alive, whatever the speed
@@ -179,8 +180,8 @@ void test_poolwait_timeout(void) {
         "Iron_poolwait_wait_ms should return 0 (timeout) with no signaler");
 
     uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_TRUE_MESSAGE(elapsed >= 50,
-        "Iron_poolwait_wait_ms returned too early (< 50ms)");
+    TEST_ASSERT_TRUE_MESSAGE(elapsed >= 100,
+        "Iron_poolwait_wait_ms returned too early (< 100ms)");
     /* How late a timed wait returns is up to the scheduler: the upper
      * limit is a performance check (perf-manual). */
     if (test_perf_assert()) {
@@ -246,26 +247,165 @@ void test_poolwait_abandoned_after_the_worker_finished(void) {
     Iron_poolwait_destroy(w);
 }
 
-void test_pool_mark_one_leaked(void) {
-    Iron_Pool *p = Iron_elastic_pool_create("test-leaked", 4, 100);
-    TEST_ASSERT_NOT_NULL(p);
+/* A wake-up that nothing signalled is not the end of the time (#1852). */
+static int g_waker_stop;
+static void *waker_thread_fn(void *arg) {
+    for (;;) {
+        iron_mutex_lock(&g_gate_mu);
+        int stop = g_waker_stop;
+        iron_mutex_unlock(&g_gate_mu);
+        if (stop) return NULL;
+        iron_poolwait_test_wake((Iron_PoolWait *)arg);
+        short_sleep_ms(1);
+    }
+}
 
-    int before = Iron_pool_leaked_count(p);
+void test_poolwait_woken_without_a_signal(void) {
+    Iron_PoolWait *w = Iron_poolwait_create();
+    g_waker_stop = 0;
+    pthread_t waker;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&waker, NULL, waker_thread_fn, w));
 
-    /* Submit a no-op so pending > 0 and a worker spawns (otherwise the
-     * pending-- inside mark_one_leaked would be clamped). */
-    Iron_pool_submit(p, noop_work_fn, NULL);
+    uint64_t t0 = Iron_monotonic_now_ms();
+    int rc = Iron_poolwait_wait_ms(w, 200);
+    uint64_t elapsed = Iron_monotonic_now_ms() - t0;
+
+    iron_mutex_lock(&g_gate_mu);
+    g_waker_stop = 1;
+    iron_mutex_unlock(&g_gate_mu);
+    pthread_join(waker, NULL);
+    Iron_poolwait_destroy(w);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "nobody completed the wait");
+    TEST_ASSERT_TRUE_MESSAGE(elapsed >= 200, "the wait returned 0 before its time was up");
+}
+
+/* Work that stays on its worker until its own gate opens. */
+typedef struct { int entered, open, done; } Held;
+
+static void held_work_fn(void *arg) {
+    Held *h = (Held *)arg;
+    iron_mutex_lock(&g_gate_mu);
+    h->entered = 1;
+    iron_cond_broadcast(&g_gate_cv);
+    while (!h->open) iron_cond_wait(&g_gate_cv, &g_gate_mu);
+    h->done = 1;
+    iron_mutex_unlock(&g_gate_mu);
+}
+
+static void held_wait_entered(Held *h) {
+    iron_mutex_lock(&g_gate_mu);
+    while (!h->entered) iron_cond_wait(&g_gate_cv, &g_gate_mu);
+    iron_mutex_unlock(&g_gate_mu);
+}
+
+static void held_open(Held *h) {
+    iron_mutex_lock(&g_gate_mu);
+    h->open = 1;
+    iron_cond_broadcast(&g_gate_cv);
+    iron_mutex_unlock(&g_gate_mu);
+}
+
+static int held_done(Held *h) {
+    iron_mutex_lock(&g_gate_mu);
+    int d = h->done;
+    iron_mutex_unlock(&g_gate_mu);
+    return d;
+}
+
+static void *open_later_fn(void *arg) {
+    short_sleep_ms(100);
+    held_open((Held *)arg);
+    return NULL;
+}
+
+static void wait_live(Iron_Pool *p, int n, const char *hung) {
+    uint64_t t0 = Iron_monotonic_now_ms();
+    while (Iron_pool_live_thread_count(p) != n && Iron_monotonic_now_ms() - t0 < HANG_GUARD_MS)
+        short_sleep_ms(1);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(n, Iron_pool_live_thread_count(p), hung);
+}
+
+/* A worker that is stuck is counted out once, with its work, and is one of
+ * the pool's again when it comes back (#1852). */
+void test_pool_leaked_worker_is_counted_out_once(void) {
+    Iron_Pool *p = Iron_elastic_pool_create("test-leaked", 2, HANG_GUARD_MS);
+    Held a = {0}, b = {0};
+    uint64_t ta = Iron_pool_submit(p, held_work_fn, &a);
+    held_wait_entered(&a);
+    TEST_ASSERT_EQUAL_INT(1, Iron_pool_live_thread_count(p));
+
+    TEST_ASSERT_TRUE_MESSAGE(Iron_pool_mark_leaked(p, ta), "a worker is in the work");
+    TEST_ASSERT_FALSE_MESSAGE(Iron_pool_mark_leaked(p, ta), "it is counted out already");
+    TEST_ASSERT_EQUAL_INT(1, Iron_pool_leaked_count(p));
+    TEST_ASSERT_EQUAL_INT(0, Iron_pool_live_thread_count(p));
+    Iron_pool_barrier(p);   /* does not wait for the stuck work */
+
+    /* Another worker takes its place. */
+    Iron_pool_submit(p, held_work_fn, &b);
+    held_wait_entered(&b);
+    TEST_ASSERT_EQUAL_INT(1, Iron_pool_live_thread_count(p));
+
+    /* The stuck one comes back while the other is at work. */
+    held_open(&a);
+    wait_live(p, 2, "the worker that came back is not counted in");
+
+    /* Its work was counted out before: the barrier still waits for b. */
+    pthread_t opener;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&opener, NULL, open_later_fn, &b));
     Iron_pool_barrier(p);
+    int done = held_done(&b);
+    pthread_join(opener, NULL);
+    TEST_ASSERT_TRUE_MESSAGE(done, "the barrier returned while work was running");
 
-    /* Now artificially flag one worker as leaked. */
-    Iron_pool_mark_one_leaked(p);
-
-    int after = Iron_pool_leaked_count(p);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(before + 1, after,
-        "Iron_pool_mark_one_leaked should increment leaked_count by 1");
-
-    /* Pool must still be destroyable without hanging or crashing. */
     Iron_pool_destroy(p);
+}
+
+/* With every thread of the pool stuck, work waits for the first to come
+ * back; work that is queued or done has no worker to count out. */
+void test_pool_mark_leaked_without_a_stuck_worker(void) {
+    Iron_Pool *p = Iron_elastic_pool_create("test-leaked-1", 1, HANG_GUARD_MS);
+    Held a = {0}, b = {0};
+    uint64_t ta = Iron_pool_submit(p, held_work_fn, &a);
+    held_wait_entered(&a);
+    uint64_t tb = Iron_pool_submit(p, held_work_fn, &b);
+    TEST_ASSERT_FALSE_MESSAGE(Iron_pool_mark_leaked(p, tb), "b is still queued");
+    TEST_ASSERT_TRUE(Iron_pool_mark_leaked(p, ta));
+    held_open(&a);
+    held_wait_entered(&b);
+    held_open(&b);
+    Iron_pool_barrier(p);
+    TEST_ASSERT_TRUE(held_done(&b));
+    TEST_ASSERT_FALSE_MESSAGE(Iron_pool_mark_leaked(p, tb), "b is done");
+    TEST_ASSERT_EQUAL_INT(1, Iron_pool_leaked_count(p));
+    TEST_ASSERT_EQUAL_INT(1, Iron_pool_live_thread_count(p));
+    Iron_pool_destroy(p);
+}
+
+/* One worker is idle and two jobs come at once: both run at the same time.
+ * The first job wakes the idle worker, which still counts as idle until it
+ * runs; the second used to be left for it, and waited until the first job
+ * was over, however long that took. Each job here stays until both have
+ * started. */
+void test_elastic_two_jobs_for_one_idle_worker(void) {
+    for (int round = 0; round < 50; round++) {
+        Iron_Pool *p = Iron_elastic_pool_create("test-two", 4, HANG_GUARD_MS);
+        Held first = {0}, a = {0}, b = {0};
+        Iron_pool_submit(p, held_work_fn, &first);
+        held_wait_entered(&first);
+        held_open(&first);
+        Iron_pool_barrier(p);
+        /* (the worker goes to wait for work after the barrier is done) */
+        while (Iron_pool_idle_count(p) == 0) short_sleep_ms(1);
+
+        Iron_pool_submit(p, held_work_fn, &a);
+        Iron_pool_submit(p, held_work_fn, &b);
+        held_wait_entered(&a);
+        held_wait_entered(&b);
+        held_open(&a);
+        held_open(&b);
+        Iron_pool_barrier(p);
+        Iron_pool_destroy(p);
+    }
 }
 
 /* ── main ────────────────────────────────────────────────────────────────── */
@@ -278,6 +418,9 @@ int main(void) {
     RUN_TEST(test_poolwait_completes);
     RUN_TEST(test_poolwait_abandoned_before_the_worker_finishes);
     RUN_TEST(test_poolwait_abandoned_after_the_worker_finished);
-    RUN_TEST(test_pool_mark_one_leaked);
+    RUN_TEST(test_poolwait_woken_without_a_signal);
+    RUN_TEST(test_pool_leaked_worker_is_counted_out_once);
+    RUN_TEST(test_pool_mark_leaked_without_a_stuck_worker);
+    RUN_TEST(test_elastic_two_jobs_for_one_idle_worker);
     return UNITY_END();
 }
