@@ -29,13 +29,19 @@ import subprocess
 import sys
 import tempfile
 
+# (The lock of `rd` is its own. It keeps the read in the loop when the C is
+# optimized, or the task is over before the other thread begins.)
 CELL = '''object Cell {
     var v: Int
     init(v: Int) { self.v = v }
 }
 func rd(c: shared Cell) -> Int {
     var a = 0
-    for i in range(400000) { a += c.v }
+    val own = Mutex(0)
+    for i in range(20000) {
+        own.lock().set(i)
+        a += c.v
+    }
     println("r {a >= 0}")
     return a
 }
@@ -290,6 +296,75 @@ def locks():
     ACCEPT['same.service_two'] = program(B + SERVICE, *(f'val {s} = shared Srv(shared Bx(D(shared Cell(0), 1)))\n{s}.leave()' for s in 'sr'))
 
 
+FIN = 'object Fin {\n    val m: shared Mutex[D]\n    drop { for i in range(3000) { self.m.lock().get().c.v += 1 } }\n}\n'
+PUT_M = 'for i in range(20000) { m.lock().get().c.v += 1 }'
+MK = 'val m = shared Mutex(D(c, 1))\nval k = shared Mutex(D(c, 1))'
+MO = 'val m = shared Mutex(D(shared Cell(0), 1))'
+
+
+def parts():
+    """The block of a part of a value takes the lock of that part, not a lock
+    of the whole value that has the same field name."""
+    base = CELL + FIN
+    for name, typ, made in (('field', 'Fin', 'Fin({})'), ('handle', 'shared Fin', 'shared Fin({})'),
+                            ('optional', 'Fin?', 'Fin({})'), ('list', '[Fin]', '[Fin({})]')):
+        out = 'object Out {\n    val m: shared Mutex[D]\n    val f: %s\n}\n' % typ
+        ends = 'if true { val o = Out(m, %s) }'
+        apart('part.' + name, MK, PUT_M, ends % made.format('k'), out, base)
+        if name in ('field', 'optional'):
+            same('part.' + name, MO, PUT_M, ends % made.format('m'), out, base, into=OVER)
+    out = 'object Out {\n    val m: shared Mutex[D]\n    val f: Fin\n}\n'
+    apart('part.copy', MK + '\nval o = Out(m, Fin(k))', PUT_M, 'val z = o\nprintln("{z.f.m.lock().get().n}")', out,
+          CELL + FIN.replace('drop', 'copy'))
+    REJECT['apart.part.two'] = program(
+        base + 'object Two {\n    val a: Fin\n    val b: Fin\n}\n', MK, 'val o = Two(Fin(m), Fin(k))',
+        'for i in range(4) { spawn("t") { println("{o.a.m.lock().get().n}") } }')
+    copies = 'for i in range(3) parallel { val z = o\n    println("{z.m.lock().get().n}") }'
+    ACCEPT['same.copy_drops'] = program(base, MO, 'val o = Fin(m)', copies)
+    UNMARKED['turn_copy_drops'] = ACCEPT['same.copy_drops']
+
+
+def pools():
+    """A lock taken out of what another lock holds is used with that one
+    released."""
+    take = 'func go(m: shared Mutex[%s]%s) {\n    for i in range(20000) {\n        val x = m.lock().get()%s\n        x.lock().get().c.v += 1\n    }\n}\n'
+    inner = 'shared Mutex(D(c, 1))'
+    lists = take % ('[shared Mutex[D]]', ', k: Int', '[k]')
+    apart('pool.function', f'val m = shared Mutex([{inner}, {inner}])', 'go(m, 0)', 'go(m, 1)', lists, CELL)
+    apart('pool.swapped', f'val m = shared Mutex({inner})\nval k = {inner}', 'go(m)', 'm.lock().set(k)\ngo(m)',
+          take % ('shared Mutex[D]', '', ''), CELL)
+    for name, lock in (('field', 'Mutex'), ('field_handle', 'shared Mutex')):
+        pool = f'object Locks {{\n    val m: {lock}[[shared Mutex[D]]]\n    init(a: shared Mutex[D], b: shared Mutex[D]) {{ self.m = {lock}([a, b]) }}\n' \
+               '    readonly func put(k: Int) {\n        val x = self.m.lock().get()[k]\n        for i in range(20000) { x.lock().get().c.v += 1 }\n    }\n}\n'
+        apart('pool.' + name, f'{MK}\nval s = shared Locks(m, k)', 's.put(0)', 's.put(1)', pool, CELL)
+    apart('pool.object', f'val m = shared Mutex(P(shared Cell(0), {inner}))\nval k = {inner}', 'go(m)',
+          'm.lock().set(P(shared Cell(0), k))\ngo(m)', 'object P {\n    val c: shared Cell\n    val m: shared Mutex[D]\n}\n' + take % ('P', '', '.m'), CELL)
+    own = 'shared Mutex(D(shared Cell(0), 1))'
+    same('pool', f'val m = shared Mutex([{own}, {own}])', 'go(m, 0)', 'go(m, 1)', lists, CELL, into=OVER)
+
+
+def names():
+    """Other names of one lock."""
+    same('tuple', 'val (b, n) = mk()', 'b.put()', 'b.put()\nprintln("{n}")',
+         'func mk() -> (shared Bx, Int) { return (shared Bx(D(shared Cell(0), 1)), 1) }\n')
+    enum = 'enum M { Db(shared Bx), No }\n'
+    hit = 'func hit(m: M) { match m { M.Db(s) -> { s.put() } M.No -> {} } }\n'
+    made = 'val e = M.Db(shared Bx(D(%s, 1)))'
+    same('payload_given', made % 'shared Cell(0)', 'hit(e)', 'hit(e)', enum + hit)
+    ACCEPT['same.payload_bound'] = program(B + enum, made % 'shared Cell(0)', 'match e {', '    M.Db(b) -> {',
+                                           beside('b.put()', 'b.put()'), '    }', '    M.No -> {}', '}')
+    same('weak_argument', OWN, 'b.put()', 'go(b.weak())', 'func go(w: weak Bx) {\n    val x = w.shared()\n    if x != null { x.put() }\n}\n')
+    two = 'val e = M.Db(shared Bx(D(c, 1)))\nval f = M.Db(shared Bx(D(c, 1)))'
+    apart('payloads', two, 'hit(e)', 'hit(f)', enum + hit)
+    apart('tuple_names', 'val (a, b) = (shared Bx(D(c, 1)), shared Bx(D(c, 1)))', 'a.put()', 'b.put()')
+    apart('tuple_given', 'val p = (shared Bx(D(c, 1)), shared Bx(D(c, 1)))', 'one(p)', 'two(p)',
+          'func one(p: (shared Bx, shared Bx)) {\n    val (x, y) = p\n    x.put()\n}\nfunc two(p: (shared Bx, shared Bx)) {\n    val (x, y) = p\n    y.put()\n}\n')
+    vs = 'object V {\n    val m: shared Mutex[D]\n    readonly func put() { for i in range(1000) { self.m.lock().get().c.v += 1 } }\n}\n'
+    UNMARKED['turn_global_elements'] = program(
+        CELL + vs + 'val G = [V(shared Mutex(D(shared Cell(0), 1))), V(shared Mutex(D(shared Cell(0), 1)))]\nfunc go(i: Int) { G[i].put() }\n',
+        'for i in range(2) parallel { go(i) }')
+
+
 def neighbours():
     ACCEPT['ended'] = program(B, MADE, READS, 'println("{await t}")\nb.put()')
     ACCEPT['new_object'] = program(B, OWN, READS, 'b.put()\nprintln("{await t}")')
@@ -329,7 +404,7 @@ def neighbours():
 
 
 def cells():
-    for part in (ways, guards, locks, neighbours):
+    for part in (ways, guards, locks, neighbours, parts, pools, names):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
