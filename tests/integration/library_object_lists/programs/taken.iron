@@ -1,0 +1,7 @@
+func main() {
+    var b = rows(1)
+    val last = b.pop()
+    println("popped {last.xs[0]} of {b.len() + 1}")
+    val c = b.take()
+    println("taken {b.len()} {c.len()}")
+}

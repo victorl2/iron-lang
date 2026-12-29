@@ -1,0 +1,14 @@
+-- B3 (#3081): a list kept in columns is reversed: the text lies in its column.
+func s(i: Int) -> String { return "s{i}" }
+object Row {
+    val text: String
+    val n: Int
+}
+var g: [Row, layout: soa] = [Row(s(1), 1), Row(s(2), 2)]
+func change() { g.reverse() }
+//iron:borrow
+func main() {
+    val v = g[0].text.bytes()
+    change()
+    println("{v[1]}")
+}

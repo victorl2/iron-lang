@@ -1,0 +1,5 @@
+/// Controls for bench/blood: the Iron programs of this directory written in Blood the same way.
+Package {
+    name: "controls"
+    src: "."
+}

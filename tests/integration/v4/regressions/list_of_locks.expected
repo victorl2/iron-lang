@@ -1,0 +1,39 @@
+5
+2
+3 43
+48
+a string long enough for the heap, three
+a string long enough for the heap, one
+3
+drop 2
+remove
+drop 1
+clear
+drop 9
+drop 3
+end
+3
+end
+drop 3
+drop 2
+drop 1
+assign
+drop 1
+set
+drop 2
+param
+drop 3
+moved in
+drop 4
+nested
+drop 11
+rw
+drop 20
+pop
+end
+drop 6
+drop 21
+drop 12
+drop 5
+queued 1 1
+drop 30

@@ -1721,6 +1721,8 @@ patch object Font {
 -- includes line spacing. Unlike Text.measure, accepts Float32 sizes
 -- and per-glyph `spacing`.
     readonly func measure_ex(text: String, fontSize: Float32, spacing: Float32) -> Vector2 {}
+-- measure_codepoints: the same for what draw_codepoints draws.
+    readonly func measure_codepoints(codepoints: [Int32], fontSize: Float32, spacing: Float32) -> Vector2 {}
 -- ── Plan 67-02 Task 2: Font.* glyph lookup (TEXT-11)
 --
 -- get_glyph_index: 0-based atlas slot for `codepoint`; returns the `?`
@@ -1983,6 +1985,9 @@ patch object Window {
     readonly func is_state(flag: ConfigFlags) -> Bool {}
     //iron:summary main-thread
     readonly func set_icon(image: Image) {}
+-- The same icon in several sizes: the system takes the one that fits each place.
+    //iron:summary main-thread
+    readonly func set_icons(images: [Image]) {}
     //iron:summary main-thread
     readonly func set_title(title: String) {}
     //iron:summary main-thread
@@ -2199,6 +2204,10 @@ patch object Keyboard {
     readonly func get_pressed() -> KeyboardKey {}
     //iron:summary main-thread
     readonly func get_char_pressed() -> Int32 {}
+-- What the key types on the keyboard layout in use: "q" for KeyboardKey.A on
+-- an AZERTY keyboard. Empty for a key that types nothing (Enter, F1).
+    //iron:summary main-thread
+    readonly func get_name(key: KeyboardKey) -> String {}
     //iron:summary main-thread
     readonly func set_exit_key(key: KeyboardKey) {}
 }
@@ -2512,6 +2521,10 @@ patch object Draw {
     readonly func line_v(start: Vector2, end: Vector2, color: Color) {}
     //iron:summary main-thread
     readonly func line_ex(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
+-- Dashes and the spaces between them in pixels. The line is solid when it is
+-- shorter than one of each, or for a dash of 0 or less.
+    //iron:summary main-thread
+    readonly func line_dashed(start: Vector2, end: Vector2, dashSize: Int32, spaceSize: Int32, color: Color) {}
     //iron:summary main-thread
     readonly func line_bezier(start: Vector2, end: Vector2, thick: Float32, color: Color) {}
     //iron:summary main-thread
@@ -2532,6 +2545,10 @@ patch object Draw {
     readonly func ellipse(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
     //iron:summary main-thread
     readonly func ellipse_lines(cx: Int32, cy: Int32, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
+    readonly func ellipse_v(center: Vector2, rh: Float32, rv: Float32, color: Color) {}
+    //iron:summary main-thread
+    readonly func ellipse_lines_v(center: Vector2, rh: Float32, rv: Float32, color: Color) {}
     //iron:summary main-thread
     readonly func ring(center: Vector2, inner: Float32, outer: Float32, start: Float32, end: Float32, segments: Int32, color: Color) {}
     //iron:summary main-thread
@@ -2945,7 +2962,8 @@ patch object Audio {
 --
 -- detach_all() stops every playing Sound/Music and empties the
 -- 16-slot registry. active_slot_count() reports current occupancy
--- (primarily for tests + diagnostics).
+-- (primarily for tests + diagnostics). A play that ended by itself is
+-- counted until another play needs its slot.
 
 -- ── AUDIO-02 Wave load/unload + AUDIO-04 export (6 methods) ─────────
 -- `_device` suffix dropped — namespace implies device scope.
@@ -3175,17 +3193,10 @@ patch object AudioStream {
 -- AUDIO-12 CALLBACK ENTRIES (Phase 73-01 — AUDIO-12 closes at 19/19)
 -- ══════════════════════════════════════════════════════════════════════
 --
--- Wired through the 16-slot Iron_Closure → AudioCallback trampoline
--- registry built in Plan 68-01 Task 3 (iron_raylib.c:4518-4591).
--- Phase 73-01 probe confirmed Iron `cb: threadsafe func(Int, UInt32) -> Void` lowers to
--- `Iron_Closure cb` at the foreign-method boundary.
---
--- Detach semantics: DetachAudioStreamProcessor / DetachAudioMixedProcessor
--- match by function pointer (raudio.c:2264). Iron's detach iterates
--- registry slots and calls Detach for each used slot — raylib silently
--- no-ops non-matching pointers. Slots are NOT freed (registry is global;
--- no per-stream tracking). Slot-exhaustion is a post-alpha refinement
--- target (16 slots, detach rare in typical game loops).
+-- `cb: threadsafe func(Int, UInt32) -> Void` arrives as an Iron_Closure,
+-- which raudio.c keeps with the stream or the mixer. Any number may be
+-- registered; a detach removes every processor of the stream, or of the
+-- mixer.
 --
 -- Thread safety: raylib invokes callbacks from miniaudio's audio thread.
 -- Iron closure bodies MUST be audio-thread-safe (no Iron heap allocation,

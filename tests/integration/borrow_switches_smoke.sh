@@ -119,9 +119,9 @@ out="$("${IRON}" build --verbose --borrow-check=strict 2>&1)" || { echo "${out}"
 vendored 'borrow_check = "strict"'
 expect_ok "${IRON}" check
 vendored 'borrow_check = "nope"'
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" check
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" build
-expect_fail 'invalid vendor/own/iron.toml: borrow_check must be' "${IRON}" test
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" check
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" build
+expect_fail 'invalid vendor/own/iron.toml: line 5: borrow_check must be' "${IRON}" test
 
 # ── --report-borrow (#956) ────────────────────────────────────────────────
 vendored 'borrow_check = "on"'
@@ -142,7 +142,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 - report.json <<'PY' || fail "report.json"
 import json, sys
 r = json.load(open(sys.argv[1]))
-assert r["version"] == 1
+assert r["version"] == 2
 names = {(f["group"], f["name"]): f for f in r["functions"]}
 assert names[("package", "main")]["stamp"] == "verified"
 assert names[("package", "main")]["enforcement"] == "on"

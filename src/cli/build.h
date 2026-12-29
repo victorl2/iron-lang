@@ -51,7 +51,7 @@ typedef struct {
     const char *simd_mode;       /* dispatch, baseline, off (default dispatch). */
     IronBuildTarget target;   /* --target=native|web|<os>-<arch>. Default IRON_TARGET_NATIVE. */
     const struct IronCrossTarget *cross_target; /* when target == IRON_TARGET_CROSS */
-    bool            release;  /* --release flag. Native: clang -O2. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
+    bool            release;  /* --release flag. Native: clang -O3. Web: Phase 7 consumes for -Oz -flto -sASSERTIONS=0. */
     bool            strict_v3; /* --strict-v3: Phase 88 BREAK gate (enables E0260..E0264 rejections) */
     bool            emit_archive;  /* Phase 94 LIB-01: produce target/lib<name>.a, not exe.
                                     * Pipeline: clang -c -o <obj>.o <c_file>, then llvm-ar (or ar
@@ -76,6 +76,9 @@ typedef struct {
      * audit (cli/borrow_audit.h). Also on for test builds and under
      * IRON_BORROW_AUDIT=1; never with --release. */
     bool            borrow_audit;
+    /* `iron test --allocations`: the test binary counts its allocations
+     * (runtime/iron_alloc_count.h). */
+    bool            count_allocations;
 } IronBuildOpts;
 
 /* Build a .iron source file to a native binary.

@@ -1,0 +1,158 @@
+-- testing.iron -- what `test` blocks use beside `assert`: generated input
+-- (#3262), the laws of an interface checked on samples (#3340), and the
+-- regions whose allocations `iron test --allocations` counts (#3270; Region).
+--
+-- Gen: a test that makes a Gen and draws values from it is run by `iron test`
+-- over a fixed set of seeds, and by `iron test --fuzz` over new ones. A
+-- failing case is made smaller and printed with a token that
+-- `iron test --replay` runs again (src/cli/test_runner.c).
+--
+-- Every value is made from choices: numbers from 0 to n - 1, where 0
+-- always stands for the simplest value. The runner makes a case smaller by
+-- removing choices and lowering them, whatever values they make, so a
+-- method here must take the same choices for the same earlier choices, and
+-- must give a simpler value for a smaller choice.
+--
+-- The runtime's side is src/stdlib/iron_testing.c.
+//iron:caps random
+object TestingNative {}
+
+patch object TestingNative {
+    static func flag() -> Bool {}
+    static func int_in(min: Int, max: Int) -> Int {}
+    static func float_in(min: Float, max: Float) -> Float {}
+    static func text(min_len: Int, max_len: Int) -> String {}
+    static func bytes(min_len: Int, max_len: Int) -> String {}
+    -- A list is drawn as "one more" choices between its items: list_begin
+    -- gives the length a new case aims at, which list_more is told.
+    static func list_begin(min_len: Int, max_len: Int) -> Int {}
+    static func list_more(count: Int, goal: Int, min_len: Int, max_len: Int) -> Bool {}
+    static func list_end() {}
+    static func pick_begin(count: Int) -> Int {}
+    //iron:caps none
+    static func region_begin(name: String) {}
+    //iron:caps none
+    static func region_end(name: String) {}
+}
+
+-- A source of generated values, for a `test` block. Every Gen of a test
+-- draws from the same case.
+//iron:caps random
+object Gen {}
+
+patch object Gen {
+    -- A whole number from min to max, both included. Simplest: 0, or the
+    -- end of the range nearest to it.
+    readonly func int(min: Int, max: Int) -> Int {
+        return TestingNative.int_in(min, max)
+    }
+
+    -- Simplest: false.
+    readonly func bool() -> Bool {
+        return TestingNative.flag()
+    }
+
+    -- A finite number from min to max, both included. Simplest: a whole
+    -- number near 0.
+    readonly func float(min: Float, max: Float) -> Float {
+        return TestingNative.float_in(min, max)
+    }
+
+    -- Text of min_len to max_len characters: ASCII letters, digits, signs,
+    -- space, tab and newline, and some characters outside ASCII.
+    -- Simplest: the shortest, made of "a".
+    readonly func string(min_len: Int, max_len: Int) -> String {
+        return TestingNative.text(min_len, max_len)
+    }
+
+    -- min_len to max_len bytes of any value, as a String (binary data is a
+    -- String, as everywhere in the standard library).
+    readonly func bytes(min_len: Int, max_len: Int) -> String {
+        return TestingNative.bytes(min_len, max_len)
+    }
+
+    -- A copy of one of the items. Simplest: the first.
+    readonly func pick[T](items: [T]) -> T {
+        val i = TestingNative.pick_begin(len(items))
+        return items[i].copy()
+    }
+
+    -- A list of min_len to max_len items, each made by `item`.
+    readonly func list[T](min_len: Int, max_len: Int, item: func(Gen) -> T) -> [T] {
+        var out: [T] = []
+        val goal = TestingNative.list_begin(min_len, max_len)
+        while TestingNative.list_more(len(out), goal, min_len, max_len) {
+            out.push(item(Gen()))
+        }
+        TestingNative.list_end()
+        return out
+    }
+}
+
+-- A part of a test, for `iron test --allocations`: it reports what the code
+-- between the two calls allocates, after the first pass or passes. A name
+-- may be passed any number of times, and regions may lie inside each other.
+-- In any other run the two calls do nothing.
+//iron:caps none
+object Region {}
+
+patch object Region {
+    static func begin(name: String) {
+        TestingNative.region_begin(name)
+    }
+
+    -- Ends the region begun last, whose name it repeats.
+    static func end(name: String) {
+        TestingNative.region_end(name)
+    }
+}
+
+-- Checks that a test calls. Nothing of them is in a program that calls none.
+object Testing {}
+
+patch object Testing {
+    -- Fails the test when the keys show that K breaks a law `Map` and `Set`
+    -- rely on: every key equals itself, `equals` answers the same both ways,
+    -- equal keys have equal hashes, and keys equal to the same key are equal
+    -- to each other. The message has the law and the indices of the keys.
+    -- The time grows with the cube of the number of samples.
+    static func check_hashable[K: Hashable](samples: [K]) {
+        val n = len(samples)
+        assert(n > 0, "Testing.check_hashable needs at least one sample key")
+        var hashes: [Int] = []
+        -- eq[i * n + j]: samples[i].equals(samples[j])
+        var eq: [Bool] = []
+        for i in range(n) {
+            hashes.push(samples[i].hash())
+            for j in range(n) {
+                eq.push(samples[i].equals(samples[j]))
+            }
+        }
+        for i in range(n) {
+            assert(eq[i * n + i], "Hashable law broken: reflexivity: samples[{i}] does not equal itself")
+        }
+        for i in range(n) {
+            for j in range(i) {
+                val there = eq[j * n + i]
+                val back = eq[i * n + j]
+                assert(there == back, "Hashable law broken: symmetry: samples[{j}].equals(samples[{i}]) is {there}, samples[{i}].equals(samples[{j}]) is {back}")
+            }
+        }
+        for i in range(n) {
+            for j in range(i) {
+                if eq[j * n + i] {
+                    assert(hashes[i] == hashes[j], "Hashable law broken: equal keys have equal hashes: samples[{j}] equals samples[{i}], their hashes are {hashes[j]} and {hashes[i]}")
+                }
+            }
+        }
+        for i in range(n) {
+            for j in range(n) {
+                if eq[i * n + j] {
+                    for k in range(n) {
+                        assert(not eq[j * n + k] or eq[i * n + k], "Hashable law broken: transitivity: samples[{i}] equals samples[{j}] and samples[{j}] equals samples[{k}], but samples[{i}] does not equal samples[{k}]")
+                    }
+                }
+            }
+        }
+    }
+}
