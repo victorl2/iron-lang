@@ -42,7 +42,17 @@ every type one of its expressions has (`type_units`, through fields,
 elements, payloads and `shared` and `weak` handles, not through a pointer:
 see "A pointer runs no block of its pointee" below), anchored at the first
 expression of that type. A new inserted call (an operator method, an iterator protocol) needs
-an edge there. The report's foreign boundary is the set of bodiless
+an edge there. A unit without a body (`map`, C, a stub) calls the functions
+it is given (`give_arguments`, #3355): the function an argument names, or for
+any other value that is or holds a function every one whose value is taken
+with the same number of parameters (`callable_in`, through fields, elements,
+handles and pointers). The edge starts at the caller and its site keeps the
+unit in `given_to`, which is what strict names. A call of a function value
+in the build may itself run such a unit (`close_open_gives`). A unit that
+takes the value of a function that is not fully verified is not fully
+verified either; strict is computed before that and goes by calls alone. Not
+followed: a global of a library that holds a function its stub does not
+stamp (#3420). The report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
@@ -52,7 +62,7 @@ The view of one entry point (`borrow_entry.c`, #3338) is report data too,
 built only when `iron_borrow_entry_request` asked for it. It walks the same
 sites with one difference: a call through a function value has no targets, and
 a function is reached where its value is taken in reached code. That covers a
-callback given to code without a body, which the sites do not show, and leaves
+callback given to code without a body, whose sites it skips, and leaves
 out one that only unreached code takes; `fully_verified` still goes by every
 value taken in the program. The checker never
 removes or weakens a run-time check: `POINTER-SAFETY.md` holds whatever a

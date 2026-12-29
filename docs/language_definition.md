@@ -9988,6 +9988,24 @@ vouched; a function with no Iron body is outside the claim. A call reaches:
   in the program and every function that writes a lambda, with the same
   number of parameters.
 
+<!-- unreleased -->
+Code with no Iron body in the build (`map` and the other list methods, C, a
+library read from its stub) is taken to call the functions it is given: the
+one an argument names, or, when the argument is a variable, a field or a
+value that holds a function, any function whose value is taken, with the
+same number of parameters. The receiver counts as an argument. Code that
+only stores the value, such as `push` on a list of functions, calls
+nothing.
+
+```text
+error[E0381]: `map` may call `bad_read`, which is given to it here and is not verified
+```
+
+A function that takes the value of another one without calling it is not
+fully verified when that one is not, as if it had written the call in a
+lambda. That is no `E0381`: strict reports calls.
+<!-- /unreleased -->
+
 Calls the compiler inserts count as well: `to_string()` in an
 interpolation, a deferred call, the `drop` block of a value whose scope
 ends or that is overwritten, the `copy` block of a value that is copied,
