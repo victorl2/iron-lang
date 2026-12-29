@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'docs/site/**'
+      - 'docs/guide/**'
       - 'docs/llms/**'
       # Every guide the site renders is a docs/*.md file (docs/site/src/site.ts).
       - 'docs/*.md'
