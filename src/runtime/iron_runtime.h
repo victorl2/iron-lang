@@ -116,7 +116,9 @@ void   iron_mem_free(void *ptr);
  * points at one constant cell for that tag instead of allocating. The table
  * is the program's, whatever library built the value: a cell in it is
  * recognised by its address, and is never written or freed. The tag is the
- * first member of every enum with payloads (`enum`, four bytes). */
+ * first member of an enum with payloads (`enum`, four bytes), but for the
+ * enums the compiler gives no tag, whose empty value is all zero (#3480):
+ * theirs is the cell of tag 0. */
 #define IRON_UNIT_CELL_TAGS  32
 #define IRON_UNIT_CELL_BYTES 64
 typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
@@ -124,6 +126,7 @@ extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
 #define IRON_UNIT_CELL_FITS(T, t) \
     (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
      (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+#define IRON_ZERO_CELL_FITS(T) (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16)
 static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
 static inline bool iron_is_unit_cell(const void *cell) {
     return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);

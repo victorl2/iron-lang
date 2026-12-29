@@ -6234,6 +6234,19 @@ static bool enum_eq_reads_payload(IronLIR_Func *fn, IronLIR_Instr *instr, const 
     return true;
 }
 
+/* Between the two sides of `==` or `!=` on an enum with payloads: the comma
+ * of <Enum>_eq(a, b), or the end of the left tag and the start of the right. */
+static void emit_enum_tag_between(Iron_StrBuf *sb, EmitCtx *ctx, const Iron_Type *t, bool full, const char *op) {
+    if (full) iron_strbuf_appendf(sb, ", ");
+    else iron_strbuf_appendf(sb, "%s %s %s", emit_enum_tag_close(ctx, t), op, emit_enum_tag_open(t));
+}
+
+/* `in` reads the tag of an enum that has none (emit_enum_is_tagless). */
+static bool emit_is_tagless_tag(IronLIR_Func *fn, IronLIR_Instr *in) {
+    return in->field.field && strcmp(in->field.field, "tag") == 0 &&
+           emit_enum_is_tagless(emit_get_value_type(fn, in->field.object), NULL, NULL);
+}
+
 /* The GET_FIELD reads a boxed slot of a recursive enum payload (field path
  * "data.Variant._N" with slot N boxed): the C field is a pointer to the value.
  * Both the statement and the inlined expression forms dereference it. */
@@ -6554,11 +6567,12 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
              * unit variant of an enum without one, the tags decide. */
             bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, bare_cmp ? "(" : "((");
+            else iron_strbuf_appendf(sb, "%s%s", bare_cmp ? "" : "(", emit_enum_tag_open(lty));
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? ", " : ").tag == (");
+            emit_enum_tag_between(sb, ctx, lty, full, "==");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? ")" : bare_cmp ? ").tag" : ").tag)");
+            iron_strbuf_appendf(sb, "%s%s", full ? "" : emit_enum_tag_close(ctx, lty),
+                                full || !bare_cmp ? ")" : "");
             break;
         }
         if (lty && lty->kind == IRON_TYPE_STRING) {
@@ -6623,11 +6637,11 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             lty->enu.decl->has_payloads) {
             bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, "(((");
+            else iron_strbuf_appendf(sb, "((%s", emit_enum_tag_open(lty));
             emit_expr_to_buf(sb, instr->binop.left,  fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? ", " : ").tag != (");
+            emit_enum_tag_between(sb, ctx, lty, full, "!=");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, use_block_id, depth+1);
-            iron_strbuf_appendf(sb, full ? "))" : ").tag))");
+            iron_strbuf_appendf(sb, "%s))", full ? "" : emit_enum_tag_close(ctx, lty));
             break;
         }
         if (lty && lty->kind == IRON_TYPE_STRING) {
@@ -6858,6 +6872,13 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
     /* GET_FIELD */
     case IRON_LIR_GET_FIELD: {
         const char *field_c = emit_c_user_member_path(instr->field.field, ctx->arena);
+        if (emit_is_tagless_tag(fn, instr)) {
+            Iron_Type *et = emit_get_value_type(fn, instr->field.object);
+            iron_strbuf_appendf(sb, "%s", emit_enum_tag_open(et));
+            emit_expr_to_buf(sb, instr->field.object, fn, ctx, use_block_id, depth+1);
+            iron_strbuf_appendf(sb, "%s", emit_enum_tag_close(ctx, et));
+            break;
+        }
         /* `ps[i].field` of a list that may hold columns reads the field's
          * column; the element is not gathered for one field. (An element
          * already held in a temporary is read from the temporary.) */
@@ -7102,10 +7123,12 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
             assert(adt_ed->variants[variant_idx] != NULL);
             Iron_EnumVariant *adt_ev = (Iron_EnumVariant *)adt_ed->variants[variant_idx];
             const char *variant_c = emit_c_user_identifier(adt_ev->name, ctx->arena);
-            iron_strbuf_appendf(sb, " .tag = %s_TAG_%s", adt_mangled, variant_c);
+            bool tagless = emit_enum_is_tagless(instr->construct.type, NULL, NULL);
+            if (!tagless) iron_strbuf_appendf(sb, " .tag = %s_TAG_%s", adt_mangled, variant_c);
+            else if (adt_ev->payload_count == 0) iron_strbuf_appendf(sb, " 0");
             int payload_count = instr->construct.field_count - 1;
             if (payload_count > 0 && adt_ev->payload_count > 0) {
-                iron_strbuf_appendf(sb, ", .data.%s = {", variant_c);
+                iron_strbuf_appendf(sb, "%s .data.%s = {", tagless ? "" : ",", variant_c);
                 for (int pi = 0; pi < payload_count; pi++) {
                     if (pi > 0) iron_strbuf_appendf(sb, ", ");
                     else iron_strbuf_appendf(sb, " ");
@@ -9259,11 +9282,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                    lty->enu.decl->has_payloads) {
             bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, "((");
+            else iron_strbuf_appendf(sb, "(%s", emit_enum_tag_open(lty));
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-            iron_strbuf_appendf(sb, full ? ", " : ").tag == (");
+            emit_enum_tag_between(sb, ctx, lty, full, "==");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-            iron_strbuf_appendf(sb, full ? ")" : ").tag)");
+            iron_strbuf_appendf(sb, "%s)", full ? "" : emit_enum_tag_close(ctx, lty));
         } else if (lty && lty->kind == IRON_TYPE_STRING) {
             iron_strbuf_appendf(sb, "iron_string_equals(&(");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -9321,11 +9344,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                    lty->enu.decl->has_payloads) {
             bool full = enum_eq_reads_payload(fn, instr, lty);
             if (full) iron_strbuf_appendf(sb, "(!%s_eq(", emit_type_to_c(lty, ctx));
-            else iron_strbuf_appendf(sb, "(((");
+            else iron_strbuf_appendf(sb, "((%s", emit_enum_tag_open(lty));
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
-            iron_strbuf_appendf(sb, full ? ", " : ").tag != (");
+            emit_enum_tag_between(sb, ctx, lty, full, "!=");
             emit_expr_to_buf(sb, instr->binop.right, fn, ctx, ctx->current_block_id, 0);
-            iron_strbuf_appendf(sb, full ? "))" : ").tag))");
+            iron_strbuf_appendf(sb, "%s))", full ? "" : emit_enum_tag_close(ctx, lty));
         } else if (lty && lty->kind == IRON_TYPE_STRING) {
             iron_strbuf_appendf(sb, "(!iron_string_equals(&(");
             emit_expr_to_buf(sb, instr->binop.left, fn, ctx, ctx->current_block_id, 0);
@@ -10087,6 +10110,16 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
 
     case IRON_LIR_GET_FIELD: {
         const char *field_c = emit_c_user_member_path(instr->field.field, ctx->arena);
+        if (emit_is_tagless_tag(fn, instr)) {
+            Iron_Type *et = emit_get_value_type(fn, instr->field.object);
+            emit_indent(sb, ind);
+            if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+            emit_val(sb, instr->id);
+            iron_strbuf_appendf(sb, " = %s", emit_enum_tag_open(et));
+            emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
+            iron_strbuf_appendf(sb, "%s;\n", emit_enum_tag_close(ctx, et));
+            break;
+        }
         if (ctx->soa_object_types && (hmgeti(ctx->inline_eligible, instr->field.object) >= 0 ||
             !emit_def_instr(fn, instr->field.object) ||
             emit_def_instr(fn, instr->field.object)->kind != IRON_LIR_GET_INDEX)) {
@@ -16532,10 +16565,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             }
 
             /* Emit .tag */
-            iron_strbuf_appendf(sb, " .tag = %s_TAG_%s", adt_mangled, variant_c);
+            bool tagless = emit_enum_is_tagless(instr->construct.type, NULL, NULL);
+            if (!tagless) iron_strbuf_appendf(sb, " .tag = %s_TAG_%s", adt_mangled, variant_c);
+            else if (adt_ev->payload_count == 0) iron_strbuf_appendf(sb, " 0");
             /* Emit .data.VariantName = { payload... } if any payloads */
             if (payload_count > 0 && adt_ev->payload_count > 0) {
-                iron_strbuf_appendf(sb, ", .data.%s = {", variant_c);
+                iron_strbuf_appendf(sb, "%s .data.%s = {", tagless ? "" : ",", variant_c);
                 for (int pi = 0; pi < payload_count && pi < adt_ev->payload_count; pi++) {
                     if (pi > 0) iron_strbuf_appendf(sb, ", ");
                     else iron_strbuf_appendf(sb, " ");
@@ -17093,8 +17128,9 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         Iron_StrBuf tmp = iron_strbuf_create(32);
                         emit_val(&tmp, part_id);
                         bool adt = part_type->enu.decl && part_type->enu.decl->has_payloads;
-                        iron_strbuf_appendf(&args_sb, "%s_name(%s%s)", emit_type_to_c(part_type, ctx),
-                                            iron_strbuf_get(&tmp), adt ? ".tag" : "");
+                        iron_strbuf_appendf(&args_sb, "%s_name(%s)", emit_type_to_c(part_type, ctx),
+                                            adt ? emit_enum_tag(ctx, part_type, iron_strbuf_get(&tmp))
+                                                : iron_strbuf_get(&tmp));
                         iron_strbuf_free(&tmp);
                         break;
                     }
@@ -17128,8 +17164,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                                 break;
                             case IRON_TYPE_ENUM: {
                                 bool adt = inner->enu.decl && inner->enu.decl->has_payloads;
-                                iron_strbuf_appendf(&args_sb, "%s_name(%s.value%s)", emit_type_to_c(inner, ctx),
-                                                    v, adt ? ".tag" : "");
+                                char *held = (char *)iron_arena_alloc(ctx->arena, strlen(v) + 8, 1);
+                                if (!held) iron_oom_abort("emit_c.c: name of an optional enum");
+                                snprintf(held, strlen(v) + 8, "%s.value", v);
+                                iron_strbuf_appendf(&args_sb, "%s_name(%s)", emit_type_to_c(inner, ctx),
+                                                    adt ? emit_enum_tag(ctx, inner, held) : held);
                                 break;
                             }
                             default:

@@ -25,10 +25,19 @@ def body(name):
 
 
 cell = body("Iron_Tree_cell")
-if "case Iron_Tree_TAG_Empty:" not in cell or "iron_unit_cell(" not in cell:
+# Tree is kept without a tag: its first child says which variant it is.
+if re.search(r"^struct Iron_Tree \{[^}]*\btag;", emitted, re.M):
+    sys.exit("Iron_Tree has a tag")
+if "== Iron_Tree_TAG_Empty && IRON_ZERO_CELL_FITS(Iron_Tree)) return (Iron_Tree *)iron_unit_cell(0);" not in cell:
     sys.exit("Iron_Tree_cell allocates a cell for Tree.Empty")
-if "TAG_Node" in cell:
+if cell.count("iron_unit_cell(") != 1:
     sys.exit("Iron_Tree_cell takes a constant cell for a variant with payloads")
+# Op has many variants without payload, and a tag.
+op = body("Iron_Op_cell")
+if "case Iron_Op_TAG_A0:" not in op or "iron_unit_cell(" not in op:
+    sys.exit("Iron_Op_cell allocates a cell for Op.A0")
+if "TAG_Pair" in op:
+    sys.exit("Iron_Op_cell takes a constant cell for a variant with payloads")
 for name in ("Iron_Tree_free", "Iron_Tree_cell_free", "Iron_Tree_copied"):
     if body(name).count("iron_is_unit_cell(") != 2:
         sys.exit(f"{name} does not look for constant cells in both children")

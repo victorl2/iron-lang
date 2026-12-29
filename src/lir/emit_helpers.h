@@ -794,6 +794,23 @@ void emit_indent(Iron_StrBuf *sb, int level);
 void emit_set_lent_parameters(const IronLIR_Func *fn, EmitCtx *ctx);
 void emit_val(Iron_StrBuf *sb, IronLIR_ValueId id);
 
+/* The enums without a tag (#3480): two variants, one without payload and one
+ * whose payload has a value of the enum itself, `enum Tree { Empty,
+ * Node(Tree, Tree) }`. That value is a pointer to its cell and never null in
+ * a live `Node`, so a null one says `Empty` and the struct holds the payload
+ * alone: a cell of a tree is two words, not three. `*full` is the variant
+ * with the payload, `*field` its first payload of the enum itself. Every
+ * read of a tag goes through emit_enum_tag, and every construction leaves
+ * `.tag` out; code that names the member of such a struct does not compile. */
+bool emit_enum_is_tagless(const Iron_Type *t, int *full, int *field);
+/* The tag of the enum or interface value `lv`, a C lvalue: `lv.tag`, or what
+ * a tagless enum has in its place. In the arena. */
+const char *emit_enum_tag(EmitCtx *ctx, const Iron_Type *t, const char *lv);
+/* What follows a value of enum `t`, written between parentheses after a `(`,
+ * to make its tag: `.tag`, or the test and the closing parenthesis. */
+const char *emit_enum_tag_open(const Iron_Type *t);
+const char *emit_enum_tag_close(EmitCtx *ctx, const Iron_Type *t);
+
 /* The C name of a value: `_v12`, or while a function body is emitted for
  * `ironc build --debug`, the Iron name of the binding it holds (so a
  * debugger shows `total`, not `_v12`). Valid until eight more calls. */
