@@ -326,4 +326,17 @@ if(NOT WIN32)
     set_tests_properties(test_parallel_turns_every_build PROPERTIES
         LABELS "integration;compile-fail"
         PASS_REGULAR_EXPRESSION "parallel_turns_every_build OK")
+    # A parallel `for` whose turns call a function held in a field (#2437):
+    # the ways a turn reaches the function by what the function does, E0380
+    # in every mode, and the programs beside the rule, which a build without
+    # the borrow checker accepts.
+    add_test(
+        NAME test_field_call_turn_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/field_call_turn_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_field_call_turn_matrix PROPERTIES
+        LABELS "integration;compile-fail;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "field_call_turn_matrix OK")
 endif()
