@@ -16,6 +16,7 @@ targets.
 | `hir_to_lir` | `build/tests/fuzz/fuzz_hir_to_lir` | token blob | the above, HIR lowering, HIR to LIR |
 | `check` | `build/tests/fuzz/fuzz_check` | Iron source bytes | analysis as `ironc check` and the language server run it (stdlib prelude, broken buffers included), formatter idempotence |
 | `compress_zstd`, `compress_gzip`, `compress_lz4` | `build/tests/fuzz/fuzz_compress_zstd` (and `_gzip`, `_lz4`) | bytes | the decoders and encoders of the `compress` module: the input as an archive (whole, through a reader in pieces, by lines; the three must agree) and as data (compressed whole and through a writer, read back) |
+| `regex` | `build/tests/fuzz/fuzz_regex` | bytes | the engine of the `regex` module: a pattern and a text; the matches are in order and on character boundaries, and the ways of asking for them agree |
 | `lsp_frame` | `build/tests/fuzz/lsp/fuzz_lsp_frame` | bytes | Content-Length framing |
 | `lsp_json` | `build/tests/fuzz/lsp/fuzz_lsp_json` | bytes | JSON parsing into the arena |
 | `lsp_dispatch` | `build/tests/fuzz/lsp/fuzz_lsp_dispatch` | bytes | method lookup and routing |
@@ -42,6 +43,22 @@ instrumented. For a longer run by hand, with any seed:
 
 ```sh
 build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fixtures
+```
+
+The regex target is built the same way: `regex_fuzz` runs
+`build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
+made from pieces of the syntax with a fixed seed. Every search is made by the
+automaton and by the simulation, which must agree; `regex_fuzz_small` does it
+with an automaton that has almost no memory.
+
+The engine written in Iron (`src/stdlib/regex_engine.iron`, #3396) is compared
+with the one in C on patterns and texts made the same way: the errors and
+their places, the matches, the groups, the matches asked for one at a time,
+and those of the simulation alone. `test_regex_engines` runs 20,000 patterns.
+For more, or another seed:
+
+```sh
+tests/integration/regex/regex_engines.sh build/ironc 1000000 7
 ```
 
 ## The fuzz workflow
@@ -461,3 +478,21 @@ clean under valgrind, and a `NAME.reject.iron` must be rejected by
 is fixed. The nightly `shapes` job in `fuzz.yml` runs 1500 programs from a
 seed that moves with the run number, reduces the failures and writes
 `report.md` to the job summary.
+
+## The asset decoders of raylib
+
+`fuzz_raylib_assets` gives fonts, pictures, sounds and 3D models to the
+loaders of the raylib binding and uses what they return (#1972, #3495). It is
+run by hand, not every night. The files of `tests/raylib/assets/good` are its seeds:
+
+```sh
+cmake -S . -B build-fuzz -G Ninja -DIRON_ENABLE_FUZZING=ON \
+      -DIRON_SYSTEM_COMPILER=ON -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=-O2
+ninja -C build-fuzz fuzz_raylib_assets
+mkdir -p corpus && cp tests/raylib/assets/good/font.ttf corpus
+IRON_FUZZ_ASSET=.ttf build-fuzz/fuzz_raylib_assets corpus -max_len=8192 \
+    -timeout=60 -rss_limit_mb=4096 -malloc_limit_mb=2048 -max_total_time=600
+```
+
+A file it finds goes to `tests/raylib/assets/bad` through `make.py` there,
+where `test_stdlib_raylib_assets` loads it in every run of the suite.

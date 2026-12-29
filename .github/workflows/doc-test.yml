@@ -66,6 +66,9 @@ jobs:
       - name: Check the size and shape of the guide cards
         run: python3 scripts/check_guide_cards.py
 
+      - name: Check that the manual can be cut into its sections
+        run: python3 scripts/split_manual.py --check
+
       - name: Check diagnostic code registry and references
         run: python3 scripts/check_diagnostic_docs.py
 

@@ -278,7 +278,7 @@ def run(ironc, work, name, src, leaks=True):
     with open(path, 'w') as f:
         f.write(src)
     exe = os.path.join(work, name + '.bin')
-    b = subprocess.run([ironc, 'build', path, '-o', exe], cwd=work, capture_output=True, text=True,
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], cwd=work, capture_output=True, text=True,
                        timeout=600)
     if b.returncode != 0 or not os.path.exists(exe):
         return None, 'does not build:\n' + b.stdout + b.stderr

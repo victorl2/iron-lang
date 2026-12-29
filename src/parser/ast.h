@@ -224,6 +224,13 @@ enum {
      * compiler reject a program; an accepted one behaves the same without. */
     IRON_HINT_BORROW   = 1u << 3,
     IRON_HINT_NOBORROW = 1u << 4,
+    /* `//iron:must_end`, in the standard library alone: every value of the
+     * method's object is ended by this method (analyzer/must_end.h). */
+    IRON_HINT_MUST_END = 1u << 5,
+    /* `//iron:lends`, in the standard library alone: the view the method
+     * returns is a view of its receiver, which ends with the next change
+     * of the receiver (analyzer/view_check.c). */
+    IRON_HINT_LENDS    = 1u << 6,
 };
 
 enum {
@@ -278,6 +285,9 @@ typedef struct {
     /* Set by the type checker when some `x.take()` moves a local binding
      * (Iron_MethodCallExpr.moves_binding): the flow check of take_check.c has work to do. */
     bool          has_binding_take;
+    /* What runs before main, including the libraries this one uses. */
+    uint8_t       initializer_caps;
+    bool          initializer_caps_known;
 } Iron_Program;
 
 /* ── Phase 3 NAV-15: sealed-AST contract debug enforcement ───────────────────
@@ -1067,6 +1077,10 @@ typedef struct {
      * is never copied implicitly, and the value of its Ok moves out of it
      * (#2245). The call is lowered as that move, not as a call. */
     bool                result_moves;
+    /* Set by the type checker on `self` where a field of it is named
+     * (`self.x`) or a method is called on it (`self.m()`): not a use of the
+     * object as a whole (E0249 in an `init`, #3241). */
+    bool                names_part;
 } Iron_Ident;
 
 typedef struct {

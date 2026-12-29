@@ -1,0 +1,93 @@
+// A closure made outside a parallel `for` that changes what it captured is
+// one closure for every turn: a turn may not call it or give it to a call,
+// whatever changes the binding and by whatever name the closure is reached
+// (E0208, manual 7.4, #3790). The unmarked loops run closures that change
+// what the turn or the closure made itself.
+object Q {
+    var s: String
+    init() { self.s = "" }
+    func put(k: Int) { self.s = "{k}" }
+}
+func setv(var t: String, k: Int) { t = "{k}" }
+func note(k: Int) { }
+func run(f: func(Int) -> Void, k: Int) { f(k) }
+func wrap(f: func(Int) -> Void) -> func(Int) -> Void {
+    return func(k: Int) { f(k) }
+}
+
+func main() {
+    var n = "start"
+    var q = Q()
+
+    // What the closure does.
+    val assigns = func(k: Int) { n = "{k}" }
+    val calls = func(k: Int) { q.put(k) }
+    val gives = func(k: Int) { setv(n, k) }
+    val inner = func(k: Int) {
+        val g = func() { n = "{k}" }
+        g()
+    }
+    val hands_on = func(k: Int) { run(assigns, k) }
+    val reads = func(k: Int) { note(n.len() + k) }
+    for i in range(4) parallel {
+        assigns(i) // E0208
+        calls(i) // E0208
+        gives(i) // E0208
+        inner(i) // E0208
+        hands_on(i) // E0208
+        reads(i)
+        note(i)
+    }
+
+    // How the turn comes to it.
+    val second = assigns
+    var changed = note
+    changed = assigns
+    val list = [note, assigns]
+    val wrapped = wrap(calls)
+    for i in range(4) parallel {
+        second(i) // E0208
+        changed(i) // E0208
+        list[1](i) // E0208
+        wrapped(i) // E0208
+        run(assigns, i) // E0208
+        val mine = second
+        mine(i) // E0208
+        val lambda = func(k: Int) {
+            second(k) // E0208
+        }
+        lambda(i)
+        for g in list {
+            g(i) // E0208
+        }
+        run(reads, i)
+    }
+
+    // State of the turn's own, and of the closure's own.
+    val own = func(k: Int) {
+        var t = 0
+        val add = func(j: Int) { t += j }
+        val again = add
+        again(k)
+        run(add, k)
+    }
+    for i in range(4) parallel {
+        own(i)
+        var t = 0
+        var p = Q()
+        val add = func(j: Int) {
+            t += j
+            p.put(j)
+        }
+        val again = add
+        again(i)
+        run(add, i)
+        val w = wrap(add)
+        w(i)
+    }
+
+    // Outside a loop, and in a plain one, the closure may be called.
+    assigns(1)
+    for i in range(4) { second(i) }
+    println("{n} {q.s}")
+}

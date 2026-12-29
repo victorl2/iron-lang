@@ -10,6 +10,7 @@
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
 #include "analyzer/take_check.h"
+#include "analyzer/must_end.h"
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
@@ -168,6 +169,11 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
  * alone: its owner releases it at its next analysis or with
  * iron_analysis_thread_release(). */
 static _Thread_local const void *g_analysis_token;
+
+static _Thread_local bool g_diagnostics_only;
+
+void iron_analysis_set_diagnostics_only(bool on) { g_diagnostics_only = on; }
+bool iron_analysis_diagnostics_only(void) { return g_diagnostics_only; }
 
 static void analysis_state_release(void *token) {
     if (g_analysis_token != token) return;
@@ -345,7 +351,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
     iron_generics_check_values(program, arena, diags);
 
     /* Mark functions that take the address of local storage after type checking. */
-    mark_takes_local_addr_pass(program);
+    if (!g_diagnostics_only) mark_takes_local_addr_pass(program);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
@@ -363,6 +369,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Step 3.52: a binding moved by take() is not used again (#1473). */
     iron_take_check(program, arena, diags, cancel_flag);
+
+    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
+     * finish()) is, on every path, and the result is used (#3332). */
+    iron_must_end_check(program, arena, diags, cancel_flag);
 
     /* Step 3.55: lists get new owners only as fresh values (#174). */
     iron_list_ownership_check(program, arena, diags, cancel_flag);
@@ -429,12 +439,13 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * No-op on native. HARD-03: no short-circuit. */
     iron_web_top_level_loader_check(program, arena, diags, target, cancel_flag);
 
-    /* Step 5b: Interface implementor collection — build IfaceRegistry */
-    result.iface_registry = iron_iface_collect(program, arena);
+    if (!g_diagnostics_only) {
+        /* Step 5b: Interface implementor collection — build IfaceRegistry */
+        result.iface_registry = iron_iface_collect(program, arena);
 
-    /* Step 5c: Dead implementor elimination */
-    iron_iface_eliminate_dead(&result.iface_registry, program);
-
+        /* Step 5c: Dead implementor elimination */
+        iron_iface_eliminate_dead(&result.iface_registry, program);
+    }
 
     /* Step 6: Comptime evaluation — replace IRON_NODE_COMPTIME nodes with literals.
      * PRESERVED: comptime on a broken AST is unsafe (const-eval on unresolved

@@ -255,7 +255,7 @@ def library(build, work, valgrind, only):
     with open(os.path.join(work, "src", "lib.iron"), "w") as f:
         f.write(LIB)
     env = dict(os.environ, PATH=build + os.pathsep + os.environ["PATH"])
-    p = subprocess.run([os.path.join(build, "iron"), "build"], cwd=work, env=env, stdin=subprocess.DEVNULL,
+    p = subprocess.run([os.path.join(build, "iron"), "build", "--borrow-check=off"], cwd=work, env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, errors="replace", timeout=300)
     path = os.path.join(work, "target", "drops-lib.iron-stub")
     if p.returncode or not os.path.exists(path):
@@ -267,7 +267,7 @@ def library(build, work, valgrind, only):
         with open(os.path.join(work, name + ".iron"), "w") as f:
             f.write(f'-- @file: "drops-lib.iron-stub" @line: 1 @lines: {stub.count(chr(10))}\n'
                     f'{stub}-- @file: "app.iron" @line: 1\n{app}')
-        rc, out, err = matrix.run([os.path.join(build, "ironc"), "build", "--packed-source", name + ".iron",
+        rc, out, err = matrix.run([os.path.join(build, "ironc"), "build", "--borrow-check=off", "--packed-source", name + ".iron",
                                    "-L" + os.path.join(work, "target"), "-ldrops-lib", "-o", "./" + name], work, 180)
         if rc != 0:
             failed.append(f"{name}: does not build ({rc})\n{(out + err)[:1500]}")

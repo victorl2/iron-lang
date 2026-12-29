@@ -1,0 +1,6 @@
+log 1 main
+log 2 loop 0
+log 3 loop 1
+log 4 loop 2
+log 5 from keep
+log ends 5

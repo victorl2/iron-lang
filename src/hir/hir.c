@@ -47,6 +47,7 @@ IronHIR_Module *iron_hir_module_create(const char *name) {
     mod->arena      = arena;
     mod->next_var_id = 1; /* 0 is IRON_HIR_VAR_INVALID sentinel */
     mod->funcs      = NULL;
+    mod->func_index = iron_name_index_new();
     mod->func_count = 0;
     mod->name_table = NULL;
 
@@ -63,6 +64,7 @@ IronHIR_Module *iron_hir_module_create(const char *name) {
 void iron_hir_module_destroy(IronHIR_Module *mod) {
     if (!mod) return;
     arrfree(mod->funcs);
+    iron_name_index_free(mod->func_index);
     arrfree(mod->name_table);
     Iron_Arena *arena = mod->arena;
     iron_arena_free(arena);
@@ -136,6 +138,28 @@ IronHIR_Func *iron_hir_func_create(IronHIR_Module *mod, const char *name,
 void iron_hir_module_add_func(IronHIR_Module *mod, IronHIR_Func *func) {
     arrput(mod->funcs, func);
     mod->func_count = (int)arrlen(mod->funcs);
+}
+
+/* The functions of a module by name. The index follows the list as it
+ * grows; nothing removes a function from it. */
+static int iron_hir_synced_first(const IronHIR_Module *mod, const char *name) {
+    if (!mod || !mod->func_index || !name) return -1;
+    for (int i = iron_name_index_count(mod->func_index); i < mod->func_count; i++)
+        iron_name_index_add(mod->func_index, mod->funcs[i] ? mod->funcs[i]->name : NULL);
+    return iron_name_index_first(mod->func_index, name);
+}
+
+IronHIR_Func *iron_hir_module_find_func(const IronHIR_Module *mod, const char *name) {
+    int i = iron_hir_synced_first(mod, name);
+    return i >= 0 ? mod->funcs[i] : NULL;
+}
+
+int iron_hir_module_first_func(const IronHIR_Module *mod, const char *name) {
+    return iron_hir_synced_first(mod, name);
+}
+
+int iron_hir_module_next_func(const IronHIR_Module *mod, int i) {
+    return mod && mod->func_index ? iron_name_index_next(mod->func_index, i) : -1;
 }
 
 /* ── Block ───────────────────────────────────────────────────────────────── */

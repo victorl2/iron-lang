@@ -1,5 +1,6 @@
 -- testing.iron -- what `test` blocks use beside `assert`: generated input
--- (#3262) and the laws of an interface checked on samples (#3340).
+-- (#3262), the laws of an interface checked on samples (#3340), and the
+-- regions whose allocations `iron test --allocations` counts (#3270; Region).
 --
 -- Gen: a test that makes a Gen and draws values from it is run by `iron test`
 -- over a fixed set of seeds, and by `iron test --fuzz` over new ones. A
@@ -28,6 +29,10 @@ patch object TestingNative {
     static func list_more(count: Int, goal: Int, min_len: Int, max_len: Int) -> Bool {}
     static func list_end() {}
     static func pick_begin(count: Int) -> Int {}
+    //iron:caps none
+    static func region_begin(name: String) {}
+    //iron:caps none
+    static func region_end(name: String) {}
 }
 
 -- A source of generated values, for a `test` block. Every Gen of a test
@@ -81,6 +86,24 @@ patch object Gen {
         }
         TestingNative.list_end()
         return out
+    }
+}
+
+-- A part of a test, for `iron test --allocations`: it reports what the code
+-- between the two calls allocates, after the first pass or passes. A name
+-- may be passed any number of times, and regions may lie inside each other.
+-- In any other run the two calls do nothing.
+//iron:caps none
+object Region {}
+
+patch object Region {
+    static func begin(name: String) {
+        TestingNative.region_begin(name)
+    }
+
+    -- Ends the region begun last, whose name it repeats.
+    static func end(name: String) {
+        TestingNative.region_end(name)
     }
 }
 

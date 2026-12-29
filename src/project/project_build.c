@@ -925,6 +925,10 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
     snprintf(cache_dir, sizeof(cache_dir), "--borrow-cache-dir=%s/target/.iron-cache/borrow",
              proj_dir);
     path_list_add(args, cache_dir);
+    /* And the results of whole commands (cli/result_cache.h). */
+    snprintf(cache_dir, sizeof(cache_dir), "--result-cache-dir=%s/target/.iron-cache/results",
+             proj_dir);
+    path_list_add(args, cache_dir);
     /* The package's borrow-check contracts (manual 6.9.17): read when the
      * file exists, written by `iron check --update-contracts`. */
     char contract[4200];
@@ -963,6 +967,13 @@ static bool option_takes_value(const char *arg) {
 
 static bool is_link_flag(const char *arg) {
     return arg[0] == '-' && (arg[1] == 'L' || arg[1] == 'l') && arg[2] != '\0';
+}
+
+/* --build-manifest[=FILE], --build-manifest-value=, --check-build-manifest=
+ * (cli/build_manifest.h). */
+static bool is_manifest_flag(const char *arg) {
+    return strncmp(arg, "--build-manifest", 16) == 0 ||
+           strncmp(arg, "--check-build-manifest", 22) == 0;
 }
 
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
@@ -1554,6 +1565,21 @@ int iron_debug_check(const char *self_path) {
     return debugger && dap_ok ? 0 : 1;
 }
 
+/* Whether the C is compiled without optimization: --dev or --no-dev, the
+ * last one given, else `dev` in [build] of iron.toml, which a release or
+ * debug build does not take. */
+static bool dev_build(const IronProject *proj, int argc, char **argv) {
+    int flag = -1;
+    bool other = false;
+    for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (strcmp(argv[i], "--dev") == 0) flag = 1;
+        else if (strcmp(argv[i], "--no-dev") == 0) flag = 0;
+        else if (strcmp(argv[i], "--release") == 0 || strcmp(argv[i], "--debug") == 0) other = true;
+    }
+    if (flag >= 0) return flag == 1;
+    return !other && proj->dev && strcmp(proj->dev, "on") == 0;
+}
+
 static int cmd_build(bool run_after, int argc, char **argv) {
     bool colors = iron_color_init();
 
@@ -1564,21 +1590,22 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* The flags `iron build --help` and `iron run --help` list (manual
      * 10.4); the ones iron does not act on itself go to ironc as given. */
     static const char *const allowed_build[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--dev", "--no-dev", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--emit-c", "--test", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
-        "--borrow-audit", "--format", "--format=", NULL };
+        "--borrow-audit", "--format", "--format=", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
+        "--build-manifest-value", "--check-build-manifest=", "--check-build-manifest", NULL };
     static const char *const allowed_run[] = {
-        "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
+        "--verbose", "--release", "--dev", "--no-dev", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
         "--force-comptime", "--dump-ir-passes", "--report-compression",
         "--report-bounds-checks", "--warn-fusion-break",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
         "--offline", "--ml-backend=", "--ml-backend", "--borrow-audit", NULL };
     static const char *const allowed_debug[] = { "--verbose", "--gdb", "--lldb", NULL };
     if (reject_unknown_args(g_debug_session ? "debug" : run_after ? "run" : "build", argc, argv,
@@ -1594,6 +1621,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     const char *output_override = NULL;   /* -o / --output */
     const char *passthrough[16];
     int passthrough_count = 0;
+    bool manifest_check = false;   /* --check-build-manifest: nothing is built */
     char **run_args = NULL;
     int run_arg_count = 0;
     for (int i = 2; i < argc; i++) {
@@ -1611,8 +1639,18 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         } else if (strcmp(argv[i], "--ml-backend") == 0 || strncmp(argv[i], "--ml-backend=", 13) == 0) {
             /* cmd_project put it in IRON_ML_BACKEND for ironc */
             if (argv[i][12] == '\0') i++;
+        } else if (is_manifest_flag(argv[i])) {
+            /* any number of them: forwarded below, not in passthrough */
+            if (strcmp(argv[i], "--build-manifest-value") == 0 ||
+                strcmp(argv[i], "--check-build-manifest") == 0) {
+                fprintf(stderr, "error: %s takes a value: %s=%s\n", argv[i], argv[i],
+                        argv[i][2] == 'b' ? "NAME=VALUE" : "FILE");
+                return 1;
+            }
+            if (strncmp(argv[i], "--check-", 8) == 0) manifest_check = true;
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&
+                   strcmp(argv[i], "--dev") != 0 && strcmp(argv[i], "--no-dev") != 0 &&
                    strcmp(argv[i], "--debug") != 0 && strcmp(argv[i], "--gdb") != 0 &&
                    strcmp(argv[i], "--lldb") != 0 && strncmp(argv[i], "--target=", 9) != 0 &&
                    strncmp(argv[i], "--borrow-base=", 14) != 0) {
@@ -1776,6 +1814,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         free(proj_dir); free(toml_path); iron_toml_free(proj);
         return 1;
     }
+#ifdef _WIN32
+    /* ironc has no archive path on Windows (invoke_clang_compile_only): it
+     * would link the library as a program, which has no main. */
+    if (is_lib) {
+        iron_print_error(colors, "library packages cannot be built on Windows yet");
+        free(proj_dir); free(toml_path); iron_toml_free(proj);
+        return 1;
+    }
+#endif
     if (cross) {
         char target_sub[4096];
         snprintf(target_sub, sizeof(target_sub), "%s/target/%s", proj_dir, target);
@@ -1866,6 +1913,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
      * native -O2 (and web -Oz -flto) optimization tiers reach the underlying
      * clang -c invocation. Applies to both type=bin and type=lib builds. */
     if (release) path_list_add(&args, "--release");
+    if (dev_build(proj, argc, argv)) path_list_add(&args, "--dev");
     if (debug) path_list_add(&args, "--debug");
     if (!target_cpu) target_cpu = proj->target_cpu;
     if (!simd_mode) simd_mode = proj->simd;
@@ -1886,7 +1934,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* Keep link arguments in user order and let ironc enforce its limit. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
         if (option_takes_value(argv[i])) i++;
-        else if (is_link_flag(argv[i])) path_list_add(&args, argv[i]);
+        else if (is_link_flag(argv[i]) || is_manifest_flag(argv[i])) path_list_add(&args, argv[i]);
     }
     if (target) {
         char tflag[160];
@@ -1914,7 +1962,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 8. Print compiling status */
     char detail[512];
     snprintf(detail, sizeof(detail), "%s v%s", proj->name, proj->version);
-    iron_print_status(colors, "Compiling", detail);
+    iron_print_status(colors, manifest_check ? "Checking" : "Compiling", detail);
 
     /* 9. Time the build and invoke ironc */
     double t_start = get_time_sec();
@@ -1932,7 +1980,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 10. Report result.
      * Phase 94 LIB-04: status line differentiates "release [optimized]" from
      * "dev [unoptimized]" based on whether --release was passed to iron build. */
-    if (ret == 0) {
+    if (ret == 0 && !manifest_check) {
         snprintf(detail, sizeof(detail), "%s [%s] in %.2fs",
                  release ? "release" : "dev",
                  release ? "optimized" : "unoptimized",
@@ -1976,7 +2024,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache",
         "--report-borrow", "--report-borrow=", "--borrow-entry", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-allocs", "--report-allocs=", "--report-panics", "--report-panics=",
@@ -2118,14 +2166,14 @@ static bool defines_main(const char *path) {
  */
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
-        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
-        "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
-        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", NULL };
+        "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
+        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
+        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
      * starts with '-'. */
-    const char *filter = NULL, *fuzz = NULL, *replay = NULL;
+    const char *filter = NULL, *fuzz = NULL, *replay = NULL, *allocations = NULL;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--") == 0) {
             if (i + 1 < argc && !filter) filter = argv[i + 1];
@@ -2140,6 +2188,7 @@ static int cmd_test(int argc, char **argv) {
         if (strcmp(argv[i], "--replay") == 0) { replay = argv[++i]; continue; }
         if (strncmp(argv[i], "--fuzz=", 7) == 0) fuzz = argv[i] + 7;
         if (strncmp(argv[i], "--replay=", 9) == 0) replay = argv[i] + 9;
+        if (strcmp(argv[i], "--allocations") == 0 || strncmp(argv[i], "--allocations=", 14) == 0) allocations = argv[i];
         if ((argv[i][0] != '-' || argv[i][1] == '\0') && !filter) filter = argv[i];
     }
 
@@ -2241,7 +2290,7 @@ static int cmd_test(int argc, char **argv) {
         } else {
             /* Both test runners get the package policy, including every
              * vendor override. Only the combined input has file markers. */
-            char **args = calloc((size_t)borrow_args.count + 13, sizeof(*args));
+            char **args = calloc((size_t)borrow_args.count + 14, sizeof(*args));
             if (!args) {
                 iron_print_error(colors, "out of memory preparing test arguments");
                 ret = 1;
@@ -2253,14 +2302,17 @@ static int cmd_test(int argc, char **argv) {
                 args[n++] = "--package-root";
                 args[n++] = proj_dir;
                 for (int i = 0; i < borrow_args.count; i++) args[n++] = borrow_args.items[i];
+                if (dev_build(proj, argc, argv)) args[n++] = "--dev";
                 int common = n;
                 args[n++] = "--packed-source";
                 if (fuzz) { args[n++] = "--fuzz"; args[n++] = (char *)fuzz; }
                 if (replay) { args[n++] = "--replay"; args[n++] = (char *)replay; }
+                if (allocations) args[n++] = (char *)allocations;
                 if (filter) { args[n++] = "--"; args[n++] = (char *)filter; }
                 ret = spawn_and_wait(ironc, args);
-                /* A program with its own main takes no generated input. */
-                if (has_standalone && !replay) {
+                /* A program with its own main takes no generated input and
+                 * marks no region. */
+                if (has_standalone && !replay && !allocations) {
                     args[2] = dir;
                     args[common] = NULL;
                     int standalone = spawn_and_wait(ironc, args);
@@ -2307,14 +2359,17 @@ void iron_project_ml_env(void) {
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
 static int run_project(const char *cmd, int argc, char **argv) {
-    /* --no-c-cache reaches every ironc this command starts through the
-     * environment (cc_cache.h); build and run also forward the flag. */
+    /* --no-c-cache and --no-cache reach every ironc this command starts
+     * through the environment (cc_cache.h, result_cache.h); build and run
+     * also forward the flag. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
-        if (strcmp(argv[i], "--no-c-cache") != 0) continue;
+        const char *name = strcmp(argv[i], "--no-c-cache") == 0 ? "IRON_NO_C_CACHE"
+                         : strcmp(argv[i], "--no-cache") == 0   ? "IRON_NO_CACHE" : NULL;
+        if (!name) continue;
 #ifdef _WIN32
-        _putenv_s("IRON_NO_C_CACHE", "1");
+        _putenv_s(name, "1");
 #else
-        setenv("IRON_NO_C_CACHE", "1", 1);
+        setenv(name, "1", 1);
 #endif
     }
     /* --offline and --ml-backend likewise (toolchain.h, ml_backend.h):

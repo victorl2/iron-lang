@@ -1,0 +1,1 @@
+error[E0375]: `a` may be freed twice

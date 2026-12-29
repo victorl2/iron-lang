@@ -24,6 +24,7 @@
 #include "analyzer/stdlib_prepend.h"
 #include "diagnostics/diagnostics.h"
 #include "util/arena.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 static char *check_read_file(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -566,6 +567,12 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
                                                 !report_panics)) &&
                               !witness && !why);
     iron_may_request(report_allocs || report_panics);
+    /* IRON_CHECK_EVERY_PASS=1 (internal): run the passes whose results only
+     * code generation and the reports read too, so the parity test can
+     * compare. */
+    const char *every_pass = getenv("IRON_CHECK_EVERY_PASS");
+    iron_analysis_set_diagnostics_only(!report_borrow && !witness && !why &&
+                                       !(every_pass && strcmp(every_pass, "1") == 0));
     iron_borrow_entry_request(report_borrow != 0, opts ? opts->borrow_entry : NULL);
     Iron_AnalyzeResult result = iron_analyze_buffer_for_target(
         source, strlen(source), source_path,
@@ -607,6 +614,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
         free(base_dir);
         iron_may_request(false);
         iron_stdlib_elide_request(false);
+        iron_analysis_set_diagnostics_only(false);
         iron_stdlib_prelude_release();
         return found ? 0 : 1;
     }
@@ -673,6 +681,7 @@ int iron_check(const char *source_path, bool verbose, bool strict_v3,
      * and one last line say that they stop the build. */
     if (exit_code == 0 && iron_warnings_as_errors_count(&diags) > 0) exit_code = 1;
     iron_stdlib_elide_request(false);
+    iron_analysis_set_diagnostics_only(false);
 
     iron_diaglist_free(&diags);
     iron_arena_free(&arena);

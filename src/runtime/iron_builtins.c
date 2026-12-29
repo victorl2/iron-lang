@@ -34,26 +34,6 @@ int64_t Iron_len(Iron_String s) {
     return (int64_t)iron_string_codepoint_count(&s);
 }
 
-/* ── Integer arithmetic builtins ─────────────────────────────────────────── */
-
-int64_t Iron_min(int64_t a, int64_t b) {
-    return a < b ? a : b;
-}
-
-int64_t Iron_max(int64_t a, int64_t b) {
-    return a > b ? a : b;
-}
-
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) {
-    if (val < lo) return lo;
-    if (val > hi) return hi;
-    return val;
-}
-
-int64_t Iron_abs(int64_t val) {
-    return val < 0 ? -val : val;
-}
-
 /* ── assert ──────────────────────────────────────────────────────────────── */
 
 void Iron_assert(bool cond, Iron_String msg) {
@@ -66,6 +46,15 @@ void Iron_assert(bool cond, Iron_String msg) {
         fflush(stderr);
         abort();
     }
+}
+
+#ifdef iron_assert_text_failed
+#undef iron_assert_text_failed
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
+void iron_assert_text_failed(const char *text, size_t len) {
+    Iron_assert(false, iron_string_from_literal(text, len));
+    abort();
 }
 
 /* ── read_file ──────────────────────────────────────────────────────────── */

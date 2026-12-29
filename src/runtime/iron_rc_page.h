@@ -91,6 +91,9 @@ static inline void iron_string_init_on_page(Iron_String *out, char *data, size_t
     memcpy(out->heap._padding + 1, &offset, sizeof(offset));
 }
 
+/* Frees the objects that ended while the globals were released (#2831). */
+void iron_rc_free_ended(void);
+
 static inline void *iron_rc_init_fields(void *block, uint64_t encoded_size, uint64_t weak_count,
                                         void (*drop)(void *)) {
     Iron_RcHeader *header = block;

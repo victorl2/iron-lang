@@ -1,0 +1,19 @@
+-- #3284: one implementation of the method writes the list.
+var G: [Int] = [0, 0, 0, 0]
+interface Step { func run() }
+object Reset impl Step {
+    val k: Int
+    func run() { G[self.k] = 0 }
+}
+object Idle impl Step {
+    val k: Int
+    func run() {}
+}
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        var step: Step = Idle(i)
+        G[i] = i
+        step.run()
+    }
+}
