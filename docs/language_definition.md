@@ -16289,6 +16289,12 @@ pthread_pool_size = 4
 assets = ["assets/sprites.png"]  # files preloaded into the virtual FS
 ```
 
+<!-- unreleased -->
+The web target supports `encoding`, including hex and base64. It cannot
+import `compress`, `crypto`, `http`, `ml`, `mysql`, `net`, `regex` or
+`websocket`. Both `check --target=web` and `build --target=web` reject
+these imports even if the program calls nothing from the module.
+<!-- /unreleased -->
 A web program cannot `await` (`E0501`) and must drive its frame loop from
 `main` with a single canonical `while` loop (`E0700` to `E0703`).
 <!-- unreleased -->

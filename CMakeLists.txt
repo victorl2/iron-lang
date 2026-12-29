@@ -1723,10 +1723,7 @@ if(NOT WIN32)
 
     add_test(
         NAME test_ironc_target_web_smoke
-        # Runs ironc build --target=web on a trivial fixture.
-        # Accepts either outcome: emcc found (banner on stdout) or emcc absent (install one-liner on stderr).
-        # Both prove dispatch reached build_web.c — neither is a parse error.
-        COMMAND /bin/sh -c "echo 'func main() {}' > /tmp/iron_test_target_web.iron && $<TARGET_FILE:ironc> build --target=web /tmp/iron_test_target_web.iron 2>&1 | grep -qE 'using emcc|emcc not found in PATH'"
+        COMMAND bash ${CMAKE_SOURCE_DIR}/tests/integration/web/modules.sh $<TARGET_FILE:ironc>
     )
 endif()
 
