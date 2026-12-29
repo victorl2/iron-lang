@@ -55,9 +55,10 @@ bars and spaces is dropped:
 ```
 
 A marker inside a code fence is an error: mark the whole block from outside.
-The released text may hold a code block other than an `iron` one (the doc
-tests of main would compile that), as the keyword list of manual section 1.3
-does:
+The released text may hold a code block, as the keyword list of manual
+section 1.3 does. An `iron` one is written <code>\`\`\`released iron</code>,
+because the doc tests of main would compile it otherwise; the released view
+shows it as an `iron` block, and the released compiler's doc tests build it:
 
 ````text
 <!-- unreleased -->
