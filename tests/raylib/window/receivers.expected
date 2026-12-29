@@ -1,0 +1,6 @@
+Material.set_texture: 230
+mesh.update_buffer: 0
+draw 0: drawn true, solid true
+draw 1: drawn true, solid true
+draw 2: drawn true, solid false
+draw 3: drawn true, solid false
