@@ -542,7 +542,7 @@ static Val given(Run *r, const Iron_Node *e);
  * get there together (can_meet).
  *
  * What a lock holds is one value for all turns when none of them does more
- * than `M.lock().get()` with it. */
+ * than read it: `M.lock().get()`, or `val g = M.lock()` and `g.get()`. */
 
 static bool same_name(const Lock *a, const Lock *b) {
     return a->path && b->path ? strcmp(a->path, b->path) == 0 : a->obj == b->obj;
@@ -606,7 +606,8 @@ typedef struct {
     const char       *name;
     bool              lock;
     bool              changes;
-    const Iron_Node **asked;    /* stb_ds: the names in `M.lock().get()` */
+    const Iron_Node **asked;    /* stb_ds: the names in `M.lock().get()`, `val g = M.lock()`, `g.get()` */
+    const Iron_Node **guards;   /* stb_ds: the `val`s of guards of it */
     const Iron_Node **met;      /* stb_ds: bodies, read or to be read */
 } UseScan;
 
@@ -643,6 +644,24 @@ static void scan_callee(UseScan *u, const Iron_Node *decl) {
     }
 }
 
+/* The name of the lock in `M.lock()`. */
+static const Iron_Node *lock_taken(const Iron_Node *e) {
+    if (!e || e->kind != IRON_NODE_METHOD_CALL || !is_guard(type_of(e))) return NULL;
+    const Iron_Node *of = without_address(((const Iron_MethodCallExpr *)e)->object);
+    return of && of->kind == IRON_NODE_IDENT ? of : NULL;
+}
+
+static bool names(const UseScan *u, const Iron_Node *e) {
+    const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+    return sym && sym->decl_node == u->decl && sym->name && strcmp(sym->name, u->name) == 0;
+}
+
+static bool among(const Iron_Node *const *set, const Iron_Node *n) {
+    for (ptrdiff_t i = 0; i < arrlen(set); i++)
+        if (set[i] == n) return true;
+    return false;
+}
+
 static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     UseScan *u = v->ctx;
     if (u->changes) return false;
@@ -653,11 +672,16 @@ static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     }
     if (n->kind == IRON_NODE_METHOD_CALL && u->lock) {
         const Iron_MethodCallExpr *get = (const Iron_MethodCallExpr *)n;
-        const Iron_MethodCallExpr *take = get->method && strcmp(get->method, "get") == 0 && get->object &&
-                                                  get->object->kind == IRON_NODE_METHOD_CALL && is_guard(type_of(get->object))
-                                              ? (const Iron_MethodCallExpr *)get->object : NULL;
-        const Iron_Node *of = take ? without_address(take->object) : NULL;
-        if (of && of->kind == IRON_NODE_IDENT) arrput(u->asked, of);
+        const Iron_Node *guard = get->method && strcmp(get->method, "get") == 0 ? without_address(get->object) : NULL;
+        const Iron_Node *of = guard && guard->kind == IRON_NODE_IDENT ? guard : lock_taken(guard);
+        if (of) arrput(u->asked, of);
+    }
+    if (n->kind == IRON_NODE_VAL_DECL && u->lock) {
+        const Iron_Node *of = lock_taken(((const Iron_ValDecl *)n)->init);
+        if (of && names(u, of)) {
+            arrput(u->asked, of);
+            arrput(u->guards, n);
+        }
     }
     if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT) {
         const Iron_Node *callee = iron_borrow_call_target(u->r->table, n);
@@ -674,11 +698,7 @@ static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node *fn = iron_borrow_function_value(n);
     if (fn && fn->kind == IRON_NODE_FUNC_DECL) scan_callee(u, fn);
     if (fn && fn->kind == IRON_NODE_LAMBDA) scan_body(u, fn);
-    if (u->lock && sym->decl_node == u->decl && strcmp(sym->name, u->name) == 0) {
-        bool asked = false;
-        for (ptrdiff_t i = 0; i < arrlen(u->asked) && !asked; i++) asked = u->asked[i] == n;
-        u->changes |= !asked;
-    }
+    if (u->lock && (names(u, n) || among(u->guards, sym->decl_node))) u->changes |= !among(u->asked, n);
     return true;
 }
 
@@ -710,6 +730,7 @@ static bool may_change(Run *r, const Iron_Node *decl, const char *name, bool loc
         else u.changes = true;
     }
     arrfree(u.asked);
+    arrfree(u.guards);
     arrfree(u.met);
     arrput(r->used, ((Used){ decl, name, lock, u.changes }));
     return u.changes;
@@ -963,6 +984,8 @@ static int root_of(Run *r, const Iron_Symbol *sym, const Iron_Type *type) {
                           : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
     o->reach = is_global(d) || is_new(made) || (made && made->kind == IRON_NODE_ARRAY_LIT) ||
                        (made && made->kind == IRON_NODE_RC) ? REACH_SURE : REACH_UNKNOWN;
+    o->lost = arrlen(r->held) > 0 && !stays(r, at);
+    o = &r->objs[at];
     /* A `val` keeps its length: a list that is one cannot grow. */
     const Iron_ValDecl *v = d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
     const Iron_Node *init = v && v->binding_count == 0 ? v->init : NULL;
@@ -1889,6 +1912,15 @@ static bool only_whether(const Run *r, const Write *w) {
     return true;
 }
 
+/* Are there answers with which both turns make their write? Where both
+ * assumed the same, or when a global is written by its name, which is one
+ * place on every way to it: where one assumed no more than the other. (Two
+ * that each assumed something else may never both be right.) */
+static bool both_happen(const Run *r, const Write *a, const Write *b) {
+    if (strcmp(a->path, a->global_name) == 0) return within(a, b) || within(b, a);
+    return within(a, b) && within(b, a) && only_whether(r, a) && only_whether(r, b);
+}
+
 /* The place as the message has it. */
 static const char *shown(Run *r, const char *path) {
     char *s = iron_arena_strdup(r->arena, path, strlen(path));
@@ -1948,7 +1980,7 @@ void iron_borrow_turn_run(const Iron_BorrowSummaries *table, const Iron_ForStmt 
             for (int k = before; k >= 0; k = next[k]) {
                 const Write *o = &r.writes[k];
                 if (o->turn == w->turn || o->global != w->global || strcmp(o->global_name, w->global_name) != 0 ||
-                    !can_meet(o, w) || !within(o, w) || !within(w, o) || !only_whether(&r, o) || !only_whether(&r, w))
+                    !can_meet(o, w) || !both_happen(&r, o, w))
                     continue;
                 bool known = false;
                 for (ptrdiff_t c = 0; c < arrlen(*out); c++)
