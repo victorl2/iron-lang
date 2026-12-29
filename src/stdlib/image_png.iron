@@ -745,7 +745,6 @@ func __png_write(image: Bitmap, level: Int) -> Result[String, ImageError] {
     val raw_bytes = image.height * (bytes + 1)
     if raw_bytes >= 2147000000 { return Result.Err(ImageError.TooLarge(image.width, image.height)) }
     var raw = fill(raw_bytes, UInt8(0))
-    var tries = fill(4 * bytes, UInt8(0))
     if kept == channels and not wide {
         -- The rows of the file are those of the picture.
         val none = fill(bytes, UInt8(0))
@@ -753,8 +752,8 @@ func __png_write(image: Bitmap, level: Int) -> Result[String, ImageError] {
         for y in range(image.height) {
             val to = raw.view_mut().slice(y * (bytes + 1), (y + 1) * (bytes + 1))
             val row = pixels.slice(y * bytes, (y + 1) * bytes)
-            if y == 0 { __png_filter(row, none, to, step, tries.view_mut()) }
-            else { __png_filter(row, pixels.slice((y - 1) * bytes, y * bytes), to, step, tries.view_mut()) }
+            if y == 0 { __png_filter(row, none, to, step) }
+            else { __png_filter(row, pixels.slice((y - 1) * bytes, y * bytes), to, step) }
         }
     } else {
         var lines = fill(2 * bytes, UInt8(0))
@@ -763,7 +762,7 @@ func __png_write(image: Bitmap, level: Int) -> Result[String, ImageError] {
             val at = (y & 1) * bytes
             __png_wire(image.pixels.view().slice(y * stride, (y + 1) * stride), channels, kept, wide, lines.view_mut().slice(at, at + bytes))
             val both = lines.view()
-            __png_filter(both.slice(at, at + bytes), both.slice(bytes - at, 2 * bytes - at), raw.view_mut().slice(y * (bytes + 1), (y + 1) * (bytes + 1)), step, tries.view_mut())
+            __png_filter(both.slice(at, at + bytes), both.slice(bytes - at, 2 * bytes - at), raw.view_mut().slice(y * (bytes + 1), (y + 1) * (bytes + 1)), step)
         }
     }
     val room = __flate_zlib_bound(raw_bytes)
@@ -865,50 +864,88 @@ func __png_drop_alpha(src: Bytes, dst: ViewMut[UInt8]) {
 
 -- Writes `row` filtered into `out`, after the byte that names the filter:
 -- the one that gives the least sum of the sizes of the differences, taken
--- as numbers from -128 to 127. `tries` is as long as four rows.
-func __png_filter(row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int, tries: ViewMut[UInt8]) {
-    val n = row.len()
-    var kind = 0
-    var least = __png_sizes(row)
-    for k in range(4) {
-        val made = tries.slice(k * n, (k + 1) * n)
-        __png_apply(k + 1, row, above, made, step)
-        val sum = __png_sizes(made.as_view())
-        if sum < least {
-            least = sum
-            kind = k + 1
-        }
-    }
+-- as numbers from -128 to 127.
+func __png_filter(row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int) {
+    val kind = __png_choose(row, above, step)
     out[0] = UInt8(kind & 7)
-    if kind == 0 { out.slice(1, n + 1).copy_from(row) }
-    else { out.slice(1, n + 1).copy_from(tries.as_view().slice((kind - 1) * n, kind * n)) }
+    __png_apply(kind, row, above, out.slice(1, row.len() + 1), step)
 }
 
--- The sum of the distances of the bytes from 0, the short way round.
+func __png_size(difference: Int) -> Int {
+    return min(difference & 255, 256 - (difference & 255))
+}
+
+-- The sums of all the filters are made in one pass, and only the filter that
+-- is chosen is written. The guess of the last one is explained at
+-- __png_apply.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __png_sizes(row: Bytes) -> Int {
+func __png_choose(row: Bytes, above: Bytes, step: Int) -> Int {
     val n = row.len()
-    var total = 0
+    val up = above.slice(0, n)
+    var total: [Int; 5] = [0, 0, 0, 0, 0]
+    val none = Simd[UInt8, 32].zero()
     var i = 0
-    while i <= n - 32 {
+    while i < n {
+        if i < step or i > n - 32 {
+            val x = Int(row[i])
+            val a = __png_before(row, i - step)
+            val b = Int(up[i])
+            total[0] += __png_size(x)
+            total[1] += __png_size(x - a)
+            total[2] += __png_size(x - b)
+            total[3] += __png_size(x - ((a + b) >> 1))
+            total[4] += __png_size(x - __png_paeth(a, b, __png_before(up, i - step)))
+            i += 1
+            continue
+        }
         -- 128 blocks add at most 2 * 128 to a lane each.
-        var sums = Simd[UInt16, 16].splat(0)
+        var s0 = Simd[UInt16, 16].splat(0)
+        var s1 = s0
+        var s2 = s0
+        var s3 = s0
+        var s4 = s0
         var turns = 0
         while turns < 128 and i <= n - 32 {
-            val v = Simd[UInt8, 32].load(row, i)
-            val size = v.min(Simd[UInt8, 32].splat(0) - v).bitcast[Simd[UInt16, 16]]()
-            sums = sums + (size & 255) + (size >> 8)
+            val here = row.slice(i - step, i + 32)
+            val over = up.slice(i - step, i + 32)
+            val x = Simd[UInt8, 32].load(here, step)
+            val a = Simd[UInt8, 32].load(here, 0)
+            val b = Simd[UInt8, 32].load(over, step)
+            val c = Simd[UInt8, 32].load(over, 0)
+            val a_over = a.sub_sat(c)
+            val b_over = b.sub_sat(c)
+            val pa = b_over | c.sub_sat(b)
+            val pb = a_over | c.sub_sat(a)
+            val pc = ((b_over == 0) ^ (a_over == 0)).select(pa.max(pb) - pa.min(pb), pa.add_sat(pb))
+            val least = pa.min(pb).min(pc)
+            val d1 = x - a
+            val d2 = x - b
+            val d3 = x - ((a & b) + ((a ^ b) >> 1))
+            val d4 = x - (pa == least).select(a, (pb == least).select(b, c))
+            val z0 = x.min(none - x).bitcast[Simd[UInt16, 16]]()
+            val z1 = d1.min(none - d1).bitcast[Simd[UInt16, 16]]()
+            val z2 = d2.min(none - d2).bitcast[Simd[UInt16, 16]]()
+            val z3 = d3.min(none - d3).bitcast[Simd[UInt16, 16]]()
+            val z4 = d4.min(none - d4).bitcast[Simd[UInt16, 16]]()
+            s0 = s0 + (z0 & 255) + (z0 >> 8)
+            s1 = s1 + (z1 & 255) + (z1 >> 8)
+            s2 = s2 + (z2 & 255) + (z2 >> 8)
+            s3 = s3 + (z3 & 255) + (z3 >> 8)
+            s4 = s4 + (z4 & 255) + (z4 >> 8)
             i += 32
             turns += 1
         }
-        val pairs = sums.bitcast[Simd[UInt32, 8]]()
-        total += Int(((pairs & 65535) + (pairs >> 16)).reduce_add())
+        total[0] += Int(s0.convert[Simd[UInt32, 16]]().reduce_add())
+        total[1] += Int(s1.convert[Simd[UInt32, 16]]().reduce_add())
+        total[2] += Int(s2.convert[Simd[UInt32, 16]]().reduce_add())
+        total[3] += Int(s3.convert[Simd[UInt32, 16]]().reduce_add())
+        total[4] += Int(s4.convert[Simd[UInt32, 16]]().reduce_add())
     }
-    while i < n {
-        total += min(Int(row[i]), 256 - Int(row[i]))
-        i += 1
+    var kind = 0
+    for k in range(4) {
+        if total[k + 1] < total[kind] { kind = k + 1 }
     }
-    return total
+    return kind
 }
 
 //iron:inline
@@ -917,7 +954,7 @@ func __png_before(row: Bytes, i: Int) -> Int {
     return Int(row[i])
 }
 
--- The differences of `row` from what the filter `kind` guesses, 1 to 4.
+-- The differences of `row` from what the filter `kind` guesses.
 --
 -- For the last one: the distance of the guess to the corner is the sum of
 -- the other two where left and above lie on the same side of the corner,
@@ -926,6 +963,10 @@ func __png_before(row: Bytes, i: Int) -> Int {
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __png_apply(kind: Int, row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int) {
     val n = row.len()
+    if kind == 0 {
+        out.copy_from(row)
+        return
+    }
     val up = above.slice(0, n)
     var i = 0
     while i < n {
