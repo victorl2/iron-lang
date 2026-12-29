@@ -1061,6 +1061,10 @@ typedef struct {
      * is never copied implicitly, and the value of its Ok moves out of it
      * (#2245). The call is lowered as that move, not as a call. */
     bool                result_moves;
+    /* Set by the type checker on `self` where a field of it is named
+     * (`self.x`) or a method is called on it (`self.m()`): not a use of the
+     * object as a whole (E0249 in an `init`, #3241). */
+    bool                names_part;
 } Iron_Ident;
 
 typedef struct {

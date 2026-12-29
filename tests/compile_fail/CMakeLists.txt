@@ -68,6 +68,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_var_param_optional_place PROPERTIES
         LABELS "integration;compile-fail")
+    # `self` as a whole in an `init` before every field is assigned (#3241):
+    # the marked error on each marked line of the init_partial_self*
+    # fixtures and nothing else, in every mode.
+    add_test(
+        NAME test_init_partial_self_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc init_partial_self
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_init_partial_self_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # `rows.get(i)` on a list of lists is the element `rows[i]` (#1982):
     # the marked error on each marked line of list_get_shapes.iron and
     # nothing else, in every mode.
