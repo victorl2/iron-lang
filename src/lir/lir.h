@@ -4,6 +4,7 @@
 #include "diagnostics/diagnostics.h"
 #include "analyzer/types.h"
 #include "util/arena.h"
+#include "util/name_index.h"
 #include "parser/ast.h"
 #include "vendor/stb_ds.h"
 #include <stdbool.h>
@@ -1120,6 +1121,7 @@ struct IronLIR_Module {
 
     IronLIR_Func      **funcs;         /* stb_ds array */
     int                func_count;
+    Iron_NameIndex    *func_index;     /* iron_lir_module_find_func */
 
     /* Module globals (2026-07 remediation): declaration-order, arena-owned.
      * NULL/0 when no top-level binding is referenced (iron_lir_module_create
@@ -1187,6 +1189,16 @@ void           iron_lir_func_destroy(IronLIR_Func *fn);
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,
                                     Iron_Type *return_type);
+
+/* The first function of the name in the order of `funcs`, or NULL. */
+IronLIR_Func *iron_lir_module_find_func(const IronLIR_Module *mod, const char *name);
+/* All of them, for a caller that wants another than the first:
+ *     for (int i = iron_lir_module_first_func(mod, name); i >= 0;
+ *          i = iron_lir_module_next_func(mod, i)) ... mod->funcs[i] ... */
+int iron_lir_module_first_func(const IronLIR_Module *mod, const char *name);
+int iron_lir_module_next_func(const IronLIR_Module *mod, int i);
+/* After functions were taken out of `funcs`. */
+void iron_lir_module_funcs_removed(IronLIR_Module *mod);
 
 IronLIR_Block  *iron_lir_block_create(IronLIR_Func *func, const char *label);
 
