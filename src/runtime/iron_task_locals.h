@@ -141,6 +141,14 @@ static inline void iron_foreign_leave(void) {
         iron_foreign_enter(&iron_block_site);                   \
     } while (0)
 
+/* The rest of the function around it may sleep in the system, and waits for
+ * nothing that another task does. Written without a semicolon, so that it is
+ * nothing at all in other builds. */
+static inline void iron_block_scope_end(const char *unused) { (void)unused; iron_foreign_leave(); }
+#define IRON_MAY_BLOCK                                                              \
+    __attribute__((cleanup(iron_block_scope_end), unused)) const char iron_block_scope = 0; \
+    IRON_FOREIGN_ENTER();
+
 /* The C library declares that the address of errno never changes, so the
  * compiler may keep it over a wait, after which the task can be on another OS
  * thread. This asks each time. */

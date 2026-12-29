@@ -845,6 +845,15 @@ static Iron_NetError iron_net_wait_error(int rc) {
 
 /* ── Iron_Net_tcp_listen_result equivalent ───────────────────────────── */
 
+#ifdef IRON_TASKS_VIRTUAL
+/* A lookup may ask a server and wait for it, without a descriptor to watch. */
+static int net_getaddrinfo(const char *host, const char *service, const struct addrinfo *hints, struct addrinfo **out) {
+    IRON_MAY_BLOCK
+    return getaddrinfo(host, service, hints, out);
+}
+#define getaddrinfo net_getaddrinfo
+#endif
+
 /* Build a service string from an integer port so getaddrinfo(AI_NUMERICSERV)
  * can resolve it without DNS. */
 static void port_to_service(int64_t port, char *out, size_t cap) {
