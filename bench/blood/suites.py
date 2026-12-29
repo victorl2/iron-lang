@@ -24,6 +24,7 @@ _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
+_CSV = (IRON_SAFE, ["src/stdlib/csv.iron"])
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
@@ -39,6 +40,8 @@ HOT_PATHS = {
     "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     "jpeg-420-decode": _JPEG, "jpeg-444-decode": _JPEG, "jpeg-420-encode": _JPEG, "jpeg-444-encode": _JPEG,
     **{f"sched-{row}": _THREADS_C for row in ("s1", "s2", "s3", "s4", "s5", "s6", "r1", "r2", "r3", "r4", "steady")},
+    **{f"csv-{mode}-{name}": _CSV for mode in ("parse", "fnv", "sum", "count")
+       for name in ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")},
 }
 
 
@@ -133,6 +136,25 @@ def sched_workload(row, title, argument, caveats=()):
         caveats=caveats)
 
 
+CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
+CSV_FILES = ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")
+
+
+def csv_workload(mode, name):
+    file = f"data/csv/{name}.csv"
+    if mode == "count":
+        return workload(f"csv-count-{name}", f"Records and columns of {name}.csv", [file], {
+            "rust-csv-cli": ["bin/csv_rust_cli", "count", file],
+            "bcsv": ["bin/bcsv", "count", file],
+            "iron-count": ["bin/iron_csv_count", file],
+        }, caveats=["Iron's program does this one job; the others are general tools"])
+    return workload(f"csv-{mode}-{name}", CSV_TITLES[mode].format(name + ".csv"), [file], {
+        "rust-csv-core": ["bin/csv_rust_core", file, mode, "0", "10"],
+        "blood-fold": ["bin/csv_blood_fold", file, mode, "0", "10", "--lazy"],
+        "iron-fold": ["bin/iron_csv_fold", file, mode, "10"],
+    }, 10, ["The time includes reading the file once"])
+
+
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
 FIXED_PATTERN = "Iron's program compiles the pattern when it starts, as the reference does, but the pattern is a constant and there are no options"
 JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
@@ -201,6 +223,18 @@ SUITES = {
                 "iron": ["bin/iron_json_stream", f"data/{name}.json", str(iters)],
             }, iters) for name, iters in JSON_DOCUMENTS
         ],
+    },
+    "csv": {
+        "title": "Reading CSV",
+        "programs": {
+            "rust-csv-core": program("csv-core", "reference", "Rust", "csv_rust_core", "cargo build --release (thin LTO, {cpu})"),
+            "blood-fold": blood("Blood fold_all", "csv_blood_fold", "--release --lto=thin"),
+            "iron-fold": iron("iron_csv_fold"),
+            "rust-csv-cli": program("csv crate", "reference", "Rust", "csv_rust_cli", "cargo build --release (thin LTO, {cpu})"),
+            "bcsv": blood("bcsv", "bcsv", "--release --lto=thin"),
+            "iron-count": iron("iron_csv_count"),
+        },
+        "workloads": [csv_workload(mode, name) for mode in ("parse", "fnv", "sum", "count") for name in CSV_FILES],
     },
     "json-typed": {
         "title": "Reading JSON into objects",

@@ -133,7 +133,8 @@ def describe(program, build):
     elif program["language"] == "Blood":
         version, compiler = versions["blood"], versions["blood"]
     else:
-        version, compiler = versions[library], None if prebuilt else versions["c"]
+        built_by = versions["rust" if program["language"] == "Rust" else "c"]
+        version, compiler = versions[library], None if prebuilt else built_by
     cpu = build["iron_cpu"] if by_iron else build["cpu"]
     return {**program, "version": version, "compiler": compiler,
             "flags": program["flags"].format(cpu=cpu, march=build["march"]),
