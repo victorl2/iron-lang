@@ -492,6 +492,31 @@ void test_float_literal(void) {
     arrfree(toks);
 }
 
+void test_decimal_exponents(void) {
+    Iron_Token *toks = lex("1e-9 2.5E+10 3e0-4 0x1e");
+    const char *forms[] = {"1e-9", "2.5E+10", "3e0"};
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(IRON_TOK_FLOAT, toks[i].kind);
+        TEST_ASSERT_EQUAL_STRING(forms[i], toks[i].value);
+    }
+    TEST_ASSERT_EQUAL(IRON_TOK_MINUS, toks[3].kind);
+    TEST_ASSERT_EQUAL(IRON_TOK_INTEGER, toks[4].kind);
+    TEST_ASSERT_EQUAL(IRON_TOK_INTEGER, toks[5].kind);
+    TEST_ASSERT_EQUAL(IRON_TOK_EOF, toks[6].kind);
+    TEST_ASSERT_EQUAL(0, diags.error_count);
+    arrfree(toks);
+}
+
+void test_invalid_exponents(void) {
+    Iron_Token *toks = lex("1e 2E+ 3.0e- 1e_2 1e2E3 1e2x 1e2_3");
+    TEST_ASSERT_EQUAL(7, diags.error_count);
+    for (int i = 0; i < 7; i++) {
+        TEST_ASSERT_EQUAL(IRON_TOK_ERROR, toks[i].kind);
+        TEST_ASSERT_EQUAL(IRON_ERR_INVALID_NUMBER, diags.items[i].code);
+    }
+    arrfree(toks);
+}
+
 void test_string_literal(void) {
     Iron_Token *toks = lex("\"hello\"");
     TEST_ASSERT_EQUAL(IRON_TOK_STRING, toks[0].kind);
@@ -900,6 +925,8 @@ int main(void) {
 
     RUN_TEST(test_integer_literal);
     RUN_TEST(test_float_literal);
+    RUN_TEST(test_decimal_exponents);
+    RUN_TEST(test_invalid_exponents);
     RUN_TEST(test_string_literal);
     RUN_TEST(test_interpolated_string);
     RUN_TEST(test_interp_nested_string_does_not_end_outer);
