@@ -52,6 +52,9 @@ no page 9
 
 - `Channel[Int](8)` holds up to 8 values. `send` waits while it is full, `recv` while it is empty.
 - There is no `close`, no `select` and no receive that does not wait. Tell each reader to stop with a value that means "end".
+<!-- unreleased -->
+- To stop a reader from outside, start it in a `TaskGroup` and let it use `recv_or_stop()`: [cancellation](cancellation.md).
+<!-- /unreleased -->
 - `recv` moves the value out. Send a list with `ch.send(xs.copy())` or `ch.send(xs.take())`.
 
 A worker pool:

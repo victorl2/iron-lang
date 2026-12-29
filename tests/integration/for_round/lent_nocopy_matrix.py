@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A call that is lent the variable of a loop by value never reads an object
 declared `nocopy` as it was before a change in place, wherever the element
-of the loop is by then (#3042).
+of the loop is by then (#3042), also through a view (#3105).
 
 A value that holds an object declared `nocopy` is given to a by-value
 parameter as the bytes it had, and the object is recorded for the call where
@@ -54,11 +54,17 @@ otherwise.
           of the element after it was replaced (`new`); `release` replaces
           the element itself under the call, and `renew` (where that runs)
           then changes what came in its place
+  through absent for the loops above; the same loop over a view of the
+          array (#3105): made in the header (`view`), held in a `val`
+          (`held`), given to a function (`given`). Such a loop reads each
+          element where it is, so the round leaves the loop after the call
 
   lent_nocopy_matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING]
-                        [--stride N] [--valgrind] [--expect-stale]
+                        [--stride N] [--start N] [--valgrind]
+                        [--expect-stale]
 
-The options are those of nocopy_matrix.py.
+The options are those of nocopy_matrix.py; `--start` names the first program
+of a stride, so that parts of the matrix run side by side.
 """
 import itertools
 import os
@@ -250,12 +256,13 @@ OWN_TYPE = ('field', 'fieldnumber', 'fieldrecv', 'fieldcallee', 'fieldvec', 'eac
 CONTS = ('list', 'rows', 'array', 'bvec')
 
 
-def outlives(kind, cont):
+def outlives(kind, cont, through='name'):
     """Whether the callee goes on with the object the loop keeps when the
     element is replaced under the call: where nothing guarded its release
-    before the call recorded it (#3106)."""
+    before the call recorded it (#3106). A loop over a view that is held
+    or was given guards no more of a list than of an array."""
     return (kind in ('fieldrecv', 'barerecv', 'fieldnumber') or
-            (kind in ('fieldcallee', 'barecallee') and cont in ('array', 'bvec')))
+            (kind in ('fieldcallee', 'barecallee') and (cont in ('array', 'bvec') or through in ('held', 'given'))))
 
 
 LOCS = ('global', 'self', 'shared', 'elem', 'column', 'param', 'inlist', 'inarray')
@@ -263,7 +270,7 @@ BEFORES = ('none', 'reverse', 'insert', 'remove', 'grow', 'replace', 'object')
 TARGETS = ('own', 'other', 'new', 'release', 'renew')
 
 
-def program(kind, cont, loc, before, target):
+def program(kind, cont, loc, before, target, through='name'):
     decl, ety, pty, lent, rd, change, truth, swap = KINDS[kind]
     optel = kind in OPTIONAL
     ty = ety + '?' if optel else ety
@@ -307,7 +314,7 @@ def program(kind, cont, loc, before, target):
     # A removed element leaves one: only the round of the second one runs
     # the change and the call.
     when = 'x.n == 2' if before == 'remove' else 'x.n == 1'
-    gone = target in ('release', 'renew') and outlives(kind, cont)
+    gone = target in ('release', 'renew') and outlives(kind, cont, through)
     call = f'use({lent}, func() {{ {act} }})'
     if kind.endswith('recv'):
         call = f'{lent}.ask(func() {{ {act} }})'
@@ -322,6 +329,10 @@ def program(kind, cont, loc, before, target):
     if before in ('replace', 'object') or gone:
         inner = inner.replace('                val id', '                val was = truth0\n                val id')
         inner = inner.replace(f'                {first}', f'                val truth0 = truth(x.n)\n                {first}', 1)
+    if through != 'name':
+        # (the view reads its elements where they are: a later round may
+        # read the same one again once they changed places)
+        inner = inner[:-len('            }')] + '                break\n            }'
     if optel:
         inner = 'if x != null { ' + inner + ' }'
     head, tail = (f'{here}.forEach(func(x: {ty})', '})') if kind in STAGES else (f'for x in {here}', '}')
@@ -329,6 +340,14 @@ def program(kind, cont, loc, before, target):
             {inner}
         {tail}
 '''
+    given = ''
+    if through == 'view':
+        loop = loop.replace(f'for x in {here}', f'for x in {here}.view()')
+    elif through == 'held':
+        loop = f'        val v = {here}.view()\n' + loop.replace(f'for x in {here}', 'for x in v')
+    elif through == 'given':
+        given = f'func look(v: View[{ty}]) {{\n' + loop.replace(f'for x in {here}', 'for x in v') + '}\n'
+        loop = f'        look({here}.view())\n'
     if loc == 'inlist':
         loop = f'        for o in gs {{\n{loop}        }}\n'
     if loc == 'inarray':
@@ -361,7 +380,7 @@ var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holde
     {act if kind.endswith('callee') else 'f()'}
     return {rd}
 }}
-{f"func runp(var xs: {cty}) {{{chr(10)}{loop}}}{chr(10)}" if loc == 'param' else ''}func main() {{
+{given}{f"func runp(var xs: {cty}) {{{chr(10)}{loop}}}{chr(10)}" if loc == 'param' else ''}func main() {{
     if true {{
 {run}    }}
     println("end")
@@ -369,7 +388,7 @@ var gs: [Holder{', layout: soa' if loc == 'column' else ''}] = [Holder(0), Holde
 '''
 
 
-def expected(kind, cont, loc, before, target):
+def expected(kind, cont, loc, before, target, through='name'):
     if kind == 'drop' and before in ('replace', 'object'):
         return 'guarded'        # the round keeps an object with a `drop` block (#2398)
     if kind == 'drop' and before == 'remove' and loc in ('inlist', 'inarray'):
@@ -385,40 +404,61 @@ def expected(kind, cont, loc, before, target):
     if kind in STAGES and before in ('replace', 'object'):
         return 'stop'           # the function of the stage is lent the element
     if target in ('release', 'renew'):
-        return 'ok' if outlives(kind, cont) else 'stop'
+        return 'ok' if outlives(kind, cont, through) else 'stop'
     if target == 'own':
         return 'ok' if before in ('replace', 'object') else 'stop'
     return 'ok'
 
 
+def allowed(kind, cont, loc, before, target, through='name'):
+    if cont == 'list' and before != 'none' and (kind in STAGES or through != 'name'):
+        return False        # what a stage over a list lends is the element
+    if cont == 'rows' and (kind not in ('direct', 'part', 'field', 'fieldrecv', 'bare') or loc == 'column' or
+                           through != 'name'):
+        return False
+    if before in ('insert', 'remove') and cont != 'bvec':
+        return False
+    if loc == 'column' and kind not in ('direct', 'part', 'eachpart'):
+        return False
+    if before == 'grow' and loc not in ('elem', 'column'):
+        return False
+    if before == 'object' and (KINDS[kind][7] is None):
+        return False
+    if target == 'renew' and (before != 'none' or not outlives(kind, cont, through)):
+        return False
+    if target == 'new' and before not in ('replace', 'object'):
+        return False
+    if before == 'remove' and target == 'other':
+        return False        # it is gone
+    if before == 'object' and target == 'own':
+        return False        # what is there is the new object
+    if before in ('replace', 'object') and target == 'release':
+        return False
+    return True
+
+
 def combos():
+    yield from by_name()
+    yield from by_view()
+
+
+def by_view():
+    """The same through a view: of the array in the header of the loop, held
+    in a `val`, given to a function."""
+    for c in itertools.product(KINDS, CONTS, LOCS, BEFORES, TARGETS, ('view', 'held', 'given')):
+        kind, cont, loc, before, target, through = c
+        if kind in STAGES or not allowed(kind, cont, loc, before, target, through):
+            continue
+        if loc == 'shared' and through != 'given':
+            continue        # a view behind a handle is refused (E0370)
+        yield c
+
+
+def by_name():
     for c in itertools.product(KINDS, CONTS, LOCS, BEFORES, TARGETS):
         kind, cont, loc, before, target = c
-        if cont == 'list' and before != 'none' and kind in STAGES:
-            continue        # what a stage over a list lends is the element
-        if cont == 'rows' and kind not in ('direct', 'part', 'field', 'fieldrecv', 'bare'):
-            continue
-        if cont == 'rows' and loc == 'column':
-            continue
-        if before in ('insert', 'remove') and cont != 'bvec':
-            continue
-        if loc == 'column' and kind not in ('direct', 'part', 'eachpart'):
-            continue
-        if before == 'grow' and loc not in ('elem', 'column'):
-            continue
-        if before == 'object' and (KINDS[kind][7] is None):
-            continue
-        if target == 'renew' and (before != 'none' or not outlives(kind, cont)):
-            continue
-        if target == 'new' and before not in ('replace', 'object'):
-            continue
-        if before == 'remove' and target == 'other':
-            continue        # it is gone
-        if before == 'object' and target == 'own':
-            continue        # what is there is the new object
-        if before in ('replace', 'object') and target == 'release':
-            continue
-        yield c
+        if allowed(*c):
+            yield c
 
 
 def classify(out, err, rc):
@@ -440,11 +480,12 @@ def main():
     ironc, work = args[0], args[1]
     jobs = int(args[args.index('-j') + 1]) if '-j' in args else 4
     stride = int(args[args.index('--stride') + 1]) if '--stride' in args else 1
+    start = int(args[args.index('--start') + 1]) if '--start' in args else 0
     only = args[args.index('--only') + 1] if '--only' in args else ''
     valgrind = '--valgrind' in args
     expect_stale = '--expect-stale' in args
-    cases = [('_'.join(c), program(*c), expected(*c)) for c in combos()][::stride]
-    cases = [c for c in cases if only in c[0]]
+    cases = [('_'.join(c), program(*c), expected(*c)) for c in combos()]
+    cases = [c for c in cases if only in c[0]][start::stride]
     if '--list' in args:
         for name, _, want in cases:
             print(name, want)

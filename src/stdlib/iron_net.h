@@ -337,6 +337,22 @@ Iron_String      Iron_ipv4addr_format(Iron_IPv4Addr a);
 Iron_String      Iron_ipv6addr_format(Iron_IPv6Addr a);
 Iron_List_Iron_Address Iron_net__lookup_host(Iron_String name, int64_t timeout);
 
+/* NetPoller (#3609). A handle is a heap object in an int64, owned by
+ * NetPollerCore of net.iron, whose drop calls free. A socket is given by
+ * the fields of its value; `interest` is 1 (read), 2 (write), both or 0. */
+int64_t           Iron_netpollernative_open(void);
+int64_t           Iron_netpollernative_add(int64_t h, int64_t fd, int64_t stamp, int64_t token,
+                                           int64_t interest);
+int64_t           Iron_netpollernative_change(int64_t h, int64_t fd, int64_t stamp,
+                                              int64_t interest);
+void              Iron_netpollernative_remove(int64_t h, int64_t fd, int64_t stamp);
+/* Token and readiness of each ready socket, one after the other. */
+Iron_List_int64_t Iron_netpollernative_wait(int64_t h, int64_t timeout);
+void              Iron_netpollernative_wake(int64_t h);
+void              Iron_netpollernative_close(int64_t h);
+void              Iron_netpollernative_free(int64_t h);
+int64_t           Iron_netpollernative_count(int64_t h);
+
 /* The last error of this thread. `kind` is the NetError variant (see
  * Iron_net__error_kind in iron_net.c), 0 for none, -1 for the end of the
  * stream on a read. `errno` is the system's error number or, for a name

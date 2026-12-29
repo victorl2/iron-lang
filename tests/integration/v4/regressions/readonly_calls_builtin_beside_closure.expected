@@ -1,0 +1,4 @@
+drop connection 1, a name long enough for the heap
+71
+12
+drop connection 1, a name long enough for the heap
