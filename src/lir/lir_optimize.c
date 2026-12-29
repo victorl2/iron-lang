@@ -11819,7 +11819,7 @@ static const Iron_Type *view_pin_place_type(const Iron_Type *t) {
     return t;
 }
 
-static bool view_pin_params_overlap(IronLIR_Func *fn) {
+static bool view_pin_params_overlap(IronLIR_Module *module, IronLIR_Func *fn) {
     const Iron_ObjectDecl *open[VP_TYPES];
     for (int i = 0; i < fn->param_count; i++) {
         const Iron_Type *given = fn->params[i].type;
@@ -11833,7 +11833,9 @@ static bool view_pin_params_overlap(IronLIR_Func *fn) {
         const Iron_Type *b = view_pin_place_type(given);
         /* (A writable view gives its elements other values and grows no list.) */
         if (b && b->kind == IRON_TYPE_VIEW) b = b->view.elem;
-        if (!changes || (b && (iron_type_is_numeric(b) || b->kind == IRON_TYPE_BOOL))) continue;
+        /* (Nor does an object of numbers hold what a view reads: no change
+         * of it frees or moves anything.) */
+        if (!changes || (b && iron_lir_only_numbers(module, b))) continue;
         for (int k = 0; k < fn->param_count; k++) {
             if (k == i) continue;
             const Iron_Type *a = view_pin_place_type(fn->params[k].type);
@@ -12234,7 +12236,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
         }
         if (!shared) shared = iron_lir_viewed_change_compute(module);
         if (!funcs) funcs = view_pin_functions(module, shared);
-        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0 || view_pin_params_overlap(fn);
+        bool by_value = (shget(funcs, fn->name) & VP_VALUE) != 0 || view_pin_params_overlap(module, fn);
         /* The instructions a view is pinned over, each with the views that
          * are read after it. */
         struct { IronLIR_Instr *key; uint64_t *value; } *over = NULL;
