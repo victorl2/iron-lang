@@ -113,11 +113,11 @@ unsigned iron_simd_cpu_features(void) {
 /* A request for zero bytes gets one: malloc(0) may return NULL and
  * realloc(p, 0) may free p and return NULL, which every caller reads as
  * out of memory (a list of an object with no fields aborted on push). */
-void  *iron_mem_alloc(size_t size)                        { return malloc(size ? size : 1); }
-void  *iron_mem_calloc(size_t count, size_t size)         { return calloc(count ? count : 1, size ? size : 1); }
+void  *(iron_mem_alloc)(size_t size)                      { return malloc(size ? size : 1); }
+void  *(iron_mem_calloc)(size_t count, size_t size)       { return calloc(count ? count : 1, size ? size : 1); }
 /* A list buffer an element pointer is borrowed from (iron_list_pin) must
  * not move or go away while the borrowing call runs (#543). */
-void  *iron_mem_realloc(void *ptr, size_t size) {
+void  *(iron_mem_realloc)(void *ptr, size_t size) {
     IRON_LIST_PIN_CHECK(ptr);
     IRON_VIEW_FREE_CHECK(ptr);
     return realloc(ptr, size ? size : 1);
@@ -2045,13 +2045,16 @@ Iron_String Iron_os_env_or(Iron_String name, Iron_String fallback) {
  * Windows UCRT _aligned_malloc blocks need _aligned_free. */
 void *iron_mem_alloc_aligned(size_t size, size_t align) {
     if (align < sizeof(void *)) align = sizeof(void *);
+    iron_alloc_enter(IRON_ALLOC_HEAP, size, false, "aligned block");
     if (size == 0) size = align;
 #ifdef _WIN32
-    return _aligned_malloc(size, align);
+    void *p = _aligned_malloc(size, align);
 #else
     void *p = NULL;
-    return posix_memalign(&p, align, size) == 0 ? p : NULL;
+    if (posix_memalign(&p, align, size) != 0) p = NULL;
 #endif
+    iron_alloc_leave();
+    return p;
 }
 
 void iron_mem_free_aligned(void *p) {
@@ -2067,7 +2070,9 @@ void iron_mem_free_aligned(void *p) {
 }
 
 void *iron_mem_realloc_aligned(void *p, size_t old_size, size_t new_size, size_t align) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, new_size, p != NULL, "aligned block");
     void *n = iron_mem_alloc_aligned(new_size, align);
+    iron_alloc_leave();
     if (!n) return NULL;
     if (p) {
         memcpy(n, p, old_size < new_size ? old_size : new_size);
