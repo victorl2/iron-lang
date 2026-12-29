@@ -16,11 +16,11 @@ fail() { echo "FAIL: $*"; exit 1; }
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-# The report has 3 more, which declare nothing: a method of the library that
+# The report has 4 more, which declare nothing: a method of the library that
 # is native, neither `readonly` nor `pure`, changes its object (#2446).
-# raylib.iron sees `Box.free` alone.
-DECLARED_ALL=$((28 + 3))
-DECLARED_RAYLIB=$((359 + 1))
+# raylib.iron sees `Box.free` and `Channel.close`.
+DECLARED_ALL=$((28 + 4))
+DECLARED_RAYLIB=$((359 + 2))
 
 report() {
     local f="$1" out
