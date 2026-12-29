@@ -58,11 +58,28 @@ static bool emit_c_name_is_reserved(const char *name) {
         "isinf", "isnan", "isnormal", "signbit", "fpclassify",
         "APIENTRY", "CALLBACK", "DELETE", "ERROR", "IN", "OUT", "OPTIONAL",
         "RGB", "STRICT", "TRUE", "FALSE", "interface", "small", "near",
-        "far", "min", "max", NULL
+        "far", "min", "max",
+        /* What clang predefines as gnu17 without an underscore, for every
+         * target alike so that the names do not depend on it (#2523). */
+        "linux", "unix", "i386", "WIN32", "WIN64", "WINNT",
+        /* Object macros of <stdint.h> and <stdatomic.h>, which every
+         * generated unit includes. */
+        "INT8_MIN", "INT8_MAX", "INT16_MIN", "INT16_MAX", "INT32_MIN",
+        "INT32_MAX", "INT64_MIN", "INT64_MAX", "UINT8_MAX", "UINT16_MAX",
+        "UINT32_MAX", "UINT64_MAX", "INTMAX_MIN", "INTMAX_MAX", "UINTMAX_MAX",
+        "INTPTR_MIN", "INTPTR_MAX", "UINTPTR_MAX", "PTRDIFF_MIN",
+        "PTRDIFF_MAX", "SIZE_MAX", "WINT_MIN", "WINT_MAX", "atomic_init",
+        "atomic_load_explicit", "atomic_store_explicit",
+        "atomic_exchange_explicit", "atomic_compare_exchange_strong_explicit",
+        "atomic_compare_exchange_weak_explicit", "atomic_fetch_add_explicit",
+        "atomic_fetch_and_explicit", "atomic_fetch_or_explicit",
+        "atomic_fetch_sub_explicit", "atomic_fetch_xor_explicit", NULL
     };
     static const char *const prefixes[] = {
         "Iron_", "iron_", "IRON_", "__", "_v", "_ref_", "_sb", "_Hof",
-        "_Sp", "_iron_", "lambda_", "spawn_", "parallel_", NULL
+        "_Sp", "_iron_", "lambda_", "spawn_", "parallel_",
+        "TARGET_OS_", "ATOMIC_", "INT_FAST", "INT_LEAST", "UINT_FAST",
+        "UINT_LEAST", NULL
     };
     if (!name || !*name) return true;
     /* C reserves every identifier beginning with an underscore followed by
@@ -279,14 +296,14 @@ const char *emit_mangle_func_name(const char *name, Iron_Arena *arena) {
  * Otherwise falls back to emit_mangle_func_name(). */
 const char *emit_resolve_func_c_name(EmitCtx *ctx, const char *ir_name) {
     if (!ir_name) return "NULL";
-    for (int fi = 0; fi < ctx->module->func_count; fi++) {
+    for (int fi = iron_lir_module_first_func(ctx->module, ir_name); fi >= 0;
+         fi = iron_lir_module_next_func(ctx->module, fi)) {
         IronLIR_Func *f = ctx->module->funcs[fi];
-        if (strcmp(f->name, ir_name) == 0 && f->is_extern) {
-            if (f->extern_c_name) return f->extern_c_name;
-            /* No explicit extern_c_name -- fall through to emit_mangle_func_name
-             * (handles empty-body stubs that are marked extern internally) */
-            break;
-        }
+        if (!f->is_extern) continue;
+        if (f->extern_c_name) return f->extern_c_name;
+        /* No explicit extern_c_name -- fall through to emit_mangle_func_name
+         * (handles empty-body stubs that are marked extern internally) */
+        break;
     }
     return emit_mangle_func_name(ir_name, ctx->arena);
 }
@@ -1854,12 +1871,7 @@ ArrayParamMode emit_get_array_param_mode(EmitCtx *ctx, const char *func_name,
 
 /* Find an IronLIR_Func in the module by IR name. */
 IronLIR_Func *emit_find_ir_func(EmitCtx *ctx, const char *ir_name) {
-    if (!ir_name) return NULL;
-    for (int i = 0; i < ctx->module->func_count; i++) {
-        if (strcmp(ctx->module->funcs[i]->name, ir_name) == 0)
-            return ctx->module->funcs[i];
-    }
-    return NULL;
+    return iron_lir_module_find_func(ctx->module, ir_name);
 }
 
 /* ── Block label resolution ──────────────────────────────────────────────── */

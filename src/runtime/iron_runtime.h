@@ -107,6 +107,9 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The counters of `iron test --allocations` (#3270): nothing in any other
+ * build. */
+#include "runtime/iron_alloc_count.h"
 /* The cells of enum variants without payload. A payload that is the enum
  * itself is kept in a cell of its own (`Node(Tree, Tree)`); the cell of a
  * variant such as `Tree.Empty` holds nothing but its tag, so every value
