@@ -449,9 +449,13 @@ of the file is read, whatever its header says.
   formats raylib reads: 16, 24 and 32 bits a pixel, DXT1, DXT3 and DXT5.
 - A wave has the frames that could be decoded, when a file that was cut
   promises more. A music plays silence where nothing can be decoded.
+  A music of more than 768000 frames a second is not loaded.
+- A module (`.mod`, `.xm`) whose song names a pattern the file does not have,
+  or patterns without rows, is not loaded. A sample that was cut plays as far
+  as it goes, and a loop that leaves its sample ends with it.
 
-The decoders for `.ogg`, `.xm` and `.mod` music and for 3D models are not checked in
-this way: load those from files you trust.
+The loaders of 3D models are not checked in this way: load those from files
+you trust.
 <!-- /unreleased -->
 
 ## Numbers outside a range

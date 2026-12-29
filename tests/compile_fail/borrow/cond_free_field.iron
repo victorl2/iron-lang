@@ -1,0 +1,32 @@
+// The condition is a field, which a call changes (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object Flag {
+    var on: Bool
+    init(on: Bool) {
+        self.on = on
+    }
+}
+func turn_off(var f: Flag) {
+    f.on = false
+}
+//iron:borrow
+func read(start: Bool) {
+    var flag = Flag(start)
+    val a = heap P(1)
+    if flag.on {
+        free a
+    }
+    turn_off(flag)
+    if not flag.on {
+        println("{a.hp}")
+        free a
+    }
+}
+func main() {
+    read(true)
+}

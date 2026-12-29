@@ -225,7 +225,7 @@ def main():
         src, exe = os.path.join(work, name + '.iron'), os.path.join(work, name)
         with open(src, 'w') as f:
             f.write(text)
-        b = subprocess.run([ironc, 'build', *flags, src, '-o', exe], capture_output=True, text=True, timeout=300, cwd=work)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', *flags, src, '-o', exe], capture_output=True, text=True, timeout=300, cwd=work)
         if b.returncode != 0:
             return name, 'BUILD ' + (b.stdout + b.stderr)[:600]
         cmd = [exe]

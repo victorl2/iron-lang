@@ -112,7 +112,7 @@ def run_one(ironc, work, case, flags, vg):
     src, exe = os.path.join(work, tag + '.iron'), os.path.join(work, tag + '.bin')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'build', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
     if p.returncode != 0:
         return case, 'does not build: ' + (p.stdout + p.stderr)[-300:]
     p = subprocess.run((['valgrind', '-q', '--error-exitcode=77'] if vg else []) + [exe], capture_output=True,

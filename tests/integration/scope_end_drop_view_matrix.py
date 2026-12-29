@@ -13,10 +13,10 @@ that outlives it, read freed memory on every build.
            a temporary, what a call or a loop keeps, `copy` blocks, lambdas
   VIEWS    what the view is of and how the block changes it
   CALLERS  the view is one of a parameter: the caller that gives the list is
-           told where the checker is on, and a default build stops
+           told where the checker is on, and an unchecked build stops
   CLEAN    near misses: accepted in the three modes, clean under valgrind
 
-Every program of the first four is E0377 in the default mode and with
+Every program of the first four is E0377 in the unchecked mode and with
 --borrow-check=on and strict, and when it is built with --no-borrow-check it
 reads freed memory (valgrind), or stops where the generated code pins the
 view (one held across a function value, #2963): no rejection is of a program
@@ -456,7 +456,8 @@ CLEAN = {
     'caller_gives_another': ('grow()', CALLERS['inner_block'][0], 'f(other)'),
 }
 
-MODES = ([], ['--borrow-check=on'], ['--borrow-check=strict'])
+OFF = ['--borrow-check=off']
+MODES = (OFF, ['--borrow-check=on'], ['--borrow-check=strict'])
 
 WRONG, CALLER, RIGHT = 'wrong', 'caller', 'right'
 
@@ -496,20 +497,21 @@ def run_cell(job):
         r = subprocess.run([ironc, 'check', *mode, path], capture_output=True, timeout=300)
         text = (r.stdout + r.stderr).decode(errors='replace')
         codes = {line[6:11] for line in text.splitlines() if line.startswith('error[')}
-        if 'pointer' in name and mode:
+        if 'pointer' in name and mode != OFF:
             # (checked code may not hold the unchecked pointer of unwrap())
             if 'E0374' not in codes:
                 return name, f'check {" ".join(mode)}: no E0374, {codes}'
             if what == RIGHT and codes == {'E0374'}:
                 continue
             codes.discard('E0374')
-        wrong = what == WRONG or (what == CALLER and bool(mode))
+        wrong = what == WRONG or (what == CALLER and mode != OFF)
         if codes != ({'E0377'} if wrong else set()) or (r.returncode != 0) != wrong:
-            return name, f'check {" ".join(mode) or "(default)"}: exit {r.returncode}, {codes}\n{text[-1200:]}'
+            return name, f'check {" ".join(mode)}: exit {r.returncode}, {codes}\n{text[-1200:]}'
     if not shutil.which('valgrind'):
         return name, None
     binary = os.path.join(work, name + '.bin')
-    build = ['--no-borrow-check'] if what == WRONG else []
+    # (--no-borrow-check leaves out the errors of every build as well)
+    build = ['--no-borrow-check'] if what == WRONG else OFF
     r = subprocess.run([ironc, 'build', *build, path, '-o', binary], capture_output=True, timeout=600)
     if r.returncode != 0:
         return name, 'build: ' + (r.stdout + r.stderr).decode(errors='replace')[-1200:]
@@ -521,7 +523,7 @@ def run_cell(job):
     if what == WRONG and 'Invalid read' not in text and not stopped:
         return name, f'rejected, and it runs clean without the rule (exit {r.returncode})\n{text[-1200:]}'
     if what == CALLER and (r.returncode == 0 or 'Invalid read' in text):
-        return name, f'a default build does not stop it (exit {r.returncode})\n{text[-1200:]}'
+        return name, f'an unchecked build does not stop it (exit {r.returncode})\n{text[-1200:]}'
     if what == RIGHT and r.returncode != 0:
         return name, f'accepted, and it is not clean (exit {r.returncode})\n{text[-1200:]}'
     return name, None

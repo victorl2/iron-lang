@@ -5563,7 +5563,12 @@ static float HalfToFloat(unsigned short x)
     const unsigned int m = (x & 0x03ff) << 13; // Mantissa
     uni.fm = (float)m;
     const unsigned int v = uni.ui >> 23; // Evil log2 bit hack to count leading zeros in denormalized format
-    uni.ui = (x & 0x8000) << 16 | (e != 0)*((e + 112) << 23 | m) | ((e == 0)&(m != 0))*((v - 37) << 23 | ((m << (150 - v)) & 0x007fe000)); // sign : normalized : denormalized
+
+    // Iron: one branch is computed, not both: the shift of the other one may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e != 0) bits = (e + 112) << 23 | m;                                         // normalized
+    else if (m != 0) bits = (v - 37) << 23 | ((m << (150 - v)) & 0x007fe000);       // denormalized
+    uni.ui = (unsigned int)(x & 0x8000) << 16 | bits;
 
     result = uni.fm;
 
@@ -5585,7 +5590,12 @@ static unsigned short FloatToHalf(float x)
     const unsigned int e = (b & 0x7f800000) >> 23; // Exponent
     const unsigned int m = b & 0x007fffff; // Mantissa; in line below: 0x007ff000 = 0x00800000-0x00001000 = decimal indicator flag - initial rounding
 
-    result = (b & 0x80000000) >> 16 | (e > 112)*((((e - 112) << 10) & 0x7c00) | m >> 13) | ((e < 113) & (e > 101))*((((0x007ff000 + m) >> (125 - e)) + 1) >> 1) | (e > 143)*0x7fff; // sign : normalized : denormalized : saturate
+    // Iron: one branch is computed, not all: the shift of the others may be out of range, which is undefined
+    unsigned int bits = 0;
+    if (e > 143) bits = 0x7fff;                                                     // saturate
+    else if (e > 112) bits = (((e - 112) << 10) & 0x7c00) | m >> 13;                // normalized
+    else if (e > 101) bits = (((0x007ff000 + m) >> (125 - e)) + 1) >> 1;            // denormalized
+    result = (unsigned short)((b & 0x80000000) >> 16 | bits);
 
     return result;
 }

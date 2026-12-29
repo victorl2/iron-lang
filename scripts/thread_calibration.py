@@ -14,8 +14,8 @@ FIRST and COUNT default to 1 and 6000. For each writing and compiler:
     rejected without a race  the model ran the program and found no race
     ok, strict, loose, gap, other   the generator's results (its header)
 
-The `--default` writings are built as conventional code is: no marker and
-no `--borrow-check`. There a race counts when it is between two turns of
+The `--default` writings are built without the checker: no marker and
+`--borrow-check=off`. There a race counts when it is between two turns of
 one parallel `for`, and `gap` is such a race that only a check of the
 checked modes finds (docs/dev/BORROW-CHECK.md, #2216). With `--turns` such
 a build may also reject a program its rule accepts and whose turns do not
@@ -52,7 +52,7 @@ WRITINGS = [
     ['--elements'], ['--parallel', '--elements'], ['--handles', '--parallel', '--elements'],
     # #2214: a new object made by a function.
     ['--made'], ['--made', '--handles'], ['--made', '--parallel'],
-    # #2216: no marker and no `--borrow-check`. Only the races between two
+    # #2216: no marker and `--borrow-check=off`. Only the races between two
     # turns of one parallel `for` count (the generator's `--default`), and
     # the seeds that changed are counted by what changed, not listed.
     ['--default', '--parallel'], ['--default', '--handles', '--parallel'],
