@@ -170,6 +170,10 @@ typedef struct Iron_BorrowGlobal {
     const char      *field;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
+    /* It is touched at a place where no lock can order two threads
+     * (IRON_OPEN_*, borrow_turn_locks.h). Inferred only, and only in a
+     * program with a parallel `for`, whose turns are the one reader. */
+    uint8_t          open;
 } Iron_BorrowGlobal;
 
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
@@ -250,6 +254,12 @@ typedef struct Iron_BorrowSummary {
      * global that holds a handle reads it: the function run may be one
      * that uses such a lock (#1318, #1763). */
     bool                     runs_unknown;
+    /* It uses a lock, itself or through what it calls, one it was given
+     * included; one made by hand, which it may leave held: a channel, an
+     * atomic, code not in view, a `Mutex` it asks in a loop. Inferred only,
+     * as `Iron_BorrowGlobal.open` is, for the same reader (#3811). */
+    bool                     locks;
+    bool                     by_hand;
     /* It calls, itself or through what it calls or names as a value, code
      * that is not in view and may take a lock: an `extern func`, a
      * function of a library's stub, an atomic operation on a bare handle

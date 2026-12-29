@@ -415,7 +415,9 @@ static void implementor_blocks(const char *name, const Iron_Node ***out, const I
  * they hold, not any block of the program.
  *
  * `owned`: not those of what lies behind a `shared` handle or in a function
- * value, which other holders may keep. */
+ * value, which other holders may keep.
+ *
+ * Without `open`: only the blocks the type itself shows. */
 static void collect_blocks(const Iron_Type *first, bool implementors, bool owned,
                            const Iron_Node ***out, bool *open) {
     /* The set of types met: a short list, and past TYPES_LISTED of them a
@@ -484,7 +486,7 @@ static void collect_blocks(const Iron_Type *first, bool implementors, bool owned
                 }
                 /* fall through */
             case IRON_TYPE_FUNC: case IRON_TYPE_GENERIC_PARAM: case IRON_TYPE_ERROR:
-                if (owned && t->kind == IRON_TYPE_FUNC) break;
+                if (!open || (owned && t->kind == IRON_TYPE_FUNC)) break;
                 /* What an interface value is, what a closure captured and what
                  * a type parameter stands for are not known here: any block of
                  * the program. */
@@ -2054,6 +2056,22 @@ static bool first_store(const Iron_Node *decl, const Iron_AssignStmt *as) {
         if (use.found) return false;
     }
     return false;
+}
+
+void iron_borrow_shown_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
+                                 const Iron_Node ***out) {
+    const Iron_CaptureEntry *caps;
+    int count;
+    read_blocks();
+    if (captures_of(n, &caps, &count)) {
+        for (int i = 0; i < count; i++)
+            if (!caps[i].is_borrowed && arrlen(blocks_of(caps[i].type)))
+                collect_blocks(caps[i].type, true, false, out, NULL);
+        return;
+    }
+    if (!may_run_blocks(n, read_in_place)) return;
+    const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
+    if (arrlen(blocks_of(t))) collect_blocks(t, true, false, out, NULL);
 }
 
 void iron_borrow_blocks_replaced(const Iron_Node *decl, const Iron_Node *n,

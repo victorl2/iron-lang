@@ -876,6 +876,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
                    (s->calls_foreign ? 16384u : 0u) | (s->all_in_view ? 32768u : 0u) |
+                   (s->locks ? 65536u : 0u) | (s->by_hand ? 131072u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
@@ -921,6 +922,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->read_globals[i].name);
         h = mix_str(h, s->read_globals[i].in);
         h = mix(h, s->read_globals[i].decl ? 1u : 0u);
+        h = mix(h, s->read_globals[i].open);
     }
     h = mix(h, (uint64_t)s->written_global_count);
     for (int i = 0; i < s->written_global_count; i++) {
@@ -928,6 +930,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->written_globals[i].in);
         h = mix(h, s->written_globals[i].decl ? 1u : 0u);
         h = mix(h, s->written_globals[i].assigned ? 1u : 0u);
+        h = mix(h, s->written_globals[i].open);
     }
     h = mix(h, (uint64_t)s->changed_global_count);
     for (int i = 0; i < s->changed_global_count; i++) {
@@ -935,6 +938,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->changed_globals[i].in);
         h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u) |
                        (s->changed_globals[i].fixed ? 4u : 0u));
+        h = mix(h, s->changed_globals[i].open);
     }
     h = mix(h, (uint64_t)s->handed_global_count);
     for (int i = 0; i < s->handed_global_count; i++) {

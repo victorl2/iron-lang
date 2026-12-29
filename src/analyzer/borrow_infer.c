@@ -20,6 +20,7 @@
 #include "analyzer/scope.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/borrow_turn_locks.h"
 #include "hir/stdlib_origin.h"
 #include "vendor/stb_ds.h"
 
@@ -43,6 +44,7 @@ typedef struct {
     struct { const Iron_Node *key; int value; } *index;
     int                   cur;
     bool                  blocks;  /* the program has `drop` or `copy` blocks */
+    bool                  turns;   /* it has a parallel `for` */
 } Infer;
 
 static int node_of(Infer *x, const Iron_Node *decl) {
@@ -71,6 +73,7 @@ static void add_edge(Infer *x, const Iron_Node *callee) {
 
 static bool edge_visit(Iron_Visitor *v, Iron_Node *n) {
     Infer *x = (Infer *)v->ctx;
+    if (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel) x->turns = true;
     /* A function named as a value, and the `drop` and `copy` blocks a
      * value may run: the function takes over what they do to globals
      * (fn_value_effects and block_effects in borrow_loans.c), so it is
@@ -153,6 +156,36 @@ static bool join_sigs(Infer *x, int node, Iron_Arena *arena, int **queue) {
             enqueue(x, queue, x->nodes[at].callers[k]);
     }
     return joined;
+}
+
+/* Where the functions touch globals with no lock (#3811), read by the rule
+ * for the turns of a parallel `for`. Which functions use a lock first, to
+ * the end: it takes places away from the second question, whose facts only
+ * grow once the first is settled. */
+static void lock_facts(Infer *x, Iron_Program *program, const int *order,
+                       const _Atomic bool *cancel_flag) {
+    if (!x->turns) return;
+    Iron_MethodIndex *methods = iron_lock_method_index(program);
+    for (int pass = 0; pass < 2; pass++) {
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (int k = 0; k < (int)arrlen(order); k++) {
+                if (cancel_flag && atomic_load(cancel_flag)) break;
+                InferNode *n = &x->nodes[order[k]];
+                Iron_BorrowSummary *own = iron_borrow_summary_mut(x->table, n->decl);
+                if (!own) continue;
+                if (n->body && !n->symbolic) {
+                    iron_borrow_summaries_set_caller(x->table, n->decl);
+                    grew |= pass == 0 ? iron_lock_uses_infer(n->decl, n->body, x->table, methods, own)
+                                      : iron_lock_open_infer(n->decl, n->body, x->table, methods, own);
+                }
+                for (int i = 0; i < (int)arrlen(n->sigs); i++)
+                    grew |= iron_lock_facts_join(iron_borrow_summary_mut(x->table, n->sigs[i]), own);
+            }
+        }
+    }
+    iron_borrow_summaries_set_caller(x->table, NULL);
+    iron_method_index_free(methods);
 }
 
 void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *table,
@@ -357,6 +390,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (s && x.nodes[i].visited) s->incomplete = true;
     }
     arrfree(work);
+    lock_facts(&x, program, order, cancel_flag);
 
     /* Definite effects belong to a concrete callee. A different interface
      * implementation can leave its parameter live. */
