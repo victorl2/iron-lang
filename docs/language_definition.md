@@ -9079,9 +9079,7 @@ the program has ("Values that hide state" below).
   under another lock: beside a task that reads `cell`, `slot.put()` is
   `E0379` when what `slot.m` holds may have a handle to `cell`. A lock inside what
   another lock holds is another lock: `val m = pool.lock().get()[i]`, then
-  `m.lock()`, is ordered by the inner lock only, and an element has no name.
-  A function given a channel of such objects may use any object it
-  takes from it.<!-- /unreleased --> A write through
+  `m.lock()`, is ordered by the inner lock only, and an element has no name.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure

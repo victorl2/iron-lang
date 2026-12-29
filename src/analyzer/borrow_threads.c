@@ -1542,6 +1542,8 @@ static bool enum_seen(const Iron_Type *t, const void ***seen) {
 /* The handles a walk stops at, for the walk that asks (only_under): each is to
  * something with a lock of its own. */
 static _Thread_local const Iron_Type ***g_reach_inner;   /* stb_ds */
+/* And at every lock: the walk is of what several readers hold at once. */
+static _Thread_local bool g_reach_shared;
 
 static void reach_types_in(const Iron_Type *t, const void ***out, const void ***seen, int locks,
                            int depth) {
@@ -1605,13 +1607,11 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
             if (!od) return;
             /* A lock holds its value; a channel's items are handed over. */
             if (iron_sync_type(t)) {
+                if (g_reach_inner && g_reach_shared && (is_named_object(t, "Mutex") || is_named_object(t, "RWLock"))) {
+                    arrput(*g_reach_inner, t);
+                    return;
+                }
                 if (locks && (is_named_object(t, "Mutex") || is_named_object(t, "RWLock") || is_guard(t)))
-                    reach_types_in(t->object.elem, out, seen, locks, depth + 1);
-                /* (What is handed over is used with no name by whoever takes
-                 * it. One that needs a lock of its own to be shared.) */
-                Iron_ThreadPart part;
-                if (locks == LOCKS_ALL && is_named_object(t, "Channel") && t->object.elem &&
-                    !iron_thread_unsafe_type(t->object.elem, false, false, &part))
                     reach_types_in(t->object.elem, out, seen, locks, depth + 1);
                 return;
             }
@@ -1824,12 +1824,17 @@ static bool type_reaches(const Iron_Type *t, const void *want, int locks) {
 /* Is `want` reached from what `lock` holds, and only with that lock held?
  * A handle inside it to another lock, or to an object with one, is copied
  * out and used when this one is released (`val m = pool.lock().get()[i]`), so
- * what lies behind such a handle is not guarded by `lock`. */
+ * what lies behind such a handle is not guarded by `lock`. Nor is what any
+ * lock inside an `RWLock` holds: with that lock a reader may write, beside the
+ * other readers (`l.read().get().tab.put()`). */
 static bool only_under(const Iron_Type *lock, const void *want) {
     const Iron_Type **inner = NULL, ***outer = g_reach_inner;
+    bool shared = g_reach_shared;
     g_reach_inner = &inner;
-    bool only = type_reaches(lock, want, LOCKS_OWN);
+    g_reach_shared = is_named_object(lock, "RWLock") || is_named_object(lock, "RWReadGuard");
+    bool only = type_reaches(lock->object.elem, want, LOCKS_OWN);
     g_reach_inner = outer;
+    g_reach_shared = shared;
     for (ptrdiff_t i = 0; only && i < arrlen(inner); i++) only = !type_reaches(inner[i], want, LOCKS_ALL);
     arrfree(inner);
     return only;
@@ -1854,7 +1859,7 @@ static void lock_path_in(LockPath *p, const Iron_Type *t) {
     if (!t || p->locks > 1 || !type_reaches(t, p->want, LOCKS_ALL)) return;
     const Iron_ObjectDecl *od = t->kind == IRON_TYPE_OBJECT ? t->object.decl : NULL;
     if (od && iron_sync_type(t)) {
-        if (!is_named_object(t, "Channel") && only_under(t, p->want)) p->locks++;
+        if (only_under(t, p->want)) p->locks++;
         else p->locks = 2;
         p->found_depth = p->depth;
         memcpy(p->found, p->at, sizeof(p->found));

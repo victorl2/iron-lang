@@ -4131,8 +4131,7 @@ one object in two locks.
 
 The walk now has three settings: `LOCKS_CLOSED` (what is reached with no lock),
 `LOCKS_OWN` (also what the locks and guards of the value hold) and `LOCKS_ALL` (also
-through handles to shareable objects, and what a channel of such values hands
-over). An object that only `LOCKS_ALL` or a
+through handles to shareable objects). An object that only `LOCKS_ALL` or a
 guard reaches is `under` a lock. A recursive enum is walked once
 (`enum_seen`): before, a tree enum given to a call beside a task took time
 exponential in the depth limit.
@@ -4146,11 +4145,12 @@ as such, so most of the change is the identity of the lock:
   made by the constructor the compiler writes (`made_from`).
 - `lock_beyond` finds the lock that a call takes in a value it is given: the one
   chain of `val` fields from the value to a lock of what is reached. With two
-  chains, or a list or a channel on the way, there is no name and the access is
+  chains, or a list on the way, there is no name and the access is
   ordered by nothing.
 - `only_under` asks whether a lock guards all the ways to the object. A handle to
   another lock inside it (`Mutex[[shared Mutex[D]]]`, a pool) is copied out and used
-  with the outer lock released, so the outer one does not order it.
+  with the outer lock released, so the outer one does not order it. Nor does an
+  `RWLock` order what a lock inside it holds: two readers may each write there.
 - `block_self` and `block_lock` name the lock a `drop` or `copy` block takes from
   the part of the value the block belongs to, not from `self`: two values of one
   type ended by two threads were taken as one lock, and so were `o.m` and the `m` of
@@ -4166,9 +4166,9 @@ error of every build.
 
 Refused though correct: one lock whose handle comes from a list, a channel or a
 field that an `init` of the program sets, or is in a part of a value whose block
-takes it, since no name shows it is one lock; and a function given a channel of
-objects with locks, which only sends.
-Not followed: a lock inside an interface or a function value (#3702), and a lock
+takes it, since no name shows it is one lock.
+Not followed: a lock inside an interface or a function value (#3702), a lock that
+a function takes from a channel it is given (#3707), and a lock
 named by the `val` of a loop whose task of an earlier turn still runs (#3703).
 
 `tests/integration/inner_lock_matrix.py` holds the ways to the lock by what is

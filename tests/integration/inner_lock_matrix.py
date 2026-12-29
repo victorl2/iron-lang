@@ -343,18 +343,23 @@ def pools():
     same('pool', f'val m = shared Mutex([{own}, {own}])', 'go(m, 0)', 'go(m, 1)', lists, CELL, into=OVER)
 
 
+def read_guards():
+    """Two readers hold an `RWLock` at once: the locks inside it order them,
+    and it does not."""
+    tab = 'object Tab {\n    var n: Int\n    val a: Mutex[D]\n    init(x: D) {\n        self.n = 0\n        self.a = Mutex(x)\n    }\n' \
+          '    readonly func put() { self.a.lock().get().c.v += 1 }\n}\nobject H {\n    val x: shared Tab\n    val y: shared Tab\n}\n'
+    go = 'func g%s(l: shared RWLock[H]) { for i in range(10000) { l.read().get().%s.put() } }\n'
+    setup = 'val s = shared RWLock(H(shared Tab(D(c, 1)), shared Tab(D(c, 1))))'
+    apart('read_guards', setup, 'ga(s)', 'gb(s)', tab + go % ('a', 'x') + go % ('b', 'y'), CELL)
+    given = 'func g%s(g: RWReadGuard[H]) { for i in range(10000) { g.get().%s.put() } }\n'
+    apart('read_guards_given', setup, 'ga(s.read())', 'gb(s.read())', tab + given % ('a', 'x') + given % ('b', 'y'), CELL)
+
+
 def channels():
-    """A function that takes the lock from a channel it is given, or from a
-    global one."""
-    ch = 'val q = Channel[shared Bx](1)'
-    go = 'func go(q: Channel[shared Bx]) {\n    val x = q.recv()\n    x.put()\n}\n'
-    apart('channel_given', f'{TWO}\n{ch}\nq.send(b2)', 'b1.put()', 'go(q)', go)
-    apart('channel_global', f'{TWO}\nQ.send(b2)', 'b1.put()', 'go()',
-          'val Q = Channel[shared Bx](1)\nfunc go() {\n    val x = Q.recv()\n    x.put()\n}\n')
-    reader('channel_given', f'{MADE}\n{ch}\nq.send(b)', 'go(q)', go)
-    # (Nothing says that `feed` only sends.)
-    same('channel_fed', ch, 'val x = q.recv()\nx.put()', 'feed(q)',
-         'func feed(q: Channel[shared Bx]) { q.send(shared Bx(D(shared Cell(0), 1))) }\n', into=OVER)
+    """A function that takes the lock from a channel."""
+    GAPS['channel_given'] = (3707, program(
+        B + 'func go(q: Channel[shared Bx]) {\n    val x = q.recv()\n    x.put()\n}\n', TWO,
+        'val q = Channel[shared Bx](1)\nq.send(b2)', beside('b1.put()', 'go(q)')))
 
 
 def names():
@@ -418,7 +423,7 @@ def neighbours():
 
 
 def cells():
-    for part in (ways, guards, locks, neighbours, parts, pools, channels, names):
+    for part in (ways, guards, locks, neighbours, parts, pools, read_guards, channels, names):
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
