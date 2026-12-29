@@ -47,6 +47,12 @@ pf_borrow.BorrowGen) that returns the body of `scenario()`:
            or behind a handle to a call of its own while it runs a function
            it was given, and the function changes the place (#1534); drawn
            only when PF_BORROW_AREAS names it.
+  operandfn a function value read out of a global, a field or an element
+           and run, or given to a list stage or a call, whose function gives
+           that place another one while it runs (#3365): accepted, and what
+           the closure holds is alive to its end. The break is a String or a
+           list of a global lent beside such a function. Drawn only when
+           PF_BORROW_AREAS names it.
   chanlocal a channel declared in a task, a closure or a parallel loop body
            carries a pointer to a local of that body, and the local's block
            ends before the receive (#1639); drawn only when PF_BORROW_AREAS
@@ -10314,6 +10320,63 @@ OLEND_FREE = {
 }
 
 
+def area_operandfn(g):
+    """`g.safe`: a closure kept in a place any function can write replaces
+    itself while it runs; the call and the stage hold what they read.
+    `g.must`: the same function value beside a String or a list the callee
+    reads after it ran, which the closure frees."""
+    g.family = 'operand'
+    odecl(g, 'oname')
+    b = Body()
+    kind = 'func(String) -> Bool'
+    top(g, 'func o_yes(s: String) -> Bool {\n    return s.len() > 0\n}')
+    where = g.pick('global', 'global', 'field', 'shared', 'elem')
+    if where in ('field', 'shared'):
+        top(g, f'object OFn {{\n    var f: {kind}\n    init(f: {kind}) {{\n        self.f = f\n    }}\n}}')
+    top(g, {'global': f'var o_fn: {kind} = o_yes',
+            'field': 'var o_fh = OFn(o_yes)',
+            'shared': 'val o_fs = shared OFn(o_yes)',
+            'elem': f'var o_fl: [{kind}] = [o_yes]'}[where])
+    place = {'global': 'o_fn', 'field': 'o_fh.f', 'shared': 'o_fs.f', 'elem': 'o_fl[0]'}[where]
+    # a closure may not capture a list, so an element is replaced by name
+    change = f'{place} = o_yes'
+    if where == 'elem':
+        top(g, 'func o_reset() {\n    o_fl[0] = o_yes\n}')
+        change = 'o_reset()'
+    brk = g.chance(0.3)
+    lent = g.pick('string', 'list')
+    if brk:
+        top(g, 'var o_title = oname(1)' if lent == 'string' else 'var o_title = [oname(1), oname(2)]')
+        change = 'o_title = oname(7)' if lent == 'string' else 'o_title = [oname(7)]'
+    g.tag('fnvalue', where, *(['breaks', lent] if brk else []))
+    b.line(f'val held = oname({g.k()})')
+    b.line(f'{place} = func(s: String) -> Bool {{\n    {change}\n    println("{{held.upper()}}")\n'
+           '    return s.len() > 3\n}')
+    if brk:
+        t = 'String' if lent == 'string' else '[String]'
+        read = 'k.upper().len()' if lent == 'string' else 'k[0].upper().len() + k.len()'
+        top(g, f'func o_beside(k: {t}, f: {kind}) -> Int {{\n    if f("name") {{\n        return {read}\n'
+               '    }\n    return 0\n}')
+        b.line(f'println("{{o_beside(o_title, {place})}}")')
+        g.safe, g.must = False, True
+        return b
+    how = g.pick('call', 'filter', 'map', 'each', 'chain', 'given', 'given2')
+    g.tag(how)
+    b.line('val xs = [oname(1), oname(2), oname(3)]')
+    if how in ('given', 'given2'):
+        top(g, f'func o_run2(f: {kind}) -> Bool {{\n    val a = f(oname(5))\n    return f(oname(6)) and a\n}}')
+        top(g, f'func o_run3(f: {kind}) -> Bool {{\n    return o_run2(f) and f(oname(4))\n}}')
+    b.line({'call': f'println("{{{place}(oname(4))}} {{{place}(oname(5))}}")',
+            'filter': f'println("{{xs.filter({place}).len()}}")',
+            'map': f'println("{{xs.map({place}).len()}}")',
+            'each': f'xs.filter({place}).forEach(func(s: String) {{\n    println(s)\n}})',
+            'chain': f'println("{{xs.filter({place}).map({place}).len()}}")',
+            'given': f'println("{{o_run2({place})}}")',
+            'given2': f'println("{{o_run3({place})}}")'}[how])
+    g.safe, g.must = True, False
+    return b
+
+
 def area_operandlent(g):
     """`g.must`: the function the caller gives changes the place the callee
     lends while it runs it. Near misses (`g.safe`): the function changes
@@ -13420,6 +13483,7 @@ OWN = {'operand': area_operand, 'chanlocal': area_chanlocal, 'chanreach': area_c
        'matchheld': area_matchheld, 'matchmoved': area_matchmoved, 'typeview': area_typeview, 'ifaceheld': area_ifaceheld,
        'typeptr': area_typeptr, 'typefor': area_typefor, 'typeearly': area_typeearly, 'carried': area_carried,
        'elemwrite': area_elemwrite, 'elemview': area_elemview, 'operandlent': area_operandlent,
+       'operandfn': area_operandfn,
        'ifaceowned': area_ifaceowned, 'forkept': area_forkept, 'ifaceelem': area_ifaceelem}
 OWN['partsheld'] = area_partsheld
 OWN['matchslice'] = area_matchslice

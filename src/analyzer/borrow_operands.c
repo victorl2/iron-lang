@@ -4703,6 +4703,20 @@ static bool variable_storage(const Path *p) {
     return !is_handle(p->depth > 0 ? p->types[0] : p->type);
 }
 
+/* The operand is a function value, read out of its place once, before the
+ * operation runs: the generated code holds it until the operation is over,
+ * in every mode (HOLD_COPY in src/hir/hir_to_lir.c), so the call goes on with the
+ * function it was given whatever becomes of the place. It is `val f = g`
+ * and `f` for the operand, which is accepted. A change of the place that is
+ * in view is still reported; one that is only possible, because a function
+ * value nothing is known of runs, is not: that is every call of a function
+ * kept in a `var` global (#3365). (Not what a function reads under a view
+ * it is given, and not the address of a place.) */
+static bool reads_function(const Hold *h) {
+    return h->how == HELD_VALUE && !h->view_through && !h->via_view && !h->by_unknown &&
+           h->expr && is_expression(h->expr) && is_func_type(expr_type(h->expr)) && !h->lender;
+}
+
 static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     const Path *p = &h->path;
     if (ch->kind == IRON_OPW_ALL) return true;
@@ -4710,8 +4724,9 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     if (ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) return false;
     if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p) || (h->view_through && p->cut);
     if (ch->kind == IRON_OPW_UNKNOWN)
-        return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
-               (p->alias >= 0 && !is_constant_global(p));
+        return !reads_function(h) &&
+               (is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
+                (p->alias >= 0 && !is_constant_global(p)));
     const Path *q = &ch->path;
     /* One declaration; `val (left, right) = ...` declares two variables. */
     bool same = (p->self && q->self) ||
@@ -8103,7 +8118,16 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
     } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {
         bool field = false;
         if (unknown_method((const Iron_MethodCallExpr *)n, &field)) {
+            /* `h.f(x)` with `f` a field reads the function out of `h` and
+             * is done with `h`: the function is not given it, and is held
+             * for the call as one called by a name is (#3365). */
+            const Iron_Node *object = ((const Iron_MethodCallExpr *)n)->object;
+            Held was = holds[0].how;
+            bool done = field && count > 0 && holds[0].expr == object && was == HELD_VALUE &&
+                        !holds[0].view_through;
+            if (done) holds[0].how = HELD_NOT;
             emit_kind(later_sink, &l, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+            if (done) holds[0].how = was;
             if (field) value_call_views(c, c->summaries, n, args, argc, later_sink, &l);
         }
     }

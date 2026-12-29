@@ -8029,6 +8029,19 @@ Decisions taken in the rule, each with a fixture:
   `operand_callee_function_value`, `operand_callee_callback_field`). It
   does not conflict with a lent place behind `self`, a `var` parameter, a
   pointer or a handle: see "Not followed".
+- An unknown change does not conflict with an operand that is a function
+  value read by value (`reads_function`, #3365), nor with the object `h` of
+  a call `h.f(x)` of a function kept in a field (`check_call_own`). The
+  function is read once, before the operation, and hir_to_lir.c holds it
+  for the operation in every mode (`operand_needs_hold`, `HOLD_COPY`, a
+  retain; a callee of the program holds its own parameter), so the place
+  may take another function meanwhile. Before, every call of a function
+  kept in a `var` global was E0377, `g(1)` and `xs.filter(g)` included. Any
+  other operand (a String, a list, an object) still conflicts, and so does
+  a known change of the function's place. A task that writes the global is
+  B7's and is not read here. Area `operandfn` of the fuzzer
+  (`prog_fuzz_borrow_operands_function`) draws closures that replace
+  themselves while they run, and a String or a list lent beside one.
 - A call through an interface is the union of the methods that implement
   the signature in the program, the copies of a default body included
   (`iron_borrow_operand_implementations`, `operand_interface_default`,
