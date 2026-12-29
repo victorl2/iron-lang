@@ -305,10 +305,6 @@ def combos():
             continue        # the change is the function value the callee runs
         if read == 'match' and KINDS[kind][5] is None:
             continue
-        # A list of optional interface values in a field with an
-        # implementor behind a pointer does not build (#2773).
-        if kind == 'optel' and layout == 'wide':
-            continue
         yield c
 
 
