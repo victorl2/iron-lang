@@ -2708,6 +2708,18 @@ if(NOT WIN32)
             LABELS "integration;tsan" TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "task_group OK")
     endif()
+    # ch.close() and ch.next() (#3611): a close that races with those that
+    # send, receive and wait, as task_group above.
+    if(NOT WIN32)
+        add_test(
+            NAME test_channel_close
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/channel_close.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_channel_close PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "channel_close OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -9314,6 +9326,10 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# A new test goes into a file of its own next to its sources,
+# tests/.../NAME.test.cmake, and not into this file.
+include(cmake/TestFiles.cmake)
 
 # The quick subset (#1730). Keep these two lines last: the label is added
 # to tests registered above, and a later set_tests_properties(... LABELS ...)
