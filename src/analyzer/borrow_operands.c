@@ -92,6 +92,7 @@ typedef struct {
     const Iron_Type   *types[STEPS]; /* of the value step i is taken from; NULL: not known */
     int                depth;
     bool               cut;         /* deeper than STEPS: the place is somewhere under this one */
+    int                past;        /* `cut` for its length alone: how many steps it has that are not kept */
     bool               indirect;    /* reached through a parameter, `self`, a pointer or a handle */
     int                handle;      /* steps[handle..] lie behind the last pointer or handle; -1 */
     int                alias;       /* steps[alias..] lie under a reference; -1: a private local */
@@ -875,12 +876,30 @@ static bool is_getter(const Iron_BorrowSummaries *table, const Iron_Node *e) {
     return recv == IRON_BORROW_BUILTIN_MAP && strcmp(mc->method, "get") == 0;
 }
 
+/* The place goes on for `more` steps, which are not kept. */
+static void path_goes_on(Path *p, int more) {
+    if (!p->cut || p->past > 0) p->past += more;
+    p->cut = true;
+}
+
+/* How many steps `p` may have once the `more` steps that a callee names are
+ * under it. A path that a function writes is kept whole (STEPS). One that
+ * grows through calls of functions that call themselves on a part of what
+ * they were given has no end when a value of the type it starts at can hold
+ * another of its own type, and each part of its own type multiplies the
+ * paths: such a path is cut earlier (#1738). */
+static int steps_grown(const Path *p, int more) {
+    if (p->depth + more <= IRON_OPERAND_GROWN) return STEPS;
+    const Iron_Type *from = p->depth > 0 ? p->types[0] : p->type;
+    return iron_borrow_type_holds_itself(from) ? IRON_OPERAND_GROWN : STEPS;
+}
+
 /* One step further, from a place of type `p->type`. */
 static void extend(Path *p, const char *step, bool element, const Iron_Type *to) {
     const Iron_Type *from = p->type;
     const Iron_Type *in = strip_null(from);
     if (p->depth >= STEPS) {
-        p->cut = true;
+        path_goes_on(p, 1);
         p->type = NULL;
         return;
     }
@@ -1000,7 +1019,9 @@ static bool given_place(const Operands *c, const Iron_Node *e, Path *p) {
     const Iron_Symbol *root = NULL;
     const char *steps[STEPS];
     int depth = 0;
-    if (!iron_borrow_view_given_read(e, &root, steps, STEPS - 1, &depth) || !root || !root->type)
+    bool cut = false;
+    if (!iron_borrow_view_given_read(e, &root, steps, STEPS - 1, &depth, &cut) || !root ||
+        !root->type)
         return false;
     memset(p, 0, sizeof(*p));
     p->handle = p->alias = p->unstable = -1;
@@ -1023,6 +1044,8 @@ static bool given_place(const Operands *c, const Iron_Node *e, Path *p) {
         /* A step whose type is not known: somewhere under what is named. */
         if (!to) { p->cut = true; break; }
     }
+    /* A place that was cut, or is deeper than an operand is read. */
+    if (cut) p->cut = true;
     p->given = true;
     return true;
 }
@@ -1430,7 +1453,10 @@ static void add_write(Iron_OperandWrite **list, const Iron_OperandWrite *w) {
         if (o->kind == IRON_OPW_ALL) continue;
         /* One that covers it is there already. */
         if (o->kind == w->kind && o->index == w->index && o->global == w->global &&
-            o->depth <= w->depth && (o->opaque || !w->opaque) &&
+            o->depth <= w->depth &&
+            /* (A place that was cut is answered for as the place it is.) */
+            (o->opaque || !w->opaque ||
+             (w->depth >= IRON_OPERAND_GROWN && o->depth < w->depth)) &&
             (o->kind != IRON_OPW_HANDLE || iron_type_equals(o->pointee, w->pointee)) &&
             /* Two globals of a library are told apart by the name its stub
              * states, or by their type only. */
@@ -1911,12 +1937,13 @@ static void write_changes(const Operands *c, const Iron_BorrowSummaries *table,
                 break;
             }
         }
+        int limit = steps_grown(&p, w->depth);
         for (int k = 0; k < w->depth; k++) {
             const char *step = w->steps[k];
             /* The types below the argument are the callee's to know: only
              * the first step can cross the handle the argument is. */
             const Iron_Type *from = p.type;
-            if (p.depth >= STEPS) { p.cut = true; break; }
+            if (p.depth >= limit) { path_goes_on(&p, w->depth - k); break; }
             if (k == 0 && is_handle(from)) {
                 p.handle = p.depth;
                 if (p.alias < 0) p.alias = p.depth;
@@ -2998,7 +3025,8 @@ static void write_sink(void *ctx, const Change *ch) {
         return;
     }
     if (place_write(s->decl, &ch->path, ch->given, &w)) {
-        w.opaque = ch->path.opaque;
+        /* (Of a place that is deeper than what is kept: somewhere under it.) */
+        w.opaque = ch->path.opaque || ch->path.cut;
         w.covered = ch->path.covered;
         w.adds = ch->path.adds && !ch->path.cut && !w.opaque;
         add_write(s->found, &w);
@@ -4742,6 +4770,9 @@ static bool is_mutable_global(const Path *p) {
 
 static const Iron_Type *end_type(const Path *p);
 
+/* Are the steps of the place its own: all of them, or the first ones? */
+static bool steps_known(const Path *p) { return !p->cut || p->past > 0; }
+
 /* Do the steps of a change, from `cs`, meet those of a held place, from
  * `ps`? `k`: the held place's last unstable step, counted from `ps`. */
 static bool steps_meet(const Hold *h, int pfrom, const Path *ch, int cfrom) {
@@ -4932,6 +4963,20 @@ static bool variable_storage(const Path *p) {
     return !is_handle(p->depth > 0 ? p->types[0] : p->type);
 }
 
+/* The operand is a function value, read out of its place once, before the
+ * operation runs: the generated code holds it until the operation is over,
+ * in every mode (HOLD_COPY in src/hir/hir_to_lir.c), so the call goes on with the
+ * function it was given whatever becomes of the place. It is `val f = g`
+ * and `f` for the operand, which is accepted. A change of the place that is
+ * in view is still reported; one that is only possible, because a function
+ * value nothing is known of runs, is not: that is every call of a function
+ * kept in a `var` global (#3365). (Not what a function reads under a view
+ * it is given, and not the address of a place.) */
+static bool reads_function(const Hold *h) {
+    return h->how == HELD_VALUE && !h->view_through && !h->via_view && !h->by_unknown &&
+           h->expr && is_expression(h->expr) && is_func_type(expr_type(h->expr)) && !h->lender;
+}
+
 static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     const Path *p = &h->path;
     if (ch->kind == IRON_OPW_ALL) return true;
@@ -4939,8 +4984,9 @@ static bool change_hits(const Operands *c, const Hold *h, const Change *ch) {
     if (ch->kind == IRON_OPW_CALLS || ch->kind == IRON_OPW_BLOCKS) return false;
     if (ch->kind == IRON_OPW_GLOBALS) return is_mutable_global(p) || (h->view_through && p->cut);
     if (ch->kind == IRON_OPW_UNKNOWN)
-        return is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
-               (p->alias >= 0 && !is_constant_global(p));
+        return !reads_function(h) &&
+               (is_mutable_global(p) || is_shared_local(c, p) || p->cut ||
+                (p->alias >= 0 && !is_constant_global(p)));
     const Path *q = &ch->path;
     /* One declaration; `val (left, right) = ...` declares two variables. */
     bool same = (p->self && q->self) ||
@@ -5917,7 +5963,9 @@ static bool lend_hold(const Operands *c, const Iron_BorrowSummaries *table, cons
      * callee took it from, the first from the argument's own. A type that
      * is not known hides a handle or a list the step may cross. */
     bool unknown = false;
+    int limit = steps_grown(p, w->depth);
     for (int k = 0; k < w->depth && !p->cut; k++) {
+        if (p->depth >= limit) { path_goes_on(p, w->depth - k); p->type = NULL; break; }
         const Iron_Type *from = k == 0 && p->type ? p->type : w->types[k];
         if (!from) unknown = true;
         p->type = from;
@@ -6719,7 +6767,9 @@ static bool path_same(const Path *a, const Path *b) {
 static void hold_steps(Hold *h, const Iron_OperandWrite *w) {
     Path *p = &h->path;
     bool unknown = false;
+    int limit = steps_grown(p, w->depth);
     for (int k = 0; k < w->depth && !p->cut; k++) {
+        if (p->depth >= limit) { path_goes_on(p, w->depth - k); p->type = NULL; break; }
         const Iron_Type *from = k == 0 && p->type ? p->type : w->types[k];
         if (!from) unknown = true;
         p->type = from;
@@ -8328,7 +8378,16 @@ static void check_call_own(Operands *c, Iron_Node *n, const Iron_Node *callee, H
     } else if (!callee && n->kind == IRON_NODE_METHOD_CALL) {
         bool field = false;
         if (unknown_method((const Iron_MethodCallExpr *)n, &field)) {
+            /* `h.f(x)` with `f` a field reads the function out of `h` and
+             * is done with `h`: the function is not given it, and is held
+             * for the call as one called by a name is (#3365). */
+            const Iron_Node *object = ((const Iron_MethodCallExpr *)n)->object;
+            Held was = holds[0].how;
+            bool done = field && count > 0 && holds[0].expr == object && was == HELD_VALUE &&
+                        !holds[0].view_through;
+            if (done) holds[0].how = HELD_NOT;
             emit_kind(later_sink, &l, IRON_OPW_UNKNOWN, n, NULL, (Iron_Span){0});
+            if (done) holds[0].how = was;
             if (field) value_call_views(c, c->summaries, n, args, argc, later_sink, &l);
         }
     }
@@ -8828,12 +8887,12 @@ static bool subject_is_temporary(const Iron_Node *e) {
  * that is the result of a call or an element at a computed index, or a
  * subject whose steps are not the ones written. */
 static int pinned_step(const Iron_Node *e, const Path *path) {
-    if (path->cut) return -1;
-    int k = path->depth - 1;
+    if (!steps_known(path)) return -1;
+    int k = path->depth + path->past - 1;
     for (int guard = 0; e && k >= 0 && guard < 32; guard++) {
         const Iron_Node *list = NULL;
         if (e->kind == IRON_NODE_FIELD_ACCESS) {
-            if (!path->steps[k]) return -1;
+            if (k < path->depth && !path->steps[k]) return -1;
             e = ((const Iron_FieldAccess *)e)->object;
         } else if (e->kind == IRON_NODE_INDEX) {
             list = ((const Iron_IndexExpr *)e)->object;
@@ -8841,7 +8900,7 @@ static int pinned_step(const Iron_Node *e, const Path *path) {
         } else if (e->kind == IRON_NODE_METHOD_CALL &&
                    map_get_lends((const Iron_MethodCallExpr *)e)) {
             /* The table is pinned until the match ends (#1523). */
-            return path->steps[k] ? -1 : k;
+            return k < path->depth && path->steps[k] ? -1 : k;
         } else if (e->kind == IRON_NODE_METHOD_CALL && list_get((const Iron_MethodCallExpr *)e)) {
             list = ((const Iron_MethodCallExpr *)e)->object;
             e = list;
@@ -8849,7 +8908,7 @@ static int pinned_step(const Iron_Node *e, const Path *path) {
             return -1;
         }
         if (list) {
-            if (path->steps[k]) return -1;
+            if (k < path->depth && path->steps[k]) return -1;
             const Iron_Type *lt = expr_type(list);
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.size < 0 && !lt->array.is_bounded &&
                 reads_only(list))
@@ -9189,7 +9248,11 @@ static bool note_loop(Operands *c, const Iron_Node *n, int over) {
     }
     if (items) extend(p, "items", false, items);
     extend(p, NULL, true, lt->array.elem);
-    if (p->cut) return false;
+    if (p->cut) {
+        /* (Deeper than the steps that are kept: held as what is there.) */
+        if (p->past == 0) return false;
+        p->type = lt->array.elem;
+    }
     if (over >= 0 && (!outer || outer != &c->matches[over])) return false;
     m.over = over + 1;
     m.match = n;
@@ -10008,12 +10071,18 @@ static void view_sink(void *ctx, const Change *ch) {
             continue;
         }
         /* The same variable, by name or through a callee that was given
-         * it: the subject is replaced. Anything else may be. */
-        bool sure = ch->kind == IRON_OPW_PARAM && !p->cut && !ch->path.cut &&
+         * it: the subject is replaced. Anything else may be. (Of two places
+         * that are deeper than the steps that are kept, and the same up to
+         * there, one is taken to be the other: nothing else stops the arm
+         * from reading what was freed, #1738.) */
+        bool sure = ch->kind == IRON_OPW_PARAM && steps_known(p) && steps_known(&ch->path) &&
                     same_variable(p, &ch->path);
         /* The list the subject is an element of, or a place around that
          * list: pinned for the match. */
-        bool pinned = sure && vm->list_steps >= 0 && ch->path.depth <= vm->list_steps;
+        bool pinned = sure && vm->list_steps >= 0 && ch->path.depth <= vm->list_steps &&
+                      !ch->path.cut &&
+                      /* (Cut in the list of a callee: it may lie past the list.) */
+                      !(ch->path.opaque && ch->path.depth >= IRON_OPERAND_GROWN);
         if (pinned && bit_get(s->state + 2 * s->vf->words, m)) {
             view_report_pinned(s->f, m, ch);
             /* A task may as well do it when the arm is over. */

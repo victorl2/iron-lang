@@ -1,0 +1,26 @@
+-- Strict: `map` has no body to follow, and it calls the function it is
+-- given (#3355).
+-- @multi-file
+-- @file: dep/lib.iron
+pub object Buffer {
+    pub val id: Int
+}
+
+pub func bad_read(n: Int) -> Int {
+    val buf = heap Buffer(n)
+    free buf
+    return buf.id
+}
+
+pub func good(n: Int) -> Int {
+    return n + 1
+}
+
+pub func bad_sum(total: Int, n: Int) -> Int {
+    return total + bad_read(n)
+}
+
+-- @file: src/main.iron
+func main() {
+    println("{len([1, 2].map(bad_read))}")
+}
