@@ -1,0 +1,23 @@
+// A condition over the variable of the loop is a new question in the next
+// turn: the release of the first turn reaches the use of the second (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(n: Int) {
+    val a = heap P(1)
+    for i in range(n) {
+        if i == 0 {
+            free a
+        }
+        if not (i == 0) {
+            println("{a.hp}")
+        }
+    }
+}
+func main() {
+    read(2)
+}

@@ -467,6 +467,7 @@ static void emit_list_impl_lifecycle(EmitCtx *ctx, const char *mangled,
             "void Iron_List_%s_clear(Iron_List_%s *self) {\n"
             "    IRON_LIST_PIN_CHECK(self->items);\n"
             "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(*self->items));\n"
+            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(*self->items));\n"
             "    IRON_LIST_CANCEL_SPARE(self);\n"
             "    self->count = 0;\n"
             "}\n\n",
@@ -737,7 +738,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     /* (One that left its array by value is known by its bytes, which are
      * gathered for the question, #3104.) */
     if (od->is_nocopy)
-        SOA("  if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed)) {\n"
+        SOA("  if (IRON_LENT_GUARDS()) {\n"
             "    $ v = @_read(self, i);\n"
             "    if (iron_lent_gone_changes((const void *)&v, sizeof v)) return true;\n  }\n");
     EACH iron_strbuf_appendf(sb,
@@ -836,7 +837,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
     if (drop)
         SOA("static inline void @_drop_ref($ *p) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { $_drop(p); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "$ old = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, &old); "
@@ -845,7 +846,7 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
              * for `to`, #2805) */
             "static inline void @_replaced_ref($ *p, $ *to, const void *slot) { IronRowRef r; "
             "if (!iron_row_find(p, &r)) { IRON_REPLACED(p, to, slot); return; } "
-            "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+            "if (IRON_LENT_GUARDS() && "
             "@_lent_replaced_at(*(const @ *)r.list, r.index)) iron_lent_changed_panic(); "
             "*to = @_read(*(const @ *)r.list, r.index); "
             "@_moved(*(const @ *)r.list, r.index, to); "
@@ -964,6 +965,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
         "  @_move(self, i + 1, i, self->count - 1 - i);\n"
         "  @_write(self, i, v);\n}\n"
         "void @_reverse(@ *self) {\n"
+        /* (The columns stay where they are, and the row a call was given
+         * reads another element: the pin is by `items` in both layouts.) */
+        "  if (self->soa) IRON_LIST_ROW_CHECK(self->items, self->count, true);\n"
         "  if (!self->soa) IRON_LIST_REVERSING(self->items, self->count, sizeof($));\n");
     /* Each column is reversed where it is: what is held in one follows
      * its value there (#2020). */
@@ -1000,7 +1004,9 @@ static void emit_object_soa_impl(EmitCtx *ctx, const char *m, Iron_ObjectDecl *o
              * The count is the walk's: the list was left empty for it.) */
             "  if (!_walk.soa) IRON_SLOT_LEFT(self->items, (size_t)_walk.count * sizeof($));\n");
     if (!drop)
-        SOA("  if (!self->soa) IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n");
+        SOA("  if (!self->soa) {\n"
+            "    IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof($));\n"
+            "    IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof($));\n  }\n");
     SOA("  self->count = 0;\n}\n"
         "void @_free(@ *self) {\n"
         "  @_clear(self);\n"
@@ -2222,7 +2228,8 @@ static void emit_enum_decl(EmitCtx *ctx, IronLIR_TypeDecl *td) {
                         const char *pc = emit_type_to_c(pt, ctx);
                         if (drop)
                             iron_strbuf_appendf(&protos, "static void %s_free(%s *box);\n", pc, pc);
-                    } else if (arm.len > before &&
+                    } else if (arm.len > before && !iron_type_is_shared_handle(pt) &&
+                        /* (a lock's helpers are declared with its type) */
                         (pt->kind == IRON_TYPE_OBJECT || pt->kind == IRON_TYPE_INTERFACE ||
                          pt->kind == IRON_TYPE_TUPLE ||
                          pt->kind == IRON_TYPE_NULLABLE ||
@@ -2590,7 +2597,7 @@ static void emit_iface_union(EmitCtx *ctx, Iron_IfaceEntry *entry) {
             /* (one that left its array by value was asked for by the
              * assignment, `$lent_changed_ends`, #3234) */
             if (cols)
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_replaced(%s_ref_%s(p))) iron_lent_changed_panic(); ",
                                     cols, iface_mangled, member);
             else
@@ -3131,7 +3138,9 @@ void emit_type_decls(EmitCtx *ctx) {
             } else if (ir_type_decl_is_adt(it->td)) {
                 emit_enum_decl(ctx, it->td);
             } else {
-                emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
+                /* (a type of the runtime has no body here, and takes no tag) */
+                if (!ir_is_runtime_provided_type(it->td->name))
+                    emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
             }
         }
         if (structs > 0) iron_strbuf_appendf(&ctx->struct_bodies, "\n");

@@ -40,7 +40,7 @@ count=0
 for f in "${ROOT}"/tests/compile_fail/foreign_func_*.iron; do
     want=$(grep -noE '// E08(40|41)$' "${f}" | sed -E 's|^([0-9]+):// (E[0-9]+)$|\2@\1|' | paste -sd' ' -)
     [ -n "${want}" ] || fail "no marked line in ${f}"
-    for mode in "" --borrow-check=on --borrow-check=strict; do
+    for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
         # shellcheck disable=SC2086
         got=$("${IRONC}" check ${mode} "${f}" 2>&1 | grep -A1 '^error' \
               | grep -oE '^error\[E[0-9]+\]|iron:[0-9]+:' | paste -sd' ' - \
@@ -58,7 +58,7 @@ tc="$("${IRONC}" toolchain path)/bin"
 src="${HERE}/accept_stream.iron"
 hooks="${HERE}/accept_hooks.iron"
 listener="${HERE}/accept_listener.iron"
-for mode in "" --borrow-check=on --borrow-check=strict; do
+for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
     # shellcheck disable=SC2086
     out="$("${IRONC}" check ${mode} "${src}" 2>&1)" || { echo "${out}"; fail "accept_stream rejected ${mode}"; }
     # shellcheck disable=SC2086

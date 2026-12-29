@@ -59,6 +59,7 @@ typedef struct {
     /* [build].check_overflow: "off" or "on" (#3613): integer overflow stops
      * the program. NULL when absent: on with --debug only. */
     char *check_overflow;
+    char *dev;          /* "on" or "off": --dev; any other value sets `error` */
 
     /* Legacy [dependencies] table. It is no longer supported (no package
      * manager); the parser only records what it saw so the iron CLI can
