@@ -8778,7 +8778,7 @@ if_then_53_b55:;
 if_merge_54_b56:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 539
-    uint8_t _v219 = _v1.ptr[_v25];
+    uint8_t _v219 = _v1.ptr[iron_bounds_idx(_v25, _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 540
     bool _v221 = _v219 != ((uint8_t)44LL);
@@ -8792,7 +8792,7 @@ if_then_55_b57:;
 if_merge_56_b58:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 524
-    uint8_t _v162 = _v1.ptr[_v25];
+    uint8_t _v162 = _v1.ptr[iron_bounds_idx(_v25, _v1.len, IRON_SITE)];
     bool _v164 = _v162 == ((uint8_t)45LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 525
@@ -8809,7 +8809,7 @@ drop_cleanup_59_b61:;
 or_rhs_60_b62:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 525
-    uint8_t _v166 = _v1.ptr[_v25];
+    uint8_t _v166 = _v1.ptr[iron_bounds_idx(_v25, _v1.len, IRON_SITE)];
     _v280 = (_v166 == ((uint8_t)43LL));
     goto or_merge_61_b63;
 or_merge_61_b63:;
@@ -8840,7 +8840,7 @@ while_header_64_b66:;
 while_body_65_b67:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 529
-    uint8_t _v180 = _v1.ptr[_v25];
+    uint8_t _v180 = _v1.ptr[iron_bounds_idx(_v25, _v1.len, IRON_SITE)];
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 530
     bool _v182 = _v180 < ((uint8_t)48LL);
@@ -10100,14 +10100,14 @@ if_else_14_b16:;
 and_rhs_15_b17:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 716
-    uint8_t _v64 = _v1.ptr[_v21];
+    uint8_t _v64 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v318 = (_v64 >= ((uint8_t)48LL));
     goto and_merge_16_b18;
 and_merge_16_b18:;
     _v319 = _v74;
     if (_v318) goto and_rhs_17_b19; else goto and_merge_18_b20;
 and_rhs_17_b19:;
-    uint8_t _v70 = _v1.ptr[_v21];
+    uint8_t _v70 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v319 = (_v70 <= ((uint8_t)57LL));
     goto and_merge_18_b20;
 and_merge_18_b20:;
@@ -10146,7 +10146,7 @@ while_header_24_b26:;
 while_body_25_b27:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 721
-    uint8_t _v86 = _v1.ptr[_v21];
+    uint8_t _v86 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     int64_t _v89 = (/* cast */ (int64_t)_v86) - ((int64_t)48LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 722
@@ -10245,7 +10245,7 @@ if_merge_37_b39:;
     _v332 = _v136;
     if (_v130) goto and_rhs_38_b40; else goto and_merge_39_b41;
 and_rhs_38_b40:;
-    uint8_t _v132 = _v1.ptr[_v21];
+    uint8_t _v132 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v332 = (_v132 == ((uint8_t)46LL));
     goto and_merge_39_b41;
 and_merge_39_b41:;
@@ -10291,7 +10291,7 @@ while_header_42_b44:;
 while_body_43_b45:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 742
-    uint8_t _v146 = _v1.ptr[_v21];
+    uint8_t _v146 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     int64_t _v149 = (/* cast */ (int64_t)_v146) - ((int64_t)48LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 743
@@ -10394,7 +10394,7 @@ drop_cleanup_58_b60:;
 and_rhs_59_b61:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 753
-    uint8_t _v189 = _v1.ptr[_v21];
+    uint8_t _v189 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v350 = ((_v189 | ((uint8_t)32LL)) == ((uint8_t)101LL));
     goto and_merge_60_b62;
 and_merge_60_b62:;
@@ -10420,7 +10420,7 @@ if_merge_62_b64:;
 and_rhs_63_b65:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 756
-    uint8_t _v204 = _v1.ptr[_v21];
+    uint8_t _v204 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v355 = (_v204 == ((uint8_t)45LL));
     goto and_merge_64_b66;
 and_merge_64_b66:;
@@ -10437,7 +10437,7 @@ or_merge_66_b68:;
     _v358 = _v200;
     if (_v356) goto if_then_69_b71; else goto if_merge_70_b72;
 and_rhs_67_b69:;
-    uint8_t _v212 = _v1.ptr[_v21];
+    uint8_t _v212 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     _v357 = (_v212 == ((uint8_t)43LL));
     goto and_merge_68_b70;
 and_merge_68_b70:;
@@ -10468,7 +10468,7 @@ while_header_71_b73:;
 while_body_72_b74:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 761
-    uint8_t _v228 = _v1.ptr[_v21];
+    uint8_t _v228 = _v1.ptr[iron_bounds_idx(_v21, _v1.len, IRON_SITE)];
     int64_t _v231 = (/* cast */ (int64_t)_v228) - ((int64_t)48LL);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 762

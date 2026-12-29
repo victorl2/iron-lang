@@ -1548,6 +1548,22 @@ void iron_ending_leave(size_t at) {
     s_ending_len = at - 1;
 }
 
+/* A part of the innermost open value has ended (IRON_ENDING_PART). A part
+ * whose own glue noted it is there already; the elements of an array make
+ * one note, as in iron_ending_leave. */
+void iron_ending_part(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    EndingValue *last = s_ending_len ? &s_ending[s_ending_len - 1] : NULL;
+    if (last && last->done) {
+        if (at >= last->at && at + size <= last->at + last->size) return;
+        if (last->at + last->size == at) {
+            last->size += size;
+            return;
+        }
+    }
+    ending_push(place, size, NULL, true);
+}
+
 /* A global was released, and what it left was written (emit_value_left). */
 void iron_ended_global(const void *place, size_t size) {
     ending_push(place, size, NULL, true);
@@ -1571,15 +1587,17 @@ static void ending_panic(const char *what, const char *json, const char *more) {
 /* A place of type `type` is about to be assigned (or taken out of). */
 void iron_ending_check(const void *place, size_t size, const char *type) {
     uintptr_t at = (uintptr_t)place;
+    bool gone = iron_rc_in_ended(place, size);   /* (its object ended before) */
     for (size_t i = 0; i < s_ending_len; i++) {
         const EndingValue *v = &s_ending[i];
         bool hit = v->done ? at < v->at + v->size && v->at < at + size
                            : at == v->at && strcmp(v->type, type) == 0;
-        if (hit)
-            ending_panic("value assigned while it was ending", "assigned_while_ending",
-                "  at the end of the program a `drop` block assigned a global, or a part of\n"
-                "  one, whose value is being released or was released before\n");
+        gone = gone || hit;
     }
+    if (gone)
+        ending_panic("value assigned while it was ending", "assigned_while_ending",
+            "  at the end of the program a `drop` block assigned a global, or a part of\n"
+            "  one, whose value is being released or was released before\n");
 }
 
 /* The glue of an object behind a handle ended with a count it did not

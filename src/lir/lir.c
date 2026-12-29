@@ -45,6 +45,7 @@ IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name) {
     mod->type_decls    = NULL;
     mod->extern_decls  = NULL;
     mod->funcs         = NULL;
+    mod->func_index    = iron_name_index_new();
     mod->mono_registry = NULL;
     return mod;
 }
@@ -116,6 +117,7 @@ void iron_lir_module_destroy(IronLIR_Module *mod) {
         iron_lir_func_destroy(mod->funcs[fi]);
 
     arrfree(mod->funcs);
+    iron_name_index_free(mod->func_index);
     arrfree(mod->type_decls);
     arrfree(mod->extern_decls);
     shfree(mod->mono_registry);
@@ -149,7 +151,36 @@ IronLIR_Func *iron_lir_func_create(IronLIR_Module *mod, const char *name,
 
     arrput(mod->funcs, fn);
     mod->func_count = (int)arrlen(mod->funcs);
+    /* Now, under the name it was made with: keep_move.c gives a function
+     * another name for a moment. */
+    (void)iron_lir_module_find_func(mod, name);
     return fn;
+}
+
+/* The functions of a module by name. The index follows the list as it
+ * grows; what removes functions calls iron_lir_module_funcs_removed. */
+static int iron_lir_synced_first(const IronLIR_Module *mod, const char *name) {
+    if (!mod || !mod->func_index || !name) return -1;
+    for (int i = iron_name_index_count(mod->func_index); i < mod->func_count; i++)
+        iron_name_index_add(mod->func_index, mod->funcs[i] ? mod->funcs[i]->name : NULL);
+    return iron_name_index_first(mod->func_index, name);
+}
+
+IronLIR_Func *iron_lir_module_find_func(const IronLIR_Module *mod, const char *name) {
+    int i = iron_lir_synced_first(mod, name);
+    return i >= 0 ? mod->funcs[i] : NULL;
+}
+
+int iron_lir_module_first_func(const IronLIR_Module *mod, const char *name) {
+    return iron_lir_synced_first(mod, name);
+}
+
+int iron_lir_module_next_func(const IronLIR_Module *mod, int i) {
+    return mod && mod->func_index ? iron_name_index_next(mod->func_index, i) : -1;
+}
+
+void iron_lir_module_funcs_removed(IronLIR_Module *mod) {
+    if (mod && mod->func_index) iron_name_index_clear(mod->func_index);
 }
 
 /* ── Block ────────────────────────────────────────────────────────────────── */
@@ -869,12 +900,14 @@ IronLIR_Operands iron_lir_operands(const IronLIR_Instr *instr) {
     case IRON_LIR_GET_INDEX:
         ops.fixed[ops.count++] = instr->index.array;
         ops.fixed[ops.count++] = instr->index.index;
+        ops.fixed[ops.count++] = instr->index.bounds_ok;
         break;
 
     case IRON_LIR_SET_INDEX:
         ops.fixed[ops.count++] = instr->index.array;
         ops.fixed[ops.count++] = instr->index.index;
         ops.fixed[ops.count++] = instr->index.value;
+        ops.fixed[ops.count++] = instr->index.bounds_ok;
         break;
 
     case IRON_LIR_CALL:

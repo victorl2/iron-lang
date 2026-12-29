@@ -28,6 +28,10 @@ Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- un
 val font = Font.load("tests/assets/fonts/roboto.ttf")
 ```
 
+<!-- unreleased -->
+A font loaded with no window open is valid, since its glyphs are there for `Image.text_ex` and `Image.draw_text_ex`, but it has no texture, and text drawn to the screen with it comes in the built-in font: load a font that is drawn after `Window.init`.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1671) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ### `Font.load_ex(filePath: String, fontSize: Int32, codepoints: [Int32]) -> Font` {#font-load-ex}
@@ -171,6 +175,10 @@ Default-font width; loaded-font Vector2; line-height override.
 val w = Text.measure("PLAY", Int32(48))
 ```
 
+<!-- unreleased -->
+`Font.measure_codepoints(font, codepoints: [Int32], fontSize, spacing) -> Vector2` (`MeasureTextCodepoints`) is the size of what `draw_codepoints` draws. It is zero for a font that did not load.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1742) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
 ## Glyph lookup {#glyph}
@@ -266,6 +274,10 @@ Category: [Strings](#strings) · raylib: `TextSubtext / Replace / Insert / FindI
 
 Substring extraction / replace / insertion / index search.
 
+<!-- unreleased -->
+`insert(text, insert, position)` puts `insert` before the byte at `position` and keeps all of `text`; at the length of the text it appends. Positions count bytes.
+<!-- /unreleased -->
+
 ```iron
 val text = "Hello, Iron"
 val part = Text.subtext(text, Int32(0), Int32(5))
@@ -290,6 +302,10 @@ val parts = Text.split("a,b,c", ",")
 Category: [Strings](#strings) · raylib: `TextToUpper / Lower / Pascal / Snake / Camel`
 
 Case conversions (identifier-friendly for code generators).
+
+<!-- unreleased -->
+They change ASCII letters only. `to_pascal` and `to_camel` drop each `_` after the first character and write what follows it as a capital: `some_Name_2` gives `SomeName2` and `someName2`.
+<!-- /unreleased -->
 
 ```iron
 val id = Text.to_snake("HelloWorld")  -- "hello_world"

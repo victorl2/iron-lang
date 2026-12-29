@@ -344,6 +344,9 @@ typedef enum {
 // Iron: a callback that is given back the value it was registered with. AudioCallback has no such parameter,
 // so a caller with a closure needs a C function for each registration, and has as many as it was compiled with
 typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
+// Iron: called once with that value when nothing will call the callback with it again, and never with
+// AUDIO.System.lock held: what the value keeps may end with it, and use the audio functions as it does (#1943)
+typedef void (*AudioContextRelease)(void *context);
 
 // Audio buffer struct
 struct rAudioBuffer {
@@ -354,6 +357,7 @@ struct rAudioBuffer {
     AudioCallback callback;         // Audio buffer callback for buffer filling on audio threads
     AudioContextCallback contextCallback;   // Iron: the same with a value of the caller's, used when callback is NULL
     void *context;
+    AudioContextRelease release;    // Iron: may be NULL
     rAudioProcessor *processor;     // Audio processor
 
     float volume;                   // Audio buffer volume
@@ -382,6 +386,7 @@ struct rAudioProcessor {
     AudioCallback process;          // Processor callback function
     AudioContextCallback contextProcess;    // Iron: the same with a value of the caller's, used when process is NULL
     void *context;
+    AudioContextRelease release;    // Iron: may be NULL
     rAudioProcessor *next;          // Next audio processor on the list
     rAudioProcessor *prev;          // Previous audio processor on the list
 };
@@ -464,6 +469,8 @@ void SetAudioBufferPan(AudioBuffer *buffer, float pan);
 void TrackAudioBuffer(AudioBuffer *buffer);
 void UntrackAudioBuffer(AudioBuffer *buffer);
 
+static void FreeAudioProcessors(rAudioProcessor *processor);    // Iron
+
 //----------------------------------------------------------------------------------
 // Module Functions Definition - Audio Device initialization and Closing
 //----------------------------------------------------------------------------------
@@ -475,7 +482,14 @@ void InitAudioDevice(void)
     ma_context_config ctxConfig = ma_context_config_init();
     ma_log_callback_init(OnLog, NULL);
 
-    ma_result result = ma_context_init(NULL, 0, &ctxConfig, &AUDIO.System.context);
+    // Iron: IRON_RAYLIB_AUDIO=null plays to miniaudio's null device, which takes the sound at
+    // the speed of a real one and discards it: a program can be run where no sound card is (#1943)
+    const ma_backend nullBackend = ma_backend_null;
+    const char *device = getenv("IRON_RAYLIB_AUDIO");
+    bool discard = (device != NULL) && (strcmp(device, "null") == 0);
+    if ((device != NULL) && (device[0] != '\0') && !discard) TRACELOG(LOG_WARNING, "IRON: IRON_RAYLIB_AUDIO=%s is not \"null\" and is ignored", device);
+
+    ma_result result = ma_context_init(discard? &nullBackend : NULL, discard? 1 : 0, &ctxConfig, &AUDIO.System.context);
     if (result != MA_SUCCESS)
     {
         TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize context");
@@ -622,6 +636,7 @@ AudioBuffer *LoadAudioBuffer(ma_format format, ma_uint32 channels, ma_uint32 sam
     audioBuffer->callback = NULL;
     audioBuffer->contextCallback = NULL;    // Iron
     audioBuffer->context = NULL;
+    audioBuffer->release = NULL;
     audioBuffer->processor = NULL;
 
     audioBuffer->playing = false;
@@ -650,6 +665,11 @@ void UnloadAudioBuffer(AudioBuffer *buffer)
     if (buffer != NULL)
     {
         UntrackAudioBuffer(buffer);
+
+        // Iron: its callback and its processors end with it
+        if (buffer->release != NULL) buffer->release(buffer->context);
+        FreeAudioProcessors(buffer->processor);
+
         ma_data_converter_uninit(&buffer->converter, NULL);
         RL_FREE(buffer->converterResidual);
         RL_FREE(buffer->data);
@@ -832,10 +852,14 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
             wave.sampleRate = wav.sampleRate;
             wave.sampleSize = 16;
             wave.channels = wav.channels;
+
+            // Iron: the header says how many frames there are. A byte holds two at the most (ADPCM, one channel),
+            // and the wave has the frames that could be read
+            if (wav.totalPCMFrameCount > 2ULL*dataSize) wave.frameCount = 2*(unsigned int)dataSize;
             wave.data = (short *)RL_MALLOC((size_t)wave.frameCount*wave.channels*sizeof(short));
 
             // NOTE: Forcing conversion to 16bit sample size on reading
-            drwav_read_pcm_frames_s16(&wav, wave.frameCount, (drwav_int16 *)wave.data);
+            if (wave.data != NULL) wave.frameCount = (unsigned int)drwav_read_pcm_frames_s16(&wav, wave.frameCount, (drwav_int16 *)wave.data);
         }
         else TRACELOG(LOG_WARNING, "WAVE: Failed to load WAV data");
 
@@ -854,11 +878,30 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
             wave.sampleRate = info.sample_rate;
             wave.sampleSize = 16;       // By default, ogg data is 16 bit per sample (short)
             wave.channels = info.channels;
-            wave.frameCount = (unsigned int)stb_vorbis_stream_length_in_samples(oggData);  // NOTE: It returns frames!
-            wave.data = (short *)RL_MALLOC(wave.frameCount*wave.channels*sizeof(short));
 
-            // NOTE: Get the number of samples to process (be careful! asking for number of shorts, not bytes!)
-            stb_vorbis_get_samples_short_interleaved(oggData, info.channels, (short *)wave.data, wave.frameCount*wave.channels);
+            // Iron: the length is what the last page says, true or not. The buffer grows with the frames that are
+            // decoded, up to that length, and the wave has those frames
+            unsigned int length = (unsigned int)stb_vorbis_stream_length_in_samples(oggData);  // NOTE: It returns frames!
+            unsigned int capacity = 0;
+
+            while (wave.frameCount < length)
+            {
+                if (wave.frameCount == capacity)
+                {
+                    capacity = (capacity == 0)? 1 << 18 : (capacity > length/2)? length : capacity*2;
+                    if (capacity > length) capacity = length;
+                    void *grown = RL_REALLOC(wave.data, (size_t)capacity*wave.channels*sizeof(short));
+                    if (grown == NULL) break;
+                    wave.data = grown;
+                }
+
+                // NOTE: Get the number of samples to process (be careful! asking for number of shorts, not bytes!)
+                unsigned int frames = capacity - wave.frameCount;
+                if (frames > (1 << 18)) frames = 1 << 18;
+                int read = stb_vorbis_get_samples_short_interleaved(oggData, info.channels, (short *)wave.data + (size_t)wave.frameCount*wave.channels, frames*wave.channels);
+                if (read <= 0) break;
+                wave.frameCount += read;
+            }
             stb_vorbis_close(oggData);
         }
         else TRACELOG(LOG_WARNING, "WAVE: Failed to load OGG data");
@@ -917,6 +960,13 @@ Wave LoadWaveFromMemory(const char *fileType, const unsigned char *fileData, int
     }
 #endif
     else TRACELOG(LOG_WARNING, "WAVE: Data format not supported");
+
+    // Iron: no frame could be decoded
+    if ((wave.data == NULL) || (wave.frameCount == 0))
+    {
+        RL_FREE(wave.data);
+        return (Wave){ 0 };
+    }
 
     TRACELOG(LOG_INFO, "WAVE: Data loaded successfully (%i Hz, %i bit, %i channels)", wave.sampleRate, wave.sampleSize, wave.channels);
 
@@ -1376,6 +1426,7 @@ Music LoadMusicStream(const char *fileName)
             music.ctxData = ctxWav;
             int sampleSize = ctxWav->bitsPerSample;
             if (ctxWav->bitsPerSample == 24) sampleSize = 16;   // Forcing conversion to s16 on UpdateMusicStream()
+            if (sampleSize != 16) sampleSize = 32;  // Iron: UpdateMusicStream() reads the other sizes (8, 64, ...) as f32
 
             music.stream = LoadAudioStream(ctxWav->sampleRate, sampleSize, ctxWav->channels);
             music.frameCount = (unsigned int)ctxWav->totalPCMFrameCount;
@@ -1569,6 +1620,7 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
             music.ctxData = ctxWav;
             int sampleSize = ctxWav->bitsPerSample;
             if (ctxWav->bitsPerSample == 24) sampleSize = 16;   // Forcing conversion to s16 on UpdateMusicStream()
+            if (sampleSize != 16) sampleSize = 32;  // Iron: UpdateMusicStream() reads the other sizes (8, 64, ...) as f32
 
             music.stream = LoadAudioStream(ctxWav->sampleRate, sampleSize, ctxWav->channels);
             music.frameCount = (unsigned int)ctxWav->totalPCMFrameCount;
@@ -1899,6 +1951,14 @@ void SeekMusicStream(Music music, float position)
     ma_mutex_unlock(&AUDIO.System.lock);
 }
 
+// Iron: whether to give up on a music that is read from its start again and again and has no frame there
+static bool StartAgainFails(int frameCountRead, bool *startAgain)
+{
+    if ((frameCountRead <= 0) && *startAgain) return true;
+    *startAgain = (frameCountRead <= 0);
+    return false;
+}
+
 // Update (re-fill) music buffers if data already processed
 void UpdateMusicStream(Music music)
 {
@@ -1947,6 +2007,7 @@ void UpdateMusicStream(Music music)
 
         int frameCountStillNeeded = framesToStream;
         int frameCountReadTotal = 0;
+        bool startAgain = false;    // Iron: the music was at its start, and no frame came
 
         switch (music.ctxType)
         {
@@ -1961,6 +2022,7 @@ void UpdateMusicStream(Music music)
                         frameCountReadTotal += frameCountRead;
                         frameCountStillNeeded -= frameCountRead;
                         if (frameCountStillNeeded == 0) break;
+                        if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                         else drwav_seek_to_first_pcm_frame((drwav *)music.ctxData);
                     }
                 }
@@ -1972,6 +2034,7 @@ void UpdateMusicStream(Music music)
                         frameCountReadTotal += frameCountRead;
                         frameCountStillNeeded -= frameCountRead;
                         if (frameCountStillNeeded == 0) break;
+                        if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                         else drwav_seek_to_first_pcm_frame((drwav *)music.ctxData);
                     }
                 }
@@ -1986,6 +2049,7 @@ void UpdateMusicStream(Music music)
                     frameCountReadTotal += frameCountRead;
                     frameCountStillNeeded -= frameCountRead;
                     if (frameCountStillNeeded == 0) break;
+                    if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                     else stb_vorbis_seek_start((stb_vorbis *)music.ctxData);
                 }
             } break;
@@ -1999,6 +2063,7 @@ void UpdateMusicStream(Music music)
                     frameCountReadTotal += frameCountRead;
                     frameCountStillNeeded -= frameCountRead;
                     if (frameCountStillNeeded == 0) break;
+                    if (StartAgainFails(frameCountRead, &startAgain)) break;    // Iron
                     else drmp3_seek_to_start_of_stream((drmp3 *)music.ctxData);
                 }
             } break;
@@ -2055,6 +2120,9 @@ void UpdateMusicStream(Music music)
         #endif
             default: break;
         }
+
+        // Iron: silence where no frame came, the buffer has those of another time
+        if (startAgain && (frameCountStillNeeded > 0)) memset((char *)AUDIO.System.pcmBuffer + frameCountReadTotal*frameSize, 0, frameCountStillNeeded*frameSize);
 
         UpdateAudioStreamInLockedState(music.stream, AUDIO.System.pcmBuffer, framesToStream);
     }
@@ -2122,7 +2190,7 @@ float GetMusicTimePlayed(Music music)
             int framesInBuffers = framesInFirstBuffer + framesInSecondBuffer;
             if (((unsigned int)framesInBuffers > music.frameCount) && !music.looping) framesInBuffers = music.frameCount;
             int framesSentToMix = music.stream.buffer->frameCursorPos%subBufferSize;
-            int framesPlayed = (framesProcessed - framesInBuffers + framesSentToMix)%(int)music.frameCount;
+            int framesPlayed = (music.frameCount == 0)? 0 : (framesProcessed - framesInBuffers + framesSentToMix)%(int)music.frameCount;
             if (framesPlayed < 0) framesPlayed += music.frameCount;
             secondsPlayed = (float)framesPlayed/music.stream.sampleRate;
             ma_mutex_unlock(&AUDIO.System.lock);
@@ -2270,33 +2338,47 @@ void SetAudioStreamCallback(AudioStream stream, AudioCallback callback)
     if (stream.buffer != NULL)
     {
         ma_mutex_lock(&AUDIO.System.lock);
+        AudioContextRelease release = stream.buffer->release;   // Iron
+        void *before = stream.buffer->context;
         stream.buffer->callback = callback;
-        stream.buffer->contextCallback = NULL;  // Iron
+        stream.buffer->contextCallback = NULL;
+        stream.buffer->context = NULL;
+        stream.buffer->release = NULL;
         ma_mutex_unlock(&AUDIO.System.lock);
+        if (release != NULL) release(before);
     }
 }
 
 // Iron: SetAudioStreamCallback() for a callback with a context
-void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context)
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context, AudioContextRelease release)
 {
     if (stream.buffer != NULL)
     {
         ma_mutex_lock(&AUDIO.System.lock);
+        AudioContextRelease releaseBefore = stream.buffer->release;
+        void *before = stream.buffer->context;
         stream.buffer->callback = NULL;
         stream.buffer->contextCallback = callback;
         stream.buffer->context = context;
+        stream.buffer->release = release;
         ma_mutex_unlock(&AUDIO.System.lock);
+        if (releaseBefore != NULL) releaseBefore(before);
     }
 }
 
 // Iron: Add a processor with a context at the end of a list, the one of a stream or (NULL) the one of the mixed output
 // NOTE: Detach{AudioStream,AudioMixed}Processor(NULL) removes every processor added here
-void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context)
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context, AudioContextRelease release)
 {
     rAudioProcessor *processor = (rAudioProcessor *)RL_CALLOC(1, sizeof(rAudioProcessor));
-    if (processor == NULL) return;
+    if (processor == NULL)
+    {
+        if (release != NULL) release(context);
+        return;
+    }
     processor->contextProcess = process;
     processor->context = context;
+    processor->release = release;
 
     ma_mutex_lock(&AUDIO.System.lock);
 
@@ -2309,6 +2391,18 @@ void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback
     *list = processor;
 
     ma_mutex_unlock(&AUDIO.System.lock);
+}
+
+// Iron: Free processors that are on no list of the mixer any more, linked by `next`
+static void FreeAudioProcessors(rAudioProcessor *processor)
+{
+    while (processor != NULL)
+    {
+        rAudioProcessor *next = processor->next;
+        if (processor->release != NULL) processor->release(processor->context);
+        RL_FREE(processor);
+        processor = next;
+    }
 }
 
 // Iron: Run a list of processors on the frames of a buffer
@@ -2353,6 +2447,7 @@ void DetachAudioStreamProcessor(AudioStream stream, AudioCallback process)
     ma_mutex_lock(&AUDIO.System.lock);
 
     rAudioProcessor *processor = stream.buffer->processor;
+    rAudioProcessor *detached = NULL;   // Iron: freed after the lock is given back
 
     while (processor)
     {
@@ -2365,13 +2460,15 @@ void DetachAudioStreamProcessor(AudioStream stream, AudioCallback process)
             if (prev) prev->next = next;
             if (next) next->prev = prev;
 
-            RL_FREE(processor);
+            processor->next = detached;
+            detached = processor;
         }
 
         processor = next;
     }
 
     ma_mutex_unlock(&AUDIO.System.lock);
+    FreeAudioProcessors(detached);
 }
 
 // Add processor to audio pipeline. Order of processors is important
@@ -2406,6 +2503,7 @@ void DetachAudioMixedProcessor(AudioCallback process)
     ma_mutex_lock(&AUDIO.System.lock);
 
     rAudioProcessor *processor = AUDIO.mixedProcessor;
+    rAudioProcessor *detached = NULL;   // Iron: freed after the lock is given back
 
     while (processor)
     {
@@ -2418,13 +2516,15 @@ void DetachAudioMixedProcessor(AudioCallback process)
             if (prev) prev->next = next;
             if (next) next->prev = prev;
 
-            RL_FREE(processor);
+            processor->next = detached;
+            detached = processor;
         }
 
         processor = next;
     }
 
     ma_mutex_unlock(&AUDIO.System.lock);
+    FreeAudioProcessors(detached);
 }
 
 //----------------------------------------------------------------------------------
