@@ -4876,6 +4876,12 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
     set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
 
+    # The manual can be cut into one file per section: unique numbers, no
+    # section without the one above it, every link with its target (#3248).
+    add_test(NAME manual_sections
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/split_manual.py --check)
+    set_tests_properties(manual_sections PROPERTIES LABELS "spec;docs" TIMEOUT 30)
+
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
     # the release tag (skipped without the tag), the tests of those checks, and

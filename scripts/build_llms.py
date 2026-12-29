@@ -8,6 +8,8 @@ Writes into the site directory (default: docs/site/dist, the built site):
                          networking guide, stdlib API, and runnable examples,
                          for tools that load everything
   llms/reference.md      the full reference manual (docs/language_definition.md)
+  llms/manual/<n>.md     the manual again, one numbered section per file, with
+                         index.md as its contents (scripts/split_manual.py)
   llms/iron.md           language guide for LLMs (docs/llms/iron.md)
   llms/networking.md     networking guide (docs/networking.md)
   llms/json.md           JSON guide (docs/json.md)
@@ -48,6 +50,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import split_manual
 from released_docs import released_view
 
 REPO = Path(__file__).resolve().parent.parent
@@ -212,8 +215,8 @@ def cards() -> dict[str, str]:
 
 def card(topic: str) -> str:
     """A card as published: its links go to the pages beside it under /llms/,
-    where the manual has another name, and the notes for the doc tests are out."""
-    text = guide(CARDS / f"{topic}.md").replace("(../language_definition.md", "(../reference.md")
+    the manual by its contents page, and the notes for the doc tests are out."""
+    text = guide(CARDS / f"{topic}.md").replace("(../language_definition.md", "(../manual/index.md")
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"^<!-- doctest-.*-->\n", "", text, flags=re.MULTILINE))
 
 
@@ -274,6 +277,9 @@ def llms_txt(tag: str | None = None) -> str:
              "expressions, statements, declarations, memory, concurrency, "
              "comptime, the standard library and every diagnostic code; "
              "every example is compiled in CI (HTML version at /docs/)"),
+        link("llms/manual/index.md", "Reference manual by section",
+             "the contents of the same manual, with a file for each numbered "
+             "section: section 6.7 is /llms/manual/6.7.md"),
         link("llms/iron.md", "Iron language guide for LLMs",
              "syntax, objects, enums, memory, concurrency, stdlib usage, and "
              "known gaps; every example is compiled in CI"),
@@ -377,6 +383,9 @@ def build(site: Path) -> list[str]:
     }
     for topic in cards():
         pages[f"llms/guide/{topic}.md"] = card(topic)
+    beside = {Path(rel).name for rel in pages if rel.count("/") == 1}
+    for name, text in split_manual.pages(guide(MANUAL), beside).items():
+        pages[f"llms/manual/{name}"] = text
     for name in published((*PRIMARY_MODULES, *CORE_MODULES, *OPTIONAL_MODULES), tag):
         pages[f"llms/stdlib/{name}.md"] = stdlib_page(name, tag)
 
@@ -394,12 +403,13 @@ def build(site: Path) -> list[str]:
 
 def check_links(site: Path) -> list[str]:
     """Every ironlang.dev link in llms.txt must resolve to a built file or an
-    existing site page, and every link of a card to a page beside it."""
+    existing site page, and every link of a card or a section of the manual to
+    a page beside it."""
     errors = []
-    for page in sorted((site / "llms" / "guide").glob("*.md")):
+    for page in sorted([*(site / "llms" / "guide").glob("*.md"), *(site / "llms" / "manual").glob("*.md")]):
         for target in re.findall(r"\]\(([^)#:]+\.md)[)#]", page.read_text(encoding="utf-8")):
             if not (page.parent / target).resolve().is_file():
-                errors.append(f"broken link in llms/guide/{page.name}: {target}")
+                errors.append(f"broken link in {page.relative_to(site)}: {target}")
     for url in re.findall(r"\]\((https://ironlang\.dev/[^)]*)\)", (site / "llms.txt").read_text()):
         rel = url[len(SITE_URL) + 1:]
         target = site / rel
