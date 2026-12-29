@@ -84,6 +84,7 @@ tests/integration/v4/regressions/guard_forward_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_helper_store.iron | dangling | E0376
 tests/integration/v4/regressions/guard_parameter_store.iron | dangling | E0376
 tests/integration/v4/regressions/heap_capture_after_free.iron | stale | E0375
+tests/integration/v4/regressions/heap_list_element_to_pointer_grown_panics.iron | list-changed | E0377
 tests/integration/v4/regressions/heap_mut_method_after_free.iron | stale | E0375
 tests/integration/v4/regressions/heap_pointer_in_closure_stale.iron | stale | E0376
 tests/integration/v4/regressions/heap_pointer_in_field_stale.iron | stale | E0376

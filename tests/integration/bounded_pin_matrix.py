@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An element that leaves its bounded vector, or moves in it, under a call
-that uses it where it is (#2483, #3000): every combination of where the vector is, how the call is
-given the element, what is done to the vector while the call is on its way
+that uses it where it is (#2483, #3000, #3160): every combination of where the vector is, how the
+call is given the element, what is done to the vector while the call is on its way
 and what the element owns.
 
 A method that changes its receiver, a `var` parameter and a pointer
@@ -9,7 +9,7 @@ parameter are given the address of the element, which lies in the vector.
 The vector starts with three elements and the call is given the second.
 The program must stop if and only if, while the call still runs or its
 later arguments do, an operation takes the second element out, gives its
-slot to another one (`remove(0)`, `insert(0, v)`), or leaves the vector with
+slot to another one (`remove(0)`, `insert(0, v)`, `reverse()` of four), or leaves the vector with
 fewer than two elements (iron_runtime.h, iron_bvec_pin), and must print what
 this script computes otherwise: the call reads the value that is in the
 second slot when it reads.
@@ -45,6 +45,7 @@ second slot when it reads.
           before    remove(0): the same                              stops
           insert    insert(0, v): the first element takes the slot   stops
           insertat  insert(1, v): the new element takes the slot     stops
+          revfour   push, then reverse(): the third takes the slot   stops
           outerbefore  an element before it leaves the outer vector
                     (place nested)                                   stops
           outerinsert  one is inserted before it there (the same)    stops
@@ -88,9 +89,9 @@ MOVED_MESSAGE = 'an element moved in its bounded vector while a call that uses i
 PLACES = ('global', 'field', 'selffield', 'elem', 'viewed', 'nested', 'optional')
 USES = ('recv', 'vararg', 'part', 'ptr', 'optptr', 'later', 'recvlater')
 STOPS = ('pop2', 'clear', 'remove2', 'poppush', 'empty', 'short', 'whole', 'outer', 'null',
-         'removeit', 'before', 'insert', 'insertat', 'outerbefore', 'outerinsert')
+         'removeit', 'before', 'insert', 'insertat', 'revfour', 'outerbefore', 'outerinsert')
 # The stops where the element is still in its vector, in another slot.
-MOVED = ('remove2', 'before', 'insert', 'insertat', 'outerbefore', 'outerinsert')
+MOVED = ('remove2', 'before', 'insert', 'insertat', 'revfour', 'outerbefore', 'outerinsert')
 RUNS = ('pop1', 'removeaft', 'insertaft', 'reverse', 'long', 'wholelong', 'value', 'valueset',
         'push', 'other', 'none', 'after')
 CHANGES = STOPS + RUNS
@@ -205,6 +206,7 @@ def program(place, use, change, kind):
                 'long': 'val fresh: [Part; <=4] = [Part(7), Part(8)]',
                 'value': 'val fresh = Part(10)',
                 'valueset': 'val fresh = Part(10)',
+                'revfour': 'val fresh = Part(6)',
                 'push': 'val fresh = Part(6)'}.get(change)
 
     def steps(v, other):
@@ -223,6 +225,7 @@ def program(place, use, change, kind):
                 'insertat': [f'{v}.insert(1, fresh.copy())'],
                 'insertaft': [f'{v}.insert(2, fresh.copy())'],
                 'reverse': [f'{v}.reverse()'],
+                'revfour': [f'{v}.push(fresh.copy())', f'{v}.reverse()'],
                 'long': [f'{v} = fresh'],
                 'value': [f'{v}[1] = fresh.copy()'],
                 'valueset': [f'{v}.set(1, fresh.copy())'],

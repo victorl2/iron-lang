@@ -116,7 +116,9 @@ void   iron_mem_free(void *ptr);
  * points at one constant cell for that tag instead of allocating. The table
  * is the program's, whatever library built the value: a cell in it is
  * recognised by its address, and is never written or freed. The tag is the
- * first member of every enum with payloads (`enum`, four bytes). */
+ * first member of an enum with payloads (`enum`, four bytes), but for the
+ * enums the compiler gives no tag, whose empty value is all zero (#3480):
+ * theirs is the cell of tag 0. */
 #define IRON_UNIT_CELL_TAGS  32
 #define IRON_UNIT_CELL_BYTES 64
 typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
@@ -124,6 +126,7 @@ extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
 #define IRON_UNIT_CELL_FITS(T, t) \
     (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
      (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+#define IRON_ZERO_CELL_FITS(T) (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16)
 static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
 static inline bool iron_is_unit_cell(const void *cell) {
     return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);
@@ -159,21 +162,31 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
-/* The same pin for an element of a list of interface values that a call is
- * given by its position (IronIfaceRow), as a `var` argument or as the
- * receiver of a method that changes it. The list keeps its elements by
- * implementor and an index of their order, and the position names whatever
- * the order has there: a reverse() moves no element and frees nothing, but
- * it gives the position to another element. So it stops under this pin
+/* The same pin for an element that a call is given where it is, as a `var`
+ * argument, a pointer argument or the receiver of a method that changes it.
+ * A reverse() or a sort() of the list frees nothing and leaves the buffer
+ * where it is, but it puts another element at the address, and the call
+ * would go on with that one. So both stop under this pin
  * (IRON_LIST_ROW_CHECK), and under no other: a `for` loop over the list
- * goes on with the order as it is (#2884). `buf` is the registry of the
- * list's buffers, the same in a library and in the program that links it,
- * so either sees what the other lends. */
-uint64_t iron_list_row_pin(const void *buf);
-void     iron_list_row_unpin(const void *buf, uint64_t gen);
-void     iron_list_row_hold(const void *buf);      /* while the later operands of the call run */
-void     iron_list_row_unhold(const void *buf);
-bool     iron_list_row_is_lent(const void *buf);
+ * goes on with the order as it is (#3153).
+ *
+ * An element of a list of interface values is given by its position
+ * (IronIfaceRow): the list keeps its elements by implementor and an index
+ * of their order, and the position names whatever the order has there
+ * (#2884). `buf` is then the registry of the list's buffers, the same in a
+ * library and in the program that links it, so either sees what the other
+ * lends. A part of such an element is given by its address in the array of
+ * its implementor, which a reverse leaves alone, and has the plain pin.
+ *
+ * `index` is that of the element: a reverse leaves the middle one of an
+ * odd number where it is, and the call that has it goes on. */
+uint64_t iron_list_row_pin(const void *buf, int64_t index);
+void     iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index);
+void     iron_list_row_hold(const void *buf, int64_t index);    /* while the later operands of the call run */
+void     iron_list_row_unhold(const void *buf, int64_t index);
+/* Whether a reverse (else a sort) of the `count` elements puts another one
+ * where a call has an element. */
+bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
@@ -409,8 +422,10 @@ bool     iron_opt_pinned_null(void);
  * out (`pop()`, `remove(i)`, `clear()`), or gives its slot to another one
  * (`remove(j)` and `insert(j, v)` at or before it), stops the program as
  * well (#3000): it asks before it moves anything (IRON_BVEC_SHIFT_CHECK).
- * An element that is assigned, a vector at least as long assigned and
- * `reverse()` go on: the call sees the value now in the slot.
+ * So does a `reverse()` or a `sort()` that puts another element into the
+ * slot (#3160, IRON_BVEC_REORDER_CHECK). An element that is assigned and a
+ * vector at least as long assigned go on: the call sees the value now in
+ * the slot.
  *
  * An entry is the address and `need`: 0 for the flag of an optional (one
  * byte, set while the place holds a value), index + 1 for the length of a
@@ -467,6 +482,29 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
              atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
             iron_bvec_shift_hits(&(bv)->len, (bv)->data, sizeof((bv)->data[0]),     \
                                  (int64_t)(index), (int64_t)(gone)))                \
+            iron_opt_pinned_panic();                                                \
+    } while (0)
+/* The reverse() and the sort() of an array of fixed size (#3153) and of a
+ * bounded vector (#3160) of two elements or more. The elements of both are
+ * pinned in the same way, and an operation that puts another element at the
+ * address a call was given stops the program: `reversed` leaves the middle
+ * one of an odd number where it is, a sort may move every one. */
+bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed);
+void     iron_elem_moved_panic(void);
+#define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
+            iron_elem_moved_panic();                                                \
+    } while (0)
+#define IRON_BVEC_REORDER_CHECK(bv, reversed)                                       \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
             iron_opt_pinned_panic();                                                \
     } while (0)
 void     iron_opt_pinned_panic(void);
@@ -646,13 +684,14 @@ bool     iron_rc_in_ended(const void *place, size_t size);
             iron_list_is_pinned_hard(_pc))                                          \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
-/* For the reverse() of a list of interface values: stopped only while an
- * element is lent by its position (iron_list_row_pin). */
-#define IRON_LIST_ROW_CHECK(p)                                                      \
+/* For the reverse() and the sort() of a list of `count` elements: stopped
+ * only while a call has an element of it where it is, and that element goes
+ * elsewhere (iron_list_row_pin). */
+#define IRON_LIST_ROW_CHECK(p, count, reversed)                                     \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
-            iron_list_row_is_lent(_pc))                                             \
+            iron_list_row_moves(_pc, (int64_t)(count), (reversed)))                 \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`
@@ -817,7 +856,10 @@ void   iron_match_reversed_slow(const void *base, size_t count, size_t size);
 /* What a reverse in place of `count` (more than one) values owes before it
  * moves them: an interface value among them, or inside one, may not be the
  * receiver of a running method, which would go on with the bytes of
- * another value (the stop of IRON_RECV_PIN_CHECK_IN); the pointers made
+ * another value (the stop of IRON_RECV_PIN_CHECK_IN); nor may a call have
+ * one of them, or a part of one, where it is (the stop of
+ * IRON_LIST_ROW_CHECK, `base` being the buffer of the list; a list kept in
+ * columns asks for itself); the pointers made
  * into the payloads of those values end, as they do when a value is
  * replaced; and the holds follow. Three relaxed loads and one branch when
  * nothing is pinned, pointed into or held; the rest is out of line. */
@@ -1918,19 +1960,22 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  * the vector's storage. It carries one kept in the same table by the
  * address of the slot and the generation of the storage (`owner`), with
  * the address of the vector's length and the index, which is live exactly
- * while the storage is and the slot has held an element all along, the
- * rule of the pin of a call (iron_bvec_pin). It ends
- *   - where a slot is given up: IRON_BVEC_ELEMS_LEFT on the slots that
- *     `pop()`, `remove(i)` and `clear()` leave without an element;
- *   - where the vector is written, alone or in a value that holds it, or
- *     moved with an element of an outer vector (`remove`, `insert`,
- *     `reverse()`, `sort`), and the vector now there is too short for the
- *     slot: IRON_PLACE_WRITTEN after the write, on the bytes written;
+ * while the storage is and the element has kept its slot, the rule of the
+ * pin of a call (iron_bvec_pin). It ends
+ *   - where the element leaves its slot, out of the vector or for another
+ *     slot (#3160): IRON_BVEC_ELEMS_LEFT on the slots `pop()`, `clear()`,
+ *     `remove(i)`, `insert(i, v)` and `sort` take elements from, and
+ *     IRON_BVEC_ELEMS_REVERSED for `reverse()`, which leaves the middle one
+ *     of an odd number where it is. What lies in those slots, an element of
+ *     an inner vector too, ends with them;
+ *   - where the vector is written, alone or in a value that holds it, and
+ *     the vector now there is too short for the slot: IRON_PLACE_WRITTEN
+ *     after the write, on the bytes written;
  *   - with its owner, as a payload generation does.
- * An element written where it is, or moved into the slot (`remove` and
- * `insert` before it, `reverse()`, `sort`, a vector at least as long
- * assigned), leaves the generation: the slot holds an element and the
- * pointer reads the one now there. */
+ * An element assigned where it is, and a vector at least as long assigned,
+ * leave the generation: the pointer reads the value now there, as one to a
+ * variable does. An array of fixed size has the same layout, and the
+ * pointers to its elements the same generation. */
 uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
 void     iron_bvec_elems_left_slow(const void *slot, size_t size);
 void     iron_place_written_slow(const void *place, size_t size);
@@ -1952,6 +1997,14 @@ uint64_t iron_opt_value_gen(const void *flag, uint64_t owner);
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
             iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
     } while (0)
+static inline void iron_bvec_elems_reversed(const void *base, size_t count, size_t size) {
+    if (count < 2) return;
+    size_t half = count / 2;
+    IRON_BVEC_ELEMS_LEFT(base, half * size);
+    IRON_BVEC_ELEMS_LEFT((const char *)base + (count - half) * size, half * size);
+}
+#define IRON_BVEC_ELEMS_REVERSED(base, count, size) \
+    iron_bvec_elems_reversed((const void *)(base), (count), (size))
 #define IRON_PLACE_WRITTEN(p, size)                                                  \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
@@ -3306,6 +3359,17 @@ static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
 static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
+/* `assert(cond, "text")`: a test where the call stands. The String is made
+ * only for the message of a program that stops. */
+#define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
+    } while (0)
+#ifdef IRON_DEBUG_TRAPS_ON
+#define iron_assert_text_failed(text, len) Iron_assert(false, iron_string_from_literal((text), (len)))
+#else
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
     if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
@@ -4588,10 +4652,8 @@ int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);
 Iron_String           Iron_filehandle__error_message(void);
 int64_t               Iron_string__parse_int(Iron_String self);
-double                Iron_string__parse_float(Iron_String self);
 int64_t               Iron_string__parse_status(void);
 int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
-double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
 Iron_String           (Iron_string_repeat)(Iron_String self, int64_t n,
                                            const char *site_file, int site_line);

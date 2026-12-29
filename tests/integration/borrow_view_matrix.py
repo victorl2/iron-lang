@@ -213,7 +213,6 @@ for _source in ("list", "string", "handle", "call"):
 # no name (E0370), whatever happens afterwards.
 for _route in ROUTES:
     EXPECT[("map", _route)] = ("E0370", "E0370")
-EXPECT[("map", "stored")] = ("E0370+E0377", "E0370+E0377")
 
 
 def run(cmd, cwd, timeout=300):
