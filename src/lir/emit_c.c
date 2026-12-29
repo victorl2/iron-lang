@@ -2499,7 +2499,7 @@ static void emit_lent_list_hit(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Func *fn, 
     const char *row = column_object(ctx, self_t);
     if (row)
         iron_strbuf_appendf(sb, "(IRON_LENT_HIT(%s, sizeof(*%s)) || "
-                                "(atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 && "
+                                "(IRON_LENT_GUARDS() && "
                                 "Iron_List_%s_lent_holds(%s)))", self_c, self_c, row, self_c);
     else
         iron_strbuf_appendf(sb, "IRON_LENT_HIT(%s, sizeof(*%s))", self_c, self_c);
@@ -7810,7 +7810,7 @@ static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx 
              * about member by member (#2938). */
             if (emit_column_element(ctx, fn, rd, t)) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "%s_lent_holds_at(",
                     emit_type_to_c(emit_get_value_type(fn, rd->index.array), ctx));
                 emit_expr_to_buf(sb, rd->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -7824,7 +7824,7 @@ static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx 
             const char *row = column_object(ctx, (Iron_Type *)ot);
             if (row) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_holds(", row);
                 emit_receiver_addr(sb, fn, ctx, cur, ctx->current_block_id);
                 iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
@@ -11831,7 +11831,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 IronLIR_Instr *win = emit_def_instr(fn, instr->call.args[0]);
                 if (wt && emit_column_element(ctx, fn, win, wt)) {
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                    iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                             "%s_lent_replaced_at(",
                         emit_type_to_c(emit_get_value_type(fn, win->index.array), ctx));
                     emit_expr_to_buf(sb, win->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -11842,7 +11842,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* (a place whose address may be a row lent out of
                      * such a list) */
                     emit_indent(sb, ind);
-                    iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                    iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                             "Iron_List_%s_lent_replaced(", column_object(ctx, wt));
                     emit_receiver_addr(sb, fn, ctx, instr->call.args[0], ctx->current_block_id);
                     iron_strbuf_appendf(sb, ")) iron_lent_changed_panic();\n");
@@ -12030,7 +12030,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     /* (asked of the element first, as below: #2938) */
                     if (emit_type_lent_unkept(ctx, mt)) {
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                        iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                                 "%s_lent_released_at(",
                             emit_type_to_c(emit_get_value_type(fn, gin->index.array), ctx));
                         emit_expr_to_buf(sb, gin->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -20274,6 +20274,16 @@ static void emit_simd_clone_body(EmitCtx *ctx, Iron_StrBuf *out, Iron_StrBuf *bo
     }
 }
 
+/* A vector wider than 128 bits in the signature: the type checker lets only
+ * the copies of functions with the same list call it. */
+static bool simd_signature_is_wide(const IronLIR_Func *fn) {
+    for (int i = -1; i < fn->param_count; i++) {
+        const Iron_Type *t = i < 0 ? fn->return_type : fn->params[i].type;
+        if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128) return true;
+    }
+    return false;
+}
+
 /* A dispatcher's address and ABI stay constant. Each clone compiles the same
  * body with its architecture's target attribute. Renaming the symbol in the
  * clone also keeps recursive calls within the selected implementation. */
@@ -20289,6 +20299,10 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
         raw = debug;
     }
     Iron_StrBuf *out = &ctx->implementations;
+    /* Such a function gets no dispatcher, since nothing can call it: only
+     * its copies call each other. A program may leave them all uncalled. */
+    const bool wide = simd_signature_is_wide(fn);
+    const char *unused = wide ? " __attribute__((unused))" : "";
     IronLIR_Func **callees = simd_direct_callees(ctx, fn);
     iron_strbuf_appendf(out, "\n#if defined(IRON_SIMD_BASELINE) || !(0");
     for (size_t i = 0; i < SIMD_TARGET_COUNT; i++)
@@ -20297,15 +20311,15 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     iron_strbuf_appendf(out, ")\n#define IRON_SIMD_CLONE\n");
     iron_strbuf_append(out, iron_strbuf_get(&raw), raw.len);
     iron_strbuf_appendf(out, "\n#undef IRON_SIMD_CLONE\n#else\n"
-                             "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static\n", name, name);
+                             "#define %s iron__simd_%s_base\n#define IRON_SIMD_CLONE static%s\n", name, name, unused);
     emit_simd_clone_body(ctx, out, &raw, callees, "base");
     iron_strbuf_appendf(out, "\n#undef %s\n#undef IRON_SIMD_CLONE\n", name);
     for (size_t i = 0; i < SIMD_TARGET_COUNT; i++) {
         const SimdTarget *t = &simd_targets[i];
         if (!(fn->multiversion & t->feature)) continue;
         iron_strbuf_appendf(out, "#if %s\n#define %s iron__simd_%s_%u\n"
-                                 "#define IRON_SIMD_CLONE static __attribute__((%s))\n",
-                                 t->arch, name, name, t->feature, t->attr);
+                                 "#define IRON_SIMD_CLONE static __attribute__((%s))%s\n",
+                                 t->arch, name, name, t->feature, t->attr, unused);
         iron_strbuf_appendf(out, "#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES %uu\n", t->query_bits);
         char suffix[12];
         snprintf(suffix, sizeof(suffix), "%u", t->feature);
@@ -20315,6 +20329,11 @@ static void emit_multiversion(EmitCtx *ctx, IronLIR_Func *fn) {
     }
     arrfree(callees);
     iron_strbuf_free(&raw);
+    if (wide) {
+        iron_strbuf_appendf(out, "#endif\n");
+        emit_line_reset(out);
+        return;
+    }
     emit_func_signature(out, fn, ctx, false);
     iron_strbuf_appendf(out, " {\n    typedef __typeof__(&iron__simd_%s_base) __iron_simd_impl_t;\n"
                              "    static _Atomic(__iron_simd_impl_t) __iron_simd_cached;\n"
@@ -21501,7 +21520,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
              * row where they lie (#2938). */
             const char *row = column_object(ctx, self_t);
             if (row)
-                iron_strbuf_appendf(sb, "if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) && "
+                iron_strbuf_appendf(sb, "if (IRON_LENT_GUARDS() && "
                                         "Iron_List_%s_lent_holds(%s)) iron_lent_changed_panic();\n", row, self_c);
             else
                 iron_strbuf_appendf(sb, "IRON_LENT_CHANGE_CHECK(%s, sizeof(*%s));\n", self_c, self_c);
@@ -21577,8 +21596,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     for (int i = 0; fn->param_is_var && i < fn->param_count; i++) {
         if (!fn->param_is_var[i]) continue;
         emit_indent(sb, 1);
-        iron_strbuf_appendf(sb, "const uint64_t *_iron_var_gens = iron_stk.var_gens; "
-                                "iron_stk.var_gens = NULL; (void)_iron_var_gens;\n");
+        iron_strbuf_appendf(sb, "const uint64_t *_iron_var_gens = IRON_TAKE_VAR_GENS(); (void)_iron_var_gens;\n");
         break;
     }
     /* Receiver provenance (#542): the generation the caller handed over,
@@ -22725,18 +22743,74 @@ void emit_interface_dispatchers(EmitCtx *ctx) {
     }
 }
 
-/* The package whose archive is being written; NULL for a program. */
-/* Whether any emitted code pins the place of an optional's value or an
- * element of a bounded vector. */
-static bool emit_pins_optional(EmitCtx *ctx) {
-    Iron_StrBuf *code[] = {&ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
+/* Whether the code of the program, with the helpers of its types, has one
+ * of the texts `any` (NULL ends them). */
+static bool emit_code_has(EmitCtx *ctx, const char *const *any) {
+    Iron_StrBuf *code[] = {&ctx->struct_bodies, &ctx->lifted_funcs, &ctx->implementations, &ctx->main_wrapper};
     for (size_t i = 0; i < sizeof(code) / sizeof(code[0]); i++) {
         const char *text = iron_strbuf_get(code[i]);
-        if (text && (strstr(text, "iron_opt_pin(") || strstr(text, "iron_bvec_pin("))) return true;
+        for (int k = 0; text && any[k]; k++)
+            if (strstr(text, any[k])) return true;
     }
     return false;
 }
 
+/* Changes ask at run time what calls that are still running rely on. Only
+ * generated code sets that up, by a call of the runtime with a name of its
+ * own: a program without one of those calls has nothing to ask, and its
+ * questions are defined away here. The runtime itself still asks, of tables
+ * that stay empty. A library cannot tell what the program that calls it
+ * does, nor a program what a library does that calls a function of the
+ * program: both keep them all. */
+static void emit_pin_questions(EmitCtx *ctx) {
+    /* The value of an optional, or an element of a bounded vector, under a
+     * call (IRON_OPT_PIN_CHECK, #2336). */
+    static const char *const opt[] = {"iron_opt_pin(", "iron_bvec_pin(", NULL};
+    /* The bytes a lent value was read from (iron_lent_guard_count, #2088,
+     * #2391). Every way to record some; the two that go on with what is
+     * recorded (iron_lent_guard_cells_next, _span_next) are behind the
+     * question themselves. */
+    static const char *const guard[] = {
+        "iron_lent_guard(", "iron_lent_guard_object(", "iron_lent_guard_cell(", "iron_lent_guard_round(",
+        "iron_lent_guard_round_held(", "iron_lent_guard_span(", "iron_lent_guard_span_held(",
+        "iron_lent_guard_to_round(", "iron_lent_copy_guard(", "iron_lent_copy_guard_object(",
+        "iron_lent_copy_guard_place(", NULL};
+    /* What a call reads through a copy of the value that owns it
+     * (IRON_LENT_WRITE_CHECK, #2876): recorded only by a walk with a key. */
+    static const char *const range[] = {"iron_lent_walk_key = _", "iron_lent_walk_key = (", "iron_lent_range_pin(", NULL};
+    if (!emit_code_has(ctx, opt))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_OPT_PIN_CHECK\n"
+                                            "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
+    if (!emit_code_has(ctx, guard))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_LENT_GUARDS\n"
+                                            "#define IRON_LENT_GUARDS() 0 /* nothing here guards */\n");
+    if (!emit_code_has(ctx, range))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_LENT_WRITE_CHECK\n"
+                                            "#define IRON_LENT_WRITE_CHECK(addr) ((void)sizeof(addr)) /* nothing here is read through a copy */\n");
+    /* The generations a call hands to `var` parameters. */
+    static const char *const gens[] = {"iron_stk.var_gens = _vgen", NULL};
+    if (!emit_code_has(ctx, gens))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_TAKE_VAR_GENS\n"
+                                            "#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL) /* no call here hands any */\n");
+    /* A pointer into the payload of an interface value, an element of a
+     * bounded vector or the value of an optional (iron_payload_gen_count,
+     * #2105, #2848, #2995), which a write to the place may end. The question
+     * takes the address of what is written: asked for nothing, it keeps an
+     * array of numbers out of registers. */
+    static const char *const into[] = {"iron_payload_gen(", "iron_payload_gen_at(", "iron_bvec_elem_gen(",
+                                       "iron_opt_value_gen(", NULL};
+    if (!emit_code_has(ctx, into))
+        iron_strbuf_appendf(&ctx->includes, "#undef IRON_PLACE_WRITTEN\n"
+                                            "#define IRON_PLACE_WRITTEN(p, size) ((void)sizeof(p), (void)sizeof(size)) /* nothing here points into a value */\n"
+                                            "#undef IRON_BVEC_ELEMS_LEFT\n"
+                                            "#define IRON_BVEC_ELEMS_LEFT(p, size) ((void)sizeof(p), (void)sizeof(size))\n"
+                                            "#undef IRON_PAYLOAD_REPLACED\n"
+                                            "#define IRON_PAYLOAD_REPLACED(p) ((void)sizeof(p))\n"
+                                            "#undef IRON_PAYLOAD_ROW_REPLACED\n"
+                                            "#define IRON_PAYLOAD_ROW_REPLACED(p) ((void)sizeof(p))\n");
+}
+
+/* The package whose archive is being written; NULL for a program. */
 static const char *g_emit_library_package = NULL;
 
 void iron_lir_emit_set_library_package(const char *package) {
@@ -23585,14 +23659,7 @@ const char *emit_module(IronLIR_Module *module, Iron_Arena *arena,
         emit_library_init(&ctx);
     }
 
-    /* A write asks the pins of its thread whether it took the value of an
-     * optional, or an element of a bounded vector, from under a call
-     * (IRON_OPT_PIN_CHECK, #2336). Only generated code pins one: in a program
-     * that never does there is nothing to ask. A library cannot tell what
-     * the program that calls it pins. */
-    if (!g_emit_library_package && !emit_pins_optional(&ctx))
-        iron_strbuf_appendf(&ctx.includes, "#undef IRON_OPT_PIN_CHECK\n"
-                                           "#define IRON_OPT_PIN_CHECK() ((void)0) /* nothing here pins */\n");
+    if (!g_emit_library_package && module->library_init_count == 0) emit_pin_questions(&ctx);
 
     /* ── Concatenate all sections ─────────────────────────────────────────── */
     Iron_StrBuf output = iron_strbuf_create(8192);
