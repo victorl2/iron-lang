@@ -1398,6 +1398,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
+| `tests/integration/unnamed_global_matrix.py` (`test_unnamed_global_matrix`) | an object that a call reaches through a global (#3856, #3855): 6 kinds of global, 16 ways to it, read and written beside a task, as a race and with an object of its own, from source and against a stub, with the checker off, `on` and `strict`; 19 ways a local object gets to a global unseen and the correct programs beside them |
 | `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 9 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
@@ -4353,7 +4354,7 @@ states three things (borrow format 16, `borrow_stub.h`).
   the stub of the library below, which the program has too (#3074).
 - **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
   [func(Int) -> Void])` for each private global whose type holds a function,
-  here `kept`.
+  here `kept`. (Since format 18, for one that leads to any shared object: next section.)
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4381,9 +4382,52 @@ stub with the one with the library's source for 15 kinds of captured value,
 10 ways out of the library and 4 uses beside a task. It also holds the programs
 that share a type's name with the library, and those with two libraries.
 
-Not seen yet: what a private global that holds a handle and no function reaches
-(#3855), and a function value that reaches a global's object through a function
-it calls by name (#3856, the same with the library's source).
+What a private global that holds a handle and no function reaches is the next section.
+
+### An object a call reaches through a global (#3856, #3855)
+
+`add(c)` puts the object of `c` in the global `cur`, and beside a task that has
+`c` the program makes a call that uses `cur.v`. The call names neither. It was
+compared with the task by the global alone, so the race was accepted when the
+call was of a function value (`val g = get()`, `g(1)`), when the task wrote and
+the call read (also for a plain `peek()`), and when the global was a private
+one of a library.
+
+**Which objects a global leads to** is read off its type (`global_objects` in
+`borrow_lent.c`): each type that a handle in it, however deep, shares. A call
+that uses the global uses those too, as places that remember they came by a
+global (`by_global`), for a read as for a write. A function value that nothing
+names uses what the globals lead to that some function used as a value touches
+(`object_written`). The functions a type can hold (`functions_reach`) are now
+also looked for in the fields of the implementors of an interface.
+
+**Which local objects are left out.** The type alone would refuse every worker
+that has its own `Acc` beside a service that keeps one. An object that a local
+got new (`fresh`) used to be taken as nobody else's for good, which is wrong
+once `add(c)` has run. `iron_borrow_object_stays` asks it of the whole function:
+every use of the local, and of each `val b = c`, reads or changes the object,
+compares it, is captured by a lambda or a task that does no more, or gives it to
+a call that keeps nothing. A call keeps nothing when its loan says so, or when
+it is a function in view that starts no task and calls nothing unknown, and none
+of the globals it uses, its other arguments and its result has a type that could
+lead to such an object (`stays_after_call`: a function that counts or logs).
+
+**In a stub** (borrow format 18): the line `__iron_changes_held_svc_0(_cur:
+shared Acc)` that a private global had when it holds a function is written for
+every private global that leads to an object, and a consumer takes the types from
+there. With a stub of an older format in the program a private global may lead to
+every object. A library function that writes a global may have kept its argument
+there (`iron_loan_rc_local_call`).
+
+`tests/integration/unnamed_global_matrix.py` holds 6 kinds of global by 16 ways
+to it, each as a race and with an object of the program's own that must pass,
+from source and against the stub, and the ways a local object gets to a global
+without `add(c)`.
+
+Refused though correct: an object that was put in a list or in another object
+of the function before the task started, even when that goes nowhere, and two
+libraries with a private global of one name, since a stub names a private global
+without its library: a call that uses the one is taken to use the other.
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 

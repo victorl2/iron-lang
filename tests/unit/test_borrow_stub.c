@@ -166,7 +166,7 @@ void test_a_newer_format_is_not_read(void) {
     /* One warning for the stub, whatever the number of declarations. */
     TEST_ASSERT_EQUAL_INT(1, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
     TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "lib/later.iron-stub"));
-    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 17"));
+    TEST_ASSERT_TRUE(has_message(IRON_WARN_UNKNOWN_IRON_HINT, "borrow format 19"));
     Iron_BorrowFunc *pick = find(res, "pick");
     TEST_ASSERT_EQUAL_INT(IRON_BORROW_STAMP_FOREIGN, pick->stamp);
     TEST_ASSERT_FALSE(pick->library);
