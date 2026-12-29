@@ -5289,7 +5289,7 @@ typedef struct {
     StayNodes        *beside;     /* what runs while it may */
     const Iron_Node **loops;      /* stb_ds: the loops around the node */
     bool              fresh_turn; /* no turn starts the task again with the same object */
-    int               depth;      /* of made_new */
+    StayNodes       **makers;     /* the functions read by made_new for this question */
     bool              leaves;
 } Stay;
 
@@ -5318,38 +5318,108 @@ static bool library_keeps(const Iron_BorrowSummary *s, const char *name) {
     return false;
 }
 
-/* `f(a)`, `a.m()`: what the callee does with its name for the object is
- * read like what is done here. */
-static bool call_stays(Stay *k, const Iron_Node *call, const Iron_Node *child) {
-    const Iron_BorrowSummaries *table = k->c->summaries;
-    const Iron_Node *d = iron_borrow_call_target(table, call);
-    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(table, d) : NULL;
-    if (!s) return iron_loan_rc_local_call(table, call, child);   /* (a built-in one) */
-    if (iron_borrow_decl_is_foreign(d) || s->declared) {
-        const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
-        const void *object = t && t->kind == IRON_TYPE_RC ? shared_decl(t->rc.inner) : NULL;
-        return iron_loan_rc_handed_nowhere(table, call, child) && object && !library_keeps(s, type_name_of(object));
+/* Is every object that implements the interface a declaration of the program?
+ * A library may have one that its stub does not show. */
+static bool every_implementor_shown(const Iron_Program *program, const Iron_InterfaceDecl *d) {
+    if (!iron_borrow_whole_program(program) || iron_stdlib_origin_classify(d->span.filename) != 0) return false;
+    for (int i = 0; i < program->decl_count; i++)
+        if (program->decls[i] && program->decls[i]->span.filename &&
+            iron_borrow_is_library_stub(program->decls[i]->span.filename))
+            return false;
+    return true;
+}
+
+/* The functions the call may run (stb_ds), each with a body: false when one is
+ * not in view. A call on an interface value runs the method of any
+ * implementor, whether or not the interface has a body for it. */
+static bool call_bodies(Stay *k, const Iron_Node *call, const Iron_Node ***out) {
+    Ctx *c = k->c;
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_MethodCallExpr *mc = call->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)call : NULL;
+    const Iron_Node *recv = mc ? iron_call_receiver(call, d) : NULL;
+    const Iron_Type *t = recv ? iron_receiver_type(((const Iron_ExprNode *)recv)->resolved_type) : NULL;
+    if (recv && (!t || t->kind != IRON_TYPE_OBJECT)) {
+        if (!t || t->kind != IRON_TYPE_INTERFACE || !t->interface.decl || !t->interface.decl->name || !mc->method ||
+            recv != mc->object || !every_implementor_shown(c->program, t->interface.decl))
+            return false;
+        if (!c->methods) c->methods = iron_method_index_new(c->program->decls, c->program->decl_count);
+        int count = 0;
+        Iron_ObjectDecl **impls = iron_method_index_implementors(c->methods, t->interface.decl->name, &count);
+        for (int i = 0; i < count; i++) {
+            int n = 0;
+            const char *name = !impls[i] ? NULL : impls[i]->is_patch && impls[i]->extends_name ? NULL : impls[i]->name;
+            Iron_MethodDecl **mds = name ? iron_method_index_methods(c->methods, name, mc->method, &n) : NULL;
+            if (n < 1) return false;
+            for (int m = 0; m < n; m++) arrput(*out, (const Iron_Node *)mds[m]);
+        }
+    } else if (d) {
+        arrput(*out, d);
     }
-    const Iron_Node *body = d->kind == IRON_NODE_FUNC_DECL     ? ((const Iron_FuncDecl *)d)->body
-                            : d->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)d)->body : NULL;
-    if (!body) return false;
-    if (d->kind == IRON_NODE_METHOD_DECL && call->kind == IRON_NODE_METHOD_CALL && iron_call_receiver(call, d) == child) {
-        const Iron_MethodDecl *md = (const Iron_MethodDecl *)d;
+    for (ptrdiff_t i = 0; i < arrlen(*out); i++) {
+        const Iron_Node *f = (*out)[i];
+        const Iron_BorrowSummary *s = iron_borrow_summary_of(c->summaries, f);
+        const Iron_Node *body = f->kind == IRON_NODE_FUNC_DECL     ? ((const Iron_FuncDecl *)f)->body
+                                : f->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)f)->body : NULL;
+        if (!body || !s || s->declared || iron_borrow_decl_is_foreign(f)) return false;
+    }
+    return arrlen(*out) > 0;
+}
+
+/* `d` runs with the object as one of the arguments of the call, or as the
+ * receiver: what it does with its name for the object is read like what is
+ * done here. */
+static bool body_stays(Stay *k, const Iron_Node *call, const Iron_Node *d, const Iron_Node *child) {
+    const Iron_MethodDecl *md = d->kind == IRON_NODE_METHOD_DECL ? (const Iron_MethodDecl *)d : NULL;
+    const Iron_Node *recv = call->kind == IRON_NODE_METHOD_CALL ? iron_call_receiver(call, d) : NULL;
+    if (md && recv == child) {
         if (md->is_static || md->is_init) return false;
         for (int i = 0; i < iron_method_recv_count(md) && i < md->param_count; i++) stay_name(k, md->params[i], d, false);
         stay_name(k, d, d, false);
         return true;
     }
-    CallArgs ca = call_args(table, call);
+    Iron_Node **args = call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->args
+                                                    : ((const Iron_MethodCallExpr *)call)->args;
+    int argc = call->kind == IRON_NODE_CALL ? ((const Iron_CallExpr *)call)->arg_count
+                                            : ((const Iron_MethodCallExpr *)call)->arg_count;
+    if (recv && recv != ((const Iron_MethodCallExpr *)call)->object) {   /* `T.m(x, a)` */
+        args++;
+        argc--;
+    }
+    int first = md ? iron_method_recv_count(md) : 0;
+    Iron_Node **params = md ? md->params : ((const Iron_FuncDecl *)d)->params;
+    int count = md ? md->param_count : ((const Iron_FuncDecl *)d)->param_count;
     bool found = false;
-    for (int i = 0; i < ca.count; i++) {
-        if (ca.args[i] != child && lent_place(ca.args[i]) != child) continue;
-        const Iron_Param *p = (const Iron_Param *)ca.params[i];
+    for (int i = 0; i < argc; i++) {
+        if (args[i] != child && lent_place(args[i]) != child) continue;
+        const Iron_Param *p = first + i < count ? (const Iron_Param *)params[first + i] : NULL;
         if (!p || p->is_var) return false;
-        stay_name(k, ca.params[i], d, false);
+        stay_name(k, (const Iron_Node *)p, d, false);
         found = true;
     }
     return found;
+}
+
+/* `f(a)`, `a.m()` */
+static bool call_stays(Stay *k, const Iron_Node *call, const Iron_Node *child) {
+    const Iron_BorrowSummaries *table = k->c->summaries;
+    const Iron_Node **run = NULL;
+    bool stays = call_bodies(k, call, &run);
+    if (stays) {
+        for (ptrdiff_t i = 0; stays && i < arrlen(run); i++) stays = body_stays(k, call, run[i], child);
+        arrfree(run);
+        return stays;
+    }
+    arrfree(run);
+    const Iron_Node *d = iron_borrow_call_target(table, call);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(table, d) : NULL;
+    const Iron_Node *recv = call->kind == IRON_NODE_METHOD_CALL ? iron_call_receiver(call, d) : NULL;
+    const Iron_Type *rt = recv ? iron_receiver_type(((const Iron_ExprNode *)recv)->resolved_type) : NULL;
+    if (rt && (rt->kind == IRON_TYPE_INTERFACE || rt->kind == IRON_TYPE_GENERIC_PARAM)) return false;
+    if (!s) return !d && iron_loan_rc_table_call(call, child);
+    if (!iron_borrow_decl_is_foreign(d) && !s->declared) return false;
+    const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
+    const void *object = t && t->kind == IRON_TYPE_RC ? shared_decl(t->rc.inner) : NULL;
+    return iron_loan_rc_handed_nowhere(table, call, child) && object && !library_keeps(s, type_name_of(object));
 }
 
 /* A built-in method of a map or a set keeps nothing of the handle it is
@@ -5462,6 +5532,14 @@ static void turn_post(Iron_Visitor *v, Iron_Node *n) {
     if (arrlen(k->loops) && arrlast(k->loops) == n) (void)arrpop(k->loops);
 }
 
+/* The first value of a local that has one name; NULL for any other binding. */
+static const Iron_Node *local_value(const Iron_Node *d) {
+    if (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global && !((const Iron_ValDecl *)d)->binding_count)
+        return ((const Iron_ValDecl *)d)->init;
+    if (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global) return ((const Iron_VarDecl *)d)->init;
+    return NULL;
+}
+
 static bool names_stay(Stay *k) {
     for (ptrdiff_t i = 0; !k->leaves && i < arrlen(k->names); i++) {
         k->at = k->names[i];
@@ -5488,15 +5566,16 @@ static bool returns_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind != IRON_NODE_RETURN || r->closures || r->other) return !r->other;
     const Iron_Node *value = ((const Iron_ReturnStmt *)n)->value;
     r->returns++;
+    if (value && value->kind == IRON_NODE_NULL_LIT) return true;
     const Iron_Node *d = value && value->kind == IRON_NODE_IDENT ? iron_flow_ident_binding(value).decl : NULL;
-    if (d && d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global && !((const Iron_ValDecl *)d)->binding_count) {
+    const Iron_Node *init = d ? local_value(d) : NULL;
+    Stay in = { .c = r->k->c, .makers = r->k->makers };
+    if (init) {
         /* `val a = shared T()`, `return a`: a new one when it stayed. */
-        Stay in = { .c = r->k->c, .depth = r->k->depth + 1 };
-        r->other = !made_new(&in, ((const Iron_ValDecl *)d)->init);
+        r->other = !made_new(&in, init);
         stay_name(&in, d, r->fn, true);
         if (!names_stay(&in)) r->other = true;
     } else {
-        Stay in = { .c = r->k->c, .depth = r->k->depth + 1 };
         r->other = !made_new(&in, value);
     }
     return !r->other;
@@ -5506,23 +5585,29 @@ static void returns_post(Iron_Visitor *v, Iron_Node *n) {
     if (is_closure_node(n)) ((Returns *)v->ctx)->closures--;
 }
 
-/* `shared T(..)`, or a call of a function in view that returns one it made
- * and gave to nobody. */
+/* `shared T(..)`, or a call of functions in view that return one they made
+ * and gave to nobody, or `null`. A function is read once for a question: one
+ * answer of "no" is the answer to all of it, and a call that leads back to a
+ * function being read returns what its other returns do. */
 static bool made_new(Stay *k, const Iron_Node *n) {
-    if (!n || k->depth > 8) return false;
+    if (!n) return false;
     if (n->kind == IRON_NODE_RC) return true;
     if (n->kind != IRON_NODE_CALL && n->kind != IRON_NODE_METHOD_CALL) return false;
     const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
-    const Iron_Node *d = iron_borrow_call_target(k->c->summaries, n);
-    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(k->c->summaries, d) : NULL;
-    if (!t || t->kind != IRON_TYPE_RC || !s || s->declared || iron_borrow_decl_is_foreign(d)) return false;
-    if (d->kind == IRON_NODE_FUNC_DECL ? !((const Iron_FuncDecl *)d)->body
-                                       : d->kind != IRON_NODE_METHOD_DECL || !((const Iron_MethodDecl *)d)->body)
-        return false;
-    Returns r = { .k = k, .fn = d };
-    Iron_Visitor v = { &r, returns_visit, returns_post };
-    iron_ast_walk((Iron_Node *)d, &v);
-    return r.returns && !r.other;
+    if (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    if (!t || t->kind != IRON_TYPE_RC) return false;
+    const Iron_Node **run = NULL;
+    bool made = call_bodies(k, n, &run);
+    for (ptrdiff_t i = 0; made && i < arrlen(run); i++) {
+        if (hmgeti(*k->makers, run[i]) >= 0) continue;
+        hmput(*k->makers, run[i], 1);
+        Returns r = { .k = k, .fn = run[i] };
+        Iron_Visitor v = { &r, returns_visit, returns_post };
+        iron_ast_walk((Iron_Node *)run[i], &v);
+        made = r.returns && !r.other;
+    }
+    arrfree(run);
+    return made;
 }
 
 /* The local `sym` of the function holds only objects made for it. Is one of
@@ -5535,15 +5620,11 @@ bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
                               const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               const Iron_Symbol *sym, const Iron_Node *spawn, Iron_Node *const *beside) {
     const Iron_Node *d = sym ? sym->decl_node : NULL;
-    const Iron_Node *init = NULL;
     if (!fn || !fn->decl || !d) return false;
-    if (d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global && !((const Iron_ValDecl *)d)->binding_count)
-        init = ((const Iron_ValDecl *)d)->init;
-    else if (d->kind == IRON_NODE_VAR_DECL && !((const Iron_VarDecl *)d)->is_global)
-        init = ((const Iron_VarDecl *)d)->init;
     Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
-    Stay k = { .c = &c, .spawn = spawn };
-    bool stays = made_new(&k, init);
+    StayNodes *makers = NULL;
+    Stay k = { .c = &c, .spawn = spawn, .makers = &makers };
+    bool stays = made_new(&k, local_value(d));
     if (stays) {
         k.at = (StayName){ d, fn->decl, true };
         if (spawn) {
@@ -5556,6 +5637,7 @@ bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
     }
     arrfree(k.loops);
     hmfree(k.beside);
+    hmfree(makers);
     ctx_release(&c);
     return stays;
 }
@@ -5563,8 +5645,10 @@ bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
 /* Is the value of the expression an object nothing else has yet? */
 bool iron_borrow_makes_object(Iron_Program *program, const Iron_BorrowSummaries *summaries, const Iron_Node *n) {
     Ctx c = { .program = program, .summaries = summaries };
-    Stay k = { .c = &c };
+    StayNodes *makers = NULL;
+    Stay k = { .c = &c, .makers = &makers };
     bool is = made_new(&k, n);
+    hmfree(makers);
     ctx_release(&c);
     return is;
 }

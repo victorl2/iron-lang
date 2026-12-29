@@ -4408,7 +4408,8 @@ once `add(c)` has run. `iron_borrow_object_stays` asks it of a local whose every
 value is made for it: `shared T(..)`, or a call of a function in view that
 returns one it made and gave to nobody (`made_new`). It reads each use of the
 local, of each `val b = c`, and of the name a callee in view has for it, a
-parameter or `self` (`call_stays`): what is allowed is to read or change the
+parameter or `self` (`call_stays`; for a call on an interface value, in every
+implementor, or the answer is no when a library may have another): what is allowed is to read or change the
 object, to compare it, and to give it on to one more such name. A field that
 holds a handle is not read: it may lead back to the object. A library function
 keeps nothing when its summary hands the handle to nobody and none of the
@@ -4437,7 +4438,8 @@ without `add(c)`.
 
 Refused though correct (#3873): a new object behind a field of a new object, or put
 in a list or an object of the function before the task started; one that a library
-function returned; and two libraries with a private global of one name, since a
+function returned; one that a function handed back (`val s = tune(s0)`), gave to a
+function value or has a weak handle to; and two libraries with a private global of one name, since a
 stub names a private global without its library.
 
 Accepted though racy: a task whose callee writes the object through a field of

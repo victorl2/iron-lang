@@ -371,6 +371,49 @@ WHOLE = {
 }
 ''', 'E0380'),
 }
+# The method an interface call runs is that of any implementor, whatever the
+# default body of the interface does.
+IFACE = '''interface Uses {
+    func id() -> Int
+    func use(a: shared Acc) { %s }
+    func make() -> shared Acc { return shared Acc(0) }
+}
+object Plain impl Uses {
+    val k: Int
+    func id() -> Int { return 1 }
+}
+object Other impl Uses {
+    val k: Int
+    func id() -> Int { return 2 }
+    func use(a: shared Acc) { %s }
+    func make() -> shared Acc { return %s }
+}
+func pick(n: Int) -> Uses {
+    if n > 5 { return Other(1) }
+    return Plain(1)
+}
+func main() {
+    var u = pick(peek())
+    val c = %s
+    u.use(c)
+    val t = spawn("t") { return see(c) }
+    for i in range(20000) { fire() }
+    println("{await t}")
+}
+'''
+NEW = 'shared Acc(0)'
+WHOLE.update({
+    'interface_keeps_nothing': (IFACE % ('a.v += 1', 'println("{a.v}")', NEW, NEW), False),
+    'interface_default_puts': (IFACE % ('cur = a', 'a.v += 1', NEW, NEW), True),
+    'interface_implementor_puts': (IFACE % ('a.v += 1', 'cur = a', NEW, NEW), True),
+    'interface_makes': (IFACE % ('a.v += 1', 'a.v += 2', NEW, 'u.make()'), False),
+    'interface_implementor_hands_the_global': (IFACE % ('a.v += 1', 'a.v += 2', 'cur', 'u.make()'), True),
+    # Each function returns what the next one does, twelve times: read once.
+    'long_chain_of_makers': (''.join(
+        f'func make{i}(n: Int) -> shared Acc {{\n' + ''.join(f'    if n == {k} {{ return make{i + 1}(n) }}\n' for k in range(12))
+        + f'    return make{i + 1}(n)\n}}\n' for i in range(7)) + 'func make7(n: Int) -> shared Acc { return shared Acc(n) }\n'
+        + TURNS.replace('MAKE', 'make0(i)').replace('BESIDE', LATE), False),
+})
 for _n, (_t, _r) in WHOLE.items():
     MORE[_n] = (None, KEPT + SEE + _t, _r)
 
