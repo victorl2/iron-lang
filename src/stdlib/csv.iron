@@ -1546,6 +1546,11 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             if not double {
                 start = 0
                 size = base - from
+                if size < 0 {
+                    // After a CR LF with the LF in this block.
+                    start = 1
+                    size = 0
+                }
             }
             if size > out.len() - 192 {
                 stopped = true
@@ -1564,7 +1569,9 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             var before = 0
             while pairs != 0 {
                 val at = pairs.trailing_zeros()
-                Simd[UInt8, 64].load_or(data, base + at + 1, 0).store(out, size + at - before)
+                if base + at + 1 < n {
+                    Simd[UInt8, 64].load_or(data, base + at + 1, 0).store(out, size + at - before)
+                }
                 before += 1
                 pairs = pairs.clear_lowest_bit()
             }

@@ -252,7 +252,7 @@ def generate(rng, name):
     if rng.random() < 0.5:
         case.flags |= RAGGED
     if rng.random() < 0.08:
-        case.max_field = rng.choice([0, 1, 5, 40])
+        case.max_field = rng.choice([0, 1, 5, 40, 130, 200])
     if rng.random() < 0.08:
         case.max_fields = rng.choice([1, 2, 3, 8])
     if rng.random() < 0.25:
