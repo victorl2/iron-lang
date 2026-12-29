@@ -30,16 +30,16 @@ void iron_stdlib_origin_mark_unknown(void);
 /* An interface file emitted by a compiled Iron package. */
 bool iron_origin_is_library_stub(const char *filename);
 
-/* Functions a library stub declares to have a line above them
- * (analyzer/borrow_stub.h): one whose parameters are the types the
- * `//iron:changes` lines name and one whose lines say what the library's
- * `drop` and `copy` blocks do, each with the package's name after the
- * prefix, and one for each public global that holds a function that starts
- * a task, with the global's name. None is called and no code is made for
- * any. */
+/* Two functions a library stub declares for its `//iron:changes` lines
+ * (analyzer/borrow_stub.h), named with these prefixes and the package's
+ * name: one whose parameters are the types the lines name, and one whose
+ * own line is what the library's `drop` and `copy` blocks change. Neither
+ * is called and no code is made for either. */
 #define IRON_STUB_CHANGES_PREFIX "__iron_changes_"
 #define IRON_STUB_CHANGES_TYPES  IRON_STUB_CHANGES_PREFIX "types_"
 #define IRON_STUB_CHANGES_BLOCKS IRON_STUB_CHANGES_PREFIX "blocks_"
+/* And one for each public global that holds a function that starts a task,
+ * with the global's name. */
 #define IRON_STUB_GLOBAL_CODE    IRON_STUB_CHANGES_PREFIX "code_"
 /* `func_name` in the stub `filename` is one of them. */
 bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
