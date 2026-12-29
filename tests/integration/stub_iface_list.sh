@@ -15,6 +15,9 @@ set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 export PATH="${BIN}:${PATH}"
 WORK="$(mktemp -d -t iron-stub-iface-list-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT

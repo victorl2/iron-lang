@@ -89,7 +89,7 @@ for file in "${SRC}"/reject/*.iron; do
     rejected=$((rejected + 1))
     want="$(grep -noE '// E[0-9]{4}$' "${file}" | sed 's#^\([0-9]*\):// \(E[0-9]*\)#\2@\1#' | paste -sd' ' -)"
     if [ -z "${want}" ]; then note "reject/${name}: no line marked '// E0NNN'"; continue; fi
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         if "${IRONC}" check ${mode} "${file}" > check.log 2>&1; then
             note "reject/${name}: accepted ${mode}"; continue
         fi

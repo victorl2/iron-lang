@@ -1,0 +1,52 @@
+-- B3, every build (#1738, from #2085): the builder lies ten steps down in the element.
+object S0 {
+    var sb: StringBuilder
+    init(n: Int) {
+        self.sb = StringBuilder.with_capacity(8)
+        self.sb.push_str("ab")
+    }
+}
+object S1 {
+    var f1: S0
+    init(n: Int) { self.f1 = S0(n) }
+}
+object S2 {
+    var f2: S1
+    init(n: Int) { self.f2 = S1(n) }
+}
+object S3 {
+    var f3: S2
+    init(n: Int) { self.f3 = S2(n) }
+}
+object S4 {
+    var f4: S3
+    init(n: Int) { self.f4 = S3(n) }
+}
+object S5 {
+    var f5: S4
+    init(n: Int) { self.f5 = S4(n) }
+}
+object S6 {
+    var f6: S5
+    init(n: Int) { self.f6 = S5(n) }
+}
+object S7 {
+    var f7: S6
+    init(n: Int) { self.f7 = S6(n) }
+}
+object S8 {
+    var f8: S7
+    init(n: Int) { self.f8 = S7(n) }
+}
+object S9 {
+    var f9: S8
+    init(n: Int) { self.f9 = S8(n) }
+}
+func main() {
+    var rs: [S9] = [S9(1), S9(2)]
+    for r in rs {
+        for i in range(400) { rs[0].f9.f8.f7.f6.f5.f4.f3.f2.f1.sb.push_str("more text for the builder") }
+        val b = r.f9.f8.f7.f6.f5.f4.f3.f2.f1.sb.bytes()
+        println("{b[0]}")
+    }
+}

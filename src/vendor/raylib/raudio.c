@@ -294,6 +294,11 @@ typedef struct tagBITMAPINFOHEADER {
     #define AUDIO_DEVICE_PERIOD_SIZE_IN_FRAMES 0    // Device latency. 0 defaults to 10ms
 #endif
 
+// Iron: the highest rate music has. A file can ask for 4 GHz, and mixing one period of that takes seconds
+#ifndef MAX_MUSIC_SAMPLE_RATE
+    #define MAX_MUSIC_SAMPLE_RATE         768000
+#endif
+
 #ifndef MAX_AUDIO_BUFFER_POOL_CHANNELS
     #define MAX_AUDIO_BUFFER_POOL_CHANNELS    16    // Audio pool channels
 #endif
@@ -1582,6 +1587,15 @@ Music LoadMusicStream(const char *fileName)
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: [%s] File format not supported", fileName);
 
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
+
     if (!musicLoaded)
     {
         TRACELOG(LOG_WARNING, "FILEIO: [%s] Music file could not be opened", fileName);
@@ -1776,6 +1790,7 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
             ctxMod->modfile = newData;
             if (jar_mod_load(ctxMod, (void *)ctxMod->modfile, dataSize)) result = dataSize;
         }
+        else RL_FREE(newData);      // Iron
 
         if (result > 0)
         {
@@ -1796,6 +1811,15 @@ Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data,
     }
 #endif
     else TRACELOG(LOG_WARNING, "STREAM: Data format not supported");
+
+    // Iron
+    if (musicLoaded && (music.stream.sampleRate > MAX_MUSIC_SAMPLE_RATE))
+    {
+        TRACELOG(LOG_WARNING, "STREAM: Sample rate not supported: %u Hz", music.stream.sampleRate);
+        UnloadMusicStream(music);
+        music = (Music){ 0 };
+        musicLoaded = false;
+    }
 
     if (!musicLoaded)
     {

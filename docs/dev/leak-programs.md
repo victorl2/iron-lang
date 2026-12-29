@@ -171,7 +171,6 @@ was in it until #1947 was fixed.
   layers, hooks, data loader workers, LBFGS and saving optimizers.
 - `mysql`, `raylib`, reading standard input, a full disk and a refused
   permission, many clients at once against one poller.
-- The forms with an open issue of their own: a lock held directly by an
-  optional, a fixed array, an enum payload or a map value (#1871), another object's field assigned inside
+- The forms with an open issue of their own: another object's field assigned inside
   `init` (#1758), a `pub` field whose type holds an
   interface value or a function, which cannot be declared (#1834, #1835).
