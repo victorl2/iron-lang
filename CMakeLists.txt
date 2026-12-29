@@ -4691,6 +4691,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_lock_place_matrix OK")
 
+    # What a turn writes is up to a value that another turn may change: in a
+    # lock, an atomic, a channel, a global or behind an interface (#3835).
+    add_test(NAME test_turn_state_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/turn_state_matrix.py
+            $<TARGET_FILE:ironc> --jobs 2)
+    set_tests_properties(test_turn_state_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_state_matrix OK")
+
     # Random functions whose turns write elements of a list, their own, one
     # they look for or all of them (#3794): the program run one turn after
     # the other says which, and none that keep apart may be refused.
@@ -4720,6 +4730,15 @@ if(UNIX)
     set_tests_properties(turn_lock_fuzz PROPERTIES
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_lock_fuzz OK")
+
+    # The same with values that the turns hand on: counts, free places,
+    # atomics and channels (#3835), held against a model of every order.
+    add_test(NAME turn_state_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_state_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_state_fuzz 1 60 -j2)
+    set_tests_properties(turn_state_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_state_fuzz OK")
 
     # What number each turn comes to (#3818): random calculations with
     # numbers, copies, lists and handles say which element a turn writes.

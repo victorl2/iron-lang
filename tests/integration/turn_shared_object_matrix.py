@@ -736,6 +736,8 @@ RACES = {
     'index_halved': 'poke(pages[i >> 1])',
     'index_negated': 'poke(pages[-(i % 2) + 1])',
     'index_narrow': 'val k = Int32(i) % 2; poke(pages[Int(k)])',
+    # whatever the flag holds, two of the four turns write one element (#3835)
+    'one_of_two_by_flag': 'if page.n == i % 2 { poke(pages[i / 2]) } else { poke(pages[i % 2]) }',
 }
 OWN = {
     'element': 'val h = pages[i % 4]; h.n += 1',
@@ -991,10 +993,7 @@ LOCKED = {
     'ticket': 'poke(pages[ticket() % 4])',
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
 }
-KNOWN = {
-    # the condition says which element it is, and nothing says what it is
-    'one_of_two_by_flag': 'if page.n == i % 2 { poke(pages[i / 2]) } else { poke(pages[i % 2]) }',
-}
+KNOWN = {}
 # A lambda written outside the loop, which the turns call. What it does with an
 # object it did not make is E0379 already.
 LAMBDA = ['local', 'helper', 'field', 'returned', 'weak_global', 'text', 'wrapper_made']

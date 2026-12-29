@@ -3730,10 +3730,9 @@ one place are `E0380` in every build, with both numbers in the message. This
 pass only adds findings, and what it does not follow it leaves:
 
 - A turn is followed until it does what is not modelled: uses a channel or an
-  atomic, starts
-  a task, calls code that is not in view or a method of an interface, meets a
-  `defer`, writes through an unknown value, or ends a value whose `drop` block
-  changes what others hold. What it wrote before stands: nothing later can
+  atomic (but see "Values that the turns hand on"), starts a task, calls code
+  that is not in view, writes through an unknown value, or ends a value whose
+  `drop` block changes what others hold. What it wrote before stands: nothing later can
   order that, and the locks it held then are kept with it (below). A function that names a global with a lock and does not take it
   is followed to its end, for loops that the rules above leave to the
   checked modes too.
@@ -3786,10 +3785,60 @@ order they run in. Three things see to it:
 `turn_lock_fuzz.py` holds this against a model that steps three turns through
 every order.
 
-Still accepted by a build without the checker though the turns race: an
-element that a condition on unknown data picks (`page.n == i % 2`), an index
-read from a global list, and what lies behind the points where a turn is left.
-`turn_shared_object_matrix.py` lists one as `known`.
+**What a global holds (#3835).** `borrow_turn_facts.c` reads the program for
+what changes, by kind of place: a variable, a field of a name in any object, an
+element or the length of any list of a type, and what a lock that is known by
+its name holds, or any lock. It keeps two sets, what the turns do and what
+`main` and the initializers come to outside the loop. A global that neither
+changes holds what its declaration says, so its initializer is run
+(`declared_of`), and `pages[PERM[i]]`, `val same = page` and the object behind
+`val horn: Loud = Horn(1)` are known. An object has one name for every turn,
+the one of the declaration that made it, whichever handle leads there. So two
+locks in two such objects are two locks (`REACH_OWN`), where any other two
+behind handles may be one. An initializer that calls code out of view, reads a
+global that is a `var` or takes a lock says nothing.
+
+A method of an interface value is the one of the object behind it. When that
+is not known, each type that implements the interface is assumed in turn, and
+a race counts only when it is there with all of them.
+
+**Every answer.** `if page.n == i % 2 { put(pages[i / 2]) } else {
+put(pages[i % 2]) }` has a race whatever `page.n` is, though each answer has
+another one. When the first reading assumed something and found nothing, the
+loop is read once for each way to answer, with one set of answers for all
+turns (`Run.world`, at most six questions). It is E0380 when two turns meet in
+each of them.
+
+**Values that the turns hand on.** `if M.lock().get() == 0 { bump() }` and then
+`M.lock().set(1)`: what a turn does is up to the order the turns run in, and
+the reading above leaves it. So orders are tried. The first four turns run in
+one state, with one set of locks, atomics and channels: some to their end, then
+one until it is about to take a lock (or before it starts), another until it is
+about to write, perhaps a third to its end, and the first one on until it is
+about to write the same place. Both stand there at once then, so what is
+reported is an order that exists. A turn that comes to a lock the other holds,
+to an empty channel, or round and round (1000 nodes) is stuck, and that order
+says nothing.
+
+- What was not declared, or is changed outside the loop, is a question again,
+  answered both ways. Two questions about values computed from one place
+  (`n == 0` and `n + 1 == 0`) are not weighed against each other: the turn is
+  left (`is_free`). A race that is there for some answers only counts as
+  before, when they say whether a turn writes and not where. And it must be
+  there from the declared values too: a count of free places that `main` sets
+  to one is not taken to be two.
+- A value that was changed through one handle is not read through another one
+  that may lead to the same object (`stale`).
+
+`turn_state_fuzz.py` holds this against a model that steps three turns with
+counts, free places, atomics and channels through every order.
+`turn_state_matrix.py` has the shapes, each with programs that look like it and
+are correct, which are run.
+
+Still accepted by a build without the checker though the turns race: what needs
+an order that is not tried (three turns that each stop half way), a lock that
+other code changes and that the turns count with, a fifth turn, and what lies
+behind a task, code out of view or the end of a value with a `drop` block.
 `turn_value_fuzz.py` holds the numbers against the program itself: random
 functions that calculate which element to write, run one turn after the other.
 A `nocopy` value is lent in place and any other is copied, for a parameter

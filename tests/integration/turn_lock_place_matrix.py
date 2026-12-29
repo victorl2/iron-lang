@@ -254,12 +254,6 @@ RACES = {
     "asked under a guard that ends": ("", "var n = 0\nif true {\n    val g = ONE.lock()\n    n = g.get()\n}\nif n == 1 { W }"),
     "rounds given, after a lock": ("", "if true { val g = GATE.lock() }\nfor k in range(one(1)) { W }"),
 }
-# The same under a method of an interface value, which is not followed: such a
-# build then knows no lock of the turn by its name.
-INTERFACE_LEFT = ("two locks", "one lock, then another", "two locks of the caller", "a lock and a write guard", "two locks under one that is let go",
-                  "two locks, a read guard of one", "lock in a header", "lock in a condition",
-                  "asked under a guard that ends", "rounds given, after a lock")
-
 ORDERED = {
     "lock held": ("", "val g = GATE.lock()\nW"),
     "lock held around an if": ("", "val g = GATE.lock()\nif g.get() == 0 { W }"),
@@ -377,7 +371,7 @@ HANDED_ON = ("val ch: Channel[Int] = Channel[Int](100)", """if i == 0 {
     val t = ch.recv()
 }""" % TURNS)
 
-KNOWN = {"%s / interface / %s" % (x, y) for x in INTERFACE_LEFT for y in ("body", "function")}
+KNOWN = set()
 
 
 def indent(text, n):

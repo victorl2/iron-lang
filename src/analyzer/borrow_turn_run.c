@@ -15,8 +15,9 @@
  * everything about it is known, and what it wrote until then stands:
  *
  *   - a number, a `Bool` and an object that the turn makes are what they
- *     are. What a global holds is known by its place alone (`pages[0].n`),
- *     which is the same place for every turn that names it. A handle is
+ *     are. So is what a global was declared with, while nothing changes it
+ *     (borrow_turn_facts.c). What else it holds is known by its place alone
+ *     (`pages[0].n`), the same for every turn that names it. A handle is
  *     read from there once; had another turn put a new one there meanwhile,
  *     the two would race on that place;
  *   - a value that is not known has a name, made of what it was computed
@@ -30,11 +31,17 @@
  *   - a guard of a `Mutex` or an `RWLock` is held to the end of its block or
  *     of its expression, as the language has it (manual 7.3), and a write
  *     keeps the locks that were held at it (#3829, "Locks" below);
- *   - the turn is left where something cannot be followed: a channel, an
- *     atomic or a task, code that is not in view, a function value nothing
- *     shows, a write through a value that is not known, the end of a value
- *     that has a `drop` block. What stands was done before that, so only
- *     the locks it kept can order it.
+ *   - the turn is left where something cannot be followed: a task, code that
+ *     is not in view, a function value nothing shows, a write through a value
+ *     that is not known, the end of a value that has a `drop` block. What
+ *     stands was done before that, so only the locks it kept can order it.
+ *
+ * Two more readings of the loop come after that one, when it found nothing.
+ * Where it had to assume an answer, all the answers are taken in turn, for
+ * all turns alike ("Every answer"). Where it left a turn, as it does at an
+ * atomic, a channel and a value that another turn changes under a lock, two
+ * turns are run in one state against each other ("Two turns against each
+ * other"). All three only add findings (#3835).
  *
  * How many turns there are is read off the range when it says so. When it
  * does not, there are as many as it takes. */
