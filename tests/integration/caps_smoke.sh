@@ -458,7 +458,7 @@ cd chainlib
 printf '[package]\nname = "chain"\nversion = "0.1.0"\ntype = "lib"\n' > iron.toml
 {
     chain ''
-    printf 'pub object Deep {\n    pub val next: Link1?\n    pub val n: Int\n}\npub object Shallow {\n    pub val next: Link36?\n    pub val n: Int\n}\n'
+    printf 'pub object Deep {\n    val next: Link1?\n    pub val n: Int\n}\npub object Shallow {\n    val next: Link36?\n    pub val n: Int\n}\n'
     printf 'pub func deep() -> Deep {\n    return Deep(null, 1)\n}\n'
 } > src/lib.iron
 "${IRON}" build > build.log 2>&1 || { cat build.log; fail "chain library build"; }

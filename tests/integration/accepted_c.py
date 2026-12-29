@@ -41,7 +41,7 @@ TIMEOUT = 600
 NO_ML = "needs the ml backend package"
 # Those of ironc (src/cli/build.c), without what only an object needs.
 CFLAGS = ["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off",
-          "-Wno-integer-overflow", "-Wno-tautological-compare", "-fsyntax-only", "-DIRON_HAVE_OPENSSL=1"]
+          "-Wno-integer-overflow", "-Wno-tautological-compare", "-Wno-psabi", "-fsyntax-only", "-DIRON_HAVE_OPENSSL=1"]
 
 
 def run(cmd, cwd=None):
