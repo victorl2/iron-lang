@@ -45,6 +45,16 @@ typedef struct {
 /* Remove the unreachable functions from `module`; returns how many. */
 int iron_lir_prune_unreachable(IronLIR_Module *module, const IronLIR_ReachOptions *opts);
 
+/* Keep every implementor the functions of `module` use (#2897). The analyzer
+ * takes an implementor for dead when no `T(...)` constructs it, but code that
+ * holds a `T` may still be emitted and convert it to the interface: a helper
+ * with a parameter of the type, the arm of a type match, the elements of an
+ * empty list, a value made by a named init (`T.make(...)`). Such an
+ * implementor has its place in the union, its conversion and its cases in the
+ * dispatchers. Run after iron_lir_prune_unreachable and before anything reads
+ * the registry to lay out an interface. */
+void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceRegistry *ifaces);
+
 /* Remove the type declarations nothing left in `module` uses (#1287), so
  * that the emitter writes no struct, enum or helper for them and numbers
  * the type tags and string literals over what remains. Run after the

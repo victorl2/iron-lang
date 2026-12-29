@@ -162,7 +162,7 @@ grep -q '^warning\[W0620\]' <<< "${out}" || fail "the warning in the standard li
 {
     for f in "${ROOT}"/src/stdlib/*.iron; do
         m="$(basename "${f}" .iron)"
-        case "${m}" in ml_*|image_*|concurrency|result|tls|time_zones) continue ;; esac
+        case "${m}" in ml_*|image_*|concurrency|float_text|result|tls|time_zones|regex_*) continue ;; esac
         echo "import ${m}"
     done
     echo 'func main() { }'

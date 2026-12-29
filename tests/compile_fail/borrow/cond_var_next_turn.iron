@@ -1,0 +1,25 @@
+// The `var` lives as long as the object and the turn of the loop changes
+// it (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read() {
+    var first = true
+    val a = heap P(1)
+    for i in range(2) {
+        if not first {
+            println("{a.hp}")
+        }
+        if first {
+            free a
+        }
+        first = not first
+    }
+}
+func main() {
+    read()
+}

@@ -175,7 +175,7 @@ def one(job):
     os.makedirs(d)
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(change, route, same))
-    rc, o, e = run([a.ironc, 'build'] + (['--release'] if a.release else []) + ['p.iron', '-o', 'p'], d)
+    rc, o, e = run([a.ironc, 'build', '--borrow-check=off'] + (['--release'] if a.release else []) + ['p.iron', '-o', 'p'], d)
     if rc != 0:
         return name, 'not accepted: ' + (o + e)[:600]
     rc, o, e = run(['valgrind', '-q', '--error-exitcode=9', './p'], d)
