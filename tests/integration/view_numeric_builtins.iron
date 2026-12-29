@@ -52,7 +52,8 @@ func read_words(data: Bytes, var place: Place, out: ViewMut[UInt64]) {
     }
 }
 
--- The same with a list in the object: what a view reads may be there.
+-- The same with a list of wider numbers in the object: no view of bytes
+-- reads what is there (#3508).
 object Kept {
     var at: Int
     var words: [UInt64]
@@ -71,6 +72,25 @@ func keep_words(data: Bytes, var kept: Kept) {
     while kept.at < data.len() { keep(kept, word_at(data, kept.at)) }
 }
 
+-- And with a list of bytes: what the view reads may be there.
+object Copied {
+    var at: Int
+    var bytes: [UInt8]
+    init() {
+        self.at = 0
+        self.bytes = []
+    }
+}
+
+func copy_word(var copied: Copied, word: UInt64) {
+    copied.bytes.push(UInt8(word & 255))
+    copied.at += 8
+}
+
+func copy_bytes(data: Bytes, var copied: Copied) {
+    while copied.at < data.len() { copy_word(copied, word_at(data, copied.at)) }
+}
+
 func larger(a: Int, b: Int) -> Int {
     if a > b { return a }
     return b
@@ -85,5 +105,7 @@ func main() {
     read_words("abcdefghijklmnop".bytes(), place, words.view_mut())
     var kept = Kept()
     keep_words("abcdefghijklmnop".bytes(), kept)
-    println("{words[0]} {words[1]} {place.last[0]} {kept.words.len()}")
+    var copied = Copied()
+    copy_bytes("abcdefghijklmnop".bytes(), copied)
+    println("{words[0]} {words[1]} {place.last[0]} {kept.words.len()} {copied.bytes.len()}")
 }

@@ -114,6 +114,12 @@ typedef struct {
      * way to a function that is not verified, `a -> b (E0376 at f.iron:3)`.
      * NULL otherwise. */
     const char            *unverified_path;
+    /* The first call of the body that nothing shows to be right, and that
+     * is not known to be wrong either (iron_borrow_call_unproved). The
+     * function stays verified and is not fully verified; `strict` reports
+     * the call. NULL when there is none. */
+    const char            *unproved;
+    Iron_Span              unproved_span;
     /* The functions without an Iron body that this one calls itself,
      * built-in functions included, sorted by name (borrow_reach.c). */
     const char           **foreign_calls;
@@ -235,6 +241,15 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   const char *label, Iron_Span related_span,
                                   const char *related_label, const char *hint);
 
+/* A call of the body may be wrong, by a fact the checker does not follow: a
+ * run-time check stops the program if it is. No violation: the stamp stays,
+ * the function is not fully verified (Iron_BorrowFunc.unproved), and it is
+ * an error, E0381, where the function is checked as `strict`. Kept and
+ * replayed with the violations of the function. */
+void iron_borrow_call_unproved(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                               Iron_Span span, const char *message, const char *label,
+                               const char *hint);
+
 /* Makes the violation of this code recorded at `span` during the check in
  * progress an error on every build. False when there is none. */
 bool iron_borrow_violation_promote(Iron_BorrowFunc *fn, int code, Iron_Span span);
@@ -354,6 +369,14 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program,
  * `name` its name: a destructuring `val (a, b) = e` declares several, and
  * each is asked about by its own type. */
 bool iron_borrow_global_is_guarded(const Iron_Node *global_decl, const char *name);
+/* The type of the global `name` of that declaration; NULL when not known. */
+const struct Iron_Type *iron_borrow_type_of_global(const Iron_Node *global_decl, const char *name);
+/* A value of the type holds nothing that leads to an object, at any depth:
+ * no handle, pointer, view, closure, interface value or lock. */
+bool iron_borrow_type_inert(const struct Iron_Type *t);
+/* May a value of the type lead to an object of the declaration `object`
+ * through a handle? True for whatever does not show what it holds. */
+bool iron_borrow_type_may_hold(const struct Iron_Type *t, const void *object);
 /* What interface values and closures of the program reach, as one number:
  * the result cache keys every function with a task or a send on it. */
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program);

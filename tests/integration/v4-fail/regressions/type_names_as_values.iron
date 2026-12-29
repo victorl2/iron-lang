@@ -1,0 +1,15 @@
+object P { val x: Int }
+func id(x: Int) -> Int { return x }
+func show(p: P) { println("{p.x}") }
+
+func main() {
+    println("{id(Int)}")      -- a type name as an argument
+    show(P)
+    val b = [Int]             -- as a list element
+    val (a, n) = (Int, 1)     -- as a tuple element
+    val p = P(Int)            -- as a constructor argument
+    var xs: [Int] = []
+    xs.push(Int)              -- as a method argument
+    println("{xs[Int]}")      -- as an index
+    if Bool { println("x") }  -- as a condition
+}

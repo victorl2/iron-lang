@@ -18,6 +18,29 @@ func make_queue(capacity: Int) -> Int {
     return ch.recv()
 }
 
+-- The channel is closed before or while the last call waits: it stops the
+-- same way (#3611).
+func full_then_closed() {
+    val ch = Channel[String](1)
+    val ready = Channel[Bool](1)
+    val closer = spawn("closer") {
+        val go = ready.recv()
+        if go { ch.close() }
+    }
+    ch.send("a")
+    ready.send(true)
+    ch.send("b")                                                            -- @case send_waits | send on a closed channel | close a channel when nobody sends on it any more
+    await closer
+}
+
+func empty_then_closed() -> Int {
+    val ch = Channel[Int](1)
+    val closer = spawn("closer") { ch.close() }
+    val got = ch.recv()                                                     -- @case recv_waits | recv on a closed channel that is empty | next() gives null when no more items come
+    await closer
+    return got
+}
+
 func main(args: [String]) {
     val name = args[0]
     val lowest = -9223372036854775807 - 1
@@ -43,5 +66,9 @@ func main(args: [String]) {
         }
         n = await h
     }
+    if name == "send_closed" { val ch = Channel[[Int]](4)  ch.close()  ch.send([1]) } -- @case send_closed | send on a closed channel | close a channel when nobody sends on it any more
+    if name == "recv_closed" { val ch = Channel[Int](4)  ch.send(1)  ch.close()  n = ch.recv()  n = ch.recv() } -- @case recv_closed | recv on a closed channel that is empty | next() gives null when no more items come
+    if name == "send_waits" { full_then_closed() }
+    if name == "recv_waits" { n = empty_then_closed() }
     println("after {n}")
 }
