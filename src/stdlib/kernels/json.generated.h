@@ -9488,8 +9488,8 @@ if_merge_12_b14:;
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 623
     Iron_Mask_uint8_tx16 _v82 = _v40;
-    uint64_t _v84 = iron_simd_bits(_v82);
-    int64_t _v86 = iron_ctz_u64(_v84);
+    uint64_t _v84 = iron_simd_marks(_v82);
+    int64_t _v86 = iron_simd_first_mark(_v84);
 #undef IRON_SITE
 #define IRON_SITE "json.iron", 624
     int64_t _v88 = _v9 + _v86;
