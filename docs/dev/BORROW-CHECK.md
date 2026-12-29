@@ -18994,7 +18994,10 @@ Strings as well: `g[1].two.view()` and `g.pop()`.
   read yet. It stands at an assignment, at the `reverse()` of a list and the
   `insert()` and `reverse()` of a bounded vector whose elements have a bounded
   vector in them, at a column of a list kept in columns, and at the row of a
-  list of interface values that gets a value of the same type;
+  list of interface values that gets a value of the same type. An object whose
+  type has lists in columns is assigned by functions of the list, also where a
+  `var` parameter names one that lies elsewhere: each of them asks before and
+  after the write (`_viewed`, `_shortened`, `emit_object_soa_impl`, #3601);
 - `iron_view_inside_check` is asked instead for a value whose bounded vectors
   are not known by its type (an enum, an interface value): a view that starts
   in it stops the program. The value an interface value held is released by

@@ -158,6 +158,43 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
     return atomic_load_explicit(&iron_row_count, memory_order_acquire) &&
            iron_row_find_slow(place, out);
 }
+/* The lists in columns that a call to a C function was given in rows
+ * (src/lir/emit_native_rows.c), the last one first. Each entry begins a
+ * block of its own that also says where the list is; `end` puts the list
+ * back, with what the function wrote to the rows. */
+typedef struct IronRows {
+    struct IronRows *next;
+    void (*end)(struct IronRows *rows);
+} IronRows;
+static inline void iron_rows_end(IronRows *rows) {
+    while (rows) {
+        IronRows *next = rows->next;
+        rows->end(rows);
+        iron_mem_free(rows);
+        rows = next;
+    }
+}
+
+/* The element types whose lists stay in rows although they are declared
+ * `layout: soa`, since C reaches one behind an address or through a function
+ * value (emit_find_rows_only). A library and its program are two builds, and
+ * each says here what it gives to C, before main and any initialization; a
+ * list of a type they share asks when it is made. Not changed later. */
+typedef struct IronRowsOnly {
+    const char *type;
+    struct IronRowsOnly *next;
+} IronRowsOnly;
+extern IronRowsOnly *iron_rows_only;
+bool iron_columns_kept_slow(const char *type);
+static inline bool iron_columns_kept(const char *type) {
+    return !iron_rows_only || iron_columns_kept_slow(type);
+}
+#define IRON_ROWS_ONLY(T)                                                \
+    __attribute__((constructor)) static void iron_rows_only_##T(void) {  \
+        static IronRowsOnly entry = { #T, NULL };                        \
+        entry.next = iron_rows_only;                                     \
+        iron_rows_only = &entry;                                         \
+    }
 
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);

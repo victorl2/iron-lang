@@ -39,21 +39,26 @@
  * rcpe gencheck bce emitinline. `keepmove` names the move of a kept copy
  * (src/lir/keep_move.c), which runs before these and is left out by the
  * same variable (read in src/cli/build.c). `taskpins` alone leaves out
- * iron_lir_pin_views_of_tasks; it stops wrong programs and optimizes
- * nothing, so `all` does not name it (scripts/regen_protocol_kernels.py). */
-static bool lir_pass_skipped(const char *name) {
+ * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
+ * iron_lir_object_crosses_library says of an archive; the two are for
+ * correct programs and optimize nothing, so `all` does not name them
+ * (scripts/regen_protocol_kernels.py). */
+static bool lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
     for (const char *p = env; *p;) {
         const char *e = strchr(p, ',');
         size_t len = e ? (size_t)(e - p) : strlen(p);
-        if ((len == n && strncmp(p, name, n) == 0) || (len == 3 && strncmp(p, "all", 3) == 0))
-            return true;
+        if (len == n && strncmp(p, name, n) == 0) return true;
         if (!e) break;
         p = e + 1;
     }
     return false;
+}
+
+static bool lir_pass_skipped(const char *name) {
+    return lir_skip_names(name) || lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -321,6 +326,21 @@ void iron_lir_set_archive_abi(bool on) {
 
 bool iron_lir_archive_abi(void) {
     return g_archive_abi;
+}
+
+/* Whether a list of objects of `decl` can cross between a library and the
+ * program that links it (#3117). A list of either layout is one type, so
+ * neither build sees whether the other keeps some list of the object in
+ * columns (`layout: soa`), and both must be ready for it. True of every
+ * object of a library archive, and in a program of every object a library's
+ * stub declares. An object of the standard library does not cross: a
+ * library is built without it. (The kernels of the standard library are
+ * archives that only the C of the runtime calls, with no list of objects:
+ * `IRON_LIR_SKIP=sharedcolumns`.) */
+bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
+    if (!decl) return false;
+    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    return iron_origin_is_library_stub(decl->span.filename);
 }
 
 /* Whether lists of the interface `decl` cross between a library and the
@@ -13562,8 +13582,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    const char *left_out = getenv("IRON_LIR_SKIP");
-    if (!module || (left_out && strcmp(left_out, "taskpins") == 0)) return;
+    if (!module || lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];

@@ -830,7 +830,11 @@ changes is where the bytes are<!-- unreleased -->, and that such a list has no v
 - A list keeps its layout wherever it goes. `[T]` and `[T, layout: soa]`
   are the same type: a parameter, binding or field of either accepts a
   list of either layout, and passing, returning or storing a list never
-  converts it.
+  converts it.<!-- unreleased --> The exception is a call to C (an `extern func`, a function of
+  the standard library implemented in C), which knows only whole elements:
+  the list is given to it as such for the call. Where C reaches a list in
+  another way, behind a pointer or through a function it is given, no list
+  of that element type has columns (5.8).<!-- /unreleased -->
 - Copy and drop hooks run exactly as for the default layout, once per
   element copied or destroyed.
 
@@ -3678,6 +3682,29 @@ positive number. Arguments follow the usual rules for a parameter type, so
 an `Int` value is passed to an `Int32` parameter as `Int32(x)`. A `String` argument that holds a zero byte stops the program at the call, with a panic that gives the line, the position of the zero byte and the length of the string: the C function would read the text only up to that byte. On return, Iron copies the bytes before the first zero
 terminator into an owned string. The copy leaves ownership of the original buffer with its C owner. A null pointer yields an empty `String` or a null
 `String?`. Use a raw pointer result when the caller must free the C buffer.
+
+<!-- unreleased -->
+C reads a list of objects as whole elements, one after the other. A list
+kept in columns (`layout: soa`, 2.3) that is given to an `extern func` by
+value, itself or inside an object, a list, a tuple, an optional, an array or
+an enum payload, is therefore gathered into a block of whole elements for
+the call, and what C wrote to the elements is put back when it returns. That
+costs a pass over the list on each call, and the address of an element is
+good only until the call ends. A list C returns has whole elements.
+
+A list that C reaches in another way is not converted at the call, since the
+rest of the program may be using it: one behind a pointer or a handle, in a
+map, a `Box`, a view, an interface value or a recursive enum payload, and one
+that a function value given to C takes or returns. When the type of a
+parameter or result of an `extern func` reaches a list of `T` so, or a
+`Ptr.cast` hides or names the type of a pointer that does, every list of `T`
+in the program has whole elements, and `layout: soa` on it changes nothing,
+as for a list of numbers. The results are the same; a loop over one field
+reads more memory. To keep the columns, give C an element type of its own.
+This holds for the libraries of the program too, whichever of them declares
+the `extern func`. C that makes a list of such an element type for the
+program sets every byte of the list's header to zero before it fills it in.
+<!-- /unreleased -->
 
 ```iron
 extern func llabs(x: Int) -> Int

@@ -377,6 +377,7 @@ add_library(iron_compiler STATIC
     src/lir/c_names.c
     src/lir/emit_structs.c
     src/lir/emit_split.c
+    src/lir/emit_native_rows.c
     src/lir/emit_fusion.c
     src/lir/fusion_safety.c
     src/lir/layout_analysis.c
@@ -3067,6 +3068,27 @@ if(NOT WIN32)
         set_tests_properties(test_heap_cell_matrix PROPERTIES
             LABELS "integration" PROCESSORS 4 TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "heap_cell_matrix (OK|SKIPPED)")
+    endif()
+    # A list kept in columns, or an element of one, given to a library or
+    # made by one (#3117, #3164).
+    if(NOT WIN32)
+        add_test(
+            NAME test_library_columns
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/library_columns.py $<TARGET_FILE:iron>
+        )
+        set_tests_properties(test_library_columns PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "library_columns OK")
+        # A list kept in columns given to C, which reads rows (#3601).
+        add_test(
+            NAME test_native_rows
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/native_rows.py
+                    $<TARGET_FILE:ironc> $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}
+        )
+        set_tests_properties(test_native_rows PROPERTIES
+            LABELS "integration" PROCESSORS 4 TIMEOUT 600
+            PASS_REGULAR_EXPRESSION "native_rows OK"
+        )
     endif()
     # An element of a list of interface values read on one side of a
     # library boundary (the variable of a `for` loop, the binding of an arm

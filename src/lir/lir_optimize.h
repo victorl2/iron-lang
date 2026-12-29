@@ -93,6 +93,7 @@ bool iron_lir_optimize(IronLIR_Module *module, IronLIR_OptimizeInfo *info,
  * programs that call it see only its declaration in the stub. */
 void iron_lir_set_archive_abi(bool on);
 bool iron_lir_archive_abi(void);
+bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl);
 bool iron_lir_iface_crosses_library(const Iron_InterfaceDecl *decl);
 
 /* The interfaces an element of whose lists some code of the module assigns,
