@@ -35,7 +35,7 @@ Each cell is a program of its own:
 
     break    the view is taken, the task is started and awaited, the view
              is read: the code of the column (E0370 or E0377) in the
-             default mode, with --borrow-check=on and with strict.
+             unchecked mode, with --borrow-check=on and with strict.
     between  (columns whose task is started and awaited in the function
              that holds the view) the view is taken after the `spawn` and
              before the `await`, and read after the `await`: the same.
@@ -43,7 +43,7 @@ Each cell is a program of its own:
     again    the view is read before the `spawn`, and taken again and read
              after the `await`.
 
-`before` and `again` are accepted by a default build and the program runs
+`before` and `again` are accepted by a build without the checker and the program runs
 without a memory error. With the checker on they are accepted too, or are
 rejected by the thread rule alone (E0379, E0380: a task that writes a
 global, a writable view shared with a task), never by a view rule.
@@ -212,9 +212,9 @@ PARAM_ROWS = {
 }
 
 # The view is taken while the task may run, and the task ends at an `await`
-# (or a message) that the view check cannot tie to the `spawn`. A default
-# build accepts each and stops the task that changes what a view reads
-# (#3004); the checker rejects it by the thread rule alone. Not run here:
+# (or a message) that the view check cannot tie to the `spawn`. A build
+# without the checker accepts each and stops the task that changes what a
+# view reads (#3004); the checker rejects it by the thread rule alone. Not run here:
 # which of the two threads is first is not said. `view_task_pins/matrix.py`
 # runs the same handles with the order set by a channel.
 UNTIED_HEAD = """func start() -> Task[Int] {
@@ -277,7 +277,7 @@ def check_deep(ironc, work, kind):
     with open(path, "w") as f:
         f.write(deep(kind, n))
     failures = []
-    for mode in ([], ["--borrow-check=on"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"]):
         rc, out = run([ironc, "check", path] + mode, work, timeout=120)
         if rc != want and not (mode and rc == 1):
             failures.append(f"deep__{kind} ({' '.join(mode) or 'default'}): exit {rc}, expected "
@@ -293,14 +293,14 @@ def check_untied(ironc, work, name):
         f.write(HEAD + UNTIED_HEAD + "func main() {\n" + "\n".join("    " + x for x in UNTIED[name])
                 + "\n}\n")
     failures = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         codes = set(re.findall(r"error\[(E\d+)\]", out))
         shown = " ".join(mode) or "default"
-        if not mode and rc != 0:
+        if '--borrow-check=off' in mode and rc != 0:
             failures.append(f"untied__{name} ({shown}): the view check rejects it, or the program "
                             f"is wrong (exit {rc}, {sorted(codes)})\n{out[:1200]}")
-        if mode and (rc != 1 or not codes or codes - THREAD_RULE):
+        if '--borrow-check=off' not in mode and (rc != 1 or not codes or codes - THREAD_RULE):
             failures.append(f"untied__{name} ({shown}): not rejected by the thread rule alone "
                             f"(exit {rc}, {sorted(codes)})\n{out[:1200]}")
     return failures
@@ -393,16 +393,16 @@ def check_cell(ironc, work, row, column, kind):
     with open(path, "w") as f:
         f.write(text)
     failures = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         codes = set(re.findall(r"error\[(E\d+)\]", out))
         shown = " ".join(mode) or "default"
         if code:
-            allowed = {code} | (THREAD_RULE if mode else set())
+            allowed = {code} | (THREAD_RULE if '--borrow-check=off' not in mode else set())
             if rc != 1 or code not in codes or codes - allowed:
                 failures.append(f"{stem} ({shown}): not rejected with {code} "
                                 f"(exit {rc}, {sorted(codes)})\n{out[:1200]}")
-        elif not mode:
+        elif '--borrow-check=off' in mode:
             if rc != 0:
                 failures.append(f"{stem} ({shown}): a near miss that is rejected "
                                 f"(exit {rc}, {sorted(codes)})\n{out[:1200]}")
@@ -411,7 +411,7 @@ def check_cell(ironc, work, row, column, kind):
                             f"(exit {rc}, {sorted(codes)})\n{out[:1200]}")
     if code or failures:
         return failures
-    rc, out = run([ironc, "build", path, "-o", stem + ".bin"], work)
+    rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", stem + ".bin"], work)
     if rc != 0:
         return [f"{stem}: does not build\n{out[:1200]}"]
     rc, out = run(["valgrind", "-q", "--error-exitcode=77", os.path.join(work, stem + ".bin")],
@@ -466,7 +466,7 @@ def main():
         return 1
     print(f"view_task_matrix OK ({count['break']} changes made by a task under a view and "
           f"{count['between']} views taken while the task may run rejected in the three modes, "
-          f"{count['before'] + count['again']} near misses accepted by a default build and run "
+          f"{count['before'] + count['again']} near misses accepted by a build without the checker and run "
           f"clean, {len(UNTIED)} awaits the check cannot tie, {len(DEEP)} deep nests of tasks checked in time)")
     return 0
 

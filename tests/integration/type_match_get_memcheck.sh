@@ -12,7 +12,7 @@
 #       arms replace the element or empty the list (an assignment, clear,
 #       a function they call) and read the value they matched afterwards,
 #       or leave by return, break or continue. Every mode accepts each.
-#       Built in the default mode, with --release, --debug and
+#       Built without the checker, with --release, --debug and
 #       --no-optimize, each prints its expected output and runs without a
 #       memory error or a leak. copy_drop_blocks.iron and the fixtures with
 #       an implementor that has a `copy` and a `drop` block print one drop
@@ -21,6 +21,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "type_match_get_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -29,7 +32,7 @@ trap 'rm -rf "${work}"' EXIT
 count=0
 for f in "${TESTS}"/integration/type_match_get/*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done

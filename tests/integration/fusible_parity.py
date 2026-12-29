@@ -100,7 +100,7 @@ def build_and_run(ironc, workdir, name, text, build_args, rtlib, timeout=120):
         f.write(text)
     res = {'build_rc': 1, 'build_out': '', 'c': '', 'rc': None, 'stdout': '', 'panic': '',
            'stderr': '', 'w0618': []}
-    b = subprocess.run([ironc, 'build'] + list(build_args) + ['--emit-c', src], cwd=workdir,
+    b = subprocess.run([ironc, 'build', '--borrow-check=off'] + list(build_args) + ['--emit-c', src], cwd=workdir,
                        capture_output=True, text=True, encoding='utf-8', errors='replace')
     res['build_out'] = (b.stdout or '') + (b.stderr or '')
     res['w0618'] = warnings_of(res['build_out'])

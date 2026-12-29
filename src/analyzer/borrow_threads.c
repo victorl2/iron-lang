@@ -54,6 +54,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_flow.h"
+#include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
@@ -110,6 +111,10 @@ typedef struct TurnPass {
     const Iron_Node *loop;
     /* A lock could order the turns: the loop stays with the checked modes. */
     bool             ordered;
+    /* The reading asks only whether code the turns run may reach a global
+     * whose own element they write (own_element_globals): a lock settles
+     * nothing there, and `ordered` is set by code that is not in view. */
+    bool             reach_only;
     struct Iron_FlowBindings *inside;   /* the bindings declared in the body */
     SpanMap         *own;         /* global -> where a turn writes its own element of it */
     TurnFinding     *found;       /* stb_ds */
@@ -173,6 +178,13 @@ typedef struct {
      * globals in every build, NULL outside that reading (#2325). */
     TurnPass  *turn;
     NodeSet   *turn_reported;  /* one such report per global */
+    /* The globals of which the turns of the parallel `for` being read only
+     * use what is theirs (#3284), and where the program may give a global
+     * another name (collect_aliased). */
+    NodeSet   *turn_owned;
+    SpanMap   *turn_named_twice;  /* the same, but for another name of it: where */
+    SpanMap   *aliased;
+    bool       aliased_built;
     const void *holder_hit;    /* the HolderUse a holder window matched */
     const char *holder_starter; /* how the starter reached it, when that is the unknown side */
 } Ctx;
@@ -188,6 +200,9 @@ static void ctx_release(Ctx *c) {
     hmfree(c->called_idents);
     hmfree(c->reported);
     hmfree(c->turn_reported);
+    hmfree(c->turn_owned);
+    hmfree(c->turn_named_twice);
+    hmfree(c->aliased);
     hmfree(c->promises);
     arrfree(c->tasks);
     arrfree(c->task_lambdas);
@@ -742,8 +757,235 @@ static bool library_var(const Iron_Node *d) {
     return !type_inert(global_type(d, NULL));
 }
 
-/* What build_written reads, as one number: the result cache keys every
- * function that starts a task on it. */
+/* ── Other names of a global (#3284) ─────────────────────────────────────── */
+
+/* The thread rule finds the uses of a global by its name. A pointer to it,
+ * a parameter that borrows it and an element of it bound in place reach
+ * the same storage under another name, and a task may be given one: a
+ * checked pointer and a list are lent to a task that is awaited. The scan
+ * below lists every global the program may use under another name while a
+ * function that writes it runs. What is not an alias:
+ *
+ *   - a number, a `Bool` or a `String` read out of it: a copy;
+ *   - the target of an assignment, a part of an interpolated string;
+ *   - an operation of a list or a string whose result is one of those or
+ *     a view, or any value when the list holds copies: a view never
+ *     crosses to another thread (E0379);
+ *   - the receiver or an argument of a call in view that does not write
+ *     the global, itself or through what it calls, and does not keep or
+ *     return what it was given: the other name ends before the global can
+ *     be written;
+ *   - what a `for` goes over, when its elements are copies, or when its
+ *     body starts no task and makes no call that writes the global.
+ *
+ * Everything else is one, whether or not a task is ever given it. */
+typedef struct {
+    const Iron_BorrowSummaries *summaries;
+    SpanMap **out;
+    /* Place -> 1: its use is no alias; 2: it is one; 3: a part of a place
+     * that was judged. */
+    NodeSet *judged;
+} NameScan;
+
+static bool type_copied_out(const Iron_Type *t) {
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    return t && (((int)t->kind >= (int)IRON_TYPE_INT && (int)t->kind <= (int)IRON_TYPE_STRING) ||
+                 t->kind == IRON_TYPE_VOID);
+}
+
+static const Iron_Type *expr_type(const Iron_Node *n) {
+    return n ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+}
+
+/* May the function `s` describes write the global, itself or through what
+ * it calls? */
+static bool summary_may_write(const Iron_BorrowSummary *s, const Iron_Node *key) {
+    if (!s || s->incomplete || s->runs_unknown || s->unfollowed_call || s->writes_globals ||
+        s->detaches || s->calls_field)
+        return true;
+    /* It runs a function it is given, which may be one that does. */
+    for (int i = 0; i < s->param_count; i++)
+        if (s->params[i].calls) return true;
+    for (int pass = 0; pass < 3; pass += 2) {
+        const Iron_BorrowGlobal *set = summary_globals(s, pass);
+        int count = summary_global_count(s, pass);
+        for (int i = 0; i < count; i++)
+            if (set[i].decl && global_key(set[i].decl, set[i].name) == key) return true;
+    }
+    return false;
+}
+
+typedef struct {
+    const Iron_BorrowSummaries *summaries;
+    const Iron_Node *key;
+    bool found;
+} WriteReach;
+
+static bool write_reach_visit(Iron_Visitor *v, Iron_Node *n) {
+    WriteReach *r = v->ctx;
+    if (r->found) return false;
+    if (n->kind == IRON_NODE_SPAWN || n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_DEFER ||
+        (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel)) {
+        r->found = true;
+    } else if (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL ||
+               n->kind == IRON_NODE_CONSTRUCT) {
+        const Iron_Node *callee = iron_borrow_call_target(r->summaries, n);
+        r->found = callee ? summary_may_write(iron_borrow_summary_of(r->summaries, callee), r->key)
+                          : iron_borrow_call_unfollowed(r->summaries, n, NULL, NULL) ||
+                                iron_borrow_call_runs_unknown(r->summaries, n, NULL);
+    }
+    return !r->found;
+}
+
+/* The place in an operand, through the address a pointer parameter takes. */
+static const Iron_Node *name_operand(const Iron_Node *n) {
+    while (n && n->kind == IRON_NODE_UNARY &&
+           (int)((const Iron_UnaryExpr *)n)->op == IRON_OP_IMPLICIT_ADDRESS)
+        n = ((const Iron_UnaryExpr *)n)->operand;
+    return n;
+}
+
+static const Iron_Node *name_key(const Iron_Node *place) {
+    const Iron_Ident *root = place_root(place);
+    const Iron_Node *g = global_of(root);
+    return g ? global_key(g, root->name) : NULL;
+}
+
+static void name_judge(NameScan *a, const Iron_Node *place, int verdict) {
+    if (place) hmput(a->judged, place, verdict);
+}
+
+/* An operand of a call: the receiver, or what is given for `param`. */
+static void name_call_operand(NameScan *a, const Iron_Node *call, const Iron_Node *callee,
+                               const Iron_Node *operand, int slot, const Iron_Param *param) {
+    const Iron_Node *place = name_operand(operand);
+    const Iron_Node *key = place ? name_key(place) : NULL;
+    if (!key) return;
+    if (param && place == operand && !param->is_var && type_copied_out(expr_type(place))) return;
+    const Iron_BorrowSummary *s = iron_borrow_summary_of(a->summaries, callee);
+    const Iron_BorrowParamSummary *p = s && slot >= 0 ? iron_borrow_summary_param(s, slot) : NULL;
+    bool ends = p && !summary_may_write(s, key) && !p->escapes && !p->to_param &&
+                (!p->to_result || type_copied_out(expr_type(call)));
+    name_judge(a, place, ends ? 1 : 2);
+}
+
+/* An operation of the language on a list, a map, a set or a string, with
+ * no declaration in the program. */
+static void name_builtin_call(NameScan *a, const Iron_MethodCallExpr *mc) {
+    const Iron_Node *place = name_operand(mc->object);
+    if (!place || !name_key(place)) return;
+    const Iron_Type *t = expr_type(place), *result = mc->resolved_type;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    bool known = t && (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_STRING);
+    for (int i = 0; known && i < mc->arg_count; i++) {
+        const Iron_Type *at = expr_type(mc->args[i]);
+        /* The function is given the elements. */
+        if (!at || (!type_copied_out(at) && at->kind == IRON_TYPE_FUNC &&
+                    !(t->kind == IRON_TYPE_ARRAY && type_copied_out(t->array.elem))))
+            known = false;
+    }
+    /* A list of copies holds no part that could be handed out, and
+     * `copy()` makes a list of its own. */
+    bool out = type_copied_out(result) || (result && result->kind == IRON_TYPE_VIEW) ||
+               (t && t->kind == IRON_TYPE_ARRAY && type_copied_out(t->array.elem) &&
+                type_inert(result)) ||
+               (t && t->kind == IRON_TYPE_ARRAY && mc->method && strcmp(mc->method, "copy") == 0 &&
+                type_inert(result));
+    name_judge(a, place, known && out ? 1 : 2);
+}
+
+static bool name_visit(Iron_Visitor *v, Iron_Node *n) {
+    NameScan *a = v->ctx;
+    switch ((int)n->kind) {
+        case IRON_NODE_ASSIGN:
+            name_judge(a, ((const Iron_AssignStmt *)n)->target, 1);
+            break;
+        case IRON_NODE_INTERP_STRING: {
+            const Iron_InterpString *is = (const Iron_InterpString *)n;
+            for (int i = 0; i < is->part_count; i++) name_judge(a, is->parts[i], 1);
+            break;
+        }
+        case IRON_NODE_FOR: {
+            const Iron_ForStmt *f = (const Iron_ForStmt *)n;
+            const Iron_Node *key = f->iterable ? name_key(f->iterable) : NULL;
+            const Iron_Type *t = key ? expr_type(f->iterable) : NULL;
+            if (!key) break;
+            bool copies = t && t->kind == IRON_TYPE_ARRAY && type_copied_out(t->array.elem);
+            WriteReach r = { a->summaries, key, f->is_parallel && !copies };
+            if (!copies && f->body) {
+                Iron_Visitor w = { &r, write_reach_visit, NULL };
+                iron_ast_walk(f->body, &w);
+            }
+            name_judge(a, f->iterable, r.found ? 2 : 1);
+            break;
+        }
+        case IRON_NODE_CALL:
+        case IRON_NODE_METHOD_CALL:
+        case IRON_NODE_CONSTRUCT: {
+            const Iron_Node *callee = iron_borrow_call_target(a->summaries, n);
+            if (!callee) {
+                /* What a lookup lends is a part of the place it is in. */
+                if (n->kind == IRON_NODE_METHOD_CALL && !lent_lookup_object(n))
+                    name_builtin_call(a, (const Iron_MethodCallExpr *)n);
+                break;
+            }
+            const Iron_BorrowSummary *s = iron_borrow_summary_of(a->summaries, callee);
+            CallArgs args = call_args(a->summaries, n);
+            for (int i = 0; i < args.count; i++)
+                name_call_operand(a, n, callee, args.args[i],
+                                   iron_borrow_summary_slot(s, callee, args.first + i),
+                                   (const Iron_Param *)args.params[i]);
+            const Iron_Node *recv = n->kind == IRON_NODE_METHOD_CALL ? call_receiver(n, callee) : NULL;
+            if (recv && !lent_lookup_object(n))
+                name_call_operand(a, n, callee, recv, s ? iron_borrow_summary_self_slot(s) : -1, NULL);
+            break;
+        }
+        default:
+            break;
+    }
+    if (n->kind == IRON_NODE_UNARY &&
+        (int)((const Iron_UnaryExpr *)n)->op == IRON_OP_IMPLICIT_ADDRESS) {
+        const Iron_Node *place = name_operand(n);
+        if (place && hmgeti(a->judged, place) < 0) name_judge(a, place, 2);
+    }
+    if (n->kind != IRON_NODE_IDENT && n->kind != IRON_NODE_INDEX &&
+        n->kind != IRON_NODE_FIELD_ACCESS && !lent_lookup_object(n))
+        return true;
+    const Iron_Node *key = name_key(n);
+    if (!key) return true;
+    ptrdiff_t at = hmgeti(a->judged, n);
+    int verdict = at >= 0 ? a->judged[at].value : type_copied_out(expr_type(n)) ? 1 : 2;
+    if (verdict == 2 && hmgeti(*a->out, key) < 0) hmput(*a->out, key, n->span);
+    const Iron_Node *inner = n->kind == IRON_NODE_INDEX ? ((const Iron_IndexExpr *)n)->object
+                             : n->kind == IRON_NODE_FIELD_ACCESS
+                                 ? ((const Iron_FieldAccess *)n)->object
+                                 : lent_lookup_object(n);
+    name_judge(a, inner, 3);
+    return true;
+}
+
+/* Every global the program may use under another name, with a place. The
+ * whole program is read: an initializer too makes a pointer. */
+static void collect_aliased(Iron_Program *program, const Iron_BorrowSummaries *summaries,
+                            SpanMap **out) {
+    NameScan a = { summaries, out, NULL };
+    Iron_Visitor v = { &a, name_visit, NULL };
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = 0; i < total; i++)
+        if (program->decls[i]) iron_ast_walk(program->decls[i], &v);
+    hmfree(a.judged);
+}
+
+/* Where the program may give the global another name, or NULL. */
+static const Iron_Span *global_aliased(Ctx *c, const Iron_Node *key) {
+    if (!c->aliased_built) collect_aliased(c->program, c->summaries, &c->aliased);
+    c->aliased_built = true;
+    ptrdiff_t at = hmgeti(c->aliased, key);
+    return at >= 0 ? &c->aliased[at].value : NULL;
+}
+
+/* What build_written and collect_aliased read, as one number: the result
+ * cache keys every function that starts a task on it. */
 uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     WriteHash s = { 0x676c6f62, NULL, summaries };
     int total = program ? program->decl_count + program->prelude_decl_count : 0;
@@ -766,6 +1008,16 @@ uint64_t iron_borrow_global_writes_hash(Iron_Program *program, const Iron_Borrow
         if (v->binding_count == 0) s.h = wh_str(s.h, v->name);
         for (int k = 0; k < v->binding_count; k++) s.h = wh_str(s.h, v->binding_names[k]);
     }
+    SpanMap *aliased = NULL;
+    collect_aliased(program, summaries, &aliased);
+    /* In the order they were found, which is the order of the program. */
+    for (ptrdiff_t i = 0; i < hmlen(aliased); i++) {
+        Iron_Span at = aliased[i].value;
+        s.h = wh_str(s.h, at.filename);
+        s.h = wh_mix(s.h, ((uint64_t)at.line << 32) | at.col);
+        s.h = wh_mix(s.h, ((uint64_t)at.end_line << 32) | at.end_col);
+    }
+    hmfree(aliased);
     return s.h;
 }
 
@@ -874,7 +1126,13 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
         turn_global(c, g, name, span, is_write);
         return;
     }
-    if (global_is_guarded(g, name) || !report_once(c, key)) return;
+    if (global_is_guarded(g, name)) return;
+    /* A statement of the body itself, not of a task, a lambda or a
+     * function in it: those are read by name, as in any task. */
+    if (hmgeti(c->turn_owned, key) >= 0 && arrlen(c->tasks) == 1 && !arrlen(c->bound_active) &&
+        c->lambdas == c->task_lambdas[0])
+        return;
+    if (!report_once(c, key)) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
     char who[160], msg[400], related[200];
     Iron_Span none;
@@ -883,9 +1141,14 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
     if (!is_write && report_hidden_global(c, g, name, span, who, "reads")) return;
     if (is_write) {
         snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who, name);
+        ptrdiff_t at = hmgeti(c->turn_named_twice, key);
         iron_borrow_violation_labeled(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, span, msg, "written here",
-            none, NULL, "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+            at >= 0 ? c->turn_named_twice[at].value : none,
+            at >= 0 ? "each turn writes its own element, but the list has another name from here, "
+                      "and a task may use it by that name"
+                    : NULL,
+            "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
         return;
     }
     build_written(c);
@@ -940,6 +1203,9 @@ typedef struct Window {
      * the window is followed in: a task one of them leaves running runs on
      * after the lambda returns (#2353). */
     const struct Via *via;   /* stb_ds */
+    /* Collect the nodes that run while the task may, and compare nothing
+     * (iron_borrow_spawn_window). */
+    Iron_Node ***beside;     /* stb_ds */
 } Window;
 
 /* A lambda around the spawn. One held by a local `val` that is only
@@ -2037,6 +2303,13 @@ static void window_step(Iron_Flow *f, void *state, Iron_Node *n) {
     if (w->pub && w->pub->is_channel && !s->lost && !w->unended &&
         is_flag_call(n, w->pub->flag, "recv"))
         s->active = false;
+    if (w->beside) {
+        if (!s->active || !iron_flow_final(f)) return;
+        arrput(*w->beside, n);
+        CallArgs called = call_args(w->c->summaries, n);
+        callback_access(w, n, &called);
+        return;
+    }
     if (w->holders && s->active && iron_flow_final(f) && !w->found) {
         /* A field read or written through a handle, and what a call may
          * write: a method does with `self`, and a callee with what it is
@@ -2216,7 +2489,7 @@ static Iron_FlowClosureAction window_closure(Iron_Flow *f, void *state, Iron_Nod
     }
     /* What another task started in the window does, the starter does as far
      * as the objects without an identity go: both run beside the task. */
-    if (other_task && !w->sym && w->holders) body_access(w, n);
+    if (other_task && !w->sym && (w->holders || w->beside)) body_access(w, n);
     return IRON_FLOW_CLOSURE_SKIP;
 }
 
@@ -3598,6 +3871,56 @@ static Window window(Ctx *c, Iron_Node *root, const Iron_Node *start,
     Window w = { .c = c, .start = start, .sym = sym, .writes_only = writes_only,
                  .active_on_entry = !start, .renews = renews };
     return run_window(w, root);
+}
+
+void iron_borrow_spawn_window(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const _Atomic bool *cancel_flag, Iron_Node *root, Iron_Node *spawn,
+                              Iron_Node ***beside) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena,
+              .cancel = cancel_flag };
+    Window w = { .c = &c, .start = spawn, .beside = beside };
+    (void)run_window(w, root);
+    ctx_release(&c);
+}
+
+const Iron_Node *iron_borrow_written_place(const Iron_Node *node) { return written_place(node); }
+
+const Iron_Node *iron_borrow_call_receiver(Iron_Program *program,
+                                           const Iron_BorrowSummaries *summaries,
+                                           const Iron_Node *call, bool *may_change) {
+    const Iron_Node *target = iron_borrow_call_target(summaries, call);
+    Ctx c = { .program = program, .summaries = summaries };
+    *may_change = changed_receiver(&c, call, target) != NULL;
+    ctx_release(&c);
+    return call_receiver(call, target);
+}
+
+void iron_borrow_call_shared_writes(Iron_Program *program, Iron_BorrowFunc *fn,
+                                    const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                                    const Iron_Node *call, const void ***objects) {
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    CallAccess *acc = NULL;
+    call_accesses(&c, call, &acc);
+    for (ptrdiff_t i = 0; i < arrlen(acc); i++)
+        if (!acc[i].x && !acc[i].reads && acc[i].type) arrput(*objects, acc[i].type);
+    arrfree(acc);
+    ctx_release(&c);
+}
+
+void iron_borrow_type_shared_objects(const Iron_Type *t, const void ***objects) {
+    const void **seen = NULL;
+    reach_types(t, objects, &seen, 0);
+    arrfree(seen);
+}
+
+const Iron_Node *iron_borrow_global_key(const Iron_Node *g, const char *name) { return global_key(g, name); }
+
+const Iron_Type *iron_borrow_global_type(const Iron_Node *g, const char *name) { return global_type(g, name); }
+
+void iron_borrow_hidden_table(Iron_Program *program, bool on) {
+    if (on) hidden_build(program);
+    else hidden_free();
 }
 
 /* Does the task write what `sym` holds, on some path through its body? */
@@ -5533,7 +5856,7 @@ static void turn_found(Ctx *c, const Iron_Node *key, Iron_Span span, const char 
 static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span span,
                         bool is_write) {
     TurnPass *t = c->turn;
-    if (!type_lock_free(global_type(g, name))) {
+    if (!t->reach_only && !type_lock_free(global_type(g, name))) {
         t->ordered = true;
         return;
     }
@@ -5565,7 +5888,7 @@ static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span 
 static void turn_ident(Ctx *c, const Iron_Node *node) {
     TurnPass *t = c->turn;
     const Iron_Symbol *sym = ((const Iron_Ident *)node)->resolved_sym;
-    if (!sym || sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE) return;
+    if (t->reach_only || !sym || sym->sym_kind == IRON_SYM_FUNCTION || sym->sym_kind == IRON_SYM_TYPE) return;
     Iron_FlowBinding b = iron_flow_ident_binding(node);
     /* Declared in the body: the turn's own. In a lambda bound outside,
      * every binding is from outside the loop. */
@@ -5592,13 +5915,17 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
      * contract does not carry the facts below: only a function of the
      * standard library with no body is taken at its word. */
     bool stdlib = iron_stdlib_origin_is_stub_file(callee->span.filename);
-    if (s->incomplete || (s->declared && !stdlib) || iron_borrow_callee_foreign(callee) ||
+    if (t->reach_only) {
+        if (s->incomplete || s->runs_unknown || s->unfollowed_call || s->reads_globals ||
+            s->writes_globals)
+            t->ordered = true;
+    } else if (s->incomplete || (s->declared && !stdlib) || iron_borrow_callee_foreign(callee) ||
         s->calls_foreign || s->touches_guarded || s->handle_lock || s->runs_unknown ||
         s->unfollowed_call || s->reads_globals || s->writes_globals) {
         t->ordered = true;
         return;
     }
-    for (int pass = 0; pass < 3 && !t->ordered; pass++) {
+    for (int pass = 0; pass < 3 && !t->ordered && !t->reach_only; pass++) {
         const Iron_BorrowGlobal *set = summary_globals(s, pass);
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++)
@@ -5615,7 +5942,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (pass == 2 && summary_writes_too(s, g)) continue;
+            if (!g->decl || (pass == 2 && summary_writes_too(s, g))) continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
@@ -5657,6 +5984,8 @@ static bool turn_own_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Ident *root = place_root(place);
         const Iron_Node *g = root ? global_of(root) : NULL;
         if (!g || !turn_own_element(tw, place)) continue;
+        if (tw->c->turn->reach_only && (library_var(g) || !type_inert(global_type(g, root->name))))
+            continue;
         const Iron_Node *key = global_key(g, root->name);
         if (hmgeti(tw->c->turn->own, key) < 0) hmput(tw->c->turn->own, key, n->span);
     }
@@ -5688,12 +6017,52 @@ static void turn_globals_post(Iron_Visitor *v, Iron_Node *node) {
     if (node->kind == IRON_NODE_LAMBDA) c->lambdas--;
 }
 
+/* The body of the loop, read as the task's is, with what it finds kept in
+ * the pass. */
+static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
+    const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
+    c->turn = tp;
+    TurnWrites tw = { .c = c, .loop = f };
+    Iron_Visitor ov = { &tw, turn_own_visit, NULL };
+    iron_ast_walk(f->body, &ov);
+    /* The reading keeps its own notes: the task's reading that follows
+     * must find none of them made. */
+    struct BoundDone *bound_done = c->bound_done;
+    NodeSet *called = c->called_idents, *seen = c->seen_idents;
+    const Iron_Node **bound_active = c->bound_active;
+    int only_named = c->only_named;
+    ptrdiff_t tasks = arrlen(c->tasks), task_lambdas = arrlen(c->task_lambdas);
+    int lambdas = c->lambdas;
+    c->bound_done = NULL;
+    c->called_idents = NULL;
+    c->seen_idents = NULL;
+    c->bound_active = NULL;
+    c->only_named = 0;
+    arrput(c->tasks, loop);
+    arrput(c->task_lambdas, c->lambdas);
+    if (c->blocks) check_block_globals(c, loop);
+    Iron_Visitor v = { c, turn_globals_visit, turn_globals_post };
+    iron_ast_walk(f->body, &v);
+    arrsetlen(c->tasks, tasks);
+    arrsetlen(c->task_lambdas, task_lambdas);
+    c->lambdas = lambdas;
+    arrfree(c->bound_done);
+    hmfree(c->called_idents);
+    hmfree(c->seen_idents);
+    arrfree(c->bound_active);
+    c->bound_done = bound_done;
+    c->called_idents = called;
+    c->seen_idents = seen;
+    c->bound_active = bound_active;
+    c->only_named = only_named;
+    c->turn = NULL;
+}
+
 static void turn_globals(Ctx *c, Iron_Node *loop) {
     const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
     if (!f->body || c->turn) return;
     Iron_Arena scratch = iron_arena_create(4096);
     TurnPass tp = { .loop = loop, .inside = iron_flow_bindings(f->body, &scratch) };
-    c->turn = &tp;
     /* What the loop itself holds from outside: its captures are named in
      * the body, its variable may not be. */
     if (f->iterable && !turn_counts(f)) {
@@ -5708,42 +6077,7 @@ static void turn_globals(Ctx *c, Iron_Node *loop) {
         if (ft && ft->kind == IRON_TYPE_FUNC) continue;
         if (!type_lock_free(cap->type)) tp.ordered = true;
     }
-    if (!tp.ordered) {
-        TurnWrites tw = { .c = c, .loop = f };
-        Iron_Visitor ov = { &tw, turn_own_visit, NULL };
-        iron_ast_walk(f->body, &ov);
-        /* The reading keeps its own notes: the task's reading that follows
-         * must find none of them made. */
-        struct BoundDone *bound_done = c->bound_done;
-        NodeSet *called = c->called_idents, *seen = c->seen_idents;
-        const Iron_Node **bound_active = c->bound_active;
-        int only_named = c->only_named;
-        ptrdiff_t tasks = arrlen(c->tasks), task_lambdas = arrlen(c->task_lambdas);
-        int lambdas = c->lambdas;
-        c->bound_done = NULL;
-        c->called_idents = NULL;
-        c->seen_idents = NULL;
-        c->bound_active = NULL;
-        c->only_named = 0;
-        arrput(c->tasks, loop);
-        arrput(c->task_lambdas, c->lambdas);
-        if (c->blocks) check_block_globals(c, loop);
-        Iron_Visitor v = { c, turn_globals_visit, turn_globals_post };
-        iron_ast_walk(f->body, &v);
-        arrsetlen(c->tasks, tasks);
-        arrsetlen(c->task_lambdas, task_lambdas);
-        c->lambdas = lambdas;
-        arrfree(c->bound_done);
-        hmfree(c->called_idents);
-        hmfree(c->seen_idents);
-        arrfree(c->bound_active);
-        c->bound_done = bound_done;
-        c->called_idents = called;
-        c->seen_idents = seen;
-        c->bound_active = bound_active;
-        c->only_named = only_named;
-    }
-    c->turn = NULL;
+    if (!tp.ordered) turn_read(c, loop, &tp);
     for (ptrdiff_t i = 0; !tp.ordered && i < arrlen(tp.found); i++) {
         const TurnFinding *x = &tp.found[i];
         if (hmgeti(c->turn_reported, x->key) >= 0) continue;
@@ -5757,6 +6091,53 @@ static void turn_globals(Ctx *c, Iron_Node *loop) {
     arrfree(tp.found);
     hmfree(tp.own);
     iron_arena_free(&scratch);
+}
+
+/* ── The turn's own element of a global (#3284) ──────────────────────────── */
+
+/* `G[i] = v` in a parallel `for` over a range, `i` its variable: no other
+ * turn writes that element, and E0208 holds the body to using nothing of
+ * the list that another turn may be writing, for a global as for a local
+ * (check_turn_elements, concurrency.c, in every build). For a local that
+ * is the whole rule. A global can be reached in three more ways, and the
+ * loop is taken as one of a local when none of them is there:
+ *
+ *   - by code the turns run and E0208 does not read: a function, a `drop`
+ *     or `copy` block, a lambda bound outside. The body is read as
+ *     turn_globals reads it; anything found for the global, or any code
+ *     that is not in view, and the loop is held to the task's rule;
+ *   - by a task that names it, or a function a task runs that does. It is
+ *     reported there: the write in the loop makes the global one that is
+ *     written, and a function that has the loop is one that writes it, so
+ *     the loop itself may not run in a task or in two at once;
+ *   - by another name (collect_aliased), which such a report cannot see.
+ *
+ * What the elements hold must be plain: two elements of a list of handles
+ * may share one object. */
+static void own_element_globals(Ctx *c, Iron_Node *loop) {
+    const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
+    if (!f->body || !turn_counts(f)) return;
+    TurnPass tp = { .loop = loop, .reach_only = true };
+    /* The own elements alone first: most loops write none of a global. */
+    TurnWrites tw = { .c = c, .loop = f };
+    Iron_Visitor ov = { &tw, turn_own_visit, NULL };
+    c->turn = &tp;
+    iron_ast_walk(f->body, &ov);
+    c->turn = NULL;
+    if (!hmlen(tp.own)) return;
+    hmfree(tp.own);
+    turn_read(c, loop, &tp);
+    for (ptrdiff_t i = 0; !tp.ordered && i < hmlen(tp.own); i++) {
+        const Iron_Node *key = tp.own[i].key;
+        bool found = false;
+        for (ptrdiff_t k = 0; !found && k < arrlen(tp.found); k++) found = tp.found[k].key == key;
+        if (found) continue;
+        const Iron_Span *other = global_aliased(c, key);
+        if (other) hmput(c->turn_named_twice, key, *other);
+        else hmput(c->turn_owned, key, 1);
+    }
+    arrfree(tp.found);
+    hmfree(tp.own);
 }
 
 /* ── What a `threadsafe func` does (#2175) ───────────────────────────────── */
@@ -5850,6 +6231,7 @@ static bool threads_visit(Iron_Visitor *v, Iron_Node *node) {
                  * run, whatever was found above: a global is not a
                  * capture. */
                 if (compared) turn_globals(c, node);
+                if (compared && !in_task) own_element_globals(c, node);
             }
             break;
         }
@@ -5876,6 +6258,10 @@ static void threads_post(Iron_Visitor *v, Iron_Node *node) {
     if (is_task(node)) {
         (void)arrpop(c->tasks);
         (void)arrpop(c->task_lambdas);
+        if (!arrlen(c->tasks)) {
+            hmfree(c->turn_owned);
+            hmfree(c->turn_named_twice);
+        }
     }
     if (node->kind == IRON_NODE_LAMBDA) c->lambdas--;
     if (is_thread_scope(node)) (void)arrpop(c->scopes);

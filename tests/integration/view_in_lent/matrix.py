@@ -5,7 +5,7 @@ A function that is given a value by value has the lists of its caller: the
 call keeps what the value owns itself (a String), and pins its lists, and
 keeps no element of one of them. `func use(e: El) { val b =
 e.items[0].bytes(); change(); b }` read the String that `change` had
-released when it replaced `rows[k].items[0]`: accepted by a default build,
+released when it replaced `rows[k].items[0]`: accepted by a build without the checker,
 and by the checker too when the value was the variable of a loop. It is
 E0377 on every build now.
 
@@ -24,13 +24,13 @@ Three parts.
 
 What a cell must do:
 
-  reject  E0377 with nothing set, with `--borrow-check=on` and with
+  reject  E0377 with the checker off, with `--borrow-check=on` and with
           `strict`; built with `--no-borrow-check` it makes an invalid read
           under valgrind, or is stopped where it writes into what the call
           reads (#2876), which is what makes the rejection a right one
-  stops   a plain check accepts it and the build stops, at a pin or at that
+  stops   a check with the checker off accepts it and the build stops, at a pin or at that
           write, with no invalid read before
-  runs    a plain check accepts it and the build runs to its end with no
+  runs    a check with the checker off accepts it and the build runs to its end with no
           invalid read
   quiet   accepted, and it runs or stops, with no invalid read
   refuse  E0377 in the three modes, though this program reads no freed memory
@@ -512,14 +512,14 @@ def check(ironc, workdir, name, want, text, build):
     with open(os.path.join(where, 'p.iron'), 'w') as f:
         f.write(text)
     wrong = []
-    for mode in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for mode in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         code, out, err = run([ironc, 'check', *mode, 'p.iron'], where)
         found = set(re.findall(r'error\[(E\d+)', out + err))
-        said = ' '.join(mode) or 'a plain check'
+        said = ' '.join(mode) or 'a check with the checker off'
         if want in ('reject', 'refuse'):
             if code == 0 or found != {'E0377'}:
                 wrong.append(f'{said}: {sorted(found) or "accepted"} instead of E0377')
-        elif not mode and code != 0:
+        elif '--borrow-check=off' in mode and code != 0:
             wrong.append(f'{said} rejects it: {sorted(found)}')
         elif found - {'E0377'}:
             # (With the checker on, an operand that is lent is held to every

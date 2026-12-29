@@ -17,6 +17,8 @@
  *   6. test_pool_leaked_worker_is_counted_out_once,
  *      test_pool_mark_leaked_without_a_stuck_worker: what
  *      Iron_pool_mark_leaked counts out, and what it leaves alone.
+ *   7. test_elastic_two_jobs_for_one_idle_worker: a job that finds the
+ *      idle worker woken for another one gets a worker of its own.
  *
  * Uses the existing iron_threads_init / iron_threads_shutdown lifecycle
  * (not iron_runtime_init — that wiring lives in P01c).
@@ -46,6 +48,7 @@ extern bool Iron_pool_is_elastic(const Iron_Pool *p);
 extern int  Iron_pool_max_threads(const Iron_Pool *p);
 extern int  Iron_pool_live_thread_count(const Iron_Pool *p);
 extern int  Iron_pool_leaked_count(const Iron_Pool *p);
+extern int  Iron_pool_idle_count(const Iron_Pool *p);
 
 /* ── Unity boilerplate ───────────────────────────────────────────────────── */
 
@@ -378,6 +381,33 @@ void test_pool_mark_leaked_without_a_stuck_worker(void) {
     Iron_pool_destroy(p);
 }
 
+/* One worker is idle and two jobs come at once: both run at the same time.
+ * The first job wakes the idle worker, which still counts as idle until it
+ * runs; the second used to be left for it, and waited until the first job
+ * was over, however long that took. Each job here stays until both have
+ * started. */
+void test_elastic_two_jobs_for_one_idle_worker(void) {
+    for (int round = 0; round < 50; round++) {
+        Iron_Pool *p = Iron_elastic_pool_create("test-two", 4, HANG_GUARD_MS);
+        Held first = {0}, a = {0}, b = {0};
+        Iron_pool_submit(p, held_work_fn, &first);
+        held_wait_entered(&first);
+        held_open(&first);
+        Iron_pool_barrier(p);
+        /* (the worker goes to wait for work after the barrier is done) */
+        while (Iron_pool_idle_count(p) == 0) short_sleep_ms(1);
+
+        Iron_pool_submit(p, held_work_fn, &a);
+        Iron_pool_submit(p, held_work_fn, &b);
+        held_wait_entered(&a);
+        held_wait_entered(&b);
+        held_open(&a);
+        held_open(&b);
+        Iron_pool_barrier(p);
+        Iron_pool_destroy(p);
+    }
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(void) {
@@ -391,5 +421,6 @@ int main(void) {
     RUN_TEST(test_poolwait_woken_without_a_signal);
     RUN_TEST(test_pool_leaked_worker_is_counted_out_once);
     RUN_TEST(test_pool_mark_leaked_without_a_stuck_worker);
+    RUN_TEST(test_elastic_two_jobs_for_one_idle_worker);
     return UNITY_END();
 }

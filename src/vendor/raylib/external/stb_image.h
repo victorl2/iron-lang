@@ -5191,6 +5191,7 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
                p = (stbi_uc *) STBI_REALLOC_SIZED(z->idata, idata_limit_old, idata_limit); if (p == NULL) return stbi__err("outofmem", "Out of memory");
                z->idata = p;
             }
+            if (c.length == 0) break; // Iron: idata may still be NULL
             if (!stbi__getn(s, z->idata+ioff,c.length)) return stbi__err("outofdata","Corrupt PNG");
             ioff += c.length;
             break;
@@ -6990,6 +6991,10 @@ static void *stbi__load_gif_main(stbi__context *s, int **delays, int *x, int *y,
             ++layers;
             stride = g.w * g.h * 4;
 
+            // Iron: no pixels (a realloc to 0 bytes frees), or more than an int counts
+            if (stride == 0 || layers > INT_MAX / stride)
+               return stbi__load_gif_main_outofmem(&g, out, delays);
+
             if (out) {
                void *tmp = (stbi_uc*) STBI_REALLOC_SIZED( out, out_size, layers * stride );
                if (!tmp)
@@ -7020,7 +7025,7 @@ static void *stbi__load_gif_main(stbi__context *s, int **delays, int *x, int *y,
             }
             memcpy( out + ((layers - 1) * stride), u, stride );
             if (layers >= 2) {
-               two_back = out - 2 * stride;
+               two_back = out + (layers - 2) * stride; // Iron: was before the first frame
             }
 
             if (delays) {

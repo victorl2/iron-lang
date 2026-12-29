@@ -1,23 +1,47 @@
 #!/bin/bash
-# build.sh - build the programs of bench/blood into $BLOOD_BENCH_DIR/bin and
-# write the archives the decompression cases read.
+# build.sh - build the programs of bench/blood into $BLOOD_BENCH_DIR/bin, write
+# the archives the decompression cases read, and note the versions and flags in
+# build.json, which capture.py copies into the receipts.
 #
 #   IRONC   the Iron compiler (default: ironc on PATH)
-#   BLOOD   the Blood compiler (default: blood on PATH); its programs and
-#           the baselines are left out when there is none
-#   CC CXX  for the C and C++ references (default: cc, c++)
+#   BLOOD   the Blood compiler (default: blood on PATH); its programs are left
+#           out when there is none, and then no receipt can be written
+#   CC CXX  for the C and C++ references (default: the clang of Iron's
+#           toolchain, which is the one that compiles the Iron programs)
+#   CPU     the processor every compiler is told to build for (default:
+#           x86-64-v3 on x86-64, apple-m1 on a Mac: the defaults of Blood)
+#   IRON_CPU  the same for Iron alone (default: CPU, but x86-64-v2 on x86-64,
+#           where Iron does not build for x86-64-v3: #1991)
 #
 # usage: bench/blood/build.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 dir=${BLOOD_BENCH_DIR:-$HOME/.cache/iron-blood-bench}
-IRONC=${IRONC:-ironc} BLOOD=${BLOOD:-blood} CC=${CC:-cc} CXX=${CXX:-c++}
+IRONC=${IRONC:-ironc} BLOOD=${BLOOD:-blood}
 src=$dir/src/blood tests=$dir/src/blood-benchmarks/benches deps=$dir/deps ws=$dir/ws
+rm -rf "$dir/bin" "$dir/archives" "$dir/build.json"
 mkdir -p "$dir/bin" "$dir/archives"
 bin=$(cd "$dir/bin" && pwd)
 
-for p in log_search json_filter json_stream floats gzip_files; do
-    "$IRONC" build --release "$here/$p.iron" -o "$bin/iron_$p"
+case $(uname -sm) in
+    "Darwin arm64") CPU=${CPU:-apple-m1} march=-mcpu=$CPU lib_arch=arm extra="" IRON_CPU=${IRON_CPU:-$CPU} ;;
+    "Linux x86_64") CPU=${CPU:-x86-64-v3} march=-march=$CPU lib_arch=x86 extra=-mpclmul IRON_CPU=${IRON_CPU:-x86-64-v2} ;;
+    *) echo "build.sh: only macOS on arm64 and Linux on x86-64" >&2; exit 1 ;;
+esac
+toolchain=$(ls -d "$HOME"/.iron/toolchain/*/bin 2>/dev/null | sort -V | tail -1 || true)
+[ -n "$toolchain" ] || [ -n "${CC:-}" ] || { echo "build.sh: no Iron toolchain (scripts/toolchain/install.sh); set CC and CXX" >&2; exit 1; }
+CC=${CC:-$toolchain/clang}
+CXX=${CXX:-$CC --driver-mode=g++}
+if [ "$(uname -s)" = Darwin ]; then
+    SDKROOT=$(xcrun --show-sdk-path)
+    export SDKROOT
+    "$CC" -O2 -Wall "$here/sampler_macos.c" -o "$bin/sampler_macos"
+fi
+
+# json_stream, floats and the others are what a program would be: a release
+# build, for the processor the others are built for.
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats gzip_files; do
+    "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
 # A workspace with a copy of the standard library: workspace NAME MEMBER...
@@ -34,8 +58,9 @@ blood_build() {   # workspace module output [flag...]
     (cd "$ws/$1" && shift && "$BLOOD" build "$1" --release "${@:3}" -o "$bin/$2")
 }
 if command -v "$BLOOD" >/dev/null; then
-    # The flags are those of Blood's own runs: json with and without
-    # --lto=thin, floats the same, zlib and the tools with --release.
+    export BLOOD_CPU=$CPU
+    # The flags are those of Blood's own runs: json and floats with
+    # --lto=thin, zlib and the tools with --release.
     workspace json jsonbench bench_json
     mkdir -p "$ws/json/jsonbench" "$ws/json/bench_json"
     cp "$src/bench/jsonbench/schema.blood" "$src/bench/jsonbench/codecs.blood" "$ws/json/jsonbench/"
@@ -44,34 +69,62 @@ if command -v "$BLOOD" >/dev/null; then
     rm -rf "$ws/float" && mkdir -p "$ws/float" && cp "$tests"/float-url/float/blood/* "$ws/float/"
     workspace zlib bench
     mkdir -p "$ws/zlib/bench" && cp "$tests"/zlib/blood/*.blood "$ws/zlib/bench/"
-    workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev
+    workspace tools pkg/regex pkg/walk pkg/verify pkg/binfmt pkg/tar apps/bgrep apps/bjq apps/bdev apps/bbench
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
-    for p in bgrep bjq bdev; do cp -R "$src/apps/$p" "$ws/tools/apps/$p"; done
+    for p in bgrep bjq bdev bbench; do cp -R "$src/apps/$p" "$ws/tools/apps/$p"; done
     workspace controls controls
     cp -R "$here/blood" "$ws/controls/controls"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
     for w in zlib tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
-    blood_build json bench_json.main blood-json-rel
     blood_build json bench_json.main blood-json-thin --lto=thin
-    blood_build float float_bench.main float_blood_rel
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
     blood_build tools bgrep.main bgrep
     blood_build tools bjq.main bjq
+    blood_build tools bbench.main bbench
     blood_build controls controls.main blood_controls
 else
     echo "build.sh: no Blood compiler ($BLOOD): its programs are not built" >&2
 fi
 
-case $(uname -m) in arm64 | aarch64) arch=arm ;; *) arch=x86 ;; esac
 lib=$deps/libdeflate-1.27
-"$CC" -O3 -DNDEBUG -I"$lib" "$tests/zlib/c/main.c" "$lib"/lib/*.c "$lib/lib/$arch"/*.c -o "$bin/zlib-libdeflate"
-"$CXX" -O3 -std=c++17 -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
-for tool in rg jq; do
-    if path=$(command -v $tool); then ln -sf "$path" "$bin/$tool"; fi
-done
+"$CC" -O3 -DNDEBUG $march -I"$lib" "$tests/zlib/c/main.c" "$lib"/lib/*.c "$lib/lib/$lib_arch"/*.c -o "$bin/zlib-libdeflate"
+$CXX -O3 -std=c++17 $march -DUSE_FAST_FLOAT -I"$deps" "$tests/float-url/float/cpp/main.cpp" -o "$bin/float_fast_float"
+$CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=0 -I"$deps/simdjson" \
+    "$tests/json/cpp/simdjson_bench.cpp" "$deps/simdjson/simdjson.cpp" -o "$bin/simdjson_bench"
+cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
 
+# The archives, and the proof that every compressor's output is the input again:
+# libdeflate reads Blood's archives, Python's zlib reads Iron's.
+check=$dir/roundtrip
+for level in 1 6 9; do
+    rm -rf "$check" && mkdir -p "$check"
+    "$bin/iron_gzip_files" c 1 $level "$check" "$dir"/data/silesia/* > "$check/log" 2>&1
+    python3 - "$check" "$dir"/data/silesia/* <<'PY'
+import sys, zlib
+for i, name in enumerate(sys.argv[2:]):
+    if zlib.decompress(open(f"{sys.argv[1]}/in{i}.gz", "rb").read(), 31) != open(name, "rb").read():
+        sys.exit(f"build.sh: the archive of {name} is not the file")
+PY
+    if [ -x "$bin/zlib-blood" ]; then
+        "$bin/zlib-blood" zc 1 $level "$check" "$dir"/data/silesia/* > "$check/log" 2>&1
+        "$bin/zlib-libdeflate" vz 1 $level "$check" "$dir"/data/silesia/*
+    fi
+done
+rm -rf "$check"
 "$bin/zlib-libdeflate" zc 1 6 "$dir/archives" "$dir"/data/silesia/*
 "$bin/iron_gzip_files" c 1 6 "$dir/archives" "$dir"/data/silesia/*
+
+iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
+IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
+BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
+import json, os, re, sys
+e = os.environ
+c = re.search(r"version (\S+)", e["C_VERSION"])[1]
+json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
+           "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
+                        "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "fast_float": "9.0.1", "simdjson": "5.4.1",
+                        "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
+PY
