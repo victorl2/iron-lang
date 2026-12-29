@@ -285,96 +285,179 @@ func __png_may_hold(file: __PngFile) -> Bool {
     return file.raw_bytes() / 1032 <= file.packed
 }
 
--- Unpacks the pixels into `out`, which is as long as the picture.
+-- The pixels of a file in `layout`, written to `out` without padding.
 func __png_pixels(file: __PngFile, data: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
     if not __png_may_hold(file) { return Result.Err(ImageError.Truncated) }
-    var raw = fill(file.raw_bytes(), UInt8(0))
     if file.parts.len() == 2 {
-        try __png_unpack(data.slice(file.parts[0], file.parts[0] + file.parts[1]), raw.view_mut())
-    } else {
-        var packed = fill(file.packed, UInt8(0))
-        var to = 0
-        for i in range(file.parts.len() / 2) {
-            val at = file.parts[2 * i]
-            val length = file.parts[2 * i + 1]
-            packed.view_mut().slice(to, to + length).copy_from(data.slice(at, at + length))
-            to += length
-        }
-        try __png_unpack(packed, raw.view_mut())
+        return __png_unpack(file, data.slice(file.parts[0], file.parts[0] + file.parts[1]), layout, out)
     }
-    if file.interlaced { return __png_interlaced(file, raw, layout, out) }
-    return __png_rows(file, raw, file.width, file.height, layout, out)
+    var packed = fill(file.packed, UInt8(0))
+    var to = 0
+    for i in range(file.parts.len() / 2) {
+        val at = file.parts[2 * i]
+        val length = file.parts[2 * i + 1]
+        packed.view_mut().slice(to, to + length).copy_from(data.slice(at, at + length))
+        to += length
+    }
+    return __png_unpack(file, packed, layout, out)
 }
 
--- Decompresses `packed` into `raw`, which it has to fill. Bytes after the
--- end of the compressed data are ignored, as other readers do.
-func __png_unpack(packed: Bytes, raw: ViewMut[UInt8]) -> Result[Void, ImageError] {
+-- Decompresses `packed`, which has to hold the whole picture, and undoes the
+-- filters. Bytes after the end of the compressed data are ignored, as other
+-- readers do.
+--
+-- The rows are made into pixels as soon as they are there, while they are in
+-- the cache: `raw` is a window on the decompressed data that moves on when it
+-- is full. It keeps what a copy can still reach, and as much as the fast loop
+-- of the inflater wants to have behind it. A wrong filter is reported only
+-- when nothing is wrong with the compressed data itself.
+func __png_unpack(file: __PngFile, packed: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
     if packed.len() < 2 { return Result.Err(ImageError.Truncated) }
     val head = __png_u16(packed, 0)
     if (head & 0x0f00) != 0x0800 or head > 0x7fff or head % 31 != 0 or (head & 0x20) != 0 {
         return Result.Err(ImageError.Corrupt("the start of the compressed pixels"))
     }
+    val total = file.raw_bytes()
+    val row = 1 + (file.width * file.bits() + 7) / 8
+    var room = total
+    if not file.interlaced { room = min(total, max(row, __FLATE_INFLATE_FAR) + 393216) }
+    var raw = fill(room, UInt8(0))
+    var work = __png_work(file, layout, file.width)
     var state = __FlateInflater()
     state.start(2)
-    val result = state.run(packed, raw)
-    if result == __FLATE_INFLATE_NO_ROOM { return Result.Err(ImageError.Corrupt("there are more pixels than the size of the picture")) }
-    if result == __FLATE_INFLATE_TRUNCATED { return Result.Err(ImageError.Truncated) }
-    if result != __FLATE_INFLATE_DONE { return Result.Err(ImageError.Corrupt("the compressed pixels")) }
+    var before = 0  -- bytes of the picture that left the window
+    var done = 0    -- rows that are pixels
+    var good = true
+    while true {
+        val result = state.run(packed, raw.view_mut().slice(0, min(room, total - before)))
+        if result != __FLATE_INFLATE_DONE and result != __FLATE_INFLATE_NO_ROOM {
+            if result == __FLATE_INFLATE_TRUNCATED { return Result.Err(ImageError.Truncated) }
+            return Result.Err(ImageError.Corrupt("the compressed pixels"))
+        }
+        val last = result == __FLATE_INFLATE_DONE
+        if not last and before + room >= total {
+            return Result.Err(ImageError.Corrupt("there are more pixels than the size of the picture"))
+        }
+        if not file.interlaced {
+            val ready = (before + state.at) / row
+            if good and ready > done {
+                good = __png_rows(file, raw.view().slice(done * row - before, ready * row - before), file.width, done, ready - done, layout, out, work.view_mut())
+            }
+            done = ready
+        }
+        if last { break }
+        val keep = max(before + state.at - done * row, __FLATE_INFLATE_FAR)
+        val gone = state.at - keep
+        if gone > 0 {
+            __png_move_down(raw.view_mut(), gone, keep)
+            state.at -= gone
+            state.summed -= gone
+            before += gone
+        }
+    }
     val end = state.pos - (state.cnt >> 3)
     if packed.len() - end < 4 { return Result.Err(ImageError.Truncated) }
     if __png_u32(packed, end) != state.sum { return Result.Err(ImageError.BadChecksum) }
-    if state.at < raw.len() { return Result.Err(ImageError.Truncated) }
+    if before + state.at < total { return Result.Err(ImageError.Truncated) }
+    if file.interlaced { good = __png_interlaced(file, raw, layout, out) }
+    if not good { return Result.Err(ImageError.Corrupt("the filter of a row")) }
     return Result.Ok()
 }
 
--- Undoes the filters of `height` rows of `raw` and writes them to `out` in
--- `layout`, without padding.
-func __png_rows(file: __PngFile, raw: Bytes, width: Int, height: Int, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+-- Moves the `count` bytes at `from` to the start.
+func __png_move_down(bytes: ViewMut[UInt8], from: Int, count: Int) {
+    var i = 0
+    while i <= count - 16 {
+        Simd[UInt8, 16].load(bytes.as_view(), from + i).store(bytes, i)
+        i += 16
+    }
+    while i < count {
+        bytes[i] = bytes[from + i]
+        i += 1
+    }
+}
+
+-- What __png_rows needs beside the picture: two rows as the file has them,
+-- and one in the layout of the file. For RGB that becomes RGBA the first is
+-- the row above the picture, which is opaque.
+func __png_work(file: __PngFile, layout: PixelLayout, width: Int) -> [UInt8] {
+    var work = fill(2 * ((width * file.bits() + 7) / 8) + 8 * width, UInt8(0))
+    if __png_to_rgba(file, layout) {
+        for x in range(width) { work[4 * x + 3] = 255 }
+    }
+    return work.take()
+}
+
+func __png_to_rgba(file: __PngFile, layout: PixelLayout) -> Bool {
+    return file.colour == 2 and file.depth == 8 and not file.clear and layout == PixelLayout.Rgba8
+}
+
+-- Undoes the filters of the rows `first` to `first + count` of a picture,
+-- which are `raw`, and writes them to their places in `out` in `layout`,
+-- without padding. False when a filter does not exist.
+func __png_rows(file: __PngFile, raw: Bytes, width: Int, first: Int, count: Int, layout: PixelLayout, out: ViewMut[UInt8], work: ViewMut[UInt8]) -> Bool {
     val bytes = (width * file.bits() + 7) / 8
     val step = max(file.bits() / 8, 1)
     val stride = width * __image_pixel_bytes(layout)
     val plain = not file.clear and file.depth == 8 and file.colour != 3
     val native = file.layout()
-    if plain and native == layout {
-        -- The rows of the file are those of the picture.
-        val none = fill(bytes, UInt8(0))
-        for y in range(height) {
-            val row = raw.slice(y * (bytes + 1), (y + 1) * (bytes + 1))
-            val to = out.slice(y * bytes, (y + 1) * bytes)
+    val to_rgba = __png_to_rgba(file, layout)
+    for k in range(count) {
+        val y = first + k
+        val kind = Int(raw[k * (bytes + 1)])
+        val row = raw.slice(k * (bytes + 1) + 1, (k + 1) * (bytes + 1))
+        val to = out.slice(y * stride, (y + 1) * stride)
+        if to_rgba and kind == 0 {
+            __image_add_alpha(row, to, width)
+        } elif to_rgba {
+            -- The differences as RGBA with an alpha of 0: that of the row
+            -- above goes on.
+            __png_spread(row, work.slice(stride, 2 * stride), width)
+            val source = work.as_view().slice(stride, 2 * stride)
             if y == 0 {
-                if not __png_unfilter(row, none, to, step) { return Result.Err(ImageError.Corrupt("the filter of a row")) }
-            } elif not __png_unfilter(row, out.as_view().slice((y - 1) * bytes, y * bytes), to, step) {
-                return Result.Err(ImageError.Corrupt("the filter of a row"))
+                if not __png_unfilter(kind, source, work.as_view().slice(0, stride), to, 4, 255) { return false }
+            } elif not __png_unfilter(kind, source, out.as_view().slice((y - 1) * stride, y * stride), to, 4, 255) { return false }
+        } elif plain and native == layout {
+            -- The rows of the file are those of the picture.
+            if y == 0 {
+                if not __png_unfilter(kind, row, work.as_view().slice(0, bytes), to, step, 0) { return false }
+            } elif not __png_unfilter(kind, row, out.as_view().slice((y - 1) * bytes, y * bytes), to, step, 0) { return false }
+        } else {
+            val at = (y & 1) * bytes
+            if not __png_unfilter(kind, row, work.as_view().slice(bytes - at, 2 * bytes - at), work.slice(at, at + bytes), step, 0) { return false }
+            val line = work.as_view().slice(at, at + bytes)
+            if native == layout {
+                __png_expand(file, line, to, width)
+            } elif plain {
+                __image_convert(line, native, to, layout, width)
+            } else {
+                val size = width * __image_pixel_bytes(native)
+                __png_expand(file, line, work.slice(2 * bytes, 2 * bytes + size), width)
+                __image_convert(work.as_view().slice(2 * bytes, 2 * bytes + size), native, to, layout, width)
             }
         }
-        return Result.Ok()
     }
-    -- Two rows as the file has them, one after the other in turn.
-    var lines = fill(2 * bytes, UInt8(0))
-    var pixels = fill(width * __image_pixel_bytes(native), UInt8(0))
-    for y in range(height) {
-        val row = raw.slice(y * (bytes + 1), (y + 1) * (bytes + 1))
-        val at = (y & 1) * bytes
-        val both = lines.view_mut()
-        val line = both.slice(at, at + bytes)
-        if not __png_unfilter(row, both.as_view().slice(bytes - at, 2 * bytes - at), line, step) {
-            return Result.Err(ImageError.Corrupt("the filter of a row"))
-        }
-        val to = out.slice(y * stride, (y + 1) * stride)
-        if native == layout {
-            __png_expand(file, line.as_view(), to, width)
-        } elif plain {
-            __image_convert(line.as_view(), native, to, layout, width)
-        } else {
-            __png_expand(file, line.as_view(), pixels.view_mut(), width)
-            __image_convert(pixels.view(), native, to, layout, width)
-        }
+    return true
+}
+
+-- RGB to RGBA with an alpha of 0.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_spread(src: Bytes, dst: ViewMut[UInt8], count: Int) {
+    val none = Simd[UInt8, 16].zero()
+    var i = 0
+    while i <= count - 6 {
+        Simd.shuffle(Simd[UInt8, 16].load(src, i * 3), none, [0, 1, 2, 16, 3, 4, 5, 17, 6, 7, 8, 18, 9, 10, 11, 19]).store(dst, i * 4)
+        i += 4
     }
-    return Result.Ok()
+    while i < count {
+        for c in range(3) { dst[i * 4 + c] = src[i * 3 + c] }
+        dst[i * 4 + 3] = 0
+        i += 1
+    }
 }
 
 -- The seven passes, each a small picture whose pixels go to their places.
-func __png_interlaced(file: __PngFile, raw: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+func __png_interlaced(file: __PngFile, raw: Bytes, layout: PixelLayout, out: ViewMut[UInt8]) -> Bool {
     val size = __image_pixel_bytes(layout)
     val stride = file.width * size
     var from = 0
@@ -383,7 +466,8 @@ func __png_interlaced(file: __PngFile, raw: Bytes, layout: PixelLayout, out: Vie
         if columns == 0 or rows == 0 { continue }
         val length = rows * (1 + (columns * file.bits() + 7) / 8)
         var small = fill(columns * rows * size, UInt8(0))
-        try __png_rows(file, raw.slice(from, from + length), columns, rows, layout, small.view_mut())
+        var work = __png_work(file, layout, columns)
+        if not __png_rows(file, raw.slice(from, from + length), columns, 0, rows, layout, small.view_mut(), work.view_mut()) { return false }
         from += length
         val dx = __PNG_PASS_DX[pass]
         for y in range(rows) {
@@ -396,7 +480,7 @@ func __png_interlaced(file: __PngFile, raw: Bytes, layout: PixelLayout, out: Vie
             }
         }
     }
-    return Result.Ok()
+    return true
 }
 
 -- One row of the file, its filter undone, in the layout of the file: all
@@ -465,33 +549,23 @@ func __png_alpha(file: __PngFile, red: Int, green: Int, blue: Int) -> UInt8 {
 
 -- ---- the filters -----------------------------------------------------------
 
--- Undoes the filter of `row`, whose first byte names it, into `out`. `above`
--- is the row before, `step` the bytes of a pixel. False for a filter that
--- does not exist.
-//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __png_unfilter(row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int) -> Bool {
+-- Undoes the filter `kind` of a row: `src` is what the file has, `above` the
+-- finished row above it, `step` the bytes of a pixel, and the pixel to the
+-- left of the first has `edge` as its fourth byte. False when there is no
+-- such filter.
+func __png_unfilter(kind: Int, src: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int, edge: Int) -> Bool {
     val n = out.len()
-    val kind = row[0]
-    val src = row.slice(1, n + 1)
     val up = above.slice(0, n)
     if kind == 0 {
         out.copy_from(src)
     } elif kind == 1 {
-        __png_undo_sub(src, out, step)
+        if step == 4 { __png_undo_sub4(src, out, edge) } else { __png_undo_sub(src, out, step) }
     } elif kind == 2 {
-        var i = 0
-        while i <= n - 32 {
-            (Simd[UInt8, 32].load(src, i) + Simd[UInt8, 32].load(up, i)).store(out, i)
-            i += 32
-        }
-        while i < n {
-            out[i] = src[i] + up[i]
-            i += 1
-        }
+        __png_undo_up(src, up, out)
     } elif kind == 3 {
-        __png_undo_average(src, up, out, step)
+        __png_undo_average(src, up, out, step, edge)
     } elif kind == 4 {
-        __png_undo_paeth(src, up, out, step)
+        __png_undo_paeth(src, up, out, step, edge)
     } else {
         return false
     }
@@ -499,6 +573,19 @@ func __png_unfilter(row: Bytes, above: Bytes, out: ViewMut[UInt8], step: Int) ->
 }
 
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_undo_up(src: Bytes, up: Bytes, out: ViewMut[UInt8]) {
+    val n = out.len()
+    var i = 0
+    while i <= n - 32 {
+        (Simd[UInt8, 32].load(src, i) + Simd[UInt8, 32].load(up, i)).store(out, i)
+        i += 32
+    }
+    while i < n {
+        out[i] = src[i] + up[i]
+        i += 1
+    }
+}
+
 func __png_undo_sub(src: Bytes, out: ViewMut[UInt8], step: Int) {
     val n = out.len()
     var i = 0
@@ -512,37 +599,66 @@ func __png_undo_sub(src: Bytes, out: ViewMut[UInt8], step: Int) {
     }
 }
 
+-- Pixels of four bytes, four at once: each is the sum of the differences up
+-- to it.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __png_undo_sub4(src: Bytes, out: ViewMut[UInt8], edge: Int) {
+    val none = Simd[UInt8, 16].zero()
+    val last = Simd[UInt8, 16](12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15)
+    val n = out.len()
+    var left = Simd[UInt32, 4].splat(UInt32(edge & 255) << 24).bitcast[Simd[UInt8, 16]]()
+    var i = 0
+    while i <= n - 16 {
+        val one = Simd[UInt8, 16].load(src, i)
+        val two = one + one.prev(4, none)
+        val made = two + two.prev(8, none) + left
+        made.store(out, i)
+        left = made.lookup(last)
+        i += 16
+    }
+    while i < n {
+        if i < 4 {
+            out[i] = src[i]
+            if i == 3 { out[i] = src[i] + UInt8(edge & 255) }
+        } else { out[i] = src[i] + out[i - 4] }
+        i += 1
+    }
+}
+
 -- The pixel to the left is known only when it is made, so these two take one
 -- pixel at a time, all its bytes at once: eight bytes are read and written,
 -- those after the pixel are written again by the next.
 
+-- The mean rounded down is ~((~left | ~up) - ((~left ^ ~up) >> 1)), and what
+-- is in the brackets is the mean rounded up of the inverted bytes, for which
+-- processors have an instruction. So the pixel to the left is kept inverted.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __png_undo_average(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int) {
+func __png_undo_average(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, edge: Int) {
     val n = out.len()
     var i = 0
-    var left = Simd[UInt8, 8].zero()
-    while i <= n - 8 {
-        val b = Simd[UInt8, 8].load(up, i)
-        -- The mean without its carry, rounded down.
-        val mean = (left & b) + ((left ^ b) >> 1)
-        left = Simd[UInt8, 8].load(src, i) + mean
-        left.store(out, i)
+    var left = ~Simd[UInt32, 4].splat(UInt32(edge & 255) << 24).bitcast[Simd[UInt8, 16]]()
+    while i <= n - 16 {
+        val b = ~Simd[UInt8, 16].load(up, i)
+        left = (left | b) - ((left ^ b) >> 1) - Simd[UInt8, 16].load(src, i)
+        val made = ~left
+        made.store(out, i)
         i += step
     }
     while i < n {
         var before = 0
-        if i >= step { before = Int(out[i - step]) }
+        if i >= step { before = Int(out[i - step]) } elif i == 3 { before = edge }
         out[i] = src[i] + UInt8(((before + Int(up[i])) >> 1) & 255)
         i += 1
     }
 }
 
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __png_undo_paeth(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int) {
+func __png_undo_paeth(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int, edge: Int) {
     val n = out.len()
     var i = 0
-    var a = Simd[Int16, 8].zero()
-    var c = Simd[Int16, 8].zero()
+    val outside = Int16(edge & 255)
+    var a = Simd[Int16, 8](0, 0, 0, outside, 0, 0, 0, 0)
+    var c = a
     while i <= n - 8 {
         val b = Simd[UInt8, 8].load(up, i).convert[Simd[Int16, 8]]()
         val to_a = b - c
@@ -564,6 +680,9 @@ func __png_undo_paeth(src: Bytes, up: Bytes, out: ViewMut[UInt8], step: Int) {
         if i >= step {
             left = Int(out[i - step])
             corner = Int(up[i - step])
+        } elif i == 3 {
+            left = edge
+            corner = edge
         }
         out[i] = src[i] + UInt8(__png_paeth(left, Int(up[i]), corner) & 255)
         i += 1
