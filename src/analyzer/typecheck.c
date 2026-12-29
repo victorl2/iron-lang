@@ -1954,7 +1954,9 @@ static bool report_private_use(TypeCtx *ctx, Iron_Span decl_span, Iron_Span use_
              what, decl_span.filename, use_file,
              expanded ? ": a reflection loop of this function uses it" : "");
     emit_error(ctx, IRON_ERR_CROSS_MODULE_PRIVATE, expanded ? ctx->body_span : use_span, msg,
-               "mark it `pub` to use it from other files");
+               iron_origin_is_library_stub(decl_span.filename)
+                   ? "use the library's public declarations instead"
+                   : "mark it `pub` to use it from other files");
     return true;
 }
 

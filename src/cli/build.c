@@ -42,6 +42,7 @@
 #include "parser/ast.h"
 #include "parser/printer.h"
 #include "analyzer/analyzer.h"
+#include "analyzer/library.h"
 #include "analyzer/borrow_cache.h"
 #include "analyzer/int_convert.h"
 #include "analyzer/ml_prune.h"
@@ -2858,6 +2859,8 @@ int iron_build(const char *source_path, const char *output_path,
     Iron_Node *ast = iron_parse(&parser);
     if (ast) {
         Iron_Program *program = (Iron_Program *)ast;
+        if (opts.emit_archive && !diags.error_count)
+            iron_check_library_signatures(program, &arena, &diags);
         program->simd_off = opts.simd_mode && !strcmp(opts.simd_mode, "off");
         program->target_cpu = opts.target_cpu;
         if (opts.target == IRON_TARGET_WEB) {
@@ -2914,6 +2917,8 @@ int iron_build(const char *source_path, const char *output_path,
                                                opts.force_comptime,
                                                opts.target);
     free(src_path_copy);
+    if (opts.emit_archive && !diags.error_count && !analysis.has_errors)
+        iron_check_library_globals((Iron_Program *)ast, &arena, &diags);
     /* What a library and its consumer both lay out follows from the
      * declarations, not from what this build's code does (#1684). */
     iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
