@@ -397,15 +397,32 @@ static inline size_t jr_text(const uint8_t *p, size_t i, size_t n, Iron_String *
     return jr_long_text(p, i, n, out);
 }
 
-/* The end of the value at a position. */
-int64_t Iron_jsonnative_reader_value_end(Iron_View_uint8_t text, int64_t pos) {
-    size_t n = (size_t)text.len;
-    if (pos < 0 || (size_t)pos >= n) return text.len;
-    size_t i = (size_t)pos;
-    uint8_t c = text.ptr[i];
-    if (c == '"') return (int64_t)jr_string_end(text.ptr, i, n);
-    if ((c | 32) == '{') return (int64_t)jr_container_end(text.ptr, i, n);
-    return (int64_t)jr_atom_end(text.ptr, i, n);
+Iron_String Iron_jsonnative_checked_string(Iron_View_uint8_t bytes, bool plain) {
+    size_t len = (size_t)bytes.len;
+    Iron_String out = {0};
+    if (len <= IRON_STRING_SSO_MAX) {
+        /* Two copies that overlap, so that none has a length to look at. */
+        char *dst = out.sso.data;
+        if (len >= 16) {
+            memcpy(dst, bytes.ptr, 16);
+            memcpy(dst + len - 8, bytes.ptr + len - 8, 8);
+        } else if (len >= 8) {
+            memcpy(dst, bytes.ptr, 8);
+            memcpy(dst + len - 8, bytes.ptr + len - 8, 8);
+        } else if (len >= 4) {
+            memcpy(dst, bytes.ptr, 4);
+            memcpy(dst + len - 4, bytes.ptr + len - 4, 4);
+        } else {
+            for (size_t i = 0; i < len; i++) dst[i] = (char)bytes.ptr[i];
+        }
+        out.sso.len = (uint8_t)len;
+    } else {
+        char *dst;
+        jr_alloc(&out, len, &dst);
+        memcpy(dst, bytes.ptr, len);
+    }
+    jr_seal(&out, len, plain);
+    return out;
 }
 
 void Iron_jsonnative_reader_start(Iron_JsonReader *r) {

@@ -1,3 +1,7 @@
+import encoding
+
 func main() {
   println("hello from iron web")
+  println(Hex.encode("ab"))
+  println(Base64.encode("ab"))
 }

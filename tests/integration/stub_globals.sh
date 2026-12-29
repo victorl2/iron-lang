@@ -68,6 +68,12 @@ pub func bump() -> Int {
 pub func counter_now() -> Int { return counter }
 pub func bare_now() -> Int { return bare }
 
+// One owner: a program reads it and does not give it a second one (#3832).
+pub nocopy object Badge {
+    pub val id: Int
+}
+pub val badge = Badge(7)
+
 // For the borrow and thread rules of a program that names the globals.
 pub object Item {
     pub var n: Int
@@ -304,6 +310,14 @@ IRON
         [ "${stub}" = "${want}" ] || { cat stub.log; fail "${mode} ${name}: against the stub: ${stub:-accepted}, not $2"; }
         n=$((n + 1))
     }
+    verdict second_owner E0286 <<'IRON'
+val mine = badge
+func main() { println("{mine.id}") }
+IRON
+    verdict second_owner_read ok <<'IRON'
+val id = badge.id
+func main() { println("{id}") }
+IRON
     verdict loop_replaced E0377 <<'IRON'
 func main() {
     for it in items {

@@ -593,9 +593,9 @@ func tally_look(t: Tally) -> Int {
 #   ('acc', 'g:arg', global, 'w')         a function gives the handle the global
 #                                         holds to one that writes through it:
 #                                         `g_hand()`, which calls `touch(g)`.
-#                                         Not a write of the global as the
-#                                         rule counts them (#1731): only the
-#                                         stored cases have it
+#                                         A task that does it writes the
+#                                         global (#3664); only the stored
+#                                         cases have it
 #   ('acc', 'g:drop', global, rw)         a value whose `drop` block does it ends
 #                                         where the statement is (#1755)
 #   ('acc', 'g:copy', global, rw)         a value whose `copy` block does it is
@@ -1754,8 +1754,11 @@ def _global_verdict(prog, lines):
     None: a task may not write one, and may not read one that some function
     writes. Where the write is, and whether anything orders the two, does
     not matter. An `Int` declared with `val` is written by nobody. A write
-    is an assignment through the global's name or a method called on it; a
-    function given the handle it holds only reads the global (#1731)."""
+    is an assignment through the global's name or a method called on it. A
+    task that gives the handle to a function that writes through it writes
+    the global too (#3664); what other code writes that way is no reason to
+    refuse a task that reads it, and is compared with the task it runs
+    beside (E0379)."""
     kinds = prog.global_kinds()
     written = {s[2] for s in _walk(prog.body)
                if s[0] == 'acc' and s[1].startswith('g:') and s[3] == 'w' and
@@ -1779,7 +1782,7 @@ def _global_verdict(prog, lines):
                             f'line {line}')
                 continue
             if k == 'acc' and s[1].startswith('g:') and kinds[s[2]] == 'cell' and in_task:
-                if s[3] == 'w' and s[1] != 'g:arg':
+                if s[3] == 'w':
                     return f'a task writes the global {s[2]}: line {line}'
                 if s[2] in written:
                     return f'a task reads the global {s[2]}, which is written: line {line}'
