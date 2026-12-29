@@ -390,7 +390,7 @@ def write_programs(out_dir):
 def build_run(ironc, src, work):
     exe = os.path.join(work, os.path.basename(src)[:-5] + '.bin')
     try:
-        p = subprocess.run([ironc, 'build', src, '-o', exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            timeout=300, cwd=work)
     except subprocess.TimeoutExpired:
         return 'build-timeout', ''

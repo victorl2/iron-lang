@@ -12073,7 +12073,7 @@ def paramcheck_modes(g, ironc, d, name, res):
     d = os.path.abspath(d)
     src = os.path.join(d, name + '.iron')
     modes = []
-    for m in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for m in (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, _, err = pf_borrow.run_cmd([ironc, 'check'] + m + [src])
         modes.append([rc, re.findall(r'error\[(E\d{4})\]', err)])
     res['modes'] = modes

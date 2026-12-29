@@ -9,7 +9,7 @@
 #   element_set/stopped_optional_*.iron   the element left null is the
 #       value a `var` argument of a running call lies in: the pin of the
 #       optional stops the program after "before".
-#   Each in the default build, the release build and with
+#   Each in the unchecked build, the release build and with
 #   --borrow-check=strict (where the checker may reject the change with
 #   E0377 instead), without a memory error.
 #   element_set/kept_*.iron   what goes on running: the expected output,
@@ -19,6 +19,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "element_set_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"

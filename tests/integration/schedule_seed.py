@@ -28,7 +28,9 @@ def check(what, ok, detail=""):
 def build(name, source, cflags=""):
     pathlib.Path(f"{name}.iron").write_text(source)
     env = dict(os.environ, IRON_CFLAGS=cflags)
-    p = subprocess.run([ironc, "build", f"{name}.iron", "-o", name], env=env,
+    # (PLAIN has a data race on purpose: E0380 where the checker is on)
+    mode = ["--borrow-check=off"] if source is PLAIN else []
+    p = subprocess.run([ironc, "build", *mode, f"{name}.iron", "-o", name], env=env,
                        capture_output=True, text=True, errors="replace")
     if p.returncode != 0:
         print(p.stdout + p.stderr)

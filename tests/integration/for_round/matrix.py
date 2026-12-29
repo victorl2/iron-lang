@@ -27,9 +27,9 @@ This writes one program for every combination that makes sense of
   exit    how the round ends after the change: it runs to its end, with
           `continue`, with `break`, with `return`
 
-builds each in the default mode and runs it under valgrind. A program
+builds each without the checker and runs it under valgrind. A program
 
-  - is accepted by `check` in the default mode (the function-value
+  - is accepted by `check` without the checker (the function-value
     route also with --borrow-check=strict: the checker does not follow
     it, which is why the keep is not left to it; the interface route is
     E0377 with the checker since #2135);
@@ -1093,11 +1093,11 @@ def run_one(ironc, work, case, expect_unkept):
     # that was lent by value)
     modes = [[]] + ([['--borrow-check=strict']] if route == 'fnvalue' and place != 'byvalue' else [])
     for mode in modes:
-        p = subprocess.run([ironc, 'check', src] + mode, capture_output=True, text=True, timeout=300)
+        p = subprocess.run([ironc, 'check', '--borrow-check=off', src] + mode, capture_output=True, text=True, timeout=300)
         if p.returncode != 0:
             return tag, 'fail', f'rejected ({" ".join(mode) or "default"}):\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600,
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600,
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'

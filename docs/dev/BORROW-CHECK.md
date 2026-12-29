@@ -4,6 +4,12 @@ What a `verified` stamp says about a function (manual 6.9), and which part
 of the implementation keeps each part of it. The design, with the reasons
 for what was left out, is `docs/plans/2026-12-05-borrow-checker-design.md`.
 
+The checker is on by default (#3252, `IRON_BORROW_DEFAULT` in
+`borrow_config.h`). It was off before, and the sections below that were
+written then say "a default build" or "the default mode" for a build
+without the checker: read `--borrow-check=off` there. A test of such a
+build asks for it (`tests/support/borrow_mode.sh`).
+
 ## The guarantee
 
 A function stamped `verified` does not, in its own body, do any of the

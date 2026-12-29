@@ -8,7 +8,7 @@ stale once the call has returned. Before #2766 the call saw the lend only
 when the parameter was `*T`: for a `?*T` parameter the argument is the
 optional built around the address, the list was not pinned and the pointer
 did not end with the call. A callee that grew the list and then read the
-pointer read freed memory in a default build.
+pointer read freed memory in a build without the checker.
 
 This writes one program for every combination that makes sense of
 
@@ -37,7 +37,7 @@ This writes one program for every combination that makes sense of
 
 each once with `?*T` and once with `*T` (the reference), and requires
 
-  - no invalid read or write under valgrind in a default build, for both;
+  - no invalid read or write under valgrind in a build without the checker, for both;
   - the `?*T` program ends as its `*T` twin does: stopped by the pin of
     the list, stopped as a stale pointer, or run to its end with the same
     output;
@@ -268,17 +268,17 @@ def run(cmd, cwd, timeout=300):
 
 
 def outcome(ironc, d, stem, src, valgrind):
-    """(errors of the three modes, how the default build ends, its output)."""
+    """(errors of the three modes, how the unchecked build ends, its output)."""
     with open(os.path.join(d, stem + '.iron'), 'w') as f:
         f.write(src)
     codes = []
-    for mode in ('', '--borrow-check=on', '--borrow-check=strict'):
+    for mode in ('--borrow-check=off', '--borrow-check=on', '--borrow-check=strict'):
         rc, o, e = run([ironc, 'check'] + ([mode] if mode else []) + [stem + '.iron'], d)
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         codes.append('timeout' if rc == -99 else ','.join(found) or ('ok' if rc == 0 else 'rc=%d' % rc))
     if codes[0] != 'ok':
         return codes, 'rejected', ''
-    rc, o, e = run([ironc, 'build'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
+    rc, o, e = run([ironc, 'build', '--borrow-check=off'] + BUILD_FLAGS + [stem + '.iron', '-o', stem], d)
     if rc != 0:
         return codes, 'no-build: ' + (o + e).strip()[-300:], ''
     cmd = ['./' + stem]

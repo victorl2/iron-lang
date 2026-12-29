@@ -16,7 +16,7 @@ it read, which has to be the value the list was given, and the objects made
 and dropped have to balance when its function has returned: a count too few
 is a freed object (valgrind), a count too many is one that is never dropped.
 
-Usage: matrix.py IRONC WORK_DIR [-j N] [--only TEXT] [--stride N] [--mode default|on|strict]
+Usage: matrix.py IRONC WORK_DIR [-j N] [--only TEXT] [--stride N] [--mode off|on|strict]
 """
 import argparse, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -213,7 +213,7 @@ def main():
     ap.add_argument("work")
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--only", default="")
-    ap.add_argument("--mode", default="default", choices=["default", "on", "strict"])
+    ap.add_argument("--mode", default="off", choices=["off", "on", "strict"])
     ap.add_argument("--stride", type=int, default=1)
     a = ap.parse_args()
     ironc = os.path.abspath(a.ironc)
@@ -222,7 +222,7 @@ def main():
     jobs = [(f"{k}-{r}-{g}", *program(k, r, g)) for k in KINDS for r in ROUTES for g in GETTERS]
     jobs = [j for j in jobs if a.only in j[0]][::a.stride]
     grind = shutil.which("valgrind")
-    mode = [] if a.mode == "default" else [f"--borrow-check={a.mode}"]
+    mode = [f"--borrow-check={a.mode}"]
 
     def one(job):
         name, src, want = job
@@ -230,7 +230,7 @@ def main():
         with open(path, "w") as f:
             f.write(src)
         exe = os.path.abspath(os.path.join(a.work, name + ".bin"))
-        b = subprocess.run([ironc, "build", *mode, path, "-o", exe],
+        b = subprocess.run([ironc, "build", "--borrow-check=off", *mode, path, "-o", exe],
                            capture_output=True, text=True, timeout=300)
         if b.returncode:
             return f"{name}: does not build\n{'\n\n'.join(x for x in (b.stdout + b.stderr).split('\n\n') if 'warning[' not in x)[:1500]}"

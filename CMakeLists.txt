@@ -392,6 +392,7 @@ add_library(iron_compiler STATIC
     src/fmt/layout.c
     src/fmt/migrate.c
     src/fmt/options.c
+    src/cli/toml.c        # the language server's facade reads `borrow_check`
     src/fmt/config_load.c
 )
 target_include_directories(iron_compiler PUBLIC src src/vendor)
@@ -705,6 +706,23 @@ function(iron_fixture_xfail out_var fixture_path)
             return()
         endif()
     endforeach()
+endfunction()
+
+# The borrow-checker mode of a per-fixture row, by the rule of borrow_flag()
+# in tests/support/borrow_mode.sh: `--borrow-check=off` for a fixture that
+# test_borrow_corpora lists as one the checker refuses, nothing (the default,
+# which is on) for every other one.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/borrow_corpora/rejections.txt" _iron_refused)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/borrow_corpora/traps.txt" _iron_refused_traps)
+set(IRON_REFUSED_FIXTURES "\n${_iron_refused}\n${_iron_refused_traps}")
+function(iron_fixture_borrow out_var fixture_path)
+    file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${fixture_path}")
+    string(FIND "${IRON_REFUSED_FIXTURES}" "\n${_rel} |" _at)
+    if(_at EQUAL -1)
+        set(${out_var} "" PARENT_SCOPE)
+    else()
+        set(${out_var} "--borrow-check=off" PARENT_SCOPE)
+    endif()
 endfunction()
 
 add_subdirectory(tests/unit)
@@ -7657,7 +7675,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_happy
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/happy.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7671,7 +7689,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_boundary_box_unwrap
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/boundary_box_unwrap.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7699,7 +7717,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_boundary_box_isnull
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/boundary_box_isnull.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7713,7 +7731,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.3-unchecked-ptr_panic_box_unwrap_null
-        COMMAND ${CMAKE_BINARY_DIR}/ironc build
+        COMMAND ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off
                 ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.3-unchecked-ptr/panic_box_unwrap_null.iron
         WORKING_DIRECTORY /tmp
     )
@@ -7841,9 +7859,10 @@ if(NOT WIN32)
         closure_captures_rc
     )
     foreach(_fix IN LISTS _PHASE_26_POS_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron")
         add_test(
             NAME v4_4.8-rc-policy_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.8-rc-policy/${_fix}.iron")
@@ -7944,9 +7963,10 @@ if(NOT WIN32)
         boundary_block_freed_when_weak_zero
     )
     foreach(_fix IN LISTS _PHASE_27_POS_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron")
         add_test(
             NAME v4_4.9-weak-rc-policy_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.9-weak-rc-policy/${_fix}.iron")
@@ -7997,7 +8017,7 @@ if(NOT WIN32)
 
     add_test(
         NAME v4_4.12-debug-leak_unreachable_free
-        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.12-debug-leak/unreachable_free.iron 2>&1 | grep -qF W0607"
+        COMMAND /bin/sh -c "${CMAKE_BINARY_DIR}/ironc check --borrow-check=off ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.12-debug-leak/unreachable_free.iron 2>&1 | grep -qF W0607"
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(v4_4.12-debug-leak_unreachable_free PROPERTIES
@@ -8259,7 +8279,7 @@ if(NOT WIN32)
     # asserts the expected panic substring appears in the binary's stderr.
     add_test(
         NAME v4_3.7-arena_panic_after_reset
-        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
+        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/3.7-arena/panic_after_reset.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
         WORKING_DIRECTORY /tmp
     )
 
@@ -8309,9 +8329,10 @@ if(NOT WIN32)
         comptime_pair
     )
     foreach(_fix IN LISTS _PHASE_29_TRAP_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron")
         add_test(
             NAME v4_4.10-rc-elision_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.10-rc-elision/${_fix}.iron")
@@ -8350,6 +8371,7 @@ if(NOT WIN32)
         polymorphic_dispatch
     )
     foreach(_fix IN LISTS _PHASE_30_TRAP_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         set(_fixsrc "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         # An @expect-panic fixture must exit through the named panic after
         # printing exactly its .expected stdout.
@@ -8358,13 +8380,13 @@ if(NOT WIN32)
             string(REGEX REPLACE "^(--|//) @expect-panic:[ ]*" "" _panic_msg "${_panic_line}")
             add_test(
                 NAME v4_4.11-ptr-check-elision_${_fix}
-                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${_fixsrc} && if \"\$d/${_fix}\" >\"\$d/out\" 2>\"\$d/err\"; then exit 1; fi && [ \"\$(cat \"\$d/out\")\" = \"\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected)\" ] && grep -qF \"${_panic_msg}\" \"\$d/err\" && rm -rf \"\$d\""
+                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${_fixsrc} && if \"\$d/${_fix}\" >\"\$d/out\" 2>\"\$d/err\"; then exit 1; fi && [ \"\$(cat \"\$d/out\")\" = \"\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected)\" ] && grep -qF \"${_panic_msg}\" \"\$d/err\" && rm -rf \"\$d\""
                 WORKING_DIRECTORY /tmp
             )
         else()
             add_test(
                 NAME v4_4.11-ptr-check-elision_${_fix}
-                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${_fixsrc} && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+                COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${_fixsrc} && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
                 WORKING_DIRECTORY /tmp
             )
         endif()
@@ -8394,9 +8416,10 @@ if(NOT WIN32)
         tight_loop
     )
     foreach(_fix IN LISTS _PHASE_30_BENCH_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron")
         add_test(
             NAME v4_4.11-ptr-check-elision_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/4.11-ptr-check-elision/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         set_tests_properties(v4_4.11-ptr-check-elision_${_fix} PROPERTIES
@@ -8510,7 +8533,7 @@ if(NOT WIN32)
     # NOT WILL_FAIL — it runs and must pass on a clang host.
     add_test(
         NAME v4_7.5-stdlib_box_roundtrip
-        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/box_roundtrip\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.iron && actual=\$(\"\$d/box_roundtrip\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+        COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build --borrow-check=off -o \"\$d/box_roundtrip\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.iron && actual=\$(\"\$d/box_roundtrip\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/box_roundtrip.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
         WORKING_DIRECTORY /tmp
     )
     set_tests_properties(v4_7.5-stdlib_box_roundtrip PROPERTIES
@@ -8554,9 +8577,10 @@ if(NOT WIN32)
         set_basic              # STDLIB-04 (needs method surface + OQ-02)
     )
     foreach(_fix IN LISTS _PHASE_33_BUILDRUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron")
         add_test(
             NAME v4_7.5-stdlib_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         # Both entries above are unimplemented surfaces (list copy-on-assign,
@@ -8592,9 +8616,10 @@ if(NOT WIN32)
         ptr_cast               # Round-trip through *unchecked Void
     )
     foreach(_fix IN LISTS _PHASE_33_NOCOPY_BUILDRUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron")
         add_test(
             NAME v4_7.5-stdlib_${_fix}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fix}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.iron && actual=\$(\"\$d/${_fix}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/7.5-stdlib/${_fix}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         set_tests_properties(v4_7.5-stdlib_${_fix} PROPERTIES
@@ -8698,11 +8723,12 @@ if(NOT WIN32)
         4.5-bounded-vector/checked_index_write
     )
     foreach(_fixrel IN LISTS _V4_AGGPARITY_RUN_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
         string(REPLACE "/" "_" _fixname "${_fixrel}")
         get_filename_component(_fixbase "${_fixrel}" NAME)
         add_test(
             NAME v4_${_fixname}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/${_fixbase}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/${_fixbase}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/${_fixbase}\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/${_fixbase}\" 2>&1) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && [ \"\$actual\" = \"\$expected\" ] && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
@@ -8724,10 +8750,11 @@ if(NOT WIN32)
         4.5-bounded-vector/checked_index_write_oob
     )
     foreach(_fixrel IN LISTS _V4_AGGPARITY_PANIC_FIXTURES)
+        iron_fixture_borrow(_borrow "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")
         string(REPLACE "/" "_" _fixname "${_fixrel}")
         add_test(
             NAME v4_${_fixname}
-            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
+            COMMAND /bin/sh -c "set -e && d=\$(mktemp -d /tmp/iron_test_XXXXXX) && ${CMAKE_BINARY_DIR}/ironc build ${_borrow} -o \"\$d/b\" ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron && actual=\$(\"\$d/b\" 2>&1 || true) && expected=\$(cat ${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.expected) && echo \"\$actual\" | grep -qF \"\$expected\" && rm -rf \"\$d\""
             WORKING_DIRECTORY /tmp
         )
         iron_fixture_xfail(_xf "${CMAKE_SOURCE_DIR}/tests/integration/v4/${_fixrel}.iron")

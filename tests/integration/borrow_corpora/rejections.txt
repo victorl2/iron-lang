@@ -40,7 +40,6 @@ tests/integration/bounded_pin/stopped_receiver_clear.iron | E0377 | correct-reje
 tests/integration/bounded_pin/stopped_receiver_pop.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/stopped_string_element.iron | E0377 | correct-rejection
 tests/integration/bounded_pin/stopped_var_parameter_pop_push.iron | E0377 | correct-rejection
-tests/integration/debug/panic_null.iron | E0374 | raw-memory
 tests/integration/ending_place/programs/bounded_clear_in_interface.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/captured_variable.iron | E0377 | correct-rejection
 tests/integration/ending_place/programs/column_field.iron | E0377 | correct-rejection

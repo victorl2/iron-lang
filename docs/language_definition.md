@@ -1925,8 +1925,9 @@ is an error there (`E0348`):
 
 `match` is the form to use there for reading: an arm reads the value it
 matched through its binding, whatever happens to the variable meanwhile
-(section 4.7). The binding of an arm is read-only, so a function that
-changes the implementor through a `var` parameter of interface type
+(section 4.7). The borrow checker asks that the binding is not read after
+the change (`E0377`, 6.9.7), so the arm takes what it needs first. The binding of an arm is
+read-only, so a function that changes the implementor through a `var` parameter of interface type
 assigns the parameter a whole new value, or takes the implementor's own
 type (`var c: Circle`). A `val`, a read-only parameter, and a local `var`
 that no closure captures are narrowed as before.
@@ -1953,8 +1954,9 @@ func main() {
     val replace = func() { sh = Square(5) }
     match sh {
         Circle(c) -> {
+            val r = c.r
             run(replace)
-            println("was a circle of radius {c.r}, is now of area {sh.area()}")
+            println("was a circle of radius {r}, is now of area {sh.area()}")
         }
         else -> { println("not a circle") }
     }
@@ -3588,6 +3590,7 @@ extern func srand(seed: UInt32)
 extern func rand() -> Int32
 extern func strcmp(a: String, b: String) -> Int32
 
+//iron:noborrow: the calls pass plain values, which C does not keep
 func main() {
     srand(1)
     val r = rand()
@@ -3618,7 +3621,8 @@ written as a comment that says why, and gets no prototype or assertion.
 The header is written only for a program without errors.
 [The guide](foreign-libraries.md#the-header-of-the-binding) shows its use.
 
-In a borrow-checked function a direct call to an `extern func` is an error
+In a borrow-checked function<!-- unreleased -->, which every function is by
+default (section 6.9.1),<!-- /unreleased --> a direct call to an `extern func` is an error
 (`E0374`): the call goes in a function marked `//iron:noborrow` (section
 6.9.3). That function's summary is inferred from its body, with the
 `extern func` taken to keep nothing of what it is given; a program cannot
@@ -5583,7 +5587,7 @@ and in a `match` arm that reads the payload of a part of the binding it is
 
 ### 6.9 Borrow checking
 
-The borrow checker is an optional compile-time check for the memory
+The borrow checker is <!-- unreleased -->a compile-time check, on by default,<!-- /unreleased --><!-- released: an optional compile-time check --> for the memory
 mistakes the earlier sections catch while the program runs: a pointer used
 after its storage is gone, a value used after `free`, a list changed while
 it is iterated, data shared between threads without a lock. Where it is
@@ -5612,6 +5616,15 @@ checker on for a function only decides whether a failure in it is reported
 as an error.
 
 #### 6.9.1 Turning it on
+<!-- unreleased -->
+The checker is on by default: with no flag and no `borrow_check` in
+`iron.toml`, `iron` and `ironc` build, run, check and test in the mode
+`on`, and the language server reports the same errors. A program is built
+without it by asking for that: `--borrow-check=off` on the command line, or
+`borrow_check = "off"` under `[package]`. Such a program still behaves
+correctly or stops with a message: the run-time checks of sections 6.2 to
+6.8 do not depend on the checker.
+<!-- /unreleased -->
 
 Strict reachability includes instance methods added to primitive types.
 
@@ -5621,15 +5634,24 @@ There are three switches, from the most to the least specific:
 |--------|-------|--------|
 | `//iron:borrow` | above a function, a method or an object | failures in it are errors |
 | `//iron:noborrow` | above a function, a method or an object | failures in it are not reported; the author vouches for it |
-| `--borrow-check`, `--borrow-check=strict`, `--borrow-check=changed`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
+| `--borrow-check`<!-- unreleased -->, `--borrow-check=off`<!-- /unreleased -->, `--borrow-check=strict`, `--borrow-check=changed`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
 | `borrow_check = "off" \| "on" \| "strict" \| "changed"` | `[package]` in `iron.toml` | the default for the package's own code |
 
 The setting of one function is the first of these that applies: the hint on
 the function, the hint on its object (section 1.2), the command line, the
-manifest, and otherwise off. So a package can leave the checker off and
+manifest, and otherwise <!-- unreleased -->on. So a package can mark the exceptions
+`//iron:noborrow`, or turn the checker off and mark new code
+`//iron:borrow`.<!-- /unreleased --><!-- released: off. So a package can leave the checker off and
 mark new code `//iron:borrow`, or turn it on and mark the exceptions
-`//iron:noborrow`. Both hints on one declaration, and a `borrow_check`
+`//iron:noborrow`. --> Both hints on one declaration, and a `borrow_check`
 value other than the four above, are errors (`E0373`).
+
+<!-- unreleased -->
+`--borrow-check=off` and `--no-borrow-check` differ in one thing. A few
+mistakes the checker finds are errors of every build, whatever its mode;
+`--no-borrow-check` waives those as well, `--borrow-check=off` does not. It
+is for tools that run a rejected program to see what it does.
+<!-- /unreleased -->
 
 `"changed"` is `"on"` for the code that changed since a git revision and
 `"off"` for the rest of the package: a declaration is changed when one of
@@ -5652,6 +5674,18 @@ The package default and the command line cover the package's own code
 vendored directory with its own `iron.toml` follows the `borrow_check`
 written there, other vendored code is off, and hints apply in both. The
 standard library is never affected.
+
+<!-- unreleased -->
+So a library and the program that vendors it may run in different modes.
+A library is checked by default where it is developed, as its own package.
+In the build of a program that vendors it, a mistake in the library is an
+error only when the library's manifest has a `borrow_check` that says so:
+the program's author cannot fix it there. In the other direction a program
+is checked against what a library function does whatever mode the library
+is in, because every function is analyzed on every build and calls are
+judged by its summary (6.9.9). A program in the mode `strict` may not call
+library code that is not verified (`E0381`).
+<!-- /unreleased -->
 
 ```iron
 object Buffer {
@@ -7074,7 +7108,7 @@ view of the same part taken through the global, or loops over a view of its
 own list while a function it calls adds to that list through the global. A
 call whose function changes nothing the view reads is accepted, whatever else it does. A view
 of another local, of a parameter or of the receiver is held this way where
-borrow checking is on, and so are two views that a default build reads
+borrow checking is on, and so are two views that a build without the checker reads
 safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
@@ -7086,14 +7120,14 @@ twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
 other argument, where the function reads a view it took under one name after
 a change it made under the other. Give one of them a `copy()`. Two elements
 that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
-is on, and a default build stops at the change when they are one.
+is on, and a build without the checker stops at the change when they are one.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
 change anything it can reach, and a function that is called through one
 may be given a view of anything. Under a view of a global such a call is
 `E0377` on every build. Under any other view it is `E0377` where borrow
-checking is on, and a default build checks it while the program runs: what
+checking is on, and a build without the checker checks it while the program runs: what
 the view reads is pinned while the function value runs, and the program
 stops with `value changed while a view of it is in use` when the function
 moves or frees it (the list grows past its capacity or is replaced, the
@@ -10799,7 +10833,8 @@ from `main` or a harness as a fixture: `DIR/<name>.iron` and
 `DIR/<name>.expected` (the error, as `tests/compile_fail` expects it), and
 the runnable sibling `DIR/witness/<name>.iron`, the program that stopped
 (without the hints, with the harness) and an `@expect-panic:` marker
-naming the check that stops it. The witness runs work on Linux, macOS and
+naming the check that stops it.<!-- unreleased --> Run it with
+`--borrow-check=off`: the checker rejects it, as it did the original.<!-- /unreleased --> The witness runs work on Linux, macOS and
 Windows.
 
 #### 6.9.17 Contracts
@@ -14908,7 +14943,7 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
-borrow_check = "off"    # optional: "off" (the default), "on", "strict" or "changed"
+borrow_check = "on"     # optional: "on", "off", "strict" or "changed"
 elide_checks = "off"    # optional: "off" (the default) or "on"
 caps = "io net"         # optional: the capabilities its functions may use
 ```
@@ -14956,8 +14991,8 @@ version to install. There is no `[dependencies]` table: a manifest that
 declares one fails with a vendoring hint.
 
 `borrow_check` is the package's default for the borrow checker (section
-6.9): with `"on"` or `"strict"` (or `"changed"`, for the code changed since a git revision) a borrow-check failure in the package's own
-code (`src/` and its tests) is a compile error, with `"off"`, the default,
+6.9): with `"on"`<!-- unreleased -->, the default,<!-- /unreleased --> or `"strict"` (or `"changed"`, for the code changed since a git revision) a borrow-check failure in the package's own
+code (`src/` and its tests) is a compile error, with `"off"`<!-- released: , the default, -->
 it is not reported. Any other value stops the build (`E0373`). Hints on
 single functions and the command line come before it, and vendored code
 does not take it (section 6.9.1).
@@ -15194,7 +15229,7 @@ before the C compiler), `--dump-ir-passes`, `--report-compression`,
 `--report-bounds-checks`,
 `--warn-fusion-break`, `--force-comptime` (ignore the comptime cache),
 `--target=web` (section 10.5) and `--target=<os>-<arch>` (cross
-compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
+compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`)<!-- unreleased -->, `--borrow-check=off`<!-- /unreleased -->,
 `--borrow-check=strict` and `--no-borrow-check`, also accepted by `iron
 check` and `iron test`, replace the package's `borrow_check` for one
 invocation (section 6.9.1). `iron check --report-borrow` prints the stamp

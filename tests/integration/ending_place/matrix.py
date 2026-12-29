@@ -27,7 +27,7 @@ neither (`none`), for every kind above, a list of lists, an optional list, a
 object inside an object, or an object whose block runs behind a handle (a
 tuple and an array of fixed size: programs/stops_part_*).
 
-builds it in the default mode and runs it under valgrind. A program never
+builds it with --borrow-check=off and runs it under valgrind. A program never
 makes a memory error. One that ends normally has run the `drop` block of
 every object it made exactly once and printed "after" where the place was
 used after the event; as a near miss it ends normally and loses no memory.
@@ -263,7 +263,7 @@ def run_one(args):
     with open(os.path.join(work, name + '.iron'), 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', name + '.iron', '-o', name + '.bin'], cwd=work,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', name + '.iron', '-o', name + '.bin'], cwd=work,
                            capture_output=True, text=True, timeout=300)
         if b.returncode != 0:
             return name, 'build', (b.stdout + b.stderr)[-700:]

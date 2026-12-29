@@ -22,7 +22,7 @@ all; and `free` gave an arena's memory to free().
   flow    a loop, a branch, a callee or an argument between check and use
 
 Each cell is a function of a program, chosen by its argument, that is
-built in the default mode, with --release and with --no-optimize: exactly
+built without the checker, with --release and with --no-optimize: exactly
 the stop of the table, with its place in the program, and in the default
 build, under valgrind, no invalid access and no uninitialised read.
 Usage: heap_cell_matrix.py IRONC [--jobs N]
@@ -282,7 +282,7 @@ def main():
         def build(job):
             flavor, p = job
             out = os.path.join(work, f'{flavor}{p}')
-            r = subprocess.run([ironc, 'build', *flavors[flavor], f'cells{p}.iron', '-o', out], cwd=work,
+            r = subprocess.run([ironc, 'build', '--borrow-check=off', *flavors[flavor], f'cells{p}.iron', '-o', out], cwd=work,
                                capture_output=True, text=True)
             return flavor, None if os.path.exists(out) else r.stdout + r.stderr
 

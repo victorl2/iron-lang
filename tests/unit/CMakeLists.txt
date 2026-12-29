@@ -623,10 +623,7 @@ if(NOT WIN32)
 endif()
 
 # ── Phase 2 (CLI + TOML scaffold) tests ──────────────────────────────────────
-# test_toml_web compiles src/cli/toml.c directly because toml.c is not currently
-# part of any static library (it's linked straight into the ironc executable in
-# the root CMakeLists.txt). A future refactor could extract an iron_cli_toml
-# library, but for Phase 2 this direct-compile approach keeps the diff minimal.
+# test_toml_web compiles src/cli/toml.c directly and links no static library.
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c

@@ -21,11 +21,11 @@
 #   borrow_operand_gaps/*.iron          known gaps of the static rule
 #       (BORROW-CHECK.md, "Not followed"): accepted under
 #       --borrow-check=strict. The keep-alive is not dropped where the
-#       checker runs, so each is memory-safe built in the default mode and
+#       checker runs, so each is memory-safe built without the checker and
 #       with --borrow-check=strict. When one is rejected the gap is closed:
 #       move it to compile_fail/borrow.
 #   operand_kept/kept_*.iron            the shapes of the issues, built in
-#       the default mode: no memory error and the expected output, which
+#       the unchecked mode: no memory error and the expected output, which
 #       shows the value read before the later operand ran. The
 #       kept_interface_* ones (#2023, a held place), the kept_carried_*
 #       ones (#2050, a place held or a copy made because of what the callee
@@ -342,6 +342,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 GROUP="${3:-all}"
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_operands_memcheck SKIPPED (no valgrind)"; exit 0; }
@@ -420,7 +423,7 @@ unkept=0
 if in_group rejected; then
 for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
     done
@@ -490,8 +493,8 @@ for f in "${TESTS}"/integration/borrow_operand_gaps/*.iron; do
     [ -e "${f}" ] || continue
     out="$("${IRONC}" check "${f}" --borrow-check=strict 2>&1)" ||
         { echo "${out}"; fail "a known gap is closed, move the fixture to compile_fail/borrow: ${f}"; }
-    for mode in "" "--borrow-check=strict"; do
-        name="gap_$(basename "${f}" .iron)${mode:+_strict}"
+    for mode in "--borrow-check=off" "--borrow-check=strict"; do
+        name="gap_$(basename "${f}" .iron)_${mode##*=}"
         (cd "${work}" && "${IRONC}" build "${f}" ${mode} -o "${name}.bin" > "${name}.log" 2>&1) ||
             { cat "${work}/${name}.log"; fail "does not build (${mode:-default}): ${f}"; }
         run "${name}"
