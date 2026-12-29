@@ -392,14 +392,31 @@ def one(ironc, work, seed):
     os.remove(exe)
     if code:
         return [f'seed {seed}: the program failed: {out[-300:]}'], (0, 0, 0)
-    came_to, k = {}, None
+    came_to, exact, k = {}, {}, None
     for word in (line.split() for line in out.split('\n')):
         if word and word[0] == 't':
             k = int(word[1])
-        elif word and 0 <= int(word[1]) < 8:
-            came_to.setdefault(k, []).append(int(word[1]))
+        elif word:
+            exact.setdefault(k, []).append(int(word[1]))
+            if 0 <= int(word[1]) < 8:
+                came_to.setdefault(k, []).append(int(word[1]))
     race = {k for k, at in came_to.items() if len(set(at)) < len(at)}
     bad = [f'seed {seed}: refused, and no two turns write one element:\n{functions[k]}' for k in sorted(refused - race)]
+    # The same functions, where each turn writes an element of its own if it
+    # comes to the number that it came to, and the element of another turn if
+    # not. So one number that is followed wrongly is a refusal.
+    for k, at in exact.items():
+        other = ' and '.join(f'not (i == {i} and at == {n if n > -2 ** 63 else f"({n + 1} - 1)"})' for i, n in enumerate(at))
+        functions[k] = re.sub(r'    SAY\n    if at >= 0.*\n', lambda _: f'    var to = i\n    if {other} {{ to = (i + 1) % 4 }}\n    poke(pages{k}[to])\n',
+                              functions[k])
+    with open(beside, 'w', encoding='utf-8') as f:
+        f.write(HEAD + MORE_HEAD + ''.join(functions) + 'func main() {\n' +
+                ''.join(f'    for i in range(4) parallel {{ f{k}(i) }}\n' for k in range(count)) + '}\n')
+    code, out = run([ironc, 'check', '--no-borrow-cache', '--borrow-check=off', beside])
+    wrong = {int(k) for k in re.findall(r'calls `f(\d+)`, which writes', out)}
+    if code and not wrong:
+        bad.append(f'seed {seed}: the exact program does not check: {out[:300]}')
+    bad += [f'seed {seed}: a turn is followed to another number than it comes to:\n{functions[k]}' for k in sorted(wrong)]
     return bad, (len(refused & race), len(race - refused), count - len(refused | race))
 
 
