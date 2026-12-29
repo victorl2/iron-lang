@@ -5247,6 +5247,14 @@ if(Python3_EXECUTABLE)
             COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/filehandle_ops.sh $<TARGET_FILE:ironc>)
         set_tests_properties(test_filehandle_ops PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "filehandle_ops OK")
+        # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
+        # a file that is cut while it is mapped, the handler of SIGBUS beside
+        # those of C code, and the views that would outlive the mapping.
+        add_test(NAME test_mapped_file
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/mapped_file.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_mapped_file PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "mapped_file OK")
         # IO.replace_file: the order of its calls, what is left when each
         # step fails or the process is killed there (a preloaded library
         # injects the fault, on Linux), and several writers at once (#3269).

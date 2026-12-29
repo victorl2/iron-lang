@@ -13592,6 +13592,8 @@ two paths that the failure is about.
 | `TooLarge(path, limit)` | the file holds more than `limit` bytes: the `max_bytes` of the read, or what a `String` can hold |
 | `DiskFull(path, written)` | no space is left; `written` is the number of bytes that reached the file before the write stopped (0 for a copy, whose destination is removed) |
 | `Closed(path)` | the operation was asked of a `FileHandle` that was closed (section 9.5.1) |
+| <!-- unreleased -->`Changed(path)` | a mapped file has another size or time of modification than when it was mapped (section 9.5.3)<!-- /unreleased --> |
+| <!-- unreleased -->`Unsupported(path)` | the file cannot be mapped, or its file system does not clone (section 9.5.3)<!-- /unreleased --> |
 | `Other(path, code, message)` | any other failure: the system's error number and its message (a read or write the device refused, a directory that is not empty) |
 
 A path that is empty or holds a zero byte names no file for every
@@ -13971,6 +13973,118 @@ sync of a directory: the replacement is `MoveFileEx` with
 `MOVEFILE_REPLACE_EXISTING` and `MOVEFILE_WRITE_THROUGH`, and the best
 result there is `ContentsOnly`. A device that reports a sync it did not do
 cannot be found out.
+<!-- /unreleased -->
+
+<!-- unreleased -->
+#### 9.5.3 A mapped file: `MappedFile` (`import io`)
+
+A `MappedFile` lends the bytes of a file where the system keeps them, so a
+program that reads a large file once makes no copy of it. A file that is
+larger than the memory of the machine can be mapped.
+
+| Function or method | Result |
+|---|---|
+| `MappedFile.open(path) -> Result[shared MappedFile, IOError]` | maps the file, all of it, to read |
+| `MappedFile.snapshot(path) -> Result[shared MappedFile, IOError]` | maps a clone of the file that no other program can reach |
+| `f.bytes() -> Bytes` | all of the bytes, lent (section 2.3.1); empty for an empty file |
+| `f.len() -> Int`, `f.path() -> String` | the size of the file when it was mapped, and the path it was opened with |
+| `f.check() -> Result[Void, IOError]` | `Changed(path)` when the size or the time of modification of the file is another now; `Closed(path)` after `close()` |
+| `f.close() -> Result[Void, IOError]` | the answer of `check()`, and ends the use of the file |
+| `f.read_in_order()` | tells the system that the file will be read from start to end, so that it reads ahead further |
+| `f.preload(from: Int, to: Int)` | brings the bytes from `from` up to `to` into the program's memory with one call of the system |
+| `f.unload(from: Int, to: Int)` | gives their memory back before the file is unmapped; they can be read again |
+
+The mapping is read-only: `bytes()` is a `Bytes`, which nothing can be
+written through. There is no lent `String` of a mapped file, since text that
+was checked could change afterwards: `String.from_utf8(f.bytes().slice(a, b))`
+copies the bytes and checks the copy.
+
+**When another program writes the file.** What can happen depends on the form
+and on the system:
+
+| | The bytes can change | The file can be cut |
+|---|---|---|
+| `open` on Linux and macOS | yes | yes: reading what is gone stops the program |
+| `open` on Windows | no: other programs cannot open the file to write, cut or delete it while it is mapped | no |
+| `snapshot` | no | no |
+
+A byte that changes can make a result wrong. It cannot make the program read
+or write outside its values: every index is checked with the value it is used
+with. `check()` and `close()` report the change afterwards, by the size and
+the time of modification, so a program that needs to know calls `close()` and
+looks at the answer before it uses what it computed. Two things are not seen
+that way: a change of the same size within the few milliseconds that a file
+system gives one time, and a program that sets the time back.
+
+When a file is cut while it is mapped, reading a page past its new end stops
+the program with a message that names the file (`a mapped file became shorter
+while it was read`). It is a panic and not an error value, because it happens
+at the read of a byte. The rest of the last page reads as zero bytes. On Linux
+and macOS the message comes from a handler of `SIGBUS` that is installed with
+the first mapping; every other `SIGBUS` goes to the handler that was there
+before. C code that installs a handler of its own later comes first, and the
+program then stops by that one. What was printed and is still in the buffer of
+standard output is lost. A program that must go on when a file is cut reads it
+with a `FileHandle`.
+
+`open` on Windows is `PermissionDenied(path)` while another program has the
+file open to write. A program there that mapped the file to write it before
+and closed the file since is not found.
+
+`snapshot` needs a file system that clones a file without copying it: APFS,
+btrfs, and XFS where it was made with that (the default today). Everywhere
+else, Windows included, it is `Unsupported(path)`; it never copies the bytes
+and never maps the file itself instead. The clone is made in the directory of
+the file, which the program must be able to write, has no name there once
+`snapshot` returns, and is gone with the last reference.
+
+A pipe, a device, and a file that reports no size but has contents (`/proc`)
+are `Unsupported(path)`.
+
+**How long it lasts.** The file stays mapped until the last reference to the
+handle ends. A view of it is a view like any other (section 2.3.1): it cannot
+be stored, returned from the function that holds the handle or kept past it.
+`close()` through one reference takes nothing from a view, in this task or in
+another; `bytes()` after it is a panic, and a second `close()` is `Ok`. Tasks
+that read one file each hold a reference and take a view of their own.
+
+```iron
+import io
+
+-- The lines of the file in the bytes [from, to).
+func count_lines(file: shared MappedFile, from: Int, to: Int) -> Int {
+    var lines = 0
+    for byte in file.bytes().slice(from, to) {
+        if byte == 10 { lines += 1 }
+    }
+    return lines
+}
+
+func run(path: String) -> Result[Int, IOError] {
+    val file = try MappedFile.open(path)
+    val half = file.len() / 2
+    val first = spawn("first half") { return count_lines(file, 0, half) }
+    val second = spawn("second half") { return count_lines(file, half, file.len()) }
+    val a = await first
+    val b = await second
+    try file.close()    -- an error when the file changed while it was read
+    return Result.Ok(a + b)
+}
+
+func main() {
+    val path = "/tmp/iron_manual_mapped.txt"
+    IO.write_file(path, "AAPL 101.50\nMSFT 310.25\nGOOG 170.10\n").expect("/tmp is writable")
+    match run(path) {
+        Result.Ok(lines) -> println("{lines} lines")
+        Result.Err(_) -> println("it cannot be read, or it changed meanwhile")
+    }
+    IO.delete_file(path).expect("it was there")
+}
+```
+
+```output
+3 lines
+```
 <!-- /unreleased -->
 
 ### 9.6 `time` (import)

@@ -2372,6 +2372,19 @@ void iron_panic_unloaded_list(const char *call);
 __attribute__((noreturn))
 #endif
 void iron_panic_read_range(const char *what, int64_t value);
+/* A read of a mapped file that the system could not answer (#3610): the
+ * file is `shorter` than it was, or its device failed. `at` is the byte of
+ * the file. Runs in the handler of SIGBUS and does only what may be done
+ * there. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_mapped_file_read(const char *path, int64_t at, bool shorter);
+/* MappedFile.bytes() after close(). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_mapped_file_closed(const char *path);
 /* A FileHandle operation given a negative count, offset or size (#2209),
  * and write_at on a handle opened with OpenMode.Append. */
 #if defined(__GNUC__) || defined(__clang__)

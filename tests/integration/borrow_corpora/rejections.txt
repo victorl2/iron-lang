@@ -253,6 +253,7 @@ tests/integration/iface_payload_pointer/stops_taken.iron | E0376 | correct-rejec
 tests/integration/iface_payload_pointer/stops_var_param_handed.iron | E0376 | correct-rejection
 tests/integration/iface_payload_pointer/stops_var_param_twice.iron | E0376 | correct-rejection
 tests/integration/keep_move/emptied_list.iron | E0377 | correct-rejection
+tests/integration/mapped_file/replaced.iron | E0377 | correct-rejection
 tests/integration/match_held/bounded_vector_moved.iron | E0377 | correct-rejection
 tests/integration/match_held/break_and_continue.iron | E0377 | correct-rejection
 tests/integration/match_held/closure_in_field.iron | E0377 | correct-rejection
