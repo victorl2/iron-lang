@@ -50,18 +50,6 @@ jobs:
       - name: Install pytest-lsp
         run: python3 -m pip install --pre 'pytest-lsp>=1.0.0b1' 'pytest>=7' || python3 -m pip install --pre --break-system-packages 'pytest-lsp>=1.0.0b1' 'pytest>=7'
 
-      # The record of passes (docs/dev/test-result-cache.md): a fixture whose
-      # generated C and other inputs are unchanged since it last passed is
-      # not built or run again. Saved under a new key by every run, restored
-      # from the latest one.
-      - name: Restore the record of passes
-        uses: actions/cache@v4
-        with:
-          path: ~/.iron/cache/test-results
-          key: quick-test-results-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            quick-test-results-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Run the quick subset
         env:
           QUICK_REQUIRE_BASE: "1" # a missing origin/main is an error, not a skipped check
