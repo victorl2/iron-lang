@@ -34,7 +34,10 @@ summary, and nothing about foreign or vouched code. *Fully verified*
 rules on every build) adds that no Iron function reachable through calls is
 unverified; `strict` reports the first call out of strict code that breaks
 it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
-is never cached and does not change the caller's stamp. Calls the compiler
+is never cached and does not change the caller's stamp. One `E0381` is
+different, a call on a part of an interface value that may replace the value
+(#3447, "A call on a part of an interface value that may replace the value"
+below). Calls the compiler
 inserts are edges too. `to_string()` of an interpolation and a deferred
 call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
 Map or Set key have no node: a unit gets one edge to each such block of
@@ -1424,6 +1427,16 @@ borrow_cache_corpus.sh` requires identical reports and diagnostics
 uncached, cold and warm for every borrow fixture. A change to a rule, to
 the summary format or to what a rule reads must bump
 `IRON_BORROW_RULES_VERSION`.
+
+`ironc check` in a package does not use this table. It keeps only which
+functions had nothing to report, under keys made from the text
+(`check_reuse.h`), and runs the rules for the others. A rule that reads a
+declaration to which neither the text of the function nor that of anything
+it names leads has to put it in that key: today those are imports, patches
+of library types, methods of every list, `drop` and `copy` blocks and, for a
+function that leads to a task, the whole program. The tests are
+`tests/integration/check_reuse_edits.py` and `check_reuse_parts.py`; the
+second wants a pair of programs (`check_reuse_probes.py`) for every part.
 
 A type hashed for a key is followed 256 levels deep, well past what any
 rule follows; a program with a deeper one is not cached at all rather
@@ -5421,12 +5434,55 @@ another place, nothing, after the call) by the layout: 1246 programs, 616
 that stop after printing "before" with no memory error and 630 that print
 the computed number with no error and no leak. `narrowed_pin_memcheck.sh`
 (`test_narrowed_pin_memcheck`): `narrowed_pin/stopped_*` (the forms of
-the issue, in the default build, the release build and with
-`--borrow-check=strict`, where two are `E0377`), `kept_values` (what the
+the issue, in the default build and the release build; refused with
+`--borrow-check=strict`), `kept_values` (what the
 callee changes inside the implementor, a call under a call, 80 calls
 deep, 200 calls in a row and then the place replaced: every pin was let
 go), `cost.iron` (`quiet_*`: a callee that writes numbers, a reader, a
 local; `pinned_*`).
+
+**A call on a part of an interface value that may replace the value
+(#3447).** The pin above stops every such program, in every build: it is not
+one of the checks `--elide-checks` may drop (`elide_checks.c` never clears
+`pin_narrow_mask`). The checker did not announce the stop: `hold_of()` holds
+an operand given by address only when a step of its place may move
+(`path.unstable`), and an interface value does not move, it is replaced. So
+strict called a program fully verified that then stopped.
+
+`mark_narrowed` in `borrow_operands.c` marks a hold whose place goes through
+a narrowed interface value, for an operand given by address and for one given
+by value that is read in place (`lent_in_place`: it owns a list, a map or a
+set). `narrowed_change` compares what the call changes with the place:
+
+| What the callee's list says | Verdict |
+|---|---|
+| a write of the interface value or of what holds it, both places rooted at the same variable, `self` of the running function included | `E0377`, `on` and `strict` |
+| the same field of an object of the type that is rooted elsewhere; a value that may hold the object; a function value; a list that is "anything" | not shown: `E0381` under `strict`, accepted under `on` |
+| the callee's own function parameter | nothing here; the `lends` entry of the summary tells the callers, whose known function is compared as above |
+| a function value, run while the callee lends a place its list does not name (`lends(N)any`: deeper than `IRON_OPERAND_STEPS`, more than `LENDS_MAX` of them, or a stub that does not say): `Hold.unnamed` | not shown, as above |
+| a write inside the implementor, of a number, of a type that cannot hold the value | nothing |
+
+The second row is not an error under `on` because a method that runs a
+handler, or that changes another object of its type, is right far more often
+than not. It is reported through `iron_borrow_call_unproved`: a violation
+with the code `E0381` that `emit` drops unless the function's mode is
+strict. It does not change the stamp. It sets `Iron_BorrowFunc.unproved`,
+which `borrow_reach.c` reads as "not fully verified", for the function and
+for every one that reaches it, for the ` full` of a stub, and for the
+functions whose run-time checks may go. It is kept and replayed with the
+result of the function, unlike the other `E0381`.
+
+A function that is on its way with the interface value as a whole
+(`self.shape.area()` through the interface) is not covered: it is the row
+"An interface variable replaced during one of its methods" of "What closing
+the remaining gaps would take".
+
+`narrowed_iface_pin_matrix.py` asks strict about each of its programs: every
+one that stops is refused, with `E0377` or `E0381`, and every one whose call
+replaces nothing is accepted. `borrow_strict/replaced_*` are the forms by
+hand, `accept_interface_part` what strict goes on accepting, and
+`compile_fail/borrow/operand_part_of_interface_given_function` the function
+given by a caller.
 
 **A pointer to an element of a bounded vector that is kept (#2848).** The
 pin above holds an element for a call that is running. A pointer kept in
@@ -6569,6 +6625,20 @@ The parts:
   copy takes no count of its own (`emit_rc_receiver_needs_pin`): nothing
   writes the parameter or the field, and the copy counts the handle until
   the function returns.
+- A parameter that every caller holds is not held again
+  (`mark_held_by_callers`, `IRON_LIR_PARAM_HOLD_GIVEN`, #3526). Each call
+  must lend a value that stays until the call returns: a local of the caller
+  that owns it and that nothing else can replace, release or free (not
+  boxed, not captured, its address given to nobody, not given by address to
+  the same call), a parameter of the caller that is held or given in turn,
+  or a chain of `val` fields from one of these. The answer starts at "given"
+  for every parameter and takes back what a call does not grant until nothing
+  changes. A function reached in a way that is not a call by name (used as a
+  value, run by an interface, a `drop`, `copy`, `hash`, `equals` or
+  `to_string`, a task, exported by a library) keeps its hold.
+- The guard of a lock in a `val` field of an object that stays in this sense
+  counts neither the lock nor, where the handle is let go before the guard
+  and nothing sets the value in between, the handle `get` gives (`lend_locks`).
 - A parameter that is not held (a list, a map, an object whose copy is a
   clone or runs a block) is no longer private in the callee (`place_is_private`,
   `owned_vars`): an element or field read from it is kept by the #1522
@@ -11523,7 +11593,61 @@ things are different:
   call that is lent an element by its index through a view
   (`use(v[i], ...)`) asks the same (`IRON_LENT_GUARD_OF_VIEW`).
 
-Fixtures: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
+**The same for a variable a lambda or a task has captured (#3107).** The
+lambda has the address of the variable and nothing else: the element, the
+counter and the slot of the round are values of the function that has the
+loop, so the record was taken on the variable, for a loop over a list as
+well. A round whose variable is captured (`is_captured` of the HIR variable)
+says what the variable stands for when it starts: `$loop_guard_track_var` on
+the slot of the variable (`loop_track_captured`), which marks the note of the
+round with the address. A loop over a list notes its elements for that as
+well. In the lambda, after an operation that is lent a
+borrowed capture or a part of its bytes has been guarded and recorded,
+`iron_lent_guard_to_element(key)` moves what lies in such a variable to the
+element (`emit_captured_guard`). What lies in no variable of a loop stays. A
+loop in the lambda over an array in the variable finds its elements the same
+way, by address (`tracks_through_var`, for `iron_lent_track_span` and
+`iron_lent_track_at`).
+
+The variable of a loop over a list of interface values had the same fault,
+for an implementor declared `nocopy` and for one that owns a list (#2384).
+The implementor lies in the array of its class, and the round notes it with
+the copy its hold is told of (`iron_lent_track_object`). Only the record of
+what the call reads goes there, not the guard against a release, since the
+hold of the round parks what an assignment replaces. In a round that starts
+while a method runs on its element the captured variable is a descriptor of
+the element (#2473), and the record is taken behind it (`_lent_ref_guard`).
+
+An object declared `nocopy` that a lambda lends out of the variable to a
+parameter of its own type, or as the receiver of a method, is the loop's copy
+there as well (#3106). A lifted body declares a variable of its own for each
+capture, and `is_loop_copy` of the HIR variable passes on that it stands for
+the variable of a loop (`alloc_lifted_capture`), which `operand_is_loop_copy`
+asks. Not for a variable that was narrowed before it was captured: that
+capture is a read of the element in the list, so the function sees the change.
+A function that itself replaces the element goes on with the copy, which the
+round keeps, as in a loop over an array. Left: an object lent through a view
+of an array in the variable, with or without a lambda (#3688).
+
+An element `xs[i]` of a list of a type that some list of the program keeps in
+columns, lent as it is, had no record at all: only the guard against a release
+was taken, member by member. The record is taken there too
+(`emit_converted_row_record`), in rows only when the operation is given a copy.
+
+Fixtures: `operand_kept/changed_captured_*`,
+`changed_interface_list_captured_loop_variable`,
+`changed_columns_element`, `changed_columns_loop_variable`, `changed_rows_loop_variable_beside_columns`,
+`kept_lent_captured_loop_variable_gone`,
+`borrow_accept/for_captured_lent_nocopy_near_misses.iron`,
+`test_guard_of_a_captured_loop_variable`,
+`test_record_of_a_captured_interface_value`,
+`test_record_of_a_captured_row_of_columns` and
+`test_captured_loop_variable_whose_element_left` in
+`tests/unit/test_runtime_match_hold.c`, and the programs of
+`lent_nocopy_matrix.py` whose name ends in `lambda`, `nested`, `task` or
+`loop`.
+
+Fixtures of #3105: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
 `borrow_accept/for_view_lent_nocopy_near_misses.iron`, `test_track_of_*` in
 `tests/unit/test_runtime_match_hold.c`, and the programs of
 `lent_nocopy_matrix.py` whose name ends in `view`, `held` or `given`.
@@ -11538,8 +11662,7 @@ of the same array, which a loop by name does.
 
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
-Not followed: an element handed out by value and stored again (#3104). Not
-noted: the variable read by a lambda it is captured by (#3107).
+The variable read by a lambda that captured it is described below (#3107).
 The narrowed variable of a loop over a list of optional elements (`[H?]`,
 after `if h != null`) had the same fault for another reason, its place was
 the variable; `narrowed_element_place` names the element for the guard.
@@ -11552,10 +11675,10 @@ Fixtures: `operand_kept/changed_array_*`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (18,707 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (85,838 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 97th).
+it; the suite runs every 211th).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and
@@ -18078,6 +18201,18 @@ as well.
 A stop is exact, as for any pin: it is made where what the view reads is
 freed, moves or leaves its place, so two places that differ never stop.
 
+*A view of bytes (#3508).* A pin costs an entry in a table, and a function
+that is given a text and grows a list of numbers took one for each call. The
+memory a `Bytes` reads belongs to a `String`, to a list, an array or a
+bounded vector of numbers of one byte, to a `StringBuilder` or to a native.
+A view of bytes is therefore pinned over an instruction only when that, or a
+function it calls, may release, replace or move something that owns such
+memory (`iron_lir_instr_changes_bytes`, a table of `shared_change.c` filled
+by the types of what is released and of the places that are written). An
+interface value, a function value, a value with a `drop` block and a native
+that is not known may do so, and keep the pin; an operation on an atomic
+number, taking a lock and reading the value behind it do not.
+
 `tests/integration/view_param_pins/matrix.py`: 24 changes by seven routes by
 whether the two are one place, and two pairs of views of which one is
 writable, 340 programs, each under valgrind.
@@ -18936,7 +19071,10 @@ Strings as well: `g[1].two.view()` and `g.pop()`.
   read yet. It stands at an assignment, at the `reverse()` of a list and the
   `insert()` and `reverse()` of a bounded vector whose elements have a bounded
   vector in them, at a column of a list kept in columns, and at the row of a
-  list of interface values that gets a value of the same type;
+  list of interface values that gets a value of the same type. An object whose
+  type has lists in columns is assigned by functions of the list, also where a
+  `var` parameter names one that lies elsewhere: each of them asks before and
+  after the write (`_viewed`, `_shortened`, `emit_object_soa_impl`, #3601);
 - `iron_view_inside_check` is asked instead for a value whose bounded vectors
   are not known by its type (an enum, an interface value): a view that starts
   in it stops the program. The value an interface value held is released by
@@ -19361,7 +19499,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | The always-on view check (E0370) | a global list or String changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments, lambdas at the call and the block of a task at its `spawn` (#2843) only. A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today. B3 holds the view until it is last read and reports the call as E0377 (#2228, "A view is held until it is last read"); for a view of a global, of a part of one or of a local that a closure shares that is an error of every build (#2840, "A view a callee reaches without being given it"), for any other view an error with the checker, and a default build accepts it with nothing to stop the program at run time. A change made through an interface method, a function value read out of storage or a function given beside the view is followed since #2376 ("A view against an interface, a stored function value and a function given beside it"). A function value whose function holds the view while it runs a function it is given is followed since #2570 ("A function given to a function value"). Not followed with the checker either: a callee without a body, a `shared` handle a callee reads out of a field of what it was given (`tests/integration/borrow_view_read_gaps/`) |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
-| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+| reach | what a `drop` block does at the end of a value or of the program: one that calls a function value whose captured variable is gone is fully verified and stops with "destructor panicked" (`ending_place/programs/stops_function_called_at_end`, `stops_captured_called_after_end`, `stops_captured_field_called_after_end`; manual 6.9.10); a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 Of row B7, the write through a handle read out of a global (`touch(g)`,
 `val c = g; c.v = 1`, #1731) is found since #3664: the function counts as

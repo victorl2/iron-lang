@@ -175,7 +175,7 @@ static const char *const PACKAGE_KEYS[] = {
     "name", "version", "entry", "type", "description", "iron", "caps", "borrow_check",
     "elide_checks", "warnings_as_errors", NULL
 };
-static const char *const BUILD_KEYS[] = { "target_cpu", "simd", NULL };
+static const char *const BUILD_KEYS[] = { "target_cpu", "simd", "check_overflow", NULL };
 
 /* The name of `known` within two edits of `name`, or NULL. */
 static const char *did_you_mean(const char *name, const char *const *known) {
@@ -624,6 +624,16 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (!strcmp(key, "simd")) {
                 free(proj->simd);
                 proj->simd = extract_value(val_str);
+            } else if (!strcmp(key, "check_overflow")) {
+                free(proj->check_overflow);
+                proj->check_overflow = extract_value(val_str);
+                const char *o = proj->check_overflow;
+                if (!proj->error && (!o || (strcmp(o, "off") != 0 && strcmp(o, "on") != 0))) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "line %d: check_overflow must be \"off\" or \"on\" (E0373)", lineno);
+                    proj->error = strdup(msg);
+                }
             } else if (!strcmp(key, "dev")) {
                 free(proj->dev);
                 proj->dev = extract_value(val_str);
@@ -777,6 +787,7 @@ void iron_toml_free(IronProject *proj) {
     free(proj->borrow_vouch_reasons);
     free(proj->target_cpu);
     free(proj->simd);
+    free(proj->check_overflow);
     free(proj->dev);
     free(proj->ml_backend);
     free(proj->legacy_dep_name);
