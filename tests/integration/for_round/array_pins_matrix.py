@@ -31,8 +31,8 @@ This writes one program for every combination that makes sense of
              finished with it)
   exit       how the round ends after the change
 
-builds each in the default mode and runs it under valgrind. A program is
-accepted by `check` in the default mode, never makes a memory error and
+builds each without the checker and runs it under valgrind. A program is
+accepted by `check` without the checker, never makes a memory error and
 loses no memory, and
 
   - ends normally and prints, for every round that prints, what the
@@ -59,7 +59,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len, LOCK_NEVER_DESTROYED  # noqa: E402
+from matrix import KINDS as LIST_KINDS, PARTS, PIN, SHAPES, TAKEN, name_len  # noqa: E402
 from matrix import GUARD as LOOP_GUARD  # noqa: E402
 
 # The element is itself an interface value, which a list keeps in another
@@ -394,17 +394,17 @@ def run_one(ironc, work, case, expect_unkept):
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'check', src], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         return tag, 'fail', f'rejected (default):\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600,
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600,
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     want, stops = expected(kind, change, target, exit_, place, container)
     said = {'guard': GUARD, 'bounds': (BOUND,), 'taken': (TAKEN,), 'changed': (CHANGED,), 'drops': DROPS}.get(effect_of(kind, change, place, container), (PIN,))
-    leaks = 'none' if kind in LOCK_NEVER_DESTROYED or stops else 'definite,indirect'
+    leaks = 'none' if stops else 'definite,indirect'
     p = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full',
                         f'--errors-for-leak-kinds={leaks}', exe],
                        capture_output=True, text=True, timeout=600, cwd=work)

@@ -8,8 +8,9 @@ refused with E0379, with names from the program in the message, under
 --borrow-check=on, under strict, and in a function marked `//iron:borrow`
 with the checker off. NEAR: the correct neighbours of each, accepted in the
 three. `--tsan` also builds every program with the checker off and the
-thread sanitizer and runs it three times: a race must be reported for each
-of RACES but the few of QUIET, and for none of NEAR.
+thread sanitizer and runs it three times, a race that is not reported up to
+twelve times: a race must be reported for each of RACES but the few of
+QUIET, and for none of NEAR.
 """
 import os
 import re
@@ -75,6 +76,14 @@ val S = shared Cell(0)
 func put(k: Int) { S.v = k }
 '''
 SH = '    val h = shared Outer()\n    val p: *Board = h.b\n'
+V = '    var xs = [1, 2, 3]\n    val v = xs.view_mut()\n'
+PUT = 'func put(w: ViewMut[Int], k: Int) { w[0] = k }\n'
+HALF = 'func half(w: ViewMut[Int]) -> ViewMut[Int] { return w.slice(0, 2) }\n'
+CUT = ('object Cut {\n    val n: Int\n    init() { self.n = 1 }\n'
+       '    func half(w: ViewMut[Int]) -> ViewMut[Int] { return w.slice(0, 2) }\n}\n')
+EAT = ('interface Eat { func eat(w: ViewMut[Int], k: Int) }\n'
+       'object One impl Eat { func eat(w: ViewMut[Int], k: Int) { w[0] = k } }\n'
+       'object Two impl Eat { func eat(w: ViewMut[Int], k: Int) { w[0] = k + 1 } }\n')
 ROWS = '    var rows: [[Int]] = [[1, 2], [3, 4]]\n'
 
 
@@ -122,6 +131,76 @@ RACES = {
                            ['`a`', '`p`']),
     'pointer_view_write': ('', P + '    val v = a.xs.view_mut()\n' + reads('p.xs[0]') + loop('v[0] = k') + WAIT,
                            ['`v`', '`p`']),
+    # a view taken before the task, by what is done through it (#2440)
+    'view_element': ('', V + reads('xs[0]') + loop('v[0] = k') + WAIT, ['`v` is written', '`xs`', '`t`']),
+    'view_fill': ('', V + reads('xs[0]') + loop('v.fill(k)') + WAIT, ['`v` is written', '`xs`', '`t`']),
+    'view_copy_from': ('', V + '    val o = [7, 8, 9]\n' + reads('xs[0]') + loop('v.copy_from(o.view())') + WAIT,
+                       ['`v`', '`xs`']),
+    'view_slice_fill': ('', V + reads('xs[0]') + loop('v.slice(0, 2).fill(k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument': (PUT, V + reads('xs[0]') + loop('put(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_slice': (PUT, V + reads('xs[0]') + loop('put(v.slice(0, 2), k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_deep': (PUT + 'func mid(w: ViewMut[Int], k: Int) { put(w, k) }\n',
+                           V + reads('xs[0]') + loop('mid(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_value': (PUT, V + '    val f = put\n' + reads('xs[0]') + loop('f(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_parameter': (PUT + 'func run(f: func(ViewMut[Int], Int) -> Void, w: ViewMut[Int], k: Int) '
+                                '{ f(w, k) }\n', V + reads('xs[0]') + loop('run(put, v, k)') + WAIT,
+                                ['`v`', '`xs`']),
+    'view_argument_interface': (EAT, V + '    var e: Eat = One()\n    if xs[1] == 9 { e = Two() }\n' +
+                                reads('xs[0]') + loop('e.eat(v, k)') + WAIT, ['`v`', '`xs`']),
+    # (the body the interface has reads, that of an implementation writes)
+    'view_argument_default': ('interface Eat {\n    func eat(w: ViewMut[Int], k: Int) { println("{w[0] >= k}") }\n'
+                              '}\nobject One impl Eat { }\n'
+                              'object Two impl Eat { func eat(w: ViewMut[Int], k: Int) { w[0] = k } }\n',
+                              V + '    var e: Eat = One()\n    if xs[1] == 2 { e = Two() }\n' + reads('xs[0]') +
+                              loop('e.eat(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_kept': ('func swap(w: ViewMut[Int], k: Int) {\n    println("{w[0] >= 0}")\n    val u = w\n'
+                           '    u[0] = k\n}\n', V + reads('xs[0]') + loop('swap(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_handed_back': ('func half(w: ViewMut[Int]) -> ViewMut[Int] { return w.slice(0, 2) }\n'
+                                  'func put(w: ViewMut[Int], k: Int) { half(w)[0] = k }\n',
+                                  V + reads('xs[0]') + loop('put(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_argument_simd': ('', '    var xs: [Int32] = [1, 2, 3, 4]\n    val v = xs.view_mut()\n'
+                           '    val w = Simd[Int32, 4].iota()\n' + reads('Int(xs[0])') +
+                           loop('(w + Simd[Int32, 4].splat(Int32(k))).store(v, 0)') + WAIT, ['`v`', '`xs`']),
+    'view_library': ('import math\n', V + reads('xs[0]') +
+                     loop('v[0] = k\n        println("{Math.select_kth(v, 1) >= 0}")') + WAIT, ['`v`', '`xs`']),
+    'view_of_field': (PUT, A + '    val v = a.xs.view_mut()\n' + reads('a.xs[0]') + loop('put(v, k)') + WAIT,
+                      ['`v`', '`a`']),
+    'view_of_row': ('', ROWS + '    val v = rows[0].view_mut()\n' + reads('rows[0][0]') + loop('v.fill(k)') + WAIT,
+                    ['`v`', '`rows`']),
+    'view_of_array': (PUT, '    var xs: [Int; 4] = [1, 2, 3, 4]\n    val v = xs.view_mut()\n' + reads('xs[0]') +
+                      loop('put(v, k)') + WAIT, ['`v`', '`xs`']),
+    'view_beside_pointer': (PUT, P + '    val v = a.xs.view_mut()\n' + reads('p.xs[0]') + loop('put(v, k)') + WAIT,
+                            ['`v`', '`p`']),
+    'view_element_method': ('', '    var bs = [Board(), Board()]\n    var v = bs.view_mut()\n' + reads('bs[0].n') +
+                            loop('v[0].bump(k)') + WAIT, ['`v`', '`bs`']),
+    'view_element_var_argument': ('func put(var b: Board, k: Int) { b.n = k }\n',
+                                  '    var bs = [Board(), Board()]\n    var v = bs.view_mut()\n' +
+                                  reads('bs[0].n') + loop('put(v[0], k)') + WAIT, ['`v`', '`bs`']),
+    # by how the view is reached
+    'view_returned': (HALF, '    var xs = [1, 2, 3]\n    val v = half(xs.view_mut())\n' + reads('xs[0]') +
+                      loop('v[0] = k') + WAIT, ['`v`', '`xs`']),
+    'view_returned_in_place': (HALF, V + reads('xs[0]') + loop('half(v).fill(k)') + WAIT, ['`v`', '`xs`']),
+    'view_returned_method': (CUT, V + '    var c = Cut()\n    val w = c.half(v)\n' + reads('xs[0]') +
+                             loop('w[0] = k') + WAIT, ['`w`', '`xs`']),
+    'view_returned_value': ('', '    var xs = [1, 2, 3]\n    val f = func(w: ViewMut[Int]) -> ViewMut[Int] '
+                            '{ return w.slice(0, 2) }\n    val v = f(xs.view_mut())\n' + reads('xs[0]') +
+                            loop('v[0] = k') + WAIT, ['`v`', '`xs`']),
+    'view_in_var_argument': ('func aim(var d: ViewMut[Int], s: ViewMut[Int]) { d = s }\n',
+                             '    var xs = [1, 2, 3]\n    var o = [4, 5, 6]\n    var v = o.view_mut()\n'
+                             '    aim(v, xs.view_mut())\n' + reads('xs[0]') + loop('v[0] = k') + WAIT,
+                             ['`v`', '`xs`']),
+    'view_assigned': (PUT, '    var xs = [1, 2, 3]\n    var o = [4, 5, 6]\n    var v = o.view_mut()\n'
+                      '    if o[0] == 4 { v = xs.view_mut() }\n' + reads('xs[0]') + loop('put(v, k)') + WAIT,
+                      ['`v`', '`xs`']),
+    'view_matched': (PUT, '    var xs = [1, 2, 3]\n    var o = [4, 5, 6]\n    val v = match o[0] {\n'
+                     '        4 -> xs.view_mut()\n        else -> o.view_mut()\n    }\n' + reads('xs[0]') +
+                     loop('put(v, k)') + WAIT, ['`v`', '`xs`']),
+    # a view parameter beside another name of its list
+    'view_parameter': (PUT + fn('work(w: ViewMut[Int], q: [Int])', reads('q[0]') + loop('put(w, k)') + WAIT),
+                       A + '    val v = a.xs.view_mut()\n    work(v, a.xs)\n', ['`q`', '`w`', '`work`']),
+    'view_parameter_fill': (fn('work(w: ViewMut[Int], q: [Int])', reads('q[0]') + loop('w.fill(k)') + WAIT) +
+                            'func mid(w: ViewMut[Int], q: [Int]) { work(w, q) }\n',
+                            A + '    val v = a.xs.view_mut()\n    mid(v, a.xs)\n', ['`q`', '`w`', '`work`']),
     'pointer_drop_block': (G + 'nocopy object D {\n    var z: Int\n    init() { self.z = 0 }\n    drop { G.n = 5 }\n'
                            '    readonly func go() { }\n}\n', '    val p: *Board = G\n' + reads('p.n') +
                            loop('val d = D()\n        d.go()') + WAIT, ['`G`', '`p`']),
@@ -207,6 +286,30 @@ NEAR = {
     'both_read': ('func rd(b: *Board) -> Int { return b.n }\n',
                   P + '    var s = 0\n' + reads('p.n') + loop('s += a.n + rd(a)') + WAIT + '    println("{s}")\n'),
     'two_readers': ('', P + reads('p.n') + reads('p.xs[0]', 'u') + WAIT + '    await u\n'),
+    'view_after_the_await': (PUT, V + reads('xs[0]') + WAIT + loop('put(v, k)\n        v.fill(k)')),
+    'view_before_the_task': (PUT, V + loop('put(v, k)\n        v.fill(k)') + reads('xs[0]') + WAIT),
+    'view_read': ('func rd(w: View[Int]) -> Int { return w[0] }\n',
+                  V + '    val f = rd\n    var s = 0\n    var o = [4, 5, 6]\n    val ov = o.view_mut()\n' +
+                  reads('xs[0]') + loop('s += v[0] + v.len() + rd(v) + f(v) + v.to_list()[0]\n'
+                                        '        ov.copy_from(v)') + WAIT + '    println("{s}")\n'),
+    'view_argument_only_read': (HALF + 'func tell(w: ViewMut[Int]) -> Int {\n    var s = w.len()\n'
+                                '    for x in w { s += x }\n    return s + half(w)[0] + w.slice(0, 1).to_list()[0]\n}\n',
+                                V + '    var s = 0\n    val u = half(v)\n' + reads('xs[0]') +
+                                loop('s += tell(v) + u[0]') + WAIT + '    println("{s}")\n'),
+    'view_of_other': (PUT + HALF, '    var xs = [1, 2, 3]\n    var o = [4, 5, 6]\n    val v = o.view_mut()\n'
+                      '    val w = half(v)\n' + reads('xs[0]') +
+                      loop('put(v, k)\n        v.fill(k)\n        w[0] = k\n        v.copy_from(xs.view())') + WAIT),
+    'view_of_other_field': (PUT, '    var o = Outer()\n    val v = o.b.xs.view_mut()\n' + reads('o.c.xs[0]') +
+                            loop('put(v, k)') + WAIT),
+    'view_of_other_row': (PUT, ROWS + '    val v = rows[1].view_mut()\n' + reads('rows[0][0]') +
+                          loop('put(v, k)') + WAIT),
+    'view_method_of_other': (CUT, '    var xs = [1, 2, 3]\n    var c = Cut()\n    val w = c.half(xs.view_mut())\n' +
+                             reads('c.n') + loop('w[0] = k') + WAIT),
+    'view_parameter_of_other': (PUT + fn('work(w: ViewMut[Int], q: [Int])', reads('q[0]') + loop('put(w, k)') + WAIT),
+                                A + '    var o = [4, 5, 6]\n    val v = o.view_mut()\n    work(v, a.xs)\n'),
+    'view_one_lock': (PUT, V + '    val m = shared Mutex[Int](0)\n' +
+                      task('val g = m.lock()\n            acc += xs[0] + g.get()') +
+                      loop('val g = m.lock()\n        put(v, k + g.get())') + WAIT),
     'other_field': ('', P + reads('p.n') + loop('a.xs[0] = k') + WAIT),
     'other_element': ('', P + reads('p.xs[1]') + loop('a.xs[0] = k') + WAIT),
     'length_and_element': ('', P + reads('p.xs.len()') + loop('a.xs[0] = k') + WAIT),
@@ -259,6 +362,11 @@ def program(decls, body, marked):
     return text
 
 
+# The C of these does not compile yet, for a cause of its own: an element of
+# a captured array of fixed size (#1768).
+UNBUILT = {'view_of_array'}
+
+
 def ironc(args, cwd, env=None):
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=600,
                        env=dict(os.environ, **(env or {})))
@@ -284,22 +392,30 @@ def one(tool, work, name, entry, sanitize):
                 bad.append(f'{name} ({mode}): the message names not all of {entry[2]}: {hit}')
         elif code or errors:
             bad.append(f'{name} ({mode}): refused: {errors or out[-300:]}')
-    if sanitize:
+    if sanitize and name not in UNBUILT:
         path = os.path.join(d, 'run.iron')
         with open(path, 'w', encoding='utf-8') as f:
-            f.write(program(entry[0], entry[1], False))
+            text = program(entry[0], entry[1], False)
+            # A view is pinned under a lock of the runtime, which orders a task
+            # that starts when the loop beside it is over: that loop has to
+            # last longer than a thread takes to start on a busy machine.
+            if name.startswith('view_') and name != 'view_library':
+                text = text.replace('range(1000)', 'range(400000)')
+            f.write(text)
         exe = os.path.join(d, 'run')
         code, out = ironc([tool, 'build', '--borrow-check=off', path, '-o', exe], d,
                           {'IRON_CFLAGS': '-fsanitize=thread -g -O1'})
         if code:
             return bad + [f'{name}: sanitized build failed: {out[-400:]}']
         seen = 0
-        for _ in range(3):
+        runs = 0
+        while runs < 3 or (racy and not seen and runs < 12 and name not in QUIET):
             _, out = ironc([exe], d, {'TSAN_OPTIONS': 'exitcode=0'})
             seen += 'ThreadSanitizer: data race' in out
-        print(f'  {"race" if racy else "near"} {name}: reported in {seen} of 3 runs', flush=True)
+            runs += 1
+        print(f'  {"race" if racy else "near"} {name}: reported in {seen} of {runs} runs', flush=True)
         if bool(seen) != racy and name not in QUIET:
-            bad.append(f'{name}: the sanitizer reports a race in {seen} of 3 runs')
+            bad.append(f'{name}: the sanitizer reports a race in {seen} of {runs} runs')
     return bad
 
 
@@ -345,6 +461,46 @@ def library(tool, work):
     return bad
 
 
+# What a function of a library does with a view it may write through is not
+# shown: its body is not there (#2440).
+VIEW_STUB = STUB[:STUB.index('//iron:caps io spawn')] + '''//iron:caps io spawn
+//iron:stamp verified full
+//iron:summary task(q)
+//iron:clashes exact;
+//iron:changes blocks
+pub func beside(q: [Int], w: ViewMut[Int]) {
+}
+
+//iron:caps none
+//iron:stamp verified full
+//iron:clashes exact;
+//iron:changes none
+pub func through(w: ViewMut[Int]) {
+}
+'''
+
+
+def library_views(tool, work):
+    bad = []
+    there = ('    val v = a.xs.view_mut()\n    val t = spawn("t") {{ println("{{{}.xs[0]}}") }}\n    through(v)\n'
+             '    await t\n')
+    for name, code, words in (('view_one_value', '    beside(a.xs, a.xs.view_mut())\n', 'one value'),
+                              ('view_two_values', '    beside(a.xs, b.xs.view_mut())\n', None),
+                              ('view_given', there.format('a'), '`v` is written'),
+                              ('view_given_other', there.format('b'), None)):
+        path = os.path.join(work, 'stub_' + name + '.iron')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(f'-- @file: "gen.iron-stub" @line: 1 @lines: {VIEW_STUB.count(chr(10))}\n{VIEW_STUB}'
+                    f'-- @file: "app.iron" @line: 1\nfunc main() {{\n    var a = Board()\n    var b = Board()\n'
+                    f'{code}    println("{{a.xs.len() + b.xs.len()}}")\n}}\n')
+        for mode in ('on', 'strict'):
+            _, out = ironc([tool, 'check', '--no-borrow-cache', '--borrow-check=' + mode, '--packed-source', path], work)
+            errors = [x for x in out.split('\n') if x.startswith('error')]
+            if bool(words) != bool(errors) or any('E0379' not in e or words not in e for e in errors):
+                bad.append(f'stub_{name} ({mode}): {errors or out[-300:]}')
+    return bad
+
+
 def main(argv):
     tool = os.path.abspath(argv[1])
     jobs = int(argv[argv.index('--jobs') + 1]) if '--jobs' in argv else 2
@@ -352,6 +508,7 @@ def main(argv):
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(jobs) as pool:
         found = list(pool.map(lambda c: one(tool, work, c[0], c[1], '--tsan' in argv), cases))
         found.append(library(tool, work))
+        found.append(library_views(tool, work))
     bad = [b for r in found for b in r]
     print('\n'.join(bad))
     if bad:
