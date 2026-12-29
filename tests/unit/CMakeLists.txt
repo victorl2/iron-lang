@@ -264,6 +264,26 @@ target_link_libraries(test_runtime_string iron_runtime unity)
 add_test(NAME test_runtime_string COMMAND test_runtime_string)
 set_tests_properties(test_runtime_string PROPERTIES LABELS "unit")
 
+# The end of a view (#3477): what Simd.load_or gives when fewer elements are
+# left than the vector has, and that it and the comparison of short bytes read
+# nothing outside. The reads depend on the processor of the build.
+if(NOT WIN32)
+    set(IRON_SIMD_TAIL_BUILDS "plain:-O2" "scalar:-DIRON_SIMD_SCALAR")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        list(APPEND IRON_SIMD_TAIL_BUILDS "v2:-march=x86-64-v2" "v3:-march=x86-64-v3")
+    endif()
+    foreach(IRON_SIMD_TAIL_BUILD IN LISTS IRON_SIMD_TAIL_BUILDS)
+        string(REGEX REPLACE ":.*" "" IRON_SIMD_TAIL_NAME "${IRON_SIMD_TAIL_BUILD}")
+        string(REGEX REPLACE "^[^:]*:" "" IRON_SIMD_TAIL_FLAG "${IRON_SIMD_TAIL_BUILD}")
+        set(IRON_SIMD_TAIL_TEST "test_simd_tail_${IRON_SIMD_TAIL_NAME}")
+        add_executable(${IRON_SIMD_TAIL_TEST} test_simd_tail.c)
+        target_compile_options(${IRON_SIMD_TAIL_TEST} PRIVATE -O2 ${IRON_SIMD_TAIL_FLAG})
+        target_link_libraries(${IRON_SIMD_TAIL_TEST} iron_runtime unity)
+        add_test(NAME ${IRON_SIMD_TAIL_TEST} COMMAND ${IRON_SIMD_TAIL_TEST})
+        set_tests_properties(${IRON_SIMD_TAIL_TEST} PROPERTIES LABELS "unit")
+    endforeach()
+endif()
+
 # Float as text (#1820): -0 keeps its sign, every Float reads back from its
 # text, Float.to_fixed is exact (compared with the C library where that is).
 add_executable(test_float_text test_float_text.c)
@@ -2154,6 +2174,18 @@ if(NOT IRON_ENABLE_FUZZING)
         set_tests_properties(compress_fuzz_${_fmt} PROPERTIES
             LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "compress fuzz OK")
     endforeach()
+endif()
+
+# The engine of the regex module on patterns made at random (#3291):
+# tests/fuzz/regex/fuzz_regex.c built without libFuzzer. The sanitizer
+# builds run it instrumented.
+if(NOT IRON_ENABLE_FUZZING)
+    add_executable(test_regex_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c)
+    target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
+    target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
+    add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
+    set_tests_properties(regex_fuzz PROPERTIES
+        LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 
 # The unit tests that also hold an upper limit on a measured time (a timed

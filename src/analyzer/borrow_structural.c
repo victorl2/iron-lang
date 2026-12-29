@@ -15960,6 +15960,64 @@ static void start_call(Structural *c, Iron_Node *call) {
     }
 }
 
+/* A receiver that is a `shared` handle found in an element (`xs[i].h`,
+ * `hs[i]`) is the object behind the handle, which lies in no list. The
+ * handle is read before the call and kept until the method has returned
+ * (#2580), so the element may move, be replaced or be removed under it
+ * (#3285). Not of a method that may change its receiver, nor of an object
+ * with a `nocopy` part or a lock in it (#2916): for those the generated
+ * code pins the list the handle was read from, and a change of the list
+ * stops the program. A part of the object (`xs[i].h.part`) is no handle.
+ *
+ * And only when no argument can lie in an element itself
+ * (`xs[i].h.with(xs[i].part, f)`, `xs[i].h.with(xs.get(i).part, f)`): what
+ * is lent by value is guarded where it lies and has no hold here, so that
+ * the hold of the receiver is what finds a change of the list under it. So
+ * every argument is a number, a `Bool`, a `String` or a function value
+ * (copies), or a variable or fields of one that are not reached through a
+ * pointer. A parameter is no variable here, nor is `self`: the caller may
+ * have lent an element's part for it.
+ *
+ * Nor when the call has a view or a pointer for its result: it may be of
+ * the object, which is kept no longer than the method runs. */
+static bool handle_receiver_kept(const Iron_Node *call, const Iron_Node *receiver, const Iron_Node *decl,
+                                 Iron_Node *const *args, int arg_count) {
+    const Iron_Type *t = expr_type(receiver), *result = expr_type(call);
+    if (!result || is_view(result) || result->kind == IRON_TYPE_PTR) return false;
+    if (!t || t->kind != IRON_TYPE_RC || !t->rc.inner || t->rc.inner->kind != IRON_TYPE_OBJECT ||
+        !decl || decl->kind != IRON_NODE_METHOD_DECL)
+        return false;
+    const Iron_MethodDecl *md = (const Iron_MethodDecl *)decl;
+    if (!(md->is_readonly || md->is_pure) || iron_type_held_nocopy_part(t->rc.inner)) return false;
+    for (int i = 0; i < arg_count; i++) {
+        if (!args[i]) return false;
+        switch ((int)args[i]->kind) {
+            case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT:
+            case IRON_NODE_BOOL_LIT: case IRON_NODE_NULL_LIT: case IRON_NODE_INTERP_STRING:
+            case IRON_NODE_BINARY: case IRON_NODE_LAMBDA:
+                continue;   /* a value of its own */
+            default: break;
+        }
+        const Iron_Type *at = expr_type(args[i]);
+        if (at && (((int)at->kind >= (int)IRON_TYPE_INT && (int)at->kind <= (int)IRON_TYPE_STRING) ||
+                   at->kind == IRON_TYPE_FUNC))
+            continue;
+        const Iron_Node *place = args[i];
+        if (place->kind == IRON_NODE_UNARY &&
+            (int)((const Iron_UnaryExpr *)place)->op == IRON_OP_IMPLICIT_ADDRESS)
+            place = ((const Iron_UnaryExpr *)place)->operand;
+        while (place && place->kind == IRON_NODE_FIELD_ACCESS) {
+            place = ((const Iron_FieldAccess *)place)->object;
+            const Iron_Type *pt = place ? expr_type(place) : NULL;
+            if (!pt || pt->kind == IRON_TYPE_PTR) return false;
+        }
+        if (!place || place->kind != IRON_NODE_IDENT) return false;
+        const Iron_Symbol *sym = ((const Iron_Ident *)place)->resolved_sym;
+        if (!sym || sym->sym_kind != IRON_SYM_VARIABLE) return false;
+    }
+    return true;
+}
+
 static void start_call_read(Structural *c, Iron_Node *call) {
     Iron_Node **args;
     int arg_count;
@@ -15981,7 +16039,7 @@ static void start_call_read(Structural *c, Iron_Node *call) {
     /* The second walk: the views that are read after the call, and nothing
      * else. */
     views_live_at(c, call, &elements);
-    if (decl && receiver && !c->view_pass) {
+    if (decl && receiver && !c->view_pass && !handle_receiver_kept(call, receiver, decl, args, arg_count)) {
         h.span = receiver->span;
         h.under = view_call_holds(c, (Iron_Node *)call, (Iron_Node *)receiver) == 2;
         element_lists(c, receiver, &h, &elements);
