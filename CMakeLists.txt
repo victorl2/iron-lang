@@ -5470,6 +5470,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_binary PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "binary OK")
+        # The csv module: every operation and every error, from a String, a
+        # file and a mapped file, and the mistakes the compiler refuses
+        # (#3377).
+        add_test(NAME test_csv
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/csv.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_csv PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "csv OK")
         # A program prints the same for every --target-cpu (#1991), the end
         # of a view read with load_or and short comparisons included (#3477).
         add_test(NAME test_simd_target_cpu
@@ -7767,6 +7775,13 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/json_fuzz.py
             --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/json_fuzz)
     set_tests_properties(json_fuzz PROPERTIES
+        LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
+    # The csv module against a reference reader and Python's csv on random
+    # and irregular files (tests/fuzz/csv_fuzz.py). Fixed seeds.
+    add_test(NAME csv_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/csv_fuzz.py
+            --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/csv_fuzz)
+    set_tests_properties(csv_fuzz PROPERTIES
         LABELS "stdlib" PROCESSORS 2 TIMEOUT 900)
     # Comments never change a program: random comments in every spelling
     # over runnable fixtures, then fmt --migrate-comments and fmt

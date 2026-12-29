@@ -93,6 +93,7 @@ PRIMARY_MODULES = {
     "testing": "Gen: generated input for test blocks, run by iron test over seeds, with --fuzz and --replay; Testing.check_hashable: the laws of a key type on samples",
     "decimal": "Decimal: exact decimal numbers for money, with explicit rounding and reported overflow",
     "compress": "Zstd, Gzip, Zlib and Lz4: whole buffers, and readers and writers that stream a file",
+    "csv": "CsvReader and CsvWriter: CSV files of any size, fields lent without a copy",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
     "image": "Bitmap and Png: pictures in memory in eight pixel layouts, PNG files read and written",

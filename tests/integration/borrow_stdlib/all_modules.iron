@@ -16,6 +16,7 @@ import url
 import decimal
 import compress
 import binary
+import csv
 import regex
 import image
 import sqlite

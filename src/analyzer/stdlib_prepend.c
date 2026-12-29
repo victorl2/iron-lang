@@ -455,7 +455,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    if (prelude_imports(&pre, "io")) {
+    /* csv.iron reads a MappedFile, so importing csv seats io.iron too. */
+    bool imports_csv = prelude_imports(&pre, "csv");
+    if (imports_csv || prelude_imports(&pre, "io")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/io.iron",
                                       line_markers);
@@ -590,6 +592,13 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     if (prelude_imports(&pre, "binary")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/binary.iron",
+                                      line_markers);
+    }
+
+    /* csv.iron is pure Iron (#3377). */
+    if (imports_csv) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/csv.iron",
                                       line_markers);
     }
 

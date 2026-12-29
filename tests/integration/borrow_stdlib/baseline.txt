@@ -10,6 +10,7 @@ module channel.iron verified=0 vouched=0 foreign=8
 module concurrency.iron verified=0 vouched=6 foreign=12
 module compress.iron verified=34 vouched=0 foreign=18
 module crypto.iron verified=36 vouched=0 foreign=26
+module csv.iron verified=88 vouched=0 foreign=1
 module decimal.iron verified=32 vouched=0 foreign=0
 module encoding.iron verified=0 vouched=0 foreign=9
 module filehandle.iron verified=2 vouched=0 foreign=8

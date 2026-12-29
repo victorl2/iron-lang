@@ -111,6 +111,7 @@ Each table lists the operations of one module that can fail or report absence: t
 | Decimal | follows the rule from its first version (#1900) |
 | Compress | follows the rule from its first version (#2694) |
 | Binary | follows the rule from its first version (#3267) |
+| CSV | follows the rule from its first version (#3377) |
 | SQLite | follows the rule from its first version (#3381) |
 | Regex | follows the rule from its first version (#3291) |
 | Image | follows the rule from its first version (#3374) |
@@ -891,3 +892,16 @@ The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Trun
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
 | `static func read_i32_le(bytes: Bytes, offset: Int) -> Result[Int32, BinaryError]`, and the same for `i16`, `u16`, `u32`, `i64`, `u64`, `f32` and `f64`, each in `_le` and `_be` (16) | `Err(Truncated)` when fewer bytes remain at the offset than the number takes, `Err(NegativeOffset)` below 0. | fine: Result | unchanged |
+
+### CSV (`src/stdlib/csv.iron`)
+
+The module is pure Iron (#3377). Its one error type is the enum `CsvError`, for the input, for a field that is not what was asked for and for the file (`Io(IOError)`), so that `try r.next()` and `try r.float(i)` stand side by side. Options that contradict each other (two of the bytes the same, a delimiter of two bytes) are written in the program and stop it.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `CsvReader.next`, `read_header`; `Csv.parse`, `parse_with`, `count`, `count_with` (6) | `Err` with the kind of the error and its place. The end of the input is `Ok(false)`. | fine: Result | unchanged |
+| `CsvReader.text`, `int`, `float`, `bool`, `record` (5) | `Err(Encoding)`, or `Err(Fields)` for a field that is empty, something else or out of range. | fine: Result | unchanged |
+| `CsvReader.column` (1) | `Err(NoColumn)`, `Err(TwoColumns)`. | fine: Result | unchanged |
+| `CsvReader.field` (1) | an index past the last field panics, as for a list. | fine: panic | unchanged |
+| `CsvReader.open`, `open_with`, `CsvWriter.create`, `create_with` (4) | `Err(Io)`. | fine: Result | unchanged |
+| `CsvWriter.finish` (1) | `Err` with the first error of the writer. The calls before it report nothing; a writer that is not finished is `E0315`. | fine: Result | unchanged |
