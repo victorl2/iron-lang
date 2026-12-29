@@ -109,8 +109,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Testing | nothing to convert (#3262) |
 | Decimal | follows the rule from its first version (#1900) |
 | Compress | follows the rule from its first version (#2694) |
-| Regex | follows the rule from its first version (#3291) |
 | Binary | follows the rule from its first version (#3267) |
+| Regex | follows the rule from its first version (#3291) |
 
 Most of the ml operations are the generated operators of `ml_ops.iron`, and almost all of ml breaks the rule in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
