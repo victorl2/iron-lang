@@ -165,6 +165,10 @@ val finish = Vector2(Float32(300.0), Float32(200.0))
 Draw.line_ex(start, finish, Float32(3.0), BLACK)
 ```
 
+<!-- unreleased -->
+`Draw.line_dashed(start, end: Vector2, dashSize, spaceSize: Int32, color)` (`DrawLineDashed`) draws dashes and leaves spaces of the given lengths in pixels. The line is solid when it is shorter than one of each, when it would have more than a million dashes, or for a dash of 0 or less.
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2492) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 
 ## Circles (DRAW2D-09) {#circles}
@@ -204,6 +208,10 @@ Filled + outlined ellipse.
 ```iron
 Draw.ellipse(Int32(200), Int32(200), Float32(40.0), Float32(20.0), BLUE)
 ```
+
+<!-- unreleased -->
+`Draw.ellipse_v` and `ellipse_lines_v` (`DrawEllipseV`, `DrawEllipseLinesV`) take the centre as a `Vector2`.
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2512) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/draw2d/draw2d_test.iron)
 

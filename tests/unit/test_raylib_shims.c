@@ -2108,6 +2108,9 @@ static void freed_in_window(void) {
     Iron_image_unload(plain);
     remove("raylib_shims_zeros.ttf");
     STOPS(Iron_font_measure_ex(font, text, 10, 1), "Font.measure_ex uses a Font");
+    int32_t capital = 'A';
+    Iron_List_int32_t capitals = {.items = &capital, .count = 1};
+    STOPS(Iron_font_measure_codepoints(font, capitals, 10, 1), "Font.measure_codepoints uses a Font");
     STOPS(Iron_font_draw_ex(font, text, (struct Iron_Vector2){0, 0}, 10, 1, white), "Font.draw_ex uses a Font");
     STOPS(Iron_font_get_glyph_info(font, 'a'), "Font.get_glyph_info uses a Font");
     STOPS(Iron_image_text_ex(no_image, &font, text, 10, 1, white), "Image.text_ex uses a Font");

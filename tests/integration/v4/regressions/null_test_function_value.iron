@@ -1,0 +1,35 @@
+-- A function value is never null: comparing it with null is a constant
+-- (#2662). What find() gives is an optional function value.
+func chg() { println("chg") }
+func dbl(x: Int) -> Int { return x * 2 }
+object Btn {
+    val cb: func() -> Void
+}
+func run(f: func() -> Void) {
+    if f != null { f() }
+}
+var fm = Map[String, func() -> Void]()
+func main() {
+    fm.put("k", chg)
+    val g = fm.get("k")
+    if g != null { g() }
+    if g == null { println("none") } else { g() }
+    if fm.get("k") != null { println("there") }
+    val o = fm.find("k")
+    if o != null { o() }
+    if fm.find("z") == null { println("no z") }
+    var xs: [func() -> Void] = [chg]
+    val p = xs.pop()
+    if p != null { p() }
+    var ops = Map[String, func(Int) -> Int]()
+    ops.put("d", dbl)
+    val f = ops.get("d")
+    if f != null { println("{f(3)}") }
+    val by = 10
+    val lam = func(x: Int) -> Int { return x + by }
+    println("{lam != null} {null == lam}")
+    val b = Btn(chg)
+    if b.cb != null { b.cb() }
+    run(chg)
+    println("{g is Null}")
+}
