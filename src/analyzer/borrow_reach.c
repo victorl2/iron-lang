@@ -52,7 +52,11 @@
  *
  * Nothing here is cached: it reads only stamps and is one walk of each
  * body. E0381 is not a property of the function's own body, so it does not
- * change its stamp and is not part of a stored result (borrow_cache.h). */
+ * change its stamp and is not part of a stored result (borrow_cache.h). One
+ * E0381 is a property of the body and is stored with its result: a call the
+ * operand rule can show neither right nor wrong (iron_borrow_call_unproved).
+ * It is reported there, and here the function is one that is not verified
+ * for those that call it. */
 
 #include "analyzer/analyzer.h"
 #include "analyzer/borrow.h"
@@ -1055,6 +1059,8 @@ static bool is_assumed(const Iron_BorrowFunc *f) {
  * stub that records no stamp is foreign and claims nothing. */
 static bool reaches_unverified(const Iron_BorrowFunc *f) {
     if (f->stamp == IRON_BORROW_STAMP_UNVERIFIED) return true;
+    /* A call of its own body that nothing shows to be right. */
+    if (f->unproved && f->stamp == IRON_BORROW_STAMP_VERIFIED) return true;
     return f->library && f->stamp != IRON_BORROW_STAMP_FOREIGN && !f->full;
 }
 
@@ -1065,6 +1071,15 @@ static const char *given_name(const Iron_BorrowFunc *f) {
     return is_holder_unit(f) ? f->name + strlen("global ") : f->name;
 }
 
+/* Why the way ends at `f`: the failure of its body, or the call of it that
+ * nothing shows to be right. 0 for a library function. */
+static int end_reason(const Iron_BorrowFunc *f, Iron_Span *span, const char **message) {
+    bool open = !f->reason_code && f->unproved;
+    *span = open ? f->unproved_span : f->reason_span;
+    *message = open ? f->unproved : f->reason_message;
+    return open ? IRON_ERR_BORROW_STRICT_CALL : f->reason_code;
+}
+
 /* One call in a strict function that can reach a function that is not
  * verified and that nothing else reports. */
 static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int target, const int *next,
@@ -1072,6 +1087,9 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
     int end = target, steps = 1;
     while (next[end] >= 0) { end = next[end]; steps++; }
     const Iron_BorrowFunc *bad = &funcs[end];
+    Iron_Span why_span;
+    const char *why_message;
+    int why = end_reason(bad, &why_span, &why_message);
 
     char msg[768], label[768], related[640];
     bool inside = bad->library && bad->stamp != IRON_BORROW_STAMP_UNVERIFIED;
@@ -1154,9 +1172,9 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
             used += (size_t)n;
         }
     }
-    if (bad->reason_code)
-        snprintf(related, sizeof(related), "E%04d: %s", bad->reason_code,
-                 bad->reason_message ? bad->reason_message : "");
+    if (why)
+        snprintf(related, sizeof(related), "E%04d: %s", why,
+                 why_message ? why_message : "");
     Iron_Span none;
     memset(&none, 0, sizeof(none));
     char hint[640];
@@ -1181,14 +1199,14 @@ static void report_strict(const Iron_BorrowFunc *funcs, const Site *s, int targe
      * not shown: say it in words as well. */
     char note[900];
     note[0] = '\0';
-    if (bad->reason_code)
+    if (why)
         snprintf(note, sizeof(note), "`%s` fails at %s:%u: %s (E%04d)", bad->name, bad->file,
-                 (unsigned)bad->reason_span.line,
-                 bad->reason_message ? bad->reason_message : "", bad->reason_code);
+                 (unsigned)why_span.line,
+                 why_message ? why_message : "", why);
     iron_diag_emit_labeled(diags, arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_STRICT_CALL,
                            s->call->span, msg, label[0] ? label : NULL,
-                           bad->reason_code ? bad->reason_span : none,
-                           bad->reason_code ? related : NULL, note[0] ? note : NULL, hint);
+                           why ? why_span : none,
+                           why ? related : NULL, note[0] ? note : NULL, hint);
 }
 
 /* `a` calls `b` calls `c`: the shortest way from `u` to a function that is
@@ -1207,9 +1225,14 @@ static const char *path_text(const Iron_BorrowFunc *funcs, int u, const int *nex
         end = at;
     }
     const Iron_BorrowFunc *bad = &funcs[end];
-    if (bad->reason_code && used + 32 < sizeof(buf))
-        snprintf(buf + used, sizeof(buf) - used, " (E%04d at %s:%u)", bad->reason_code, bad->file,
-                 (unsigned)bad->reason_span.line);
+    Iron_Span why_span;
+    const char *why_message;
+    int why = end_reason(bad, &why_span, &why_message);
+    /* The function itself: a call of its own body. */
+    if (end == u) used += (size_t)snprintf(buf, sizeof(buf), "%.900s", bad->name);
+    if (why && used + 32 < sizeof(buf))
+        snprintf(buf + used, sizeof(buf) - used, " (E%04d at %s:%u)", why, bad->file,
+                 (unsigned)why_span.line);
     return iron_arena_strdup(arena, buf, strlen(buf));
 }
 
@@ -1264,6 +1287,7 @@ static const char *elide_why_unclean(const Iron_BorrowFunc *f, bool task, bool b
     if (f->stamp == IRON_BORROW_STAMP_VOUCHED) return "vouched";
     if (f->incomplete) return "its analysis did not finish";
     if (f->stamp != IRON_BORROW_STAMP_VERIFIED) return "not verified";
+    if (f->unproved) return "a call in it may replace what it uses";
     if (task) return "starts a task";
     if (builtin) return "calls a built-in function that handles pointers, handles, lists or functions";
     return NULL;
@@ -1313,9 +1337,9 @@ static void compute_elidable(Reach *x, Iron_BorrowFunc *funcs, const Iron_Borrow
         }
         const Iron_Node *d = all[u].decl;
         if (d && (d->kind == IRON_NODE_VAL_DECL || d->kind == IRON_NODE_VAR_DECL)) {
-            Iron_BorrowGlobal g = { d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
-                                                                  : ((const Iron_VarDecl *)d)->name,
-                                    d, NULL, false };
+            Iron_BorrowGlobal g = { .name = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->name
+                                                                          : ((const Iron_VarDecl *)d)->name,
+                                    .decl = d };
             arrput(dirty, g);
         }
     }
@@ -1618,8 +1642,10 @@ void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Ar
              * failure in this build whatever the mode. */
             seeds[u] = all[u].library
                            ? reaches_unverified(&all[u])
-                           : all[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
-                             all[u].enforcement.mode == IRON_BORROW_OFF;
+                           : (all[u].stamp == IRON_BORROW_STAMP_UNVERIFIED &&
+                              all[u].enforcement.mode == IRON_BORROW_OFF) ||
+                             (all[u].unproved && all[u].stamp == IRON_BORROW_STAMP_VERIFIED &&
+                              all[u].enforcement.mode != IRON_BORROW_STRICT);
             strict[u] = all[u].enforcement.mode == IRON_BORROW_STRICT &&
                         !all[u].enforcement.vouched && !all[u].library &&
                         all[u].stamp != IRON_BORROW_STAMP_FOREIGN;

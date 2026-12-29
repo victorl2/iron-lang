@@ -620,7 +620,7 @@ pub func kept() -> Int {
 IRON
 iron build > build.log 2>&1 || { cat build.log; fail "keeper library build"; }
 KEEPER=target/keeper.iron-stub
-STATED='//iron:summary restructures-shared(shared Wrap), globals(r: registry), globals(w: registry)'
+STATED='//iron:summary hands-part(r>self.r), restructures-shared(shared Wrap), globals(r: registry), globals(w: registry)'
 grep -qxF "    ${STATED}" "${KEEPER}" || { cat "${KEEPER}"; fail "keeper: the stub does not state what \`Leaky.init\` keeps"; }
 cd "${WORK}"
 keeper_app() {   # $1: the type that holds the handle

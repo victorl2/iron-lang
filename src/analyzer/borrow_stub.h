@@ -71,7 +71,13 @@
  * (`passes(N:S)param(M)`, #2991). In a stub of an older format a function
  * with a parameter that is a function of functions gives it any.
  *
- * Format 13 adds `//iron:stamp` above every global that holds a function,
+ * Format 13 adds the summary items for handles (#3664): `changes(a)`,
+ * `writes-shared(a)`, `writes-within(a)`, `hands(a>result)`,
+ * `hands-part(a>b)` and `globals(o: g)`, `globals(h: g)`. In a stub of an
+ * older format a function says nothing of the objects behind the handles
+ * it is given: a call of it is accepted, as it was.
+ *
+ * Format 15 adds `//iron:stamp` above every global that holds a function,
  * itself or inside its value (#3420): the stamp of its initializer, with
  * ` full` when every function the global may hold is verified and reaches
  * only such functions. In a stub of an older format nothing says so, and the

@@ -175,7 +175,7 @@ void test_a_newer_format_is_not_read(void) {
 }
 
 void test_the_version_line_counts_only_in_a_stub(void) {
-    analyze("-- iron-stub-borrow: 13\nfunc main() {}\n", "app.iron");
+    analyze("-- iron-stub-borrow: 14\nfunc main() {}\n", "app.iron");
     TEST_ASSERT_EQUAL_INT(0, iron_stub_borrow_version("app.iron"));
     TEST_ASSERT_EQUAL_INT(0, count_code(IRON_WARN_UNKNOWN_IRON_HINT));
 }
