@@ -62,6 +62,8 @@
 #include "analyzer/thread_safety.h"
 #include "analyzer/borrow.h"
 #include "analyzer/borrow_alloc.h"
+#include "analyzer/borrow_builtins.h"
+#include "analyzer/borrow_conditions.h"
 #include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
@@ -119,12 +121,8 @@ typedef struct {
 
 enum { LAMBDA_INLINE = 1, LAMBDA_AT_CALL };
 
-/* How many conditions of a function are followed along its paths, how many
- * are looked at to find those tested more than once, and how many words of
- * a state may say where each borrow was made. Beyond a limit a borrow is
- * taken to exist on every path. */
-#define IRON_LOAN_COND_MAX 8
-#define IRON_LOAN_COND_SEEN 64
+/* How many words of a state may say where each borrow was made. Beyond the
+ * limit a borrow is taken to exist on every path. */
 #define IRON_LOAN_COND_WORDS 1024
 
 enum { NONUSE_WRITE = 1, NONUSE_PLAIN_READ = 2 };
@@ -168,13 +166,13 @@ typedef struct {
     int                *place_row;
     size_t              rc_offset;   /* their holder sets follow the loan state */
     /* The conditions an `if` tests whose value cannot change between two
-     * tests (path_conditions). Literal 2i is "conds[i] held", 2i + 1 "it
-     * did not". In the state, at word cond_offset: one word of the
-     * literals known on this path; one set of rows per literal, the rows
-     * that dangle only on paths where the literal held; and per literal
-     * one set of columns for each row that can be given another value
-     * (cond_row), the origins it borrows from only on such paths. */
-    const Iron_Node    *conds[IRON_LOAN_COND_MAX];
+     * tests (borrow_conditions.h), and their number. In the state, at word
+     * cond_offset: one word of the literals known on this path; one set of
+     * rows per literal, the rows that dangle only on paths where the
+     * literal held; and per literal one set of columns for each row that
+     * can be given another value (cond_row), the origins it borrows from
+     * only on such paths. */
+    Iron_PathConditions conds;
     int                 cond_count;
     size_t              cond_offset;
     int                *cond_row;    /* per row: its place in those sets, or -1 */
@@ -353,16 +351,10 @@ static void *rc_sets(const Loans *c, void *state) {
  * What the state says of a fact and a literal: the fact exists only on
  * paths where the literal holds. Of a state in which the literal is known
  * that is true of every fact, so a borrow made under a condition needs no
- * mark until the paths join (cond_join).
- *
- * A condition is followed when nothing can change its value between two
- * tests: literals and plain values held by a `val`, a parameter that is not
- * `var` or a loop variable, under `not`, `-`, comparisons, arithmetic, `and`
- * and `or`. Declaring one of its bindings again (the next turn of a loop)
- * forgets it. */
+ * mark until the paths join (cond_join). Which conditions are followed is
+ * said in borrow_conditions.h. */
 
 static bool can_carry(const Iron_Type *t, int depth);
-static bool inside(const Iron_Node *inner, const Iron_Node *outer);
 static bool is_frow(const Loans *c, int row);
 static int *minus_ones(Iron_Arena *arena, int count);
 
@@ -389,153 +381,6 @@ static uint64_t *row_loans_mut(const Loans *c, void *state, int row) {
     return (uint64_t *)state + (size_t)row * (size_t)c->col_words;
 }
 
-static bool cond_plain_type(const Iron_Type *t) {
-    return t && (iron_type_is_numeric(t) || t->kind == IRON_TYPE_BOOL || t->kind == IRON_TYPE_ENUM);
-}
-
-/* An expression whose value is the same each time it is evaluated while
- * its bindings are in scope. */
-static bool cond_fixed(const Loans *c, const Iron_Node *e) {
-    if (!e) return false;
-    switch ((int)e->kind) {
-        case IRON_NODE_INT_LIT:
-        case IRON_NODE_BOOL_LIT:
-            return true;
-        case IRON_NODE_IDENT: {
-            Iron_FlowBinding b = iron_flow_ident_binding(e);
-            if (!b.decl || iron_flow_binding_index(c->table, b) < 0 ||
-                !cond_plain_type(((const Iron_ExprNode *)e)->resolved_type)) return false;
-            if (b.decl->kind == IRON_NODE_PARAM) return !((const Iron_Param *)b.decl)->is_var;
-            if (b.decl->kind == IRON_NODE_VAL_DECL) return !((const Iron_ValDecl *)b.decl)->is_global;
-            return b.decl->kind == IRON_NODE_FOR;
-        }
-        case IRON_NODE_UNARY: {
-            const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)e;
-            return (u->op == (Iron_OpKind)IRON_TOK_NOT || u->op == (Iron_OpKind)IRON_TOK_MINUS) &&
-                   cond_fixed(c, u->operand);
-        }
-        case IRON_NODE_BINARY: {
-            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
-            return cond_fixed(c, b->left) && cond_fixed(c, b->right);
-        }
-        default:
-            return false;
-    }
-}
-
-static bool cond_same(const Iron_Node *a, const Iron_Node *b) {
-    if (!a || !b || a->kind != b->kind) return false;
-    switch ((int)a->kind) {
-        case IRON_NODE_INT_LIT: {
-            const char *x = ((const Iron_IntLit *)a)->value, *y = ((const Iron_IntLit *)b)->value;
-            return x && y && strcmp(x, y) == 0;
-        }
-        case IRON_NODE_BOOL_LIT:
-            return ((const Iron_BoolLit *)a)->value == ((const Iron_BoolLit *)b)->value;
-        case IRON_NODE_IDENT:
-            return iron_flow_binding_eq(iron_flow_ident_binding(a), iron_flow_ident_binding(b));
-        case IRON_NODE_UNARY:
-            return ((const Iron_UnaryExpr *)a)->op == ((const Iron_UnaryExpr *)b)->op &&
-                   cond_same(((const Iron_UnaryExpr *)a)->operand, ((const Iron_UnaryExpr *)b)->operand);
-        case IRON_NODE_BINARY:
-            return ((const Iron_BinaryExpr *)a)->op == ((const Iron_BinaryExpr *)b)->op &&
-                   cond_same(((const Iron_BinaryExpr *)a)->left, ((const Iron_BinaryExpr *)b)->left) &&
-                   cond_same(((const Iron_BinaryExpr *)a)->right, ((const Iron_BinaryExpr *)b)->right);
-        default:
-            return false;
-    }
-}
-
-static int cond_index(const Loans *c, const Iron_Node *e) {
-    for (int i = 0; i < c->cond_count; i++)
-        if (cond_same(c->conds[i], e)) return i;
-    return -1;
-}
-
-static bool cond_splits(const Iron_Node *e) {
-    if (e->kind == IRON_NODE_UNARY) return ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT;
-    if (e->kind != IRON_NODE_BINARY) return false;
-    Iron_OpKind op = ((const Iron_BinaryExpr *)e)->op;
-    return op == (Iron_OpKind)IRON_TOK_AND || op == (Iron_OpKind)IRON_TOK_OR;
-}
-
-/* The conditions seen while looking for those worth following. */
-typedef struct {
-    Loans            *c;
-    const Iron_Node  *seen[IRON_LOAN_COND_SEEN];
-    bool              again[IRON_LOAN_COND_SEEN];
-    int               count;
-    const Iron_Node **repeats;   /* stb_ds: the open loops and lambdas */
-} CondScan;
-
-typedef struct { const Iron_Node *repeat; bool found; } CondInside;
-
-static bool cond_inside_visit(Iron_Visitor *v, Iron_Node *n) {
-    CondInside *in = v->ctx;
-    if (n->kind == IRON_NODE_IDENT && inside(iron_flow_ident_binding(n).decl, in->repeat))
-        in->found = true;
-    return !in->found;
-}
-
-/* The condition is tested again, with the same value, by another turn of a
- * loop it is in (or another call of the lambda): one it depends on nothing
- * of. */
-static bool cond_repeats(const CondScan *s, const Iron_Node *e) {
-    for (ptrdiff_t i = arrlen(s->repeats) - 1; i >= 0; i--) {
-        CondInside in = { s->repeats[i], false };
-        Iron_Visitor v = { &in, cond_inside_visit, NULL };
-        iron_ast_walk((Iron_Node *)e, &v);
-        if (!in.found) return true;
-    }
-    return false;
-}
-
-/* The conditions of one `if`: the whole of it, and what `not`, `and` and
- * `or` are made of. One that is tested once selects no path a second time
- * and is not followed. */
-static void cond_register(CondScan *s, const Iron_Node *e) {
-    if (!e) return;
-    if (!(e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT) &&
-        e->kind != IRON_NODE_BOOL_LIT && cond_fixed(s->c, e)) {
-        int i = 0;
-        while (i < s->count && !cond_same(s->seen[i], e)) i++;
-        if (i < s->count) {
-            s->again[i] = true;
-        } else if (i < IRON_LOAN_COND_SEEN) {
-            s->seen[i] = e;
-            s->again[i] = cond_repeats(s, e);
-            s->count++;
-        }
-    }
-    if (!cond_splits(e)) return;
-    if (e->kind == IRON_NODE_UNARY) {
-        cond_register(s, ((const Iron_UnaryExpr *)e)->operand);
-    } else {
-        cond_register(s, ((const Iron_BinaryExpr *)e)->left);
-        cond_register(s, ((const Iron_BinaryExpr *)e)->right);
-    }
-}
-
-static bool cond_repeated_body(const Iron_Node *n) {
-    return n->kind == IRON_NODE_WHILE || n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_LAMBDA;
-}
-
-static bool cond_scan(Iron_Visitor *v, Iron_Node *n) {
-    CondScan *s = v->ctx;
-    if (cond_repeated_body(n)) arrput(s->repeats, n);
-    if (n->kind == IRON_NODE_IF) {
-        const Iron_IfStmt *is = (const Iron_IfStmt *)n;
-        cond_register(s, is->condition);
-        for (int i = 0; i < is->elif_count; i++) cond_register(s, is->elif_conds[i]);
-    }
-    return true;
-}
-
-static void cond_leave(Iron_Visitor *v, Iron_Node *n) {
-    CondScan *s = v->ctx;
-    if (cond_repeated_body(n)) (void)arrpop(s->repeats);
-}
-
 /* A row whose borrows can change after it is declared: a `var`, a `var`
  * parameter, a field of one. What any other row borrows is the same on
  * both sides of an `if` it is in scope of. */
@@ -550,19 +395,17 @@ static bool cond_row_varies(const Loans *c, int row) {
 /* Chooses the conditions to follow and lays them out behind the state. */
 static void cond_plan(Loans *c) {
     if (c->infer) return;
-    CondScan s;
-    memset(&s, 0, sizeof(s));
-    s.c = c;
-    Iron_Visitor v = { &s, cond_scan, cond_leave };
-    iron_ast_walk(c->root, &v);
-    arrfree(s.repeats);
-    for (int i = 0; i < s.count && c->cond_count < IRON_LOAN_COND_MAX; i++)
-        if (s.again[i]) c->conds[c->cond_count++] = s.seen[i];
-    if (!c->cond_count) return;
-    size_t lits = 2 * (size_t)c->cond_count;
+    iron_path_conditions_plan(&c->conds, c->root, c->table);
+    if (!c->conds.count) return;
     c->cond_row = minus_ones(c->arena, c->rows);
     for (int row = 0; row < c->rows; row++)
         if (cond_row_varies(c, row)) c->cond_row[row] = c->cond_row_count++;
+    /* The conditions over a `var` are given up before the borrows are. */
+    if (c->conds.unassigned && (size_t)c->cond_row_count >
+            IRON_LOAN_COND_WORDS / (2 * (size_t)c->conds.count) / (size_t)c->col_words)
+        c->conds.count = c->conds.unassigned;
+    c->cond_count = c->conds.count;
+    size_t lits = 2 * (size_t)c->cond_count;
     if ((size_t)c->cond_row_count > IRON_LOAN_COND_WORDS / lits / (size_t)c->col_words)
         c->cond_row_count = 0;
     size_t words = 1 + lits * (size_t)c->row_words +
@@ -617,43 +460,19 @@ static void cond_hold(const Loans *c, void *state, int lit) {
     cond_known(c, state)[0] |= UINT64_C(1) << lit;
 }
 
-static void cond_assume(const Loans *c, void *state, const Iron_Node *e, bool truth) {
-    if (!e) return;
-    int i = cond_index(c, e);
-    if (i >= 0) cond_hold(c, state, 2 * i + (truth ? 0 : 1));
-    if (e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_TOK_NOT) {
-        cond_assume(c, state, ((const Iron_UnaryExpr *)e)->operand, !truth);
-    } else if (e->kind == IRON_NODE_BINARY) {
-        const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)e;
-        /* Both sides of a true `and`, and of a false `or`. */
-        if ((b->op == (Iron_OpKind)IRON_TOK_AND && truth) || (b->op == (Iron_OpKind)IRON_TOK_OR && !truth)) {
-            cond_assume(c, state, b->left, truth);
-            cond_assume(c, state, b->right, truth);
-        }
-    }
-}
-
 static void ls_assume(Iron_Flow *f, void *state, const Iron_Node *condition, bool truth) {
     Loans *c = (Loans *)iron_flow_ctx(f);
-    if (c->cond_count) cond_assume(c, state, condition, truth);
+    if (!c->cond_count) return;
+    uint32_t holds = iron_path_conditions_decided(&c->conds, condition, truth);
+    for (int lit = 0; lit < 2 * c->cond_count; lit++)
+        if ((holds >> lit) & 1) cond_hold(c, state, lit);
 }
 
-typedef struct { Iron_FlowBinding binding; bool found; } CondMention;
-
-static bool cond_mention_visit(Iron_Visitor *v, Iron_Node *n) {
-    CondMention *m = v->ctx;
-    if (n->kind == IRON_NODE_IDENT && iron_flow_binding_eq(iron_flow_ident_binding(n), m->binding))
-        m->found = true;
-    return !m->found;
-}
-
-/* The binding is declared: a condition over it is a new question. */
+/* The binding is declared or assigned: a condition over it is a new question. */
 static void cond_declare(const Loans *c, void *state, Iron_FlowBinding b) {
-    for (int i = 0; i < c->cond_count; i++) {
-        CondMention m = { b, false };
-        Iron_Visitor v = { &m, cond_mention_visit, NULL };
-        iron_ast_walk((Iron_Node *)c->conds[i], &v);
-        if (!m.found) continue;
+    uint32_t gone = iron_path_conditions_declared(&c->conds, b);
+    for (int i = 0; gone && i < c->cond_count; i++) {
+        if (!((gone >> (2 * i)) & 1)) continue;
         cond_known(c, state)[0] &= ~(UINT64_C(3) << (2 * i));
         memset(cond_rows(c, state, 2 * i), 0, sizeof(uint64_t) * 2 * (size_t)c->row_words);
         if (c->cond_row_count)
@@ -3936,6 +3755,8 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
         if (!target || target->kind != IRON_NODE_IDENT)
             forget_mutable_pointers(c, state);
     }
+    if (n->kind == IRON_NODE_ASSIGN)
+        cond_declare(c, state, iron_flow_ident_binding(((const Iron_AssignStmt *)n)->target));
     ls_stmt_inner(f, state, n);
     /* After the store: `sh = wrap(sh.cell())` leaves in `sh` a pointer
      * into the value it held. */

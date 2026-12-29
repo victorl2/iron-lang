@@ -1,0 +1,248 @@
+-- json_stream_modes.iron -- json_stream.iron with the other ways to read:
+-- the same output, from
+--
+--   lent         JsonReader.parse, keys and strings lent (key_bytes, string_bytes)
+--   stream       JsonReader.stream, Strings of their own
+--   stream-lent  JsonReader.stream, keys and strings lent
+--   doc          JsonDoc.vector and the tree it builds: the scan is written in
+--                Iron (json.iron), where the readers' steps are runtime C
+--
+-- usage: json_stream_modes <mode> <file> <iterations>
+import io
+import json
+import os
+
+object Stats {
+    var objs: Int
+    var arrs: Int
+    var keys: Int
+    var strs: Int
+    var nums: Int
+    var trues: Int
+    var falses: Int
+    var nulls: Int
+    var key_bytes: Int
+    var str_bytes: Int
+    var key_hash: UInt64
+    var str_hash: UInt64
+    var num_bits: UInt64
+
+    init() {
+        self.objs = 0
+        self.arrs = 0
+        self.keys = 0
+        self.strs = 0
+        self.nums = 0
+        self.trues = 0
+        self.falses = 0
+        self.nulls = 0
+        self.key_bytes = 0
+        self.str_bytes = 0
+        self.key_hash = 0
+        self.str_hash = 0
+        self.num_bits = 0
+    }
+}
+
+func fnv1a(data: Bytes) -> UInt64 {
+    var h: UInt64 = 14695981039346656037
+    for b in data {
+        h = (h ^ UInt64(b)) * 1099511628211
+    }
+    return h
+}
+
+func hex(v: UInt64) -> String {
+    val digits = "0123456789abcdef".bytes()
+    var out = StringBuilder.with_capacity(16)
+    var shift = 60
+    while shift >= 0 {
+        out.push_byte(digits[Int((v >> shift) & 15)])
+        shift -= 4
+    }
+    return out.finish()
+}
+
+func walk_lent(var r: JsonReader, var st: Stats) {
+    match r.peek() {
+        JsonKind.Object -> {
+            st.objs += 1
+            r.begin_object()
+            while r.next_item() {
+                val key = r.key_bytes()
+                st.keys += 1
+                st.key_bytes += key.len()
+                st.key_hash += fnv1a(key)
+                walk_lent(r, st)
+            }
+        }
+        JsonKind.Array -> {
+            st.arrs += 1
+            r.begin_array()
+            while r.next_item() { walk_lent(r, st) }
+        }
+        JsonKind.String -> {
+            val s = r.string_bytes()
+            st.strs += 1
+            st.str_bytes += s.len()
+            st.str_hash += fnv1a(s)
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { st.trues += 1 } else { st.falses += 1 }
+        }
+        JsonKind.Null -> {
+            r.null()
+            st.nulls += 1
+        }
+        else -> {
+            st.nums += 1
+            st.num_bits += r.float_or(0.0).to_bits()
+        }
+    }
+}
+
+func walk_stream(var r: JsonStream, var st: Stats) {
+    match r.peek() {
+        JsonKind.Object -> {
+            st.objs += 1
+            r.begin_object()
+            var key = r.next_key()
+            while key != null {
+                st.keys += 1
+                st.key_bytes += key.byte_len()
+                st.key_hash += fnv1a(key)
+                walk_stream(r, st)
+                key = r.next_key()
+            }
+        }
+        JsonKind.Array -> {
+            st.arrs += 1
+            r.begin_array()
+            while r.next_item() { walk_stream(r, st) }
+        }
+        JsonKind.String -> {
+            val s = r.string_or("")
+            st.strs += 1
+            st.str_bytes += s.byte_len()
+            st.str_hash += fnv1a(s)
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { st.trues += 1 } else { st.falses += 1 }
+        }
+        JsonKind.Null -> {
+            r.null()
+            st.nulls += 1
+        }
+        else -> {
+            st.nums += 1
+            st.num_bits += r.float_or(0.0).to_bits()
+        }
+    }
+}
+
+func walk_stream_lent(var r: JsonStream, var st: Stats) {
+    match r.peek() {
+        JsonKind.Object -> {
+            st.objs += 1
+            r.begin_object()
+            while r.next_item() {
+                val key = r.key_bytes()
+                st.keys += 1
+                st.key_bytes += key.len()
+                st.key_hash += fnv1a(key)
+                walk_stream_lent(r, st)
+            }
+        }
+        JsonKind.Array -> {
+            st.arrs += 1
+            r.begin_array()
+            while r.next_item() { walk_stream_lent(r, st) }
+        }
+        JsonKind.String -> {
+            val s = r.string_bytes()
+            st.strs += 1
+            st.str_bytes += s.len()
+            st.str_hash += fnv1a(s)
+        }
+        JsonKind.Bool -> {
+            if r.bool_or(false) { st.trues += 1 } else { st.falses += 1 }
+        }
+        JsonKind.Null -> {
+            r.null()
+            st.nulls += 1
+        }
+        else -> {
+            st.nums += 1
+            st.num_bits += r.float_or(0.0).to_bits()
+        }
+    }
+}
+
+func walk_tree(v: Json, var st: Stats) {
+    match v.node {
+        JsonNode.Obj(o) -> {
+            st.objs += 1
+            for i in range(o.keys.len()) {
+                st.keys += 1
+                st.key_bytes += o.keys[i].byte_len()
+                st.key_hash += fnv1a(o.keys[i])
+                walk_tree(o.values[i], st)
+            }
+        }
+        JsonNode.Arr(xs) -> {
+            st.arrs += 1
+            for x in xs { walk_tree(x, st) }
+        }
+        JsonNode.Str(s) -> {
+            st.strs += 1
+            st.str_bytes += s.byte_len()
+            st.str_hash += fnv1a(s)
+        }
+        JsonNode.Bool(b) -> { if b { st.trues += 1 } else { st.falses += 1 } }
+        JsonNode.Null -> st.nulls += 1
+        JsonNode.Int(n) -> {
+            st.nums += 1
+            st.num_bits += Float(n).to_bits()
+        }
+        JsonNode.Float(f) -> {
+            st.nums += 1
+            st.num_bits += f.to_bits()
+        }
+    }
+}
+
+func pass(mode: String, text: String, var st: Stats) -> Result[Void, JsonError] {
+    if mode == "lent" {
+        var r = try JsonReader.parse(text)
+        walk_lent(r, st)
+        return Result.Ok()
+    }
+    if mode == "doc" {
+        val doc = try JsonDoc.vector(text)
+        walk_tree(doc.value(), st)
+        return Result.Ok()
+    }
+    var r = JsonReader.stream(text)
+    if mode == "stream" { walk_stream(r, st) } else { walk_stream_lent(r, st) }
+    return r.finish()
+}
+
+func main(args: [String]) {
+    if args.len() != 3 or not ["lent", "stream", "stream-lent", "doc"].contains(args[0]) {
+        println("usage: json_stream_modes lent|stream|stream-lent|doc <file> <iterations>")
+        OS.exit(2)
+    }
+    val iters = args[2].to_int().expect("the iterations are a number")
+    val text = IO.read_file(args[1]).expect("the file can be read")
+    var st = Stats()
+    for round in range(iters) {
+        match pass(args[0], text, st) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> {
+                println(Json.describe(e))
+                OS.exit(1)
+            }
+        }
+    }
+    println("iters={iters} objs={st.objs} arrs={st.arrs} keys={st.keys} strs={st.strs} nums={st.nums} trues={st.trues} falses={st.falses} nulls={st.nulls} key_bytes={st.key_bytes} str_bytes={st.str_bytes} key_hash={hex(st.key_hash)} str_hash={hex(st.str_hash)} num_bits_sum={hex(st.num_bits)}")
+}

@@ -110,7 +110,7 @@ def run_cell(ironc, flags, work, item):
     path = os.path.join(work, name + ".iron")
     with open(path, "w") as f:
         f.write(text)
-    p = subprocess.run([ironc, "build", *flags, path, "-o", name + ".bin"], cwd=work,
+    p = subprocess.run([ironc, "build", "--borrow-check=off", *flags, path, "-o", name + ".bin"], cwd=work,
                        env=dict(os.environ, IRON_OFFLINE="1"),
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode != 0:

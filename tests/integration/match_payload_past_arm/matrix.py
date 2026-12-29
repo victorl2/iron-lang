@@ -5,7 +5,7 @@ An arm that reads the payload of its subject in place holds the subject for
 as long as it runs. A view of the payload that is kept in a variable around
 the `match` outlives that: what a function changes the subject after the arm
 (one it was given, or itself through a second name of the subject) freed what
-the view read, and a default build accepted it. The function says it to its
+the view read, and a build without the checker accepted it. The function says it to its
 callers now, as it does for a view of a list with a name, and the call that
 gives the change is E0377 on every build.
 
@@ -13,10 +13,10 @@ Each cell is a subject, by where the change and the read are, by how the view
 is made and read. It is written twice, with a function that changes the
 subject and with one that does not.
 
-  reject  E0377 alone with nothing set, with `--borrow-check=on` and with
+  reject  E0377 alone with the checker off, with `--borrow-check=on` and with
           `strict`; built with `--no-borrow-check` it makes an invalid read
           under valgrind or is stopped at a pin
-  accept  a plain check accepts it, and the build runs to its end or is
+  accept  a check with the checker off accepts it, and the build runs to its end or is
           stopped at a pin, with no invalid read
   coarse  rejected, though this program reads no freed memory: elements at
           two positions are not told apart
@@ -239,7 +239,7 @@ def check(ironc, work, name, want, text, runs):
     path = os.path.join(work, name + '.iron')
     with open(path, 'w') as f:
         f.write(text)
-    modes = [[]] if want == 'accept' else [[], ['--borrow-check=on'], ['--borrow-check=strict']]
+    modes = [['--borrow-check=off']] if want == 'accept' else [['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict']]
     for mode in modes:
         rc, out = run([ironc, 'check', path] + mode)
         codes = set(re.findall(r'error\[(E\d+)\]', out))
@@ -252,7 +252,7 @@ def check(ironc, work, name, want, text, runs):
         return None
     binary = os.path.join(work, name + '.bin')
     flag = [] if want == 'accept' else ['--no-borrow-check']
-    rc, out = run([ironc, 'build'] + flag + [path, '-o', binary], cwd=work)
+    rc, out = run([ironc, 'build', '--borrow-check=off'] + flag + [path, '-o', binary], cwd=work)
     if rc != 0:
         return f'{name}: does not build\n{out}'
     rc, out = run(['valgrind', '-q', '--error-exitcode=77', binary], cwd=work)

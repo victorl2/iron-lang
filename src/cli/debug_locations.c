@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* C can describe a pointer to the caller's storage, but has no declaration
  * for a local variable at that address. In the pinned Clang's debug records,

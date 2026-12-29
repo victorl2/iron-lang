@@ -126,13 +126,13 @@ def one_case(ironc, work, path, exp, rng):
     prog = os.path.join(work, 'case.iron')
     with open(prog, 'w', encoding='utf-8') as f:
         f.write(mutated)
-    rc, out, err = run([ironc, 'run', 'case.iron'], work)
+    rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
     if rc != 0 or out != want:
         # The fixture may print something run-dependent: skip it unless
         # the untouched fixture is stable here.
         with open(os.path.join(work, 'orig.iron'), 'w', encoding='utf-8') as f:
             f.write(src)
-        rc0, out0, _ = run([ironc, 'run', 'orig.iron'], work)
+        rc0, out0, _ = run([ironc, 'run', '--borrow-check=off', 'orig.iron'], work)
         if rc0 != 0 or out0 != want:
             return None
         return 'comments changed the program (exit %d)\n%s' % (rc, err[-2000:])
@@ -141,7 +141,7 @@ def one_case(ironc, work, path, exp, rng):
     if rc != 0:
         return 'migration refused or failed\n' + err[-2000:]
     migrated = open(prog, encoding='utf-8').read()
-    rc, out, err = run([ironc, 'run', 'case.iron'], work)
+    rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
     if rc != 0 or out != want:
         return 'the migrated program prints something else\n' + err[-2000:]
     rc, _, err = run([ironc, 'fmt', '--migrate-comments', '--check', 'case.iron'], work)
@@ -155,7 +155,7 @@ def one_case(ironc, work, path, exp, rng):
         if rc != 0:
             return 'fmt refused the %s program\n%s' % (label, err[-2000:])
         once = open(prog, encoding='utf-8').read()
-        rc, out, err = run([ironc, 'run', 'case.iron'], work)
+        rc, out, err = run([ironc, 'run', '--borrow-check=off', 'case.iron'], work)
         if rc != 0 or out != want:
             return 'the formatted %s program prints something else\n%s' % (label, err[-2000:])
         rc, _, err = run([ironc, 'fmt', 'case.iron'], work)

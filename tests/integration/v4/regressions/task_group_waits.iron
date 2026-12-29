@@ -1,0 +1,144 @@
+-- Every wait of a task that is asked to stop (#3348, manual 7.6): the ones
+-- that end early, and the ones that go on. The network has a test of its
+-- own (task_group_network).
+import atomic
+import time
+
+nocopy object Parcel {
+    val name: String
+    drop { dropped.add(1) }
+}
+
+val dropped = AtomicInt.new(0)
+val HOUR = 3600000
+
+func sleeping(g: TaskGroup) -> Task[Bool] {
+    val t = spawn("sleep", g) {
+        Time.sleep(HOUR)
+        -- the next one ends at once as well
+        Time.sleep_ns(HOUR * 1000000)
+        return Tasks.cancelled()
+    }
+    return t.take()
+}
+
+func receive() {
+    val g = TaskGroup()
+    val ch = Channel[String](4)
+    val taken = Channel[Int](1)
+    val t = spawn("receives", g) {
+        var got = ""
+        while true {
+            val m = ch.recv_or_stop()
+            if m == null { break }
+            got = got + m
+            if got.byte_len() > 41 { taken.send(1) }
+        }
+        return got
+    }
+    ch.send("a")
+    ch.send("b".repeat(41))
+    val _ = taken.recv()
+    g.cancel()
+    println("received {(await t).byte_len()}")
+    -- asked already: what is queued stays in the channel
+    ch.send("left")
+    val u = spawn("asked", g) { return ch.recv_or_stop() == null }
+    println("nothing taken: {await u}, still there: {ch.recv()}")
+    -- in a task nobody can ask, and in main, it is a recv
+    ch.send("main")
+    val m = ch.recv_or_stop()
+    if m != null { println("main: {m}") }
+}
+
+func send() {
+    val g = TaskGroup()
+    val ch = Channel[Parcel](1)
+    val full = Channel[Bool](1)
+    val t = spawn("sends", g) {
+        val first = ch.send_or_stop(Parcel("first"))
+        full.send(true)
+        val second = ch.send_or_stop(Parcel("second".repeat(10)))
+        return "{first} {second}"
+    }
+    val _ = full.recv()
+    g.cancel()
+    println("sent: {await t}, dropped: {dropped.get()}")
+    if true {
+        val p = ch.recv()
+        println("got {p.name}")
+    }
+    -- asked already, with room: nothing has to wait, so it is sent
+    val u = spawn("asked", g) { return ch.send_or_stop(Parcel("third")) }
+    println("with room: {await u}, dropped: {dropped.get()}")
+    if true {
+        val p = ch.recv()
+        println("got {p.name}")
+    }
+    println("dropped: {dropped.get()}")
+    val room = ch.send_or_stop(Parcel("main"))
+    println("main: {room}")
+}
+
+-- These wait on: the message, the room, the lock and the result come after
+-- the request, and the task sees them.
+func go_on() {
+    val g = TaskGroup()
+    val ch = Channel[Int](1)
+    val a = spawn("recv", g) { return ch.recv() }
+    g.cancel()
+    ch.send(1)
+    println("recv: {await a}")
+
+    ch.send(2)
+    val b = spawn("send", g) {
+        ch.send(3)
+        return Tasks.cancelled()
+    }
+    println("send: {ch.recv()} {await b} {ch.recv()}")
+
+    val m = Mutex(5)
+    val held = Channel[Bool](1)
+    val c = spawn("lock", g) {
+        val _ = held.recv()
+        val l = m.lock()
+        return l.get()
+    }
+    if true {
+        val l = m.lock()
+        held.send(true)
+        l.set(6)
+    }
+    println("lock: {await c}")
+
+    val d = spawn("await", g) {
+        val other = spawn("no group") {
+            Time.sleep(10)
+            return 7
+        }
+        return await other
+    }
+    println("await: {await d}")
+
+    val e = spawn("pool", g) {
+        val n = AtomicInt.new(0)
+        if true {
+            val two = Pool("two", 2)
+            for i in range(10) { spawn("job", two) { n.add(1) } }
+        }
+        return n.get()
+    }
+    println("the end of a Pool: {await e}")
+}
+
+func main() {
+    val g = TaskGroup()
+    val t = sleeping(g)
+    val u = sleeping(g)
+    g.cancel()
+    println("sleep: {await t} {await u}")
+    receive()
+    send()
+    go_on()
+    println("dropped: {dropped.get()}")
+}
