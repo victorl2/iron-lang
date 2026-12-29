@@ -4629,10 +4629,8 @@ int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);
 Iron_String           Iron_filehandle__error_message(void);
 int64_t               Iron_string__parse_int(Iron_String self);
-double                Iron_string__parse_float(Iron_String self);
 int64_t               Iron_string__parse_status(void);
 int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
-double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
 Iron_String           (Iron_string_repeat)(Iron_String self, int64_t n,
                                            const char *site_file, int site_line);

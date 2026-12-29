@@ -186,6 +186,9 @@ def test(work):
             methods = sorted({"n." + name.split("_", 3)[3] for name, _ in decls[stem]
                               if name.startswith(("__int_to_", "__uint_to_"))})
             text += "-- " + " ".join(methods) + "\n"
+        if stem == "float_text":
+            # So is its code, for a program that writes a method of it.
+            text += "-- to_float\n"
         for cmd in commands(module):
             found, _ = run(cmd, path, text)
             for line, want, what in expect:

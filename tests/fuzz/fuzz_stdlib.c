@@ -2,10 +2,8 @@
  * parsers that read untrusted input. The first input byte picks the
  * target, the rest is its input:
  *
- *   0  String.to_int / to_float: never crash; a text that parses as a
- *      decimal number gives the value strtod gives it; Float.to_string of
- *      the value reads back to the same value; Int.to_string of a to_int
- *      result reads back to it.
+ *   0  String.to_int: never crash; Int.to_string of a result reads back to
+ *      it.
  *   1  IPv4Addr.parse / IPv6Addr.parse: a parsed address formats to text
  *      that parses back to the same address.
  *   2  String.upper / lower: never crash, the result is no more than twice
@@ -14,14 +12,14 @@
  *   4  WebSocket frame decoder as a server (frames must be masked).
  *
  * Every crash, ASan / UBSan report or failed check aborts. (The url module
- * is written in Iron and has no C parser; tests/fuzz/pf_url.py covers it.)
+ * is written in Iron and has no C parser; tests/fuzz/pf_url.py covers it.
+ * String.to_float is written in Iron too: tests/integration/float_read.sh.)
  */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 #include <signal.h>
 
 #include "runtime/iron_runtime.h"
@@ -61,63 +59,8 @@ static bool utf8_ok(const unsigned char *p, size_t n) {
     return true;
 }
 
-static bool decimal_text(const char *p, size_t n) {
-    size_t i = 0;
-    while (i < n && strchr(" \t\n\r\v\f", p[i]) && p[i]) i++;
-    size_t e = n;
-    while (e > i && strchr(" \t\n\r\v\f", p[e - 1]) && p[e - 1]) e--;
-    if (i < e && (p[i] == '+' || p[i] == '-')) i++;
-    size_t d0 = i;
-    while (i < e && p[i] >= '0' && p[i] <= '9') i++;
-    bool id = i > d0, fd = false;
-    if (i < e && p[i] == '.') {
-        i++;
-        size_t f0 = i;
-        while (i < e && p[i] >= '0' && p[i] <= '9') i++;
-        fd = i > f0;
-    }
-    if (!id && !fd) return false;
-    if (i < e && (p[i] == 'e' || p[i] == 'E')) {
-        i++;
-        if (i < e && (p[i] == '+' || p[i] == '-')) i++;
-        size_t x0 = i;
-        while (i < e && p[i] >= '0' && p[i] <= '9') i++;
-        if (i == x0) return false;
-    }
-    return i == e;
-}
-
 static void fuzz_numbers(const uint8_t *data, size_t n) {
     Iron_String s = iron_string_from_cstr((const char *)data, n);
-    double f = Iron_string__parse_float(s);
-    int64_t f_status = Iron_string__parse_status();
-    if (decimal_text((const char *)data, n) && memchr(data, 0, n) == NULL) {
-        char *copy = (char *)malloc(n + 1);
-        CHECK(copy);
-        memcpy(copy, data, n);
-        copy[n] = 0;
-        double want = strtod(copy, NULL);
-        free(copy);
-        if (isinf(want)) {
-            /* Past the largest Float: out of range, not infinity. */
-            CHECK(f_status == 2 && f == 0.0);
-        } else {
-            CHECK(f_status == 0 && f == want);
-        }
-    } else {
-        /* Not a number: no text, or a character that is not part of one
-         * at a position inside the text or at its end. */
-        CHECK(f == 0.0);
-        CHECK(f_status == 1 || (f_status >= 3 && f_status <= 3 + (int64_t)n));
-    }
-    CHECK(Iron_string_to_float_or(s, -1.5) == (f_status == 0 ? f : -1.5));
-    if (f_status == 0) {
-        Iron_String t = Iron_float_to_string(f);
-        double back = Iron_string__parse_float(t);
-        CHECK(Iron_string__parse_status() == 0);
-        CHECK(back == f || (f == 0.0 && back == 0.0));
-        iron_string_release(&t);
-    }
     int64_t v = Iron_string__parse_int(s);
     int64_t v_status = Iron_string__parse_status();
     CHECK(v_status >= 0 && v_status <= 3 + (int64_t)n);
