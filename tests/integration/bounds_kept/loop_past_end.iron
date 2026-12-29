@@ -1,0 +1,18 @@
+-- The question asked before the loop has the answer no: the loop stops at the
+-- first element that is not there.
+func f(xs: [Int], var ys: [Int], n: Int) {
+    var i = 0
+    while i < n {
+        ys[i] = xs[i]
+        i += 1
+    }
+}
+
+func main() {
+    var a: [Int] = []
+    var b: [Int] = []
+    for k in range(3) { a.push(k + 1) }
+    for k in range(9) { b.push(0) }
+    f(a, b, 4)
+    println("{b[0]}")
+}

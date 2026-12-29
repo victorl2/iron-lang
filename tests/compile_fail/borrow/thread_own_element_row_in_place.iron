@@ -1,0 +1,15 @@
+-- #3284: a task reads a row that a `for` has in place.
+var ROWS: [[Int]] = [[1], [2], [3], [4]]
+//iron:borrow
+func main() {
+    for row in ROWS {
+        val t = spawn("t") {
+            println("{row[0]}")
+            return 0
+        }
+        for i in range(4) parallel {
+            ROWS[i] = [i]
+        }
+        await t
+    }
+}

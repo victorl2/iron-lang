@@ -4898,17 +4898,24 @@ At the end of the program the globals end where they are, the last declared
 first, and a `drop` block that runs then can still name them. A global whose
 own `drop` block is running can be read as before. A global, or a part of
 one, that has ended is empty: a number is 0, a string and a collection are
-empty, an optional is `null`, an array of fixed size keeps its length and has
-empty elements, an enum keeps its variant and an interface value its object,
-each with empty contents, and using a handle that was in it crashes the program. A
-function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
+empty, an optional is `null` (one of a `shared` handle keeps it), an array
+of fixed size keeps its length and has empty elements, an enum keeps its
+variant and an interface value its object, each with empty contents. A
+`shared` handle that was in it can still be used: it names the object as it
+is while another handle holds it, an object that ended as well, which is
+then empty in the same way, or an object that owns nothing, whose numbers
+stay. A `shared` array of fixed size that has ended has no elements. A weak
+handle to an object that has ended is null. A `Mutex`, an
+`RWLock` or a `Channel` that has ended stops the program when it is used. A
+function value that captured nothing can still be called. What a `drop`
+block puts into a value that has ended is not ended again. A value with a
+`drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
-program, and so does a call of a function value while what it captured
-ends, or after that. A `copy` block that frees, clears or
-shrinks the collection being copied (`copy()`, a slice, `keys()`,
-`values()`) stops the program as such a change under a `for` loop over the
-collection does. Where the checker runs, both are rejected at the
-operation (6.9.7, `E0377`).
+program, and so does a call of a function value while what it captured ends,
+or after that. A `copy` block that frees, clears or shrinks the collection
+being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
+such a change under a `for` loop over the collection does. Where the checker
+runs, both are rejected at the operation (6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
@@ -6468,6 +6475,40 @@ object that owns it. Writing an element (`xs[i] = v`) does not change the
 list, and a call that holds a pointer to an element sees the new value.
 The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
+
+<!-- unreleased -->
+A method called through a `shared` handle that lies in an element
+(`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
+Its receiver is the object behind the handle, which lies in no list, and
+the call keeps the handle until the method returns. The list may grow, or
+lose the element, while the method runs:
+
+```iron
+object Quote {
+    var price: Int
+    init(price: Int) { self.price = price }
+    readonly func after(f: func() -> Void) -> Int {
+        f()
+        return self.price
+    }
+}
+
+func main() {
+    var quotes: [shared Quote] = [shared Quote(10), shared Quote(20)]
+    println("{quotes[1].after(func() { quotes.clear() })}")   -- 20
+}
+```
+
+The element is borrowed as before when
+
+- the method may change its receiver (it is not `readonly` or `pure`);
+- the object holds a `nocopy` value or a lock, also in a list of its own;
+- the receiver is a part of the object (`slots[i].h.part.peek(f)`), or a
+  value in the element (`slots[i].part.peek(f)`);
+- an argument may lie in an element as well. A number, a `Bool`, a `String`,
+  a function, and a variable or a field of one do not. A parameter may;
+- the call returns a view or a pointer.
+<!-- /unreleased -->
 
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
@@ -9089,6 +9130,37 @@ the program has ("Values that hide state" below).
   that writes it may not overlap: each must be awaited before the spawn
   runs again. In a borrow-checked function this
   replaces the warning `W0604`.
+<!-- unreleased -->
+- **A value lent under another name.** What a task reads through a checked
+  pointer, a list or `var` parameter, the variable of a `for` over a list,
+  a payload a `match` lends or a pointer kept in an object, a list or a
+  global is the storage of someone else, and the code that started the
+  task may reach the same storage by its own name: `board.n = 1` while the
+  task reads `p.n`, with `val p: *Board = board`. While the task may run,
+  neither side may write what the other uses under any name (`E0379`).
+  The checker compares places. A pointer is the place it was made from; a
+  `var` pointer is what it was last given before the task, on every path;
+  a pointer in a list, an object or the result of a call is any it may
+  have been given there. Two fields by different names, two elements by
+  different literal indexes, `len()` and an element, and two locals are
+  apart. A write is what it is for a captured `var`, below; a method that
+  is not `readonly` or `pure` writes all of its receiver, and a call all
+  of a `var` argument and all of each global the function writes. A part
+  of a `shared` object may be that part of any object of the type, unless
+  both are new objects held by locals. Uses under one lock (`val g =
+  m.lock()` before each, on the same `m`) are ordered.
+
+  Two parameters, or a parameter and a global, are one value only when a
+  caller makes them so. The function is accepted, and the call that gives
+  it one value under both names is the error, through any number of
+  functions: `work(board.xs, board)` where `work` starts a task that reads
+  its list and writes its `var` parameter beside it. Give the call a copy,
+  or use the value after the `await`. The stub of a library says which
+  parameters a function gives to a task and which it writes, not in what
+  order, so a call of one that gives one value as both is an error. An
+  object, a tuple, an enum or an optional captured from a `val` is the
+  task's copy and lends nothing.
+<!-- /unreleased -->
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and a `shared` handle to an object that can be written may not be
   sent from a binding the sender uses again, itself or through a second
@@ -9318,6 +9390,32 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The owner writes what the task reads through a pointer; after the `await`
+it may:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+object Board {
+    var best: Int
+    init() {
+        self.best = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    var board = Board()
+    val p: *Board = board
+    val t = spawn("reader") {
+        println("{p.best}")
+    }
+    board.best = 7
+    await t
+}
+```
+<!-- /unreleased -->
+
 A value that hides state does not cross, whatever holds it:
 
 <!-- doctest-expect-error: E0379 -->
@@ -9368,6 +9466,41 @@ function writes, unless the global is a lock, a channel or an atomic
 (`E0380`). Passing a global to a `var` parameter counts as a write
 because the callee can mutate its storage. A global only its
 initializer writes is free to read.
+
+<!-- unreleased -->One write is not one of these: a turn of a parallel `for` over a range,
+outside every task, may write its own element of a global list (`G[i] = ...`
+with `i` the variable of the loop, `b.xs[i] = ...` for a list in a global
+object), as it may of a local one (7.4). Three things must hold. The value
+the global holds has no handle, pointer, view, function or interface value
+in it, at any depth. No code a turn runs besides the body uses the global:
+no function, no `drop` or `copy` block, and every function a turn runs is
+in view. And the program does not give the global, or a part of it that is
+no number, `Bool` or `String`, another name under which a task could reach
+it while the loop runs: a checked pointer to it, a `val` or a loop variable
+that names an element in place around code that starts a task or writes the
+global, an argument or a receiver of a function that keeps or returns it,
+that writes the global itself or through what it calls, or that runs a
+function it is given. Lending the list to a function that only reads it
+(`total(G)`) is no such name. The write still counts as one for every other
+task: a task that uses `G`, or runs a function that does, is `E0380`, and so
+is one that runs a function with the loop in it.
+
+```iron
+var squares: [Int] = [0, 0, 0, 0]
+
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        squares[i] = i * i
+    }
+    println("{squares[3]}")
+}
+```
+
+```output
+9
+```
+<!-- /unreleased -->
 
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
@@ -10046,7 +10179,13 @@ patch, is `E0339` where `I` is an interface of the stub. Implement it in the
 library, or give the library a function that calls the method. An instance
 the program makes of a generic object of the library (`Wrap[String]`) is such
 a type too: it has the methods and satisfies a bound `[T: I]`, and it does
-not convert to `I`.<!-- /unreleased -->
+not convert to `I`.
+
+An object of the stub declares every method of the interfaces in its `impl`
+list: the ones the object writes, the ones a `patch object` of the library
+gives it, and its copies of the default methods. The archive defines them. An
+instance the program makes of a generic object gets its copies of the default
+methods from the program.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
@@ -14297,8 +14436,9 @@ is not available for the web target: `import compress` is an error there.
 ### 9.16 `testing` (import)
 
 `import testing` gives what the `test` blocks of section 10.2.1 use beside
-`assert`: `Gen`, a source of generated values, and `Testing.check_hashable`,
-which checks a key type.
+`assert`: `Gen`, a source of generated values, `Testing.check_hashable`,
+which checks a key type, and `Region`, which marks the part of a test whose
+allocations are counted.
 
 **Generated values.** A test makes one with `Gen()` and draws the values
 it needs; `iron test` runs it on many inputs, and makes a failing input
@@ -14367,6 +14507,14 @@ take values from: `Gen` is not a source of random numbers for a program
 thread, before it hands them to tasks; a draw in a task panics, since the
 order of the draws is what makes a case the same each time. One case draws at
 most 1048576 values, each character and each item of a list counted.
+
+**Regions.** `Region.begin(name: String)` and `Region.end(name: String)`
+mark a part of a test for `iron test --allocations` (section 10.2.1). Each
+pair is one pass of the region of that name. A region belongs to the thread
+that begins it, which must end it. Regions may lie inside each other, at
+most 16 deep; `end` repeats the name of the one begun last. A test marks at
+most 32 different names. Under the option, breaking one of these rules
+panics; in any other run, and in a program, both functions do nothing.
 
 **The laws of `Hashable`.** `Map` and `Set` find a key by its `hash` and then
 by its `equals` (section 9.10). The compiler checks the signatures of the two
@@ -14748,7 +14896,7 @@ lists the files it would change. In a package, `iron build`, `iron run` and `iro
 check` take no file argument (a `.iron` file given to them is compiled on
 its own, as a single file of section 10.1, without the package; program
 arguments follow `--` in `iron run`), and `iron test` takes one, a name filter (`iron test -- -name` for
-a filter that starts with `-`)<!-- unreleased -->, `--fuzz` and `--replay` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
+a filter that starts with `-`)<!-- unreleased -->, `--fuzz`, `--replay` and `--allocations` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
 second file given to `ironc`. Builds and checks of the same package may run
 at the same time. All files of a package share one namespace: a
 `pub` declaration in one file is visible in every other file, and a
@@ -14934,6 +15082,95 @@ Making a case smaller stops after 2000 runs or 30 seconds. With `--fuzz`, a
 case that runs longer than 60 seconds fails; it is printed with its token
 and is not made smaller. The tests of a standalone program with its own
 `main` take no generated input.
+
+**Allocation counts.** `iron test --allocations` reports what the marked
+regions of the tests allocate. The first pass of a region is its warm-up and
+is not counted, so that lists reach their size and tables are filled;
+`--allocations=N` leaves out the first N passes (0 counts them all).
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func read_fields(line: Bytes, fields: ViewMut[Int]) {
+    var field = 0
+    var n = 0
+    for b in line {
+        if b == 44 {
+            fields[field] = n
+            field += 1
+            n = 0
+        } else {
+            n = n * 10 + Int(b) - 48
+        }
+    }
+    fields[field] = n
+}
+
+func split_fields(line: String) -> [Int] {
+    var fields: [Int] = []
+    for part in line.split(",") {
+        fields.push(part.to_int_or(0))
+    }
+    return fields
+}
+
+test "decoding a line" {
+    val line = "101,102,5000"
+    var fields = fill(3, 0)
+    for i in range(10) {
+        Region.begin("in place")
+        read_fields(line.bytes(), fields.view_mut())
+        Region.end("in place")
+
+        Region.begin("split")
+        val made = split_fields(line)
+        Region.end("split")
+        assert_eq(made[2], fields[2])
+    }
+}
+```
+
+The first region is reported with `none` on every line, the second with:
+
+```text
+    region "split": 9 passes after 1 of warm-up
+        heap           18 allocations, 2880 bytes
+          src/decode.iron:20: 9 allocations, 2304 bytes: push
+            | for part in line.split(",") {
+          src/decode.iron:21: 9 allocations, 576 bytes: push
+            | fields.push(part.to_int_or(0))
+        arena          none
+        runtime        none
+        foreign calls  none
+        other threads  none
+```
+
+| Line | What it counts |
+|------|----------------|
+| `heap` | Requests of the program and the standard library: how many, how many of them make an existing block larger (`to grow a block`), and the bytes asked for, which for a heap value leave out its header |
+| `arena` | Values placed in an `Arena` and their bytes; then the blocks arenas took from the heap |
+| `runtime` | The runtime's own tables, and the bookkeeping and threads of tasks |
+| `foreign calls` | Requests of C code outside the runtime: a linked library, or the C library itself, as when a file is opened |
+| `other threads` | Requests of any kind by threads that are in no region, while this one is open |
+
+Each source line that causes requests is listed, with what asked: a `push`, a
+`copy`, a text. The line is always one of the program's. What a function of
+the standard library allocates is charged to the line that calls it, and a
+copy the compiler makes to the line it makes it for: `val kept = message`
+shows up as a `copy` when `message` owns a list inside an enum.
+
+A region without a pass after its warm-up is reported as `not measured`, not
+as zero. The report ends with what the counters do not see: memory that does
+not come from `malloc` (`mmap`, the stack, a GPU). `foreign calls` are seen
+on Linux with glibc, without a sanitizer; elsewhere that line says `not
+observed on this platform`. The counters are in the test program of this
+option only, and they make it slower, so the time of a pass that follows the
+report comes from a second run of the test in an ordinary build. Tests run
+one after the other. The report never fails a test. `--allocations` goes with
+a filter and not with `--fuzz` or `--replay`; a test that takes generated
+input runs on its simplest case. On macOS and Windows the option needs the
+platform's C compiler and headers, since it compiles the runtime.
 <!-- /unreleased -->
 
 ### 10.3 Third-party code
@@ -15335,7 +15572,7 @@ codes cited in this manual:
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
-| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
+| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var`<!-- unreleased -->, or a value lent under another name,<!-- /unreleased --> is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |

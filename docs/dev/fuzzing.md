@@ -478,3 +478,21 @@ clean under valgrind, and a `NAME.reject.iron` must be rejected by
 is fixed. The nightly `shapes` job in `fuzz.yml` runs 1500 programs from a
 seed that moves with the run number, reduces the failures and writes
 `report.md` to the job summary.
+
+## The asset decoders of raylib
+
+`fuzz_raylib_assets` gives fonts, pictures and sounds to the loaders of the
+raylib binding and uses what they return (#1972). It is run by hand, not
+every night. The files of `tests/raylib/assets/good` are its seeds:
+
+```sh
+cmake -S . -B build-fuzz -G Ninja -DIRON_ENABLE_FUZZING=ON \
+      -DIRON_SYSTEM_COMPILER=ON -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=-O2
+ninja -C build-fuzz fuzz_raylib_assets
+mkdir -p corpus && cp tests/raylib/assets/good/font.ttf corpus
+IRON_FUZZ_ASSET=.ttf build-fuzz/fuzz_raylib_assets corpus -max_len=8192 \
+    -timeout=60 -rss_limit_mb=4096 -malloc_limit_mb=2048 -max_total_time=600
+```
+
+A file it finds goes to `tests/raylib/assets/bad` through `make.py` there,
+where `test_stdlib_raylib_assets` loads it in every run of the suite.
