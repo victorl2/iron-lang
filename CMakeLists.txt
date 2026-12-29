@@ -3345,6 +3345,16 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "for_view_of_list OK")
     endif()
+    # `pub` on a field changes no verdict of the thread rule and of a loop
+    # over a slice (#2968): each fixture is checked again with it.
+    if(NOT WIN32)
+        add_test(NAME test_pub_field_verdicts
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/pub_field_verdicts.py
+                    $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_pub_field_verdicts PROPERTIES
+            LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 2
+            PASS_REGULAR_EXPRESSION "pub_field_verdicts OK")
+    endif()
     # A slice whose width the C compiler knows has a check of its own: it
     # takes and refuses the ranges the general one does (#3410).
     if(NOT WIN32)
