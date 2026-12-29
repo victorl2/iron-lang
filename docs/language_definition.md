@@ -3798,7 +3798,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress` and `testing`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing` and `regex`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -4898,17 +4898,24 @@ At the end of the program the globals end where they are, the last declared
 first, and a `drop` block that runs then can still name them. A global whose
 own `drop` block is running can be read as before. A global, or a part of
 one, that has ended is empty: a number is 0, a string and a collection are
-empty, an optional is `null`, an array of fixed size keeps its length and has
-empty elements, an enum keeps its variant and an interface value its object,
-each with empty contents, and using a handle that was in it crashes the program. A
-function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
+empty, an optional is `null` (one of a `shared` handle keeps it), an array
+of fixed size keeps its length and has empty elements, an enum keeps its
+variant and an interface value its object, each with empty contents. A
+`shared` handle that was in it can still be used: it names the object as it
+is while another handle holds it, an object that ended as well, which is
+then empty in the same way, or an object that owns nothing, whose numbers
+stay. A `shared` array of fixed size that has ended has no elements. A weak
+handle to an object that has ended is null. A `Mutex`, an
+`RWLock` or a `Channel` that has ended stops the program when it is used. A
+function value that captured nothing can still be called. What a `drop`
+block puts into a value that has ended is not ended again. A value with a
+`drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
-program, and so does a call of a function value while what it captured
-ends, or after that. A `copy` block that frees, clears or
-shrinks the collection being copied (`copy()`, a slice, `keys()`,
-`values()`) stops the program as such a change under a `for` loop over the
-collection does. Where the checker runs, both are rejected at the
-operation (6.9.7, `E0377`).
+program, and so does a call of a function value while what it captured ends,
+or after that. A `copy` block that frees, clears or shrinks the collection
+being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
+such a change under a `for` loop over the collection does. Where the checker
+runs, both are rejected at the operation (6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
@@ -6468,6 +6475,40 @@ object that owns it. Writing an element (`xs[i] = v`) does not change the
 list, and a call that holds a pointer to an element sees the new value.
 The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
+
+<!-- unreleased -->
+A method called through a `shared` handle that lies in an element
+(`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
+Its receiver is the object behind the handle, which lies in no list, and
+the call keeps the handle until the method returns. The list may grow, or
+lose the element, while the method runs:
+
+```iron
+object Quote {
+    var price: Int
+    init(price: Int) { self.price = price }
+    readonly func after(f: func() -> Void) -> Int {
+        f()
+        return self.price
+    }
+}
+
+func main() {
+    var quotes: [shared Quote] = [shared Quote(10), shared Quote(20)]
+    println("{quotes[1].after(func() { quotes.clear() })}")   -- 20
+}
+```
+
+The element is borrowed as before when
+
+- the method may change its receiver (it is not `readonly` or `pure`);
+- the object holds a `nocopy` value or a lock, also in a list of its own;
+- the receiver is a part of the object (`slots[i].h.part.peek(f)`), or a
+  value in the element (`slots[i].part.peek(f)`);
+- an argument may lie in an element as well. A number, a `Bool`, a `String`,
+  a function, and a variable or a field of one do not. A parameter may;
+- the call returns a view or a pointer.
+<!-- /unreleased -->
 
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
@@ -9430,6 +9471,41 @@ function writes, unless the global is a lock, a channel or an atomic
 because the callee can mutate its storage. A global only its
 initializer writes is free to read.
 
+<!-- unreleased -->One write is not one of these: a turn of a parallel `for` over a range,
+outside every task, may write its own element of a global list (`G[i] = ...`
+with `i` the variable of the loop, `b.xs[i] = ...` for a list in a global
+object), as it may of a local one (7.4). Three things must hold. The value
+the global holds has no handle, pointer, view, function or interface value
+in it, at any depth. No code a turn runs besides the body uses the global:
+no function, no `drop` or `copy` block, and every function a turn runs is
+in view. And the program does not give the global, or a part of it that is
+no number, `Bool` or `String`, another name under which a task could reach
+it while the loop runs: a checked pointer to it, a `val` or a loop variable
+that names an element in place around code that starts a task or writes the
+global, an argument or a receiver of a function that keeps or returns it,
+that writes the global itself or through what it calls, or that runs a
+function it is given. Lending the list to a function that only reads it
+(`total(G)`) is no such name. The write still counts as one for every other
+task: a task that uses `G`, or runs a function that does, is `E0380`, and so
+is one that runs a function with the loop in it.
+
+```iron
+var squares: [Int] = [0, 0, 0, 0]
+
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        squares[i] = i * i
+    }
+    println("{squares[3]}")
+}
+```
+
+```output
+9
+```
+<!-- /unreleased -->
+
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
 functions it calls, and the call is reported as the write or the read
@@ -10113,7 +10189,13 @@ patch, is `E0339` where `I` is an interface of the stub. Implement it in the
 library, or give the library a function that calls the method. An instance
 the program makes of a generic object of the library (`Wrap[String]`) is such
 a type too: it has the methods and satisfies a bound `[T: I]`, and it does
-not convert to `I`.<!-- /unreleased -->
+not convert to `I`.
+
+An object of the stub declares every method of the interfaces in its `impl`
+list: the ones the object writes, the ones a `patch object` of the library
+gives it, and its copies of the default methods. The archive defines them. An
+instance the program makes of a generic object gets its copies of the default
+methods from the program.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
@@ -14607,6 +14689,182 @@ func main() {
 trade 42 at 5437.25
 byte 8: 8 bytes needed, 3 left
 ```
+<!-- /unreleased -->
+
+<!-- unreleased -->
+### 9.18 `regex` (import)
+
+`import regex` gives `Regex`: regular expressions over text or bytes. The
+engine never backtracks. One search takes time bounded by the size of the
+pattern times the length of the text, whatever the two are, so a pattern
+or a text that comes from outside the program cannot make it hang. The
+price is that backreferences and look-around do not exist.
+
+```iron
+import regex
+
+func main() {
+    val pair = Regex.compile("(?<key>[a-z]+)=(\\d+)").expect("a valid pattern")
+    val line = "width=80, height=24"
+    for m in pair.find_all(line) {
+        println("{m.start}..{m.end} {m.text(line)}")
+    }
+    val first = pair.captures(line)
+    if first != null {
+        val key = first.named("key")
+        if key != null { println("the key is {key.text(line)}") }
+    }
+    println(pair.replace(line, "$2 $key"))
+    match Regex.compile("(a|b") {
+        Result.Ok(_) -> println("compiled")
+        Result.Err(e) -> println(Regex.describe(e))
+    }
+}
+```
+
+```output
+0..8 width=80
+10..19 height=24
+the key is width
+80 width, 24 height
+invalid regular expression at byte 0: a ( without its )
+```
+
+In an Iron string a `\` is written `\\` and a `{` is written `\{`, so the
+pattern `\d{4}` is `"\\d\{4}"`.
+
+**Members.** `text` is a `Bytes` view, so a `String`, a slice of its bytes
+and a `[UInt8]` are lent without a copy; `replace` and `split`, which make
+new text, take a `String`.
+
+| Member | Result |
+|--------|--------|
+| `Regex.compile(pattern: String)` | `Result[Regex, RegexError]`: a pattern for UTF-8 text |
+| `Regex.compile_bytes(pattern: String)` | `Result[Regex, RegexError]`: a pattern for bytes |
+| `Regex.escape(text: String)` | `String`: a pattern that matches `text` and nothing else |
+| `Regex.describe(error: RegexError)` | `String`: the error as one line of text |
+| `is_match(text)` | `Bool`: whether there is a match anywhere; stops as soon as that is known |
+| `find(text)` | `RegexMatch?`: the first match |
+| `find_from(text, start: Int)` | `RegexMatch?`: the first match that starts at byte `start` or later |
+| `find_after(text, previous: RegexMatch)` | `RegexMatch?`: the match that follows `previous` |
+| `find_all(text)` | `[RegexMatch]`: every match, from left to right, none overlapping |
+| `captures(text)`, `captures_from(text, start: Int)` | `RegexCaptures?`: as `find` and `find_from`, with the groups |
+| `captures_all(text)` | `[RegexCaptures]`: as `find_all`, with the groups |
+| `replace(text: String, with: String)` | `String`: every match replaced |
+| `replace_first(text: String, with: String)` | `String`: the first match replaced |
+| `split(text: String)` | `[String]`: the pieces between the matches |
+| `group_count()` | `Int`: the capturing groups, the whole match not counted |
+| `group_index(name: String)` | `Int?`: the number of a named group |
+
+A `RegexMatch` has `start` and `end`, `len()` and `text(source: String)`.
+A `RegexCaptures` has `whole()`, `get(i: Int) -> RegexMatch?` with groups
+counted from 1 by their opening parentheses (0 is the whole match),
+`named(name: String) -> RegexMatch?` and `group_count()`. A group that took
+no part in the match, as `(b)` in `(a)|(b)` on `"a"`, is `null`; one inside
+a repetition is where it matched last.
+
+**Positions are byte offsets**, in both modes: `text.byte_slice(m.start,
+m.end)` is the match, at no cost that grows with the text, where a position
+in characters would have to be counted from the start of the text at every
+use. In a text pattern every position is on a character boundary.
+`find_from` is not a search in a slice: `^` and `\b` see what comes before
+`start`. To go through the matches without a list of them:
+
+```iron
+import regex
+
+func main() {
+    val word = Regex.compile("\\w+").expect("a valid pattern")
+    val text = "one two  three"
+    var longest = 0
+    var m = word.find(text)
+    while m != null {
+        longest = max(longest, m.len())
+        m = word.find_after(text, m)
+    }
+    println("{longest}")
+}
+```
+
+```output
+5
+```
+
+**Syntax.**
+
+| Syntax | Meaning |
+|--------|---------|
+| `abc` | these characters |
+| `\.` `\\` `\[` ... | an escaped punctuation character or space stands for itself |
+| `\n \r \t \f \v \a`, `\x41`, `\x{1F600}` | control characters, and a character by its number in hexadecimal |
+| `.` | any character but `\n`; under `(?s)` any at all |
+| `[a-z_]`, `[^a-z]` | a class: characters, ranges and escapes; with `^` first, everything else. `]` first and `-` first or last stand for themselves |
+| `[[:alpha:]]`, `[[:^alpha:]]` | in a class, the ASCII classes `alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit` |
+| `\d \w \s`, `\D \W \S` | ASCII digits, `[0-9A-Za-z_]` and ASCII white space, and everything else |
+| `\p{Lu}`, `\pL`, `\P{L}`, `\p{^L}` | a Unicode general category, by its one or two letters (Unicode 15.0), and everything else. Scripts and other properties are not supported |
+| `x*`, `x+`, `x?`, `x{3}`, `x{3,}`, `x{3,7}` | repetition, as many times as possible; followed by `?`, as few as possible. The numbers go up to 1000 |
+| `x\|y` | `x`, or else `y` |
+| `(x)`, `(?:x)` | a group that captures, and one that does not |
+| `(?<name>x)`, `(?P<name>x)` | a capturing group with a name |
+| `^`, `$` | the start and the end of the text; under `(?m)` those of a line. `$` alone is not the place before a last `\n` |
+| `\A`, `\z` | the start and the end of the text, always |
+| `\b`, `\B` | between a `\w` and something else, and not there |
+| `(?i)`, `(?m)`, `(?s)`, `(?x)` | from here to the end of the group: case ignored; `^` and `$` at lines; `.` matches `\n`; white space and `#` comments in the pattern ignored |
+| `(?i-s)`, `(?i:x)`, `(?-i:x)` | flags together, turned off, and for one group only |
+
+`(?i)` uses the simple case folding of Unicode, one character for one
+character: `ß` equals `ẞ` and not `SS`. The classes `\d \w \s` and
+`[[:name:]]` do not grow under it.
+
+**Which match.** The one that starts first. Of the matches that start
+there, the one the order of the pattern prefers, as in Perl and Python:
+`a|ab` on `"ab"` is `"a"`, `a+?` is one `a`. (An engine of the POSIX kind
+would take the longest.) Where matches are listed, the search goes on at the
+end of the last one, and an empty match right after another match is passed
+over: `a*` in `"baac"` is found at 0, 1 to 3 and 4.
+
+**What is refused.** A construct of another engine is never read as
+something else: a pattern compiles with the meaning of the table, or it is
+an error that says where.
+
+| Variant | Meaning |
+|---------|---------|
+| `RegexError.Invalid(Int, String)` | the pattern breaks the syntax: `(a`, `[b-a]`, `*a`, `a**`, `\q`, a `{` that is not a repetition |
+| `RegexError.Unsupported(Int, String)` | a construct this engine does not have: `\1`, `(?=x)`, `(?<=x)`, `(?>x)`, `a*+`, `\Z`, `\p{Greek}` |
+| `RegexError.TooLarge(Int, String)` | a repetition of more than 1000 times, groups nested over 250 deep, or a pattern whose compiled form is over the engine's limit |
+
+The number is the byte of the pattern where the construct starts, and the
+text says what is wrong with it.
+
+**Bytes.** A pattern made by `compile_bytes` reads bytes: `.` is any byte
+but `\n`, `[^a]` any byte but `a`, `\xFF` that byte. A character of the
+pattern beyond ASCII stands for its UTF-8 bytes, and is refused in a class.
+`(?i)` knows ASCII only, and `\p` is refused.
+
+**Text that is not valid UTF-8** is not an error in a text pattern. A byte
+that is not part of a valid character matches nothing, not even `.` or
+`[^a]`, so a match never contains one, and the search goes on after it:
+`.` in `"a\xFFb"` finds `a` and `b`. Use `compile_bytes` when such bytes
+are to be matched.
+
+**Replacement.** In `with`, `$1` or `${1}` is the text of a group (in an Iron
+string the `{` is written `\{`), `$name` or `${name}` that of a named one, `$0` the
+whole match and `$$` a dollar sign. `$name` takes as many letters, digits
+and `_` as follow it. A group that took no part gives no text.
+
+**Mistakes of the program** stop it with a message: a `start` outside
+`0` to `text.len()`, a group number or name the pattern does not have, a
+`$` in a replacement that names nothing.
+
+**Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a copy
+of it is a copy of the handle, and any number of tasks may search with one
+at the same time. Asking for groups costs more than asking for the match,
+and `is_match` is the cheapest question. The bound is that of one search: a
+pattern such as `a.*z|a`, whose every match looks at the rest of the text
+first, makes `find_all` look at it once for each match.
+
+The module is not available for the web target: `import regex` is an error
+there.
 <!-- /unreleased -->
 
 ---
