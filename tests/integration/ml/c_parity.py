@@ -194,7 +194,7 @@ def main():
     for c in ps:
         known.update(IDENT.findall(c))
     for c in sorted(ws - ps):
-        if c.strip() in ("#else", "#endif"):
+        if c.strip() in ("#else", "#endif") or c.strip().startswith("#if defined(IRON_SIMD_BASELINE) ||"):
             # Between the two forms of a declaration (a vector type, a clone):
             # what the arms declare is compared by itself.
             continue
