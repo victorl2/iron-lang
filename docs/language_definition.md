@@ -3599,6 +3599,13 @@ top-level declaration a global is private to its file; `pub val` and
 `val` per name: the initializer runs once, its elements go to the names as
 for a local destructuring, and `pub` applies to every name.
 
+<!-- unreleased -->
+A global owns its value as a local does, and the initializer of another
+global cannot take it: with `val A = Mutex(0)`, `val B = A` is `E0286`, and
+with a list `E0328` (sections 6.7 and 6.8). Read the value under its own
+name, or make it a `shared` handle, which any number of globals can hold.
+<!-- /unreleased -->
+
 Like every declaration, a global is visible in the whole file, also above
 its declaration. Globals are initialized before `main`, every one of them
 whether or not anything reads it, and each after the globals its

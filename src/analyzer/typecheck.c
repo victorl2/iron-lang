@@ -17082,6 +17082,25 @@ static void warn_result_lost(TypeCtx *ctx, Iron_Span span, const char *fmt, cons
     emit_warning(ctx, IRON_WARN_RESULT_DISCARDED, span, msg, help);
 }
 
+/* `val b = a` of a nocopy value that has an owner gives it a second one, and
+ * both drop it: E0286 (DROP-08). A binding, a field and an element are such
+ * places; a constructor, a call's result and `heap` make a fresh value. Asked
+ * of every binding with an initializer, a local as well as a global (#3832):
+ * list_ownership.c leaves the name of a nocopy object to this check. */
+static void check_nocopy_initializer(TypeCtx *ctx, const Iron_Type *decl_type,
+                                     const Iron_Type *init_type, Iron_Node *init) {
+    if (!init || !init_type || init_type->kind != IRON_TYPE_OBJECT ||
+        !init_type->object.decl || !init_type->object.decl->is_nocopy)
+        return;
+    if (decl_type && decl_type->kind != IRON_TYPE_OBJECT) return;
+    if (init->kind != IRON_NODE_IDENT && init->kind != IRON_NODE_INDEX &&
+        init->kind != IRON_NODE_FIELD_ACCESS)
+        return;
+    if (iron_lent_parameter(init)) return;
+    iron_report_nocopy(ctx->diags, ctx->arena, init, init->span, true, init_type,
+                       "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
+}
+
 /* Every statement is checked here, for the rules of "Field paths": a
  * `defer` and a `spawn` body run later, a loop body runs again, and a
  * binding of a value with a `copy` or a `drop` block runs it. */
@@ -17355,20 +17374,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type assigned by value — E0286.
-             * Site (a): IRON_NODE_VAL_DECL. Only fires when the init is an IDENT
-             * (copying from an existing binding). Constructors, call-returns, and
-             * heap-allocs are moves/initializations — not copies — so they are safe
-             * for nocopy types. */
-            if (init_type && init_type->kind == IRON_TYPE_OBJECT &&
-                init_type->object.decl && init_type->object.decl->is_nocopy &&
-                (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
-                vd->init && (vd->init->kind == IRON_NODE_IDENT ||
-                             vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
-            }
+            check_nocopy_initializer(ctx, decl_type, init_type, vd->init);
 
             vd->declared_type = decl_type;
             if (vd->binding_count > 0) {
@@ -17541,18 +17547,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
                 }
             }
 
-            /* Phase 24 DROP-08 (Plan 24-02): nocopy type assigned by value — E0286.
-             * Site (a): IRON_NODE_VAR_DECL. Only fires when the init is an IDENT
-             * (copy from an existing binding). Constructors and call-returns are moves. */
-            if (init_type && init_type->kind == IRON_TYPE_OBJECT &&
-                init_type->object.decl && init_type->object.decl->is_nocopy &&
-                (!decl_type || decl_type->kind == IRON_TYPE_OBJECT) &&
-                vd->init && (vd->init->kind == IRON_NODE_IDENT ||
-                             vd->init->kind == IRON_NODE_INDEX ||
-                             vd->init->kind == IRON_NODE_FIELD_ACCESS) && !iron_lent_parameter(vd->init)) {
-                iron_report_nocopy(ctx->diags, ctx->arena, vd->init, vd->init->span, true, init_type,
-                                   "assignment", "read the original value through a pointer (`*T`), or allocate it with `shared`");
-            }
+            check_nocopy_initializer(ctx, decl_type, init_type, vd->init);
 
             vd->declared_type = decl_type;
 
@@ -22064,6 +22059,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
              * previously `val g: Int = "hello"` at top level passed). */
             check_top_level_binding_init(&ctx, decl_type, init_type,
                                          vd->type_ann, vd->init, vd->span);
+            check_nocopy_initializer(&ctx, decl_type, init_type, vd->init);
             /* A destructuring `val (a, b) = e`: each name's global takes
              * its component. */
             if (vd->binding_count > 0) {
@@ -22095,6 +22091,7 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
             /* B9 soundness fix: same annotation-vs-initializer check. */
             check_top_level_binding_init(&ctx, decl_type, init_type,
                                          vd->type_ann, vd->init, vd->span);
+            check_nocopy_initializer(&ctx, decl_type, init_type, vd->init);
             /* Update the resolver's existing symbol with the resolved type */
             Iron_Symbol *sym = vd->name
                 ? iron_scope_lookup(ctx.global_scope, vd->name) : NULL;
