@@ -3778,6 +3778,11 @@ Still accepted by a build without the checker though the turns race: an
 element that a condition on unknown data picks (`page.n == i % 2`), an index
 read from a global list, and what lies behind the points where a turn is left.
 `turn_shared_object_matrix.py` lists one as `known`.
+`turn_value_fuzz.py` holds the numbers against the program itself: random
+functions that calculate which element to write, run one turn after the other.
+A `nocopy` value is lent in place and any other is copied, for a parameter
+and for the receiver of a `readonly` or `pure` method, and the pass must do as
+the compiler does there.
 
 `turn_element_fuzz.py` writes random functions of this kind, runs them one
 turn after the other to see which element each turn writes, and fails when

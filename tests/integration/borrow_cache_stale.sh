@@ -225,7 +225,8 @@ done
 # is read from outside `main` and `bump`: the type of a global that `bump`
 # names, and what a function two calls down does. A lock orders them where it
 # may be held (#3811): an atomic from its first use on, and a `Mutex` that a
-# loop asks.
+# loop asks. The call of an interface ends what is known of a turn (#3818), so
+# that the locks alone decide.
 printf '[package]\nname = "stale"\nversion = "0.1.0"\nborrow_check = "off"\n' > iron.toml
 turns_with() {   # $1: the type of Desk.gate  $2: its value  $3: the body of `side`
     cat > src/main.iron <<IRON
@@ -235,6 +236,17 @@ func eat(n: Int) {
 }
 
 extern func outside_lock()
+
+interface Eater {
+    readonly func eats()
+}
+object Mouth impl Eater {
+    val n: Int
+    readonly func eats() { eat(self.n) }
+}
+func feed(e: Eater) {
+    e.eats()
+}
 
 var hits = 0
 
@@ -256,6 +268,7 @@ func middle() {
 
 func bump() {
     eat(DESK.k)
+    feed(Mouth(1))
     middle()
     hits = hits + 1
 }
@@ -299,6 +312,96 @@ for start in field guarded foreign; do
     esac
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
 done
+
+# ── Two turns that come to one object (#3818) ──────────────────────────────
+# Which element a turn writes is read from bodies two calls down, and from the
+# value of a global.
+choosing_with() {   # $1: what `chosen` gives  $2: the number of turns
+    cat > src/main.iron <<IRON
+object Page {
+    var n: Int
+    init() { self.n = 0 }
+}
+
+val PAGES: [shared Page] = [shared Page(), shared Page(), shared Page(), shared Page()]
+val TURNS = $2
+
+func chosen(k: Int) -> Int {
+    return $1
+}
+
+func touch(i: Int) {
+    val h = PAGES[chosen(i)]
+    h.n += 1
+}
+
+func main() {
+    for i in range(TURNS) parallel {
+        touch(i)
+    }
+    println("{PAGES[0].n}")
+}
+IRON
+}
+for start in callee count; do
+    choosing_with "k % 4" "4"
+    "${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "two turns (${start}): the first program was rejected"; }
+    case "${start}" in
+        callee) choosing_with "k % 2" "4" ;;
+        count)  choosing_with "k % 4" "8" ;;
+    esac
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "two turns (${start}): uncached, accepted"
+    grep -q 'E0380' plain.txt || { cat plain.txt; fail "two turns (${start}): uncached, no E0380"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "two turns (${start}): a warm cache accepted the edit"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "two turns (${start}): warm and uncached differ"; }
+    choosing_with "k % 4" "4"
+    "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "two turns (${start}): rejected after the edit was undone"; }
+done
+
+# ── Which lock a function takes (#3829) ────────────────────────────────────
+# The odd turns take their lock two calls down: the one of the even turns, or
+# another one.
+locking_with() {   # $1: the lock `odd` takes
+    cat > src/main.iron <<IRON
+import mutex
+
+var hits = 0
+val LEFT = Mutex(0)
+val RIGHT = Mutex(0)
+
+func bump() { hits += 1 }
+
+func even() {
+    val g = LEFT.lock()
+    bump()
+}
+
+func odd() {
+    val g = $1.lock()
+    bump()
+}
+
+func turn(i: Int) {
+    if i % 2 == 0 { even() } else { odd() }
+}
+
+func main() {
+    for i in range(8) parallel {
+        turn(i)
+    }
+    println("{hits}")
+}
+IRON
+}
+locking_with "LEFT"
+"${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "two locks: the first program was rejected"; }
+locking_with "RIGHT"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "two locks: uncached, accepted"
+grep -q 'E0380' plain.txt || { cat plain.txt; fail "two locks: uncached, no E0380"; }
+"${IRON}" check > warm.txt 2>&1 && fail "two locks: a warm cache accepted the edit"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "two locks: warm and uncached differ"; }
+locking_with "LEFT"
+"${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "two locks: rejected after the edit was undone"; }
 
 # ── A global list gets another name (#3284) ────────────────────────────────
 # `refill` has a parallel `for` whose turns write their own elements of `G`,
