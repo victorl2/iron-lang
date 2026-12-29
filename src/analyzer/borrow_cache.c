@@ -387,6 +387,10 @@ void iron_borrow_cache_config_set_dir(const char *dir) {
 
 void iron_borrow_cache_config_disable(void) { g_disabled = true; }
 
+const char *iron_borrow_cache_config_dir(void) { return g_disabled ? NULL : g_dir; }
+
+void iron_borrow_cache_make_dir(const char *dir) { make_dirs(dir); }
+
 /* ── The language server's table ─────────────────────────────────────────── */
 
 static Table           g_memory;

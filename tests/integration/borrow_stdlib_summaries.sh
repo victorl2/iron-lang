@@ -10,17 +10,17 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 357 in all. all_modules.iron sees the 27
+# Stubs with a declared summary: 358 in all. all_modules.iron sees the 28
 # outside raylib; raylib.iron sees raylib's 330 (callbacks, resource consumption,
-# and main-thread calls) and those 27 less the 4 of json,
+# and main-thread calls) and those 28 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
 # The report has 3 more, which declare nothing: a method of the library that
 # is native, neither `readonly` nor `pure`, changes its object (#2446).
 # raylib.iron sees `Box.free` alone.
-DECLARED_ALL=$((27 + 3))
-DECLARED_RAYLIB=$((358 + 1))
+DECLARED_ALL=$((28 + 3))
+DECLARED_RAYLIB=$((359 + 1))
 
 report() {
     local f="$1" out
@@ -51,6 +51,7 @@ expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
 expect "${rows}" "Channel.send_or_stop"   "value>self"
 expect "${rows}" "Channel.recv_or_stop"   "self>result"
+expect "${rows}" "Channel.next"           "self>result"
 expect "${rows}" "Mutex.new"              "value>result"
 expect "${rows}" "Mutex.lock"             "self>result, result>self"
 expect "${rows}" "MutexGuard.get"         "self>result"

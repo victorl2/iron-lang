@@ -1,0 +1,5 @@
+-- stops: 4 9223372036854775807 + 1 does not fit in Int
+func main() {
+    val xs = [9223372036854775807, 1]
+    println("not reached {xs.sum()}")
+}
