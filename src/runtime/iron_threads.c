@@ -1,7 +1,7 @@
 /* iron_threads.c — Threading primitives for the Iron runtime.
  *
  * Implements:
- *   Iron_Pool    — fixed-size thread pool with FIFO work queue
+ *   Iron_Pool    — fixed-size thread pool; jobs start in the order of their submits
  *   Iron_Handle  — future for the spawn/await pattern
  *   Iron_Channel — bounded ring-buffer with blocking send/recv
  *   Iron_Mutex   — value-wrapping mutex
@@ -89,21 +89,57 @@ typedef struct Iron_PoolRunning {
     struct Iron_PoolRunning *next;
 } Iron_PoolRunning;
 
+/* A circular buffer. */
+typedef struct {
+    Iron_WorkItem *items;
+    int            head;
+    int            tail;
+    int            count;
+    int            capacity;
+} JobQueue;
+
+/* One of the queues of a fixed pool (#3580): each worker has one for the
+ * jobs that are submitted on it, and all other threads share the first.
+ * What a taker reads without the lock, `oldest`, is on another cache line
+ * than what only the worker writes. */
+typedef struct PoolLane {
+    _Alignas(IRON_CACHELINE) iron_mutex_t lock;
+    JobQueue          jobs;
+    bool              listed;    /* in pool->listed: it had a job once */
+    _Atomic int       waiting;   /* jobs.count, for who has not the lock */
+    _Atomic uint64_t  submitted; /* jobs ever put in */
+    Iron_Pool        *pool;
+    _Alignas(IRON_CACHELINE) _Atomic uint64_t oldest; /* the ticket at the head, or NO_JOB */
+    _Alignas(IRON_CACHELINE) _Atomic uint64_t finished; /* jobs counted as done here */
+} PoolLane;
+#define NO_JOB UINT64_MAX
+
 struct Iron_Pool {
+    /* What every submit and every worker reads, and hardly anything writes. */
+    const char      *name;
     iron_thread_t   *threads;
     int              thread_count;
-    Iron_WorkItem   *queue;      /* circular buffer */
-    int              queue_head;
-    int              queue_tail;
-    int              queue_count;
-    int              queue_capacity;
+    bool             is_elastic;
+    _Atomic bool     started;    /* fixed pool: workers spawned (on first submit) */
+
+    /* Fixed pool, from the first submit on. `lanes[0]` is that of the
+     * threads that are not its workers. */
+    PoolLane        *lanes;
+    PoolLane       **listed;     /* the lanes that had a job, `nlisted` of them */
+    _Atomic int      nlisted;
+    _Atomic int      enders;     /* threads that wait for every job to end */
+
+    /* Each submit writes this one, on a cache line that holds nothing else. */
+    char             apart[IRON_CACHELINE];
+    _Atomic uint64_t last_ticket;  /* of the newest submit */
+    char             apart_too[IRON_CACHELINE];
+
+    JobQueue         jobs;       /* elastic pool; a fixed pool has lanes */
     iron_mutex_t     lock;
     iron_cond_t      work_ready;
     iron_cond_t      work_done;
-    int              pending;
+    int              pending;    /* elastic pool */
     bool             shutdown;
-    bool             started;    /* fixed pool: workers spawned (on first submit) */
-    const char      *name;
 
     /* ── Phase 59 P01b: elastic mode ─────────────────────────────────────
      * When is_elastic is true, workers are spawned on demand (0..max_threads)
@@ -114,15 +150,13 @@ struct Iron_Pool {
      * total capacity of the threads[] array; slots cleared to {0} when a
      * worker retires or leaks so replacements can reuse the slot.
      */
-    bool             is_elastic;
     int              max_threads;
-    int              idle_threads;
+    _Atomic int      idle_threads;
     int              waking;     /* of those, woken and not running yet */
     int              idle_timeout_ms;
     int              thread_slots_cap;
     int              leaked_count;
     Iron_PoolRunning *running;     /* elastic: what the workers are running */
-    uint64_t         last_ticket;  /* of the newest submit */
 
     /* What the tasks of the pool that are done tell whoever ends the pool
      * and so waits for them (iron_lent_told_add, under `lock`), or NULL.
@@ -226,13 +260,11 @@ bool iron_runtime_exit_with_tasks(void) {
     return s_exit_with_tasks;
 }
 
-static void pool_queue_grow(Iron_Pool *pool);
-
 /* An item was queued: wakes a worker for it, unless as many are on their
  * way already as there are items, or none sleeps. Called with pool->lock
  * held. */
-static void pool_wake_locked(Iron_Pool *pool) {
-    if (pool->idle_threads <= pool->waking || pool->queue_count <= pool->waking) return;
+static void pool_wake_locked(Iron_Pool *pool, int queued) {
+    if (pool->idle_threads <= pool->waking || queued <= pool->waking) return;
     pool->waking++;
     IRON_COND_SIGNAL(pool->work_ready);
 }
@@ -243,73 +275,92 @@ static void pool_awake_locked(Iron_Pool *pool) {
     if (pool->waking > 0) pool->waking--;
 }
 
+static void queue_init(JobQueue *q, int capacity) {
+    q->head = q->tail = q->count = 0;
+    q->capacity = capacity;
+    q->items = (Iron_WorkItem *)malloc((size_t)capacity * sizeof(Iron_WorkItem));
+    if (!q->items) iron_oom_abort("iron_threads.c:queue_init");
+}
+
 /* An entry of the queue whose task a waiting worker has run already
  * (help_queued_handle). */
 static bool pool_item_spent(const Iron_WorkItem *item) {
     return item->fn == run_pool_handle && handle_claimed_by_waiter((const Iron_Handle *)item->arg);
 }
 
-/* Takes such an entry out of the counts. Called with pool->lock held. */
-static void pool_item_forget_locked(Iron_Pool *pool, const Iron_WorkItem *item) {
-    handle_entry_gone((Iron_Handle *)item->arg);
-    if (--pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
-}
-
-/* Room for one more item. The entries at the end of the queue whose task
- * has run go first: a task that starts another and awaits it leaves one
- * each time. A full queue is swept of all of them, and grows when half of
- * it or more is still to run, so its size follows the tasks that wait and
- * not the ones that ran. Must be called with pool->lock held. */
-static void pool_queue_room_locked(Iron_Pool *pool) {
-    while (pool->queue_count > 0) {
-        int last = pool->queue_tail == 0 ? pool->queue_capacity - 1 : pool->queue_tail - 1;
-        if (!pool_item_spent(&pool->queue[last])) break;
-        pool_item_forget_locked(pool, &pool->queue[last]);
-        pool->queue_tail = last;
-        pool->queue_count--;
-    }
-    if (pool->queue_count < pool->queue_capacity) return;
-
-    int kept = 0;
-    for (int i = 0; i < pool->queue_count; i++) {
-        Iron_WorkItem item = pool->queue[(pool->queue_head + i) % pool->queue_capacity];
-        if (pool_item_spent(&item)) pool_item_forget_locked(pool, &item);
-        else pool->queue[(pool->queue_head + kept++) % pool->queue_capacity] = item;
-    }
-    pool->queue_count = kept;
-    pool->queue_tail  = (pool->queue_head + kept) % pool->queue_capacity;
-    if (kept >= pool->queue_capacity / 2) pool_queue_grow(pool);
-}
-
-/* Expand the circular-buffer work queue to double its capacity.
- * Must be called with pool->lock held. */
-static void pool_queue_grow(Iron_Pool *pool) {
-    int new_cap = pool->queue_capacity * 2;
+/* Expand the circular-buffer work queue to double its capacity. */
+static void queue_grow(JobQueue *q) {
+    int new_cap = q->capacity * 2;
     /* FIX-02: replace silent-drop fallback with iron_oom_abort (AUDIT-06 §22). */
     Iron_WorkItem *new_q = (Iron_WorkItem *)malloc(
         (size_t)new_cap * sizeof(Iron_WorkItem));
-    if (!new_q) iron_oom_abort("iron_threads.c:pool_queue_grow");
+    if (!new_q) iron_oom_abort("iron_threads.c:queue_grow");
 
     /* Copy items from circular buffer to linear new buffer */
-    for (int i = 0; i < pool->queue_count; i++) {
-        new_q[i] = pool->queue[(pool->queue_head + i) % pool->queue_capacity];
+    for (int i = 0; i < q->count; i++) {
+        new_q[i] = q->items[(q->head + i) % q->capacity];
     }
-    free(pool->queue);
-    pool->queue          = new_q;
-    pool->queue_head     = 0;
-    pool->queue_tail     = pool->queue_count;
-    pool->queue_capacity = new_cap;
+    free(q->items);
+    q->items    = new_q;
+    q->head     = 0;
+    q->tail     = q->count;
+    q->capacity = new_cap;
 }
 
-/* Remove an item out of FIFO order while its waiter owns the pool lock. */
-static Iron_WorkItem pool_take_queued_locked(Iron_Pool *pool, int k) {
-    Iron_WorkItem item = pool->queue[(pool->queue_head + k) % pool->queue_capacity];
-    for (int j = k; j < pool->queue_count - 1; j++) {
-        pool->queue[(pool->queue_head + j) % pool->queue_capacity] =
-            pool->queue[(pool->queue_head + j + 1) % pool->queue_capacity];
+/* Room for one more item; returns how many entries went. The entries at
+ * the end of the queue whose task has run go first: a task that starts
+ * another and awaits it leaves one each time. A full queue is swept of all
+ * of them, and grows when half of it or more is still to run, so its size
+ * follows the tasks that wait and not the ones that ran. */
+static int queue_room(JobQueue *q) {
+    int gone = 0;
+    while (q->count > 0) {
+        int last = q->tail == 0 ? q->capacity - 1 : q->tail - 1;
+        if (!pool_item_spent(&q->items[last])) break;
+        handle_entry_gone((Iron_Handle *)q->items[last].arg);
+        gone++;
+        q->tail = last;
+        q->count--;
     }
-    pool->queue_tail = (pool->queue_tail + pool->queue_capacity - 1) % pool->queue_capacity;
-    pool->queue_count--;
+    if (q->count < q->capacity) return gone;
+
+    int kept = 0;
+    for (int i = 0; i < q->count; i++) {
+        Iron_WorkItem item = q->items[(q->head + i) % q->capacity];
+        if (pool_item_spent(&item)) {
+            handle_entry_gone((Iron_Handle *)item.arg);
+            gone++;
+        } else {
+            q->items[(q->head + kept++) % q->capacity] = item;
+        }
+    }
+    q->count = kept;
+    q->tail  = (q->head + kept) % q->capacity;
+    if (kept >= q->capacity / 2) queue_grow(q);
+    return gone;
+}
+
+static void queue_put(JobQueue *q, const Iron_WorkItem *item) {
+    q->items[q->tail] = *item;
+    if (++q->tail == q->capacity) q->tail = 0;
+    q->count++;
+}
+
+static Iron_WorkItem queue_take(JobQueue *q) {
+    Iron_WorkItem item = q->items[q->head];
+    if (++q->head == q->capacity) q->head = 0;
+    q->count--;
+    return item;
+}
+
+/* Remove an item out of FIFO order, for the waiter of its group. */
+static Iron_WorkItem queue_take_at(JobQueue *q, int k) {
+    Iron_WorkItem item = q->items[(q->head + k) % q->capacity];
+    for (int j = k; j < q->count - 1; j++) {
+        q->items[(q->head + j) % q->capacity] = q->items[(q->head + j + 1) % q->capacity];
+    }
+    q->tail = (q->tail + q->capacity - 1) % q->capacity;
+    q->count--;
     return item;
 }
 
@@ -340,40 +391,160 @@ static void pool_item_run(Iron_Pool *pool, Iron_WorkItem *item) {
     else iron_lent_told_free(told);
 }
 
+/* ── The lanes of a fixed pool (#3580) ────────────────────────────────────
+ * Each worker puts the jobs it submits into a lane of its own, so the tasks
+ * of a tree do not meet at one lock. A job is still started before every
+ * job whose submit began after its own had ended:
+ *
+ * - all lanes number their jobs from one counter, under their own lock, and
+ *   publish the number at their head;
+ * - who takes a job reads what all lanes publish and picks the lowest, then
+ *   reads them all again until two readings agree. One reading is not
+ *   enough: a lane it has passed may get a job, and a later lane the next
+ *   one, before it gets there. A job whose submit had ended before that of
+ *   the picked one began is in sight for the whole second reading, or taken.
+ *
+ * The atomics here are sequentially consistent where two threads each write
+ * one word and read the other's (sleeping, the end of the pool). */
+static _Thread_local PoolLane *current_worker_lane;
+
+/* After any change of the queue. Called with the lane's lock held. */
+static void lane_publish(PoolLane *l) {
+    atomic_store_explicit(&l->waiting, l->jobs.count, memory_order_relaxed);
+    uint64_t head = l->jobs.count ? l->jobs.items[l->jobs.head].ticket : NO_JOB;
+    if (atomic_load_explicit(&l->oldest, memory_order_relaxed) != head)
+        atomic_store(&l->oldest, head);
+}
+
+static PoolLane *pool_oldest(Iron_Pool *pool, uint64_t *ticket) {
+    PoolLane *found = NULL;
+    uint64_t low = NO_JOB;
+    int n = atomic_load(&pool->nlisted);
+    for (int i = 0; i < n; i++) {
+        iron_sched_point();
+        uint64_t t = atomic_load(&pool->listed[i]->oldest);
+        if (t < low) {
+            low = t;
+            found = pool->listed[i];
+        }
+    }
+    *ticket = low;
+    return found;
+}
+
+/* Every job that was submitted has ended. The finished ones are read first:
+ * both counts only rise, and no job is finished before it is counted as
+ * submitted, so when the sums agree nothing was left at a moment between
+ * the two readings. */
+static bool pool_all_done(Iron_Pool *pool) {
+    if (!atomic_load(&pool->started)) return true;
+    uint64_t finished = 0, submitted = 0;
+    for (int i = 0; i <= pool->thread_count; i++) {
+        iron_sched_point();
+        finished += atomic_load(&pool->lanes[i].finished);
+    }
+    for (int i = 0; i <= pool->thread_count; i++) {
+        iron_sched_point();
+        submitted += atomic_load(&pool->lanes[i].submitted);
+    }
+    IRON_HB_AFTER(&pool->enders);
+    return finished == submitted;
+}
+
+/* `n` jobs have ended, or their entries are gone (a waiter ran the task).
+ * The last one wakes who waits for all: a waiter raises `enders` before it
+ * counts, so one of the two sees the other. */
+static void pool_jobs_ended(Iron_Pool *pool, PoolLane *l, int n) {
+    IRON_HB_BEFORE(&pool->enders);
+    atomic_fetch_add(&l->finished, (uint64_t)n);
+    iron_sched_point();
+    if (atomic_load(&pool->enders) == 0) return;
+    IRON_MUTEX_LOCK(pool->lock);
+    if (pool_all_done(pool)) IRON_COND_BROADCAST(pool->work_done);
+    IRON_MUTEX_UNLOCK(pool->lock);
+}
+
+/* Takes the job at the head of the only lane that ever had one. An older
+ * job in another lane would have put that lane on the list before the job
+ * at this head was submitted, so the list is read after the head is held. */
+static bool pool_take_only_lane(Iron_Pool *pool, Iron_WorkItem *item) {
+    PoolLane *l = pool->listed[0];
+    if (atomic_load(&l->oldest) == NO_JOB) return false;
+    iron_sched_point();
+    IRON_MUTEX_LOCK(l->lock);
+    bool there = l->jobs.count > 0 && atomic_load(&pool->nlisted) == 1;
+    if (there) {
+        *item = queue_take(&l->jobs);
+        lane_publish(l);
+    }
+    IRON_MUTEX_UNLOCK(l->lock);
+    return there;
+}
+
+/* Takes the oldest job. False: there was none. */
+static bool pool_take(Iron_Pool *pool, Iron_WorkItem *item) {
+    if (atomic_load(&pool->nlisted) == 1 && pool_take_only_lane(pool, item)) return true;
+    uint64_t ticket, again;
+    PoolLane *l = pool_oldest(pool, &ticket);
+    while (l) {
+        PoolLane *l2 = pool_oldest(pool, &again);
+        if (again != ticket) {
+            l = l2;
+            ticket = again;
+            continue;
+        }
+        IRON_MUTEX_LOCK(l->lock);
+        bool there = l->jobs.count > 0 && l->jobs.items[l->jobs.head].ticket == ticket;
+        if (there) {
+            *item = queue_take(&l->jobs);
+            lane_publish(l);
+        }
+        IRON_MUTEX_UNLOCK(l->lock);
+        if (there) return true;
+        l = pool_oldest(pool, &ticket);
+    }
+    return false;
+}
+
 /* Worker thread entry point (fixed-size pools) */
 static void *pool_worker(void *arg) {
-    Iron_Pool *pool = (Iron_Pool *)arg;
+    PoolLane *own = (PoolLane *)arg;
+    Iron_Pool *pool = own->pool;
     current_worker_pool = pool;
+    current_worker_lane = own;
     iron_thread_set_name(pool->name);
 
-    IRON_MUTEX_LOCK(pool->lock);
     for (;;) {
-        if (pool->queue_count == 0) {
-            if (pool->shutdown) break;
+        Iron_WorkItem item;
+        if (!pool_take(pool, &item)) {
             /* A named task leaves its name on the thread. The worker takes
              * the pool's name back before it sleeps, and not between two
              * tasks: a name is a system call. */
-            IRON_MUTEX_UNLOCK(pool->lock);
             iron_thread_set_name(pool->name);
+            uint64_t ticket;
+            bool work = false;
             IRON_MUTEX_LOCK(pool->lock);
-            while (pool->queue_count == 0 && !pool->shutdown) {
-                iron_sched_why("work", NULL);
+            for (;;) {
+                /* (raised before the lanes are read once more: a submit
+                 * puts its job in and then reads this) */
                 pool->idle_threads++;
+                work = pool_oldest(pool, &ticket) != NULL;
+                if (work || pool->shutdown) break;
+                iron_sched_why("work", NULL);
                 IRON_COND_WAIT(pool->work_ready, pool->lock);
                 pool_awake_locked(pool);
             }
+            pool->idle_threads--;
+            IRON_MUTEX_UNLOCK(pool->lock);
+            if (!work) return NULL;
             continue;
         }
 
-        /* Dequeue one item */
-        Iron_WorkItem item = pool->queue[pool->queue_head];
-        if (++pool->queue_head == pool->queue_capacity) pool->queue_head = 0;
-        pool->queue_count--;
         if (item.fn == run_pool_handle && !handle_claim((Iron_Handle *)item.arg)) {
-            pool_item_forget_locked(pool, &item);
+            handle_entry_gone((Iron_Handle *)item.arg);
+            pool_jobs_ended(pool, own, 1);
             continue;
         }
-        IRON_MUTEX_UNLOCK(pool->lock);
 
         /* Execute the work item (a named task renames the thread) */
         if (item.fn != run_pool_handle) iron_thread_set_name(pool->name);
@@ -386,16 +557,14 @@ static void *pool_worker(void *arg) {
             Iron_poolwait_worker_finish(item.wait, NULL, NULL);
         }
 
-        /* Decrement pending and signal barrier and group waiters */
-        IRON_MUTEX_LOCK(pool->lock);
-        pool->pending--;
-        if (item.group) item.group->pending--;
-        if (pool->pending == 0 || item.group) {
+        pool_jobs_ended(pool, own, 1);
+        if (item.group) {
+            IRON_MUTEX_LOCK(pool->lock);
+            item.group->pending--;
             IRON_COND_BROADCAST(pool->work_done);
+            IRON_MUTEX_UNLOCK(pool->lock);
         }
     }
-    IRON_MUTEX_UNLOCK(pool->lock);
-    return NULL;
 }
 
 /* Forward decl: elastic worker + spawn helper (defined below). */
@@ -414,10 +583,6 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
 
     pool->name             = name;
     pool->thread_count     = thread_count;
-    pool->queue_capacity   = 256;
-    pool->queue_head       = 0;
-    pool->queue_tail       = 0;
-    pool->queue_count      = 0;
     pool->pending          = 0;
     pool->shutdown         = false;
     pool->is_elastic       = false;
@@ -430,10 +595,12 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
     pool->running          = NULL;
     pool->last_ticket      = 0;
     pool->lent             = NULL;
+    pool->lanes            = NULL;
+    pool->listed           = NULL;
+    atomic_init(&pool->nlisted, 0);
+    atomic_init(&pool->enders, 0);
 
-    pool->queue = (Iron_WorkItem *)malloc(
-        (size_t)pool->queue_capacity * sizeof(Iron_WorkItem));
-    if (!pool->queue) iron_oom_abort("iron_threads.c:Iron_pool_create queue");
+    memset(&pool->jobs, 0, sizeof pool->jobs);
 
     IRON_MUTEX_INIT(pool->lock);
     IRON_COND_INIT(pool->work_ready);
@@ -443,7 +610,7 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
         (size_t)thread_count * sizeof(iron_thread_t));
     if (!pool->threads) iron_oom_abort("iron_threads.c:Iron_pool_create threads");
 
-    /* The workers start with the first submit (pool_start_locked), so a
+    /* The workers start with the first submit (pool_start), so a
      * program that never uses the pool stays single threaded: cheaper to
      * start, and LLDB on Windows crashes or hangs on `continue` in
      * multithreaded programs (#388). */
@@ -451,18 +618,100 @@ Iron_Pool *Iron_pool_create(const char *name, int thread_count) {
     return pool;
 }
 
-/* Fixed pool: spawn the workers if they have not started. Caller holds
- * pool->lock; a new worker blocks on it until the caller releases it. */
-static void pool_start_locked(Iron_Pool *pool) {
-    if (pool->is_elastic || pool->started) return;
-    for (int i = 0; i < pool->thread_count; i++) {
-        /* A thread the system refuses stops the program with the system's
-         * reason and the pool's name; it used to be reported as out of
-         * memory (#1878). */
-        int rc = IRON_THREAD_CREATE(pool->threads[i], pool_worker, pool);
-        if (rc != 0) iron_thread_start_failed("pool", pool->name, rc);
+/* Fixed pool: make the lanes and spawn the workers, with the first submit. */
+static void pool_start(Iron_Pool *pool) {
+    if (atomic_load_explicit(&pool->started, memory_order_acquire)) return;
+    IRON_MUTEX_LOCK(pool->lock);
+    if (!atomic_load_explicit(&pool->started, memory_order_relaxed)) {
+        size_t n = (size_t)pool->thread_count + 1;
+        pool->lanes = (PoolLane *)iron_mem_alloc_aligned(n * sizeof(PoolLane), IRON_CACHELINE);
+        pool->listed = (PoolLane **)calloc(n, sizeof(PoolLane *));
+        if (!pool->lanes || !pool->listed) iron_oom_abort("iron_threads.c:pool_start lanes");
+        memset(pool->lanes, 0, n * sizeof(PoolLane));
+        for (size_t i = 0; i < n; i++) {
+            PoolLane *l = &pool->lanes[i];
+            IRON_MUTEX_INIT(l->lock);
+            l->pool = pool;
+            atomic_store_explicit(&l->oldest, NO_JOB, memory_order_relaxed);
+        }
+        for (int i = 0; i < pool->thread_count; i++) {
+            /* A thread the system refuses stops the program with the system's
+             * reason and the pool's name; it used to be reported as out of
+             * memory (#1878). */
+            int rc = IRON_THREAD_CREATE(pool->threads[i], pool_worker, &pool->lanes[i + 1]);
+            if (rc != 0) iron_thread_start_failed("pool", pool->name, rc);
+        }
+        atomic_store_explicit(&pool->started, true, memory_order_release);
     }
-    pool->started = true;
+    IRON_MUTEX_UNLOCK(pool->lock);
+}
+
+/* The lane this thread submits to. */
+static PoolLane *pool_own_lane(Iron_Pool *pool) {
+    return current_worker_pool == pool ? current_worker_lane : &pool->lanes[0];
+}
+
+static uint64_t pool_submit_to_lane(Iron_Pool *pool, Iron_WorkItem item) {
+    pool_start(pool);
+    PoolLane *l = pool_own_lane(pool);
+    if (pool_item_counted(pool, item.fn)) task_begin(pool_is_own(pool));
+
+    IRON_MUTEX_LOCK(l->lock);
+    int gone = 0;
+    if (l->listed) {
+        gone = queue_room(&l->jobs);
+    } else {
+        l->listed = true;
+        queue_init(&l->jobs, 64);
+        IRON_MUTEX_LOCK(pool->lock);
+        int n = atomic_load_explicit(&pool->nlisted, memory_order_relaxed);
+        pool->listed[n] = l;
+        atomic_store(&pool->nlisted, n + 1);
+        IRON_MUTEX_UNLOCK(pool->lock);
+    }
+    item.ticket = atomic_fetch_add(&pool->last_ticket, 1) + 1;
+    queue_put(&l->jobs, &item);
+    atomic_fetch_add(&l->submitted, 1);
+    lane_publish(l);
+    IRON_MUTEX_UNLOCK(l->lock);
+
+    if (gone) pool_jobs_ended(pool, l, gone);
+    iron_sched_point();
+    /* (after the job is in sight; a worker that goes to sleep does the
+     * reverse) */
+    if (atomic_load(&pool->idle_threads) > 0) {
+        IRON_MUTEX_LOCK(pool->lock);
+        int queued = 0;
+        for (int i = atomic_load(&pool->nlisted); i-- > 0;)
+            queued += atomic_load_explicit(&pool->listed[i]->waiting, memory_order_relaxed);
+        pool_wake_locked(pool, queued);
+        IRON_MUTEX_UNLOCK(pool->lock);
+    }
+    return item.ticket;
+}
+
+static uint64_t pool_submit_elastic(Iron_Pool *pool, Iron_WorkItem item) {
+    IRON_MUTEX_LOCK(pool->lock);
+    pool->pending -= queue_room(&pool->jobs);
+    item.ticket = ++pool->last_ticket;
+    queue_put(&pool->jobs, &item);
+    pool->pending++;
+    if (item.group) item.group->pending++;
+    if (pool_item_counted(pool, item.fn)) task_begin(pool_is_own(pool));
+
+    /* Spawn a new worker on demand: if more items are queued than workers
+     * parked in the timed wait AND we haven't hit max_threads, spawn now. A
+     * worker that was woken for an earlier item still counts as parked
+     * until it runs, and will take only that one (#3556). */
+    if (pool->jobs.count > pool->idle_threads && pool->thread_count < pool->max_threads)
+        pool_spawn_elastic_worker_locked(pool);
+    pool_wake_locked(pool, pool->jobs.count);
+    IRON_MUTEX_UNLOCK(pool->lock);
+    return item.ticket;
+}
+
+static uint64_t pool_submit_item(Iron_Pool *pool, Iron_WorkItem item) {
+    return pool->is_elastic ? pool_submit_elastic(pool, item) : pool_submit_to_lane(pool, item);
 }
 
 uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
@@ -474,37 +723,7 @@ uint64_t Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg) {
         (void)iron_lent_awaited_take();
         lent = iron_lent_tell();
     }
-
-    IRON_MUTEX_LOCK(pool->lock);
-
-    pool_queue_room_locked(pool);
-
-    pool->queue[pool->queue_tail].fn   = fn;
-    pool->queue[pool->queue_tail].arg  = arg;
-    pool->queue[pool->queue_tail].wait = NULL;
-    pool->queue[pool->queue_tail].group = NULL;
-    pool->queue[pool->queue_tail].lent = lent;
-    uint64_t ticket = ++pool->last_ticket;
-    pool->queue[pool->queue_tail].ticket = ticket;
-    pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
-    pool->queue_count++;
-    pool->pending++;
-    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
-
-    /* Elastic pools spawn a new worker on demand: if more items are queued
-     * than workers parked in the timed wait AND we haven't hit max_threads,
-     * spawn now. A worker that was woken for an earlier item still counts
-     * as parked until it runs, and will take only that one (#3556). */
-    if (pool->is_elastic
-        && pool->queue_count > pool->idle_threads
-        && pool->thread_count < pool->max_threads) {
-        pool_spawn_elastic_worker_locked(pool);
-    }
-
-    pool_start_locked(pool);
-    pool_wake_locked(pool);
-    IRON_MUTEX_UNLOCK(pool->lock);
-    return ticket;
+    return pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .lent = lent});
 }
 
 uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
@@ -513,65 +732,29 @@ uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
                                Iron_PoolWait *wait) {
     iron_elem_pins_share();
     if (!pool || !fn) return 0;
-
-    IRON_MUTEX_LOCK(pool->lock);
-
-    pool_queue_room_locked(pool);
-
-    pool->queue[pool->queue_tail].fn   = fn;
-    pool->queue[pool->queue_tail].arg  = arg;
-    pool->queue[pool->queue_tail].wait = wait;
-    pool->queue[pool->queue_tail].group = NULL;
-    pool->queue[pool->queue_tail].lent = NULL;
-    uint64_t ticket = ++pool->last_ticket;
-    pool->queue[pool->queue_tail].ticket = ticket;
-    pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
-    pool->queue_count++;
-    pool->pending++;
-    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
-
-    if (pool->is_elastic
-        && pool->queue_count > pool->idle_threads
-        && pool->thread_count < pool->max_threads) {
-        pool_spawn_elastic_worker_locked(pool);
-    }
-
-    pool_start_locked(pool);
-    pool_wake_locked(pool);
-    IRON_MUTEX_UNLOCK(pool->lock);
-    return ticket;
+    return pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .wait = wait});
 }
 
 void Iron_pool_submit_group(Iron_Pool *pool, void (*fn)(void *), void *arg,
                             Iron_PoolGroup *group) {
     iron_elem_pins_share();
     if (!pool || !fn) return;
-
-    IRON_MUTEX_LOCK(pool->lock);
-
-    pool_queue_room_locked(pool);
-
-    pool->queue[pool->queue_tail].fn    = fn;
-    pool->queue[pool->queue_tail].arg   = arg;
-    pool->queue[pool->queue_tail].wait  = NULL;
-    pool->queue[pool->queue_tail].group = group;
-    pool->queue[pool->queue_tail].lent  = NULL;
-    pool->queue[pool->queue_tail].ticket = ++pool->last_ticket;
-    pool->queue_tail  = (pool->queue_tail + 1) % pool->queue_capacity;
-    pool->queue_count++;
-    pool->pending++;
-    if (pool_item_counted(pool, fn)) task_begin(pool_is_own(pool));
-    group->pending++;
-
-    if (pool->is_elastic
-        && pool->queue_count > pool->idle_threads
-        && pool->thread_count < pool->max_threads) {
-        pool_spawn_elastic_worker_locked(pool);
+    if (!pool->is_elastic) {
+        IRON_MUTEX_LOCK(pool->lock);
+        group->pending++;
+        IRON_MUTEX_UNLOCK(pool->lock);
     }
+    pool_submit_item(pool, (Iron_WorkItem){.fn = fn, .arg = arg, .group = group});
+}
 
-    pool_start_locked(pool);
-    pool_wake_locked(pool);
-    IRON_MUTEX_UNLOCK(pool->lock);
+/* Takes an item of `group` out of `q`. */
+static bool queue_take_group(JobQueue *q, const Iron_PoolGroup *group, Iron_WorkItem *item) {
+    for (int k = 0; k < q->count; k++) {
+        if (q->items[(q->head + k) % q->capacity].group != group) continue;
+        *item = queue_take_at(q, k);
+        return true;
+    }
+    return false;
 }
 
 /* Wait until every item submitted with `group` has run. The waiter runs
@@ -586,31 +769,37 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
     if (!pool || !group) return;
     IRON_MUTEX_LOCK(pool->lock);
     while (group->pending > 0) {
-        int k = -1;
-        for (int j = 0; j < pool->queue_count; j++) {
-            if (pool->queue[(pool->queue_head + j) % pool->queue_capacity].group == group) {
-                k = j;
-                break;
-            }
+        Iron_WorkItem item;
+        bool found;
+        PoolLane *l = NULL;
+        if (pool->is_elastic) {
+            found = queue_take_group(&pool->jobs, group, &item);
+            if (found) IRON_MUTEX_UNLOCK(pool->lock);
+        } else {
+            /* (submitted by this thread, so in its own lane) */
+            IRON_MUTEX_UNLOCK(pool->lock);
+            l = pool_own_lane(pool);
+            IRON_MUTEX_LOCK(l->lock);
+            found = queue_take_group(&l->jobs, group, &item);
+            if (found) lane_publish(l);
+            IRON_MUTEX_UNLOCK(l->lock);
+            if (!found) IRON_MUTEX_LOCK(pool->lock);
         }
-        if (k < 0) {
+        if (!found) {
             /* every remaining item is running on a worker */
+            if (group->pending == 0) break;
             iron_sched_why("the other turns of a parallel for", NULL);
             IRON_COND_WAIT(pool->work_done, pool->lock);
             continue;
         }
-        Iron_WorkItem item = pool_take_queued_locked(pool, k);
-        IRON_MUTEX_UNLOCK(pool->lock);
 
         item.fn(item.arg);
         if (pool_item_counted(pool, item.fn)) task_end(pool_is_own(pool));
 
+        if (l) pool_jobs_ended(pool, l, 1);
         IRON_MUTEX_LOCK(pool->lock);
-        pool->pending--;
         group->pending--;
-        if (pool->pending == 0) {
-            IRON_COND_BROADCAST(pool->work_done);
-        }
+        if (!l && --pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
 }
@@ -618,10 +807,12 @@ void Iron_pool_group_wait(Iron_Pool *pool, Iron_PoolGroup *group) {
 void Iron_pool_barrier(Iron_Pool *pool) {
     if (!pool) return;
     IRON_MUTEX_LOCK(pool->lock);
-    while (pool->pending > 0) {
+    atomic_fetch_add(&pool->enders, 1);
+    while (pool->is_elastic ? pool->pending > 0 : !pool_all_done(pool)) {
         iron_sched_why("the jobs of the pool", pool->name);
         IRON_COND_WAIT(pool->work_done, pool->lock);
     }
+    atomic_fetch_sub(&pool->enders, 1);
     IRON_MUTEX_UNLOCK(pool->lock);
 }
 
@@ -673,7 +864,15 @@ void Iron_pool_destroy(Iron_Pool *pool) {
     }
 
     free(pool->threads);
-    free(pool->queue);
+    free(pool->jobs.items);
+    if (pool->lanes) {
+        for (int i = 0; i <= pool->thread_count; i++) {
+            free(pool->lanes[i].jobs.items);
+            IRON_MUTEX_DESTROY(pool->lanes[i].lock);
+        }
+        iron_mem_free_aligned(pool->lanes);
+        free(pool->listed);
+    }
     IRON_MUTEX_DESTROY(pool->lock);
     IRON_COND_DESTROY(pool->work_ready);
     IRON_COND_DESTROY(pool->work_done);
@@ -754,7 +953,7 @@ static void *pool_worker_elastic(void *arg) {
         /* Park on work_ready with the idle timeout until work arrives,
          * shutdown is set, or the deadline expires. */
         bool expired = false;
-        while (pool->queue_count == 0 && !pool->shutdown) {
+        while (pool->jobs.count == 0 && !pool->shutdown) {
             pool->idle_threads++;
             iron_sched_why("work", NULL);
             int rc = iron_cond_timedwait_ms(&pool->work_ready,
@@ -773,7 +972,7 @@ static void *pool_worker_elastic(void *arg) {
             /* OK: spurious wake or a signal landed — loop to recheck. */
         }
 
-        if (pool->shutdown && pool->queue_count == 0) {
+        if (pool->shutdown && pool->jobs.count == 0) {
             /* Shutdown is set: leave our slot as-is. Destroy will snapshot
              * the live threads, join us, and zero the slot. We don't need
              * to clear it ourselves here. */
@@ -782,7 +981,7 @@ static void *pool_worker_elastic(void *arg) {
             return NULL;
         }
 
-        if (expired && pool->queue_count == 0) {
+        if (expired && pool->jobs.count == 0) {
             /* Self-retire: NULL our slot and decrement thread_count so the
              * next submit can spawn a replacement without waiting. */
             iron_thread_t self = iron_thread_self();
@@ -813,9 +1012,7 @@ static void *pool_worker_elastic(void *arg) {
         }
 
         /* Dequeue one item */
-        Iron_WorkItem item = pool->queue[pool->queue_head];
-        pool->queue_head = (pool->queue_head + 1) % pool->queue_capacity;
-        pool->queue_count--;
+        Iron_WorkItem item = queue_take(&pool->jobs);
         Iron_PoolRunning run = { item.ticket, false, pool->running };
         pool->running = &run;
 
@@ -867,10 +1064,6 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
 
     pool->name             = name;
     pool->thread_count     = 0;
-    pool->queue_capacity   = 256;
-    pool->queue_head       = 0;
-    pool->queue_tail       = 0;
-    pool->queue_count      = 0;
     pool->pending          = 0;
     pool->shutdown         = false;
     pool->started          = true;
@@ -884,10 +1077,12 @@ Iron_Pool *Iron_elastic_pool_create(const char *name,
     pool->running          = NULL;
     pool->last_ticket      = 0;
     pool->lent             = NULL;
+    pool->lanes            = NULL;
+    pool->listed           = NULL;
+    atomic_init(&pool->nlisted, 0);
+    atomic_init(&pool->enders, 0);
 
-    pool->queue = (Iron_WorkItem *)malloc(
-        (size_t)pool->queue_capacity * sizeof(Iron_WorkItem));
-    if (!pool->queue) iron_oom_abort("iron_threads.c:Iron_elastic_pool_create queue");
+    queue_init(&pool->jobs, 256);
 
     IRON_MUTEX_INIT(pool->lock);
     IRON_COND_INIT(pool->work_ready);
@@ -918,7 +1113,7 @@ bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket) {
         if (pool->pending == 0) IRON_COND_BROADCAST(pool->work_done);
         /* ... and another worker may take its place, now if work waits. */
         pool->thread_count--;
-        if (pool->queue_count > pool->idle_threads && !pool->shutdown)
+        if (pool->jobs.count > pool->idle_threads && !pool->shutdown)
             pool_spawn_elastic_worker_locked(pool);
     }
     IRON_MUTEX_UNLOCK(pool->lock);
