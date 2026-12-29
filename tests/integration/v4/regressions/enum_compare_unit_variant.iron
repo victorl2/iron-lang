@@ -1,0 +1,57 @@
+-- `==` and `!=` with a variant without payload compare the tags: nothing is
+-- built for the variant, no payload is read, and the other operand, read
+-- from a payload the arm of a match lends, is not held for the comparison.
+-- (tests/lir/check_enum_tag_compare.py reads the generated C of `count`.)
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+enum Name {
+    Unknown,
+    Hidden,
+    Known(String, Int),
+}
+
+-- No equality of its own (a list has none): only with such a variant.
+enum Bag {
+    Nothing,
+    Full([Int]),
+}
+
+func grow(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Node(Tree.Empty, Tree.Empty) }
+    return Tree.Node(grow(depth - 1), grow(depth - 1))
+}
+
+func count(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> {
+            if l == Tree.Empty { return 1 }
+            if Tree.Empty != r { return 1 + count(l) + count(r) }
+            return 1 + count(l)
+        }
+    }
+    return 0
+}
+
+func label(n: Name) -> String {
+    if n == Name.Unknown { return "unknown" }
+    if Name.Hidden == n { return "hidden" }
+    if n != Name.Known("ada", 1) { return "someone" }
+    return "ada"
+}
+
+func main() {
+    println("{count(grow(4))} {count(Tree.Empty)} {count(Tree.Node(grow(1), Tree.Empty))}")
+    println("{label(Name.Unknown)} {label(Name.Hidden)} {label(Name.Known("ada", 1))} {label(Name.Known("ada", 2))}")
+    val names = [Name.Hidden, Name.Known("a", 0), Name.Unknown]
+    for n in names {
+        val hidden = n == Name.Hidden
+        println("{hidden} {n != Name.Unknown} {n == n}")
+    }
+    val bag = Bag.Full([1, 2])
+    println("{bag == Bag.Nothing} {bag != Bag.Nothing} {Bag.Nothing == Bag.Nothing}")
+    println("{Name.Unknown == Name.Unknown} {Name.Unknown == Name.Hidden} {grow(2) == grow(2)} {grow(2) == grow(1)}")
+}

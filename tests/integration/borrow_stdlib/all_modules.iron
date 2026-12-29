@@ -11,10 +11,12 @@ import atomic
 import net
 import http
 import websocket
+import testing
 import url
 import decimal
 import compress
 import binary
+import regex
 import json
 import crypto
 import encoding

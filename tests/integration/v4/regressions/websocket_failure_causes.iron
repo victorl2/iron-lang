@@ -63,7 +63,7 @@ func raw_read(s: TcpSocket, timeout: Int) -> String {
 }
 
 func raw_write(s: TcpSocket, data: String) {
-    val sent = TcpSocket.write(s, data, WAIT)
+    val _ = TcpSocket.write(s, data, WAIT)
 }
 
 -- Reads until the blank line that ends an HTTP head.
@@ -269,7 +269,7 @@ val GOOD_UPGRADE = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-V
 -- Answers 400 on a connection that was not upgraded, which is still the
 -- server's, and closes it; the client reads the answer.
 func refuse(connection: HttpConnection) {
-    val sent = HttpConnection.send_response(connection, Http.text_response(400, "no upgrade"), WAIT)
+    val _ = HttpConnection.send_response(connection, Http.text_response(400, "no upgrade"), WAIT)
     HttpConnection.close(connection)
 }
 

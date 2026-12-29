@@ -246,6 +246,12 @@ generic function or object in the stub names it (`StubPrivate` and
 the archive's function, which a library build always keeps and emits with
 external linkage. `tests/integration/stub_private_funcs.sh` runs each shape
 against the same program built from the library's source.
+The copies `iface_defaults.c` makes of an interface's default methods are
+functions of the archive too, so the stub declares them in their object, as it
+does the methods a patch gives an implementor (`stub_emit_object`, #2886): the
+consumer's own pass finds the method there and makes no second copy. It makes
+them for the instances of a generic object, which are its own.
+`tests/integration/stub_iface_defaults.sh` runs them.
 
 The two builds also each emit the types that cross between them. For an
 interface that means its tag enum, its union and its split list
@@ -365,7 +371,7 @@ Emits valid C11 code from the optimized LIR. This is a pure rendering pass with 
 
 1. Include directives (runtime, stdint, stdlib, string, stdio, math, stdlib modules)
 2. Forward declarations (`typedef struct Iron_Foo Iron_Foo;`)
-3. Struct bodies (topologically sorted for inheritance), interface vtable structs
+3. Struct bodies and interface unions, each after what it holds inline. A type reached through a list, a table or a lock only needs a name, and what takes it by size (the functions of a table, an optional of it) is written once its struct is
 4. Enum definitions with explicit values
 5. Function prototypes
 6. Lifted function bodies (lambdas, spawn bodies, parallel-for chunk functions)

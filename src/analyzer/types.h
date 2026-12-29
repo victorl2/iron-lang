@@ -256,6 +256,21 @@ Iron_Type *iron_type_make_array(Iron_Arena *a, Iron_Type *elem, int size, bool i
 void iron_type_track_fixed_arrays(void);
 void iron_type_fixed_arrays_as_bounded(void);
 
+/* The length of a value of type `t` where the backend may write it as a
+ * constant in an index check: N for a [T; N] of numbers or Bools, else -1.
+ *
+ * The representation has a length field that always holds N, but the C
+ * compiler sees only a field that was loaded from somewhere, so the check
+ * stayed in every loop. Numbers and Bools only: their storage is N plain
+ * values from the start, so an index below N reads the array whatever the
+ * field says, and there is no empty state to notice (an array whose elements
+ * own something can be left without them).
+ *
+ * -1 as well when the program also has a [T; <=N] of the same T and N: the
+ * two have one representation and one C name, and an instance of a generic
+ * type made for one may serve the other. */
+int iron_type_fixed_len(const Iron_Type *t);
+
 /* iron_type_to_string as the checker saw the type: a [T; N] that the backend
  * turned into [T; <=N] is spelled `[T; N]` again, at any depth. A library stub
  * names types for a consumer's checker, to which the two are different types. */
@@ -373,12 +388,18 @@ bool iron_type_stores_optional(const Iron_Type *t);
  * pointers to the elements the vector no longer has (#2848) and into the
  * value the optional no longer holds (#2995). Unknown types say yes. */
 bool iron_type_stores_emptied(const Iron_Type *t);
+/* The same of a bounded vector alone: a view of one ends when a shorter one
+ * takes its place (#3167). */
+bool iron_type_stores_bounded(const Iron_Type *t);
 /* Whether the bytes of a value of type `t` include a place that generated
  * code may hold by its address (iron_match_hold): an interface value or
  * an enum with payloads, kept as above. An operation that moves such
  * bytes tells the holds (#2045). */
 bool iron_type_stores_held_place(const Iron_Type *t);
-/* As above, and also inside a list, a map or a set: a copy
+/* Has a value of type `t` a `shared` handle in its own bytes? (An element
+ * of a list, a map or a set lies elsewhere.) */
+bool iron_type_has_inline_handle(const Iron_Type *t);
+/* As iron_type_holds_interface, and also inside a list, a map or a set: a copy
  * of `t` would copy an interface value (#1523). */
 bool iron_type_held_interface(const Iron_Type *t);
 /* Whether a value of this type can hold a view of, or a pointer into,
@@ -435,6 +456,11 @@ const Iron_Type *iron_type_held_nocopy_part(const Iron_Type *t);
  * the whole value, made element by element and field by field, would copy
  * (the env of a closure or a task, #2400). */
 const Iron_Type *iron_type_kept_nocopy_part(const Iron_Type *t);
+/* The type `Arena` when `t` is an arena or an optional of one, or NULL. The
+ * object that holds one in a field owns it (#1872): the object counts as
+ * one with a nocopy part, and the arena is not copied into or out of the
+ * field (list_ownership.c). */
+const Iron_Type *iron_type_arena(const Iron_Type *t);
 /* The name of a library type whose C type the runtime declares. */
 bool iron_type_name_is_runtime_provided(const char *name);
 /* A growable list whose type says that it keeps its elements in columns:

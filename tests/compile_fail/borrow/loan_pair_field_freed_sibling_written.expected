@@ -1,0 +1,1 @@
+error[E0376]: `pair.a` is used after `first`, which it borrows from, was freed

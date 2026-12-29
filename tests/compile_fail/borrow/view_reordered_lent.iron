@@ -1,0 +1,14 @@
+-- B3 (#3081): an element is lent to a function that returns a view of its
+-- text, and the function reverses the list first: the view is of the bytes of
+-- another element.
+func s(i: Int) -> String { return "s{i}" }
+var g: [String] = [s(1), s(2), s(3)]
+func text_of(t: String) -> View[UInt8] {
+    g.reverse()
+    return t.bytes()
+}
+//iron:borrow
+func main() {
+    val v = text_of(g[0])
+    println("{v[1]}")
+}
