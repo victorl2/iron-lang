@@ -262,11 +262,7 @@ void test_v94_pub_stubs_skips_private_decls(void) {
     free(out);
 }
 
-void test_v94_pub_stubs_skips_patch_object(void) {
-    /* Use Vec3 (custom user type) since patching String would trip the
-     * receiver-tier gate (E0236) at parse time. The stub generator's
-     * is_patch / is_patch_member filters operate purely on AST shape and
-     * are unaffected by the choice of patched type. */
+void test_pub_stubs_fold_patches_into_own_objects(void) {
     const char *src =
         "pub object Vec3 {\n"
         "    var x: Int\n"
@@ -278,16 +274,16 @@ void test_v94_pub_stubs_skips_patch_object(void) {
         "}\n"
         "pub patch object Vec3 {\n"
         "    pub func magnitude() -> Int { return 0 }\n"
+        "}\n"
+        "patch object String {\n"
+        "    pub readonly func foreign_method() -> Int { return 0 }\n"
         "}\n";
     int n = -1;
     char *out = capture_stub(src, "mylib", "0.1.0", &n);
     TEST_ASSERT_NOT_NULL(out);
-    /* Stub must not contain `magnitude` (patch method) or any patch-object header. */
-    TEST_ASSERT_NULL_MESSAGE(strstr(out, "magnitude"),
-                             "patch method 'magnitude' leaked into stub");
-    TEST_ASSERT_NULL_MESSAGE(strstr(out, "pub patch object"),
-                             "patch header leaked into stub");
-    /* The non-patch `pub object Vec3` MUST still appear (only the patch surface is suppressed). */
+    TEST_ASSERT_NOT_NULL(strstr(out, "pub func magnitude("));
+    TEST_ASSERT_NULL(strstr(out, "foreign_method"));
+    TEST_ASSERT_NULL(strstr(out, "patch object"));
     TEST_ASSERT_NOT_NULL(strstr(out, "pub object Vec3"));
     free(out);
 }
@@ -663,7 +659,7 @@ int main(void) {
     RUN_TEST(test_v94_pub_stubs_empty_program);
     RUN_TEST(test_v94_pub_stubs_alphabetic_funcs);
     RUN_TEST(test_v94_pub_stubs_skips_private_decls);
-    RUN_TEST(test_v94_pub_stubs_skips_patch_object);
+    RUN_TEST(test_pub_stubs_fold_patches_into_own_objects);
     RUN_TEST(test_v94_pub_stubs_groups_methods_under_owner);
     RUN_TEST(test_v94_pub_stubs_preserve_api_modifiers);
     RUN_TEST(test_v94_pub_stubs_round_trip);
