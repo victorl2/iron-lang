@@ -4645,6 +4645,12 @@ if(UNIX)
             ${CMAKE_SOURCE_DIR})
     set_tests_properties(test_fixture_tmp_paths PROPERTIES
         LABELS "unit;ci" TIMEOUT 60)
+    # The source lists of the runtime bundles name files that exist (#3710).
+    add_test(NAME test_rt_bundle_sources
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/ci/test_rt_bundle_sources.py)
+    set_tests_properties(test_rt_bundle_sources PROPERTIES
+        LABELS "unit;ci" TIMEOUT 60)
     add_test(NAME test_node_import_paths
         COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/tests/ci/test_node_import_paths.py
