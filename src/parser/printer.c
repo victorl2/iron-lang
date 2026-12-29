@@ -1896,6 +1896,8 @@ static void stub_emit_object_as(FILE *out, Iron_ObjectDecl *od, Iron_Program *pr
         stub_emit_object_method(out, od, methods[mi]);
     }
     free(methods);
+    /* (An object with a `var` field has to have an `init`, E0264.) */
+    if (fields_only) fputs("    init() {\n    }\n", out);
 
     fprintf(out, "}\n\n");
 }
@@ -1978,7 +1980,7 @@ typedef struct {
     int         rank;    /* 0 enum, 1 interface, 2 object, 3 function, 4 global */
     int         index;   /* binding of a destructuring, as in StubGlobal */
     bool        taken;
-    bool        late;    /* a type only the late lines name (Iron_StubBorrow) */
+    bool        late;    /* only the late lines name it (Iron_StubBorrow.late) */
     char       *text;    /* what the stub prints for it, once taken */
     size_t      len;
 } StubPrivate;
@@ -2073,7 +2075,8 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len, bo
         if (strncmp(p->name, name, len) != 0 || p->name[len] != '\0') break;
         if (p->taken || ((p->rank == 4) != global) || (ps->types_only && p->rank == 3)) continue;
         p->taken = true;
-        p->late = ps->late && p->rank < 3;
+        /* (A constant that gives the size of an array is one of them.) */
+        p->late = ps->late && (p->rank < 3 || (p->rank == 4 && ps->types_only));
         if (ps->qlen == ps->qcap) {
             ps->qcap = ps->qcap ? ps->qcap * 2 : 8;
             ps->queue = (size_t *)realloc(ps->queue, ps->qcap * sizeof(*ps->queue));
@@ -2613,7 +2616,7 @@ static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
         for (size_t i = 0; i < ps.count; i++) {
             StubPrivate *p = &ps.items[i];
             if (p->rank != rank || !(p->taken || all)) continue;
-            if (rank == 4 && globals) arrput(*globals, p->name);
+            if (rank == 4 && globals && (!p->late || all)) arrput(*globals, p->name);
             if (p->text && p->late && !all) stub_write_late(out, p->text, p->len);
             else if (p->text && !again) fwrite(p->text, 1, p->len, out);
             else stub_emit_private(out, p, prog);

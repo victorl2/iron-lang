@@ -294,6 +294,44 @@ func main() {
     println("{await t} {Pair(3).x} {helper()}")
 }
 ''', 'E0379', '1 3 4'),
+    'array_size': ('''val SIZE = 3
+object Grid {
+    var g: [Int; SIZE]
+    var a: shared Acc
+    init(a: shared Acc) {
+        self.a = a
+        self.g = [7, 8, 9]
+    }
+}
+pub func mk(a: shared Acc) -> func() -> Int {
+    val o = shared Grid(a)
+    return func() -> Int {
+        o.a.v += 1
+        return o.g[SIZE - 1]
+    }
+}
+''', '''val SIZE = 9
+object Grid { val x: Int }
+func main() {
+    val c = shared Acc(0)
+    val g = mk(c)
+    val t = spawn("t") { return see(c) }
+    for i in range(2000) { g() }
+    println("{await t} {g()} {SIZE} {Grid(3).x}")
+}
+''', 'E0379', '1 9 9 3'),
+    'generic_object_var': ('''object Pair[T] {
+    var a: T
+    init(a: T) { self.a = a }
+    readonly func get() -> Int { return helper() }
+}
+func helper() -> Int { return 6 }
+val kept = shared Pair[func(Int) -> Void](func(n: Int) {})
+pub func hits() -> Int { return kept.get() }
+''', '''object Pair { val x: Int }
+func helper() -> Int { return 4 }
+func main() { println("{hits()} {Pair(3).x} {helper()}") }
+''', 'ok', '6 3 4'),
     'generic_enum': ('''enum Op[T] { Has(T), No }
 pub func mk(a: shared Acc) -> func() -> Void {
     val e: Op[shared Acc] = Op.Has(a)
