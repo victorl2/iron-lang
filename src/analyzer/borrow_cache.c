@@ -853,6 +853,12 @@ static uint64_t type_sig(Iron_BorrowKeys *k, const Iron_Type *t, int depth) {
 
 /* A take: its place as a path of fields and one index, which is a literal
  * or a slot. */
+static uint64_t ways_sig(uint64_t h, const Iron_BorrowWays *w) {
+    h = mix(h, (uint64_t)w->count);
+    for (int i = 0; i < w->count; i++) h = mix_str(h, w->list[i]);
+    return h;
+}
+
 static uint64_t take_sig(uint64_t h, const Iron_BorrowTake *t) {
     h = mix(h, (uint64_t)t->slot);
     h = mix(h, (uint64_t)(t->index_slot + 1));
@@ -915,8 +921,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
-        h = mix(h, (uint64_t)p->shared_read_count);
-        for (int k = 0; k < p->shared_read_count; k++) h = mix_str(h, p->shared_reads[k]);
+        h = ways_sig(h, &p->reads);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -950,6 +955,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
+    }
+    h = mix(h, (uint64_t)s->through_global_count);
+    for (int i = 0; i < s->through_global_count; i++) {
+        h = mix_str(h, s->through_globals[i].name);
+        h = mix(h, s->through_globals[i].decl ? 1u : 0u);
+        h = ways_sig(h, &s->through_globals[i].reads);
     }
     return h;
 }

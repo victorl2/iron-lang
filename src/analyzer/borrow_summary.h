@@ -54,6 +54,16 @@ typedef enum {
 #define IRON_BORROW_READ_STEPS 4
 #define IRON_BORROW_READ_MAX   8
 
+/* The objects behind `shared` handles that a function may read, each by the
+ * way from a value to the handle (#3852): `` for the handle it is, `m`,
+ * `book.levels`, `xs.[]` for one in it. `m.*` is any handle at the end of
+ * the way or beneath, `m.*Cell` one of those to an object of that name.
+ * Sorted, none covered by another. */
+typedef struct {
+    const char *const *list;
+    int                count;
+} Iron_BorrowWays;
+
 typedef struct Iron_BorrowParamSummary {
     const char *name;         /* `self` for the receiver */
     bool        to_result;
@@ -109,14 +119,10 @@ typedef struct Iron_BorrowParamSummary {
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
-    /* The objects behind `shared` handles that may be read, each by the
-     * way from the parameter to the handle: `` for the handle it is,
-     * `m`, `book.levels`, `xs.[]` for one in it, and `m.*` or `*` for any
-     * at the end of the way or beneath (#3852, borrow_handles.c). Sorted,
-     * none covered by another. The thread rule's alone. In the hint syntax
-     * `reads-shared(a)` and `reads-within(a.m)`. */
-    const char *const *shared_reads;
-    int         shared_read_count;
+    /* What is read through the handles in it (borrow_handles.c). The thread
+     * rule's alone. In the hint syntax `reads-shared(a)` for the handle it
+     * is and `reads-within(a.m)` for one in it. */
+    Iron_BorrowWays reads;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -154,6 +160,8 @@ typedef struct Iron_BorrowGlobal {
     bool             renamed;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
+    /* In `through_globals`: the objects read through its handles. */
+    Iron_BorrowWays  reads;
 } Iron_BorrowGlobal;
 
 typedef enum { IRON_TASK_TYPE, IRON_TASK_FIELD, IRON_TASK_INTERFACE } Iron_TaskFactKind;
@@ -212,6 +220,12 @@ typedef struct Iron_BorrowSummary {
      * `globals(o: g)` for the first and `globals(h: g)` for the others. */
     const Iron_BorrowGlobal *handed_globals;
     int                      handed_global_count;
+    /* Globals through a handle of which an object is read, by the function
+     * or what it calls: the object may have another name, which a write of
+     * it by another function has (#3852). The thread rule's alone. In the
+     * hint syntax `globals(t: g g.m)`. */
+    const Iron_BorrowGlobal *through_globals;
+    int                      through_global_count;
     /* It may read, or write, mutable globals the summary cannot name: what
      * `globals(r)`, `globals(w)` and `globals(rw)` declare, handed up to
      * every caller. */
@@ -335,8 +349,11 @@ int iron_borrow_summary_slot(const Iron_BorrowSummary *s, const Iron_Node *calle
  * is out of range. Never NULL. */
 const Iron_BorrowParamSummary *iron_borrow_summary_param(const Iron_BorrowSummary *s, int slot);
 
-/* Adds a way to `shared_reads`; false when it is covered already. */
-bool iron_borrow_summary_add_read(Iron_BorrowParamSummary *p, const char *way, Iron_Arena *arena);
+/* Adds a way; false when it is covered already. */
+bool iron_borrow_ways_add(Iron_BorrowWays *ways, const char *way, Iron_Arena *arena);
+/* The same of a global (`through_globals`). */
+bool iron_borrow_summary_read_through(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
+                                      const char *way, Iron_Arena *arena);
 
 /* May the loans of slot `from` end up in something reached from slot `to`? */
 bool iron_borrow_summary_flows(const Iron_BorrowSummary *s, int from, int to);

@@ -78,9 +78,9 @@
  * it is given: a call of it is accepted, as it was.
  *
  * Format 17 adds what a function reads through them (#3852):
- * `reads-shared(a)`, `reads-within(a.m)`. In a stub of an older format it
- * says nothing of that, and a call of it is accepted, as it was. (14 to 16
- * are those of other changes.) */
+ * `reads-shared(a)`, `reads-within(a.m)`, `globals(t: g g.m)`. In a stub of
+ * an older format it says nothing of that, and a call of it is accepted, as
+ * it was. (14 to 16 are those of other changes.) */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 

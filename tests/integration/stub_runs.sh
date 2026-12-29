@@ -195,7 +195,8 @@ expect_line 'pub func invoke(f: func() -> Void) {' '//iron:summary calls(f)'
 expect_line 'pub func invoke2(f: func() -> Void) {' '//iron:summary calls(f)'
 expect_line 'pub func maybe(f: func() -> Void, yes: Bool) {' '//iron:summary calls(f)'
 expect_line 'pub func invoke_keep(f: func() -> Void) {' 'calls(f)'
-expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary calls(f)'
+# A type that implements Runner may be in the program that uses the library.
+expect_line 'pub func via_iface(r: Runner, f: func() -> Void) {' '//iron:summary reads-within(r.*), calls(f)'
 expect_line '    pub func run(f: func() -> Void) {' '//iron:summary calls(f)'
 grep -B4 -F 'pub func keep_only(f: func() -> Void) {' "${STUB}" | grep -q 'calls(f)' &&
     fail "keep_only states calls(f)"

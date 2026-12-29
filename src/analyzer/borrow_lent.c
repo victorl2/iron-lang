@@ -1148,63 +1148,65 @@ static void objects_in(Lent *c, const Iron_Type *t, Iron_TypeSeen *seen, const I
     }
 }
 
-/* The objects a callee reads on the way `way` from a value of type `t`
- * (`shared_reads`). A step the types do not show is any. */
+/* The objects read on the way `way` from a value of type `t`: the one at
+ * its end, or, where the types do not show each step, any beneath the
+ * last that they do. */
 static void objects_on(Lent *c, const Iron_Type *t, const char *way, const Iron_Type ***out) {
-    for (;;) {
-        size_t n = strcspn(way, ".");
-        const Iron_Type *in = t, *next = NULL;
-        if (n == 0) {
-            if (is_shared(t)) {
-                object_read(t, out);
-                return;
-            }
-        } else {
-            while (is_shared(in) || is_pointer(in)) in = behind(in);
-            in = bare(in);
-        }
-        if (n == 2 && strncmp(way, IRON_BORROW_READ_ITEM, 2) == 0) {
-            next = in && in->kind == IRON_TYPE_ARRAY ? in->array.elem : in && in->kind == IRON_TYPE_VIEW ? in->view.elem : NULL;
-        } else if (n && *way != '*' && in && in->kind == IRON_TYPE_OBJECT && in->object.decl && !in->object.elem &&
-                   !in->object.elem2) {
-            const Iron_ObjectDecl *od = in->object.decl;
-            for (int i = 0; i < od->field_count && !next; i++) {
-                const char *name = ((const Iron_Field *)od->fields[i])->name;
-                if (name && strlen(name) == n && strncmp(name, way, n) == 0) next = field_type(od->fields[i]);
-            }
-        }
-        if (!next || (bare(next) && bare(next)->kind == IRON_TYPE_GENERIC_PARAM)) {
-            Iron_TypeSeen seen;
-            iron_seen_init(&seen);
-            objects_in(c, t, &seen, out, 0);
-            iron_seen_free(&seen);
-            return;
-        }
-        t = next;
-        way += n;
-        if (*way == '.') way++;
+    const char *star = strchr(way, '*');
+    const Iron_Type *to = star ? NULL : iron_borrow_way_type(t, way);
+    if (is_shared(to)) {
+        object_read(to, out);
+        return;
     }
+    const char *name = star ? star + 1 : "";
+    char steps[256];
+    size_t n = star && star > way ? (size_t)(star - way - 1) : 0;
+    if (n && n < sizeof(steps)) {
+        memcpy(steps, way, n);
+        steps[n] = '\0';
+        const Iron_Type *from = iron_borrow_way_type(t, steps);
+        if (from) t = from;
+    }
+    const Iron_Type **all = NULL;
+    Iron_TypeSeen seen;
+    iron_seen_init(&seen);
+    objects_in(c, t, &seen, &all, 0);
+    iron_seen_free(&seen);
+    for (ptrdiff_t i = 0; i < arrlen(all); i++) {
+        const char *called = iron_borrow_object_name(all[i]);
+        if (!*name || !*called || strcmp(name, called) == 0) arrput(*out, all[i]);
+    }
+    arrfree(all);
+}
+
+/* Reads of the objects on the way `way` from a value of type `t`. `at`: the
+ * binding or the global it is the value of. */
+static void read_on(Doing *d, const Iron_Type *t, const char *way, Place at) {
+    const Iron_Type **objects = NULL;
+    objects_on(d->c, t, way, &objects);
+    for (ptrdiff_t k = 0; k < arrlen(objects); k++) {
+        Place p = at;
+        p.root = ROOT_SHARED;
+        p.type = objects[k];
+        p.id = objects[k]->kind == IRON_TYPE_OBJECT ? objects[k]->object.decl : NULL;
+        p.open = p.by_pointer = p.by_handle = true;
+        add_use(d, p, false, false);
+    }
+    arrfree(objects);
 }
 
 /* What the call reads through the handles in what it is given. A handle
  * that is itself the receiver or an argument is a use of its own. */
 static void use_reads(Doing *d, const Iron_Node *call) {
     Iron_BorrowCallRead *reads = NULL;
-    iron_borrow_call_reads(d->c->summaries, call, &reads);
+    iron_borrow_call_reads(d->c->summaries, call, d->c->arena, &reads);
     for (ptrdiff_t i = 0; i < arrlen(reads); i++) {
         if (!*reads[i].way) continue;
-        const Iron_Type **objects = NULL;
-        objects_on(d->c, type_of(reads[i].value), reads[i].way, &objects);
         const Iron_Ident *id = root_ident(reads[i].value);
         d->text = id ? id->name : "a value it is given";
-        for (ptrdiff_t k = 0; k < arrlen(objects); k++)
-            add_use(d, (Place){ .root = ROOT_SHARED, .name = d->text, .type = objects[k],
-                                .id = objects[k]->kind == IRON_TYPE_OBJECT ? objects[k]->object.decl : NULL,
-                                .open = true, .by_pointer = true, .by_handle = true,
-                                .base = id ? id->resolved_sym : NULL },
-                    false, false);
+        read_on(d, type_of(reads[i].value), reads[i].way,
+                (Place){ .name = d->text, .base = id ? id->resolved_sym : NULL });
         d->text = NULL;
-        arrfree(objects);
     }
     arrfree(reads);
 }
@@ -1233,6 +1235,13 @@ static void use_globals(Doing *d, const Iron_BorrowSummary *s) {
                         true, false);
             arrfree(objects);
         }
+    }
+    /* The object a global shares has other names. */
+    for (int i = 0; i < s->through_global_count; i++) {
+        const Iron_BorrowGlobal *g = &s->through_globals[i];
+        for (int k = 0; g->decl && k < g->reads.count; k++)
+            read_on(d, iron_borrow_global_type(g->decl, g->name), g->reads.list[k],
+                    (Place){ .name = g->name, .global = *g->reads.list[k] ? NULL : g->decl });
     }
     if (s->writes_globals) add_use(d, (Place){ .root = ROOT_ANY, .name = "a global" }, true, false);
 }
@@ -1804,6 +1813,13 @@ static bool other_object(Lent *c, const Place *a, const Place *b) {
     return (b->fresh && makes_its_object(c, a, false)) || sole_handle(c, a);
 }
 
+/* Two globals, each declared with an object it makes: two objects, under
+ * whatever names. */
+static bool two_made(Lent *c, const Place *a, const Place *b) {
+    return a->global && b->global && global_of(a) != global_of(b) && makes_its_object(c, a, false) &&
+           makes_its_object(c, b, false);
+}
+
 static bool one_root(Lent *c, const Place *a, const Place *b) {
     if (a->root == ROOT_LOST || b->root == ROOT_LOST) return true;
     if (a->root == ROOT_ANY && b->root == ROOT_ANY) return true;
@@ -1812,7 +1828,8 @@ static bool one_root(Lent *c, const Place *a, const Place *b) {
     if (a->root != b->root) return false;
     if (a->root == ROOT_SHARED)
         return (a->type && b->type ? same_type(a->type, b->type) : a->id == b->id) &&
-               !(a->fresh && b->fresh && a->fresh != b->fresh) && !other_object(c, a, b) && !other_object(c, b, a);
+               !(a->fresh && b->fresh && a->fresh != b->fresh) && !other_object(c, a, b) && !other_object(c, b, a) &&
+               !two_made(c, a, b);
     if (a->root == ROOT_GLOBAL && a->id == b->id) return strcmp(a->name, b->name) == 0;
     return a->root != ROOT_CALLS && a->id == b->id;
 }

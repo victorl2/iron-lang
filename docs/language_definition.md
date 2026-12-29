@@ -10099,8 +10099,10 @@ given, and the caller is checked against that:
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
+| `reads-shared(a)`, `reads-within(a.m)` | it may read the object the handle `a` shares, or the one of the handle found in `a` on the way `m`: fields and `[]`, `*` for any beneath, `*Cell` for any beneath to a `Cell` (6.9.8) |
 | `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
 | `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
+| `globals(t: g g.m)` | it may read the object a handle in the global `g` leads to, on the ways named, as for `reads-within` |
 | `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
 <!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |

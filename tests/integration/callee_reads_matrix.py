@@ -144,6 +144,21 @@ MAIN = """func main() {
 }
 """
 ELEMENTS = LINKS + "func look(c: shared Cell) -> Int { return c.n }\nfunc one(c: shared Cell) -> Int { return 1 }\n"
+GLOBALS = """object Cell {
+    var n: Int
+    init() { self.n = 0 }
+}
+object Lim { val max: Int }
+object Pair {
+    val c: shared Cell
+    val l: shared Lim
+    readonly func cell() -> shared Cell { return self.c }
+    readonly func lim() -> shared Lim { return self.l }
+}
+val G = shared Cell()
+func change() { for i in range(4) { G.n = i } }
+"""
+PAIR = MAIN.replace("%s", "val v = Pair(G, shared Lim(3))", 1)
 ALONE = {
     "chain_method": (True, LINKS + MAIN % ("val v = Link(shared Cell(), shared Link(G, null))", "v.sum()")),
     "chain_loop":   (True, LINKS + MAIN % ("val v = Link(shared Cell(), shared Link(G, null))", "v.walk()")),
@@ -171,6 +186,28 @@ object View2 {
 val G = shared Name("a name")
 func change() { for i in range(4) { G.s = "a value long enough for the heap {i}" } }
 """ + MAIN % ("val v = View2(G)", "v.ok()")),
+    # A function reads through a handle that a global holds, or that is the
+    # object of another global.
+    "global_field":   (True, GLOBALS + "val B = Pair(G, shared Lim(3))\nfunc rd() -> Int { return B.c.n }\n" + MAIN % ("val v = 1", "rd()")),
+    "global_list":    (True, GLOBALS + "val B = [G]\nfunc rd() -> Int {\n    val c = B[0]\n    return c.n\n}\n" + MAIN % ("val v = 1", "rd()")),
+    "global_given":   (True, GLOBALS + "val B = Pair(G, shared Lim(3))\nfunc inner(p: Pair) -> Int { return p.c.n }\nfunc rd() -> Int { return inner(B) }\n"
+                       + MAIN % ("val v = 1", "rd()")),
+    "global_alias":   (True, GLOBALS + "val B = G\nfunc rd() -> Int { return B.n }\n" + MAIN % ("val v = 1", "rd()")),
+    "global_unread":  (False, GLOBALS + "val B = Pair(G, shared Lim(3))\nfunc rd() -> Int { return B.l.max }\n" + MAIN % ("val v = 1", "rd()")),
+    "global_other":   (False, GLOBALS.replace("{ for i in range(4) { G.n = i } }", "{\n    val z = G\n    for i in range(4) { z.n = i }\n}")
+                       + "val B = shared Cell()\nfunc rd() -> Int { return B.n }\n" + MAIN % ("val v = 1", "rd()")),
+    # The way to the handle is lost, the object it is of is not.
+    "getter":         (False, GLOBALS + "func rd(p: Pair) -> Int { return p.lim().max }\n" + PAIR % "rd(v)"),
+    "getter_race":    (True, GLOBALS + "func rd(p: Pair) -> Int { return p.cell().n }\n" + PAIR % "rd(v)"),
+    "handed_back":    (False, GLOBALS + "func same(p: Pair) -> Pair { return p }\nfunc rd(p: Pair) -> Int { return same(p).l.max }\n" + PAIR % "rd(v)"),
+    "in_a_tuple":     (False, GLOBALS + "func rd(p: Pair) -> Int {\n    val y = (p, 1)\n    val (a, b) = y\n    return a.l.max\n}\n" + PAIR % "rd(v)"),
+    "in_a_tuple_race": (True, GLOBALS + "func rd(p: Pair) -> Int {\n    val y = (p, 1)\n    val (a, b) = y\n    return a.c.n\n}\n" + PAIR % "rd(v)"),
+    "mapped_part":    (False, GLOBALS + "func top(p: Pair) -> Int { return p.l.max }\n" + MAIN % ("val v = [Pair(G, shared Lim(3))]", "v.map(top)[0]")),
+    # An interface whose every method is in view, and one step past those kept.
+    "far":            (True, GLOBALS + "object A1 { val p: Pair }\nobject A2 { val a: A1 }\nobject A3 { val a: A2 }\nobject A4 { val a: A3 }\n"
+                       "func rd(x: A4) -> Int { return x.a.a.a.p.c.n }\n" + MAIN % ("val v = A4(A3(A2(A1(Pair(G, shared Lim(3))))))", "rd(v)")),
+    "far_unread":     (False, GLOBALS + "object A1 { val p: Pair }\nobject A2 { val a: A1 }\nobject A3 { val a: A2 }\nobject A4 { val a: A3 }\n"
+                       "func rd(x: A4) -> Int { return x.a.a.a.p.l.max }\n" + MAIN % ("val v = A4(A3(A2(A1(Pair(G, shared Lim(3))))))", "rd(v)")),
     # Only the global has a handle to its object.
     "made_here":    (False, ELEMENTS + MAIN % ("val v = Link(shared Cell(), null)", "v.sum()")),
     "size_only":    (False, ELEMENTS + "func size[U](xs: [U]) -> Int { return xs.len() }\n"
