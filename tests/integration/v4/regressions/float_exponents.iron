@@ -1,0 +1,12 @@
+-- A decimal with an exponent is a Float even without a point (#2225).
+func half(x: Float) -> Float {
+    return x / 2.0
+}
+
+func main() {
+    val tiny = 1e-9
+    val large = 2.5E+10
+    val whole = 3e0
+    println("{tiny} {large} {half(whole)}")
+    println("{1e21} {5e-324} {-25E-1} {1.2e2 + 3e+0}")
+}

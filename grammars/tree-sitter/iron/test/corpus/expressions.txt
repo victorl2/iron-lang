@@ -323,3 +323,30 @@ func f() -> Result[Int, E] {
             object: (identifier)
             property: (identifier))
           (identifier))))))
+
+==========
+decimal exponents with and without a fraction
+==========
+
+func main() {
+    val a = 1e-9
+    val b = 2.5E+10
+    val c = 3e0
+}
+
+---
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (val_declaration
+        binding: (identifier)
+        value: (float_literal))
+      (val_declaration
+        binding: (identifier)
+        value: (float_literal))
+      (val_declaration
+        binding: (identifier)
+        value: (float_literal)))))

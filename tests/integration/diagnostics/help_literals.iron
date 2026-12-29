@@ -4,11 +4,11 @@ func pair() -> (Int, Int) {
 }
 
 func main() {
-    val big = 1e20
-    val small = 2.5E-3
+    val big = 1e
+    val small = 2.5E-
     val t = pair()
     println("{t.0}")
-    println("{3e2}")
+    println("{3e+}")
     var c = 0
     for i in 0..3 {
         c += i

@@ -1,7 +1,7 @@
 # Phase 6 Plan 06-01 Task 2 (EXT-01, EXT-03, D-02, D-14): CTest wiring for
 # grammar invariants — TextMate ReDoS lint + snapshot corpus. The two
-# keyword-drift tests live in the root CMakeLists.txt (they only need
-# `cmake -E compare_files`; no Node tooling required). This file is
+# keyword-drift tests live in the root CMakeLists.txt (no Node tooling
+# required). This file is
 # gated on `npm` + `node` availability — missing tooling produces SKIP
 # shim tests rather than configure-time failures, so the grammar CI gate
 # degrades gracefully on hosts without Node.

@@ -5089,6 +5089,8 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
       if (lookahead == '.') ADVANCE(18);
       if (lookahead == 'B' ||
           lookahead == 'b') ADVANCE(17);
+      if (lookahead == 'E' ||
+          lookahead == 'e') ADVANCE(16);
       if (lookahead == 'X' ||
           lookahead == 'x') ADVANCE(21);
       if (('0' <= lookahead && lookahead <= '9')) ADVANCE(68);
@@ -5096,6 +5098,8 @@ static bool ts_lex(TSLexer *lexer, TSStateId state) {
     case 68:
       ACCEPT_TOKEN(sym_integer_literal);
       if (lookahead == '.') ADVANCE(18);
+      if (lookahead == 'E' ||
+          lookahead == 'e') ADVANCE(16);
       if (('0' <= lookahead && lookahead <= '9')) ADVANCE(68);
       END_STATE();
     case 69:
