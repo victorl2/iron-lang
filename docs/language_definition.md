@@ -14909,7 +14909,47 @@ after the last.
   `column` from 1.
 
 `Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
-the number of records.
+the number of records. `r.count()` is the number of those that are left in a
+reader.
+
+**Every field in one go.** `r.fold(sink)` reads the records that are left and
+gives each field to a copy of `sink`, an object of the program that is a
+`CsvSink`, which it returns. It finds the errors that `next()` finds, reads
+the same records, and is the fastest way through a large file:
+
+```iron
+import csv
+
+// The longest field, and the number of empty ones.
+object Widths impl CsvSink {
+    var longest: Int
+    var empty: Int
+    init() {
+        self.longest = 0
+        self.empty = 0
+    }
+    func field(value: Bytes) {
+        self.longest = Math.max(self.longest, value.len())
+        if value.len() == 0 { self.empty += 1 }
+    }
+    func end_record(fields: Int) {}
+}
+
+func main() {
+    var r = CsvReader.of("id,note\n1,\n2,\"a \"\"b\"\"\"\n")
+    match r.fold(Widths()) {
+        Result.Ok(w) -> println("{w.longest} {w.empty}")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+5 1
+```
+
+`field` is lent the bytes for the call, and `end_record` comes after the last
+field of each record. After an error the sink is gone.
 
 **What is a record.** LF, CR LF and CR each end one, also mixed. Inside
 quotes a line end belongs to the field, byte for byte. The last record needs

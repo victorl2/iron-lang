@@ -10,6 +10,8 @@ A program has one entry, whatever it is run on:
 
 Paths are relative to the work directory. A workload names its reference first.
 """
+import platform
+
 IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c"
 
 # What the measured work of an Iron program is written in, from the source of
@@ -21,10 +23,13 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compress_inffast.c"])
 _TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
+_CSV = (IRON_SAFE, ["src/stdlib/csv.iron"])
 HOT_PATHS = {
     "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
+    **{f"csv-{mode}-{name}": _CSV for mode in ("parse", "fnv", "sum", "count")
+       for name in ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")},
 }
 
 
@@ -84,6 +89,28 @@ def zlib_workload(name, title, iters, level, mode):
         "blood": run("bin/zlib-blood", "archives"),
         "iron": [a if a != mode else mode[-1] for a in run("bin/iron_gzip_files", "archives")],
     }, iters, ["Iron reads and writes the gzip container (CRC-32), the others zlib (Adler-32); the deflate data is the same format"])
+
+
+X86 = platform.machine() == "x86_64"
+CSV_TITLES = {"parse": "Every field of {}, its ends hashed", "fnv": "Every byte of {} hashed", "sum": "Every byte of {} added"}
+CSV_FILES = ("plain_ascii", "mixed_quotes", "heavy_escapes", "wide_50col", "unicode_utf8")
+
+
+def csv_workload(mode, name):
+    file = f"data/csv/{name}.csv"
+    if mode == "count":
+        return workload(f"csv-count-{name}", f"Records and columns of {name}.csv", [file], {
+            "rust-csv-cli": ["bin/csv_rust_cli", "count", file],
+            "bcsv": ["bin/bcsv", "count", file],
+            "iron-count": ["bin/iron_csv_count", file],
+        }, caveats=["Iron's program does this one job; the others are general tools"])
+    avx2 = {"rust-avx2": ["bin/csv_rust_avx2", file, mode, "0", "10"]} if X86 else {}
+    return workload(f"csv-{mode}-{name}", CSV_TITLES[mode].format(name + ".csv"), [file], {
+        "rust-csv-core": ["bin/csv_rust_core", file, mode, "0", "10"],
+        **avx2,
+        "blood-fold": ["bin/csv_blood_fold", file, mode, "0", "10", "--lazy"],
+        "iron-fold": ["bin/iron_csv_fold", file, mode, "10"],
+    }, 10, ["The time includes reading the file once"])
 
 
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
@@ -151,6 +178,20 @@ SUITES = {
                 "iron": ["bin/iron_json_stream", f"data/{name}.json", str(iters)],
             }, iters) for name, iters in JSON_DOCUMENTS
         ],
+    },
+    "csv": {
+        "title": "Reading CSV",
+        "programs": {
+            "rust-csv-core": program("csv-core", "reference", "Rust", "csv_rust_core", "cargo build --release (thin LTO, {cpu})"),
+            **({"rust-avx2": program("rust-avx2, unchecked", "reference", "Rust", "csv_rust_avx2",
+                                     "cargo build --profile maxopt (fat LTO, {cpu})", "mimalloc")} if X86 else {}),
+            "blood-fold": blood("Blood fold_all", "csv_blood_fold", "--release --lto=thin"),
+            "iron-fold": iron("iron_csv_fold"),
+            "rust-csv-cli": program("csv crate", "reference", "Rust", "csv_rust_cli", "cargo build --release (thin LTO, {cpu})"),
+            "bcsv": blood("bcsv", "bcsv", "--release --lto=thin"),
+            "iron-count": iron("iron_csv_count"),
+        },
+        "workloads": [csv_workload(mode, name) for mode in ("parse", "fnv", "sum", "count") for name in CSV_FILES],
     },
     "zlib": {
         "title": "Deflate on whole buffers",

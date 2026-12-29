@@ -137,6 +137,8 @@ static const char *const k_private_decls[] = {
     "__csv_decode",
     "__csv_record",
     "__csv_line_ends",
+    "__csv_fold",
+    "__csv_count",
     "__csv_option",
     "__csv_bytes",
     "__csv_quoting",

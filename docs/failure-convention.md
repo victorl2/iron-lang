@@ -111,8 +111,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| CSV | 21 | 21 | 0 | 0 | follows the rule from its first version (#3377) |
-| Total (TLS not added) | 4053 | 457 | 3596 | 138 | |
+| CSV | 23 | 23 | 0 | 0 | follows the rule from its first version (#3377) |
+| Total (TLS not added) | 4055 | 459 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
