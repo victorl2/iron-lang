@@ -15159,7 +15159,11 @@ and `_` as follow it. A group that took no part gives no text.
 of it is a copy of the handle, and any number of tasks may search with one
 at the same time. Asking for groups costs more than asking for the match,
 and `is_match` is the cheapest question. A search that is running holds a few
-megabytes at most, which the `Regex` keeps for the next one. The bound is that of one search: a
+megabytes at most, which the `Regex` keeps for the next one. Text that every
+match has to contain, such as `ms=` in `[a-z]+ ms=\d+$`, makes a search
+faster: it is looked for first, many bytes at a time. When the pattern can
+match a line feed, that holds only for text at a fixed distance from the
+start of the match. The bound is that of one search: a
 pattern such as `a.*z|a`, whose every match looks at the rest of the text
 first, makes `find_all` look at it once for each match.
 
