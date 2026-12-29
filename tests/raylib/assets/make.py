@@ -551,6 +551,10 @@ f 1//1 2//1 3//1 4//1 3//1
 """
 FILES["good/square.obj"] = SQUARE_OBJ
 FILES["good/no_line_ending.obj"] = b"v 0 0 0\r\nv 1 0 0\rv 1 1 0\r\n\r\r\nf 1 2 3 "
+FILES["good/octagon.obj"] = (b"v 1 0 0\nv 0.7 0.7 0\nv 0 1 0\nv -0.7 0.7 0\nv -1 0 0\nv -0.7 -0.7 0\nv 0 -1 0\nv 0.7 -0.7 0\nvn 0 0 1\n"
+                             b"f 1//1 2//1 3//1 4//1 5//1 6//1 7//1 8//1\n")
+FILES["good/two_objects.obj"] = (b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\no a\nf 1 2 3 4\nf 4 3 2 1\n"
+                                 b"o b\nf 2 3 4 1\nf 1 4 3 2\nf 3 4 1\n")
 FILES["good/square.mtl"] = (b"# two materials\nmap_Kd unnamed.png\nnewmtl red\nKa 0 0 0\nKd 1 0.5 0\nKs 2 -1 0\nKe 0 0 0\nNs 10\nNi 1.5\n"
                             b"d 1\nillum 2\nmap_Kd missing.png\nmap_Kd missing.png\nmap_Ks missing.png\nmap_bump missing.png\n"
                             b"newmtl blue\nTr 0.5\nKt 0 0 1\ndisp missing.png\nmap_Ka a\nmap_Ns a\nmap_d a\nbump missing.png")
@@ -561,8 +565,7 @@ FILES["bad/corner_before_the_first.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 -9
 FILES["bad/corner_leaves_int.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 99999999999999999999\n"
 FILES["bad/normal_9.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvn 0 0 1\nf 1/9/9 2/1/1 3/-9/-9\n"
 FILES["bad/no_normals.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1/1/1 2/1/1 3/1/1\n"
-FILES["bad/forty_corners.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf" + b" 1" * 40 + b"\n"
-FILES["bad/long_line.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3" + b" " * 5000 + b"\n"
+FILES["bad/no_corner_of_forty.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf" + b" 1" * 39 + b" 4\n"
 FILES["bad/exponent.obj"] = b"v 0 0 0\nv 1e9999999999 0 0\nv 1 1e-9999999999 0\nf 1 2 3\n"
 FILES["bad/two_returns.obj"] = b"\r\rv 0 0 0\r\rf\r\r"
 FILES["bad/empty_words.obj"] = b"v 0 0 0\nv 1 0 0\nv 1 1 0\no \ng \nusemtl \nmtllib \nf 1 2 3\n"

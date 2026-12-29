@@ -457,8 +457,8 @@ of the file is read, whatever its header says.
 - A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`) with a corner, a triangle,
   a joint or an array the file does not have is not loaded, and an animation
   file like that gives no animations. An `.obj` whose normal or texture corner
-  is missing loads without it, and one with a line of 4095 bytes or more, or a
-  face of more than 7 corners, is not loaded.
+  is missing loads without it. A face may have any number of corners: it is cut
+  into triangles from its first corner.
 
 `.m3d` models are not checked in this way (#3552): load those from files you trust.
 <!-- /unreleased -->

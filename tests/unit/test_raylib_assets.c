@@ -129,6 +129,36 @@ static void interpolation(void) {
     UnloadModelAnimations(animations, count);
 }
 
+/* A face of any number of corners, on a line of any length, is a fan of
+ * triangles around its first corner (#3553). */
+static void polygons(void) {
+    enum { corners = 3000 };
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/good/scratch_%ld.obj", assets, (long)getpid());
+    FILE *file = fopen(path, "w");
+    assert(file);
+    for (int i = 0; i < corners; i++) fprintf(file, "v %d 0 0\n", i);
+    fprintf(file, "f");
+    for (int i = 1; i <= corners; i++) fprintf(file, " %d", i);
+    fprintf(file, "\nf 1 2 3%*s\nf 1 2\nf -1 -2 -3", 9000, "");
+    fclose(file);
+    Model model = LoadModel(path);
+    remove(path);
+    assert(model.meshCount == 1 && model.meshes[0].triangleCount == corners - 2 + 2);
+    const float *x = model.meshes[0].vertices;
+    for (int t = 0; t < corners - 2; t++, x += 9) assert(x[0] == 0 && x[3] == t + 1 && x[6] == t + 2);
+    assert(x[0] == 0 && x[3] == 1 && x[6] == 2);
+    assert(x[9] == corners - 1 && x[12] == corners - 2 && x[15] == corners - 3);
+    UnloadModel(model);
+
+    /* The faces of an object are in its mesh, cut into triangles or not. */
+    snprintf(path, sizeof(path), "%s/good/two_objects.obj", assets);
+    model = LoadModel(path);
+    assert(model.meshCount == 2);
+    assert(model.meshes[0].triangleCount == 4 && model.meshes[1].triangleCount == 5);
+    UnloadModel(model);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     assets = argv[1];
@@ -143,6 +173,7 @@ int main(int argc, char **argv) {
     assert(Iron_window_is_ready() && Iron_audio_is_ready());
     int count = 0;
     if (!part) interpolation();
+    if (!part) polygons();
     if (!part || named) count += whole("good", part) + whole("bad", part);
     if (named || (part && strcmp(part, "short") == 0)) count += changed(true, named ? part : NULL);
     if (named || (part && strcmp(part, "damaged") == 0)) count += changed(false, named ? part : NULL);

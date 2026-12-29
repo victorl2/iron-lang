@@ -128,8 +128,6 @@ extern void tinyobj_materials_free(tinyobj_material_t *materials,
 #define TINYOBJ_FREE free
 #endif
 
-#define TINYOBJ_MAX_FACES_PER_F_LINE (16)
-
 #define IS_SPACE(x) (((x) == ' ') || ((x) == '\t'))
 #define IS_DIGIT(x) ((unsigned int)((x) - '0') < (unsigned int)(10))
 #define IS_NEW_LINE(x) (((x) == '\r') || ((x) == '\n') || ((x) == '\0'))
@@ -1022,11 +1020,13 @@ typedef struct {
   float nx, ny, nz;
   float tx, ty;
 
-  /* @todo { Use dynamic array } */
-  tinyobj_vertex_index_t f[TINYOBJ_MAX_FACES_PER_F_LINE];
-  unsigned int num_f;
+  /* Iron: a face of any size; its corners are in the Corners of the file.
+   * They were arrays here, of 16, in the command of every line (#3553). */
+  unsigned int first_corner;
+  unsigned int num_corners;
 
-  int f_num_verts[TINYOBJ_MAX_FACES_PER_F_LINE];
+  /* what the face adds to the model, cut into triangles or whole */
+  unsigned int num_f;
   unsigned int num_f_num_verts;
 
   const char *group_name;
@@ -1047,15 +1047,31 @@ typedef struct {
   CommandType type;
 } Command;
 
-/* Iron: a line, or a face, that is longer than there is room for gives -1.
- * It was an assertion, and without assertions a write past the buffer. */
-static int parseLine(Command *command, const char *p, unsigned int p_len,
-                     int triangulate) {
-  char linebuf[4096];
-  const char *token;
+/* Iron: the corners of every face of the file, one after another */
+typedef struct {
+  tinyobj_vertex_index_t *items;
+  unsigned int count;
+  unsigned int room;
+} Corners;
 
-  command->type = COMMAND_EMPTY;
-  if (p_len >= 4095) return p[0] == '#' ? 0 : -1;
+static int add_corner(Corners *corners, tinyobj_vertex_index_t corner) {
+  if (corners->count == corners->room) {
+    unsigned int room = corners->room ? 2 * corners->room : 64;
+    tinyobj_vertex_index_t *items = (tinyobj_vertex_index_t *)TINYOBJ_REALLOC(
+        corners->items, sizeof(tinyobj_vertex_index_t) * room);
+    if (!items) return 0;
+    corners->items = items;
+    corners->room = room;
+  }
+  corners->items[corners->count++] = corner;
+  return 1;
+}
+
+/* Iron: linebuf has room for the longest line of the file, it was 4096
+ * bytes. Gives -1 when there is no memory. */
+static int parseLine(Command *command, Corners *corners, char *linebuf,
+                     const char *p, unsigned int p_len, int triangulate) {
+  const char *token;
 
   memcpy(linebuf, p, p_len);
   linebuf[p_len] = '\0';
@@ -1113,56 +1129,29 @@ static int parseLine(Command *command, const char *p, unsigned int p_len,
 
   /* face */
   if (token[0] == 'f' && IS_SPACE((token[1]))) {
-    unsigned int num_f = 0;
+    unsigned int num_corners = 0;
 
-    tinyobj_vertex_index_t f[TINYOBJ_MAX_FACES_PER_F_LINE];
     token += 2;
     skip_space(&token);
 
+    command->first_corner = corners->count;
     while (!IS_NEW_LINE(token[0])) {
       tinyobj_vertex_index_t vi = parseRawTriple(&token);
       skip_space_and_cr(&token);
 
-      if (num_f == TINYOBJ_MAX_FACES_PER_F_LINE) return -1;
-      f[num_f] = vi;
-      num_f++;
+      if (!add_corner(corners, vi)) return -1;
+      num_corners++;
     }
 
     command->type = COMMAND_F;
+    command->num_corners = num_corners;
 
     if (triangulate) {
-      unsigned int k;
-      unsigned int n = 0;
-
-      tinyobj_vertex_index_t i0;
-      tinyobj_vertex_index_t i1;
-      tinyobj_vertex_index_t i2;
-
-      if (num_f < 3) num_f = 0; /* Iron: a point or a line has no triangle */
-      if (num_f > 0 && 3 * (num_f - 2) > TINYOBJ_MAX_FACES_PER_F_LINE) return -1;
-      if (num_f > 0) { i0 = f[0]; i2 = f[1]; }
-
-      for (k = 2; k < num_f; k++) {
-        i1 = i2;
-        i2 = f[k];
-        command->f[3 * n + 0] = i0;
-        command->f[3 * n + 1] = i1;
-        command->f[3 * n + 2] = i2;
-
-        command->f_num_verts[n] = 3;
-        n++;
-      }
-      command->num_f = 3 * n;
-      command->num_f_num_verts = n;
-
+      /* Iron: a point or a line has no triangle */
+      command->num_f_num_verts = num_corners < 3 ? 0 : num_corners - 2;
+      command->num_f = 3 * command->num_f_num_verts;
     } else {
-      unsigned int k = 0;
-      for (k = 0; k < num_f; k++) {
-        command->f[k] = f[k];
-      }
-
-      command->num_f = num_f;
-      command->f_num_verts[0] = (int)num_f;
+      command->num_f = num_corners;
       command->num_f_num_verts = 1;
     }
 
@@ -1250,6 +1239,9 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
                       unsigned int flags) {
   LineInfo *line_infos = NULL;
   Command *commands = NULL;
+  Corners corners = { NULL, 0, 0 };
+  char *linebuf = NULL;
+  unsigned int longest_line = 0;
   unsigned int num_lines = 0;
 
   unsigned int num_v = 0;
@@ -1330,10 +1322,15 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   {
     unsigned int i = 0;
     for (i = 0; i < num_lines; i++) {
-      int ret = parseLine(&commands[i], &buf[line_infos[i].pos],
+      if (line_infos[i].len > longest_line) longest_line = line_infos[i].len;
+    }
+    linebuf = (char *)TINYOBJ_MALLOC((size_t)longest_line + 1);
+
+    for (i = 0; i < num_lines; i++) {
+      int ret = parseLine(&commands[i], &corners, linebuf, &buf[line_infos[i].pos],
                           line_infos[i].len, flags & TINYOBJ_FLAG_TRIANGULATE);
       if (ret < 0) {
-        fprintf(stderr, "TINYOBJ: line %u is too long, or a face of too many corners\n", i + 1);
+        fprintf(stderr, "TINYOBJ: no memory for the face of line %u\n", i + 1);
         refused = 1;
         break;
       }
@@ -1360,8 +1357,10 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   if (line_infos) {
     TINYOBJ_FREE(line_infos);
   }
+  TINYOBJ_FREE(linebuf);
 
   if (refused) {
+    TINYOBJ_FREE(corners.items);
     TINYOBJ_FREE(commands);
     destroy_hash_table(&material_table);
     return TINYOBJ_ERROR_INVALID_PARAMETER;
@@ -1457,9 +1456,12 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         attrib->texcoords[2 * t_count + 1] = commands[i].ty;
         t_count++;
       } else if (commands[i].type == COMMAND_F) {
+        const tinyobj_vertex_index_t *f = corners.items ? &corners.items[commands[i].first_corner] : NULL;
+        int triangulate = (flags & TINYOBJ_FLAG_TRIANGULATE) != 0;
         unsigned int k = 0;
         for (k = 0; k < commands[i].num_f; k++) {
-          tinyobj_vertex_index_t vi = commands[i].f[k];
+          /* Iron: triangle t of a face is its corners 0, t + 1 and t + 2 */
+          tinyobj_vertex_index_t vi = f[!triangulate ? k : k % 3 == 0 ? 0 : k / 3 + k % 3];
           int v_idx = fixIndex(vi.v_idx, v_count);
           int vn_idx = fixIndex(vi.vn_idx, n_count);
           int vt_idx = fixIndex(vi.vt_idx, t_count);
@@ -1470,7 +1472,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
 
         for (k = 0; k < commands[i].num_f_num_verts; k++) {
           attrib->material_ids[face_count + k] = material_id;
-          attrib->face_num_verts[face_count + k] = commands[i].f_num_verts[k];
+          attrib->face_num_verts[face_count + k] = triangulate ? 3 : (int)commands[i].num_f;
         }
 
         f_count += commands[i].num_f;
@@ -1551,7 +1553,8 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
         }
       }
       if (commands[i].type == COMMAND_F) {
-        face_count++;
+        /* Iron: the faces of the model, which are triangles; was one a line */
+        face_count += commands[i].num_f_num_verts;
       }
     }
 
@@ -1575,6 +1578,7 @@ int tinyobj_parse_obj(tinyobj_attrib_t *attrib, tinyobj_shape_t **shapes,
   if (commands) {
     TINYOBJ_FREE(commands);
   }
+  TINYOBJ_FREE(corners.items);
 
   destroy_hash_table(&material_table);
   
