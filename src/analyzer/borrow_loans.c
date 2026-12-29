@@ -68,6 +68,7 @@
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/list_ownership.h"
@@ -5498,6 +5499,26 @@ bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id) {
     return !r || !iron_thread_unsafe_type(r, false, false, &part);
 }
 
+/* May a closure of the library keep a handle it was given? The summary of a
+ * library function says where the function puts a handle (`hands`), but not
+ * that a closure it makes captured it (#3712). */
+static bool library_closure_keeps(const Iron_Node *callee) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    const char *file = callee->span.filename;
+    if (!file || !iron_borrow_is_library_stub(file)) return false;
+    for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (!d || !d->span.filename || strcmp(d->span.filename, file) != 0) continue;
+        Iron_StubClosure is = iron_borrow_stub_closure(d);
+        if (is == IRON_STUB_ANY_CLOSURE) return true;
+        for (int k = 0; is == IRON_STUB_ONE_CLOSURE && k < ((const Iron_FuncDecl *)d)->param_count - 1; k++) {
+            bool var, heap;
+            if (holds_handle(iron_borrow_stub_capture(d, k, &var, &heap), 0)) return true;
+        }
+    }
+    return false;
+}
+
 /* Loan summaries describe the pointers carried by a value. For an inferred
  * summary, a handle to a pointer-free object need not appear in those
  * facts at all. Also require that there is nowhere to put a handle. */
@@ -5527,7 +5548,9 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
         return !p->escapes && !p->to_param && !p->to_result &&
                /* (A library says that it leaves the handle somewhere, and that
                 * it runs a function it does not name, which may.) */
-               (k.s->declared ? !p->hands && !k.s->unfollowed_call : rc_call_keeps_sole(k, call, id));
+               (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
+                    ? !p->hands && !k.s->unfollowed_call
+                    : rc_call_keeps_sole(k, call, id));
     }
     return false;
 }

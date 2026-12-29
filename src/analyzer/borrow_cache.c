@@ -2,6 +2,7 @@
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_cache.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/method_index.h"
@@ -1447,6 +1448,12 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
                      (d->kind == IRON_NODE_FUNC_DECL &&
                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
         if (block) k->library_blocks = mix(mix(k->library_blocks, 0xb10c), iron_borrow_structural_effects_hash(d));
+        /* What a library's closures capture (iron_loan_rc_local_call). */
+        Iron_StubClosure closure = iron_borrow_stub_closure(d);
+        if (closure != IRON_STUB_NO_CLOSURE) k->library_blocks = mix(k->library_blocks, 0xc105 + (uint64_t)closure);
+        for (int p = 0; closure == IRON_STUB_ONE_CLOSURE && p < ((const Iron_FuncDecl *)d)->param_count; p++)
+            k->library_blocks = mix(k->library_blocks,
+                                    type_sig(k, ((const Iron_Param *)((const Iron_FuncDecl *)d)->params[p])->resolved_type, 0));
     }
     for (int u = 0; u < count; u++) {
         const Iron_Node *d = funcs[u].decl;

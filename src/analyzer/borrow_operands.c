@@ -3315,14 +3315,14 @@ static void implementations_find(const Iron_BorrowSummaries *table, const Iron_N
 /* Can a consumer of the stub resolve the spelling of `t`? Only what the
  * stub is sure to declare: a type of the language, or a plain object, enum
  * or interface of the library's own source. */
-static bool type_in_stub(const Iron_Type *t, int depth) {
+static bool type_in_stub(const Iron_Type *t, bool functions, int depth) {
     if (!t || depth > 12) return false;
     switch ((int)t->kind) {
         case IRON_TYPE_BOOL: case IRON_TYPE_STRING:
             return true;
-        case IRON_TYPE_NULLABLE: return type_in_stub(t->nullable.inner, depth + 1);
-        case IRON_TYPE_WEAK_RC:  return type_in_stub(t->weak_rc.inner, depth + 1);
-        case IRON_TYPE_PTR:      return type_in_stub(t->ptr.pointee, depth + 1);
+        case IRON_TYPE_NULLABLE: return type_in_stub(t->nullable.inner, functions, depth + 1);
+        case IRON_TYPE_WEAK_RC:  return type_in_stub(t->weak_rc.inner, functions, depth + 1);
+        case IRON_TYPE_PTR:      return type_in_stub(t->ptr.pointee, functions, depth + 1);
         case IRON_TYPE_RC: {
             /* `shared [T]` is spelled as written, not as its wrapper. */
             const Iron_Type *in = t->rc.inner;
@@ -3331,20 +3331,27 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
                 const Iron_ObjectDecl *od = in->object.decl;
                 const Iron_Field *f0 = od->field_count > 0 ? (const Iron_Field *)od->fields[0] : NULL;
                 const Iron_Type *lt = f0 ? f0->resolved_type : NULL;
-                return lt && lt->kind == IRON_TYPE_ARRAY && type_in_stub(lt, depth + 1);
+                return lt && lt->kind == IRON_TYPE_ARRAY && type_in_stub(lt, functions, depth + 1);
             }
-            return type_in_stub(in, depth + 1);
+            return type_in_stub(in, functions, depth + 1);
         }
         case IRON_TYPE_ARRAY:
-            return !t->array.storage_align && type_in_stub(t->array.elem, depth + 1);
+            return !t->array.storage_align && type_in_stub(t->array.elem, functions, depth + 1);
         /* A view parameter is the root of what a function holds or changes
          * in a list of its caller's (#2734). */
         case IRON_TYPE_VIEW:
-            return type_in_stub(t->view.elem, depth + 1);
+            return type_in_stub(t->view.elem, functions, depth + 1);
         case IRON_TYPE_TUPLE:
             for (int i = 0; i < t->tuple.elem_count; i++)
-                if (!type_in_stub(t->tuple.elem_types[i], depth + 1)) return false;
+                if (!type_in_stub(t->tuple.elem_types[i], functions, depth + 1)) return false;
             return t->tuple.elem_count >= 2;
+        case IRON_TYPE_VOID:
+            return functions;
+        /* (`functions`: a line may name one, iron_borrow_operand_type_text.) */
+        case IRON_TYPE_FUNC:
+            for (int i = 0; functions && i < t->func.param_count; i++)
+                if (!type_in_stub(t->func.param_types[i], functions, depth + 1)) return false;
+            return functions && (!t->func.return_type || type_in_stub(t->func.return_type, functions, depth + 1));
         case IRON_TYPE_OBJECT: case IRON_TYPE_ENUM: case IRON_TYPE_INTERFACE: {
             const char *name = NULL, *file = NULL;
             int generic = 0;
@@ -3362,7 +3369,14 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
                 name = id->name; file = id->span.filename;
             }
             int args = 0;
-            if (!name || !file || generic > 0 || iron_generics_argument_texts(name, &args)) return false;
+            if (!name || !file || generic > 0) return false;
+            if (iron_generics_argument_texts(name, &args)) {
+                Iron_Type **of = NULL;
+                int count = 0;
+                if (!functions || !iron_generics_instance_of(name, &of, &count) || !count) return false;
+                for (int i = 0; i < count; i++)
+                    if (!of || !type_in_stub(of[i], functions, depth + 1)) return false;
+            }
             /* Of the library's own source, a vendored package in it (the
              * stub declares its types as well, #1770): a type of another
              * library or of the standard library is one the consumer may
@@ -3383,6 +3397,15 @@ static bool type_in_stub(const Iron_Type *t, int depth) {
     }
 }
 
+/* How a stub spells `t` for a consumer, function types included. NULL when
+ * a consumer may not be able to resolve it. */
+const char *iron_borrow_operand_type_text(const Iron_Type *t, Iron_Arena *arena) {
+    const char *text = type_in_stub(t, true, 0) ? iron_type_to_string_as_checked(t, arena) : NULL;
+    const char *written = text ? iron_generics_prettify(text, arena) : NULL;
+    if (written) text = written;
+    return text && *text && !strpbrk(text, "{}\n") ? text : NULL;
+}
+
 /* `{T}`; false when the type cannot be named in a stub. */
 static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
                          const char ***types) {
@@ -3390,7 +3413,7 @@ static bool changes_type(Iron_StrBuf *sb, const Iron_Type *t, Iron_Arena *arena,
         iron_strbuf_append(sb, "{}", 2);
         return true;
     }
-    if (!type_in_stub(t, 0)) return false;
+    if (!type_in_stub(t, false, 0)) return false;
     /* As the checker sees it: by now the backend holds `[T; N]` as `[T; <=N]`,
      * and a consumer's checker tells the two apart. */
     const char *text = iron_type_to_string_as_checked(t, arena);
@@ -3642,7 +3665,7 @@ static void far_text_stub(Iron_StrBuf *out, const Iron_OperandWrite *ws, Iron_Ar
                 memset(&it, 0, sizeof(it));
                 it.kind = IRON_TYPE_INTERFACE;
                 it.interface.decl = (Iron_InterfaceDecl *)id;
-                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, 0))
+                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, false, 0))
                     unlisted = true;
                 else
                     iron_strbuf_appendf(out, " calls(%s.%s)", id->name, method);
@@ -3724,7 +3747,7 @@ static const char *list_text(const Iron_OperandWrite *ws, Iron_Arena *arena, con
                 memset(&it, 0, sizeof(it));
                 it.kind = IRON_TYPE_INTERFACE;
                 it.interface.decl = (Iron_InterfaceDecl *)id;
-                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, 0)) {
+                if (!id || !plain_word(id->name) || !plain_word(method) || !type_in_stub(&it, false, 0)) {
                     ok = false;
                     continue;
                 }

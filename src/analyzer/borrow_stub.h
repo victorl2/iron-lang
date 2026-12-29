@@ -90,7 +90,20 @@
  * line does none of that. It adds the function `__iron_changes_code_<name>`
  * under the line of what the functions a public global holds start (#3673).
  * In a stub of an older format a block may write what its value reaches,
- * and starts nothing. */
+ * and starts nothing.
+ *
+ * Format 16 adds what the library's closures capture (#3712), which no
+ * declaration of the stub shows: for each lambda with captures the function
+ *
+ *     func __iron_changes_closure_<package>_<n>(_0: func(Int) -> Void, _1: shared Acc) {
+ *     }
+ *
+ * whose first parameter has the type of the closure and whose others have
+ * those of its captures; a captured `var` is a `var` parameter and a
+ * captured `heap` value has `heap` in its name. One without parameters
+ * stands for a closure whose types a consumer cannot name. That one, and a
+ * stub of an older format that names a function type, say that a function
+ * value may reach anything. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -103,9 +116,20 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 15
+#define IRON_STUB_BORROW_VERSION 16
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 15
+/* The first format that states what the library's closures capture. */
+#define IRON_STUB_CLOSURES_FORMAT 16
+
+/* What a declaration of a stub says of the library's closures: nothing, what
+ * one of them captures (`d` is the function above), or that a function value
+ * of any type may be one that reaches anything. */
+typedef enum { IRON_STUB_NO_CLOSURE, IRON_STUB_ONE_CLOSURE, IRON_STUB_ANY_CLOSURE } Iron_StubClosure;
+Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d);
+/* The type of capture `i` of such a function; `*var`: the closure captured a
+ * `var`, `*heap`: a `heap` value. */
+const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot

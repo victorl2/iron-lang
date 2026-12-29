@@ -41,6 +41,9 @@ bool iron_origin_is_library_stub(const char *filename);
 /* And one for each public global that holds a function that starts a task,
  * with the global's name. */
 #define IRON_STUB_GLOBAL_CODE    IRON_STUB_CHANGES_PREFIX "code_"
+/* And one for each closure of the library, with its type and those of what it
+ * captures as parameters (iron_borrow_stub_closure). */
+#define IRON_STUB_CLOSURE        IRON_STUB_CHANGES_PREFIX "closure_"
 /* `func_name` in the stub `filename` is one of them. */
 bool iron_origin_is_stub_changes_types(const char *filename, const char *func_name);
 

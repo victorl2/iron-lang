@@ -1600,6 +1600,10 @@ typedef struct {
 } HiddenRow;
 
 static _Thread_local HiddenRow *g_hidden;   /* stb_ds */
+/* What a function value of any type may reach, when a library has closures
+ * its stub does not describe: everything (#3712). */
+static _Thread_local HiddenRow g_hidden_any;
+static _Thread_local bool g_hidden_any_on;
 
 /* Which object types implement which interfaces, by name. */
 typedef struct { const char *iface, *type; } ImplRow;
@@ -1651,6 +1655,7 @@ static const HiddenRow *hidden_row_of(const Iron_Type *t) {
     if (!g_hidden_on || !t) return NULL;
     if (t->kind == IRON_TYPE_INTERFACE)
         return t->interface.decl ? hidden_row(t->interface.decl->name, NULL, false, false) : NULL;
+    if (t->kind == IRON_TYPE_FUNC && g_hidden_any_on) return &g_hidden_any;
     return t->kind == IRON_TYPE_FUNC ? hidden_row(NULL, t, t->func.is_threadsafe, false) : NULL;
 }
 
@@ -1688,6 +1693,12 @@ static const Iron_Type *hidden_capture(const Iron_Node *from, int i, bool *var) 
     const Iron_CaptureEntry *e = &((const Iron_LambdaExpr *)from)->captures[i];
     *var = e->is_mutable;
     return e->type ? e->type : e->sym ? e->sym->type : NULL;
+}
+
+/* ... of a closure of a library, as its stub states them (#3712). */
+static const Iron_Type *hidden_stub_part(const Iron_Node *from, int i, bool *var) {
+    bool heap;
+    return iron_borrow_stub_capture(from, i, var, &heap);
 }
 
 static int locks_to(const Iron_Type *t, const void *want);
@@ -1753,6 +1764,8 @@ static const Iron_Node **hidden_sources(const Iron_Program *program) {
         Iron_Node *d = program->decls[i];
         if (!d) continue;
         if (d->kind == IRON_NODE_OBJECT_DECL && ((const Iron_ObjectDecl *)d)->implements_count > 0)
+            arrput(sources, (const Iron_Node *)d);
+        else if (iron_borrow_stub_closure(d) == IRON_STUB_ONE_CLOSURE)
             arrput(sources, (const Iron_Node *)d);
         else if (d->kind == IRON_NODE_FUNC_DECL || d->kind == IRON_NODE_METHOD_DECL)
             iron_ast_walk(d, &v);
@@ -2054,9 +2067,38 @@ static void hidden_free(void) {
     }
     arrfree(g_hidden);
     g_hidden = NULL;
+    arrfree(g_hidden_any.types);
+    g_hidden_any.types = NULL;
+    g_hidden_any_on = false;
     arrfree(g_impls);
     g_impls = NULL;
     g_hidden_on = false;
+}
+
+/* What a handle written in the program shares: a `shared [T]` is an object
+ * no declaration of the program shows. */
+static bool hidden_any_visit(Iron_Visitor *v, Iron_Node *n) {
+    (void)v;
+    const Iron_Type *t = n->kind == IRON_NODE_IDENT || n->kind == IRON_NODE_FIELD_ACCESS || n->kind == IRON_NODE_CALL ||
+                                 n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_RC
+                             ? ((const Iron_ExprNode *)n)->resolved_type : NULL;
+    while (t && t->kind == IRON_TYPE_NULLABLE) t = t->nullable.inner;
+    const void *decl = t && t->kind == IRON_TYPE_RC ? shared_decl(t->rc.inner) : NULL;
+    if (decl && !in_types(g_hidden_any.types, decl)) arrput(g_hidden_any.types, decl);
+    return true;
+}
+
+static void hidden_any_build(const Iron_Program *program) {
+    int total = program->decl_count + program->prelude_decl_count;
+    for (int i = 0; i < total && !g_hidden_any_on; i++)
+        g_hidden_any_on = iron_borrow_stub_closure(program->decls[i]) == IRON_STUB_ANY_CLOSURE;
+    Iron_Visitor v = { NULL, hidden_any_visit, NULL };
+    for (int i = 0; g_hidden_any_on && i < total; i++) {
+        Iron_Node *d = program->decls[i];
+        if (d && d->kind == IRON_NODE_OBJECT_DECL && !in_types(g_hidden_any.types, d))
+            arrput(g_hidden_any.types, (const void *)d);
+        if (d) iron_ast_walk(d, &v);
+    }
 }
 
 /* Every implementor and every lambda, once. */
@@ -2069,6 +2111,13 @@ static bool hidden_pass(const Iron_Node *const *sources, int stage) {
             const Iron_LambdaExpr *le = (const Iron_LambdaExpr *)n;
             for (int promised = 0; promised < 2; promised++)
                 hidden_note(&p, NULL, le->resolved_type, promised, n, le->capture_count, hidden_capture);
+            continue;
+        }
+        if (n->kind == IRON_NODE_FUNC_DECL) {
+            const Iron_FuncDecl *fd = (const Iron_FuncDecl *)n;
+            for (int promised = 0; promised < 2; promised++)
+                hidden_note(&p, NULL, ((const Iron_Param *)fd->params[0])->resolved_type, promised, n,
+                            fd->param_count - 1, hidden_stub_part);
             continue;
         }
         const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)n;
@@ -2095,6 +2144,7 @@ static void hidden_build(const Iron_Program *program) {
      * from one lock for all: a value that holds another such value has the
      * lock of that one, and since a value is made of finite parts, `one`
      * stands until a part of some implementor shows two. */
+    hidden_any_build(program);
     const Iron_Node **sources = hidden_sources(program);
     for (int stage = HIDDEN_OPEN; stage <= HIDDEN_COUNT; stage++)
         while (hidden_pass(sources, stage)) {}
@@ -2141,6 +2191,8 @@ uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowS
     iron_thread_hidden_build(program, NULL);
     h = hidden_mix(h, iron_thread_hidden_hash());
     iron_thread_hidden_free();
+    for (ptrdiff_t i = 0; i < arrlen(g_hidden_any.types); i++)
+        h = hidden_str(hidden_mix(h, 0xa17), type_name_of(g_hidden_any.types[i]));
     for (ptrdiff_t i = 0; i < arrlen(g_hidden); i++) {
         const HiddenRow *r = &g_hidden[i];
         h = r->iface ? hidden_str(h, r->iface) : hidden_mix(h, hidden_sig(r->fn, 0) + r->promised);
