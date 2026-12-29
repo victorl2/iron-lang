@@ -4,9 +4,9 @@
 measures it against SQLite 3.45.1 (`benches/bsqlite` of its benchmark
 repository). These are the cells of that suite that only read a file in
 rollback mode or an image in memory, on `import sqlite` of Iron's standard
-library, which is written in Iron without unsafe code. The cells that write,
-and those on a WAL file, are missing: the module does not write yet, and the
-others have not been written.
+library, which is written in Iron without unsafe code. The
+other 21 write, if only to fill a database in memory first, or use a WAL
+file. The module does not write yet, so they are missing.
 
 ```sh
 IRONC=build/ironc bench/blood/sqlite/run.sh
@@ -73,8 +73,8 @@ so the instructions say more than the times.
 | indexed_eq_100 | 50 ms | 184 ms | 50 ms | 184 ms | 0.27 | 453 M | 1,883 M | 0.24 | 0.79 |
 
 A ratio above 1 means that Iron is ahead of SQLite. Laid beside Blood's ratio,
-Iron needs 1.53 times fewer instructions than Blood in `in_subq_100k`, 1.29
-times in `del_ro_group_by` and 1.18 times in `del_ro_sum`. Blood is ahead in
+Iron needs 1.53 times fewer instructions than Blood in `in_subq_100k`, 1.30
+times in `del_ro_group_by` and 1.19 times in `del_ro_sum`. Blood is ahead in
 the other six that have one.
 
 `img_pk_scatter_1`, `join_10k_1k` and `indexed_eq_100` find single rows, by
