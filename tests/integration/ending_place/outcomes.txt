@@ -10,6 +10,8 @@ bounded-handle-end-owner   # shared object kept or replaced while it was ending
 bounded-handle-end-same   # value assigned while it was ending
 bounded-handles-end-owner   # shared object kept or replaced while it was ending
 bounded-handles-end-same   # value assigned while it was ending
+bounded-slot-end-owner   # value assigned while it was ending
+bounded-slot-end-same   # value assigned while it was ending
 enum-element-end-owner   # collection changed while its elements were ending
 enum-element-end-same   # index out of bounds
 enum-element-end-use   # index out of bounds
@@ -20,6 +22,8 @@ enum-handle-end-owner   # shared object kept or replaced while it was ending
 enum-handle-end-same   # value assigned while it was ending
 enum-handles-end-owner   # shared object kept or replaced while it was ending
 enum-handles-end-same   # value assigned while it was ending
+enum-slot-end-owner   # value assigned while it was ending
+enum-slot-end-same   # value assigned while it was ending
 fixed-element-end-owner   # collection changed while its elements were ending
 fixed-element-end-same   # index out of bounds
 fixed-element-end-use   # index out of bounds
@@ -30,6 +34,8 @@ fixed-handle-end-owner   # shared object kept or replaced while it was ending
 fixed-handle-end-same   # value assigned while it was ending
 fixed-handles-end-owner   # shared object kept or replaced while it was ending
 fixed-handles-end-same   # value assigned while it was ending
+fixed-slot-end-owner   # value assigned while it was ending
+fixed-slot-end-same   # value assigned while it was ending
 function-element-end-owner   # collection changed while its elements were ending
 function-element-end-same   # index out of bounds
 function-element-end-use   # index out of bounds
@@ -44,6 +50,9 @@ function-handle-end-use   # function value called while it was ending
 function-handles-end-owner   # shared object kept or replaced while it was ending
 function-handles-end-same   # value assigned while it was ending
 function-handles-end-use   # function value called while it was ending
+function-slot-end-owner   # value assigned while it was ending
+function-slot-end-same   # value assigned while it was ending
+function-slot-end-use   # function value called while it was ending
 handle-element-end-owner   # collection changed while its elements were ending
 handle-element-end-same   # index out of bounds
 handle-element-end-use   # index out of bounds
@@ -54,6 +63,8 @@ handle-handle-end-owner   # shared object kept or replaced while it was ending
 handle-handle-end-same   # shared object kept or replaced while it was ending
 handle-handles-end-owner   # shared object kept or replaced while it was ending
 handle-handles-end-same   # shared object kept or replaced while it was ending
+handle-slot-end-owner   # value assigned while it was ending
+handle-slot-end-same   # shared object kept or replaced while it was ending
 holder-element-end-owner   # collection changed while its elements were ending
 holder-element-end-same   # index out of bounds
 holder-element-end-use   # index out of bounds
@@ -64,6 +75,8 @@ holder-handle-end-owner   # shared object kept or replaced while it was ending
 holder-handle-end-same   # value assigned while it was ending
 holder-handles-end-owner   # shared object kept or replaced while it was ending
 holder-handles-end-same   # value assigned while it was ending
+holder-slot-end-owner   # value assigned while it was ending
+holder-slot-end-same   # value assigned while it was ending
 interface-element-end-owner   # collection changed while its elements were ending
 interface-element-end-same   # index out of bounds
 interface-element-end-use   # index out of bounds
@@ -74,6 +87,8 @@ interface-handle-end-owner   # shared object kept or replaced while it was endin
 interface-handle-end-same   # value assigned while it was ending
 interface-handles-end-owner   # shared object kept or replaced while it was ending
 interface-handles-end-same   # value assigned while it was ending
+interface-slot-end-owner   # value assigned while it was ending
+interface-slot-end-same   # value assigned while it was ending
 large-element-end-owner   # collection changed while its elements were ending
 large-element-end-same   # index out of bounds
 large-element-end-use   # index out of bounds
@@ -84,6 +99,8 @@ large-handle-end-owner   # shared object kept or replaced while it was ending
 large-handle-end-same   # value assigned while it was ending
 large-handles-end-owner   # shared object kept or replaced while it was ending
 large-handles-end-same   # value assigned while it was ending
+large-slot-end-owner   # value assigned while it was ending
+large-slot-end-same   # value assigned while it was ending
 list-element-end-owner   # collection changed while its elements were ending
 list-element-end-same   # index out of bounds
 list-element-end-use   # index out of bounds
@@ -94,6 +111,8 @@ list-handle-end-owner   # shared object kept or replaced while it was ending
 list-handle-end-same   # collection changed while its elements were ending
 list-handles-end-owner   # shared object kept or replaced while it was ending
 list-handles-end-same   # collection changed while its elements were ending
+list-slot-end-owner   # value assigned while it was ending
+list-slot-end-same   # collection changed while its elements were ending
 map-element-end-owner   # collection changed while its elements were ending
 map-element-end-same   # index out of bounds
 map-element-end-use   # index out of bounds
@@ -104,6 +123,8 @@ map-handle-end-owner   # shared object kept or replaced while it was ending
 map-handle-end-same   # collection changed while its elements were ending
 map-handles-end-owner   # shared object kept or replaced while it was ending
 map-handles-end-same   # collection changed while its elements were ending
+map-slot-end-owner   # value assigned while it was ending
+map-slot-end-same   # collection changed while its elements were ending
 object-element-end-owner   # collection changed while its elements were ending
 object-element-end-same   # index out of bounds
 object-element-end-use   # index out of bounds
@@ -114,6 +135,8 @@ object-handle-end-owner   # shared object kept or replaced while it was ending
 object-handle-end-same   # value assigned while it was ending
 object-handles-end-owner   # shared object kept or replaced while it was ending
 object-handles-end-same   # value assigned while it was ending
+object-slot-end-owner   # value assigned while it was ending
+object-slot-end-same   # value assigned while it was ending
 optional-element-end-owner   # collection changed while its elements were ending
 optional-element-end-same   # index out of bounds
 optional-element-end-use   # index out of bounds
@@ -124,6 +147,59 @@ optional-handle-end-owner   # shared object kept or replaced while it was ending
 optional-handle-end-same   # value assigned while it was ending
 optional-handles-end-owner   # shared object kept or replaced while it was ending
 optional-handles-end-same   # value assigned while it was ending
+optional-slot-end-owner   # value assigned while it was ending
+optional-slot-end-same   # value assigned while it was ending
+part_bounded-behind-same   # value assigned while it was ending
+part_bounded-inner-same   # value assigned while it was ending
+part_bounded-object-same   # value assigned while it was ending
+part_box-behind-same   # value assigned while it was ending
+part_box-inner-same   # value assigned while it was ending
+part_box-object-same   # value assigned while it was ending
+part_enum-behind-same   # value assigned while it was ending
+part_enum-inner-same   # value assigned while it was ending
+part_enum-object-same   # value assigned while it was ending
+part_fixed-behind-same   # value assigned while it was ending
+part_fixed-inner-same   # value assigned while it was ending
+part_fixed-object-same   # value assigned while it was ending
+part_function-behind-same   # value assigned while it was ending
+part_function-behind-use   # function value called while it was ending
+part_function-inner-same   # value assigned while it was ending
+part_function-inner-use   # function value called while it was ending
+part_function-object-same   # value assigned while it was ending
+part_function-object-use   # function value called while it was ending
+part_handle-behind-same   # value assigned while it was ending
+part_handle-inner-same   # value assigned while it was ending
+part_handle-object-same   # value assigned while it was ending
+part_holder-behind-same   # value assigned while it was ending
+part_holder-inner-same   # value assigned while it was ending
+part_holder-object-same   # value assigned while it was ending
+part_interface-behind-same   # value assigned while it was ending
+part_interface-inner-same   # value assigned while it was ending
+part_interface-object-same   # value assigned while it was ending
+part_large-behind-same   # value assigned while it was ending
+part_large-inner-same   # value assigned while it was ending
+part_large-object-same   # value assigned while it was ending
+part_list-behind-same   # value assigned while it was ending
+part_list-inner-same   # value assigned while it was ending
+part_list-object-same   # value assigned while it was ending
+part_lists-behind-same   # value assigned while it was ending
+part_lists-inner-same   # value assigned while it was ending
+part_lists-object-same   # value assigned while it was ending
+part_map-behind-same   # value assigned while it was ending
+part_map-inner-same   # value assigned while it was ending
+part_map-object-same   # value assigned while it was ending
+part_maybe_list-behind-same   # value assigned while it was ending
+part_maybe_list-inner-same   # value assigned while it was ending
+part_maybe_list-object-same   # value assigned while it was ending
+part_object-behind-same   # value assigned while it was ending
+part_object-inner-same   # value assigned while it was ending
+part_object-object-same   # value assigned while it was ending
+part_optional-behind-same   # value assigned while it was ending
+part_optional-inner-same   # value assigned while it was ending
+part_optional-object-same   # value assigned while it was ending
+part_tuple-behind-same   # value assigned while it was ending
+part_tuple-inner-same   # value assigned while it was ending
+part_tuple-object-same   # value assigned while it was ending
 tuple-element-end-owner   # collection changed while its elements were ending
 tuple-element-end-same   # index out of bounds
 tuple-element-end-use   # index out of bounds

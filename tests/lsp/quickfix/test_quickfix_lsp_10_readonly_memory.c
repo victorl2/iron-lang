@@ -101,8 +101,7 @@ static void test_lsp_10_readonly_memory(void) {
 
     IronLsp_CodeAction out[ILSP_QUICKFIX_MAX_VARIANTS];
     size_t n = 0;
-    ilsp_quickfix_readonly_memory(&d, doc, NULL, &arena, out,
-                                    ILSP_QUICKFIX_MAX_VARIANTS, &n);
+    n = ilsp_quickfix_actions(&d, doc, NULL, ILSP_ENC_UTF8, &arena, out, ILSP_QUICKFIX_MAX_VARIANTS);
 
     TEST_ASSERT_EQUAL_size_t_MESSAGE(2, n,
         "LSP-10 must emit 2 actions (Remove 'readonly' + Extract mutating block)");

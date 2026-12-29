@@ -36,13 +36,14 @@
 #define IRON_NORETURN
 #endif
 
-/* LLVM's tail recursion elimination can overwrite a struct passed by value
- * (byval) to a recursive call while the caller still reads its own copy
- * after the call (clang 18 and 23 at -O1 and above; a call whose result is
- * unused is enough). A function that calls itself with such arguments is
- * marked to opt out. A struct passed in registers is not byval, and its
- * function keeps the loop; IRON_NO_TRE_WASM is for one that only WebAssembly
- * passes in memory (emit_func_tre in emit_c.c). */
+/* LLVM's tail recursion elimination makes wrong loops (clang 18 and 23, at
+ * -O1 and above): it can write the next call's struct over an argument
+ * passed in memory (byval) that the function still reads, or over the
+ * caller's own variable, and it can run a function that only reads memory
+ * before the call that writes it. A function that a call may lead back into
+ * is marked to opt out, unless none of these can happen (self_calls.h).
+ * IRON_NO_TRE_WASM is for one with a struct that only WebAssembly passes in
+ * memory (emit_func_tre in emit_c.c). */
 #if defined(__clang__)
 #define IRON_NO_TRE __attribute__((disable_tail_calls))
 #else
@@ -106,6 +107,9 @@ void  *iron_mem_alloc(size_t size);
 void  *iron_mem_calloc(size_t count, size_t size);
 void  *iron_mem_realloc(void *ptr, size_t size);
 void   iron_mem_free(void *ptr);
+/* The counters of `iron test --allocations` (#3270): nothing in any other
+ * build. */
+#include "runtime/iron_alloc_count.h"
 /* The cells of enum variants without payload. A payload that is the enum
  * itself is kept in a cell of its own (`Node(Tree, Tree)`); the cell of a
  * variant such as `Tree.Empty` holds nothing but its tag, so every value
@@ -222,11 +226,61 @@ void     iron_view_text_check(const void *place, size_t size);
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_text_check((const void *)(place), (size_t)(size));            \
     } while (0)
+/* The same of `count` rows of one type that change places or are written
+ * where they are (`reverse()`, `sort()`, `insert()` of a bounded vector, an
+ * assignment, #3081). `lv` is a place in the first row that holds the bytes
+ * a view may read: a String, or a bounded vector whose elements own memory
+ * (`how` has IRON_VIEW_ROWS_ANY: any view that starts there minds, and not
+ * a view of bytes alone). With IRON_VIEW_ROWS_TURNED the rows are put in
+ * the reverse order, which leaves the middle one of an odd number. Named by
+ * type, so a view of bytes that are no text (`[UInt8; N]`) stops nothing. */
+#define IRON_VIEW_ROWS_ANY    1
+#define IRON_VIEW_ROWS_TURNED 2
+void     iron_view_rows_check(const void *base, int64_t count, size_t stride, size_t at,
+                              size_t size, int how);
+void     iron_view_sort_check(const void *base, int64_t count, size_t stride,
+                              int (*cmp)(const void *, const void *));
+#define IRON_VIEW_ROWS_CHECK(base, count, lv, how)                                  \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_rows_check((const void *)(base), (int64_t)(count), sizeof(*(base)), \
+                                 (size_t)((const char *)&(lv) - (const char *)(base)),    \
+                                 sizeof(lv), (how));                                \
+    } while (0)
+/* `sort()` of a list or a bounded vector of Strings: one that is in order
+ * already leaves every row where it is. */
+#define IRON_VIEW_SORT_CHECK(base, count, cmp)                                      \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
+            iron_view_sort_check((const void *)(base), (int64_t)(count), sizeof(*(base)), (cmp)); \
+    } while (0)
 #define IRON_VIEW_RANGE_CHECK(from, bytes)                                          \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
             iron_view_range_check((const void *)(from), (size_t)(bytes));           \
     } while (0)
+/* The `size` bytes at `from` move to `to`, one element away: the elements
+ * that move, and the one whose place they take or leave. */
+#define IRON_VIEW_SHIFT_CHECK(from, to, size)                                       \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed)) {     \
+            const char *_sf = (const char *)(from), *_st = (const char *)(to);      \
+            iron_view_range_check(_sf < _st ? _sf : _st,                            \
+                                  (size_t)(size) + (size_t)(_sf < _st ? _st - _sf : _sf - _st)); \
+        }                                                                           \
+    } while (0)
+/* `bv` is a bounded vector that was written: a pinned view of its elements
+ * that reaches past the ones it has now, or of what lies in one of those,
+ * stops the program (#3167). Asked of what is there after the write, so a
+ * vector that is as long as the one before it stops nothing. */
+void     iron_view_left_check(const void *data, int64_t len, int64_t cap, size_t size);
+#define IRON_VIEW_LEFT_CHECK(bv)                                                    \
+    iron_view_left_check((bv).data, (int64_t)(bv).len,                              \
+                         (int64_t)(sizeof((bv).data) / sizeof((bv).data[0])), sizeof((bv).data[0]))
+/* A value whose parts are not known by its type (an enum, an interface
+ * value) was written at `place`: a pinned view that starts inside it. One
+ * that starts where it does is of the elements around it. */
+void     iron_view_inside_check(const void *place, size_t size);
 #define IRON_VIEW_FREE_CHECK(block)                                                 \
     do {                                                                            \
         if (atomic_load_explicit(&iron_view_pin_count, memory_order_relaxed))       \
@@ -508,15 +562,57 @@ extern _Thread_local bool iron_ending_on;
 void     iron_ending_begin(void);
 size_t   iron_ending_enter(const void *place, size_t size, const char *type);
 void     iron_ending_leave(size_t at);
+void     iron_ending_part(const void *place, size_t size);
 void     iron_ending_check(const void *place, size_t size, const char *type);
 void     iron_ended_global(const void *place, size_t size);
 void     iron_ending_kept_panic(void);
 void     iron_closure_ended(void *env);
+/* What a handle named that has ended (#2831). An object that ends while the
+ * globals are being released keeps its memory, with empty contents, until
+ * iron_runtime_shutdown, and a handle that lay in a global or in such an
+ * object goes on naming it: a `drop` block that runs later reads an empty
+ * object, or the object as it is when another handle still holds it. */
+extern _Atomic bool iron_ending_any;       /* the globals are being released */
+#define IRON_ENDING_ANY() atomic_load_explicit(&iron_ending_any, memory_order_relaxed)
+typedef struct { uintptr_t at; size_t size; } IronEndingRange;
+IronEndingRange iron_ending_range(IronEndingRange next);
+void     iron_ending_global(const void *place, size_t size);
+bool     iron_handle_left(const void *place, void *object, bool last);
+void     iron_ending_object(void *object, void (*end)(void *), void (*left)(void *), bool runs_code);
+void     iron_ending_object_coded(void *object);
+void     iron_ended_handles_slow(const void *place, size_t size);
+void     iron_ended_handles_reversed_slow(const void *data, size_t count, size_t size);
+bool     iron_rc_in_ended(const void *place, size_t size);
+/* The handle at `place` was released with the value around it, or with a
+ * part of one of which another part is still to end (`last` false). */
+#define IRON_HANDLE_LEFT(place, last)                                               \
+    do {                                                                            \
+        if (!__builtin_expect(IRON_ENDING_ANY(), 0) ||                              \
+            !iron_handle_left((const void *)&(place), (void *)(place), (last)))     \
+            (place) = NULL;                                                         \
+    } while (0)
+/* The `size` bytes at `place` are about to be assigned, which releases
+ * what they own. The handles among them that
+ * have ended own no share of their object, and get one for that. */
+#define IRON_ENDED_HANDLES(place, size)                                             \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_slow((const void *)(place), (size));                 \
+    } while (0)
+#define IRON_ENDED_HANDLES_REVERSED(data, count, size)                              \
+    do {                                                                            \
+        if (__builtin_expect(IRON_ENDING_ANY(), 0))                                 \
+            iron_ended_handles_reversed_slow((const void *)(data), (count), (size)); \
+    } while (0)
 #define IRON_ENDING_ENTER(place, type)                                              \
     size_t _ending = __builtin_expect(iron_ending_on, 0)                            \
         ? iron_ending_enter((const void *)(place), sizeof(*(place)), (type)) : 0
 #define IRON_ENDING_LEAVE()                                                         \
     do { if (_ending) iron_ending_leave(_ending); } while (0)
+/* A part of the value noted by IRON_ENDING_ENTER was released, and a later
+ * part runs code: a list, a map or a handle has no note of its own (#3213). */
+#define IRON_ENDING_PART(place)                                                     \
+    do { if (_ending) iron_ending_part((const void *)&(place), sizeof(place)); } while (0)
 #define IRON_ENDING_CHECK(place, size, type)                                        \
     do {                                                                            \
         if (__builtin_expect(iron_ending_on, 0))                                    \
@@ -701,7 +797,7 @@ void   iron_match_shifted_slow(const void *from, const void *to, size_t size);
     do {                                                                            \
         if (atomic_load_explicit(&iron_match_hold_count, memory_order_relaxed))     \
             iron_match_shifted_slow((const void *)(from), (const void *)(to), (size)); \
-        IRON_VIEW_RANGE_CHECK(to, size);                                            \
+        IRON_VIEW_SHIFT_CHECK(from, to, size);                                      \
     } while (0)
 /* The `count` values of `size` bytes each at `base` are about to be put
  * in the reverse order where they are (`reverse()` of a list, of an array
@@ -1087,17 +1183,47 @@ void   iron_lent_guard_span_next(const void *span, size_t index, const void *key
  * be stored again anywhere (#3104). The objects declared `nocopy` in it are
  * then known by their value: `parts`, written for the type of the elements,
  * walks those of the element at `el` and names each by its offset, its size
- * and alignment and the comparison of its type. IronLentSame is 0 for two
+ * and alignment, the comparison of its type and the name of the type. IronLentSame is 0 for two
  * different objects, IRON_LENT_SAME_OWNS where they own the same memory, and
  * 1 where nothing tells them apart; `fixed` compares only the fields that
  * no change can have reached. */
 #define IRON_LENT_SAME_OWNS 2
 typedef int  (*IronLentSame)(const void *a, const void *b, bool fixed);
-typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same);
+typedef void (*IronLentPart)(void *to, size_t off, size_t size, size_t align, IronLentSame same,
+                             const char *type);
 typedef void (*IronLentParts)(const void *el, IronLentPart part, void *to);
 /* An object kept in columns is about to be changed; `object` is a copy of
  * its bytes: iron_lent_copy_holds for an object that left its array. */
 bool   iron_lent_gone_changes(const void *object, size_t size);
+/* The value at `place`, of the type `ends` is written for, is about to be
+ * replaced, and nothing of it is released yet: does an object end with it
+ * that left its array by value and that a call reads a copy of (#3233)?
+ * IRON_LENT_REPLACE_CHECK goes by the address and is asked when the store is
+ * done. With `unset` the place is a variable, which holds zeroes before its
+ * first value and after take().
+ * `ends` (`<T>_lent_ends`) names what ends with a value of its type: each
+ * object declared `nocopy` in its bytes (iron_lent_ends_object), and each
+ * block it owns (#3234), the elements of a list or a map, the cell of a
+ * `Box`, of a large implementor or of a payload, what a counted handle
+ * holds. A block goes to iron_lent_ends_behind, which has it walked
+ * afterwards and not in the walk that names it, so a long chain of values
+ * takes no stack; `at` has to stay where it is until then. A counted block
+ * ends only with its last share: iron_lent_ends_last counts the shares that
+ * end with this value and is true for the last of the `shares` there are. */
+typedef struct IronLentEnds IronLentEnds;
+typedef void (*IronLentEndsFn)(const void *value, IronLentEnds *to);
+void   iron_lent_ends_object(IronLentEnds *to, const void *object, size_t size, IronLentSame same,
+                             const char *type);
+void   iron_lent_ends_behind(IronLentEnds *to, const void *at, int64_t count, size_t stride,
+                             IronLentEndsFn ends);
+bool   iron_lent_ends_last(IronLentEnds *to, const void *block, uint64_t shares);
+bool   iron_lent_gone_replaced(const void *place, IronLentEndsFn ends, bool unset);
+#define IRON_LENT_ENDS_CHECK(place, ends, unset)                                    \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+            iron_lent_gone_replaced((const void *)(place), (ends), (unset)))        \
+            iron_lent_changed_panic();                                              \
+    } while (0)
 void   iron_lent_track_span(const void *span, const void *addr, size_t size, size_t count,
                             const void *home, IronLentParts parts);
 /* `whole` is the size of the element the member is at `off` of. */
@@ -2430,6 +2556,14 @@ IRON_CHECK_FN int64_t iron_bounds_idx(int64_t i, int64_t n,
     return i;
 }
 
+/* The check of a round in a loop that asked before it started whether all its
+ * indices are in range (#3479): with `ok` there is nothing to check. */
+IRON_CHECK_FN int64_t iron_bounds_idx_unless(bool ok, int64_t i, int64_t n,
+                                             const char *site_file, int site_line) {
+    if (!ok && (uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
+    return i;
+}
+
 /* 2026-07 UNCHK-IDX: per-site unchecked indexing (`xs.get_unchecked(i)` /
  * `xs.set_unchecked(i, v)`). The emitter wraps the index of an author-declared
  * unchecked access in IRON_UNCHECKED_IDX instead of iron_bounds_idx:
@@ -3117,10 +3251,11 @@ void iron_net_install_sigpipe_ignore(void);
 void    Iron_print(Iron_String s);
 void    Iron_println(Iron_String s);
 int64_t Iron_len(Iron_String s);
-int64_t Iron_min(int64_t a, int64_t b);
-int64_t Iron_max(int64_t a, int64_t b);
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi);
-int64_t Iron_abs(int64_t val);
+/* Here, so that a call of one is a comparison in the code that makes it. */
+static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
+static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
@@ -3202,7 +3337,9 @@ extern Iron_Pool *Iron_global_pool;
 /* Pool API */
 Iron_Pool *Iron_pool_create(const char *name, int thread_count);
 void       Iron_pool_destroy(Iron_Pool *pool);
-void       Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
+/* Returns the ticket of the work, which names it to Iron_pool_mark_leaked
+ * (never 0; other callers ignore it). */
+uint64_t   Iron_pool_submit(Iron_Pool *pool, void (*fn)(void *), void *arg);
 void       Iron_pool_barrier(Iron_Pool *pool);
 /* The work items of one parallel for: Iron_pool_group_wait returns once
  * every item submitted with the group has run (running queued ones on the
@@ -3230,10 +3367,14 @@ int  Iron_pool_max_threads(const Iron_Pool *p);
 int  Iron_pool_live_thread_count(const Iron_Pool *p);
 int  Iron_pool_leaked_count(const Iron_Pool *p);
 
-/* Bump leaked-worker bookkeeping and logically free the slot so elastic math
- * allows spawning a replacement on the next submit. See RESEARCH.md Pitfall 13
- * for the pending-decrement invariant. */
-void Iron_pool_mark_one_leaked(Iron_Pool *pool);
+/* Nobody waits any more for the work `ticket` names, and the worker of an
+ * elastic pool may be stuck in it. If a worker is running it, the work and
+ * the worker are counted out here, once: a barrier no longer waits for the
+ * work, and another worker may take the worker's place. The worker keeps
+ * its thread, so a pool never has more than max_threads of them, and is
+ * counted in again when it comes back (#1852). Returns false, and changes
+ * nothing, when no worker is in the work: it is still queued, or done. */
+bool Iron_pool_mark_leaked(Iron_Pool *pool, uint64_t ticket);
 
 /* Global elastic I/O pool — initialized in iron_threads_init(). Used by
  * blocking-DNS, blocking-syscall, and other I/O-bound work paths that would
@@ -3265,8 +3406,11 @@ Iron_PoolWait *Iron_poolwait_create(void);
 void           Iron_poolwait_destroy(Iron_PoolWait *w);
 bool           Iron_poolwait_completed(Iron_PoolWait *w);
 /* Block until the worker signals completion, the timeout expires, or an
- * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. */
+ * error occurs. Returns 1 on completed, 0 on timeout, -1 on error. A
+ * wake-up without either is waited out: 0 means that the time is up. */
 int            Iron_poolwait_wait_ms(Iron_PoolWait *w, int timeout_ms);
+/* Test hook: wakes who waits on `w` without completing it. */
+void           iron_poolwait_test_wake(Iron_PoolWait *w);
 bool           Iron_poolwait_set_abandoned(Iron_PoolWait *w);
 void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
                                            void *result,
@@ -3275,14 +3419,17 @@ void           Iron_poolwait_worker_finish(Iron_PoolWait *w,
 /* Submit work to an elastic pool AND bind an Iron_PoolWait the worker will
  * signal on completion. Intended for elastic pools (I/O paths); calling this
  * on a fixed-size pool is undefined. */
-void Iron_pool_submit_wait(Iron_Pool *pool,
-                           void (*fn)(void *),
-                           void *arg,
-                           Iron_PoolWait *wait);
+uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
+                               void (*fn)(void *),
+                               void *arg,
+                               Iron_PoolWait *wait);
 
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
- * Created by spawn; awaited with Iron_handle_wait().
- * Panic in the spawned task is stored and re-raised on wait.
+ * Created by spawn; awaited with Iron_handle_wait(). A program holds it
+ * through a ticket (iron_task_ticket_create), whose end waits for a task
+ * nobody awaited (#3296). `abandoned`: the task has no handle any more
+ * (iron_handle_detach) and releases itself when it finishes. A panic in
+ * the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
@@ -3308,6 +3455,9 @@ typedef struct Iron_IronTaskTicket Iron_IronTaskTicket;
 Iron_IronTaskTicket *iron_task_ticket_create(Iron_Handle *handle);
 Iron_IronTaskTicket *iron_task_ticket_move(Iron_IronTaskTicket *ticket);
 void *iron_task_await(Iron_IronTaskTicket *ticket);
+/* Lets a task go on with no handle: it releases itself when it finishes.
+ * `handle` is not used again. */
+void iron_handle_detach(Iron_Handle *handle);
 
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
@@ -3339,6 +3489,10 @@ void          Iron_channel_send(Iron_Channel *ch, void *item);
 void         *Iron_channel_recv(Iron_Channel *ch);
 bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 void          Iron_channel_destroy(Iron_Channel *ch);
+/* The shares of a channel, and the items in its queue, for the question
+ * whether an object ends with it (iron_lent_ends_behind). */
+uint64_t      Iron_channel_shares(Iron_Channel *ch);
+void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
 /* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
  * each still-queued box payload before freeing the box (NULL = free only —
  * the historical behavior Iron_channel_destroy preserves). The per-T glue
@@ -3351,6 +3505,7 @@ void          Iron_channel_destroy_with(Iron_Channel *ch,
  * Wraps a value so that all access must go through lock/unlock.
  * Iron_mutex_lock() returns a pointer to the wrapped value.
  */
+IRON_NORETURN void iron_lock_gone(const char *what);
 typedef struct {
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     void           *value;
@@ -3471,6 +3626,10 @@ void  iron_closure_env_free(void *env);          /* called by the env drop */
  * otherwise. */
 void  iron_closure_env_set_holds(void *env, bool (*holds)(void *env, void *cell),
                                  void (*cycle_break)(void *env));
+/* `ends(env)` names what ends with the env (IronLentEndsFn, #3234), and
+ * iron_lent_ends_closure asks it for a function value that is replaced. */
+void  iron_closure_env_set_ends(void *env, IronLentEndsFn ends);
+void  iron_lent_ends_closure(IronLentEnds *to, const Iron_Closure *c);
 /* The number of shares of a capture cell. */
 uint64_t iron_cell_count(void *value);
 
@@ -4043,7 +4202,10 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
 #define IRON_HMAP_DEFINE(NAME, K, V) IRON_HMAP_TYPE(NAME, K, V) IRON_HMAP_FUNCS(NAME, K, V)
 #define IRON_HMAP_TYPE(NAME, K, V) \
     typedef struct NAME { K *keys; V *vals; uint8_t *st; int64_t count; int64_t used; int64_t cap; } NAME;
-#define IRON_HMAP_FUNCS(NAME, K, V) \
+/* `ENDS(&value)` is told of the value a `put` is about to replace, before
+ * anything of it is released (IRON_LENT_ENDS_CHECK, #3234). */
+#define IRON_HMAP_FUNCS(NAME, K, V) IRON_HMAP_FUNCS_ENDS(NAME, K, V, (void))
+#define IRON_HMAP_FUNCS_ENDS(NAME, K, V, ENDS) \
     IRON_HT_FN uint8_t *NAME##_pin(const NAME *m) { iron_list_iter_pin(m->st); return m->st; } \
     IRON_HT_FN NAME NAME##_create(void) { NAME m; iron_mem_set(&m, 0, sizeof m); return m; } \
     IRON_HT_FN int64_t NAME##_find(const NAME *m, const K *k) { \
@@ -4075,7 +4237,7 @@ IRON_CHECK_FN IRON_NORETURN void iron_dbg_panic_key_missing(const char *f, int l
     IRON_HT_FN void NAME##_put(NAME *m, K key, V val) { \
         IRON_LIST_PIN_CHECK(m->st); \
         int64_t at = NAME##_find(m, &key); \
-        if (at >= 0) { V old = m->vals[at]; m->vals[at] = val; NAME##_kdrop(&key); NAME##_vdrop(&old); return; } \
+        if (at >= 0) { ENDS(&m->vals[at]); V old = m->vals[at]; m->vals[at] = val; NAME##_kdrop(&key); NAME##_vdrop(&old); return; } \
         if ((m->used + 1) * 10 > m->cap * 7) NAME##_rehash(m, m->cap ? m->cap * 2 : 8); \
         uint64_t mask = (uint64_t)m->cap - 1; \
         uint64_t i = NAME##_khash(&key) & mask; \

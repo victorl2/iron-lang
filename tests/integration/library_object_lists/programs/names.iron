@@ -1,0 +1,4 @@
+func main() {
+    val b = names(1)
+    println("{b[1].s}")
+}

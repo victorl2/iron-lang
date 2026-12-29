@@ -1,0 +1,68 @@
+-- Lists of interface values, with several implementors and with one, and
+-- arrays, which the emitter lays out by what the whole program does.
+import raylib
+
+interface Actor { func tick() -> Int }
+
+object Walker impl Actor {
+    var n: Int
+    init() { self.n = 0 }
+    func tick() -> Int {
+        self.n += 1
+        return self.n
+    }
+}
+
+object Talker impl Actor {
+    var said: String
+    init() { self.said = "b" }
+    func tick() -> Int {
+        self.said = "{self.said}b"
+        return self.said.len()
+    }
+}
+
+interface Shape { readonly func area() -> Int }
+
+object Square impl Shape {
+    val side: Int
+    init(side: Int) { self.side = side }
+    readonly func area() -> Int { return self.side * self.side }
+}
+
+object Point {
+    var x: Float
+    var y: Float
+    init(x: Float, y: Float) {
+        self.x = x
+        self.y = y
+    }
+}
+
+func work(n: Int) -> Int { return n * 2 }
+
+func main() {
+    Window.init(64, 48, "interfaces")
+    var actors: [Actor] = [Walker(), Talker()]
+    var shapes: [Shape] = [Square(1), Square(2)]
+    var points: [Point] = [Point(0.0, 1.0)]
+    var grid: [[Int; 3]; 2] = [[1, 2, 3], [4, 5, 6]]
+    var hook: func(Int) -> Int = func(n: Int) -> Int { return n + 1 }
+    val early = spawn("early") { return work(21) }
+    defer println("deferred {grid[0][0]}")
+    while not Window.should_close() {
+        for i in range(actors.len()) { print("{actors[i].tick()} ") }
+        shapes.push(Square(shapes.len()))
+        var area = 0
+        for shape in shapes { area += shape.area() }
+        points.push(Point(1.0, 2.0))
+        for i in range(points.len()) { points[i].x += 1.0 }
+        grid[1][2] += grid[0][1]
+        val before = hook
+        hook = func(n: Int) -> Int { return before(n) + 1 }
+        println("area {area} x {points[0].x} hook {hook(1)}")
+        Draw.begin()
+        Draw.end()
+    }
+    println("{shapes.len()} {points.len()} {grid[1][2]} {hook(1)} {await early}")
+}

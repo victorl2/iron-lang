@@ -1,5 +1,6 @@
 #include "cli/test_runner.h"
 #include "cli/build.h"
+#include "cli/diag_report.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -256,6 +257,7 @@ int iron_test(const char *dir_path) {
     int total = pass_count + fail_count;
     printf("\nResults: %d passed, %d failed, %d total\n",
            pass_count, fail_count, total);
+    iron_json_report_tests(pass_count, fail_count, 0);
 
     strvec_free(&test_files);
     return (fail_count > 0) ? 1 : 0;
@@ -1097,6 +1099,7 @@ static int run_tests(TestRun *t, const IronTestOpts *o, uint64_t fuzz_count, dou
     int failed = 0;
     if (nsel == 0) {
         printf("%s\n", total == 0 ? "no tests found" : "no test matches the filter");
+        iron_json_report_tests(0, 0, total);
         goto done;
     }
 
@@ -1153,6 +1156,7 @@ static int run_tests(TestRun *t, const IronTestOpts *o, uint64_t fuzz_count, dou
     printf("\n%d passed, %d failed", passed, failed);
     if (nsel < total) printf(", %d filtered out", total - nsel);
     printf("\n");
+    iron_json_report_tests(passed, failed, total - nsel);
     /* docs/dev/BORROW-CHECK.md, "Run-time checks as an oracle" */
     if (t->audited > 0)
         printf("%d of the failed tests stopped at a run-time check in code the borrow checker "
@@ -1166,8 +1170,72 @@ done:
     return failed > 0 ? 1 : 0;
 }
 
+/* Prints a report a test process has written, and removes it. */
+static bool print_report(const char *path) {
+    char *text = slurp_file(path);
+    bool any = text && *text;
+    if (any) print_indented(text, "    ", 0);
+    free(text);
+    unlink(path);
+    return any;
+}
+
+/* --allocations: `t` holds the program that counts, `timed` the ordinary
+ * one. One test at a time, so that nothing else runs beside the timed one. */
+static int run_allocations(TestRun *t, const IronTestOpts *o, const char *timed) {
+    CaseRunner ordinary = t->r;
+    ordinary.bin = timed;
+    char counts[1024], times[1024];
+    slot_path(&t->r, 0, "allocations", counts);
+    slot_path(&t->r, 0, "times", times);
+    put_env("IRON_TEST_WARMUP", o->warmup);
+    int passed = 0, failed = 0, reports = 0;
+    for (int i = 0; i < t->names.count; i++) {
+        if (o->filter && !strstr(t->names.items[i], o->filter)) continue;
+        CaseRun c;
+        put_env("IRON_TEST_ALLOCATIONS", counts);
+        case_start(&t->r, &c, 0, i, NULL, 0, 0, false, false);
+        case_finish(&c);
+        put_env("IRON_TEST_ALLOCATIONS", NULL);
+        print_verdict(t, i, c.code == 0);
+        printf("\n");
+        if (c.code != 0) {
+            print_output(t, 0);
+            unlink(counts);
+            failed++;
+            continue;
+        }
+        passed++;
+        if (!print_report(counts)) continue;
+        reports++;
+        put_env("IRON_TEST_TIMES", times);
+        case_start(&ordinary, &c, 0, i, NULL, 0, 0, false, false);
+        case_finish(&c);
+        put_env("IRON_TEST_TIMES", NULL);
+        if (!print_report(times) && c.code != 0) printf("    no times: the test fails without the counters\n");
+        fflush(stdout);
+    }
+    slot_clean(&t->r, 0);
+    if (passed + failed == 0) printf("no test matches the filter\n");
+    else if (reports == 0 && failed == 0)
+        printf("nothing to report: none of these tests marks a region (Region.begin of `import testing`)\n");
+    printf("\n%d passed, %d failed\n", passed, failed);
+    fflush(stdout);
+    return failed > 0 ? 1 : 0;
+}
+
 int iron_test_file(const char *source, const IronTestOpts *o) {
     init_color();
+    if (o->allocations) {
+        if (o->fuzz || o->replay) {
+            fprintf(stderr, "error: --allocations runs each test once: it takes no %s\n", o->fuzz ? "--fuzz" : "--replay");
+            return 1;
+        }
+        if (o->warmup && (!*o->warmup || strlen(o->warmup) > 9 || strspn(o->warmup, "0123456789") != strlen(o->warmup))) {
+            fprintf(stderr, "error: --allocations takes the number of passes to leave out, not '%s'\n", o->warmup);
+            return 1;
+        }
+    }
     uint64_t fuzz_count = 0;
     double fuzz_seconds = 0;
     if (o->fuzz && !iron_test_parse_fuzz(o->fuzz, &fuzz_count, &fuzz_seconds)) {
@@ -1210,15 +1278,28 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
     opts.test_mode = true;
     opts.strict_v3 = true;
     opts.quiet = true;
-    if (iron_build(source, bin, opts) != 0) {
+    char timed[1100] = "";
+    if (o->allocations) {
+        snprintf(timed, sizeof(timed), "%s_timed%s", t.r.base, exe_ext);
+        opts.count_allocations = true;
+    }
+    int built = iron_build(source, bin, opts);
+    if (built == 0 && o->allocations) {
+        opts.count_allocations = false;
+        built = iron_build(source, timed, opts);
+        if (built != 0) unlink(bin);
+    }
+    if (built != 0) {
         printf("%s[FAIL]%s %s (compilation error)\n", color(COL_RED), color(COL_RESET), source);
         return 1;
     }
     int ret = 1;
     if (!list_tests(&t)) fprintf(stderr, "iron test: could not list the tests of %s\n", source);
+    else if (o->allocations) ret = run_allocations(&t, o, timed);
     else if (o->replay) ret = replay(&t, o->replay);
     else ret = run_tests(&t, o, fuzz_count, fuzz_seconds);
     strvec_free(&t.names);
     unlink(bin);
+    if (*timed) unlink(timed);
     return ret;
 }

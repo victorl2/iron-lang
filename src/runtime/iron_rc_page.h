@@ -10,6 +10,11 @@ typedef struct IronRcPageBatch IronRcPageBatch;
 void iron_rc_page_try_batch(IronRcPage **cursor, IronRcPageBatch **slot);
 void iron_rc_page_batch_release(IronRcPageBatch *batch);
 
+/* Starts a page over when nothing on it is in use. For cursors that hand out
+ * strings only: a checked pointer may still ask a dead cell for its
+ * generation. */
+void iron_rc_page_rewind(IronRcPage **cursor);
+
 /* A parser with exclusive use of a page cursor may construct ordinary RC
  * cells directly in this window. Finish the window before allocating on the
  * same cursor again. Only the initialized rows acquire page references. */
@@ -85,6 +90,9 @@ static inline void iron_string_init_on_page(Iron_String *out, char *data, size_t
                                   .flags = (uint8_t)(1 | IRON_STRING_PAGED | properties)}};
     memcpy(out->heap._padding + 1, &offset, sizeof(offset));
 }
+
+/* Frees the objects that ended while the globals were released (#2831). */
+void iron_rc_free_ended(void);
 
 static inline void *iron_rc_init_fields(void *block, uint64_t encoded_size, uint64_t weak_count,
                                         void (*drop)(void *)) {

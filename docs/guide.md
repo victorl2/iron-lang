@@ -445,6 +445,13 @@ test "a percentage stays in range" {
 report shows its values and a line `replay: iron test --replay <token>` that
 runs exactly that case again. The manual has the methods of `Gen` (section
 9.16) and the details (section 10.2.1).
+
+To find out what a part of a test allocates, put it between
+`Region.begin("name")` and `Region.end("name")` (`import testing`), run it a
+few times in a loop, and use `iron test --allocations`. The report lists each
+source line that asked for memory after the first pass, with how often and
+how many bytes, copies the compiler makes among them. Section 10.2.1 of the
+manual explains its lines.
 <!-- /unreleased -->
 
 `ironc test file.iron [filter]` runs the test blocks of a single file, and
@@ -490,7 +497,7 @@ they never reach out to the network.
 ### Vendoring
 
 Put third-party code under `vendor/`, one subdirectory per library.
-Nothing is declared in `iron.toml`:
+Nothing <!-- released: is declared --><!-- unreleased -->has to be declared<!-- /unreleased --> in `iron.toml`:
 
 ```text
 my-game/
@@ -538,6 +545,21 @@ func main() {
     println(greet("Iron"))
 }
 ```
+
+<!-- unreleased -->
+A vendored library can do whatever Iron code can. When yours needs no
+files, no network and no foreign code, say so in your own `iron.toml`, and
+a version of it that starts to use them no longer builds:
+
+```toml
+[vendor.greeter]
+caps = "none"
+```
+
+The library cannot lift this limit. `iron check --report-caps` lists what
+each of its functions uses today
+([capabilities](language_definition.md#511-capabilities)).
+<!-- /unreleased -->
 
 Vendored code shares the project's namespace. If two libraries declare
 the same name the build fails with a duplicate declaration error; rename
