@@ -1157,7 +1157,8 @@ static struct {
     /* A track whose element the variable of a loop is a copy of, once a
      * view was made of an array in that variable (#3105): the bytes at
      * `off` in the variable at `var` stand for the ones at `at`. 0 on
-     * every other entry. */
+     * every other entry. `slot_size` is then the size of an implementor of
+     * an interface the variable has a copy of (iron_lent_track_object). */
     uintptr_t var;
 } *s_guards;
 static size_t s_nguards, s_guardcap;
@@ -2033,6 +2034,57 @@ void iron_lent_guard_cells_next(const void *element, size_t size, const void *ke
     pin_unlock();
 }
 
+/* The `count` elements of `size` bytes at `lo` are about to be read by a
+ * loop. Where they lie in the variable of a loop that has said what it
+ * stands for (iron_lent_track_var), they are where
+ * the element of that loop is, or what is left of it: `key` follows them
+ * there. False when they lie in no such variable. Called with the pin lock
+ * held. */
+static bool tracks_through_var(const void *key, uintptr_t lo, size_t size, size_t count,
+                               IronLentParts parts, uint64_t loop) {
+    bool in_variable = false;
+    size_t n = s_nguards;
+    for (size_t g = 0; g < n; g++) {
+        if (!s_guards[g].track || !s_guards[g].var) continue;
+        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
+        if (from >= lo + size * count || to <= lo) continue;
+        in_variable = true;
+        for (size_t k = from > lo ? (from - lo) / size : 0; k < count && lo + k * size < to; k++) {
+            uintptr_t el = lo + k * size;
+            uintptr_t a = from > el ? from : el, b = to < el + size ? to : el + size;
+            __typeof__(*s_guards) e = s_guards[g];
+            e.key = key;
+            e.at += a - from;
+            e.off = a - el;
+            e.size = b - a;
+            e.count = 1;
+            e.first = k;
+            e.var = 0;
+            e.parts = parts;
+            e.whole_size = size;
+            e.loop = loop;
+            guard_put(&e);
+        }
+    }
+    /* What left the element of that loop is no less gone here. */
+    n = s_ngone;
+    for (size_t i = 0; i < n; i++) {
+        uintptr_t at = s_gone[i].var + s_gone[i].off;
+        if (!s_gone[i].var || s_gone[i].lent || at < lo || at - lo >= size * count ||
+            s_gone[i].size > size - (at - lo) % size)
+            continue;
+        in_variable = true;
+        __typeof__(*s_gone) e = s_gone[i];
+        e.key = key;
+        e.first = (at - lo) / size;
+        e.off = (at - lo) % size;
+        e.loop = loop;
+        e.var = 0;
+        gone_put(&e);
+    }
+    return in_variable;
+}
+
 /* ── Where the elements of a loop over an array are (#3042) ──────────────
  * A loop over an array of fixed size or a bounded vector reads a copy of
  * the array, and the elements may change places in the array meanwhile,
@@ -2057,7 +2109,8 @@ void iron_lent_track_span(const void *span, const void *addr, size_t size, size_
     e.whole_size = size;
     pin_lock();
     e.loop = ++s_track_loops;
-    guard_put(&e);
+    /* (an array in the captured variable of a loop, #3107) */
+    if (!tracks_through_var(span, e.at, size, count, parts, e.loop)) guard_put(&e);
     pin_unlock();
 }
 
@@ -2141,44 +2194,10 @@ void iron_lent_track_part(const void *span, const void *addr, size_t size, size_
  * the element of that loop is, or what is left of it. */
 void iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts) {
     if (!addr || size == 0) return;
-    uintptr_t lo = (uintptr_t)addr, hi = lo + size;
-    bool in_variable = false;
+    uintptr_t lo = (uintptr_t)addr;
     pin_lock();
     uint64_t loop = ++s_track_loops;
-    size_t n = s_nguards;
-    for (size_t g = 0; g < n; g++) {
-        if (!s_guards[g].track || !s_guards[g].var) continue;
-        uintptr_t from = s_guards[g].var + s_guards[g].off, to = from + s_guards[g].size;
-        uintptr_t a = from > lo ? from : lo, b = to < hi ? to : hi;
-        if (a >= b) continue;
-        in_variable = true;
-        __typeof__(*s_guards) e = s_guards[g];
-        e.key = key;
-        e.at += a - from;
-        e.off = a - lo;
-        e.size = b - a;
-        e.var = 0;
-        e.first = 0;
-        e.parts = parts;
-        e.whole_size = size;
-        e.loop = loop;
-        guard_put(&e);
-    }
-    /* What left the element of that loop is no less gone here. */
-    n = s_ngone;
-    for (size_t i = 0; i < n; i++) {
-        uintptr_t at = s_gone[i].var + s_gone[i].off;
-        if (!s_gone[i].var || s_gone[i].lent || at < lo || at + s_gone[i].size > hi) continue;
-        in_variable = true;
-        __typeof__(*s_gone) e = s_gone[i];
-        e.key = key;
-        e.first = 0;
-        e.off = at - lo;
-        e.loop = loop;
-        e.var = 0;
-        gone_put(&e);
-    }
-    if (!in_variable) {
+    if (!tracks_through_var(key, lo, size, 1, parts, loop)) {
         __typeof__(*s_guards) e;
         memset(&e, 0, sizeof e);
         e.key = key;
@@ -2203,6 +2222,28 @@ void iron_lent_track_var(const void *round, const void *var) {
         if (s_guards[g].track && s_guards[g].key == round) s_guards[g].var = (uintptr_t)var;
     for (size_t i = 0; i < s_ngone; i++)
         if (s_gone[i].key == round && !s_gone[i].lent) s_gone[i].var = (uintptr_t)var;
+    pin_unlock();
+}
+
+/* The implementor of `size` bytes in the variable of a loop over a list of
+ * interface values, at `var`, is a copy of the one at `addr`, in the array of
+ * its class (#3107). Its size is kept, whatever is left of it: the interface
+ * value has room for a larger one. */
+void iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size) {
+    if (!var || !addr || size == 0) return;
+    __typeof__(*s_guards) e;
+    memset(&e, 0, sizeof e);
+    e.key = round;
+    e.at = (uintptr_t)addr;
+    e.size = size;
+    e.count = 1;
+    e.track = true;
+    e.home = VIEW_HOME;
+    e.var = (uintptr_t)var;
+    e.slot_size = size;
+    pin_lock();
+    e.loop = ++s_track_loops;
+    guard_put(&e);
     pin_unlock();
 }
 
@@ -2287,6 +2328,10 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
             if (!s_guards[t].track || (round ? s_guards[t].key != round : !s_guards[t].var)) continue;
             uintptr_t a = (round ? lo : s_guards[t].var) + s_guards[t].off, b = a + s_guards[t].size;
             if (a >= to || b <= from) continue;
+            /* (An implementor in a list is parked by the hold of the round
+             * when it is replaced: only the record of what the call reads
+             * goes to it, #3107.) */
+            if (!round && s_guards[t].slot_size && !(e.copy && !e.place)) continue;
             found = true;
             if (one && !s_guards[t].column) {
                 if (best == (size_t)-1 || s_guards[t].off < s_guards[best].off) best = t;
@@ -2301,6 +2346,9 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
         }
         if (best != (size_t)-1) {
             e.at = s_guards[best].at + from - (round ? lo : s_guards[best].var) - s_guards[best].off;
+            /* (the interface value has room for a larger implementor) */
+            size_t whole = round ? 0 : s_guards[best].slot_size, in = whole ? from - s_guards[best].var : 0;
+            if (whole && e.size > whole - in) e.size = whole - in;
             e.home = s_guards[best].home;
             guard_put(&e);
         }
@@ -2326,6 +2374,12 @@ void iron_lent_guard_to_round(const void *key, const void *var, size_t size, con
     for (size_t g = s_nguards; g-- > 0;)
         if (s_guards[g].size == 0) guard_del(g);
     pin_unlock();
+}
+
+/* The same for whatever `key` guards and records in the captured variable
+ * of a loop, which is known by its address (#3107). */
+void iron_lent_guard_to_element(const void *key) {
+    iron_lent_guard_to_round(key, NULL, SIZE_MAX, NULL);
 }
 
 /* Elements of a list kept in columns move in one of them (`to` NULL: they
