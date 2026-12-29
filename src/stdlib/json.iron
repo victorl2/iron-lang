@@ -4739,6 +4739,39 @@ nocopy object JsonStream {
         return self._text_at(from, quote, escaped)
     }
 
+    // A read_json that began at `start`, inside `depth` containers, stopped
+    // early: past the rest of its value.
+    //iron:noinline
+    func _pass_rest(depth: Int, start: Int) {
+        while self.state == 0 and self.r.known > depth {
+            if self.r.next == JSON_END { self._leave() } else { self._pass_value() }
+        }
+        assert(self.state != 0 or self.r.known == depth, "JsonDecodable: a read_json read more than its own value")
+        if self.state == 0 and self.r.pos == start { self._pass_value() }
+    }
+
+    // Goes to the value of the next key when that is `name`; otherwise stays
+    // where it is.
+    //iron:inline
+    func _take_key(name: String) -> Bool {
+        if self.r.next != JSON_KEY { return false }
+        if self.r.number != 0 { return self._take_escaped_key(name) }
+        val from = self.r.pos + 1
+        val quote = self.r.end - 1
+        if quote - from != name.byte_len() { return false }
+        if not self.r.text.bytes().slice(from, quote).equals(name.bytes()) { return false }
+        self._after_key()
+        return true
+    }
+
+    // The same for a key with an escape in it.
+    //iron:noinline
+    func _take_escaped_key(name: String) -> Bool {
+        if not self._decode(self.r.pos + 1, self.r.end - 1).equals(name.bytes()) { return false }
+        self._after_key()
+        return true
+    }
+
     /// The next value, a string, lent as `key_bytes()` lends a key. Stops
     /// the program when it is not a string: ask `peek()` first.
     //iron:lends
@@ -5822,6 +5855,445 @@ interface JsonEncodable {
     readonly func write_json(w: JsonWriter)
 }
 
+/// Why a text could not be read into an object: what `Json.decode` reports.
+/// `Json.describe_decode(e)` is the error as text.
+enum JsonDecodeError {
+    /// The text is not JSON, or beyond the limits.
+    Text(JsonError),
+    /// The text is JSON, but not of the shape that was asked for: every
+    /// field that is wrong or missing, in the order of the text.
+    Fields([JsonFieldError]),
+}
+
+/// One value that is not what its type asks for.
+object JsonFieldError {
+    /// Where, from the value that was decoded: `$.items[2].price_cents`.
+    /// A key that is not a name is written `$.rates["US dollar"]`.
+    val path: String
+    val problem: JsonFieldProblem
+}
+
+/// What is wrong with a value.
+enum JsonFieldProblem {
+    /// The object has no such key, and the field is neither optional nor
+    /// given a value by an `init` without parameters.
+    Missing,
+    /// A value of another type: what was expected ("an integer", "a
+    /// string", "an array", ...), and the type found.
+    Expected(String, JsonKind),
+    /// An integer the type of the field cannot hold: the type and the
+    /// integer.
+    OutOfRange(String, Int),
+    /// What a hand-written `read_json` found wrong, in its own words.
+    Invalid(String),
+}
+
+func json_kind_name(kind: JsonKind) -> String {
+    match kind {
+        JsonKind.Null -> { return "null" }
+        JsonKind.Bool -> { return "bool" }
+        JsonKind.Int -> { return "int" }
+        JsonKind.Float -> { return "float" }
+        JsonKind.String -> { return "string" }
+        JsonKind.Array -> { return "array" }
+        JsonKind.Object -> { return "object" }
+    }
+}
+
+/// A type that is read from JSON with `Json.decode`. `impl JsonDecodable`
+/// is all an object writes; the default below reads its fields:
+///
+///     object Order impl JsonDecodable {
+///         val id: Int
+///         val note: String?          // may be absent or null
+///         val placed_at: String      //json:placedAt
+///         val margin: Float?         //json:skip
+///     }
+///
+/// A type whose JSON has another shape writes `read_json` itself. It reads
+/// one value, the next of `r`, whole; `Json.read[T](r)` reads the parts, and
+/// `JsonDecodeError.Fields` or `Json.invalid(message)` says what is wrong.
+interface JsonDecodable {
+    static func read_json(var r: JsonStream) -> Result[Self, JsonDecodeError] {
+        var b = Fields[Self]()
+        var bad: [JsonFieldError] = []
+        var seen: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+        comptime for f in fields(Self) {
+            // What this library cannot do is an error now, not a key that no
+            // document has.
+            comptime if f.tag("json") == "" { comptime error("//json: needs the name of the key, or `skip`") }
+            comptime if f.tag("json") == "-" or f.tag("json") == "ignore" {
+                comptime error("json does not know this directive: a field that is not read is marked //json:skip")
+            }
+            comptime if f.tag("json") == "omitnull" or f.tag("json") == "omitempty" or f.tag("json") == "denyunknown" {
+                comptime error("json does not know this directive: it reads //json:NAME, the key of the field, and //json:skip")
+            }
+            comptime if f.tag("json") != "skip" {
+                comptime match f.type {
+                    N? -> {}
+                    [E] -> {}
+                    [E?] -> {}
+                    Map[String, V] -> {}
+                    Map[String, V?] -> {}
+                    Int -> {}
+                    Float -> {}
+                    String -> {}
+                    Bool -> {}
+                    Int8 -> {}
+                    Int16 -> {}
+                    Int32 -> {}
+                    UInt8 -> {}
+                    UInt16 -> {}
+                    UInt32 -> {}
+                    UInt64 -> {}
+                    Float32 -> {}
+                    Json -> {}
+                    JsonDecodable -> {}
+                    else -> comptime error("this field cannot be read from JSON: give its type `impl JsonDecodable`, or mark it //json:skip")
+                }
+            }
+        }
+        comptime if typeinfo(Self).tag("json") != null {
+            comptime error("json knows no directive for a whole object: //json: belongs to a field")
+        }
+        if not json_open_object(r, bad) { return Result.Err(JsonDecodeError.Fields(bad.take())) }
+        // One round asks for every field in the order of the declaration. A
+        // document that has its keys in that order is read in one round, with
+        // one question for each key.
+        while r.next_item() {
+            var known = false
+            comptime for f in fields(Self) {
+                comptime if f.tag("json") != "skip" {
+                    var here = false
+                    comptime if f.tag("json") == null {
+                        here = r._take_key(f.name)
+                    } else {
+                        here = r._take_key(f.tag("json"))
+                    }
+                    if here {
+                        known = true
+                        if f.index < 512 { seen[f.index >> 6] = seen[f.index >> 6] | (1 << (f.index & 63)) }
+                        val before = bad.len()
+                        comptime match f.type {
+                            N? -> {
+                                if r.null() {
+                                    b.(f) = null
+                                } else {
+                                    var value = json_read_value[N](r, bad)
+                                    if value != null { b.(f) = value.__moved() }
+                                }
+                            }
+                            V -> {
+                                var value = json_read_value[V](r, bad)
+                                if value != null { b.(f) = value.__moved() }
+                            }
+                        }
+                        if bad.len() != before {
+                            comptime if f.tag("json") == null {
+                                json_under_key(bad, before, f.name)
+                            } else {
+                                json_under_key(bad, before, f.tag("json"))
+                            }
+                        }
+                    }
+                }
+            }
+            if not known { r.skip() }
+        }
+        val missing = b.missing()
+        if missing != null {
+            comptime for f in fields(Self) {
+                comptime if not f.is_nullable {
+                    comptime if f.tag("json") == "skip" {
+                        json_skipped_field(f.name)
+                    } else {
+                        if (f.index < 512 and ((seen[f.index >> 6] >> (f.index & 63)) & 1) == 0) or
+                           (f.index >= 512 and missing == f.name) {
+                            comptime if f.tag("json") == null {
+                                json_missing(r, bad, f.name)
+                            } else {
+                                json_missing(r, bad, f.tag("json"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if bad.len() > 0 { return Result.Err(JsonDecodeError.Fields(bad.take())) }
+        return Result.Ok(b.__moved())
+    }
+}
+
+// Enters the object that is next, or says that there is none.
+func json_open_object(var r: JsonStream, var bad: [JsonFieldError]) -> Bool {
+    if r.r.next == JSON_OBJ { return r.begin_object() }
+    json_expected(r, bad, "an object")
+    return false
+}
+
+// The next value is not `what`: says so and passes it.
+//iron:noinline
+func json_expected(var r: JsonStream, var bad: [JsonFieldError], what: String) {
+    if r.state == 0 { json_report(bad, JsonFieldError("$", JsonFieldProblem.Expected(what, r.peek()))) }
+    r.skip()
+}
+
+// Every error is kept, up to a number no person reads: a hostile text could
+// otherwise make a list far longer than itself.
+//iron:noinline
+func json_report(var bad: [JsonFieldError], e: JsonFieldError) {
+    if bad.len() < 1000 { bad.push(e) }
+}
+
+// The object ended without the key of a field that needs one.
+//iron:noinline
+func json_missing(r: JsonStream, var bad: [JsonFieldError], key: String) {
+    if r.state == 0 { json_report(bad, JsonFieldError("$" + json_key_step(key), JsonFieldProblem.Missing)) }
+}
+
+// A field marked //json:skip has nowhere to take its value from. That is a
+// mistake in the program, not in the text.
+//iron:noinline
+func json_skipped_field(name: String) {
+    assert(false, "JsonDecodable: the field '{name}' is marked //json:skip and has no value: make it optional, or give the type an init without parameters")
+}
+
+// A key as a step of a path: `.name`, or `["any text"]`.
+//iron:noinline
+func json_key_step(key: String) -> String {
+    val b = key.bytes()
+    var plain = b.len() > 0
+    for i in range(b.len()) {
+        val c = Int(b[i])
+        if not ((c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95 or (i > 0 and c >= 48 and c <= 57)) { plain = false }
+    }
+    if plain { return "." + key }
+    return "[" + Json.quote(key) + "]"
+}
+
+// Puts the errors from `first` on under the key they were found at.
+//iron:noinline
+func json_under_key(var bad: [JsonFieldError], first: Int, key: String) {
+    json_under(bad, first, json_key_step(key))
+}
+
+//iron:noinline
+func json_under(var bad: [JsonFieldError], first: Int, step: String) {
+    for i in range(bad.len() - first) {
+        val e = bad[first + i]
+        bad[first + i] = JsonFieldError("$" + step + e.path.byte_slice(1, e.path.byte_len()), e.problem)
+    }
+}
+
+// The next value by the type's own read_json, which may be the program's: the
+// value is passed, whatever that did.
+func json_read_object[T: JsonDecodable](var r: JsonStream, var bad: [JsonFieldError]) -> T? {
+    val depth = r.r.known
+    val start = r.r.pos
+    var value: T? = match T.read_json(r) {
+        Result.Ok(good) -> good
+        Result.Err(e) -> json_no_value[T](bad, e)
+    }
+    if r.r.known != depth or r.r.pos == start { r._pass_rest(depth, start) }
+    return value
+}
+
+func json_no_value[T](var bad: [JsonFieldError], e: JsonDecodeError) -> T? {
+    json_keep_errors(bad, e)
+    return null
+}
+
+//iron:noinline
+func json_keep_errors(var bad: [JsonFieldError], e: JsonDecodeError) {
+    match e {
+        JsonDecodeError.Fields(list) -> { for x in list { json_report(bad, x) } }
+        JsonDecodeError.Text(why) -> { json_report(bad, JsonFieldError("$", JsonFieldProblem.Invalid(Json.describe(why)))) }
+    }
+}
+
+func json_read_list[E](var r: JsonStream, var bad: [JsonFieldError]) -> [E]? {
+    if r.r.next != JSON_ARR {
+        json_expected(r, bad, "an array")
+        return null
+    }
+    var out: [E] = []
+    var i = 0
+    val _in = r.begin_array()
+    while r.next_item() {
+        val before = bad.len()
+        comptime match E {
+            N? -> {
+                if r.null() {
+                    out.push(null)
+                } else {
+                    var value = json_read_value[N](r, bad)
+                    if value != null { out.push(value.__moved()) }
+                }
+            }
+            else -> {
+                var value = json_read_value[E](r, bad)
+                if value != null { out.push(value.__moved()) }
+            }
+        }
+        if bad.len() != before { json_under(bad, before, "[{i}]") }
+        i += 1
+    }
+    return out
+}
+
+func json_read_map[E](var r: JsonStream, var bad: [JsonFieldError]) -> Map[String, E]? {
+    if r.r.next != JSON_OBJ {
+        json_expected(r, bad, "an object")
+        return null
+    }
+    var out: Map[String, E] = Map[String, E]()
+    val _in = r.begin_object()
+    while r.next_item() {
+        val key = r.next_key()
+        if key != null {
+            val before = bad.len()
+            comptime match E {
+                N? -> {
+                    if r.null() {
+                        out.put(key, null)
+                    } else {
+                        var value = json_read_value[N](r, bad)
+                        if value != null { out.put(key, value.__moved()) }
+                    }
+                }
+                else -> {
+                    var value = json_read_value[E](r, bad)
+                    if value != null { out.put(key, value.__moved()) }
+                }
+            }
+            if bad.len() != before { json_under_key(bad, before, key) }
+        }
+    }
+    return out
+}
+
+// The next value is not an integer, or not one a `type` holds.
+//iron:noinline
+func json_not_in_range(var bad: [JsonFieldError], type: String, value: Int) {
+    json_report(bad, JsonFieldError("$", JsonFieldProblem.OutOfRange(type, value)))
+}
+
+// The next value as a T, or null when it is not one; then `bad` says why. The
+// value is passed either way.
+func json_read_value[T](var r: JsonStream, var bad: [JsonFieldError]) -> T? {
+    comptime match T {
+        Int -> {
+            if r.r.next == JSON_INT { return r.int_or(0) }
+            json_expected(r, bad, "an integer")
+            return null
+        }
+        Float -> {
+            if r.r.next == JSON_FLOAT or r.r.next == JSON_INT { return r.float_or(0.0) }
+            json_expected(r, bad, "a number")
+            return null
+        }
+        String -> {
+            if r.r.next == JSON_STR { return r.string_or("") }
+            json_expected(r, bad, "a string")
+            return null
+        }
+        Bool -> {
+            if r.r.next == JSON_TRUE or r.r.next == JSON_FALSE { return r.bool_or(false) }
+            json_expected(r, bad, "true or false")
+            return null
+        }
+        Float32 -> {
+            if r.r.next == JSON_FLOAT or r.r.next == JSON_INT { return Float32(r.float_or(0.0)) }
+            json_expected(r, bad, "a number")
+            return null
+        }
+        Int8 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= -128 and n <= 127 { return Int8(n) }
+            json_not_in_range(bad, "Int8", n)
+            return null
+        }
+        Int16 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= -32768 and n <= 32767 { return Int16(n) }
+            json_not_in_range(bad, "Int16", n)
+            return null
+        }
+        Int32 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= -2147483648 and n <= 2147483647 { return Int32(n) }
+            json_not_in_range(bad, "Int32", n)
+            return null
+        }
+        UInt8 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= 0 and n <= 255 { return UInt8(n) }
+            json_not_in_range(bad, "UInt8", n)
+            return null
+        }
+        UInt16 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= 0 and n <= 65535 { return UInt16(n) }
+            json_not_in_range(bad, "UInt16", n)
+            return null
+        }
+        UInt32 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= 0 and n <= 4294967295 { return UInt32(n) }
+            json_not_in_range(bad, "UInt32", n)
+            return null
+        }
+        UInt64 -> {
+            if r.r.next != JSON_INT {
+                json_expected(r, bad, "an integer")
+                return null
+            }
+            val n = r.int_or(0)
+            if n >= 0 and n <= 9223372036854775807 { return UInt64(n) }
+            json_not_in_range(bad, "UInt64", n)
+            return null
+        }
+        Json -> {
+            val v = r.value()
+            if v == null { json_report(bad, JsonFieldError("$", JsonFieldProblem.Invalid("not JSON"))) }
+            return v
+        }
+        [E] -> { return json_read_list[E](r, bad) }
+        [E?] -> { return json_read_list[E?](r, bad) }
+        Map[String, V] -> { return json_read_map[V](r, bad) }
+        Map[String, V?] -> { return json_read_map[V?](r, bad) }
+        JsonDecodable -> { return json_read_object[T](r, bad) }
+        else -> {
+            comptime error("this type cannot be read from JSON: give it `impl JsonDecodable`")
+            return null
+        }
+    }
+}
+
 patch object Json {
     /// `v` as compact JSON text.
     static func encode(v: JsonEncodable) -> String {
@@ -5839,6 +6311,70 @@ patch object Json {
         }
         w.end_array()
         return w.finish()
+    }
+
+    /// The document `text` as a T: a type with `impl JsonDecodable`, or a
+    /// list, a map or a basic type.
+    static func decode[T](text: String) -> Result[T, JsonDecodeError] {
+        return Json.decode_with[T](text, Json.default_limits())
+    }
+
+    /// The same within `limits`.
+    static func decode_with[T](text: String, limits: JsonLimits) -> Result[T, JsonDecodeError] {
+        var r = JsonReader.stream_with_limits(text, limits)
+        var got = Json.read[T](r)
+        match r.finish() {
+            Result.Err(e) -> { return Result.Err(JsonDecodeError.Text(e)) }
+            Result.Ok(_) -> {}
+        }
+        return got.__moved()
+    }
+
+    /// The next value of `r` as a T, for a `read_json` written by hand. The
+    /// value is passed whatever it is. A text that is broken there gives a
+    /// `Fields` error with no fields: `r.finish()` says what is wrong, and
+    /// `Json.decode` reports that.
+    static func read[T](var r: JsonStream) -> Result[T, JsonDecodeError] {
+        var bad: [JsonFieldError] = []
+        comptime match T {
+            N? -> {
+                if r.null() { return Result.Ok(null) }
+                var value = json_read_value[N](r, bad)
+                if value != null and bad.len() == 0 { return Result.Ok(value.__moved()) }
+            }
+            else -> {
+                var value = json_read_value[T](r, bad)
+                if value != null and bad.len() == 0 { return Result.Ok(value.__moved()) }
+            }
+        }
+        return Result.Err(JsonDecodeError.Fields(bad.take()))
+    }
+
+    /// The error of a `read_json` that was given a value it cannot use:
+    /// `return Result.Err(Json.invalid("not a colour"))`. The path is added
+    /// on the way out.
+    static func invalid(message: String) -> JsonDecodeError {
+        return JsonDecodeError.Fields([JsonFieldError("$", JsonFieldProblem.Invalid(message))])
+    }
+
+    /// The error as text, one line for each field: `$.price: expected an
+    /// integer, found string`.
+    static func describe_decode(e: JsonDecodeError) -> String {
+        match e {
+            JsonDecodeError.Text(why) -> { return Json.describe(why) }
+            JsonDecodeError.Fields(list) -> {
+                var lines: [String] = []
+                for x in list {
+                    match x.problem {
+                        JsonFieldProblem.Missing -> { lines.push("{x.path}: missing") }
+                        JsonFieldProblem.Expected(what, found) -> { lines.push("{x.path}: expected {what}, found {json_kind_name(found)}") }
+                        JsonFieldProblem.OutOfRange(type, value) -> { lines.push("{x.path}: {value} is not a value of {type}") }
+                        JsonFieldProblem.Invalid(message) -> { lines.push("{x.path}: {message}") }
+                    }
+                }
+                return "\n".join(lines)
+            }
+        }
     }
 
     /// Every element of the array `v` decoded with `f`, or null when `v` is

@@ -3966,6 +3966,7 @@ static bool collect_assigned_visit(Iron_Visitor *v, Iron_Node *n) {
 
 static char hash_container_kind(const Iron_Type *t);
 static bool is_task_handle(const Iron_Type *type);
+static bool match_value_is_plain(const Iron_Type *t);
 
 /* Does `name.take()` leave null in the binding (#1473)? An optional `var`
  * parameter or global whose value is moved out; a list, a map, a set and a
@@ -9854,20 +9855,21 @@ static Iron_Type *check_value_take(TypeCtx *ctx, Iron_MethodCallExpr *mc, Iron_T
     if (named->kind == IRON_TYPE_RC || named->kind == IRON_TYPE_WEAK_RC ||
         named->kind == IRON_TYPE_PTR || named->kind == IRON_TYPE_GENERIC_PARAM)
         return NULL;
-    if (is_task_handle(named) || hash_container_kind(named)) return NULL;
-    if (named->kind == IRON_TYPE_ARRAY && named->array.size < 0 && !named->array.is_bounded)
+    if (is_task_handle(named) || (!mc->moves_any && hash_container_kind(named))) return NULL;
+    if (!mc->moves_any && named->kind == IRON_TYPE_ARRAY && named->array.size < 0 &&
+        !named->array.is_bounded)
         return NULL;
-    if (named && named->kind == IRON_TYPE_OBJECT && named->object.decl &&
+    if (!mc->moves_any && named->kind == IRON_TYPE_OBJECT && named->object.decl &&
         object_declares_method(ctx, named->object.decl->name, "take"))
         return NULL;
-    if (named && named->kind == IRON_TYPE_INTERFACE && named->interface.decl) {
+    if (!mc->moves_any && named->kind == IRON_TYPE_INTERFACE && named->interface.decl) {
         Iron_InterfaceDecl *idl = named->interface.decl;
         for (int i = 0; i < idl->method_count; i++) {
             Iron_FuncDecl *sig = (Iron_FuncDecl *)idl->method_sigs[i];
             if (sig && sig->name && strcmp(sig->name, "take") == 0) return NULL;
         }
     }
-    if (!never_copied_implicitly(t)) return NULL;
+    if (!mc->moves_any && !never_copied_implicitly(t)) return NULL;
 
     /* The same for a field path (`if self.o != null { self.o.take() }`):
      * the path is read again as it is declared. The narrowing is put back
@@ -12719,6 +12721,27 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             ctx->member_receiver = mc->object;
             /* A method on an `rc [T]` handle is a method on its list. */
             rc_list_unwrap_expr(ctx, &mc->object);
+
+            /* `x.__moved()`, written by the standard library only: a generic
+             * body cannot say take() of a T, which plain types do not have,
+             * nor name it, which copies it or is E0328. Here T is known. */
+            if (mc->object && mc->method && strcmp(mc->method, "__moved") == 0 &&
+                mc->arg_count == 0 &&
+                iron_stdlib_private_in_library(ctx->body_file ? ctx->body_span : mc->span,
+                                               ctx->program ? ctx->program->user_source_start_line : 0)) {
+                Iron_Type *mt = check_expr(ctx, mc->object);
+                const Iron_Type *in = mt && mt->kind == IRON_TYPE_NULLABLE ? mt->nullable.inner : mt;
+                /* Not known yet: the instance it comes from is made after this
+                 * round. */
+                if (!in || in->kind == IRON_TYPE_ERROR || in->kind == IRON_TYPE_GENERIC_PARAM) {
+                    mc->resolved_type = result = mt;
+                    break;
+                }
+                bool plain = match_value_is_plain(in) ||
+                             (in && (in->kind == IRON_TYPE_RC || in->kind == IRON_TYPE_WEAK_RC));
+                mc->method = plain ? "copy" : "take";
+                mc->moves_any = !plain;
+            }
 
             if (mc->object && mc->method && strcmp(mc->method, "take") == 0 && mc->arg_count == 0) {
                 Iron_Type *recv_t = check_expr(ctx, mc->object);
@@ -16045,7 +16068,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
             Iron_Type *enum_type = esym->type;
             Iron_EnumDecl *ed = enum_type->enu.decl;
-            report_private_enum(ctx, ed, ec->span);
+            if (!ec->stands_for_self) report_private_enum(ctx, ed, ec->span);
 
             /* Generic enum: infer type args from argument types */
             if (ed->generic_param_count > 0) {
@@ -22011,8 +22034,9 @@ void iron_typecheck(Iron_Program *program, Iron_Scope *global_scope,
                  * or Iron_. */
                 if (sig->return_type &&
                     sig->return_type->kind == IRON_NODE_TYPE_ANNOTATION) {
-                    Iron_TypeAnnotation *ra = (Iron_TypeAnnotation *)sig->return_type;
-                    if (!ra->is_self_type && !(ra->name && strcmp(ra->name, "Self") == 0)) {
+                    /* `Result[Self, E]` as well as `Self`: what is built from
+                     * it is not dispatched, so the dispatcher needs no type. */
+                    if (!iron_type_ann_mentions_self(sig->return_type)) {
                         Iron_Type *rt = resolve_type_annotation(&ctx, sig->return_type);
                         if (rt && !type_mentions_error(rt, 0)) sig->resolved_return_type = rt;
                     }
