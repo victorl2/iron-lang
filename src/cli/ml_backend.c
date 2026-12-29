@@ -21,6 +21,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef IRON_ML_URL
 /* Base URL of the bridge assets; the asset name is appended. */
