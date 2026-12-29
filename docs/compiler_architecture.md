@@ -285,6 +285,16 @@ An instance the consumer makes of a generic object of the library loses the
 library's interfaces when it is made (`drop_library_interfaces` in
 `generics.c`), so it is in no union and has no tag.
 
+A library stub normally carries only the template. A concrete instance
+the library made can still be needed for an interface's set of tags or
+for the type of an inferred global. The printer follows those references
+as it does for private types and marks a retained declaration with
+`//iron:instance`. Only a stub can set this marker. When the consumer
+asks for that instance, `materialize_one` reuses the declaration in the
+same stub. Other instances are built in the consumer. Their functions
+and methods have internal linkage there, even when the archive also
+instantiated them (#1694).
+
 The same holds for what a value of a library type runs without a call
 being written (#1611). The stub of an object declares, with empty bodies,
 every `init` (one without `pub` too, which a consumer may not call:
@@ -352,6 +362,8 @@ phi_eliminate  ->  array_param_modes  ->  array_repr_optimize
 8. **Strength reduction**: Detects affine `a*i + b` patterns in loop bodies (where `i` is an induction variable and `a`, `b` are loop-invariant). Replaces multiply with an induction variable that increments by `a` each iteration. Uses dominator tree and natural loop analysis infrastructure (nested loop tree with parent references).
 
 **Verified check elision (`elide_checks.c`, #1133):** before the analyses below, a release build with `elide_checks` on removes the generation checks and loop, receiver and interface pins of functions the borrow checker found fully verified (`Iron_BorrowFunc.elidable`, matched through `IronLIR_Func.source_decl`), for checks whose rules are all eligible in `src/analyzer/borrow_elide.c`. No rule is, so the pass removes nothing in a real build; `ironc_elide_measure` with `IRON_ELIDE_FORCE` exercises it for the differential oracle and the benchmarks. See `docs/dev/BORROW-CHECK.md`, "Dropping run-time checks".
+
+**Integer overflow checks (`overflow_ranges.c`, #3613):** in a build with `--check-overflow` the lowering marks the integer operators written in the source (`overflow_checked`; compiler-added arithmetic and `wrapping_add` and its like are not marked), and the emitter writes them as the `iron_ck_*` helpers of `iron_runtime.h`. A marked instruction can stop the program, so no pass drops it, moves it or merges it with one of another round. After inlining, `iron_lir_overflow_ranges` computes the values each integer can hold, takes the mark off an operator whose result always fits, and notes the loop counters that are never negative, which the emitter states to the C compiler so that it can prove more. `iron_lir_conditions_as_branches` keeps each side of `a or b` a branch of its own for the same reason. In any other build nothing is marked and both passes do nothing.
 
 **Post-optimization analysis (for C emission):**
 9. **Use-count analysis**: Counts references to each ValueId. Used by expression inlining.
