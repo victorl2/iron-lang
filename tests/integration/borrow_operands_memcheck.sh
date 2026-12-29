@@ -680,6 +680,9 @@ for fn in $(grep -oE '^func quiet_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
         # `for` fixtures measure is the keep of the loop variable (#2136).
         quiet_for_*) pat="${FOR_KEEPS}" ;;
         quiet_stage_*) pat="${STAGE_KEEPS}" ;;
+        # The guard of the bytes a lent value lies in, not the count of the
+        # handle they are read through (#3478).
+        quiet_guard_*) pat='iron_lent_guard' ;;
         *) pat="${KEEPS}" ;;
     esac
     if grep -qE "${pat}" <<< "${b}"; then echo "${b}"; fail "${fn} keeps an operand that nothing can free"; fi
@@ -692,13 +695,14 @@ for fn in $(grep -oE '^func kept_[a-z0-9_]+' "${cost}" | cut -d' ' -f2); do
     pat="${KEEPS}"
     case "${fn}" in
         kept_stage_*) pat="${STAGE_KEEPS}" ;;
+        kept_guard_*) pat='iron_lent_guard' ;;
         # The pin of the list itself (#2881).
         kept_nested_*) pat='iron_list_iter_pin|_hold_pin' ;;
     esac
     grep -qE "${pat}" <<< "${b}" || { echo "${b}"; fail "${fn} does not keep its operand"; }
     costly=$((costly + 1))
 done
-{ [ "${quiet}" -ge 61 ] && [ "${costly}" -ge 57 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
+{ [ "${quiet}" -ge 65 ] && [ "${costly}" -ge 64 ]; } || fail "cost fixture: ${quiet} quiet and ${costly} kept functions found"
 
 # shared_change.c takes the natives of json and time to run no function
 # value of the program: none of them is given one or keeps one.
