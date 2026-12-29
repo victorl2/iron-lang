@@ -1,0 +1,15 @@
+-- #3365: a function value read from a global is accepted beside a function
+-- nothing is known of; a function named at the call that assigns the global is
+-- a change the call shows.
+func long(s: String) -> Bool { return s.len() > 3 }
+func any(s: String) -> Bool { return true }
+var keep: func(String) -> Bool = long
+func swap() { keep = any }
+func after(f: func(String) -> Bool, g: func() -> Void) -> Bool {
+    g()
+    return f("abc")
+}
+//iron:borrow
+func main() {
+    println("{after(keep, swap)}")
+}
