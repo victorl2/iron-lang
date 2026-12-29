@@ -632,6 +632,8 @@ static bool is_borrow_flag(const char *arg) {
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
+           strcmp(arg, "--report-allocs") == 0 || strncmp(arg, "--report-allocs=", 16) == 0 ||
+           strcmp(arg, "--report-panics") == 0 || strncmp(arg, "--report-panics=", 16) == 0 ||
            strcmp(arg, "--report-caps") == 0 || strncmp(arg, "--report-caps=", 14) == 0 ||
            strncmp(arg, "--extern-header=", 16) == 0 ||
            strcmp(arg, "--no-borrow-cache") == 0 || strcmp(arg, "--update-contracts") == 0 ||
@@ -2032,6 +2034,7 @@ static int cmd_check(int argc, char **argv) {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache",
         "--report-borrow", "--report-borrow=", "--borrow-entry", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
+        "--report-allocs", "--report-allocs=", "--report-panics", "--report-panics=",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
     if (reject_unknown_args("check", argc, argv, allowed, 0) != 0) return 1;

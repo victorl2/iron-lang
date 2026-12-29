@@ -57,6 +57,8 @@ const IronCliFlag IRON_CLI_FLAGS[] = {
     { "check", "--why-summary=<func>", NULL, NULL,     "Show how a function's borrow summary is derived, down to the statement adding each fact" },
     { "check", "--emit-witness[=DIR]", NULL, "off",    "Run the program to confirm each borrow error; store confirmed ones as fixtures in DIR" },
     { "check", "--update-contracts",   NULL, "off",    "Write iron.borrow: the borrow-check contracts of the package's public functions" },
+    { "check", "--report-allocs[=json]", NULL, "off",  "List what every function may allocate, with a path of calls (prototype)" },
+    { "check", "--report-panics[=json]", NULL, "off",  "List what may stop every function, with a path of calls (prototype)" },
     { "check", "--report-caps[=json]", NULL, "off",    "List every function's capabilities (io, net, spawn, ...), then totals" },
     { "check", "--extern-header=FILE", NULL, NULL,    "Write a C header of the program's extern funcs: prototypes, and layout assertions for the objects they hand to C" },
     { "check", "--update-ratchet",     NULL, "off",    "Raise min_verified and min_fully_verified in iron.toml to the current counts" },

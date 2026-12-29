@@ -109,6 +109,10 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))

@@ -1282,6 +1282,12 @@ void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 #define IRON_LENT_GUARD_OF_VIEW(key, element, size)                                 \
     iron_lent_guard_to_round((const void *)(key), (const void *)(element), (size_t)(size), NULL)
+/* The same where the operand is a variable a lambda or a task has captured,
+ * or a part of one, of which only the address is known (#3107). What `key`
+ * guards and records in the variable of a loop goes to the element when the
+ * round has said what the variable stands for (iron_lent_track_var,
+ * iron_lent_track_object); the rest stays. */
+void   iron_lent_guard_to_element(const void *key);
 void   iron_lent_home_gone(const void *home);
 /* The same for a loop over a view (#3105), which reads its elements where
  * they are: each round notes its own, at `addr`. The list or the object
@@ -1295,6 +1301,9 @@ void   iron_lent_home_gone(const void *home);
  * iron_lent_track_row where the list is kept in columns.) */
 void   iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts);
 void   iron_lent_track_var(const void *round, const void *var);
+/* The implementor of `size` bytes in the variable of a loop over interface
+ * values, at `var`, is a copy of the one at `addr`, in the list (#3107). */
+void   iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size);
 void   iron_lent_bytes_gone(const void *from, size_t size);
 void   iron_lent_block_gone(const void *block);
 void   iron_lent_object_gone(const void *object, size_t size);
@@ -2464,6 +2473,12 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+/* `ch.send(v)` on a closed channel, and `ch.recv()` on one that is empty too
+ * (#3611). Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* A ranked lock taken while the thread holds one whose rank is not higher
  * (#3344). Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -3784,13 +3799,18 @@ typedef struct Iron_Channel Iron_Channel;
 Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
                                        const char *site_file, int site_line);
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
-void          Iron_channel_put(Iron_Channel *ch, const void *item);
-void          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_put(Iron_Channel *ch, const void *item);
+bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
+/* No item goes in any more, and those that wait are woken (#3611). put then
+ * answers false, its item still the caller's; take does once the items that
+ * were queued are gone. A second close does nothing. */
+void          Iron_channel_close(Iron_Channel *ch);
 /* take, in a task that can be asked to stop (#3348): false once it was, and
- * then the items stay in the channel. */
+ * then the items stay in the channel, or as take does. */
 bool          Iron_channel_recv_or_stop(Iron_Channel *ch, void *out);
-/* put, in such a task: false when the channel is full and the task was asked
- * to stop, and then `item` is still the caller's. */
+/* put, in such a task: false also when the channel is full and the task was
+ * asked to stop, and then `item` is still the caller's. */
 bool          Iron_channel_send_or_stop(Iron_Channel *ch, const void *item);
 void          Iron_channel_retain(Iron_Channel *ch);
 /* The items nobody received are given to `elem_drop`, in their slots; the
@@ -3805,7 +3825,7 @@ uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
 /* A channel of pointers, for C callers. */
 Iron_Channel *Iron_channel_create(int capacity);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
+bool          Iron_channel_send(Iron_Channel *ch, void *item);
 void         *Iron_channel_recv(Iron_Channel *ch);
 bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
