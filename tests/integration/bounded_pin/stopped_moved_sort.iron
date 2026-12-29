@@ -1,0 +1,13 @@
+// #3160: a sort stops under any element, here in a later argument of the
+// call that was given one.
+var ps: [String; <=4] = ["c", "a", "b"]
+func order() -> Int {
+    ps.sort()
+    return 1
+}
+func add(var s: String, n: Int) { s = "{s}{n}" }
+func main() {
+    println("before")
+    add(ps[1], order())
+    println("{ps[0]} {ps[1]} {ps[2]}")
+}

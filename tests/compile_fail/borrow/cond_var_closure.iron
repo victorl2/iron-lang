@@ -1,0 +1,25 @@
+// A closure changes the `var` between the tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val clear = func() {
+        first = false
+    }
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    clear()
+    if not (first) {
+        println("{a.hp}")
+    }
+}
+func main() {
+    read(true)
+}

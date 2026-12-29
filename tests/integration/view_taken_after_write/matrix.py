@@ -24,8 +24,8 @@ Three tables.
 matrix.py IRONC WORKDIR [-j N] [--stride N] [--only TEXT] [--list]
 
 The verdict of every program is checked with --borrow-check=on, of one in
-STRIDE in the default mode and with strict too, and such a one that is
-accepted is built and run under valgrind. The programs a default build stops
+STRIDE with off and strict too, and such a one that is
+accepted is built and run under valgrind. The programs an unchecked build stops
 though they are right are named in stops_now()."""
 import itertools
 import os
@@ -204,7 +204,7 @@ func out_and(var d: Bytes, w: View[In], k: Int) { d = w[k].label.bytes() }
 
 
 # A view of a part of the variable of a loop over a view is left to the
-# generated code by a default build, which keeps the element for the round
+# generated code by an unchecked build, which keeps the element for the round
 # or stops at the change: accepted there, and it runs or stops with a message.
 IN_ROUND = ('called-loop_variable-', 'called-loop_variable_items-')
 STOPS = ('iron: value changed while', 'iron: list changed while')
@@ -214,7 +214,7 @@ ENDED_BY_WRITE = {'out_bytes': ('element', 'label'), 'out_view': ('element', 'it
 
 def stops_now(name):
     """#3239: a view variable given to a `var` view parameter that only
-    assigns it counts as read there, so a default build pins the view before
+    assigns it counts as read there, so an unchecked build pins the view before
     it over a function value and stops at the write, which is right."""
     part = name.split('-')
     return (part[0] == 'through' and part[1] in ENDED_BY_WRITE.get(part[4], ()) and
@@ -258,22 +258,22 @@ def check(ironc, work, name, want, top, body, whole):
         f.write(text)
     modes = ['--borrow-check=on']
     if whole:
-        modes += ['--borrow-check=strict', '']
+        modes += ['--borrow-check=strict', '--borrow-check=off']
     for mode in modes:
-        rc, out = run([ironc, 'check'] + ([mode] if mode else []) + [path], cwd=work)
+        rc, out = run([ironc, 'check', mode, path], cwd=work)
         codes = set(re.findall(r'error\[(E\d+)\]', out))
-        if not mode and rc == 0 and name.startswith(IN_ROUND):
+        if mode == '--borrow-check=off' and rc == 0 and name.startswith(IN_ROUND):
             continue
         if want == 'accept':
             good = rc == 0 and not codes
         else:
             good = rc != 0 and bool(codes) and codes <= {'E0370', 'E0377'}
         if not good:
-            return f'{name}: want {want} ({mode or "default"}), got {sorted(codes) or "accepted"} (exit {rc})\n{out}'
+            return f'{name}: want {want} ({mode}), got {sorted(codes) or "accepted"} (exit {rc})\n{out}'
     if not whole or (want != 'accept' and (rc != 0 or not name.startswith(IN_ROUND))):
         return None
     binary = os.path.join(work, name + '.bin')
-    rc, out = run([ironc, 'build', path, '-o', binary], cwd=work)
+    rc, out = run([ironc, 'build', '--borrow-check=off', path, '-o', binary], cwd=work)
     if rc != 0:
         return f'{name}: does not build\n{out}'
     rc, out = run(['valgrind', '-q', '--error-exitcode=77', binary], cwd=work)

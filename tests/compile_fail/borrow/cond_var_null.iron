@@ -1,0 +1,22 @@
+// The optional is given null between the tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Int?) {
+    var q: Int? = start
+    val a = heap P(1)
+    if q != null {
+        free a
+    }
+    q = null
+    if not (q != null) {
+        println("{a.hp}")
+    }
+}
+func main() {
+    read(1)
+}
