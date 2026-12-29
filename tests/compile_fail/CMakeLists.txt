@@ -33,6 +33,17 @@ if(NOT WIN32)
     )
     set_tests_properties(test_keep_nocopy_positions PROPERTIES
         LABELS "integration;compile-fail")
+    # A global is an owner like a local (#3832): naming one nocopy value in
+    # the initializer of another global is the marked error on each marked
+    # line of global_nocopy_shapes.iron and nothing else, in every mode.
+    add_test(
+        NAME test_global_nocopy_positions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/compile_fail/keep_nocopy_positions.sh
+                ${CMAKE_BINARY_DIR}/ironc global_nocopy_shapes
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_global_nocopy_positions PROPERTIES
+        LABELS "integration;compile-fail")
     # `set_unchecked` stores in a list as `set` does (#2782): the marked
     # error on each marked line of list_store_shapes.iron and nothing
     # else, in every mode.
@@ -315,4 +326,17 @@ if(NOT WIN32)
     set_tests_properties(test_parallel_turns_every_build PROPERTIES
         LABELS "integration;compile-fail"
         PASS_REGULAR_EXPRESSION "parallel_turns_every_build OK")
+    # A parallel `for` whose turns call a function held in a field (#2437):
+    # the ways a turn reaches the function by what the function does, E0380
+    # in every mode, and the programs beside the rule, which a build without
+    # the borrow checker accepts.
+    add_test(
+        NAME test_field_call_turn_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/field_call_turn_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_field_call_turn_matrix PROPERTIES
+        LABELS "integration;compile-fail;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "field_call_turn_matrix OK")
 endif()

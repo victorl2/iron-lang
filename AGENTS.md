@@ -50,6 +50,9 @@ scripts/ci/quick.sh                       # the subset every pull request must p
 IRON_CURRENT_PHASE=37 scripts/ci/ctest_with_retry.sh build 4 "$PWD/build/ci-result" -E benchmark   # the full suite
 ```
 
+Register a new test in a file of its own next to its sources, `tests/<area>/<name>.test.cmake`, with the same `add_test()` and `set_tests_properties()` as elsewhere (`cmake/TestFiles.cmake` reads every such file; a build finds a new one by itself).
+Do not add it to the root `CMakeLists.txt`: every pull request that does meets the others at the same lines.
+
 A pull request runs one check, `quick` ([docs/dev/quick-tests.md](docs/dev/quick-tests.md)). The full suite on every platform runs by hand and before a release ([docs/dev/ci-gates.md](docs/dev/ci-gates.md)). So the proof that a change is right is what you ran yourself: say in the pull request what you ran, on which commit, with counts.
 
 Run these as well, by kind of change:

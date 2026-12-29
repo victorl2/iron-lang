@@ -52,10 +52,7 @@ def main():
             calls.append(fn)
             iron.append(f"func {fn}() {{")
             for i, v in enumerate(values(slo, shi, tlo, thi)):
-                # The smallest Int64 as a literal is typed Int and refused
-                # for an Int64 binding: it is written as a conversion.
-                init = f"Int64({v})" if sname == "Int64" and v == slo else f"{v}"
-                iron.append(f"    val v{i}: {sname} = {init}")
+                iron.append(f"    val v{i}: {sname} = {v}")
                 label = f"{sname}({v}).to_{tlow}()"
                 iron.append(f'    show_{tlow}("{label}", v{i}.to_{tlow}(), v{i}.to_{tlow}_or({default}))')
                 if v < tlo:
