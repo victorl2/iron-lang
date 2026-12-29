@@ -15314,8 +15314,8 @@ returns a `Result` with a `CompressError`:
 | `Corrupt` | the bytes are not what the format allows |
 | `BadChecksum` | the data decoded and its checksum does not match |
 | `NotThisFormat` | the input does not start as this format does |
-| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB |
-| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes) |
+| `Unsupported(String)` | a valid archive that the library does not read; the text says what: a zstd frame that needs a dictionary, a zstd window larger than 128 MiB, an lz4 frame that needs a dictionary |
+| `TooLarge(Int)` | the result of a whole-buffer operation, or a line, is longer than a `String` can be (the limit, 4294967294 bytes), or does not fit the buffer that `Lz4.compress_block` and its companions were given (its length) |
 | `OutOfMemory` | the system has no memory for the operation |
 | `Io(IOError)` | the file operation under a reader or a writer failed (section 9.5) |
 
@@ -15411,6 +15411,63 @@ reader each get whole pieces and whole lines, every byte once; which task
 gets which is not decided. A reader relies on the position of its file: a
 program that keeps its own reference to the file and reads or seeks
 through it moves the position under the reader.
+
+**LZ4 on the program's own buffers.** `Lz4` has six more members. They
+read a `Bytes` and write into a `ViewMut[UInt8]` that the program
+provides, so nothing is copied into a `String` and one buffer serves many
+calls:
+
+| Member | Result |
+|--------|--------|
+| `Lz4.block_bound(length: Int)` | `Int`: the most bytes that a block of `length` bytes takes |
+| `Lz4.compress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one block in `out`; the number of bytes written |
+| `Lz4.decompress_block(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the block `data`; the number of bytes written |
+| `Lz4.frame_bound(length: Int)` | `Int`: the most bytes that a frame of `length` bytes takes |
+| `Lz4.compress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one frame in `out`; the number of bytes written |
+| `Lz4.decompress_frame(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the frames in `data`; the number of bytes written |
+
+A block is the lz4 format without a header: it has no length and no
+checksum, so the program keeps the length of the block and the length of
+the data, and a changed block may decode to other data without an error.
+A frame is what the `lz4` tool reads and writes. `compress_block` writes
+the bytes that liblz4's `LZ4_compress_default` writes, and
+`compress_frame` those of `LZ4F_compressFrame` with independent blocks of
+up to 4 MiB, the length of the data and its checksum. `decompress_frame`
+reads every frame that `Lz4.decompress` reads and compares every checksum
+there is; only a frame that names a dictionary is `Unsupported`.
+
+When the result does not fit `out`, the error is `TooLarge` with the
+length of `out`. After a call, the bytes of `out` past the count (all of
+them after an error) may have changed; bytes outside `out` never do.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Lz4.block_bound(data.len()), UInt8(0))
+    val size = Lz4.compress_block(data, packed.view_mut()).expect("compress")
+    println("{data.len()} bytes in {size}")
+
+    var plain = fill(data.len(), UInt8(0))
+    val block = packed.view().slice(0, size)
+    val count = Lz4.decompress_block(block, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Lz4.decompress_block(block, plain.view_mut().slice(0, 20)) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes in 21
+54 bytes back
+the result is larger than 20 bytes
+```
 
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module

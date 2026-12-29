@@ -54,23 +54,24 @@ and compare of memory do not count, on any side. The validator refuses an Iron
 row under `idiomatic-safe` whose hot path is anything else, and one that names a
 C file and does not say `runtime-c`.
 
-Three kinds of rows are `iron-safe` today:
+These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
 | `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
 | `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
+| `lz4` | the codec and the checksum of its frames (`compress.iron`) |
 
-The receipts of a version before these two were in Iron say `runtime-c` for
-them, which was true of it. The others are `runtime-c`:
+The receipts of a version before one of these was in Iron say `runtime-c` for
+it, which was true then. The others are `runtime-c`:
 
 | Workload | Where the time goes |
 |---|---|
 | `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 | `decompress`, `compress-*` | zlib (`iron_compress_*.c`) |
 
-The rows of the second table say how fast a program of a user is. They are not evidence of what
+The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
 code written in Iron does, and are not to be the headline of their suite.
 
 ## Publishable or exploratory
