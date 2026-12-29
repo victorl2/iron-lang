@@ -9466,7 +9466,21 @@ the program has ("Values that hide state" below).
   holds, under that lock. Two calls of one such value (`sink.put()` in four
   tasks, `hook.f()` in two) are ordered when every type that implements the
   interface, or every closure of the function type, has one lock for that
-  object.<!-- /unreleased --> A write through
+  object.
+  **Many locks.** A lock needs no name when no object is in two of them: an
+  engine with a cache behind each of eight locks may be used by any number
+  of tasks, and so may the elements of a list of locks. Two accesses, each made
+  with the lock of its object held, are then ordered whichever lock that is. The
+  program shows it by what it puts in its locks (`Mutex(x)`, `RWLock(x)`,
+  `g.set(x)`): each value from which an object of that type is reached is new and has no
+  other name. It is made there (`Mutex(shared Cache())`, or by a function that
+  makes all it returns), or is a local `val` that is named nowhere else, only
+  before it is put there, or only while the guard it is put in with is held. A parameter that an `init` puts in
+  a lock is asked about where the `init` is called. One value of the type put in a
+  lock in any other way, anywhere in the program, and each lock needs its name again.
+  A function that only puts another value in a lock (`g.set([])`), takes no
+  handle out of one and does not go on using what it put there uses none of the
+  objects in it.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
@@ -9521,7 +9535,8 @@ the program has ("Values that hide state" below).
   handle to an unrelated `T`<!-- unreleased -->; or both sides take one lock that is not
   named the same way on both, because its handle, or the interface or
   function value it is in, comes from a list, a channel, a `copy()` or a
-  field that an `init` sets<!-- /unreleased -->.
+  field that an `init` sets, and an object of that type may be in two
+  locks<!-- /unreleased -->.
 - **Tasks a task leaves running.** `await t` orders what `t` did, and
   starting another task is one of those things, but what that task does
   is not. An `await` ends the window of a task only when the task's body,
@@ -10349,7 +10364,22 @@ error[E0381]: `map` may call `bad_read`, which is given to it here and is not ve
 
 A function that takes the value of another one without calling it is not
 fully verified when that one is not, as if it had written the call in a
-lambda. That is no `E0381`: strict reports calls.
+lambda. That is no `E0381`: strict reports calls. A function that names a
+global which holds a function takes the value of every function the global
+may hold: those of its initializer and, when some function gives the global
+another value or its type leads through a handle or a pointer, any function
+whose value is taken, with the same number of parameters. A call through a
+global of a library that may hold a function that is not verified is
+`E0381`:
+
+```text
+error[E0381]: the function value called here may be one the library's global `G` holds, which can reach code that is not verified
+```
+
+The other way round, a function that names a global of a library which can
+change gives it every function whose value is taken, with the same number of
+parameters: the library may run what it finds there. When one of them is not
+verified, that is `E0381` too.
 <!-- /unreleased -->
 
 Calls the compiler inserts count as well: `to_string()` in an
@@ -10451,6 +10481,20 @@ holds in its fields; a type the object only points to is not held.
 //iron:stamp drop verified full
 pub object Res {
 ```
+
+<!-- unreleased -->
+Above a `pub` global that holds a function, itself or inside its value,
+stands the stamp of its initializer (borrow format 15), with ` full` when
+every function it may hold is fully verified (6.9.10):
+
+```text
+//iron:stamp verified full
+pub val scale: func(Int) -> Int
+```
+
+In a stub of an older format nothing says so. Under `"strict"` a call of a
+function such a global may hold is then `E0381`; rebuild the library.
+<!-- /unreleased -->
 
 An object of the stub declares, without bodies, each `init` of the
 library's object (named ones too) and its `drop` and `copy` blocks. A
@@ -10725,7 +10769,7 @@ it uses in turn. A library whose initialization needs no capability
 states `//iron:caps none`.<!-- /unreleased -->
 
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
-anywhere but above a function, a method or an object of a stub, or with
+anywhere but above a function, a method<!-- unreleased -->, a global<!-- /unreleased --> or an object of a stub, or with
 another value, and `//iron:changes` anywhere but above a function or a
 method of a stub, is an error (`E0382`).<!-- unreleased --> So is
 `//iron:clashes` anywhere else.<!-- /unreleased -->
@@ -10735,7 +10779,7 @@ the stub, so it is a change to the library's interface: code that the old
 stub let through may be rejected against the new one. A library that keeps
 `iron.borrow` (6.9.17) sees a change of stamp or summary in the diff of
 that file, which states the same stamps and summaries as its stub; it does
-not state the lists of changes.
+not state the lists of changes<!-- unreleased -->, nor the stamps of globals<!-- /unreleased -->.
 
 #### 6.9.12 What the checker does not follow
 

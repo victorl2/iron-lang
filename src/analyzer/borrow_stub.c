@@ -136,7 +136,8 @@ bool iron_borrow_stub_held_unsaid(const Iron_Program *program) {
     for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
         const Iron_Node *d = program->decls[i];
         if (d && d->span.filename && iron_borrow_is_library_stub(d->span.filename) &&
-            iron_stub_borrow_version(d->span.filename) != IRON_STUB_BORROW_VERSION)
+            (iron_stub_borrow_version(d->span.filename) < IRON_STUB_HELD_FORMAT ||
+             iron_stub_borrow_version(d->span.filename) > IRON_STUB_BORROW_VERSION))
             return true;
     }
     return false;
@@ -156,6 +157,14 @@ static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
     if (d && d->kind == IRON_NODE_OBJECT_DECL) {
         *count = ((const Iron_ObjectDecl *)d)->directive_count;
         return ((const Iron_ObjectDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_VAL_DECL) {
+        *count = ((const Iron_ValDecl *)d)->directive_count;
+        return ((const Iron_ValDecl *)d)->directives;
+    }
+    if (d && d->kind == IRON_NODE_VAR_DECL) {
+        *count = ((const Iron_VarDecl *)d)->directive_count;
+        return ((const Iron_VarDecl *)d)->directives;
     }
     *count = 0;
     return NULL;
@@ -264,6 +273,12 @@ bool iron_borrow_stub_stamp(const Iron_Node *decl, Iron_BorrowStamp *stamp, bool
     *stamp = found;
     *full = found_full;
     return true;
+}
+
+bool iron_borrow_stub_states(const Iron_Node *decl) {
+    return decl && iron_borrow_is_library_stub(decl->span.filename) &&
+           !iron_borrow_stub_unreadable(decl->span.filename) &&
+           iron_stub_borrow_version(decl->span.filename) >= 1;
 }
 
 static void stamp_error(Iron_Arena *arena, Iron_DiagList *diags, const Iron_Node *d,
@@ -559,7 +574,7 @@ static void clashes_write(const char *text, const char *indent, FILE *out) {
     }
 }
 
-/* What a block does that the thread rule asks (format 15): nothing of what
+/* What a block does that the thread rule asks (format 16): nothing of what
  * it does to the value it is run on, which is the value's holder's affair. */
 static void block_facts(const StubWriter *w, const Iron_Node *block, Iron_BorrowSummary *into,
                         Iron_Arena *arena) {
@@ -669,6 +684,16 @@ static void writer_emit(void *ctx, const Iron_Node *decl, const char *indent, FI
         if (hmgeti(w->decls, decl) >= 0) block_facts(w, decl, &facts, &w->arena);
         facts_write(&facts, indent, out, &w->arena);
         changes_write(w, decl, indent, out);
+        return;
+    }
+    if (decl->kind == IRON_NODE_VAL_DECL || decl->kind == IRON_NODE_VAR_DECL) {
+        /* A global: what is known of the functions it holds, if any. */
+        for (int i = 0; i < w->result->held_count; i++) {
+            const Iron_BorrowHeld *h = &w->result->held[i];
+            if (h->decl == decl)
+                fprintf(out, "%s//iron:stamp %s%s\n", indent, iron_borrow_stamp_name(h->stamp),
+                        h->full && h->stamp != IRON_BORROW_STAMP_UNVERIFIED ? " full" : "");
+        }
         return;
     }
     caps_write(decl, indent, out);

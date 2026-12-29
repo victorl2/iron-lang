@@ -56,9 +56,22 @@ handles and pointers). The edge starts at the caller and its site keeps the
 unit in `given_to`, which is what strict names. A call of a function value
 in the build may itself run such a unit (`close_open_gives`). A unit that
 takes the value of a function that is not fully verified is not fully
-verified either; strict is computed before that and goes by calls alone. Not
-followed: a global of a library that holds a function its stub does not
-stamp (#3420). The report's foreign boundary is the set of bodiless
+verified either; strict is computed before that and goes by calls alone.
+A global whose type leads to a function is a `Holder` (`collect_holders`,
+#3420). In the build that has its source its unit is its initializer, and a
+unit that names it (`names_held`) reaches what it reaches; when a summary
+says some function writes it, or its type leads through a handle or a
+pointer, the initializer also reaches every function whose value is taken
+with the same number of parameters (`close_holders`).
+`Iron_BorrowResult.held` keeps the answer, and the stub writer puts it above
+the global (stub format 15). In a consumer the global is a unit of the pass
+with the stamp of the stub, and a source of function values once it is
+named, so a call through a function value, or `map`, finds it like a
+function of the program. Naming one that can change (a `var`, or through a
+handle) also counts as giving it a function (`name_holder`): every way to
+write it names it, and the library runs what it finds there. A stub of formats 1 through 12 states none: the
+global then counts as one that is not fully verified (`k_held_unknown`). The
+report's foreign boundary is the set of bodiless
 functions reached from the package, built-in functions included
 (`Iron_BorrowResult.foreign`), and each function's own bodiless callees
 (`Iron_BorrowFunc.foreign_calls`). One that takes or returns a pointer, a
@@ -4193,7 +4206,7 @@ leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
-A library's stub states what its blocks do since format 15
+A library's stub states what its blocks do since format 16
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join
@@ -4269,9 +4282,45 @@ lock is reported by the checked modes only (`shut`), since a default build does
 not say which lock is held where; a pair with one side outside any lock is an
 error of every build.
 
-Refused though correct: one lock whose handle comes from a list, a channel or a
-field that an `init` of the program sets, or is in a part of a value whose block
-takes it, since no name shows it is one lock.
+**An object in one lock.** `RegexEngine` keeps eight caches, each behind a lock of
+its own, and a search takes one of them: no name says which. None is needed when
+no object of the type is in two locks. `lock_stores` reads every value the program
+puts in a lock: each must be new at every depth with no other name (`fresh_in`),
+or be a local named only before it is put there (`named_before`: `val made = ..`,
+`made.v = 1`, `Mutex(made)`) or only while the guard is held (`named_while_held`). A
+parameter that an `init` puts in a lock is followed to the calls of the `init`
+(`only_param`). A value that is anything else marks every type it leads to
+(`Ctx.mixed`). Two accesses that are both `alone`, each made with the lock that holds
+the object held and with nothing behind another lock in it (`each_lock_alone`,
+`guard_alone`), of a type that is not marked, are ordered (`lone_object`). What a
+guard hands out cannot reach a second lock: the guard rule keeps it in the guard.
+The answer is one for the program, so `iron_borrow_hidden_reach_hash` has it.
+
+**A callee that only replaces.** `takes_held` in a summary says that the function,
+or what it calls, takes a value with a handle in it out of a guard, a channel or a
+task. One that does not (`keep[i].lock().set([])`) uses none of the objects its
+locks hold (`replaced_only`), unless what it runs puts an object there and uses it by
+another name too (`callee_mixes`), or a `drop` or `copy` block of what they hold
+touches an object behind a handle (`blocks_quiet`).
+
+**A capture that keeps its objects.** An access through a capture nobody else can
+reach the objects of was left out, since the capture's own window finds the
+starter's use of it. That window reports nothing for a value that threads may
+share as it is, and `init(x) { self.a = Mutex(x) self.b = Mutex(x) }` was
+accepted. The access is kept, and compared with uses of the same capture only
+(`HolderUse.through`), when the code that makes the value, or is given it, may put one
+object in two locks (`construction_mixes`). That code is followed from the places
+`stores_mixed` marked (`Ctx.mixed_at`), so a lock made elsewhere in the program
+changes nothing for the value.
+
+**A read guard and an interface.** `l.read().get().up()` on a lock that holds a
+`shared Sh` was not taken for a write: what a handle to an interface value shares is
+known only while the hidden-reach table is on. `guard_use_writes` turns it on for that
+question alone.
+
+Refused though correct, when an object of the type may be in two locks: one lock whose
+handle comes from a list, a channel or a field that an `init` of the program sets, or is
+in a part of a value whose block takes it, since no name shows it is one lock.
 Not followed: a lock that a function takes from a channel it is given (#3707), and
 a lock named by the `val` of a loop whose task of an earlier turn still runs
 (#3703). A lock inside an interface or a function value is followed since #3702
@@ -4341,7 +4390,7 @@ What a function value may reach is read off the lambdas of the program
 was in neither table: `val g = plain(func() { c.v += 1 })`, with a `plain`
 that returns another closure around the one it is given, was taken to reach
 nothing, and `g(1)` beside a task that reads `c` was accepted. The stub now
-states three things (borrow format 16, `borrow_stub.h`).
+states three things (borrow format 18, `borrow_stub.h`).
 
 - **What each closure captures**: one function that nothing calls for each
   lambda with captures, `func __iron_changes_closure_svc_0(_0: func(Int) ->
@@ -4354,7 +4403,7 @@ states three things (borrow format 16, `borrow_stub.h`).
   the stub of the library below, which the program has too (#3074).
 - **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
   [func(Int) -> Void])` for each private global whose type holds a function,
-  here `kept`. (Since format 18, for one that leads to any shared object: next section.)
+  here `kept`. (Since format 19, for one that leads to any shared object: next section.)
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4424,7 +4473,7 @@ starts a task with the same object.
 This reads bodies that no key of the table of results covers. It can, because
 `borrow_lent.c` runs over the whole program on every check.
 
-**In a stub** (borrow format 18): the line `__iron_changes_held_svc_0(_cur:
+**In a stub** (borrow format 19): the line `__iron_changes_held_svc_0(_cur:
 shared Acc)` that a private global had when it holds a function is written for
 every private global that leads to an object, and a consumer takes the types from
 there. With a stub of an older format in the program a private global may lead to

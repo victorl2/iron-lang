@@ -146,7 +146,7 @@ grep -q 'out of date: 3 contracts differ' <<< "${out}" || { echo "${out}"; fail 
 iron check --update-contracts > /dev/null 2>&1
 sed -i.bak 's/^rules .*/rules 1/' iron.borrow
 out="$(iron check 2>&1)" && { echo "${out}"; fail "a file of other rules passes"; }
-grep -q 'was written for borrow format 18 and rules 1' <<< "${out}" || { echo "${out}"; fail "rules message"; }
+grep -q 'was written for borrow format 19 and rules 1' <<< "${out}" || { echo "${out}"; fail "rules message"; }
 # A line the compiler does not write.
 iron check --update-contracts > /dev/null 2>&1
 echo 'Slot.hp() maybe' >> iron.borrow
