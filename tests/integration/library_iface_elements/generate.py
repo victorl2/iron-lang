@@ -286,7 +286,7 @@ def main():
             one = os.path.join(work, name + "_one.iron")
             with open(one, "w") as f:
                 f.write(src + text)
-            subprocess.run([ironc, "build", one, "-o", os.path.join(work, name)],
+            subprocess.run([ironc, "build", "--borrow-check=off", one, "-o", os.path.join(work, name)],
                            cwd=work, check=True, capture_output=True, timeout=600)
             r = subprocess.run(["valgrind", "-q", "--error-exitcode=77", os.path.join(work, name)],
                                capture_output=True, text=True, timeout=600)

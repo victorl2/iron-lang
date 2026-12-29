@@ -21,6 +21,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
 }
 
@@ -198,6 +199,69 @@ void test_await_in_a_branch_is_not_a_sure_await(void) {
               IRON_ERR_BORROW_NOT_SENDABLE,
               "task `t` captures `p`, which cannot cross threads: it is a checked pointer "
               "(`*P`)");
+}
+
+/* ── A value lent under one name and written under another (#3494) ────────── */
+
+void test_owner_writes_what_a_task_reads_through_a_pointer(void) {
+    expect_b7("func f() {\n"
+              "    var x = P(9)\n"
+              "    val p: *P = x\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return p.hp\n"
+              "    }\n"
+              "    x.hp = 4\n"
+              "    await t\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "`x` is written while task `t`, which reads it as `p`, may be running");
+}
+
+void test_owner_writes_after_the_await_or_another_object(void) {
+    expect_verified("func f() {\n"
+                    "    var x = P(9)\n"
+                    "    var y = P(1)\n"
+                    "    val p: *P = x\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return p.hp\n"
+                    "    }\n"
+                    "    y.hp = 4\n"
+                    "    await t\n"
+                    "    x.hp = 4\n"
+                    "}\n");
+}
+
+/* Nothing in `work` is wrong for other arguments: the call is. */
+void test_a_call_that_makes_two_names_one_value(void) {
+    expect_b7("var shown = P(3)\n"
+              "func work(var q: P) {\n"
+              "    val t = spawn(\"t\") {\n"
+              "        return q.hp\n"
+              "    }\n"
+              "    shown.hp = 4\n"
+              "    await t\n"
+              "}\n"
+              "func f() {\n"
+              "    work(shown)\n"
+              "}\n",
+              IRON_ERR_BORROW_NOT_SENDABLE,
+              "`q` and `shown` are one value in this call (`shown`): task `t` of `work` reads the one "
+              "while the code beside it writes the other");
+}
+
+void test_a_call_that_gives_two_values(void) {
+    expect_verified("var shown = P(3)\n"
+                    "func work(var q: P) {\n"
+                    "    val t = spawn(\"t\") {\n"
+                    "        return q.hp\n"
+                    "    }\n"
+                    "    shown.hp = 4\n"
+                    "    await t\n"
+                    "}\n"
+                    "func f() {\n"
+                    "    var x = P(9)\n"
+                    "    work(x)\n"
+                    "}\n");
 }
 
 void test_pointer_inside_a_captured_object(void) {
@@ -1126,5 +1190,9 @@ int main(void) {
     RUN_TEST(test_a_binding_given_another_handle_is_not_the_same_one);
     RUN_TEST(test_rc_parameter_and_reassigned_task_alias);
     RUN_TEST(test_the_other_binding_used_after_the_await);
+    RUN_TEST(test_owner_writes_what_a_task_reads_through_a_pointer);
+    RUN_TEST(test_owner_writes_after_the_await_or_another_object);
+    RUN_TEST(test_a_call_that_makes_two_names_one_value);
+    RUN_TEST(test_a_call_that_gives_two_values);
     return UNITY_END();
 }

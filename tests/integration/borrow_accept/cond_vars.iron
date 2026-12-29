@@ -1,0 +1,86 @@
+// Near misses of compile_fail/borrow/cond_var_*: nothing changes the `var`
+// between the two tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+// A flag that a loop sets.
+func search(want: Int) {
+    val a = heap P(1)
+    var found = false
+    for i in range(3) {
+        if i == want {
+            found = true
+        }
+    }
+    if found {
+        println("found {a.hp}")
+        free a
+    }
+    println("between {found}")
+    if not found {
+        println("not found {a.hp}")
+        free a
+    }
+}
+// A number that is counted before the tests and after them.
+func count(limit: Int) {
+    var n = 0
+    while n < limit {
+        n += 1
+    }
+    val a = heap P(2)
+    val b = heap P(3)
+    var v = V(b)
+    if n > 2 {
+        v = V(a)
+    }
+    free a
+    if n <= 2 {
+        println("few {v.p.hp}")
+    }
+    free b
+    n = 0
+}
+// Each turn of the loop asks anew, and makes the object anew.
+func turns() {
+    var even = true
+    for i in range(3) {
+        val a = heap P(i)
+        if even {
+            free a
+        }
+        if not even {
+            println("odd {a.hp}")
+            free a
+        }
+        even = not even
+    }
+}
+// Whether an optional is null.
+func optional(start: Int?) {
+    var limit = start
+    val a = heap P(4)
+    if limit == null {
+        free a
+    }
+    if limit != null {
+        println("limit {limit} {a.hp}")
+        free a
+    }
+    limit = null
+}
+func main() {
+    search(1)
+    search(9)
+    count(1)
+    count(5)
+    turns()
+    optional(null)
+    optional(7)
+}

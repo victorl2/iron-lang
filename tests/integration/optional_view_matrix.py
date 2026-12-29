@@ -20,7 +20,7 @@ KIND of array. For every program:
     optional_view_matrix.expected: clean, stop (a run-time check stops it),
     invalid (valgrind reports an error), emptied (it prints an element that is
     empty);
-  - a program that the default mode accepts is clean or stops: nothing else
+  - a program that the unchecked mode accepts is clean or stops: nothing else
     stands between a view and what it reads;
   - a program that is accepted with the checker on is clean, unless KNOWN
     says why it stops;
@@ -44,7 +44,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPECTED = os.path.join(HERE, 'optional_view_matrix.expected')
-MODES = ([], ['--borrow-check=on'], ['--borrow-check=strict'])
+MODES = (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict'])
 
 # Programs accepted with the checker on that stop at run time, and why.
 KNOWN = {}
@@ -208,7 +208,7 @@ func actor(n: Int) -> Act {
     # The object is behind a `shared` handle that is a global.
     'shared_global': ('', ROUTE_RUN, 'val h: shared Desk = shared Desk(5)\n', 'h.run()', 'h.e'),
     # Or behind one in a field, which has no name (#2963 is about the
-    # default build).
+    # unchecked build).
     'shared_field': ('', ROUTE_RUN, '''object Room {
     var d: shared Desk
     init(d: shared Desk) { self.d = d }
@@ -323,7 +323,7 @@ ABOVE = {'gd.e': 'gd = Desk(%d)', 'gr.d.e': 'gr.d = Desk(%d)', 'gs[0].e': 'gs[0]
 
 
 # A view behind a `shared` handle that has no name is left to the checker by
-# a default build, whatever it is a view of: #2963. Its verdict there is not
+# a build without the checker, whatever it is a view of: #2963. Its verdict there is not
 # part of the table.
 DEFAULT_OPEN = ('shared_field',)
 
@@ -469,7 +469,7 @@ def main():
             if rv != 'ok/ok/ok' or rwhat != 'clean':
                 failures.append((name, 'reference', f'without the change it is {rv} {rwhat}'))
             if default == 'ok' and what not in ('clean', 'stop'):
-                failures.append((name, 'default', f'accepted by a default build, and it is {what}\n{detail}'))
+                failures.append((name, 'default', f'accepted by a build without the checker, and it is {what}\n{detail}'))
             if on == 'ok' and what != 'clean' and name not in KNOWN:
                 failures.append((name, 'accepted', f'accepted with the checker on, and it is {what}\n{detail}'))
             if name in KNOWN and (on != 'ok' or what == 'clean'):
@@ -481,7 +481,7 @@ def main():
                     failures.append((name, 'table', f'{v} {what}, expected {want}'))
     if a.write:
         with open(EXPECTED, 'w') as f:
-            f.write('# program, `ironc check` in the default mode / --borrow-check=on / strict,\n'
+            f.write('# program, `ironc check` without the checker / --borrow-check=on / strict,\n'
                     '# and what it does when built with --no-borrow-check (under valgrind).\n'
                     '# Written by optional_view_matrix.py --write.\n')
             for name, v, what in sorted(table):

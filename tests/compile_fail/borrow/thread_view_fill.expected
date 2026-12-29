@@ -1,0 +1,1 @@
+error[E0379]: `v` is written while task `reader`, which reads it as `xs`, may be running

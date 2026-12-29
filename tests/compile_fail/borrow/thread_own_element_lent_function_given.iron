@@ -1,0 +1,20 @@
+-- #3284: the function that is lent the list is given the one with the loop.
+var G: [Int] = [0, 0, 0, 0]
+//iron:borrow
+func work() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+//iron:borrow
+func read(xs: [Int], step: func() -> Void) {
+    val t = spawn("reader") {
+        println("{xs[0]}")
+        return 0
+    }
+    step()
+    await t
+}
+func main() {
+    read(G, work)
+}

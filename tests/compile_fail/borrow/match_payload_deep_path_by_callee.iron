@@ -1,0 +1,45 @@
+-- B3, every build (#1738): the payload the arm reads lies 11 steps down, and
+-- a function that is given a part of the way replaces it.
+enum Bag {
+    Items([Int]),
+    Empty
+}
+object N0 {
+    var bag: Bag
+    init() { self.bag = Bag.Items([1, 2, 3]) }
+}
+object N1 {
+    var c: [N0]
+    init() { self.c = [N0()] }
+}
+object N2 {
+    var c: N1
+    init() { self.c = N1() }
+}
+object N3 {
+    var c: [N2]
+    init() { self.c = [N2()] }
+}
+object N4 {
+    var c: N3
+    init() { self.c = N3() }
+}
+object N5 {
+    var c: [N4]
+    init() { self.c = [N4()] }
+}
+object N6 {
+    var c: N5
+    init() { self.c = N5() }
+}
+func touch(var t: N3) { t.c[0].c.c[0].bag = Bag.Empty }
+func main() {
+    var a = N6()
+    match a.c.c[0].c.c[0].c.c[0].bag {
+        Bag.Items(xs) -> {
+            touch(a.c.c[0].c)
+            println("{xs[0]}")
+        }
+        Bag.Empty -> println("none")
+    }
+}

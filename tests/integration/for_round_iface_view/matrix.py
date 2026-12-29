@@ -5,7 +5,7 @@ keeps what it points into until the round ends (#2505, #2883).
 The variable of such a loop reads its element where the element lies once
 a method has changed it (#2218, #2327, #2473). A view of a String or of a
 list in the variable pointed into what the element owned when the view was
-made, and a default build that read the view after the next change in
+made, and a build without the checker that read the view after the next change in
 place read freed memory: 144 of the 144 programs of this matrix whose view
 is read after the change, with the compiler before the keep. The bytes
 of a StringBuilder in the variable were left without a keep by #2505: the
@@ -32,7 +32,7 @@ This writes one program for every combination of
           buffer to a String (`finish`)
   when    the view is read `after` the change, or only `before` it
 
-and holds a default build of each, under valgrind, to this:
+and holds a build without the checker of each, under valgrind, to this:
 
   - no program makes a memory error;
   - `before`: the program runs to its end and prints what the script
@@ -52,7 +52,7 @@ and holds a default build of each, under valgrind, to this:
     was released": a builder has a drop block, #2382, #2971), with or
     without the view;
   - `after`: `--borrow-check=on` rejects the program with E0377, and a
-    default build either accepts it or, where the variable is a part of
+    unchecked build either accepts it or, where the variable is a part of
     a global that code which is called changes, rejects it with E0377
     alone (#2840); the build waives that rule (`--no-borrow-check`).
 
@@ -217,14 +217,14 @@ def run(ironc, work, cell_name, cell, build_flag):
         f.write(src)
     when = cell[5]
     try:
-        r = subprocess.run([ironc, 'check', path], capture_output=True, text=True, timeout=300)
+        r = subprocess.run([ironc, 'check', '--borrow-check=off', path], capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             # A view of a part of a global read after code that is called
             # changed it: E0377 on every build (#2840), and the build below
             # waives the rule.
             codes = set(re.findall(r'error\[(E\d+)\]', r.stdout + r.stderr))
             if when != 'after' or codes != {'E0377'}:
-                return cell_name, 'rejected in the default mode:\n' + r.stdout + r.stderr
+                return cell_name, 'rejected without the checker:\n' + r.stdout + r.stderr
         on = subprocess.run([ironc, 'check', '--borrow-check=on', path], capture_output=True,
                             text=True, timeout=300)
         if when == 'after' and 'error[E0377]' not in on.stdout + on.stderr:
