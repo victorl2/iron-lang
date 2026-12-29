@@ -82,7 +82,7 @@ the invalid internal state being reported.
 | E0246 | `IRON_ERR_INIT_READ_BEFORE_ASSIGN` | `init` reads a field before assigning it. | Read `self.x` before its initialization. | emitted |
 | E0247 | `IRON_ERR_INIT_UNASSIGNED_EXIT` | `init` can exit with an unassigned field. | Omit assignment to a required field. | emitted |
 | E0248 | `IRON_ERR_INIT_VAL_DOUBLE_ASSIGN` | `init` assigns a `val` field twice. | Set `self.id` on two paths that both run. | emitted |
-| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Method is called on partially initialized `self`. | Call `self.check()` before all fields are assigned. | emitted |
+| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Partially initialized `self` is used as a whole, or a lambda, a task or a parallel loop stores a field the `init` has not assigned. | Call `self.check()` or `register(self)` before all fields are assigned. | emitted |
 | E0250 | `IRON_ERR_INIT_EARLY_RETURN` | `init` returns before initialization completes. | `return` before assigning all fields. | emitted |
 | E0251 | `IRON_ERR_INIT_DELEGATION` | Initializer delegation form is invalid. | Delegate after assigning a field. | emitted |
 | E0252 | `IRON_ERR_INIT_RETURN_VALUE` | Initializer returns a value. | `return 1` in `init`. | emitted |
@@ -240,7 +240,7 @@ the invalid internal state being reported.
 | W0604 | `IRON_WARN_SPAWN_DATA_RACE` | Spawn may share mutable data without synchronization. In a borrow-checked function E0379 replaces it. | Capture a mutable outer binding in a spawn. | emitted |
 | W0605 | `IRON_WARN_ARENA_NONTRIVIAL_DTOR` | Arena allocation skips a non-trivial destructor. | Arena-allocate an object owning a String. | emitted |
 | W0606 | `IRON_WARN_FORGOTTEN_FREE` | Heap allocation is never freed or leaked. | Bind `heap P()` and let the binding leave scope. | emitted |
-| W0607 | `IRON_WARN_UNREACHABLE_FREE` | A function frees the same name twice; frees on branches that exclude each other count too. | `free p` in an early return and again at the end. | emitted |
+| W0607 | `IRON_WARN_UNREACHABLE_FREE` | A `free` is reached with the value already freed. | Write `free p` twice. | emitted |
 | W0610 | `IRON_WARN_DOC_COMMENT_TRUNCATED` | Documentation comment exceeds the stored line limit. | A `///` line longer than 8192 bytes. | emitted |
 | W0611 | `IRON_WARN_UNUSED_IMPORT` | Import is never referenced. | `import math` without using `Math`. | reserved |
 | W0612 | `IRON_WARN_REDUNDANT_CAST` | Conversion leaves the type unchanged. | Convert an `Int` to `Int`. | emitted |

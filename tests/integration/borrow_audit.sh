@@ -14,6 +14,9 @@
 set -uo pipefail
 IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 IRONC="$(dirname "${IRON}")/ironc"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 WORK="$(mktemp -d -t iron-borrow-audit-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -154,7 +157,7 @@ IRON_BORROW_AUDIT=1 "${IRONC}" build --release --borrow-audit gap.iron -o gap_re
     fail "release build"
 out="$(run gap_release)"
 grep -qE 'function:|borrow audit' <<< "${out}" && { echo "${out}"; fail "release build carries the table"; }
-nm gap_release 2>/dev/null | grep -q iron_borrow_audit_fns && fail "release binary has the table"
+nm gap_release 2>/dev/null | grep iron_borrow_audit_fns > /dev/null && fail "release binary has the table"
 
 # a check in a vouched function: its stamp, no verdict
 "${IRONC}" build --borrow-audit vouched.iron -o vouched >/dev/null 2>&1 || fail "build vouched.iron"

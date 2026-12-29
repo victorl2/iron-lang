@@ -13,6 +13,7 @@
 #include "analyzer/typecheck.h"
 #include "analyzer/generics.h"
 #include "analyzer/escape.h"
+#include "analyzer/borrow_config.h"
 #include "analyzer/concurrency.h"
 #include "analyzer/scope.h"
 #include "analyzer/types.h"
@@ -31,6 +32,7 @@ static Iron_Arena    g_arena;
 static Iron_DiagList g_diags;
 
 void setUp(void) {
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* what a build without the checker says */
     g_arena = iron_arena_create(1024 * 512);
     g_diags = iron_diaglist_create();
     iron_types_init(&g_arena);

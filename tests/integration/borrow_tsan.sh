@@ -15,6 +15,9 @@
 set -uo pipefail
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 TESTS="$(cd "$2" && pwd)"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 RUN_LIMIT="${IRON_TSAN_RUN_LIMIT:-120}"
 
