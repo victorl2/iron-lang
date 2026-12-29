@@ -23,6 +23,7 @@ SIZES = {"nbody": "5000000", "spectral-norm": "2500", "mandelbrot": "4000",
 # What each side does when the result of integer arithmetic does not fit: the
 # rows of the table say it, since a check costs time.
 SIDES = {"iron": "iron (overflow wraps)",
+         "iron-checked": "iron --check-overflow (overflow stops)",
          "blood": "blood (overflow stops)", "blood-thin": "blood-thin (overflow stops)",
          "blood-wrap": "blood, changed source (overflow wraps)",
          "blood-thin-wrap": "blood-thin, changed source (overflow wraps)",

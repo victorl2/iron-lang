@@ -194,6 +194,21 @@
 #       the same through a view: held in a `val`, given to a function (the
 #       element has moved), of an array in the variable of another loop, and
 #       of a list that is cleared under the call.
+#       changed_captured_* and changed_interface_list_captured_loop_variable
+#       (#3107): the same lent from a lambda, a lambda in a lambda or a
+#       task that captured the variable: of a loop over a list, an array
+#       whose elements moved, a view, a list kept in columns and a list of
+#       interface values (also in a round under a method of the element),
+#       and of a loop in the lambda over an array in the variable; the object
+#       itself (_object) and the receiver of a method (_receiver).
+#       changed_nocopy_*view*, changed_view_of_loop_variable_given* (#3688):
+#       the object lent out of a view of an array in the variable of a
+#       loop, and such a view given to the call.
+#       kept_lent_view_of_loop_variable: what goes on running there.
+#       changed_columns_element (`xs[0]`), changed_columns_loop_variable and
+#       changed_rows_loop_variable_beside_columns: the call in the loop
+#       itself, for a list kept in columns and for one in rows of a type
+#       another list keeps in columns.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -414,6 +429,10 @@ GUARDED='operand_callee_drop_block'
 # put them there. The rejected fixtures that end so with the checker off.
 CHANGED_MESSAGE='^iron: collection changed while its elements were ending'
 CHANGED='operand_clear_runs_drop'
+# The stop of an interface value that is replaced while a call uses a part
+# of it (#2849, #3447; narrowed_pin_memcheck.sh has the forms of it).
+NARROWED_MESSAGE='an interface value was replaced while a call that uses its implementor is running'
+NARROWED='operand_part_of_interface_given_function'
 stopped_by_message() {
     [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
@@ -429,6 +448,7 @@ kept=0
 pinned=0
 guarded=0
 changed_stops=0
+narrowed_stops=0
 lent_list_stops=0
 unkept=0
 if in_group rejected; then
@@ -468,6 +488,11 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
             cat "${work}/${name}.vg"; fail "stopped where a collection is changed by its own elements, and not expected to: ${f}" ;;
         esac
         changed_stops=$((changed_stops + 1))
+    elif stopped_by_message "${name}" "${NARROWED_MESSAGE}"; then
+        case " ${NARROWED} " in *" ${name} "*) ;; *)
+            cat "${work}/${name}.vg"; fail "stopped where an interface value is replaced, and not expected to: ${f}" ;;
+        esac
+        narrowed_stops=$((narrowed_stops + 1))
     else
         { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
             { cat "${work}/${name}.vg"; fail "memory error or failure with the checker off (exit ${rc}): ${f}"; }
@@ -476,6 +501,8 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
+[ "${narrowed_stops}" -eq "$(wc -w <<< "${NARROWED}")" ] ||
+    fail "${narrowed_stops} fixtures stopped where an interface value is replaced, expected: ${NARROWED}"
 [ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
     fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
 [ "${lent_list_stops}" -eq "$(wc -w <<< "${LENT_LIST_REJECTED}")" ] ||
@@ -645,7 +672,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
     done
     changed=$((changed + 1))
 done
-[ "${changed}" -ge 63 ] || fail "only ${changed} changed fixtures found"
+[ "${changed}" -ge 92 ] || fail "only ${changed} changed fixtures found"
 
 # The cost: a retain or a pin only where something can free the operand.
 cost="${TESTS}/integration/operand_kept_cost.iron"

@@ -65,7 +65,7 @@ extern func onPoint(handler: threadsafe func(Point, Int) -> Void) -> Bool
 extern func onText(handler: threadsafe func(String, Int32) -> String, struct: Int) -> Bool
 extern func submit(order: *unchecked Order, unix: Int, NULL: Int) -> Int
 extern func sessionOpen() -> *unchecked Session
-extern func InitWindow(width: Int32)
+extern func InitWindow(w: Int32, h: Int32, name: String)
 
 func main() {
     println("{Math.sqrt(4.0)}")

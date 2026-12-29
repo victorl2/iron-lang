@@ -6,4 +6,26 @@ func main() {
     val hi = 9223372036854775807
     println("{lo} {hi} {lo + hi} {-00009223372036854775808 == lo}")
     println("{lo + 1} {-hi - 1 == lo}")
+    endpoints()
+}
+
+-- The magnitude of the smallest Int64 only fits after the minus (#2190).
+func minimum() -> Int64 {
+    return -9223372036854775808
+}
+
+func same(value: Int64) -> Bool {
+    return value == -9223372036854775808
+}
+
+func endpoints() {
+    val a: Int64 = -9223372036854775807
+    val b: Int64 = 9223372036854775807
+    val c: Int64 = -9223372036854775808
+    val d: Int = -9223372036854775808
+    val e: Int32 = -2147483648
+    println("{a} {b} {c} {d} {e}")
+    val xs: [Int64] = [-00009223372036854775808, -0x8000000000000000]
+    val next: Int64 = -9223372036854775808 + 1
+    println("{minimum()} {same(-9223372036854775808)} {same(xs[0])} {same(xs[1])} {next == a}")
 }
