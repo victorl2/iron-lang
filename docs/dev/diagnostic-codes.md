@@ -82,7 +82,7 @@ the invalid internal state being reported.
 | E0246 | `IRON_ERR_INIT_READ_BEFORE_ASSIGN` | `init` reads a field before assigning it. | Read `self.x` before its initialization. | emitted |
 | E0247 | `IRON_ERR_INIT_UNASSIGNED_EXIT` | `init` can exit with an unassigned field. | Omit assignment to a required field. | emitted |
 | E0248 | `IRON_ERR_INIT_VAL_DOUBLE_ASSIGN` | `init` assigns a `val` field twice. | Set `self.id` on two paths that both run. | emitted |
-| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Method is called on partially initialized `self`. | Call `self.check()` before all fields are assigned. | emitted |
+| E0249 | `IRON_ERR_INIT_METHOD_ON_PARTIAL` | Partially initialized `self` is used as a whole, or a lambda, a task or a parallel loop stores a field the `init` has not assigned. | Call `self.check()` or `register(self)` before all fields are assigned. | emitted |
 | E0250 | `IRON_ERR_INIT_EARLY_RETURN` | `init` returns before initialization completes. | `return` before assigning all fields. | emitted |
 | E0251 | `IRON_ERR_INIT_DELEGATION` | Initializer delegation form is invalid. | Delegate after assigning a field. | emitted |
 | E0252 | `IRON_ERR_INIT_RETURN_VALUE` | Initializer returns a value. | `return 1` in `init`. | emitted |

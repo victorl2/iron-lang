@@ -68,7 +68,7 @@ typedef struct {
     EffCaller  *callers;   /* stb_ds */
     bool        foreign;   /* no Iron body */
     bool        is_extern; /* a program's own `extern func` */
-    bool        is_global; /* the initializer of a global */
+    bool        is_initializer; /* a global initializer or a library startup function */
     /* The bound it is checked against. */
     bool        has_bound;
     uint8_t     bound;
@@ -306,6 +306,14 @@ static const char *quoted_bound(EffCtx *c, const char *fmt, const char *text, co
     return iron_arena_strdup(c->arena, buf, strlen(buf));
 }
 
+static void package_bound(EffCtx *c, EffNode *e, uint8_t pkg) {
+    e->has_bound = true;
+    e->bound = pkg;
+    char list[96];
+    e->bound_from = quoted_bound(c, "the package's `caps = \"%s\"`",
+                                 iron_caps_text(pkg, list, sizeof(list)), NULL);
+}
+
 /* Capabilities of a function with no Iron body, and the bound of one with
  * a body. */
 static void settle_decl(EffCtx *c, EffNode *e) {
@@ -342,6 +350,15 @@ static void settle_decl(EffCtx *c, EffNode *e) {
             }
             e->caps = IRON_CAP_ALL;
             return;
+        }
+        /* Unlike a public function, the library's initialization runs
+         * unconditionally, under the consuming package's bound (#3305).
+         * Read its capabilities like any other stub declaration below. */
+        if (d->kind == IRON_NODE_FUNC_DECL &&
+            iron_origin_is_stub_library_init(file, ((const Iron_FuncDecl *)d)->name)) {
+            e->is_initializer = true;
+            uint8_t pkg;
+            if (iron_caps_default_bound(&pkg)) package_bound(c, e, pkg);
         }
         if (stub && (iron_borrow_stub_unreadable(file) ||
                      iron_stub_borrow_version(file) < STUB_CAPS_FORMAT)) {
@@ -383,13 +400,7 @@ static void settle_decl(EffCtx *c, EffNode *e) {
     }
     if (d->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)d)->is_test) return;
     uint8_t pkg;
-    if (iron_caps_bound_for_file(file, &pkg)) {
-        e->has_bound = true;
-        e->bound = pkg;
-        char list[96];
-        e->bound_from = quoted_bound(c, "the package's `caps = \"%s\"`",
-                                     iron_caps_text(pkg, list, sizeof(list)), NULL);
-    }
+    if (iron_caps_bound_for_file(file, &pkg)) package_bound(c, e, pkg);
 }
 
 /* Whose code a node is, and the program's limit on it. */
@@ -1063,7 +1074,7 @@ static void caps_words(char *buf, size_t size, uint8_t caps) {
 static void check_bound(EffCtx *c, int i) {
     EffNode *e = &c->nodes[i];
     uint8_t excess = (uint8_t)(e->caps & ~e->bound & IRON_CAP_ALL);
-    if (!e->has_bound || !excess) return;
+    if (!excess) return;
     /* One error for each call that brings in capabilities the bound does
      * not allow, naming them all. */
     while (excess) {
@@ -1083,15 +1094,18 @@ static void check_bound(EffCtx *c, int i) {
         if (span_seen(c, at)) continue;
         char words[160], chain[640], msg[1024], help[640], list[96];
         caps_words(words, sizeof(words), group);
-        chain_text(c, i, first, chain, sizeof(chain));
+        if (e->foreign)
+            snprintf(chain, sizeof(chain), "the program runs the library's initialization before `main`");
+        else
+            chain_text(c, i, first, chain, sizeof(chain));
         snprintf(msg, sizeof(msg), "%s`%s` may use %s, which %s does not allow: %s",
-                 e->is_global ? "the initializer of " : "", e->label, words,
+                 e->is_initializer ? "the initializer of " : "", e->label, words,
                  e->bound_from ? e->bound_from : "its bound", chain);
         const char *them = (group & (group - 1)) ? "them" : "it";
         iron_caps_text((uint8_t)(e->bound | group), list, sizeof(list));
         /* A global takes no hint: it runs whenever the program starts, so
          * the package is what allows it. */
-        if (e->is_global)
+        if (e->is_initializer)
             snprintf(help, sizeof(help),
                      "do this in a function that `main` calls, or allow %s: `caps = \"%s\"` in the "
                      "package's `iron.toml`", them, list);
@@ -1144,7 +1158,7 @@ static void check_limit(EffCtx *c, int i) {
         snprintf(msg, sizeof(msg),
                  "%s`%s` of the vendored library `%s` %s %s, which the program's `[vendor.%s%s%s] "
                  "caps = \"%s\"` does not allow: %s",
-                 e->is_global ? "the initializer of " : "", e->label, e->library,
+                 e->is_initializer ? "the initializer of " : "", e->label, e->library,
                  first == EFF_BUILD_READ_BIT ? "reads a file while the program is built, and so uses"
                                              : "may use",
                  words, q, e->library, q, iron_caps_text(e->limit, list, sizeof(list)), chain);
@@ -1261,8 +1275,9 @@ static bool reported_group(const char *file) {
 /* The report lists every function, and the initializers that can do
  * something: most globals are constants. */
 static bool in_report(const EffNode *e) {
+    if (e->foreign && e->is_initializer) return (e->caps & IRON_CAP_ALL) != 0;
     if (!e->body || !reported_group(e->decl->span.filename)) return false;
-    return !e->is_global || (e->caps & IRON_CAP_ALL);
+    return !e->is_initializer || (e->caps & IRON_CAP_ALL);
 }
 
 static int cmp_funcs(const void *a, const void *b) {
@@ -1302,7 +1317,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
                 memset(&e, 0, sizeof(e));
                 e.decl = d;
                 e.body = init;
-                e.is_global = true;
+                e.is_initializer = true;
                 e.label = decl_label(arena, d);
                 for (int k = 0; k < EFF_BITS; k++) e.via_to[k] = -1;
                 arrput(c.nodes, e);
@@ -1393,6 +1408,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
 
     /* Bounds, the decls' annotations and the report. */
     int reported = 0;
+    uint8_t initializer_caps = 0;
     for (int i = 0; i < (int)arrlen(c.nodes); i++) {
         EffNode *e = &c.nodes[i];
         uint8_t caps = (uint8_t)(e->caps & IRON_CAP_ALL);
@@ -1403,9 +1419,14 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
             ((Iron_MethodDecl *)e->decl)->caps = caps;
             ((Iron_MethodDecl *)e->decl)->caps_known = true;
         }
-        if (e->body) check_bound(&c, i);
+        if (e->has_bound) check_bound(&c, i);
+        /* The archive calls its dependencies' initializers itself. */
+        if (e->is_initializer && (e->foreign || reported_group(e->decl->span.filename)))
+            initializer_caps |= caps;
         if (in_report(e)) reported++;
     }
+    program->initializer_caps = initializer_caps;
+    program->initializer_caps_known = true;
     for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
         /* Every object, those of the standard library and of a library's
@@ -1431,7 +1452,7 @@ Iron_CapsResult *iron_effects_check(Iron_Program *program,
         memset(f, 0, sizeof(*f));
         f->decl = e->decl;
         f->name = e->label;
-        f->is_initializer = e->is_global;
+        f->is_initializer = e->is_initializer;
         f->file = e->decl->span.filename ? e->decl->span.filename : "";
         f->line = e->decl->span.line;
         f->caps = (uint8_t)(e->caps & IRON_CAP_ALL);
