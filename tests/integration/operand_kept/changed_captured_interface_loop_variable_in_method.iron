@@ -1,0 +1,38 @@
+-- The same in a round that starts while a method runs on its element, whose
+-- variable is the element itself (#3107, #2473).
+interface Link {
+    readonly func state() -> String
+    func shut()
+    func look()
+}
+nocopy object Tcp impl Link {
+    var open: Bool
+    init() { self.open = true }
+    readonly func state() -> String { return "open {self.open}" }
+    func shut() { self.open = false }
+    func look() {
+        self.open = true
+        round()
+    }
+}
+object Spare impl Link {
+    val ids: [Int]
+    init() { self.ids = [1] }
+    readonly func state() -> String { return "spare {self.ids[0]}" }
+    func shut() {}
+    func look() {}
+}
+func use(l: Link, f: func() -> Void) -> String {
+    println("before")
+    f()
+    println("after")
+    return l.state()
+}
+func run(f: func() -> Void) { f() }
+var links: [Link] = [Tcp(), Spare()]
+func round() {
+    for l in links {
+        run(func() { println("state {use(l, func() { links[0].shut() })}") })
+    }
+}
+func main() { links[0].look() }

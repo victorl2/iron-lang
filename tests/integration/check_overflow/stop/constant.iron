@@ -1,0 +1,4 @@
+-- stops: 3 9223372036854775807 + 1 does not fit in Int
+func main() {
+    println("not reached {9223372036854775807 + 1}")
+}
