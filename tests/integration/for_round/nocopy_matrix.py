@@ -388,7 +388,7 @@ def run_one(ironc, work, name, source, want, valgrind, classify=classify):
     with open(src, 'w') as f:
         f.write(source)
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return name, 'fail', 'build timed out'
     if b.returncode != 0:

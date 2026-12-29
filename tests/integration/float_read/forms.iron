@@ -1,0 +1,49 @@
+-- Which texts to_float() takes as a number, and what it says of the others
+-- (manual 9.2). `//` stands for the characters a line cannot show.
+func why(e: ParseError) -> String {
+    match e {
+        ParseError.Empty -> { return "Empty" }
+        ParseError.Invalid(position) -> { return "Invalid({position})" }
+        ParseError.OutOfRange -> { return "OutOfRange" }
+    }
+}
+
+func show(text: String) {
+    val shown = text.replace("\n", "//n").replace("\t", "//t").replace("\0", "//0")
+    -- A failure and the default agree, and so do a number and the default.
+    val other = text.to_float_or(-12.5)
+    match text.to_float() {
+        Result.Ok(x) -> { println("[{shown}] {x} {other.to_bits() == x.to_bits()}") }
+        Result.Err(e) -> { println("[{shown}] {why(e)} {other == -12.5}") }
+    }
+}
+
+func main() {
+    for text in ["", "  \n", "0", "-0", "-0.0", " -2.5e3\n", ".5", "-.5", "+.5", "5.", "+5", "\t7 \n", "1e5", "1E+05", "1e-3"] {
+        show(text)
+    }
+    -- Not numbers: the position is in characters.
+    for text in ["x", "abc", "2.5kg", "1.2.3", "1,5", ".", "-", "+", "-.", ".e5", "1e", "1e+", "1e-x", "4 5", " é1", "1é", "0x10", "1_000", "--1", "+-1", "1\0", "12\0" + "3"] {
+        show(text)
+    }
+    -- The words a Float prints as, in that spelling only.
+    for text in ["inf", " -inf ", "NaN", "+inf", "Inf", "INF", "infinity", "-infinity", "nan", "-NaN", "+NaN", "NaN(1)", "in", "Na", "-in", "infx", "inf inf", "i"] {
+        show(text)
+    }
+    -- The ends of the range, and exponents of any length.
+    for text in ["1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "1e400", "-1e400", "1e-400", "-1e-400",
+                 "5e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "2.2250738585072011e-308", "2.2250738585072014e-308",
+                 "0e999999999", "0e99999999999999999999999", "1e0000000000001", "1e-0000000000001", "1e99999999999999999999", "0.1e-99999999999999999999"] {
+        show(text)
+    }
+    -- Texts near the forms that are read in one go.
+    for text in ["1234567.1", "12345678.1", "123.4567890123456", "123.45678901234567", "0.1234567890123456", "0.12345678901234567",
+                 "1234.123456789012", "123.12345678901x", "123.1234567 9012", "123.1234567.9012", "-123.12345678901", "+123.12345678901",
+                 "123.123456789 ", "000.000000000000", "-00.0000000000000", "9007199254740992.5", "9007199254740993", "12345678901234567890",
+                 "00000000000000000000000000012345678901234567890", "18446744073709551616", "99999999999999999999.99999999999999999999"] {
+        show(text)
+    }
+    -- A fraction so long that its exponent has to be counted, not capped.
+    val long = "0." + "0".repeat(199999) + "7e200000"
+    println("{long.to_float_or(0.0)} {("1" + "0".repeat(200000) + "e-200000").to_float_or(0.0)} {("0".repeat(5000) + "x").to_float().is_err()}")
+}

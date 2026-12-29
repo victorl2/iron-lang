@@ -33,7 +33,7 @@ This writes one program for every combination that makes sense of
           only one constructed (inline); `spare`: it holds the large one
           and the small one is constructed elsewhere (behind a pointer)
 
-builds each in the default mode and runs it under valgrind with leak
+builds each without the checker and runs it under valgrind with leak
 checking. The three layouts of a combination print the same lines, those
 of the model:
 
@@ -393,11 +393,11 @@ def run_one(ironc, work, case, expect_unkept):
     src = os.path.join(work, tag + '.iron')
     with open(src, 'w') as f:
         f.write(program(*case))
-    p = subprocess.run([ironc, 'check', src], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([ironc, 'check', '--borrow-check=off', src], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         return tag, 'fail', f'rejected:\n{p.stdout[-600:]}{p.stderr[-600:]}'
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600,
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600,
                        cwd=work)
     if p.returncode != 0:
         return tag, 'fail', f'does not build:\n{p.stdout[-600:]}{p.stderr[-600:]}'

@@ -1,0 +1,137 @@
+-- json_filter_modes.iron -- json_filter.iron with the other ways to read
+-- (see json_stream_modes.iron): the same output.
+--
+-- usage: json_filter_modes lent|stream|stream-lent|doc <file>
+import io
+import json
+import os
+
+func ids_lent(var r: JsonReader) -> String {
+    var out = StringBuilder()
+    if not r.begin_array() { return "" }
+    while r.next_item() {
+        if not r.begin_object() { continue }
+        var id = 0
+        var status = 0
+        while r.next_item() {
+            val key = r.key_bytes()
+            if key.equals("id".bytes()) {
+                id = r.int_or(0)
+            } elif key.equals("status".bytes()) {
+                status = r.int_or(0)
+            } else {
+                r.skip()
+            }
+        }
+        if status >= 500 {
+            out.push_int(id)
+            out.push_byte(10)
+        }
+    }
+    return out.finish()
+}
+
+func ids_stream(var r: JsonStream) -> String {
+    var out = StringBuilder()
+    if not r.begin_array() { return "" }
+    while r.next_item() {
+        if not r.begin_object() { continue }
+        var id = 0
+        var status = 0
+        var key = r.next_key()
+        while key != null {
+            if key == "id" {
+                id = r.int_or(0)
+            } elif key == "status" {
+                status = r.int_or(0)
+            } else {
+                r.skip()
+            }
+            key = r.next_key()
+        }
+        if status >= 500 {
+            out.push_int(id)
+            out.push_byte(10)
+        }
+    }
+    return out.finish()
+}
+
+func ids_stream_lent(var r: JsonStream) -> String {
+    var out = StringBuilder()
+    if not r.begin_array() { return "" }
+    while r.next_item() {
+        if not r.begin_object() { continue }
+        var id = 0
+        var status = 0
+        while r.next_item() {
+            val key = r.key_bytes()
+            if key.equals("id".bytes()) {
+                id = r.int_or(0)
+            } elif key.equals("status".bytes()) {
+                status = r.int_or(0)
+            } else {
+                r.skip()
+            }
+        }
+        if status >= 500 {
+            out.push_int(id)
+            out.push_byte(10)
+        }
+    }
+    return out.finish()
+}
+
+func number(row: Json, key: String) -> Int {
+    val n = row.get_int(key)
+    if n == null { return 0 }
+    return n
+}
+
+func ids_doc(doc: Json) -> String {
+    var out = StringBuilder()
+    match doc.node {
+        JsonNode.Arr(rows) -> {
+            for row in rows {
+                if number(row, "status") >= 500 {
+                    out.push_int(number(row, "id"))
+                    out.push_byte(10)
+                }
+            }
+        }
+        else -> {}
+    }
+    return out.finish()
+}
+
+func failed_ids(mode: String, text: String) -> Result[String, JsonError] {
+    if mode == "lent" {
+        var r = try JsonReader.parse(text)
+        return Result.Ok(ids_lent(r))
+    }
+    if mode == "doc" {
+        val doc = try JsonDoc.vector(text)
+        return Result.Ok(ids_doc(doc.value()))
+    }
+    var r = JsonReader.stream(text)
+    var ids = ""
+    if mode == "stream" { ids = ids_stream(r) } else { ids = ids_stream_lent(r) }
+    -- Nothing is written before the whole text was checked.
+    try r.finish()
+    return Result.Ok(ids)
+}
+
+func main(args: [String]) {
+    if args.len() != 2 or not ["lent", "stream", "stream-lent", "doc"].contains(args[0]) {
+        println("usage: json_filter_modes lent|stream|stream-lent|doc <file>")
+        OS.exit(2)
+    }
+    val text = IO.read_file(args[1]).expect("the file can be read")
+    match failed_ids(args[0], text) {
+        Result.Ok(ids) -> IO.write_stdout(ids).expect("the output can be written")
+        Result.Err(e) -> {
+            println(Json.describe(e))
+            OS.exit(1)
+        }
+    }
+}
