@@ -19,6 +19,8 @@
   #include <sys/wait.h>
   #include <spawn.h>
 #endif
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -1269,7 +1271,7 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
     if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
     const char *exe_ext = "";
 #endif
-    char bin[1024];
+    char bin[4600];
     TestRun t;
     memset(&t, 0, sizeof(t));
     snprintf(t.r.base, sizeof(t.r.base), "%s/iron_tests_%d", tmpdir, (int)getpid());
@@ -1287,7 +1289,12 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
         snprintf(timed, sizeof(timed), "%s_timed%s", t.r.base, exe_ext);
         opts.count_allocations = true;
     }
-    int built = iron_build(source, bin, opts);
+    /* The program an unchanged package built the last time is run again;
+     * the tests always run. (Not with --allocations, which has two.) */
+    const char *kept = o->allocations ? NULL : iron_result_cache_test_program();
+    int built = 0;
+    if (kept) snprintf(bin, sizeof(bin), "%s", kept);
+    else built = iron_build(source, bin, opts);
     if (built == 0 && o->allocations) {
         opts.count_allocations = false;
         built = iron_build(source, timed, opts);
@@ -1297,6 +1304,7 @@ int iron_test_file(const char *source, const IronTestOpts *o) {
         printf("%s[FAIL]%s %s (compilation error)\n", color(COL_RED), color(COL_RESET), source);
         return 1;
     }
+    if (!kept && !o->allocations) iron_result_cache_keep_test_program(bin);
     int ret = 1;
     if (!list_tests(&t)) fprintf(stderr, "iron test: could not list the tests of %s\n", source);
     else if (o->allocations) ret = run_allocations(&t, o, timed);

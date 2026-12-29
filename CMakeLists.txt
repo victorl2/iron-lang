@@ -285,6 +285,7 @@ endif()
 # ── iron_compiler static library ───────────────────────────────────────────
 # NOTE: More source files will be added in later plans.
 add_library(iron_compiler STATIC
+    src/util/io_record.c
     src/util/arena.c
     src/util/strbuf.c
     src/util/name_index.c
@@ -787,6 +788,7 @@ add_library(ironc_cli OBJECT
     src/cli/build_manifest.c
     src/cli/borrow_audit.c
     src/cli/cc_cache.c
+    src/cli/result_cache.c
     src/cli/debug_locations.c
     src/cli/build_web.c
     src/cli/check.c
@@ -1233,6 +1235,7 @@ add_executable(iron
     src/cli/prereqs.c
     src/cli/target.c
     src/cli/rtbundle.c
+    src/util/io_record.c
     src/lsp/store/sha256.c
 )
 target_include_directories(iron PRIVATE src)
@@ -2170,6 +2173,32 @@ if(NOT WIN32)
         LABELS "integration"
         PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
         TIMEOUT 600
+    )
+    # The kept results of whole commands (src/cli/result_cache.h, #3515):
+    # against fresh ones while a package is edited at random; that every
+    # source of the compiler that does I/O is recorded; and what a build
+    # opened, as strace saw it, against what the entry says it read.
+    add_test(
+        NAME test_command_cache_edits
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/command_cache/edits.py
+                $<TARGET_FILE:iron> ${CMAKE_SOURCE_DIR}/tests/integration
+    )
+    set_tests_properties(test_command_cache_edits PROPERTIES
+        LABELS "integration"
+        TIMEOUT 3600
+    )
+    add_test(
+        NAME test_command_cache_sources
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/command_cache/sources.py ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_command_cache_sources PROPERTIES LABELS "unit")
+    add_test(
+        NAME test_command_cache_inputs
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/command_cache/inputs.py $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_command_cache_inputs PROPERTIES
+        LABELS "integration"
+        TIMEOUT 1200
     )
     # The level the C compiler is given: --release no lower than a default
     # build.

@@ -14,6 +14,10 @@ When older Iron material disagrees with this guide, trust this guide.
 
 - `iron` manages projects: `iron init` (binary) or `iron init --lib`,
   `iron build`, `iron run`, `iron check`, `iron test`, `iron fmt <file>`.
+<!-- unreleased -->
+  A command repeated with nothing changed uses its kept result; `--no-cache`
+  (or `IRON_NO_CACHE=1`) does everything again.
+<!-- /unreleased -->
 - `ironc` compiles single files: `ironc run hello.iron`, `ironc build x.iron`.
   `iron run file.iron` forwards to `ironc`.
 - A project is a directory with `iron.toml`, `src/main.iron` (or `src/lib.iron`

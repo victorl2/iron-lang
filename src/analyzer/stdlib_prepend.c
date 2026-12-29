@@ -27,6 +27,7 @@
 #ifdef __APPLE__
   #include <mach-o/dyld.h>
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* Phase 93 VIS-03 stdlib carve-out: count '\n' bytes in a buffer. Mirrors
  * the helper in build.c so check.c can plumb an equivalent

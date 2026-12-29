@@ -15811,6 +15811,26 @@ accepted by `iron build`, `run` and `test`, or `IRON_NO_C_CACHE=1`
 compiles everything from source and leaves the cache alone. When the
 cache directory cannot be written, the build compiles from source.
 
+<!-- unreleased -->
+In a package, on Linux and macOS, the result of a whole command is kept as
+well, in `target/.iron-cache/results/`. When nothing a command was made
+from has changed, `iron check` prints its diagnostics again, `iron build`
+and `iron run` find their program in place, and `iron test` runs the test
+program it has (the tests themselves always run). A result belongs to one
+compiler, one command line, one directory and one environment: another
+value of any environment variable is another result. It names every file
+the compiler, clang and the linker read, by content, and every place they
+looked at and found nothing, and all of it is checked before the result is
+used, as is the program itself. What cannot be checked, a command that
+failed, and the commands whose purpose is a report or a file
+(`--report-borrow`, `--why`, `--update-contracts`, `--verbose`, `--debug`,
+`--target`, a library package) run in full. On macOS only the result of
+`iron check` is kept. `--no-cache`, accepted by `iron check`, `build`,
+`run` and `test`, or `IRON_NO_CACHE=1` uses and writes no stored result of
+any kind: not these, not the borrow checker's, not the C objects.
+`--no-borrow-cache` and `--no-c-cache` turn this one off with their own.
+<!-- /unreleased -->
+
 `--report-bounds-checks` prints the source line, function and access kind
 for each checked list, array or view access left after Iron optimization,
 then a total. It does not weaken a check and omits checks in the prepended

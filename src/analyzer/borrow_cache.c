@@ -23,6 +23,7 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 /* ── Hashing ─────────────────────────────────────────────────────────────── */
 
@@ -221,7 +222,10 @@ static void table_parse(Table *t, const unsigned char *data, size_t n) {
 static void table_load(Table *t, const char *dir) {
     char path[4096];
     if (snprintf(path, sizeof(path), "%s/%s", dir, TABLE_FILE) >= (int)sizeof(path)) return;
-    FILE *f = fopen(path, "rb");
+    /* The table has keys of its own: what it holds is what the analysis
+     * would find again, so a result kept for the whole command does not
+     * depend on it (util/io_record.h). */
+    FILE *f = (fopen)(path, "rb");
     if (!f) return;
     unsigned char *data = NULL;
     long size = -1;

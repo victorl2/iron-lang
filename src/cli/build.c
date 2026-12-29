@@ -63,6 +63,8 @@
 #include <ctype.h>
 #include "cli/iron_import_detect.h"
 #include "cli/build_web.h"
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef _WIN32
 extern char **environ;
@@ -1972,6 +1974,52 @@ static bool write_build_key(const char *path, const char *key, bool unlinked) {
 }
 #endif
 
+#ifndef _WIN32
+/* The link of a build whose result is kept (result_cache.h): the command
+ * `argv`, with the program under a name no other build writes and the
+ * linker's own list of the files it read. False when it does not work, with
+ * nothing said and nothing left behind: a linker without --dependency-file
+ * is one reason. The caller then links as always, and the result is not
+ * kept. */
+static bool link_recorded(const char *clang, const char *const *argv, int argc,
+                          const char *output, const IronCcUnit *units, int n) {
+    char made[4200], depfile[4200], dep_flag[4300];
+    const char *args[180];
+    if (argc + 2 > (int)(sizeof(args) / sizeof(args[0])) ||
+        snprintf(made, sizeof(made), "%s.%d.tmp", output, (int)getpid()) >= (int)sizeof(made) ||
+        snprintf(depfile, sizeof(depfile), "%s.%d.d", output, (int)getpid()) >= (int)sizeof(depfile) ||
+        strchr(depfile, ',')) return false;
+    snprintf(dep_flag, sizeof(dep_flag), "-Wl,--dependency-file=%s", depfile);
+    for (int i = 0; i < argc; i++) args[i] = i > 0 && strcmp(argv[i - 1], "-o") == 0 ? made : argv[i];
+    args[argc] = dep_flag;
+    args[argc + 1] = NULL;
+    IronCcCapture cap;
+    if (!iron_cc_capture_open(&cap)) return false;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, cap.fd, STDERR_FILENO);
+    pid_t pid;
+    int status = -1;
+    /* What it reads is recorded below. */
+    bool ok = (posix_spawnp)(&pid, clang, &fa, NULL, (char *const *)args, environ) == 0;
+    posix_spawn_file_actions_destroy(&fa);
+    ok = ok && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (ok) {
+        iron_result_cache_linked(clang, argv, argc, made, units, n, depfile);
+        ok = rename(made, output) == 0;
+    }
+    if (ok) {
+        iron_cc_capture_finish(&cap, false);
+    } else {
+        close(cap.fd);
+        unlink(cap.path);
+        unlink(made);
+    }
+    unlink(depfile);
+    return ok;
+}
+#endif
+
 static int invoke_clang(const char *c_file, const char *output,
                          IronBuildOpts opts, char **debug_ir) {
 
@@ -2282,16 +2330,19 @@ static int invoke_clang(const char *c_file, const char *output,
         }
     }
 
+    bool linked = cc_n > 0 && iron_result_cache_recording() &&
+                  link_recorded(clang_path, argv_buf, ai, output, cc_units, cc_n);
+
     /* The compiler's stderr is captured so a missing SDK or C library can
      * be recognized and explained (prereqs.c). */
     IronCcCapture cap;
-    bool captured = iron_cc_capture_open(&cap);
+    bool captured = !linked && iron_cc_capture_open(&cap);
     posix_spawn_file_actions_t cap_fa;
     posix_spawn_file_actions_init(&cap_fa);
     if (captured) posix_spawn_file_actions_adddup2(&cap_fa, cap.fd, STDERR_FILENO);
     pid_t pid;
-    int status = posix_spawnp(&pid, clang_path, &cap_fa, NULL,
-                               (char *const *)argv_buf, environ);
+    int status = linked ? 0 : posix_spawnp(&pid, clang_path, &cap_fa, NULL,
+                                           (char *const *)argv_buf, environ);
     posix_spawn_file_actions_destroy(&cap_fa);
 
     free_src_list(base_dir, src_i_flag, vendor_i_flag, stdlib_i_flag,
@@ -2316,7 +2367,7 @@ static int invoke_clang(const char *c_file, const char *output,
         free(cc_units);
         return 1;
     }
-    int wait_rc = waitpid(pid, &status, 0);
+    int wait_rc = linked ? 0 : waitpid(pid, &status, 0);
     iron_cc_cache_done(cc_units, cc_n);
     free(cc_units);
     if (wait_rc < 0) {

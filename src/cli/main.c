@@ -32,6 +32,8 @@
 #include "cli/ml_backend.h"
 #include "comptime/comptime.h"
 #include "diagnostics/diagnostics.h"
+#include "cli/result_cache.h"
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef IRON_GIT_HASH
 #define IRON_GIT_HASH "unknown"
@@ -131,9 +133,21 @@ int main(int argc, char **argv) {
 }
 #endif
 
+static int run_command(int argc, char **argv);
+
+/* A command whose kept result still holds is done with that result
+ * (result_cache.h); any other runs, and may keep its own. */
 /* The command, and with --format=json the last line of its output, which
  * says how it ended also when it failed before it read a file. */
 static int ironc_main(int argc, char **argv) {
+    int rc = 0;
+    if (iron_result_cache_begin(argc, argv, &rc)) return rc;
+    rc = run_command(argc, argv);
+    iron_result_cache_end(rc);
+    return rc;
+}
+
+static int run_command(int argc, char **argv) {
     if (!iron_json_stream_asked(argc, argv)) return ironc_command(argc, argv);
     if (!iron_json_report_begin()) return 1;
     return iron_json_report_end(ironc_command(argc, argv));
@@ -142,6 +156,9 @@ static int ironc_main(int argc, char **argv) {
 static int ironc_command(int argc, char **argv) {
     /* The measurement build's switch (elide_force.c); nothing in ironc. */
     iron_cli_elide_force_init();
+    /* IRON_NO_CACHE is --no-cache; cc_cache.c reads it itself. */
+    const char *no_cache = getenv("IRON_NO_CACHE");
+    if (no_cache && *no_cache && strcmp(no_cache, "0") != 0) iron_borrow_cache_config_disable();
     if (argc < 2) {
         print_usage();
         return 1;
@@ -615,6 +632,13 @@ static int ironc_command(int argc, char **argv) {
             iron_warnings_as_errors_set(true);
         } else if (strcmp(argv[i], "--no-warnings-as-errors") == 0) {
             iron_warnings_as_errors_set(false);
+        } else if (strncmp(argv[i], "--result-cache-dir=", 19) == 0) {
+            /* Written by `iron`: where the package keeps the results of whole
+             * commands. iron_result_cache_begin has read it. */
+        } else if (strcmp(argv[i], "--no-cache") == 0) {
+            /* No kept result, borrow-check result or C object is used. */
+            iron_borrow_cache_config_disable();
+            iron_cc_cache_disable();
         } else if (strcmp(argv[i], "--no-c-cache") == 0) {
             /* Compile the runtime, stdlib and program C every time (cc_cache.h). */
             iron_cc_cache_disable();

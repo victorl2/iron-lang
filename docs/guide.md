@@ -637,6 +637,7 @@ on an Iron task. [Calling a C library that calls back on its own threads](langua
 | `IRON_OFFLINE` | `1` downloads nothing on its own (same as `--offline`): a missing toolchain, runtime bundle or ml backend is an error that says how to install it |
 | `IRON_ML_BACKEND` | The ml backend: `cpu`, `cu132`, `auto` or a package directory (see [ml](ml.md#choosing-the-flavor)) |
 | `IRON_NO_C_CACHE` | `1` compiles the runtime and program C on every build (same as `--no-c-cache`) |
+| <!-- unreleased -->`IRON_NO_CACHE` | `1` does everything again and stores nothing: whole results, borrow checks, C objects (same as `--no-cache`)<!-- /unreleased --> |
 
 ## Errors
 
