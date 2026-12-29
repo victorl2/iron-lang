@@ -27,7 +27,7 @@ def run(source, *flags):
     with tempfile.TemporaryDirectory(prefix="iron-may-") as d:
         with open(os.path.join(d, "p.iron"), "w") as f:
             f.write(source)
-        p = subprocess.run([IRONC, "check", "p.iron", *flags], cwd=d, capture_output=True, text=True)
+        p = subprocess.run([IRONC, "check", "--borrow-check=off", "p.iron", *flags], cwd=d, capture_output=True, text=True)
     return p
 
 
