@@ -5,8 +5,8 @@ Reads the public API of the vendored raylib (every `RLAPI` declaration of
 src/vendor/raylib/raylib.h, under the section comments of that header) and
 the shims of src/stdlib/iron_raylib.c, and counts a raylib function as bound
 when a shim calls it or its form in OWN_FORM, or when a shim of the same name
-implements it itself (the text helpers do: raylib's return pointers into
-shared buffers). Writes docs/dev/raylib-coverage.md.
+or the one in OWN_NAME implements it itself (the text helpers do: raylib's
+return pointers into shared buffers). Writes docs/dev/raylib-coverage.md.
 
   scripts/raylib_coverage.py --write   rewrite the document
   scripts/raylib_coverage.py --check   fail when the document is out of date
@@ -45,7 +45,30 @@ ON_PURPOSE = [
     (r"^(LoadVrStereoConfig|UnloadVrStereoConfig|BeginVrStereoMode|EndVrStereoMode)$", "VR stereo rendering"),
     (r"AutomationEvent", "raylib's input recording and replay"),
     (r"^(SwapScreenBuffer|PollInputEvents)$", "custom frame control: `Draw.end()` does both"),
+    (r"^(FileRename|FileRemove|FileCopy|FileMove)$",
+     "the standard library has them, with an error that says what failed: `IO.move_file`, `delete_file` and `copy_file`"),
+    (r"^(FileTextReplace|FileTextFindIndex)$",
+     "a whole file read for one text operation: `IO.read_file`, then `replace` or `index_of`, and `IO.write_file`"),
+    (r"^GetDirectoryFileCount(Ex)?$", "reads the directory as `Files.list` and `list_ex` do: take the `count()` of the list"),
+    (r"^(LoadTextLines|UnloadTextLines)$", "lines in raylib's own memory: use `text.split`, or `IO.read_lines` for a file"),
+    (r"^(TextRemoveSpaces|GetTextBetween|TextReplaceBetween|TextReplaceBetweenAlloc)$",
+     "one or two calls on an Iron string, which has no fixed buffer to fit: `replace`, `index_of` and `substring`"),
+    (r"^(SetShapesTexture|GetShapesTexture|GetShapesTextureRectangle)$",
+     "raylib would go on drawing every shape with a texture after the program unloaded it, and give it back as if it were a second one to unload"),
 ]
+
+# A function the binding implements itself under another name, and the shim.
+OWN_NAME = {
+    "GetFileNameWithoutExt": "Iron_files_stem",
+    "GetDirectoryPath": "Iron_files_directory",
+    "GetPrevDirectoryPath": "Iron_files_parent_directory",
+    "GetWorkingDirectory": "Iron_files_working_directory",
+    "GetApplicationDirectory": "Iron_files_application_directory",
+    # raylib has a second form without its limit of 1024 bytes. An Iron
+    # string never had it.
+    "TextReplaceAlloc": "Iron_text_replace",
+    "TextInsertAlloc": "Iron_text_insert",
+}
 
 # The form of a function that the vendored raudio.c adds for the binding: the
 # same registration with a closure's environment (#1924). A shim that calls it
@@ -95,6 +118,8 @@ def main():
         return sorted(t.lower() for t in re.findall(r"[A-Z][a-z0-9]*", name))
 
     def implemented(name):
+        if name in OWN_NAME:
+            return re.search(r"\b%s\s*\(" % OWN_NAME[name], shim) is not None
         want = tokens(name)
         for have in shim_tokens:
             if have == want:
@@ -158,6 +183,8 @@ def main():
             sum(1 for f in purpose if f[0] == module),
             sum(1 for f in missing if f[0] == module)))
     lines += ["", "## Not bound", ""]
+    if not missing:
+        lines.append("None: every function that is not bound has its reason below.")
     last = None
     for module, section, name, proto in missing:
         head = "%s: %s" % (module, section)
@@ -178,6 +205,9 @@ def main():
         return 0
     if not DOC.exists() or DOC.read_text() != text:
         print("docs/dev/raylib-coverage.md is out of date: run scripts/raylib_coverage.py --write")
+        return 1
+    if missing:
+        print("bind these, or give the reason in ON_PURPOSE: " + ", ".join(f[2] for f in missing))
         return 1
     print("raylib coverage: %d declared, %d bound, %d on purpose, %d not bound" % (
         len(functions), len(bound), len(purpose), len(missing)))
