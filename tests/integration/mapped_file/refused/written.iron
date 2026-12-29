@@ -1,0 +1,7 @@
+import io
+
+func main() {
+    val file = MappedFile.open("mapped_o.txt").expect("maps")
+    var bytes = file.bytes()
+    bytes[0] = 1
+}

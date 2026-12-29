@@ -1,0 +1,50 @@
+import io
+
+func count(file: shared MappedFile, from: Int, to: Int) -> Int {
+    var lines = 0
+    for b in file.bytes().slice(from, to) { if b == 10 { lines += 1 } }
+    return lines
+}
+
+func say(result: Result[Void, IOError]) {
+    match result {
+        Result.Ok(_) -> { println("the same") }
+        Result.Err(e) -> { println("{e}") }
+    }
+}
+
+func main() {
+    val path = "mapped_basic.txt"
+    var text = ""
+    for i in range(3000) { text += "line {i}\n" }
+    IO.write_file(path, text).expect("written")
+    val file = MappedFile.open(path).expect("maps")
+    println("{file.len() == text.byte_len()} {file.path()}")
+    file.read_in_order()
+    file.preload(0, file.len())
+    file.unload(0, file.len())
+    println("{count(file, 0, file.len())}")
+    val half = file.len() / 2
+    val a = spawn("a") { return count(file, 0, half) }
+    val b = spawn("b") { return count(file, half, file.len()) }
+    val first = await a
+    val second = await b
+    println("{first + second}")
+    println("{String.from_utf8(file.bytes().slice(0, 7))}")
+    say(file.check())
+    IO.append_file(path, "more\n").expect("written")
+    say(file.check())
+    say(file.close())
+    say(file.close())
+    say(file.check())
+    IO.write_file(path, "").expect("written")
+    val empty = MappedFile.open(path).expect("maps")
+    println("{empty.len()} {empty.bytes().len()}")
+    for p in ["no/such", ".", "/dev/null", "/proc/self/status", ""] {
+        match MappedFile.open(p) {
+            Result.Ok(_) -> { println("mapped {p}") }
+            Result.Err(e) -> { println("{e}") }
+        }
+    }
+    IO.delete_file(path).expect("deleted")
+}
