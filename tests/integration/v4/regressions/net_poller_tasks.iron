@@ -114,6 +114,10 @@ func main() {
     }
     println("work: {await worker}")
 
+    -- The worker may have its sum before the last wake: that wake is left
+    -- for the next wait, so take it here (#3816).
+    while seen(poller, 1) != "TimedOut" {}
+
     -- close ends every wait.
     poller.add(d, 2, NetInterest.Neither).expect("an open socket")
     val w1 = spawn("w1") { return seen(poller, WAIT) }

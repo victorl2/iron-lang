@@ -477,8 +477,9 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    /* Mirrors build.c: `import atomic` prepends atomic.iron. */
-    if (prelude_imports(&pre, "atomic")) {
+    /* Mirrors build.c: `import atomic` prepends atomic.iron. regex_engine.iron
+     * names AtomicInt. */
+    if (prelude_imports(&pre, "atomic") || prelude_imports(&pre, "regex")) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/atomic.iron",
                                       line_markers);
@@ -599,11 +600,15 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
                                       line_markers);
     }
 
-    /* regex.iron (#3291): its engine is linked by cli/build.c. */
+    /* regex.iron (#3291), whose engine in C is linked by cli/build.c, and
+     * the engine written in Iron (#3396). */
     if (prelude_imports(&pre, "regex")) {
-        stdlib_prepended_lines +=
-            prelude_add(&pre, base_dir, "stdlib/regex.iron",
-                                      line_markers);
+        static const char *const files[] = {
+            "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
+            "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
+        };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+            stdlib_prepended_lines += prelude_add(&pre, base_dir, files[i], line_markers);
     }
 
     /* testing.iron (#3262): its runtime is linked by cli/build.c. */

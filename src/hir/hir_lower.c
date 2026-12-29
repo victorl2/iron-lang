@@ -2615,6 +2615,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
                         IronHIR_Expr *sref = iron_hir_expr_ident(mod, subj, subj_name, scrut_ty, span);
                         tv.view = iron_hir_stmt_let(mod, vv, scrut_ty, sref, false, span);
                         tv.view->let.type_view = true;
+                        tv.view->let.view_arm = then_blk;
                         iron_hir_block_add_stmt(then_blk, tv.view);
                     }
                     hmput(ctx->type_views, bv, tv);

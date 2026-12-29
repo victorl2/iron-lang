@@ -51,6 +51,16 @@ made from pieces of the syntax with a fixed seed. Every search is made by the
 automaton and by the simulation, which must agree; `regex_fuzz_small` does it
 with an automaton that has almost no memory.
 
+The engine written in Iron (`src/stdlib/regex_engine.iron`, #3396) is compared
+with the one in C on patterns and texts made the same way: the errors and
+their places, the matches, the groups, the matches asked for one at a time,
+and those of the simulation alone. `test_regex_engines` runs 20,000 patterns.
+For more, or another seed:
+
+```sh
+tests/integration/regex/regex_engines.sh build/ironc 1000000 7
+```
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no

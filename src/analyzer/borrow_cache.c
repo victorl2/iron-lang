@@ -1,6 +1,7 @@
 /* borrow_cache.c — keys, table and storage of the borrow checker's result
  * cache (#959). See borrow_cache.h for what a key covers and why. */
 #include "analyzer/borrow_cache.h"
+#include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
@@ -1207,7 +1208,7 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
         case IRON_NODE_METHOD_CALL: {
             /* The thread rule also runs on a function that only sends. */
             if (((const Iron_MethodCallExpr *)node)->method &&
-                strcmp(((const Iron_MethodCallExpr *)node)->method, "send") == 0)
+                iron_channel_sends(((const Iron_MethodCallExpr *)node)->method))
                 k->cur_has_task = true;
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
             const Iron_Type *rt = mc->object && is_typed_expr(mc->object->kind)
