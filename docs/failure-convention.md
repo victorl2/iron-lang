@@ -111,8 +111,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| SQLite | 35 | 35 | 0 | 0 | follows the rule from its first version (#3381) |
-| Total (TLS not added) | 4064 | 468 | 3596 | 138 | |
+| SQLite | 39 | 39 | 0 | 0 | follows the rule from its first version (#3381) |
+| Total (TLS not added) | 4068 | 472 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -894,7 +894,7 @@ The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, Str
 
 ### SQLite (`src/stdlib/sqlite.iron`, `src/stdlib/sqlite_sql.iron`)
 
-Fallible operations: 35. Follow the rule: 35. Do not: 0.
+Fallible operations: 39. Follow the rule: 39. Do not: 0.
 
 The error type of the module (#3381) is the enum `DbError`: `Io(IOError)`, `NotADatabase(String)`, `Corrupt(Int, String)` with the page and the reason, `Unsupported(String)`, `NeedsRecovery(String)` with the file that has to be played back, `Busy`, `Closed`, `NotFound(String)`, `WrongType(String, String)`, `Syntax(Int, String)` with the byte of the statement, `TooLarge(String, Int)` and `Failed(String)` for what SQLite calls an error of the run, as a sum past 64 bits; `Database.describe(error)` is the error as one line of text. What a file or the text of a statement holds never panics.
 
@@ -917,6 +917,9 @@ The error type of the module (#3381) is the enum `DbError`: `Io(IOError)`, `NotA
 | `readonly func column_name(column: Int) -> String`, `readonly func value(column: Int) -> DbValue`, `readonly func is_null(column: Int) -> Bool` (3) | A column that does not exist panics, and so does a read on no row. | fine: panic on a broken invariant | unchanged |
 | `readonly func int(column: Int) -> Result[Int?, DbError]`, `float`, `text`, `blob` on a `DbStatement` (4) | As on a `DbRows`. | fine: Result | unchanged |
 | `readonly func int_or(column: Int, fallback: Int) -> Result[Int, DbError]`, `float_or`, `text_or` on a `DbStatement` (3) | As on a `DbRows`. | fine: the fallback is asked for by name | unchanged |
+| `func all[T: DbRow](values: [DbValue]) -> Result[[T], DbError]` | As `step`; `Err(DbError.NotFound)` for a field the result has no column for, `Err(DbError.WrongType)` for a value that does not fit its field. Another number of values than the statement has parameters panics. | fine: Result | unchanged |
+| `func first[T: DbRow](values: [DbValue]) -> Result[T?, DbError]` | As `all`; `Ok(null)` when there is no row. | fine: Result, absence as T? | unchanged |
+| `static func row_places(statement: DbStatement) -> Result[[Int], DbError]`, `static func read_row(statement: DbStatement, places: [Int]) -> Result[Self, DbError]` of the interface `DbRow` (2) | The two halves of `all`. A field marked `//db:skip` without a value panics. | fine: Result | unchanged |
 
 ### Compress (`src/stdlib/compress.iron`)
 
