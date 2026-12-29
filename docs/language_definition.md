@@ -8410,7 +8410,10 @@ keeps an operand that is in use by value, in every mode:
   there while the call runs stops the program. Such an object is known by its value. Two
   that own no memory and are equal in every field are not told apart, and
   one that was changed after it left is told from others of its type by its
-  `val` fields; where nothing tells them apart the program stops. A
+  `val` fields; where nothing tells them apart the program stops. The same holds for the
+  variable of a loop over a view, which stands for the element the view
+  read when the round began, and for a view of an array in the variable of
+  another loop, which stands for the array in the element of that loop. A
   `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as

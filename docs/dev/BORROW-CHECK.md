@@ -11113,8 +11113,8 @@ Fixtures: `operand_kept/changed_*_loop_variable_stored_again`,
 `kept_lent_array_loop_variable_others_replaced`,
 `kept_lent_array_loop_variable_other_owners_replaced`, `test_track_finds_*` and
 `test_track_hands_*` in `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_stored_again_matrix.py` (288 programs, each
-run 18 times; the suite runs every 29th) and
+`tests/integration/for_round/lent_stored_again_matrix.py` (333 programs, each
+run 18 times; the suite runs every 31st) and
 `lent_replaced_owner_matrix.py` (what is replaced only owns the object: 166
 programs, each run three times; the suite runs every 7th).
 
@@ -11146,16 +11146,58 @@ one.
 
 A loop over a growable list pins the list, but it may still be reversed and
 its elements replaced, so its rounds note the element as those of an array
-do: `$loop_guard_track_at(list, index, key)` takes the note straight under
-the key of the round (`loop_track_round` with `list`). In columns each
+do: `$loop_guard_track_at(list, index, variable, key)` takes the note straight under
+the key of the round (`loop_track_round`). In columns each
 member is noted apart (`_lent_track`, `iron_lent_track_row`), and
 `iron_lent_guard_to_round` then records each member and not the object as
 one run of bytes.
 
+**The same for a loop over a view (#3105).** Such a loop has no copy of the
+array: each round reads its element where the view has it. So the round
+notes that one element when it starts, `$loop_guard_track_at(view, index,
+variable, key)` (`iron_lent_track_at`), and the rest is as above. Three
+things are different:
+
+- What the view was made of is not known, so the note has no `home` to end
+  with. It is marked `VIEW_HOME` and ends by its bytes instead: when a list
+  is cleared or its elements are walked for their release
+  (`IRON_LENT_BYTES_GONE`), when a block is given back to the allocator
+  (`iron_lent_block_gone`, which asks the allocator how large it is), when
+  an object is released (`IRON_LENT_OBJECT_GONE`). A guard of a running call
+  that lies in such bytes stops the program at the first two, as the pin of
+  the list does for an element lent by its name.
+- The variable stays in memory, and the guard of a call names the variable
+  (`lir_lent_guard_of_round`). Read again through the view, the record was
+  that of whatever lies at the index by then: another element, or the bytes
+  a `remove` left, in which an optional is empty and an array has no
+  elements.
+- A view of an array in the variable of another loop reads that variable,
+  a copy. `note_view_of_round` says so where the view is made:
+  `$loop_guard_track_var(array, key)`. A loop over a list whose variable
+  has such an array in it notes its elements for that as well. A list kept
+  in columns is noted a member at a time (`iron_lent_track_row`).
+  `iron_lent_track_at` finds an address inside such a variable and notes
+  the element it stands for, whichever function the view was given to. A
+  call that is lent an element by its index through a view
+  (`use(v[i], ...)`) asks the same (`IRON_LENT_GUARD_OF_VIEW`).
+
+Fixtures: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
+`borrow_accept/for_view_lent_nocopy_near_misses.iron`, `test_track_of_*` in
+`tests/unit/test_runtime_match_hold.c`, and the programs of
+`lent_nocopy_matrix.py` whose name ends in `view`, `held` or `given`.
+
+An object that `take()` moved out of an element read through a view is found
+by its bytes as in the loop over the array by name (#3104): the note of the
+round has the walk over the objects of its element, and what left the element
+of an outer loop goes with the variable the view was made of (`var` of
+`s_gone`). A round over a view knows its own element alone: an object that was
+changed after it left and has no `val` field is not told from another element
+of the same array, which a loop by name does.
+
 A plain read of the variable in the round is not concerned: it reads the
 element as it was when the loop started, and that is the question of #3043.
 Not followed: an element handed out by value and stored again (#3104). Not
-noted: the variable of a loop over a view (#3105).
+noted: the variable read by a lambda it is captured by (#3107).
 The narrowed variable of a loop over a list of optional elements (`[H?]`,
 after `if h != null`) had the same fault for another reason, its place was
 the variable; `narrowed_element_place` names the element for the guard.
@@ -11168,10 +11210,10 @@ Fixtures: `operand_kept/changed_array_*`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (6,914 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (18,707 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 37th).
+it; the suite runs every 97th).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and

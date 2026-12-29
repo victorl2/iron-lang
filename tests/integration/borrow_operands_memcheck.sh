@@ -188,6 +188,12 @@
 #       or the receiver of a method. changed_reversed_list_loop_variable: a
 #       list reversed under its loop before the call.
 #       kept_loop_variable_nocopy_elsewhere: what goes on running there.
+#       changed_view_loop_variable, changed_view_loop_variable_moved,
+#       changed_view_of_loop_variable, changed_view_element_of_loop_variable,
+#       changed_view_list_cleared (#3105):
+#       the same through a view: held in a `val`, given to a function (the
+#       element has moved), of an array in the variable of another loop, and
+#       of a list that is cleared under the call.
 #       kept_interface_nocopy_match_subject: an arm of a type match
 #       that changes its subject where it is kept.
 #   operand_kept/stopped_lent_beside_receiver.iron,
@@ -622,6 +628,7 @@ for f in "${TESTS}"/integration/operand_kept/changed_*.iron; do
         run "${name}"
         case "${name}" in
         changed_interface_list_*) message="${LENT_LIST_MESSAGE}" ;;
+        changed_view_list_cleared|changed_view_list_cleared_kept_in_columns_elsewhere) message='^iron: list changed while one of its elements is lent by value' ;;
         *) message='^iron: an object that is in use was changed' ;;
         esac
         { [ "${rc}" -eq 134 ] && grep -q "${message}" "${work}/${name}.vg" &&

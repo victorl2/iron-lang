@@ -463,7 +463,9 @@ struct ForElement { IronHIR_Expr *place; IronLIR_Func *func;
                     int kept;   /* the keep of its round (keep_for_round): its number, -1 unnumbered, 0 none */ };
 /* The slot of the round that names where the element of a loop over an
  * array is, in the function that has the loop (round_track_of). */
-struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func; };
+struct ForTrack { IronLIR_ValueId key; IronLIR_Func *func;
+                  bool views;   /* of a loop over a list, for the views made of an array in the
+                                 * variable alone (note_view_of_round, #3105) */ };
 /* Where the loop of a `for` variable reads the element the variable is a
  * copy of (#2192): the list value the loop took and its counter, in the
  * function that has the loop. `source` is the loop's list as written, for
@@ -3227,7 +3229,7 @@ static const IronHIR_Expr *variable_in_bytes(const IronHIR_Expr *e) {
  * a part of it in its bytes, that is or holds an object declared `nocopy`
  * (#3106): an operation that is lent it where it lies is lent the loop's
  * copy of the object, which a change of the element does not reach. Not
- * where the loop has no element to name (a view, a temporary), and not the
+ * where the loop has no element to name (a temporary), and not the
  * element a stage over a growable list gives its function, which is the
  * address of the element in the list. */
 static bool operand_is_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
@@ -3238,7 +3240,8 @@ static bool operand_is_loop_copy(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
     const IronHIR_Expr *var = variable_in_bytes(e);
     if (!var || hmgeti(ctx->loop_vars, var->ident.var_id) < 0) return false;
     ptrdiff_t ti = hmgeti(ctx->for_tracks, var->ident.var_id);
-    if (ti >= 0 && ctx->for_tracks[ti].value.func == ctx->current_func) return true;
+    if (ti >= 0 && ctx->for_tracks[ti].value.func == ctx->current_func && !ctx->for_tracks[ti].value.views)
+        return true;
     ptrdiff_t fi = hmgeti(ctx->for_elements, var->ident.var_id);
     if (fi < 0 || ctx->for_elements[fi].value.func != ctx->current_func) return false;
     return e != ctx->stage_operand;
@@ -3511,12 +3514,17 @@ static IronLIR_Instr *emit_hold_pin(HIR_to_LIR_Ctx *ctx, const char *glue, IronL
  * part of one in its bytes, was copied from (loop_track_start, #3042).
  * IRON_LIR_VALUE_INVALID for anything else: what lies behind a list or a
  * handle in the element is where the element keeps it as well. */
-static IronLIR_ValueId round_track_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+static struct ForTrack round_track_entry(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    struct ForTrack none = { IRON_LIR_VALUE_INVALID, NULL, false };
     const IronHIR_Expr *var = variable_in_bytes(e);
-    if (!var) return IRON_LIR_VALUE_INVALID;
+    if (!var) return none;
     ptrdiff_t ti = hmgeti(ctx->for_tracks, var->ident.var_id);
     return ti >= 0 && ctx->for_tracks[ti].value.func == ctx->current_func
-           ? ctx->for_tracks[ti].value.key : IRON_LIR_VALUE_INVALID;
+           ? ctx->for_tracks[ti].value : none;
+}
+static IronLIR_ValueId round_track_of(HIR_to_LIR_Ctx *ctx, const IronHIR_Expr *e) {
+    struct ForTrack t = round_track_entry(ctx, e);
+    return t.views ? IRON_LIR_VALUE_INVALID : t.key;
 }
 
 /* Whether the place `e`, read through fields, elements and the values of
@@ -5372,13 +5380,15 @@ static void loop_track_begin(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *place, bool read
         loop_track_start(ctx, at, outer, slot, span);
 }
 
-/* The round of the variable `vid` that reads the element `index`. With
- * `list` the loop is over a growable list, whose buffer it has pinned: it
- * has no note of its own, and the round notes the element it reads
- * (`$loop_guard_track_at(list, index, key)`, #3106). The list may still be
- * reversed or sorted and its elements replaced in the round. */
-static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_ValueId loop,
-                             bool list, IronLIR_ValueId index, Iron_Span span) {
+/* The round of the variable `vid` that reads the element `index`: of the
+ * loop whose slot is `loop`, or with `glue` "$loop_guard_track_at" of the
+ * view (#3105) or the growable list (#3106) `loop`, which is read where it
+ * is: the list is pinned, but it may still be reversed or sorted and its
+ * elements replaced in the round; `var` is the
+ * slot of the variable. `views`: the note is for the views the round makes
+ * of an array in its variable alone (note_view_of_round). */
+static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, const char *glue, IronLIR_ValueId loop,
+                             IronLIR_ValueId index, IronLIR_ValueId var, bool views, Iron_Span span) {
     if (!ctx->current_block || block_is_terminated(ctx->current_block) || ctx->defer_depth <= 0) return;
     IronLIR_Func *fn = ctx->current_func;
     IronLIR_Block *blk = ctx->current_block;
@@ -5392,11 +5402,16 @@ static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Val
     iron_lir_call(fn, blk, NULL, tref->id, targs, 1, NULL, span);
     int id = round_keep_mark(ctx, blk, from, first);
     /* Not a part of the keep, as in loop_guard_round. */
-    IronLIR_Instr *nref = iron_lir_func_ref(fn, blk, list ? "$loop_guard_track_at"
-                                                    : "$loop_guard_track_next", NULL, span);
+    IronLIR_Instr *nref = iron_lir_func_ref(fn, blk, glue, NULL, span);
     if (nref) {
-        IronLIR_ValueId nargs[3] = { loop, index, key };
-        iron_lir_call(fn, blk, NULL, nref->id, nargs, 3, NULL, span);
+        /* The variable of a loop over a view is copied from where the view
+         * reads, and what is recorded for a call is read out of the
+         * variable: what lies in the view by then may be another element,
+         * or nothing. Being an argument, its slot is what is read
+         * (compute_escape_set), not the element again. */
+        bool at = strcmp(glue, "$loop_guard_track_at") == 0;
+        IronLIR_ValueId nargs[4] = { loop, index, at ? var : key, key };
+        iron_lir_call(fn, blk, NULL, nref->id, nargs, at ? 4 : 3, NULL, span);
     }
     IronLIR_DropEntry de = {0};
     de.alloca_id = key;
@@ -5404,8 +5419,46 @@ static void loop_track_round(HIR_to_LIR_Ctx *ctx, IronHIR_VarId vid, IronLIR_Val
     de.round_glue = "$loop_guard_track_end";
     de.round_id = id;
     arrput(ctx->drop_stacks[ctx->defer_depth - 1], de);
-    struct ForTrack ft = { key, fn };
+    struct ForTrack ft = { key, fn, views };
     hmput(ctx->for_tracks, vid, ft);
+}
+
+/* Whether a value of type `t` has in its bytes an array of fixed size or a
+ * bounded vector whose elements hold an object declared `nocopy`. */
+static bool type_has_nocopy_array(const Iron_Type *t, int depth) {
+    if (!t || depth > 24) return false;
+    if (t->kind == IRON_TYPE_NULLABLE) return type_has_nocopy_array(t->nullable.inner, depth + 1);
+    if (t->kind == IRON_TYPE_ARRAY)
+        return (t->array.size >= 0 || t->array.is_bounded) && type_holds_declared_nocopy(t->array.elem, 0);
+    if (t->kind == IRON_TYPE_TUPLE) {
+        for (int i = 0; i < t->tuple.elem_count; i++)
+            if (type_has_nocopy_array(t->tuple.elem_types[i], depth + 1)) return true;
+        return false;
+    }
+    if (t->kind != IRON_TYPE_OBJECT || !t->object.decl) return false;
+    for (int i = 0; i < t->object.decl->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)t->object.decl->fields[i];
+        if (f && type_has_nocopy_array(field_stored_type(f), depth + 1)) return true;
+    }
+    return false;
+}
+
+/* A view `e.view()` is about to be made of an array, whose value is `av`.
+ * The variable of a loop is a copy of the element, so a view of an array in
+ * it reads the copy; an element of that view that is lent to a call is
+ * recorded where the element of the loop is (iron_lent_track_at, #3105).
+ * `$loop_guard_track_var(array, round)`. */
+static void note_view_of_round(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *e, IronLIR_ValueId av, Iron_Span span) {
+    const Iron_Type *t = e ? e->type : NULL;
+    if (!t || t->kind != IRON_TYPE_ARRAY || (t->array.size < 0 && !t->array.is_bounded) ||
+        av == IRON_LIR_VALUE_INVALID || !ctx->current_block || block_is_terminated(ctx->current_block))
+        return;
+    struct ForTrack round = round_track_entry(ctx, e);
+    if (round.key == IRON_LIR_VALUE_INVALID) return;
+    IronLIR_ValueId args[2] = { av, round.key };
+    IronLIR_Instr *ref = iron_lir_func_ref(ctx->current_func, ctx->current_block, "$loop_guard_track_var",
+                                           NULL, span);
+    if (ref) iron_lir_call(ctx->current_func, ctx->current_block, NULL, ref->id, args, 2, NULL, span);
 }
 
 /* ── Operands given by address (#2008) ───────────────────────────────────
@@ -7149,6 +7202,8 @@ static IronLIR_ValueId lower_intrinsic(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr,
             (id == IRON_INTR_LIST_VIEW_MUT && fixed))
             note_nocopy_change(ctx, obj, args[0], true, span);
     }
+    if ((id == IRON_INTR_LIST_VIEW || id == IRON_INTR_LIST_VIEW_MUT) && argc > 0)
+        note_view_of_round(ctx, obj, args[0], span);
     const char *sfx = intr_suffix(recv_t);
     IronLIR_ValueId r = IRON_LIR_VALUE_INVALID;
     Iron_Type *t0 = (type && type->kind == IRON_TYPE_TUPLE) ? type->tuple.elem_types[0] : NULL;
@@ -16237,12 +16292,20 @@ static void lower_stmt(HIR_to_LIR_Ctx *ctx, IronHIR_Stmt *stmt) {
         if (loop_gkey != IRON_LIR_VALUE_INVALID)
             loop_guard_round(ctx, loop_gkey, idx_body, span);
         if (loop_track != IRON_LIR_VALUE_INVALID)
-            loop_track_round(ctx, stmt->for_loop.var_id, loop_track, false, idx_body, span);
+            loop_track_round(ctx, stmt->for_loop.var_id, "$loop_guard_track_next", loop_track,
+                             idx_body, var_alloca, false, span);
+        else if (!blocks && iter_is_view && type_holds_declared_nocopy(elem_type, 0))
+            loop_track_round(ctx, stmt->for_loop.var_id, "$loop_guard_track_at", iterable_val,
+                             idx_body, var_alloca, false, span);
         else if (!blocks && !of_stage && elem_type && type_holds_declared_nocopy(elem_type, 0) &&
                  hmgeti(ctx->for_elements, stmt->for_loop.var_id) >= 0 && source && source->type &&
                  source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&
                  !source->type->array.is_bounded)
-            loop_track_round(ctx, stmt->for_loop.var_id, iterable_val, true, idx_body, span);
+            loop_track_round(ctx, stmt->for_loop.var_id, "$loop_guard_track_at", iterable_val,
+                             idx_body, var_alloca, false, span);
+        else if (!blocks && pin_scope_depth != 0 && type_has_nocopy_array(elem_type, 0))
+            loop_track_round(ctx, stmt->for_loop.var_id, "$loop_guard_track_at", iterable_val,
+                             idx_body, var_alloca, true, span);
         if (!blocks && !keep_round && !stage_loop && iter_scope_depth == 0 && arrlen(iter_temps) == 0 &&
             source && source->type &&
             (iter_is_view || (source->type->kind == IRON_TYPE_ARRAY && source->type->array.size < 0 &&

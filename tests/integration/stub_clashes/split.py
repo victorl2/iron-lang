@@ -32,6 +32,9 @@ RULE = 'E0377'
 # time; a stored function value is a gap of the default build with the source
 # as well, #2963).
 KNOWN = {
+    # A view a callee left in a `var` view parameter, and the caller replaced
+    # or no longer reads, is held through the stub (#3078).
+    'view_left_in_variable_near_misses': 'default,on',
     # Accepted against the stub, rejected with the source: a second global
     # that is a copy of a handle (`pub val k = h`), which a stub shows with no
     # initializer.
