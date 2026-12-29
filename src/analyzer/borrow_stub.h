@@ -134,12 +134,12 @@ typedef enum { IRON_STUB_NO_CLOSURE, IRON_STUB_ONE_CLOSURE, IRON_STUB_ANY_CLOSUR
 Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d);
 /* The type of capture `i` of such a function; `*var`: the closure captured a
  * `var`, `*heap`: a `heap` value. */
+const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
 /* What a private global `name` of a library may hold a function in: the type
  * into `*out` (one for each library that has such a global: `at` is where
  * the search starts, and the next start is returned, -1 at the end). `*out`
  * is NULL when the stub cannot say. */
 int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const struct Iron_Type **out);
-const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
