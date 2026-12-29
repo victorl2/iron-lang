@@ -415,6 +415,64 @@ func main() {
 """
 
 
+# The globals end: tasks of a `drop` block release objects a global still
+# names, and the blocks of their parts wait.
+ENDING = """
+import time
+
+object Part { var k: Int
+    init(k: Int) { self.k = k }
+    drop { Time.sleep_ns(20000 + self.k * 1000)
+        val g = ended.lock()
+        g.set(g.get() + self.k) } }
+object Whole { var name: String
+    var a: shared Part
+    var b: shared Part
+    init(k: Int) { self.name = "whole {k} with a name for the heap"
+        self.a = shared Part(k)
+        self.b = shared Part(100 + k) } }
+object Last { var k: Int
+    init() { self.k = 1 }
+    drop { val n = let_all_go(24)
+        val g = ended.lock()
+        println("{n} let go, parts {g.get()}") } }
+func let_all_go(n: Int) -> Int {
+    if n == 0 { return 0 }
+    val t = spawn("end") { return let_go(n - 1) }
+    val others = let_all_go(n - 1)
+    return others + await t
+}
+func let_go(i: Int) -> Int {
+    val g = keep[i].lock()
+    g.set([])
+    return 1
+}
+val ended = Mutex[Int](0)
+val keep = places()
+val last = Last()
+val named = wholes()
+func places() -> [shared Mutex[[shared Whole]]] {
+    var all: [shared Mutex[[shared Whole]]] = []
+    for i in range(24) { all.push(shared Mutex[[shared Whole]]([])) }
+    return all
+}
+func wholes() -> [shared Whole] {
+    var all: [shared Whole] = []
+    for i in range(24) { all.push(shared Whole(i)) }
+    return all
+}
+func main() {
+    for i in range(24) { put(i) }
+    println("end")
+}
+func put(i: Int) {
+    val g = keep[i].lock()
+    g.set([named[i]])
+}
+"""
+
+ENDING_OUT = "end\n24 let go, parts 2952\n"
+
 # Regions of `iron test --allocations` that are open while their tasks wait.
 COUNTED = """
 import testing
@@ -477,7 +535,8 @@ def in_both_modes():
     programs = [("kept", KEPT, 0, KEPT_OUT, "", ()), ("many", MANY, 0, "17997000\n", "", ()),
                 ("blocked", BLOCKED, 0, "60\n", "", ("-L.", "-lpinned")), ("busy", BUSY, 0, "stopped\n", "", ()),
                 ("panics", PANICS, None, "", "out of", ()), ("twice", TWICE, None, "", "RWLock read", ()),
-                ("pinned", PINNED, 0, "bad 0\n", "", ("-L.", "-lpinned"))]
+                ("pinned", PINNED, 0, "bad 0\n", "", ("-L.", "-lpinned")),
+                ("ending", ENDING, 0, ENDING_OUT, "", ())]
     for name, source, code, out, err, flags in programs:
         ends = {}
         for mode in ("threads", "virtual"):
@@ -610,6 +669,8 @@ def sanitized():
         got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./kept_virtual"], IRON_CARRIERS="4")
         check("kept under valgrind", got == (0, KEPT_OUT, ""), str(got))
         sockets("valgrind", "", ("4",), ("valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full"))
+        got = run(["valgrind", "--quiet", "--error-exitcode=97", "--leak-check=full", "./ending_virtual"], IRON_CARRIERS="4")
+        check("ending under valgrind", got == (0, ENDING_OUT, ""), str(got))
 
 
 if platform.system() != "Linux" or platform.machine() != "x86_64":
