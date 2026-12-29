@@ -14,7 +14,7 @@
 #   --list            print the tests of the subset and stop
 #   --record          after a passing run, write the measured times to
 #                     tests/quick/times.txt (the record test_quick_budget
-#                     checks). Record with --jobs 8 on an idle machine and a
+#                     checks). Record with --jobs 4 on a hosted runner and a
 #                     cold result cache (IRON_TEST_NO_RESULT_CACHE=1).
 #
 # Before anything is built it reads the file list of the branch against
