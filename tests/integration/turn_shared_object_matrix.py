@@ -459,7 +459,52 @@ object Num {
         o.n = 0
         poke_at(self.n)
     }
+    pure func plus(k: Int) -> Int { return self.n + k }
 }
+nocopy object Only {
+    var n: Int
+    init(n: Int) { self.n = n }
+}
+object Lender {
+    var one: Only
+    init(n: Int) { self.one = Only(n) }
+    func number(k: Int) -> Int {
+        self.one.n = k
+        return 0
+    }
+    readonly func sum(k: Int) -> Int { return self.one.n + k }
+}
+object Texts {
+    var n: Int
+    var text: StringBuilder
+    init(n: Int) {
+        self.n = n
+        self.text = StringBuilder.new()
+    }
+    func number(k: Int) -> Int {
+        self.n = k
+        return 0
+    }
+    readonly func sum(k: Int) -> Int { return self.n + k }
+}
+object Kept {
+    var texts: Texts
+    init(n: Int) { self.texts = Texts(n) }
+}
+func zero_plain(var a: Num) -> Int {
+    a.n = 0
+    return 0
+}
+func poke_lent(o: Only, k: Int) { poke_at(o.n + k) }
+func number_lender(s: shared Lender, k: Int) -> Int {
+    s.one.n = k
+    return 0
+}
+func number_texts(s: shared Kept, k: Int) -> Int {
+    s.texts.n = k
+    return 0
+}
+func poke_texts(t: Texts, k: Int) { poke_at(t.n + k) }
 object Outer {
     var num: Num
     init(n: Int) { self.num = Num(n) }
@@ -687,6 +732,7 @@ RACES = {
     'tuple_in_tuple': 'val (t, k) = nested(page); val (a, b) = t; a.n += k',
     'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
     'before_a_lock': 'poke(page); val g = GATE.lock(); val k = desk.n',
+    'nocopy_given_alike': 'val s = shared Lender(i); poke_lent(s.one, s.number(0))',
     'index_halved': 'poke(pages[i >> 1])',
     'index_negated': 'poke(pages[-(i % 2) + 1])',
     'index_narrow': 'val k = Int32(i) % 2; poke(pages[Int(k)])',
@@ -887,6 +933,12 @@ OWN = {
     'copied_with_block': 'val a = Renews(i); val b = a; poke_at(b.n)',
     'copied_with_block_captured': 'val a = Renews(i); val f = func() -> Int { return a.n }; poke_at(f())',
     'readonly_receiver': 'var a = Num(i); a.zero_and_poke(a)',
+    'pure_receiver': 'var a = Num(i); poke_at(a.plus(zero_plain(a)))',
+    'nocopy_given': 'val s = shared Lender(0); poke_lent(s.one, s.number(i))',
+    'nocopy_receiver': 'val s = shared Lender(0); poke_at(s.sum(number_lender(s, i)))',
+    'builder_given': 'val s = shared Kept(i); poke_texts(s.texts, number_texts(s, 0))',
+    'builder_receiver': 'val s = shared Texts(0); poke_at(s.sum(s.number(i)))',
+    'loop_over_fixed_changed': 'var xs: [Num;2] = [Num(0), Num(i)]; var k = 0; for q in xs { xs[1].n = 0; k = q.n }; poke_at(k)',
     'loop_over_changed': 'var xs = [0, 0]; var k = 0; for q in xs { xs[1] = i; k = q }; poke_at(k)',
     'counted_by_literal': 'val a: Int32 = 2; if a == 1 { poke_at(i % 2) }',
     'named_by_literal': 'if named("b", "a") { poke_at(i % 2) }',

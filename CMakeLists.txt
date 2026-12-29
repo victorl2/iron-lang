@@ -4682,6 +4682,15 @@ if(UNIX)
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_element_fuzz OK")
 
+    # What number each turn comes to (#3818): random calculations with
+    # numbers, copies, lists and handles say which element a turn writes.
+    add_test(NAME turn_value_fuzz
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_value_fuzz.py
+            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_value_fuzz 1 16 -j2)
+    set_tests_properties(turn_value_fuzz PROPERTIES
+        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "turn_value_fuzz OK")
+
     # A place is compared the same however deep it lies (#1738): each hold by
     # each route of a change at depths up to 24, with the verdict of the
     # same program with a short path as the oracle. Only `check` runs.

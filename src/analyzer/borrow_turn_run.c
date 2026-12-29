@@ -82,6 +82,7 @@ typedef struct {
     int              obj;
     long long        n;
     uint64_t         key;       /* V_UNKNOWN: its name, 0 for none; `may_be_null`: of that question */
+    bool             capped;    /* V_UNKNOWN: a number, `n` at the most */
     bool             literal;   /* V_UNKNOWN: a string as it is written; another one is another string */
     const Iron_Node *func;
     int              frame;     /* V_FUNC, a lambda: the frame it was written in */
@@ -100,6 +101,8 @@ typedef struct {
     bool             fixed;     /* a list of a fixed length, which is copied as an object is */
     bool             copies;    /* something is a copy of it */
     bool             renews;    /* an object whose copy a `copy` block changes */
+    bool             lent;      /* holds a `nocopy` value: a call has the object itself */
+    bool             built;     /* holds a builder: a parameter has the object or a copy */
     int              looped;    /* loops that go over it now */
     bool             lost;      /* what it holds is not known any more */
     bool             deep;      /* a copy() of `base`: its lists are copied too */
@@ -161,6 +164,8 @@ typedef struct {
     int                         written;    /* those of the way being followed start here */
     Way                        *followed;   /* stb_ds */
     int                         turn;
+    uint64_t                    turns_of;   /* what says how many turns there are, when it is not known: */
+    long long                   turns_over; /* more than this, since this turn is run */
     int                         ways;       /* how the first conditions are taken, a bit each */
     int                         frame_ids;
     int                         steps, total;
@@ -356,6 +361,8 @@ static Val shared_at(Run *r, int obj, const char *name, const Iron_Type *type) {
     o->global = of.global;
     o->global_name = of.global_name;
     o->renews = r->blocks && in->kind == IRON_TYPE_OBJECT && iron_borrow_copy_block_in(in);
+    o->lent = iron_type_nocopy_part(in) != NULL;
+    o->built = iron_type_reaches_builder(in);
     o->fixed = in->kind == IRON_TYPE_ARRAY && in->array.size >= 0;
     o->len = o->fixed && !in->array.is_bounded ? in->array.size : -1;
     return (Val){ .kind = handle ? V_REF : V_OBJ, .obj = at, .key = name_of(2, key ? key : 1, 1),
@@ -417,6 +424,8 @@ static Val copied(Run *r, Val v, bool deep) {
     o->deep = deep;
     o->fixed = from.fixed;
     o->renews = from.renews;
+    o->lent = from.lent;
+    o->built = from.built;
     o->len = from.len;
     o->variant = from.variant;
     o->lost = from.lost || from.renews;
@@ -478,6 +487,7 @@ static void wrote(Run *r, int obj, const char *name) {
 static int settled(const Run *r, uint64_t of, AskKind ask, long long n) {
     long long low = LLONG_MIN, high = LLONG_MAX;
     int is = -1;
+    if (r->turns_of && r->turns_of == of) low = r->turns_over + 1;
     for (ptrdiff_t i = 0; i < arrlen(r->assumed); i++) {
         const Assumed *a = &r->assumed[i];
         if (a->ask == ASK_YES || a->of != of) continue;
@@ -771,6 +781,18 @@ static Val compute(Run *r, int op, Val a, Val b, const Iron_Type *type) {
 
 static Go run_block(Run *r, const Iron_Node *body);
 
+/* What a parameter that is not `var` has. */
+static Val passed(Run *r, Val v) {
+    if (v.kind != V_OBJ || (r->objs[v.obj].lent && !r->objs[v.obj].built)) return v;
+    bool built = r->objs[v.obj].built;
+    v = copied(r, v, false);
+    if (built) {
+        arrsetlen(r->objs[v.obj].slots, 0);
+        r->objs[v.obj].lost = true;
+    }
+    return v;
+}
+
 /* The body of `fn` with what it is given: a function, a method (`recv` is
  * the receiver) or a lambda. */
 static Val run_function(Run *r, const Iron_Node *call, Val f, const Val *recv, Iron_Node *const *args, int argc) {
@@ -805,7 +827,7 @@ static Val run_function(Run *r, const Iron_Node *call, Val f, const Val *recv, I
         } else {
             b.v = eval(r, args[i]);
             const Iron_Type *t = bare(p->resolved_type);
-            if ((!t || t->kind != IRON_TYPE_PTR) && !is_new(args[i])) b.v = copied(r, b.v, false);
+            if ((!t || t->kind != IRON_TYPE_PTR) && !is_new(args[i])) b.v = passed(r, b.v);
         }
         arrput(bound, b);
     }
@@ -924,6 +946,8 @@ static Val construct(Run *r, const Iron_Node *call, Iron_Node *const *args, int 
     if (!t || t->kind != IRON_TYPE_OBJECT || orders(t)) return stop(r);
     int obj = new_obj(r, false);
     Val v = { .kind = V_OBJ, .obj = obj };
+    r->objs[obj].lent = iron_type_nocopy_part(t) != NULL;
+    r->objs[obj].built = iron_type_reaches_builder(t);
     r->objs[obj].renews = r->blocks && iron_borrow_copy_block_in(t);
     if (iron_builtin_receiver_use(t, "len") != IRON_RECEIVER_UNKNOWN) return argc ? stop(r) : v;
     const Iron_Node *init = iron_borrow_call_target(r->table, call);
@@ -996,7 +1020,8 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     const Iron_Type *in = behind(type_of(object));
     if (!seen || decl->kind != IRON_NODE_METHOD_DECL || !in || in->kind == IRON_TYPE_INTERFACE) return stop(r);
     if (recv.kind == V_NULL) return stop(r);
-    if (((const Iron_MethodDecl *)decl)->is_readonly && (recv.kind == V_OBJ || recv.kind == V_REF)) {
+    if ((((const Iron_MethodDecl *)decl)->is_readonly || ((const Iron_MethodDecl *)decl)->is_pure) && (recv.kind == V_OBJ || recv.kind == V_REF) && !r->objs[recv.obj].lent &&
+        !r->objs[recv.obj].built) {
         /* It has the object as it was at the call, which runs no block. */
         bool renews = r->objs[recv.obj].renews;
         int of = recv.obj;
@@ -1046,6 +1071,12 @@ static Val eval_call(Run *r, const Iron_Node *e) {
         }
         if ((least || most) && ce->arg_count == 2 && v[0].kind == V_INT && v[1].kind == V_INT)
             return (v[0].n < v[1].n) == least ? v[0] : v[1];
+        if (least && ce->arg_count == 2 && key && (v[0].kind == V_INT) != (v[1].kind == V_INT)) {
+            Val a = unknown(key);
+            a.capped = true;
+            a.n = v[0].kind == V_INT ? v[0].n : v[1].n;
+            return a;
+        }
         return prints ? unknown(0) : least || most ? unknown(key) : stop(r);
     }
     Val f = eval(r, ce->callee);
@@ -1226,6 +1257,9 @@ static bool rounds_of(Run *r, const Iron_ForStmt *f, Rounds *q) {
     if (!t || t->kind != IRON_TYPE_ARRAY) return false;
     q->list = eval(r, f->iterable);
     q->elem = t->array.elem;
+    /* It goes over one of a fixed length as it was. */
+    if (!r->left && q->list.kind == V_OBJ && r->objs[q->list.obj].fixed && !r->objs[q->list.obj].shared)
+        q->list = copied(r, q->list, false);
     return !r->left && (q->list.kind == V_OBJ || q->list.kind == V_REF);
 }
 
@@ -1236,6 +1270,7 @@ static bool round_at(Run *r, const Rounds *q, long long k, bool sure, Val *v) {
         *v = q->from.kind == V_INT ? number(q->from.n + k)
                                    : k == 0 ? q->from : unknown(name_of(29, key_of(r, q->from), key_of(r, number(k))));
         if (v->kind == V_INT && q->to.kind == V_INT) return v->n < q->to.n;
+        if (v->kind == V_INT && q->to.capped && v->n >= q->to.n) return false;
         return sure || holds(r, compute(r, IRON_TOK_LESS, *v, q->to, NULL));
     }
     const Obj *o = &r->objs[q->list.obj];
@@ -1472,6 +1507,7 @@ static void forget(Run *r) {
     r->steps = r->depth = r->ends_at = 0;
     r->makes = r->left = r->closures = false;
     r->call = r->callee = NULL;
+    r->turns_of = 0;
 }
 
 /* Follows the turn one way; false when there is no such turn. */
@@ -1483,6 +1519,11 @@ static bool run_turn(Run *r, long long *value) {
     *value = v.kind == V_INT ? v.n : r->turn;
     r->counted = q.range ? q.from.kind == V_INT && q.to.kind == V_INT : r->objs[q.list.obj].len >= 0;
     bind(r, (const Iron_Node *)r->loop, r->loop->var_name, v);
+    r->turns_of = 0;
+    if (q.range && v.kind == V_INT && q.to.kind == V_UNKNOWN && !q.to.negated && v.n < LLONG_MAX) {
+        r->turns_of = q.to.key;
+        r->turns_over = v.n;
+    }
     r->written = (int)arrlen(r->writes);
     (void)run_block(r, r->loop->body);
     r->total += r->steps;
