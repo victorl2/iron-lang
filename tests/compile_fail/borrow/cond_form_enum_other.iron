@@ -1,0 +1,33 @@
+// Not `Buy` in one test and not `Sell` in the other: a value can be
+// neither (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+object V {
+    val p: *P
+}
+enum Side {
+    Buy,
+    Sell,
+    Flat
+}
+//iron:borrow
+func read(side: Side) {
+    val a = heap P(1)
+    val b = heap P(2)
+    var v = V(b)
+    if side != Side.Buy {
+        v = V(a)
+    }
+    free a
+    if side != Side.Sell {
+        println("{v.p.hp}")
+    }
+    free b
+}
+func main() {
+    read(Side.Flat)
+}

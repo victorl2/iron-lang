@@ -1,0 +1,23 @@
+# two materials
+map_Kd unnamed.png
+newmtl red
+Ka 0 0 0
+Kd 1 0.5 0
+Ks 2 -1 0
+Ke 0 0 0
+Ns 10
+Ni 1.5
+d 1
+illum 2
+map_Kd missing.png
+map_Kd missing.png
+map_Ks missing.png
+map_bump missing.png
+newmtl blue
+Tr 0.5
+Kt 0 0 1
+disp missing.png
+map_Ka a
+map_Ns a
+map_d a
+bump missing.png
