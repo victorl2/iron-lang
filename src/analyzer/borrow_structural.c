@@ -1146,6 +1146,12 @@ static const Iron_Node *view_origin_of(const Iron_Node *e, bool text, bool *call
             method = iron_borrow_callee_of(g_effect_summaries, e);
             if (!method && mc->object)
                 method = iron_borrow_interface_signature(reached(expr_type(mc->object)), mc->method);
+            /* A reader's own bytes, as those of a builder. */
+            if (iron_method_lends_receiver(method)) {
+                if (!text) return NULL;
+                e = mc->object;
+                continue;
+            }
         } else if (e->kind == IRON_NODE_CALL) {
             const Iron_CallExpr *ce = (const Iron_CallExpr *)e;
             /* A function the code names, and a function value: every

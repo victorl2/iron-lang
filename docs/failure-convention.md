@@ -492,6 +492,8 @@ The parser's error is produced by one place, the scanner in `iron_json.c`: the k
 | `func next_key() -> String?` | null at the end of the current object (which leaves it). | fine: absence as T? | unchanged |
 | `func begin_object() -> Bool`, `func begin_array() -> Bool` (on `JsonReader`), 2 operations | `false` when the next value is not an object or array; the value is skipped. If the Bool is dropped, the following `next_key` or `next_item` reads the enclosing container. | borderline: a status Bool that can be dropped | unchanged |
 | `func value() -> Json?` (on `JsonReader`) | null at the end of a container and at the end of the document. | fine: absence as T? | unchanged |
+| `func finish() -> Result[Void, JsonError]` (on `JsonStream`) | `Err` with the error `JsonReader.parse` gives for the text. Dropping the result is an error of the compiler (`E0316`), and so is a reader that can end without the call (`E0315`); a reader the compiler does not follow stops the program when it ends without it. | fine: `Result` | new |
+| `func key_bytes() -> Bytes`, `func string_bytes() -> Bytes` (on `JsonReader` and `JsonStream`), 4 operations | The program stops with a message naming the call where the next token is not a key or not a string: `next_item()` and `peek()` say so first, and a view cannot be `null`. | fine: panic on a broken invariant | new |
 | `static func index_of_key(keys: [String], key: String) -> Int?`, `static func parse_index(tok: String) -> Int?`, 2 operations | null when the key is not in the list, or the token is not a plain decimal index. | fine: absence as T? | unchanged |
 
 ### MySQL (`src/stdlib/mysql.iron`, `src/stdlib/iron_mysql.c`): converted

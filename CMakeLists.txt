@@ -312,6 +312,7 @@ add_library(iron_compiler STATIC
     src/analyzer/web_top_level_loader_check.c
     src/analyzer/init_check.c
     src/analyzer/take_check.c
+    src/analyzer/must_end.c
     src/analyzer/match_value.c
     src/analyzer/global_order.c
     src/analyzer/list_ownership.c
