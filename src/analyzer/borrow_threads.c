@@ -4127,7 +4127,11 @@ static const char *use_label(Ctx *c, const Iron_Node *use, const Iron_Symbol *sy
  * parallel `for` all hold the handle: check_turns compares them. */
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
-    if (cap->type && cap->type->kind == IRON_TYPE_RC) {
+    /* An optional handle holds an object as a plain one does, and is given
+     * others by the same statements (#3785). */
+    const Iron_Type *held = cap->type && cap->type->kind == IRON_TYPE_NULLABLE ? cap->type->nullable.inner
+                                                                               : cap->type;
+    if (held && held->kind == IRON_TYPE_RC) {
         Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
                      .task_writes = task_may_write(c, task, cap->sym),
                      .renews = binding_confined(c, cap->sym, task, true) };

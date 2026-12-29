@@ -4817,6 +4817,16 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "match_payload_route_matrix OK")
 
+    # An optional handle given to a task by the ways it was given its object
+    # (#3785): one verdict with the plain handle, in every mode.
+    add_test(NAME test_optional_handle_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/optional_handle_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_optional_handle_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 900 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "optional_handle_matrix OK")
+
     # The matrix of #2745: every method that changes a list by how the list
     # is reached, under a view that is read afterwards. The methods are read
     # out of borrow_builtins.c, so one that is added there needs a cell.
