@@ -1,0 +1,20 @@
+num 4
+a local tag, long enough for the heap
+a local tag, long enough for the heap
+pushed, long enough for the heap 10 3
+a local tag, long enough for the heap
+2 a global tag, long enough for the heap a global tag, long enough for the heap
+a large one, long enough for the heap 10 3
+num 5
+a large one, long enough for the heap 10 3
+0 a local tag, long enough for the heap
+2 num 7 num 9
+total 30
+2 a local tag, long enough for the heap
+2 true
+in a field, long enough for the heap 10 3
+num 6
+drop r
+2 r+ r+
+drop r+
+drop r+

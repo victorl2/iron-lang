@@ -40,7 +40,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_stream floats zlib_files lz4_files image_files; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes floats zlib_files lz4_files image_files; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 

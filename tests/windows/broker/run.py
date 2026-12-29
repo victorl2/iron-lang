@@ -149,7 +149,7 @@ class Fixture:
         #    a bundle DLL and needs an import library of its own.
         run([dlltool, "-m", "i386:x86-64", "-d", str(HERE / "ntapi.def"), "-l", "sbntapi.lib"])
         # 4. The Iron package: checked in every borrow mode, built strict.
-        for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+        for options in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
             subprocess.run([iron, "check", *options], cwd=client, check=True)
         #    With the runtime bundle the pinned clang and lld-link build
         #    the program, and it needs neither the Windows SDK nor MSVC.

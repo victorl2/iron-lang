@@ -13,6 +13,7 @@ on:
       - 'docs/examples/**'
       - 'src/stdlib/*.iron'
       - 'scripts/build_llms.py'
+      - 'scripts/split_manual.py'
       - 'scripts/check_site.py'
       - 'scripts/check_site_release.py'
       - 'scripts/released_docs.py'

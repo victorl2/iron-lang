@@ -1,0 +1,111 @@
+-- A JsonStream the compiler does not follow to its end: in a field, an
+-- optional, a list, a global, a payload or behind `shared`. The end of the reader
+-- stops the program when finish() was not called on it, and so does a read
+-- after finish(). unfinished.sh runs every shape both ways, in every build
+-- mode.
+import json
+
+nocopy object Holder {
+    var r: JsonStream
+
+    init(text: String) { self.r = JsonReader.stream(text) }
+}
+
+nocopy object Keeper {
+    var r: JsonStream?
+
+    init() { self.r = null }
+}
+
+enum Slot { Full(JsonStream), Empty }
+
+var everywhere: [JsonStream] = []
+
+func done(r: Result[Void, JsonError]) {
+    match r {
+        Result.Ok(_) -> println("finished")
+        Result.Err(e) -> println(Json.describe(e))
+    }
+}
+
+func opened() -> JsonStream { return JsonReader.stream("[1, 2]") }
+
+func field(finish: Bool) {
+    var h = Holder("[1, 2]")
+    if finish { done(h.r.finish()) }
+}
+
+func optional(finish: Bool) {
+    var r: JsonStream? = opened()
+    if finish and r != null { done(r.finish()) }
+}
+
+func replaced(finish: Bool) {
+    var k = Keeper()
+    k.r = opened()
+    if finish and k.r != null { done(k.r.finish()) }
+    k.r = null
+    println("replaced")
+}
+
+func list(finish: Bool) {
+    var rs: [JsonStream] = []
+    rs.push(opened())
+    rs.push(opened())
+    done(rs[0].finish())
+    if finish { done(rs[1].finish()) }
+}
+
+func global(finish: Bool) {
+    everywhere.push(opened())
+    if finish { done(everywhere[0].finish()) }
+}
+
+func handle(finish: Bool) {
+    val r = shared opened()
+    val other = r
+    if finish { done(other.finish()) }
+}
+
+func payload(finish: Bool) {
+    if finish { return }
+    val s = Slot.Full(opened())
+    match s {
+        Slot.Full(r) -> println("{r.peek() == JsonKind.Array}")
+        Slot.Empty -> println("empty")
+    }
+}
+
+func again(finish: Bool) {
+    var h = Holder("[1, 2]")
+    done(h.r.finish())
+    if not finish { println("{h.r.peek() == JsonKind.Null}") }
+}
+
+func read_again(finish: Bool) {
+    var h = Holder("[1, 2]")
+    done(h.r.finish())
+    if not finish { println("{h.r.int_or(0)}") }
+}
+
+func finish_again(finish: Bool) {
+    var h = Holder("[1, 2]")
+    done(h.r.finish())
+    if not finish { done(h.r.finish()) }
+}
+
+func main(args: [String]) {
+    val finish = args[1] == "finish"
+    val shape = args[0]
+    if shape == "field" { field(finish) }
+    if shape == "optional" { optional(finish) }
+    if shape == "replaced" { replaced(finish) }
+    if shape == "list" { list(finish) }
+    if shape == "global" { global(finish) }
+    if shape == "handle" { handle(finish) }
+    if shape == "payload" { payload(finish) }
+    if shape == "again" { again(finish) }
+    if shape == "read_again" { read_again(finish) }
+    if shape == "finish_again" { finish_again(finish) }
+    println("end of main")
+}

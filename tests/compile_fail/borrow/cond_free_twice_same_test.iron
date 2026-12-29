@@ -1,0 +1,20 @@
+// Two releases under the same condition (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(first: Bool) {
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    if first {
+        free a
+    }
+}
+func main() {
+    read(true)
+}

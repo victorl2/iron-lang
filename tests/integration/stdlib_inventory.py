@@ -65,5 +65,6 @@ def module_of(stem):
     # other formats are parts of image.
     module = ("ml" if stem.startswith("ml") else "http" if stem == "tls"
               else "time" if stem == "time_zones"
-              else "image" if stem.startswith("image_") else stem)
+              else "image" if stem.startswith("image_")
+              else "regex" if stem.startswith("regex_") else stem)
     return module if module in MODULES else None

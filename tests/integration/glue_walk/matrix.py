@@ -19,7 +19,7 @@ working on. This writes one program for every combination of
           the collection, grows it, clears it, reads its length, reads an
           element, or, as a near miss, changes another collection
 
-builds each in the default mode and runs it under valgrind. A program
+builds each without the checker and runs it under valgrind. A program
 
   - never makes a memory error;
   - ends normally, or is stopped by the pin of the storage a copy reads
@@ -494,7 +494,7 @@ def run_one(args):
     with open(path, 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', name + '.iron', '-o', name + '.bin'], cwd=work,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', name + '.iron', '-o', name + '.bin'], cwd=work,
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'build-timeout', ''

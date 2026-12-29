@@ -1,0 +1,5 @@
+stream.set_callback: true
+stream.attach_processor: true
+the other stream is silent: true
+AudioStream.set_callback: true
+AudioStream.attach_processor: true

@@ -1,0 +1,25 @@
+other 1 true
+other 2 true
+spare 1 true
+spare 2 true
+nothing
+given 1 true
+nothing
+given 2 true
+nothing
+given 1 true
+nothing
+given 2 true
+left
+true
+nothing
+given 1 false
+nothing
+given 2 true
+row 1 true
+row 2 true
+element 2 true
+row 3 true
+row 4 true
+element 4 true
+end

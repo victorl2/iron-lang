@@ -54,14 +54,20 @@ and compare of memory do not count, on any side. The validator refuses an Iron
 row under `idiomatic-safe` whose hot path is anything else, and one that names a
 C file and does not say `runtime-c`.
 
-The rows of `lz4` and `zlib` are `iron-safe`: the codecs and the checksums
-are in `src/stdlib/compress.iron`. So are those of `image`, whose filters and
-CRC are in `src/stdlib/image_png.iron` and `image.iron`. The others are `runtime-c`:
+These rows are `iron-safe` today:
 
 | Workload | Where the time goes |
 |---|---|
-| `log-regex`, `log-count` | the check and count of the characters of the text read (`iron_string.c`), then the search, which is safe Iron |
-| `floats-canada` | `String.to_float` (`iron_string.c`) |
+| `log-regex`, `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
+| `floats-canada` | `String.to_float` (`float_text.iron`) |
+| `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
+| `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
+
+The receipts of a version before one of these was in Iron say `runtime-c` for
+it, which was true then. The others are `runtime-c`:
+
+| Workload | Where the time goes |
+|---|---|
 | `json-filter`, `stream-*` | the reading of strings and the scan (`iron_json.c`); the kernels of the validator are Iron, and on gsoc-2018 most of the time is the hash, in the program |
 
 The rows that are `runtime-c` say how fast a program of a user is. They are not evidence of what
