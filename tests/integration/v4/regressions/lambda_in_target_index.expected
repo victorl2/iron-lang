@@ -1,0 +1,13 @@
+list 7 1
+list op 9 2
+fixed 16 5
+bounded 6 7
+nested 6 18
+field 7 18 4
+self 8 5 7
+interface 8 1
+text text number 1, long enough for the heap! 3
+view 14 5 6
+lambda 5 1 1
+loop 13
+global 10 2

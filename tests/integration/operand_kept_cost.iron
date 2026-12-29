@@ -772,6 +772,96 @@ func quiet_guard_private(n: Int) -> Int {
 func kept_guard_to_writer(v: shared Vault) -> Int { return case_writes(v.box, 2) }
 func kept_guard_function_value(v: shared Vault, f: func() -> Void) -> Int { return case_after(v.box, f) }
 
+-- #3478: a guard answers only for a part of that kind. A callee that changes
+-- lists of numbers, texts and objects without one, wherever they are kept,
+-- releases none; one that ends a value that is or holds one does, also when
+-- what it writes there is a null or a value of an implementor.
+object Notes {
+    var marks: [Int]
+    var title: String
+    var best: Int?
+    init() {
+        self.marks = []
+        self.title = "a title long enough for the heap"
+        self.best = null
+    }
+}
+interface Kept { readonly func worth() -> Int }
+object Unlined impl Kept {
+    val n: Int
+    readonly func worth() -> Int { return self.n }
+}
+object Lined impl Kept {
+    val seal: Seal
+    readonly func worth() -> Int { return self.seal.n }
+}
+var notes = Notes()
+var spare_optional: Case? = Case(9)
+var spare_list = [Case(9), Case(8)]
+var spare_map = Map[Int, Case]()
+var spare_kept: Kept = Lined(Seal(9))
+var spare_handle = shared Vault()
+func case_grows(c: Case, var marks: [Int], n: Int) -> Int {
+    marks.push(n)
+    marks[0] = c.k
+    return c.seal.n
+}
+func case_replaces(c: Case, var marks: [Int], n: Int) -> Int {
+    marks = [n, n + 1]
+    return c.seal.n
+}
+func case_notes(c: Case, n: Int) -> Int {
+    notes.marks = [n]
+    notes.marks.clear()
+    notes.title = name(n)
+    notes.best = null
+    notes = Notes()
+    return c.seal.n
+}
+func case_views(c: Case, marks: ViewMut[Int], n: Int) -> Int {
+    marks[0] = n
+    return c.seal.n
+}
+func case_nulls(c: Case) -> Int {
+    spare_optional = null
+    return c.seal.n
+}
+func case_pops(c: Case) -> Int {
+    if spare_list.len() > 1 { spare_list.pop() }
+    return c.seal.n
+}
+func case_clears(c: Case) -> Int {
+    spare_list.clear()
+    return c.seal.n
+}
+func case_puts(c: Case, n: Int) -> Int {
+    spare_map.put(n, Case(n))
+    return c.seal.n
+}
+func case_implementor(c: Case, n: Int) -> Int {
+    spare_kept = Unlined(n)
+    return c.seal.n
+}
+func case_ends_handle(c: Case) -> Int {
+    spare_handle = shared Vault()
+    return c.seal.n
+}
+func case_field(c: Case, v: shared Vault, n: Int) -> Int {
+    v.box = Case(n)
+    return n
+}
+func quiet_guard_numbers_grown(v: shared Vault, var marks: [Int]) -> Int { return case_grows(v.box, marks, 3) }
+func quiet_guard_numbers_replaced(v: shared Vault, var marks: [Int]) -> Int { return case_replaces(v.box, marks, 3) }
+func quiet_guard_object_without_part(v: shared Vault) -> Int { return case_notes(v.box, 3) }
+func quiet_guard_view_written(v: shared Vault, marks: ViewMut[Int]) -> Int { return case_views(v.box, marks, 3) }
+func kept_guard_optional_cleared(v: shared Vault) -> Int { return case_nulls(v.box) }
+func kept_guard_element_popped(v: shared Vault) -> Int { return case_pops(v.box) }
+func kept_guard_list_cleared(v: shared Vault) -> Int { return case_clears(v.box) }
+func kept_guard_entry_put(v: shared Vault) -> Int { return case_puts(v.box, 3) }
+func kept_guard_implementor_stored(v: shared Vault) -> Int { return case_implementor(v.box, 3) }
+func kept_guard_handle_replaced(v: shared Vault) -> Int { return case_ends_handle(v.box) }
+func kept_guard_field_assigned(v: shared Vault, other: shared Vault) -> Int { return case_field(v.box, other, 3) }
+
 -- A list that is a parameter is one value wherever the function names it:
 -- a loop over it inside a loop over it, or an operand held inside a held
 -- operand, pins and unpins the same value, and the inner unpin is not
@@ -883,5 +973,12 @@ func main() {
             quiet_guard_private(3) + kept_guard_to_writer(vt) +
             kept_guard_function_value(vt, func() {})
     println("{gd} {seals_dropped}")
+    var marks = [0]
+    val gp = quiet_guard_numbers_grown(vt, marks) + quiet_guard_numbers_replaced(vt, marks) +
+            quiet_guard_object_without_part(vt) + quiet_guard_view_written(vt, marks.view_mut()) +
+            kept_guard_optional_cleared(vt) + kept_guard_element_popped(vt) + kept_guard_list_cleared(vt) +
+            kept_guard_entry_put(vt) + kept_guard_implementor_stored(vt) + kept_guard_handle_replaced(vt) +
+            kept_guard_field_assigned(vt, shared Vault())
+    println("{gp} {spare_kept.worth()}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }
