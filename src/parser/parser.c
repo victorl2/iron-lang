@@ -614,7 +614,10 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
              * validates it, since only a stub may carry one. */
             if (!dirs[i].trailing &&
                 (n->kind == IRON_NODE_FUNC_DECL || n->kind == IRON_NODE_METHOD_DECL ||
-                 n->kind == IRON_NODE_OBJECT_DECL))
+                 n->kind == IRON_NODE_OBJECT_DECL ||
+                 /* what a global that holds a function holds (#3420) */
+                 ((n->kind == IRON_NODE_VAL_DECL || n->kind == IRON_NODE_VAR_DECL) &&
+                  iron_origin_is_library_stub(sp.filename))))
                 continue;
             if (p->quiet_hints) continue;
             iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
