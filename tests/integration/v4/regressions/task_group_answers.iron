@@ -1,0 +1,246 @@
+-- TaskGroup (#3348, manual 7.6): what a time limit, `all` and `race` give,
+-- and that no task of the group runs once they, or the group, are over.
+-- Every task adds one to `running` when it starts and takes it away when it
+-- ends. Nothing here depends on the length of a sleep: a task that waits to
+-- be asked would sleep for an hour.
+import atomic
+import time
+
+enum OrderError { Cancelled, Rejected(String) }
+
+val running = AtomicInt.new(0)
+val sent = AtomicInt.new(0)
+val HOUR = 3600000
+
+func now_running() -> Int { return running.get() }
+
+-- An order: asked to stop before it is sent it says so, and once it was
+-- sent it is `Ok`, whatever is asked.
+func order(id: Int, wait: Int) -> Result[Int, OrderError] {
+    running.add(1)
+    defer running.add(-1)
+    Time.sleep(wait)
+    if Tasks.cancelled() { return Result.Err(OrderError.Cancelled) }
+    sent.add(1)
+    return Result.Ok(id)
+}
+
+-- Sent at once; the answer comes when it is asked to stop.
+func slow_answer(id: Int) -> Result[Int, OrderError] {
+    running.add(1)
+    defer running.add(-1)
+    sent.add(1)
+    while not Tasks.cancelled() { Time.sleep(HOUR) }
+    return Result.Ok(id)
+}
+
+func rejected(why: String) -> Result[Int, OrderError] {
+    return Result.Err(OrderError.Rejected(why))
+}
+
+func text(r: Result[Int, OrderError]) -> String {
+    return match r {
+        Result.Ok(id) -> "Ok({id})"
+        Result.Err(e) -> match e {
+            OrderError.Cancelled -> "Cancelled"
+            OrderError.Rejected(why) -> "Rejected({why})"
+        }
+    }
+}
+
+func texts(rs: [Result[Int, OrderError]]) -> String {
+    var s = ""
+    for r in rs { s = "{s} {text(r)}" }
+    return "{s}, {now_running()} running"
+}
+
+func within() {
+    val g = TaskGroup()
+    val in_time = spawn("in time", g) { return order(1, 0) }
+    println("in time: {text(g.await_within(HOUR, in_time))}, {now_running()} running")
+    val late = spawn("late", g) { return order(2, HOUR) }
+    println("too late: {text(g.await_within(20, late))}, {now_running()} running")
+    val done = spawn("done after all", g) { return slow_answer(3) }
+    println("sent, answered late: {text(g.await_within(20, done))}, {now_running()} running")
+    val none = spawn("none", g) { return order(4, HOUR) }
+    println("no time at all: {text(g.await_within(0, none))}")
+    val negative = spawn("negative", g) { return order(5, HOUR) }
+    println("a negative time: {text(g.await_within(-5, negative))}")
+    val list = spawn("list", g) { return ["a", "b".repeat(40)] }
+    println("a list: {", ".join(g.await_within(HOUR, list))}")
+}
+
+-- A task that is over keeps its answer, whatever is asked of it after.
+func finished_before() {
+    val g = TaskGroup()
+    val gone = Channel[Bool](1)
+    val t = spawn("order", g) {
+        val r = order(6, 0)
+        gone.send(true)
+        return r
+    }
+    val _ = gone.recv()
+    g.cancel()
+    println("finished before: {text(await t)}")
+    val after = spawn("after", g) { return order(7, HOUR) }
+    println("started after: {text(await after)}")
+}
+
+func all_of() {
+    val g = TaskGroup()
+    val a = spawn("a", g) { return order(1, 30) }
+    val b = spawn("b", g) { return order(2, 0) }
+    println("all:{texts(g.all([a.take(), b.take()]))}")
+    val c = spawn("c", g) { return order(3, HOUR) }
+    val d = spawn("d", g) { return rejected("no margin") }
+    val e = spawn("e", g) { return slow_answer(5) }
+    println("all, one fails:{texts(g.all([c.take(), d.take(), e.take()]))}")
+    -- the group goes on
+    val f = spawn("f", g) { return order(6, 0) }
+    println("after: {text(await f)}")
+    val empty: [Task[Int]] = []
+    println("all of none: {g.all(empty).len()}")
+    val n = spawn("n", g) { return 7 }
+    val m = spawn("m", g) { return 8 }
+    val both = g.all([n.take(), m.take()])
+    println("all, no Result: {both[0]} {both[1]}")
+}
+
+func race_of() {
+    val g = TaskGroup()
+    val a = spawn("a", g) { return order(1, HOUR) }
+    val b = spawn("b", g) { return order(2, 0) }
+    val c = spawn("c", g) { return order(3, HOUR) }
+    println("race:{texts(g.race([a.take(), b.take(), c.take()]))}")
+    -- both brokers filled it, and both answers are seen
+    val d = spawn("d", g) { return slow_answer(4) }
+    val e = spawn("e", g) { return order(5, 0) }
+    println("race, two filled:{texts(g.race([d.take(), e.take()]))}")
+    -- the first to finish wins, also with a failure
+    val f = spawn("f", g) { return order(6, HOUR) }
+    val h = spawn("h", g) { return rejected("closed") }
+    println("race, a failure is first:{texts(g.race([f.take(), h.take()]))}")
+    -- tasks that are over already: the one that finished first
+    val order_of = Channel[Int](2)
+    val i = spawn("i", g) {
+        val _ = order_of.recv()
+        return "second"
+    }
+    val j = spawn("j", g) { return "first" }
+    val first = await spawn_after(g, order_of)
+    println("{first} {g.race([i.take(), j.take()]).len()}")
+    val empty: [Task[Int]] = []
+    println("race of none: {g.race(empty).len()}")
+}
+
+func spawn_after(g: TaskGroup, ch: Channel[Int]) -> Task[String] {
+    val t = spawn("lets go", g) {
+        ch.send(1)
+        return "both over:"
+    }
+    return t.take()
+}
+
+-- The end of a group waits, without asking.
+func end_waits() {
+    if true {
+        val g = TaskGroup()
+        spawn("no handle", g) {
+            running.add(1)
+            Time.sleep(20)
+            println("asked at the end of the group: {Tasks.cancelled()}")
+            running.add(-1)
+        }
+        val h = spawn("handle", g) { return order(1, 20).is_ok() }
+    }
+    println("after the group: {now_running()} running")
+}
+
+-- On every way out of the function that opened it.
+func leaves(early: Bool) -> Result[Int, OrderError] {
+    val g = TaskGroup()
+    spawn("work", g) {
+        running.add(1)
+        Time.sleep(20)
+        running.add(-1)
+    }
+    if early { return Result.Ok(1) }
+    val n = try rejected("try")
+    return Result.Ok(n)
+}
+
+-- Asking a task asks the groups it opened, and those of their tasks.
+func nested() {
+    val g = TaskGroup()
+    val ready = Channel[Bool](1)
+    val outer = spawn("outer", g) {
+        val inner = TaskGroup()
+        val a = spawn("inner a", inner) {
+            val deep = TaskGroup()
+            val b = spawn("deep", deep) {
+                ready.send(true)
+                return order(1, HOUR)
+            }
+            return await b
+        }
+        val answer = await a
+        -- a group opened by a task that was asked, and what is started in it
+        val late = TaskGroup()
+        val c = spawn("late", late) { return order(2, HOUR) }
+        return "{text(answer)} {text(await c)} {Tasks.cancelled()}"
+    }
+    val _ = ready.recv()
+    println("nested: {g.await_within(0, outer)}, {now_running()} running")
+}
+
+-- A limit asks its own task, and nobody else.
+func only_that_task() {
+    val g = TaskGroup()
+    val other = spawn("other", g) { return order(1, 100) }
+    val slow = spawn("slow", g) { return order(2, HOUR) }
+    println("limit: {text(g.await_within(1, slow))}, the other: {text(await other)}")
+}
+
+-- A task may ask its own group.
+func from_inside() {
+    val g = TaskGroup()
+    val t = spawn("asks", g) {
+        g.cancel()
+        return Tasks.cancelled()
+    }
+    val u = spawn("sleeps", g) { return order(1, HOUR) }
+    println("from inside: {await t} {text(await u)}")
+}
+
+-- A turn of a parallel `for` answers for the task the loop is in.
+func in_parallel_for() {
+    val g = TaskGroup()
+    val t = spawn("loop", g) {
+        val asked = AtomicInt.new(0)
+        while not Tasks.cancelled() { Time.sleep(HOUR) }
+        for i in range(50) parallel {
+            if Tasks.cancelled() { asked.add(1) }
+            Time.sleep(HOUR)
+        }
+        return asked.get()
+    }
+    println("parallel for: {g.await_within(1, t)} of 50 turns asked")
+    println("main: {Tasks.cancelled()}")
+    val outside = spawn("outside") { return Tasks.cancelled() }
+    println("a task of no group: {await outside}")
+}
+
+func main() {
+    within()
+    finished_before()
+    all_of()
+    race_of()
+    end_waits()
+    println("early return: {text(leaves(true))}, {now_running()} running")
+    println("try: {text(leaves(false))}, {now_running()} running")
+    nested()
+    only_that_task()
+    from_inside()
+    in_parallel_for()
+    println("orders sent: {sent.get()}")
+}
