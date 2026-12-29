@@ -52,7 +52,8 @@ enum {
     IRON_WS_ERROR_TRANSPORT = 11,
     IRON_WS_ERROR_TIMED_OUT = 12,
     IRON_WS_ERROR_FAILED = 13,
-    IRON_WS_ERROR_OUT_OF_MEMORY = 14
+    IRON_WS_ERROR_OUT_OF_MEMORY = 14,
+    IRON_WS_ERROR_CANCELLED = 15          /* flag: the socket is still usable */
 };
 
 int64_t     Iron_websocket__error_kind(void);
