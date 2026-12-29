@@ -1385,8 +1385,10 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
     // The usual number of fields, when a record of so many cannot be a blank
     // line.
     var usual = shape.usual()
-    // Fields without the quotes that only mark the one after them.
-    var decoded: [UInt8] = []
+    // Fields without the quotes that only mark the one after them. A field
+    // with more than this is read by __csv_record.
+    var decoded: [UInt8] = fill(__CSV_PIECE / 4, UInt8(0))
+    val out = decoded.view_mut()
     // The fields of the record so far, and where it starts: -1 when that is
     // not in memory any more.
     var count = 0
@@ -1542,12 +1544,21 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             // each pair: every piece between two of them to its place, which
             // the mask alone says.
             if not double {
-                if decoded.len() < n + 192 { decoded = fill(n + 192 + __CSV_PIECE / 8, UInt8(0)) }
                 start = 0
                 size = base - from
-                if size > 0 { decoded.view_mut().slice(0, size).copy_from(data.slice(from, base)) }
             }
-            val out = decoded.view_mut()
+            if size > out.len() - 192 {
+                stopped = true
+                break
+            }
+            if not double {
+                // What there is of the field before this block.
+                var copied = 0
+                while copied < size {
+                    Simd[UInt8, 64].load_or(data, from + copied, 0).store(out, copied)
+                    copied += 64
+                }
+            }
             block.store(out, size)
             var pairs = doubled
             var before = 0
