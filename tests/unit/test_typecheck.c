@@ -719,6 +719,40 @@ static int count_error_at(int code, uint32_t *line, uint32_t *col) {
     return n;
 }
 
+/* #1696: follow the same parameter through different payloads, including
+ * a cycle that comes back to its position only after two substitutions. */
+void test_enum_arguments_grow_through_other_enums(void) {
+    parse_and_resolve(
+        "enum Opt[T] { None, Some(T) }\n"
+        "enum N[T] { Leaf(T), More(M[Opt[T]]) }\n"
+        "enum M[U] { Last(U), Loop(N[U]) }\n"
+        "func main() { val a = N.Leaf(1) }\n");
+    uint32_t line = 0;
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_CIRCULAR_TYPE, &line, NULL));
+    TEST_ASSERT_EQUAL_UINT32(3, line);
+}
+
+void test_enum_arguments_grow_across_positions(void) {
+    parse_and_resolve(
+        "enum N[T,U] { Leaf(T,U), More(N[U,[T]]) }\n"
+        "func main() { val a: N[Int,Bool] = N.Leaf(1,true) }\n");
+    TEST_ASSERT_EQUAL_INT(1, count_error_at(IRON_ERR_CIRCULAR_TYPE, NULL, NULL));
+}
+
+void test_enum_arguments_can_change_without_growing(void) {
+    parse_and_resolve(
+        "enum Opt[T] { None, Some(T) }\n"
+        "enum Fixed[T] { F(T), Next(Fixed[Opt[Int]]) }\n"
+        "enum Swap[T,U] { S(T,U), Again([Swap[U,T]]) }\n"
+        "enum Keep[T,U] { K(T,U), More(Keep[Opt[U],U]) }\n"
+        "func main() {\n"
+        "  val a: Fixed[Int] = Fixed.F(1)\n"
+        "  val b: Swap[Int,Bool] = Swap.S(1,true)\n"
+        "  val c: Keep[Int,Int] = Keep.K(1,2)\n"
+        "}\n");
+    TEST_ASSERT_EQUAL_INT(0, g_diags.error_count);
+}
+
 /* #1814: an assignment target that is not a variable, a field or an
  * element is E0389, once, at the target, and nothing else. */
 static void assert_one_assign_target_error(const char *src, uint32_t want_line) {
@@ -4239,6 +4273,9 @@ int main(void) {
     RUN_TEST(test_int32_explicit_cast_no_error);
     RUN_TEST(test_tc_adt_enum_construct_type);
     RUN_TEST(test_tc_adt_enum_construct_arity_error);
+    RUN_TEST(test_enum_arguments_grow_through_other_enums);
+    RUN_TEST(test_enum_arguments_grow_across_positions);
+    RUN_TEST(test_enum_arguments_can_change_without_growing);
     RUN_TEST(test_tc_nested_pattern_arity_error);
     RUN_TEST(test_tc_top_pattern_arity_error_once);
     RUN_TEST(test_tc_adt_exhaustive_error);
