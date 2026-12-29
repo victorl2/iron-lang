@@ -4204,6 +4204,8 @@ only computes), and the neighbours that stay accepted. Built with main's
 compiler, 47 of the 48 programs whose function writes a global report a
 race under ThreadSanitizer (the last has two turns only), and none of the
 48 whose function locks.
+`parallel_closure_matrix.py` (#3790) has the same for a closure put in a
+field (`FIELDS`): one that only reads is refused there too.
 
 ### The turn's own element of a global list (#3284)
 
