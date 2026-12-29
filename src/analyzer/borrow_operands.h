@@ -11,7 +11,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define IRON_OPERAND_STEPS 8
+/* The steps that are kept of a place, and of one that grew through calls
+ * from a value of a type that can hold another of its own (#1738). */
+#define IRON_OPERAND_STEPS 16
+#define IRON_OPERAND_GROWN 8
 
 /* What a function may change that its caller can name. */
 typedef enum {
@@ -373,6 +376,9 @@ uint64_t iron_borrow_operand_passed_hash(const Iron_Node *decl);
 /* The table of borrow_structural.c: what `decl` changes (stb_ds, owned by
  * the table). */
 const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl);
+/* Can a value of type `t` hold, at any depth, a value of a type that holds
+ * itself (borrow_structural.c)? */
+bool iron_borrow_type_holds_itself(const struct Iron_Type *t);
 const Iron_Program *iron_borrow_structural_program(void);
 /* The summaries that table was made with. */
 const Iron_BorrowSummaries *iron_borrow_structural_summaries(void);

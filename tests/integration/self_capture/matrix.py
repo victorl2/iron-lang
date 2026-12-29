@@ -187,7 +187,7 @@ def sh(args, cwd=None, timeout=120):
 
 def run_binary(ironc, path, valgrind):
     exe = path[:-5] + '.bin'
-    rc, out, err = sh([ironc, 'build', path, '-o', exe])
+    rc, out, err = sh([ironc, 'build', '--borrow-check=off', path, '-o', exe])
     if rc:
         return None, 'does not build: ' + (out + err)[-400:]
     tool = ['valgrind', '-q', '--error-exitcode=97', '--leak-check=full',
@@ -197,19 +197,22 @@ def run_binary(ironc, path, valgrind):
     return rc, out + err
 
 
+OFF = ['--borrow-check=off']
+
+
 def check_case(ironc, work, valgrind, name, source, leaves):
     path = os.path.join(work, name + '.iron')
     with open(path, 'w') as f:
         f.write(source)
-    for flags in ([], ['--borrow-check=on'], ['--borrow-check=strict']):
+    for flags in (OFF, ['--borrow-check=on'], ['--borrow-check=strict']):
         rc, out, err = sh([ironc, 'check', *flags, path])
         lines = [l for l in (out + err).splitlines() if l.startswith('error')]
         self_line = any(l.startswith("error[E0271]: capture of 'self' by a ") for l in lines)
         if leaves and not (rc == 1 and self_line):
             return f'{name}: rc={rc} {flags}, no E0271 for self: {lines[:3]}'
-        if leaves and not flags and len(lines) > (2 if 'local_lambda' in name or 'task_calls' in name else 1):
+        if leaves and flags == OFF and len(lines) > (2 if 'local_lambda' in name or 'task_calls' in name else 1):
             return f'{name}: more than the one error: {lines}'
-        other = [c for k, c in CHECKED.items() if flags and k in name]
+        other = [c for k, c in CHECKED.items() if flags != OFF and k in name]
         if not leaves and rc != 0 and not all(any(c in l for c in other) for l in lines):
             return f'{name}: rejected {flags}: {lines[:3]}'
     if leaves:

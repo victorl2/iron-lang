@@ -23,6 +23,9 @@ set -euo pipefail
 IRONC="${1:-./build/ironc}"
 IRONC="$(cd "$(dirname "${IRONC}")" && pwd)/$(basename "${IRONC}")"
 SRC="$(cd "${2:-$(dirname "$0")/../..}" && pwd)"
+# shellcheck source=tests/support/borrow_mode.sh
+. "${SRC}/tests/support/borrow_mode.sh"
+build_unchecked
 FIXTURE="${SRC}/tests/conventional/accept/strings/view_of_parameter"
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX}"' EXIT
