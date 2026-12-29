@@ -29,6 +29,8 @@
   #include <mach-o/dyld.h>
 #endif
 
+#include "util/io_record.h"
+
 #define MANIFEST_FORMAT "iron-build-manifest 1"
 #define MANIFEST_HEAD "{\n  \"format\": \"iron-build-manifest "
 #define PATH_CAP 4400
