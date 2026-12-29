@@ -1273,7 +1273,7 @@ static void *monitor_main(void *arg) {
     iron_thread_set_name("iron monitor");
     uint64_t seen = 0, pause = VT_AGAIN_NS;
     int more = 1;
-    uint64_t stuck_since = vt_now(), added_at = 0;
+    uint64_t stuck_since = vt_now(), held_since = stuck_since, added_at = 0;
     bool told = false, ran, calls;
     while (!atomic_load(&s_stopping)) {
         if (atomic_load(&s_nidle) > 0) {
@@ -1288,7 +1288,7 @@ static void *monitor_main(void *arg) {
             more = 1;
             atomic_store(&s_found, 0);
             (void)carriers_look(&seen, &ran, &calls);
-            stuck_since = vt_now();
+            stuck_since = held_since = vt_now();
             pause = VT_AGAIN_NS;
             continue;
         }
@@ -1301,12 +1301,16 @@ static void *monitor_main(void *arg) {
         bool stuck = picks == seen;
         seen = picks;
         int count = carriers_count();
-        int wanted = held ? s_carriers_base - (count - blocked) : 0;
+        /* The early looks are for calls that block. Where nothing does, tasks
+         * that pass values to each other quickly are better off on the few
+         * carriers they have than on as many as there are processors. */
+        uint64_t now = vt_now();
+        if (!held) held_since = now;
+        int wanted = held && (blocked > 0 || now - held_since >= VT_LOOK_NS) ? s_carriers_base - (count - blocked) : 0;
         /* A millisecond in one task is no sign of a long one, ten are. But on a
          * machine that has too much to do not when the carriers were not run:
          * one more would wait with them. Ready tasks do not wait for ever
          * there either: with a thread each they had their turn. */
-        uint64_t now = vt_now();
         if (!held || !stuck) stuck_since = now;
         if (!stuck) more = 1;
         uint64_t stuck_for = now - (stuck_since > added_at ? stuck_since : added_at);
