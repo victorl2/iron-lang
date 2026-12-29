@@ -29,6 +29,9 @@ running thread may give way only at a **switch point**:
   `parallel for` and `await` are all built on those;
 - an operation of `AtomicInt` or `AtomicBool`;
 - `Time.sleep`;
+- `Tasks.cancelled()`, and the start, the end and the waits of a `TaskGroup`. The
+  request that ends a sleep, a `recv_or_stop` or a `send_or_stop` is a signal like
+  any other: the generator says when the task it wakes runs;
 - a load or a store of a program compiled with
   `-O0 -fsanitize-coverage=func,trace-loads,trace-stores
   -fsanitize-coverage-ignorelist=<lib>/runtime/schedule_ignore.txt` in
