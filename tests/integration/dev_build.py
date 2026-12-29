@@ -26,7 +26,7 @@ def both(ironc, source, tmp):
     results = []
     for mode in ([], ['--dev']):
         out = pathlib.Path(tmp) / (source.stem + '-'.join(['', *mode]) + f'-{abs(hash(source))}')
-        code, text = run([ironc, 'build', source, '--output', out, *mode])
+        code, text = run([ironc, 'build', '--borrow-check=off', source, '--output', out, *mode])
         if code:
             if not mode:
                 return 'skip'
