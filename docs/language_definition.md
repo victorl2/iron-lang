@@ -11616,7 +11616,11 @@ that holds it given to a call may all reach an element that another
 iteration is writing. What is apart from the list may be used: another
 list, another field of the object that holds it (`b.ys[0]` beside
 `b.xs[i] = ...`), and another row named by a literal (`g[1][i]` and
-`g[2][0]` beside `g[0][i] = ...`). The rule reads the body alone, so it
+`g[2][0]` beside `g[0][i] = ...`).<!-- unreleased -->
+A list that a map holds is a list like any other: a body that changes
+`m.get(k)[i]` may not read `m.get(k)[0]`, and may use the value of
+another key when both keys are literals (`m.get(1)[0]` beside
+`m.get(0)[i]`), `m.len()`, `m.has(k)` and `m.keys()`.<!-- /unreleased --> The rule reads the body alone, so it
 also rejects a read of an element that no iteration happens to write.
 The loop variable is the loop's: a binding of the same name declared in
 the body is another binding, and a body that assigns the loop variable

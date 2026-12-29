@@ -364,9 +364,16 @@ static void collect_spawn_refs(ConcurrencyCtx *ctx, Iron_Node *node) {
 
 /* An element of a list in place: `xs[k]`, and `xs.get(k)` or
  * `xs.get_unchecked(k)` where the list lends the element (a value with an
- * interface value or a `nocopy` part in it, iron_ast_get_lends). What a
- * map lends is no such step: no rule here tells two keys apart. */
+ * interface value or a `nocopy` part in it, iron_ast_get_lends). */
 static bool is_lent_item(const Iron_Node *n) { return iron_ast_lent_item_index(n) != NULL; }
+
+/* `m.get(k)` of a map that lends its values: the value in place, as a
+ * step to what lies in it. It is never a turn's own element, whatever the
+ * key: `m.get(i)` is looked up in the table of every turn. A list in the
+ * map has own elements like any other, `m.get(k)[i]` (#2575). */
+static bool is_map_value(const Iron_Node *n) {
+    return iron_ast_get_lends(n) && !is_lent_item(n) && ((const Iron_MethodCallExpr *)n)->arg_count == 1;
+}
 
 static bool is_item(const Iron_Node *n) {
     return n && (n->kind == IRON_NODE_INDEX || is_lent_item(n));
@@ -377,9 +384,9 @@ static Iron_Node *item_index(const Iron_Node *n) {
                                       : ((const Iron_MethodCallExpr *)n)->args[0];
 }
 
-/* A step of a place: a field or an element in place. */
+/* A step of a place: a field, an element or a value of a map in place. */
 static bool is_place_step(const Iron_Node *n) {
-    return n && (n->kind == IRON_NODE_FIELD_ACCESS || is_item(n));
+    return n && (n->kind == IRON_NODE_FIELD_ACCESS || is_item(n) || is_map_value(n));
 }
 
 static Iron_Node *place_step_object(const Iron_Node *n) {
@@ -1228,11 +1235,15 @@ static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) 
  * A place is its root binding and the steps from it, a field or an index
  * each. The write is `L[i]`, with `i` at step `d`. Another place of the
  * same root is apart from every other turn's write when
- *   (a) its step `d` is `[i]` too: the two turns differ there;
- *   (b) it and the write differ at one step, by two field names or by two
- *       integer literals: two parts of the value;
- *   (c) it has at most `d` steps and is the receiver of `len()`: no write
- *       of an element changes the length of the list or of one around it.
+ *   (a) its step `d` is `[i]` too, or a step of both is the value of the
+ *       key `i` of a map: the two turns differ there;
+ *   (b) it and the write differ at one step, by two field names, by two
+ *       integer literals or by two literal keys of a map: two parts of the
+ *       value;
+ *   (c) it has at most `d` steps and is the receiver of `len()`, or of a
+ *       call that reads the table of a map and none of its values
+ *       (is_table_read): no write of an element changes the length of the
+ *       list or of one around it, or the keys of a map around it.
  * Anything else may be an element another turn is writing. A value is a
  * tree, so two places that differ at a step do not overlap; an object
  * reached through two `shared` handles is not, and that is the thread
@@ -1240,7 +1251,7 @@ static void check_body_stmts(ConcurrencyCtx *ctx, Iron_Node **stmts, int count) 
 
 typedef struct {
     Iron_Node  *root;   /* the identifier */
-    Iron_Node **step;   /* IRON_NODE_FIELD_ACCESS or IRON_NODE_INDEX, root first; of the arena */
+    Iron_Node **step;   /* place steps (is_place_step), root first; of the arena */
     int         n;
     bool        ok;     /* rooted at an identifier */
 } TurnPlace;
@@ -1302,6 +1313,21 @@ static bool step_is_turn(const Iron_Node *step, const Iron_ForStmt *loop) {
     return is_item(step) && is_var_of_loop(item_index(step), loop);
 }
 
+/* `m.get(i)`: the value of a key that is the turn's own. The value is not
+ * one the turn may write (is_map_value), but what another turn writes
+ * below its own `m.get(i)` is in the value of another key. */
+static bool step_is_turn_key(const Iron_Node *step, const Iron_ForStmt *loop) {
+    return is_map_value(step) && is_var_of_loop(item_index(step), loop);
+}
+
+/* `-1`, a key a map may have: `*n` becomes the literal without its sign. */
+static bool is_negated(const Iron_Node **n) {
+    if (!*n || (*n)->kind != IRON_NODE_UNARY || (int)((const Iron_UnaryExpr *)*n)->op != (int)IRON_TOK_MINUS)
+        return false;
+    *n = ((const Iron_UnaryExpr *)*n)->operand;
+    return true;
+}
+
 /* Two steps that name two parts of one value. */
 static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
     if (a->kind == IRON_NODE_FIELD_ACCESS || b->kind == IRON_NODE_FIELD_ACCESS) {
@@ -1310,8 +1336,15 @@ static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
         return x && y && strcmp(x, y) != 0;
     }
     /* (the element of a loop is apart from nothing) */
-    if (!is_item(a) || !is_item(b)) return false;
+    bool map = is_map_value(a) && is_map_value(b);
+    if (!map && (!is_item(a) || !is_item(b))) return false;
     const Iron_Node *i = item_index(a), *j = item_index(b);
+    /* Two keys of a map, each a text with nothing put into it. */
+    if (map && i && j && i->kind == IRON_NODE_STRING_LIT && j->kind == IRON_NODE_STRING_LIT) {
+        const char *x = ((const Iron_StringLit *)i)->value, *y = ((const Iron_StringLit *)j)->value;
+        return x && y && strcmp(x, y) != 0;
+    }
+    bool below_i = map && is_negated(&i), below_j = map && is_negated(&j);
     if (!i || !j || i->kind != IRON_NODE_INT_LIT || j->kind != IRON_NODE_INT_LIT) return false;
     const char *x = ((const Iron_IntLit *)i)->value, *y = ((const Iron_IntLit *)j)->value;
     if (!x || !y || !*x || !*y) return false;
@@ -1320,7 +1353,8 @@ static bool steps_apart(const Iron_Node *a, const Iron_Node *b) {
     char *ex = NULL, *ey = NULL;
     errno = 0;
     unsigned long long vx = strtoull(x, &ex, 10), vy = strtoull(y, &ey, 10);
-    return !errno && ex && ey && !*ex && !*ey && vx != vy;
+    if (errno || !ex || !ey || *ex || *ey) return false;
+    return vx != vy || (below_i != below_j && vx != 0);
 }
 
 typedef struct {
@@ -1361,6 +1395,35 @@ static const Iron_ForStmt *element_loop_of(const Iron_Node *root) {
             return NULL;
     }
     return fs;
+}
+
+/* `m.len()`, `m.has(k)`, `m.keys()`: the keys of a map are read and none
+ * of its values. */
+static bool is_table_read(const Iron_MethodCallExpr *mc) {
+    const Iron_Type *t = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
+    if (t && t->kind == IRON_TYPE_RC) t = t->rc.inner;
+    return mc->method && t && t->kind == IRON_TYPE_OBJECT && t->object.decl && t->object.decl->name &&
+           strcmp(t->object.decl->name, "Map") == 0 && t->object.elem2 &&
+           (strcmp(mc->method, "len") == 0 || strcmp(mc->method, "has") == 0 ||
+            strcmp(mc->method, "keys") == 0);
+}
+
+/* The map whose key the variable of the loop `fs` named `root` is: `k` of
+ * `for (k, v) in m` and of `for k in m.keys()`. A key is no part of a
+ * value: to use one is to have read the table. NULL for any other loop,
+ * and for a map that is not a place. */
+static Iron_Node *key_loop_map(const Iron_ForStmt *fs, const Iron_Node *root) {
+    Iron_Node *over = fs->iterable;
+    const char *name = ((const Iron_Ident *)root)->name;
+    if (fs->var_name2) {
+        if (!fs->var_name || !name || strcmp(fs->var_name, name) != 0) return NULL;
+    } else {
+        if (!over || over->kind != IRON_NODE_METHOD_CALL) return NULL;
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)over;
+        if (!is_table_read(mc) || strcmp(mc->method, "keys") != 0) return NULL;
+        over = mc->object;
+    }
+    return turn_place_root(over, NULL) ? over : NULL;
 }
 
 /* Does the expression name the binding `root`, itself or as the element
@@ -1421,8 +1484,16 @@ static bool turn_place_expand(TurnElements *t, Iron_Node *use, Iron_Node ***step
 static void turn_use(TurnElements *t, Iron_Node *use, bool is_len) {
     Iron_Node *own_root = turn_place_root(use, NULL);
     if (!own_root) return;
-    Iron_Node **steps = NULL, *root = NULL, *opaque = NULL;
-    if (!turn_place_expand(t, use, &steps, &root, &opaque)) {
+    Iron_Node **steps = NULL, *root = NULL, *opaque = NULL, *place = use;
+    const Iron_ForStmt *around = element_loop_of(own_root);
+    if (around && around != t->loop && !span_within(around->span, t->loop->body->span)) {
+        Iron_Node *map = key_loop_map(around, own_root);
+        if (map) {
+            place = map;
+            is_len = true;
+        }
+    }
+    if (!turn_place_expand(t, place, &steps, &root, &opaque)) {
         arrfree(steps);
         return;
     }
@@ -1474,7 +1545,9 @@ static void turn_use(TurnElements *t, Iron_Node *use, bool is_len) {
             if (is_len && p.n <= tw->d) continue;
             bool apart = false;
             for (int k = 0; !apart && k < p.n && k < tw->place.n; k++)
-                apart = steps_apart(p.step[k], tw->place.step[k]);
+                apart = steps_apart(p.step[k], tw->place.step[k]) ||
+                        (step_is_turn_key(p.step[k], t->loop) &&
+                         step_is_turn_key(tw->place.step[k], t->loop));
             if (apart) continue;
         }
         /* A write that is not of the turn's own element is reported as
@@ -1538,11 +1611,18 @@ static bool turn_elements_visit(Iron_Visitor *v, Iron_Node *n) {
     switch ((int)n->kind) {
         case IRON_NODE_METHOD_CALL: {
             Iron_MethodCallExpr *mc = (Iron_MethodCallExpr *)n;
-            /* An element the list lends, as the subscript below. */
-            if (is_lent_item(n)) {
+            /* What a list or a map lends in place, as the subscript below. */
+            if (is_lent_item(n) || is_map_value(n)) {
                 if (!is_turn_place(n)) return true;
                 turn_use(t, n, false);
                 turn_walk_indexes(v, n);
+                return false;
+            }
+            if (is_table_read(mc) && is_turn_place(mc->object)) {
+                turn_use(t, mc->object, true);
+                turn_walk_indexes(v, mc->object);
+                for (int i = 0; i < mc->arg_count; i++)
+                    if (mc->args[i]) iron_ast_walk(mc->args[i], v);
                 return false;
             }
             const Iron_Type *rt = mc->object ? ((Iron_ExprNode *)mc->object)->resolved_type : NULL;
@@ -1673,6 +1753,7 @@ typedef struct {
     bool               view;    /* an index into a view: `heap` is what the view is of, once known */
     unsigned long long val;
     const char        *field;
+    const char        *key;     /* TF_INDEX: the literal text that is the key of a map, or NULL */
 } TurnStep;
 
 enum { TR_NONE, TR_SELF, TR_PARAM, TR_GLOBAL, TR_LOCAL };
@@ -1862,8 +1943,10 @@ static void turn_step_push(TurnStep **out, const Iron_Node *step, const Iron_For
         st.view = ot && ot->kind == IRON_TYPE_VIEW;
         st.turn = loop && step_is_turn(step, loop);
         if (mc->arg_count == 1 && mc->args[0] && mc->args[0]->kind == IRON_NODE_INT_LIT && ot &&
-            ot->kind == IRON_TYPE_ARRAY)
+            (ot->kind == IRON_TYPE_ARRAY || is_map_value(step)))
             turn_step_literal(&st, mc->args[0]);
+        if (is_map_value(step) && mc->args[0] && mc->args[0]->kind == IRON_NODE_STRING_LIT)
+            st.key = ((const Iron_StringLit *)mc->args[0])->value;
     }
     arrpush(*out, st);
 }
@@ -1944,6 +2027,7 @@ static bool turn_step_same(const TurnStep *a, const TurnStep *b) {
         a->view != b->view)
         return false;
     if (a->lit && a->val != b->val) return false;
+    if (!a->key != !b->key || (a->key && strcmp(a->key, b->key) != 0)) return false;
     if (a->kind == TF_FIELD) return strcmp(a->field, b->field) == 0;
     return true;
 }
@@ -1984,6 +2068,7 @@ static const char *turn_ref_text(ConcurrencyCtx *ctx, const TurnRef *r, const ch
         const TurnStep *st = &r->step[k];
         if (st->kind == TF_FIELD) iron_strbuf_appendf(&sb, ".%s", st->field);
         else if (st->kind == TF_INDEX && st->turn) iron_strbuf_appendf(&sb, "[%s]", var ? var : "i");
+        else if (st->kind == TF_INDEX && st->key) iron_strbuf_appendf(&sb, "[\"%s\"]", st->key);
         else if (st->kind == TF_INDEX && st->lit) iron_strbuf_appendf(&sb, "[%llu]", st->val);
         else if (st->kind == TF_INDEX || st->kind == TF_ELEM) iron_strbuf_appendf(&sb, "[..]");
     }
@@ -2243,7 +2328,9 @@ static bool turn_ref_at_call(ConcurrencyCtx *ctx, const TurnRef *p, Iron_Node *r
 static bool turn_steps_apart(const TurnStep *a, const TurnStep *b) {
     if (a->kind != b->kind) return false;
     if (a->kind == TF_FIELD) return strcmp(a->field, b->field) != 0;
-    return a->kind == TF_INDEX && a->lit && b->lit && a->val != b->val;
+    if (a->kind != TF_INDEX) return false;
+    if (a->key && b->key) return strcmp(a->key, b->key) != 0;
+    return a->lit && b->lit && a->val != b->val;
 }
 
 /* May the use `u` reach an element another turn writes as `w`? Both have

@@ -2891,7 +2891,9 @@ in the body (`is_item`, `is_place_step`). So `xs.get(i).hit()` beside
 `E0208`, as it is written with subscripts; before, the `get` forms were
 accepted and raced. What a map lends is never a turn's own: no rule
 tells two keys apart, and a lookup in a table that another turn changes
-is not a read of one value. A part of the own element written through a
+is not a read of one value. A list in a map has own elements like any
+other list (`m.get(k)[i]`, "The other elements of a list" below, #2575).
+A part of the own element written through a
 second step (`xs[i].inner.get(0).hit()`) is `E0208` like
 `xs[i].inner[0].hit()` (#2441). The thread rule's test for the own
 element of a list in a `shared` object or a global (`turn_own_element`,
@@ -3220,6 +3222,25 @@ every other turn's write when
 A place has as many steps as it is written with (none is too deep to
 compare), and an integer literal is compared by its value, which the
 lexer keeps in decimal whatever its writing (`g[010]` is `g[10]`).
+
+**A list that is the value of a map (#2575).** `m.get(k)` of a map that
+lends its values is a step of a place (`is_map_value`), so `m.get(0)[i]`
+is written at step 1 of `m` and every other use of `m` is compared with
+it. The write was let through as an own element, since `expr_root_ident`
+walks from the `get` to the map, while the comparison knew fields and
+list elements only and dropped a write it could not read: `m.get(0)[i]
+.add(m.get(0)[0].n)` was accepted in every mode and raced. Two values of
+a map are apart when the keys are two integer literals (a sign counts) or
+two texts, and when both keys are the loop variable (`m.get(i)[0]` beside
+the write of `m.get(i)[i]`). `m.len()`, `m.has(k)` and `m.keys()` read
+the table and none of its values (`is_table_read`), as `len()` of a list
+does; so does the key of a loop around the parallel one, `for (k, v) in
+m` or `for k in m.keys()` (`key_loop_map`). `v` of such a loop is the
+value in place. The facts of a call (#2305, below) tell literal keys
+apart too. `tests/compile_fail/turn_map_matrix.py` writes the pairs for
+seven ways to reach the list through a map and for two without one, whose
+verdicts are the oracle; `thread_fuzz.py --lent --elements --mapped` is
+the model's writing.
 
 **Another name of an element.** The variable of a `for` over a place
 (`for row in g`) around the parallel loop is the element in place. A use
