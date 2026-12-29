@@ -79,7 +79,7 @@ done
 cat > image.iron <<'IRON'
 import raylib
 func main() {
-    val img = Image.load("example.png")
+    val img = Image.color(4, 4, RED)
     img.unload()
 }
 IRON
