@@ -493,7 +493,18 @@ typedef signed char Iron_SimdWasmByteChunk __attribute__((vector_size(16)));
                          _f <= (double)_min ? (__typeof__(dst))_min : (__typeof__(dst))_f; \
         } else { __int128 _v = (__int128)(x); _converted = _v >= _limit ? _limit - 1 : _v < _min ? _min : _v; } \
     } _converted; })
+#ifdef IRON_SIMD_SCALAR
 #define iron_t_simd_convert(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_CAST(IRON_SIMD_AT(_out, 0), _x, 0))
+#else
+/* A float to an integer has a rule of its own for each lane. The others are
+ * what C does, and clang has them for whole vectors: written lane by lane,
+ * UInt16 to UInt8 was fifteen moves of one byte. */
+#define iron_t_simd_convert(T, a) __extension__ ({ __auto_type _whole = (a); T _converted_whole; \
+    if (IRON_SIMD_IS_FLOAT(_converted_whole[0]) || !IRON_SIMD_IS_FLOAT(_whole[0])) \
+        _converted_whole = __builtin_convertvector(_whole, T); \
+    else _converted_whole = IRON_SIMD_MAP(T, _whole, IRON_SIMD_CAST(IRON_SIMD_AT(_out, 0), _x, 0)); \
+    _converted_whole; })
+#endif
 #define iron_t_simd_narrow_sat(T, a) IRON_SIMD_MAP(T, a, IRON_SIMD_CAST(IRON_SIMD_AT(_out, 0), _x, 1))
 
 #define iron_t_simd_concat(T, a, b) __extension__ ({ __auto_type _av = (a); __auto_type _bv = (b); T _out; \
