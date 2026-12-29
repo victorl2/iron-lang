@@ -1,0 +1,212 @@
+-- The ways an arm comes to read its payload after it replaced its subject
+-- (#3429): in a later round, from a deferred block, in a loop or an
+-- inner match over the payload, in a parallel loop or a task. The borrow checker refuses each
+-- (E0377); a program built without it reads the value the arm matched,
+-- whose `drop` block runs when the arm ends.
+object Item {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { println("  drop {self.name}") }
+}
+
+enum Bag {
+    Empty,
+    Items([Item]),
+    Two(Bag, Bag),
+}
+
+object Holder {
+    var bag: Bag
+    init(bag: Bag) { self.bag = bag }
+    func clear() { self.bag = Bag.Empty }
+}
+
+func items(tag: String) -> Bag {
+    return Bag.Items([Item("{tag} first item"), Item("{tag} second item")])
+}
+
+func later_round() {
+    var b = items("round")
+    match b {
+        Bag.Items(xs) -> {
+            for i in range(2) {
+                println("round {i} {xs[i].name}")
+                b = Bag.Empty
+            }
+        }
+        else -> println("other")
+    }
+}
+
+func after_continue() {
+    var b = items("continue")
+    match b {
+        Bag.Items(xs) -> {
+            var i = 0
+            while i < 3 {
+                i = i + 1
+                if i == 1 {
+                    b = Bag.Empty
+                    continue
+                }
+                println("continue {i} {xs[1].name}")
+            }
+        }
+        else -> println("other")
+    }
+}
+
+func after_break() {
+    var b = items("break")
+    match b {
+        Bag.Items(xs) -> {
+            while true {
+                b = Bag.Empty
+                break
+            }
+            println("break {xs[1].name}")
+        }
+        else -> println("other")
+    }
+}
+
+func one_branch(replace: Bool) {
+    var b = items("branch")
+    match b {
+        Bag.Items(xs) -> {
+            if replace {
+                b = Bag.Empty
+            } else {
+                println("not replaced")
+            }
+            println("branch {xs[0].name}")
+        }
+        else -> println("other")
+    }
+}
+
+func deferred_read() {
+    var b = items("defer")
+    match b {
+        Bag.Items(xs) -> {
+            defer println("defer {xs[0].name}")
+            b = Bag.Empty
+            println("replaced")
+        }
+        else -> println("other")
+    }
+}
+
+func deferred_replacement() {
+    var b = items("deferred")
+    match b {
+        Bag.Items(xs) -> {
+            if xs.len() == 2 {
+                defer b = Bag.Empty
+                println("before")
+            }
+            println("deferred {xs[0].name}")
+        }
+        else -> println("other")
+    }
+}
+
+func loop_over_payload() {
+    var b = items("loop")
+    match b {
+        Bag.Items(xs) -> {
+            for x in xs {
+                b = Bag.Empty
+                println("loop {x.name}")
+            }
+        }
+        else -> println("other")
+    }
+}
+
+func inner_match() {
+    var b = Bag.Two(items("inner"), Bag.Empty)
+    match b {
+        Bag.Two(l, r) -> {
+            match l {
+                Bag.Items(xs) -> {
+                    b = Bag.Empty
+                    println("inner {xs[0].name}")
+                }
+                else -> println("other")
+            }
+        }
+        else -> println("other")
+    }
+}
+
+func by_method() {
+    var h = Holder(items("method"))
+    match h.bag {
+        Bag.Items(xs) -> {
+            h.clear()
+            println("method {xs[1].name}")
+        }
+        else -> println("other")
+    }
+}
+
+interface Shape { readonly func area() -> Int }
+object Poly impl Shape {
+    val sides: [Int]
+    val item: Item
+    readonly func area() -> Int { return self.sides[0] }
+}
+object Line impl Shape {
+    val sides: [Int]
+    readonly func area() -> Int { return self.sides[0] }
+}
+object Dot impl Shape {
+    val at: Int
+    readonly func area() -> Int { return self.at }
+}
+
+-- The arm of a type match reads its binding in a parallel loop, or a task.
+func in_parallel() {
+    var s: Shape = Poly([4, 5], Item("parallel item"))
+    match s {
+        Poly(p) -> {
+            s = Dot(3)
+            for i in range(2) parallel {
+                val n = p.sides[i] + p.item.name.len()
+                if n != 17 + i { println("wrong {n}") }
+            }
+            println("parallel done")
+        }
+        Line(l) -> println("line")
+        Dot(d) -> println("dot {d.at}")
+    }
+}
+
+func in_a_task() {
+    var s: Shape = Line([4, 5])
+    match s {
+        Line(p) -> {
+            s = Dot(3)
+            val t = spawn("reader") { return p.sides[1] + p.sides.len() }
+            println("task {await t}")
+        }
+        Poly(q) -> println("poly")
+        Dot(d) -> println("dot {d.at}")
+    }
+}
+
+func main() {
+    later_round()
+    after_continue()
+    after_break()
+    one_branch(true)
+    one_branch(false)
+    deferred_read()
+    deferred_replacement()
+    loop_over_payload()
+    inner_match()
+    by_method()
+    in_parallel()
+    in_a_task()
+}
