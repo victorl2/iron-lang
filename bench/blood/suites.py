@@ -23,9 +23,10 @@ _GZIP_C = (RUNTIME_C, ["src/stdlib/iron_compress_zlib.c", "src/stdlib/iron_compr
 _LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _THREADS_C = (RUNTIME_C, ["src/runtime/iron_threads.c", "src/runtime/iron_os.c"])   # tasks, pools, channels, locks
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
+_REGEX = (IRON_SAFE, ["src/stdlib/regex_search.iron", "src/stdlib/regex_engine.iron", "bench/blood/log_search.iron"])
 _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
-    "log-regex": _SEARCH, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
+    "log-regex": _REGEX, "log-count": _SEARCH, "json-filter": _JSON_C, "floats-canada": _TO_FLOAT,
     "stream-twitter": _JSON_C, "stream-citm_catalog": _JSON_C, "stream-canada": _JSON_C, "stream-gsoc-2018": _JSON_C,
     "decompress": _GZIP_C, "compress-1": _GZIP_C, "compress-6": _GZIP_C, "compress-9": _GZIP_C,
     "lz4-block-decompress": _LZ4, "lz4-block-compress": _LZ4, "lz4-frame-decompress": _LZ4, "lz4-frame-compress": _LZ4,
@@ -119,6 +120,7 @@ def rows_workload(row, title, data, count, caveats=()):
 
 
 SINGLE_PURPOSE = "Iron's program does this one job; the reference is a general tool that reads its pattern or filter when it starts"
+FIXED_PATTERN = "Iron's program compiles the pattern when it starts, as the reference does, but the pattern is a constant and there are no options"
 JSON_DOCUMENTS = (("twitter", 80), ("citm_catalog", 30), ("canada", 20), ("gsoc-2018", 20))
 
 SUITES = {
@@ -139,7 +141,7 @@ SUITES = {
                 "bgrep": ["bin/bgrep", "--no-config", "-j1", SLOW, LOG],
                 "iron-search": ["bin/iron_log_search", "slow", LOG],
                 "blood-same-program": ["bin/blood_controls", "slow", LOG],
-            }, caveats=[SINGLE_PURPOSE]),
+            }, caveats=[FIXED_PATTERN]),
             workload("log-count", "Lines with a word in a 50 MB log", [LOG], {
                 "ripgrep": ["bin/rg", "--no-config", "-j1", "-c", "ERROR", LOG],
                 "bgrep": ["bin/bgrep", "--no-config", "-j1", "-c", "ERROR", LOG],
