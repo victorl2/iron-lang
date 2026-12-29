@@ -133,6 +133,16 @@ foreach(_fmt zstd:0 gzip:1 lz4:2)
     target_link_libraries(fuzz_compress_${_name} PRIVATE iron_compress)
 endforeach()
 
+# The engine of the regex module (tests/fuzz/regex/fuzz_regex.c).
+target_compile_options(iron_regex PRIVATE
+    -fsanitize=fuzzer-no-link,address,undefined
+    -fno-omit-frame-pointer
+    -g)
+target_link_options(iron_regex PUBLIC
+    -fsanitize=address,undefined)
+iron_add_fuzz_target(fuzz_regex regex/fuzz_regex.c)
+target_link_libraries(fuzz_regex PRIVATE iron_regex)
+
 # Build-time helper (NOT a fuzz target — no -fsanitize=fuzzer).
 # Copies tests/integration/*.iron into corpus/parser/ and creates the
 # two post-parser corpus directories (which stay empty until Plan 02
