@@ -17,7 +17,7 @@ A row and a view are two programs with one function per cell:
 
     break   the view of the part is taken, the writable view is given, the
             view of the part is read: E0370 on the marked line and no other
-            error, in the default mode, with --borrow-check=on and with
+            error, without the checker, with --borrow-check=on and with
             strict.
     near    three functions per cell, accepted in the three modes, and the
             program runs without a memory error or a leak:
@@ -157,7 +157,7 @@ ROWS = {
 PARTS = {"items": ("P[0].items.view()", "println(v[0])"),
          "bytes": ("P[0].label.bytes()", 'println("{v[0]}")'),
          "helper": ("items_of(W)", "println(v[0])")}
-# Near misses that are accepted by a default build and not with the checker
+# Near misses that are accepted by a build without the checker and not with the checker
 # on: (row, column, kind) -> the reason, "" is any. Checked in the default
 # mode like the others and left out of the checked modes and of the program
 # that is run.
@@ -167,7 +167,7 @@ HELD = {}
 # may change the global, and a view of a global that code which is called
 # may change is an error of every build (#2840). Left out of the program of
 # every mode, and each is checked to be rejected with E0377 alone in the
-# default mode.
+# unchecked mode.
 EVERY = {}
 for _column in ("in_list", "in_field"):
     EVERY[("global", _column)] = "a function value read out of storage, over a global"
@@ -267,8 +267,8 @@ def check_program(ironc, work, row, part, group):
     if group == "break" and len(want) != len(COLUMNS):
         return [f"{stem}: {len(want)} marked lines for {len(COLUMNS)} columns"]
     failures = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
-        if mode and group == "near":
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
+        if '--borrow-check=off' not in mode and group == "near":
             # the programs of the checked modes leave out what an issue holds
             with open(path, "w") as f:
                 f.write(program(row, part, group, runs=True))
@@ -278,7 +278,7 @@ def check_program(ironc, work, row, part, group):
         shown = " ".join(mode) or "default"
         for code, n in sorted(set(want) - set(got), key=lambda x: x[1]):
             failures.append(f"{stem} ({shown}): no {code} for `{lines[n - 1].strip()}`")
-        if (mode or row == "global") and want:
+        if ('--borrow-check=off' not in mode or row == "global") and want:
             # With the checker, the structural rule says the same of the
             # lambda that writes through its parameter, at the write (#2427);
             # under a view of a global on every build (#2840).
@@ -295,14 +295,14 @@ def check_program(ironc, work, row, part, group):
             one = os.path.join(work, f"{stem}_{column}.iron")
             with open(one, "w") as f:
                 f.write(program(row, part, group, only=column))
-            rc, out = run([ironc, "check", one], work)
+            rc, out = run([ironc, "check", "--borrow-check=off", one], work)
             codes = set(re.findall(r"error\[(E\d+)\]", out))
             if rc != 1 or codes != {"E0377"}:
                 failures.append(f"{stem}_{column} (default): not rejected with E0377 alone "
                                 f"(exit {rc})\n{out[:1500]}")
     if want or failures:
         return failures
-    rc, out = run([ironc, "build", path, "-o", stem + ".bin"], work)
+    rc, out = run([ironc, "build", "--borrow-check=off", path, "-o", stem + ".bin"], work)
     if rc != 0:
         return [f"{stem}: does not build\n{out[:1500]}"]
     rc, out = run(["valgrind", "-q", "--error-exitcode=77", "--leak-check=full",
@@ -354,7 +354,7 @@ def main():
     near -= rejected
     print(f"view_given_matrix OK ({breaks} writable views given under a view of a part "
           f"rejected, {near} near misses accepted, {near - waiting} of them in the checked "
-          f"modes too and run clean, {waiting} in the default mode only, {rejected} rejected on "
+          f"modes too and run clean, {waiting} without the checker only, {rejected} rejected on "
           f"every build)")
     return 0
 

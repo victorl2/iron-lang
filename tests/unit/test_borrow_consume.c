@@ -11,6 +11,7 @@
 #include "util/arena.h"
 #include "diagnostics/diagnostics.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static Iron_Arena    arena;
@@ -20,6 +21,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
 }
 
@@ -709,8 +711,85 @@ void test_consuming_summary(void) {
     expect_verified(res, "replace");
 }
 
+/* ── Conditions of a path (#3386) ────────────────────────────────────────── */
+
+/* An object released under one test, then used and released under another. */
+void test_release_and_use_under_the_conditions_of_a_path(void) {
+    static const struct { const char *params, *before, *cond, *between, *test; bool ok; } cases[] = {
+        { "c: Bool", "", "c", "", "not c", true },
+        { "c: Bool", "", "c", "", "c", false },
+        { "c: Bool", "", "not c", "", "c", true },
+        { "c: Bool", "", "c", "", "not not c", false },
+        { "n: Int, m: Int", "", "n < m", "", "not (n < m)", true },
+        { "n: Int, m: Int", "", "n < m", "", "not (m < n)", false },
+        { "n: Int", "val c = n > 2", "c", "", "not c", true },
+        { "c: Bool, d: Bool", "", "c", "", "not d", false },
+        { "c: Bool, d: Bool", "", "c and d", "", "not (c and d)", true },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c", false },
+        { "c: Bool, d: Bool", "", "c", "", "not (c or d)", true },
+        /* released on both sides, or once more on the way */
+        { "c: Bool", "", "c", "if not c { free a }", "not c", false },
+        { "c: Bool, d: Bool", "", "c", "if d { free a }", "not c", false },
+        { "c: Bool, d: Bool", "", "c", "if c and d { println(\"on\") }", "not c", true },
+        /* a new object on the path that released */
+        { "c: Bool", "", "c", "if c { a = heap P(3) }", "not c", true },
+        { "c: Bool", "", "c", "if c { a = heap P(3) }", "c", true },
+        { "c: Bool, d: Bool", "", "c", "if d { a = heap P(3) }", "c", false },
+        /* what can change between the tests */
+        { "", "var c = turn()", "c", "c = not c", "not c", false },
+        { "", "var c = turn()", "c", "flip(c)", "not c", false },
+        { "", "var c = turn()", "c", "val g = func() { c = not c }\n g()", "not c", false },
+        { "var c: Bool", "", "c", "c = not c", "not c", false },
+        { "", "", "turn()", "", "not turn()", false },
+        { "xs: [Bool]", "", "xs[0]", "", "not xs[0]", false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char src[4096];
+        snprintf(src, sizeof(src),
+                 "object P { val hp: Int }\n"
+                 "func turn() -> Bool { return true }\n"
+                 "func flip(var x: Bool) { x = not x }\n"
+                 "func f(%s) {\n %s\n var a = heap P(1)\n if %s { free a }\n %s\n"
+                 " if %s { println(\"{a.hp}\")\n free a }\n}\n",
+                 cases[i].params, cases[i].before, cases[i].cond, cases[i].between, cases[i].test);
+        Iron_BorrowFunc *f = find(analyze(src), "f");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, src);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].ok ? IRON_BORROW_STAMP_VERIFIED
+                                                  : IRON_BORROW_STAMP_UNVERIFIED, f->stamp, src);
+        tearDown();
+        setUp();
+    }
+}
+
+/* What the state may hold of the conditions is bounded; past the bound the
+ * answer is the one of a plain join. So is the number of conditions. */
+void test_release_conditions_past_their_bound_are_not_followed(void) {
+    static const struct { int vars, conds; bool ok; } cases[] = {
+        { 4, 8, true }, { 4, 9, false }, { 3000, 8, true }, { 5000, 8, false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char *src = malloc(1024 * 1024);
+        TEST_ASSERT_NOT_NULL(src);
+        int at = snprintf(src, 4096, "object P { val hp: Int }\nfunc f(n: Int) {\n val a = heap P(1)\n");
+        for (int v = 0; v < cases[i].vars; v++) at += snprintf(src + at, 64, " val v%d = 1\n", v);
+        for (int k = 1; k < cases[i].conds; k++)
+            at += snprintf(src + at, 128, " if n > %d { println(\"a\") }\n if n > %d { println(\"b\") }\n", k, k);
+        snprintf(src + at, 512, " if n < 0 { free a }\n if not (n < 0) { free a }\n}\n");
+        Iron_BorrowFunc *f = find(analyze(src), "f");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].ok ? IRON_BORROW_STAMP_VERIFIED
+                                                  : IRON_BORROW_STAMP_UNVERIFIED, f->stamp,
+                                      cases[i].vars > 4 ? "many bindings" : src);
+        free(src);
+        tearDown();
+        setUp();
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_release_and_use_under_the_conditions_of_a_path);
+    RUN_TEST(test_release_conditions_past_their_bound_are_not_followed);
     RUN_TEST(test_consuming_summary);
     RUN_TEST(test_definitely_empty_list_warning);
     RUN_TEST(test_possibly_refilled_lists_do_not_warn);

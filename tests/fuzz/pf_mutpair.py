@@ -877,7 +877,9 @@ def run_program(exe, d):
         r = subprocess.run([exe], capture_output=True, timeout=timeout(), cwd=d)
     except subprocess.TimeoutExpired:
         return None
-    return r.returncode, r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
+    # Windows ends the lines a program prints with CR LF.
+    out, err = (b.decode('utf-8', 'replace').replace('\r\n', '\n') for b in (r.stdout, r.stderr))
+    return r.returncode, out, err
 
 
 def judge(ironc, d, name, text, p, mode, check_only=False):
