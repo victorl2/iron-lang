@@ -1,0 +1,6 @@
+-- stops: 4 200 + 100 does not fit in UInt8
+func main() {
+    val a: UInt8 = 200
+    val b = a + 100 - 100
+    println("not reached {b}")
+}

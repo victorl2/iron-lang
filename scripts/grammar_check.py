@@ -175,6 +175,15 @@ def lex(src: str) -> List[Token]:
                 while i < n and src[i].isdigit():
                     adv()
                 kind = "FLOAT"
+            if i < n and src[i] in "eE":
+                adv()
+                if i < n and src[i] in "+-":
+                    adv()
+                if i == n or not src[i].isdigit():
+                    raise LexError(f"{sl}:{sc}: expected digits in the exponent")
+                while i < n and src[i].isdigit():
+                    adv()
+                kind = "FLOAT"
             if i < n and (src[i].isalpha()):
                 raise LexError(f"{sl}:{sc}: invalid numeric literal")
             toks.append(Token(kind, src[start:i], sl, sc))
