@@ -623,10 +623,7 @@ if(NOT WIN32)
 endif()
 
 # ── Phase 2 (CLI + TOML scaffold) tests ──────────────────────────────────────
-# test_toml_web compiles src/cli/toml.c directly because toml.c is not currently
-# part of any static library (it's linked straight into the ironc executable in
-# the root CMakeLists.txt). A future refactor could extract an iron_cli_toml
-# library, but for Phase 2 this direct-compile approach keeps the diff minimal.
+# test_toml_web compiles src/cli/toml.c directly and links no static library.
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
@@ -2184,7 +2181,15 @@ if(NOT IRON_ENABLE_FUZZING)
     target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
     target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
     add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
-    set_tests_properties(regex_fuzz PROPERTIES
+    # The same with so little memory for the states of the automaton that it
+    # runs out of them all the time.
+    add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
+        ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
+    target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
+    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000)
+    target_link_libraries(test_regex_fuzz_small iron_runtime)
+    add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
+    set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
         LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 

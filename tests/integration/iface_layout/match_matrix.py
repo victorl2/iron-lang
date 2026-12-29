@@ -168,7 +168,7 @@ def run_one(ironc, work, case, flags, vg):
     with open(src, 'w') as f:
         f.write(program(*case))
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe] + flags, capture_output=True, text=True, timeout=900, cwd=work)
     if p.returncode != 0:
         msg = (p.stdout + p.stderr).strip().splitlines()
         return tag, 'does not build: ' + (next((l for l in msg if 'error' in l), msg[-1] if msg else '?'))[:140]

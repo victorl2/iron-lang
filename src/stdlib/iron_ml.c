@@ -372,7 +372,11 @@ Iron_MlStatusResult Iron_mlnative_cuda_empty_cache(void) {
     return status_result(st, message);
 }
 
-void Iron_mlnative_manual_seed(int64_t seed) { iron_ml_manual_seed((uint64_t)seed); }
+Iron_MlStatusResult Iron_mlnative_manual_seed(int64_t seed) {
+    char *message = NULL;
+    IronMlStatus st = ABI_GATED(iron_ml_manual_seed((uint64_t)seed, &message));
+    return status_result(st, message);
+}
 
 bool Iron_mlnative_cuda_work_started(void) { return iron_ml_cuda_work_started() != 0; }
 
