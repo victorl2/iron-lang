@@ -1,0 +1,22 @@
+-- `"{a}"` for a `T?` runs T.to_string() when there is a value: every rule reads
+-- the call, as for a `T` (issue 3686). Here it reads an object that is written
+-- while the task that makes the text may run.
+object Cell {
+    var v: Int
+    init() { self.v = 0 }
+}
+object T {
+    val c: shared Cell
+    readonly func to_string() -> String { return "{self.c.v}" }
+}
+//iron:borrow
+func main() {
+    val cell = shared Cell()
+    val a: T? = T(cell)
+    val t = spawn("t") {
+        println("{a}")
+        return 0
+    }
+    cell.v += 1
+    val r = await t
+}

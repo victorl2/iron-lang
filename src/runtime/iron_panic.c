@@ -25,9 +25,15 @@
 #include "runtime/iron_panic.h"
 #include "diagnostics/diagnostics.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+  #include <io.h>
+#else
+  #include <unistd.h>
+#endif
 
 /* Panic diagnostics must be writable without allocating, including when the
  * original failure was an allocation failure. Preserve UTF-8 bytes verbatim. */
@@ -597,6 +603,84 @@ void iron_panic_unloaded_list(const char *call) {
  * JSON channel:  {"panic":"filehandle_negative","operation":"read_at","argument":"offset","value":N}
  * Text channel:  iron: FileHandle.read_at with a negative offset
  *                  offset: <N> */
+/* One text of a signal handler, by write() alone. */
+static void put_raw(const char *text) {
+    size_t left = strlen(text);
+    while (left > 0) {
+#ifdef _WIN32
+        int put = _write(2, text, (unsigned)left);
+#else
+        ssize_t put = write(2, text, left);
+        if (put < 0 && errno == EINTR) continue;
+#endif
+        if (put <= 0) return;
+        text += put;
+        left -= (size_t)put;
+    }
+}
+
+static void put_raw_json(const char *text) {
+    put_raw("\"");
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        static const char hex[] = "0123456789abcdef";
+        char one[7] = { (char)*p, 0 };
+        if (*p == '"' || *p == '\\') {
+            one[0] = '\\';
+            one[1] = (char)*p;
+        } else if (*p < 0x20) {
+            memcpy(one, "\\u00", 4);
+            one[4] = hex[*p >> 4];
+            one[5] = hex[*p & 15];
+        }
+        put_raw(one);
+    }
+    put_raw("\"");
+}
+
+/* (No flush of stdout: the read may have happened inside a call of the C
+ * library that holds its lock.) */
+void iron_panic_mapped_file_read(const char *path, int64_t at, bool shorter) {
+    char digits[24];
+    char *number = digits + sizeof digits - 1;
+    *number = '\0';
+    uint64_t left = (uint64_t)at;
+    do { *--number = (char)('0' + left % 10); } while ((left /= 10) != 0);
+    if (s_iron_panic_format == 1) {
+        put_raw("{\"panic\":\"mapped_file_read\",\"path\":");
+        put_raw_json(path);
+        put_raw(",\"at\":");
+        put_raw(number);
+        put_raw(shorter ? ",\"shorter\":true}\n" : ",\"shorter\":false}\n");
+    } else {
+        put_raw(shorter ? "iron: a mapped file became shorter while it was read: "
+                        : "iron: a mapped file could not be read: ");
+        put_raw(path);
+        put_raw("\n  byte ");
+        put_raw(number);
+        put_raw(shorter ? " is past its end now: another program cut the file (MappedFile.snapshot\n"
+                          "  maps a copy of its own where the file system can clone, and FileHandle\n"
+                          "  reads give an error instead)\n"
+                        : ": the system reports an error of the device\n");
+    }
+    abort();
+}
+
+void iron_panic_mapped_file_closed(const char *path) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    if (iron_in_destructor) iron_destructor_panic("MappedFile.bytes() after close()", path, 0);
+    if (s_iron_panic_format == 1) {
+        fputs("{\"panic\":\"mapped_file_closed\",\"path\":", stderr);
+        write_json_string(path);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: MappedFile.bytes() after close(): %s\n", path);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 void iron_panic_filehandle_argument(const char *operation, const char *what, int64_t value) {
     fflush(stdout);  /* the program's earlier output comes first */
     if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
@@ -1071,6 +1155,28 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
         fprintf(stderr, "iron: %s\n", what);
         fprintf(stderr, "  site: %s:%d\n  capacity: %lld\n", sf, site_line,
                 (long long)capacity);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *what = send ? "send on a closed channel" : "recv on a closed channel that is empty";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"channel_closed\",\"call\":\"%s\",\"site\":", send ? "send" : "recv");
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n  site: %s:%d\n", what, sf, site_line);
+        fputs(send ? "  close a channel when nobody sends on it any more\n"
+                   : "  next() gives null when no more items come\n", stderr);
     }
     fflush(stdout);
     fflush(stderr);

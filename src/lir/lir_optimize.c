@@ -39,21 +39,26 @@
  * rcpe gencheck bce emitinline. `keepmove` names the move of a kept copy
  * (src/lir/keep_move.c), which runs before these and is left out by the
  * same variable (read in src/cli/build.c). `taskpins` alone leaves out
- * iron_lir_pin_views_of_tasks; it stops wrong programs and optimizes
- * nothing, so `all` does not name it (scripts/regen_protocol_kernels.py). */
-static bool lir_pass_skipped(const char *name) {
+ * iron_lir_pin_views_of_tasks, and `sharedcolumns` what
+ * iron_lir_object_crosses_library says of an archive; the two are for
+ * correct programs and optimize nothing, so `all` does not name them
+ * (scripts/regen_protocol_kernels.py). */
+static bool lir_skip_names(const char *name) {
     const char *env = getenv("IRON_LIR_SKIP");
     if (!env || !*env) return false;
     size_t n = strlen(name);
     for (const char *p = env; *p;) {
         const char *e = strchr(p, ',');
         size_t len = e ? (size_t)(e - p) : strlen(p);
-        if ((len == n && strncmp(p, name, n) == 0) || (len == 3 && strncmp(p, "all", 3) == 0))
-            return true;
+        if (len == n && strncmp(p, name, n) == 0) return true;
         if (!e) break;
         p = e + 1;
     }
     return false;
+}
+
+static bool lir_pass_skipped(const char *name) {
+    return lir_skip_names(name) || lir_skip_names("all");
 }
 
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
@@ -321,6 +326,21 @@ void iron_lir_set_archive_abi(bool on) {
 
 bool iron_lir_archive_abi(void) {
     return g_archive_abi;
+}
+
+/* Whether a list of objects of `decl` can cross between a library and the
+ * program that links it (#3117). A list of either layout is one type, so
+ * neither build sees whether the other keeps some list of the object in
+ * columns (`layout: soa`), and both must be ready for it. True of every
+ * object of a library archive, and in a program of every object a library's
+ * stub declares. An object of the standard library does not cross: a
+ * library is built without it. (The kernels of the standard library are
+ * archives that only the C of the runtime calls, with no list of objects:
+ * `IRON_LIR_SKIP=sharedcolumns`.) */
+bool iron_lir_object_crosses_library(const Iron_ObjectDecl *decl) {
+    if (!decl) return false;
+    if (g_archive_abi) return !lir_skip_names("sharedcolumns");
+    return iron_origin_is_library_stub(decl->span.filename);
 }
 
 /* Whether lists of the interface `decl` cross between a library and the
@@ -9340,9 +9360,12 @@ static void prune_iter_pins(IronLIR_Module *module) {
                      * they were read from keeps it. So does a write of the
                      * element for a call that is lent the copy a loop has
                      * of it (#3106). */
-                    if (pin->call.converted || pin->call.of_loop_copy) {
+                    if (pin->call.converted || pin->call.of_loop_copy || pin->call.of_view) {
                         by_copy = true;
-                        copy_root = lent_place_root(fn, pin->call.args[0]);
+                        /* (What is written is the element the view reads a
+                         * copy of, and no slot says where that is, #3688.) */
+                        copy_root = pin->call.of_view ? IRON_LIR_VALUE_INVALID
+                                                      : lent_place_root(fn, pin->call.args[0]);
                         if (!writes) writes = iron_lir_shared_write_compute(module);
                     }
                 }
@@ -10371,7 +10394,9 @@ static bool loop_guard_skip(IronLIR_Func *fn, IronLIR_Instr *in) {
 /* What names the element of a round for its keep, in the last operand, and
  * goes with the keep (#3105): `$loop_guard_track_at(view, index, variable,
  * round)` of a loop over a view or a growable list (#3106), and `$loop_guard_track_var(array, round)`
- * of a view made of an array in the variable. */
+ * of a view made of an array in the variable, or of the variable itself when
+ * it is captured, with the read of an interface element before the round
+ * (#3107). */
 static bool loop_track_names(IronLIR_Func *fn, IronLIR_Instr *in, bool views_only) {
     if (in->kind != IRON_LIR_CALL || in->call.func_decl || in->call.arg_count < 2) return false;
     const char *n = call_callee_name(fn, in);
@@ -12262,6 +12287,28 @@ static void view_reads_in_call(ViewReads *r, IronLIR_Module *module, IronLIR_Sha
     }
 }
 
+/* Is view `v` one of bytes (`Bytes`, `ViewMut[UInt8]`)? */
+static bool view_reads_byte_view(const ViewReads *r, int v) {
+    IronLIR_ValueId id = r->views[v];
+    IronLIR_Instr *d = id < (IronLIR_ValueId)arrlen(r->fn->value_table) ? r->fn->value_table[id] : NULL;
+    const Iron_Type *t = r->slots[v] ? d->alloca.alloc_type : view_pin_value_type(r->fn, id);
+    return t && t->kind == IRON_TYPE_VIEW && t->view.elem &&
+           (t->view.elem->kind == IRON_TYPE_UINT8 || t->view.elem->kind == IRON_TYPE_INT8);
+}
+
+static bool view_reads_of_bytes(const ViewReads *r, const uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (((set[v / 64] >> (v % 64)) & 1) && view_reads_byte_view(r, v)) return true;
+    return false;
+}
+
+/* Takes the views of bytes out of `set`: the instruction changes nothing
+ * they can read (iron_lir_instr_changes_bytes, #3508). */
+static void view_reads_leave_bytes(const ViewReads *r, uint64_t *set) {
+    for (int v = 0; v < (int)arrlen(r->views); v++)
+        if (view_reads_byte_view(r, v)) set[v / 64] &= ~(1ull << (v % 64));
+}
+
 static void view_pin_glue(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Block *blk, const char *name,
                           IronLIR_ValueId slot, IronLIR_ValueId view, Iron_Span span) {
     if (view != IRON_LIR_VALUE_INVALID) module->pins_views = true;
@@ -12278,6 +12325,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     if (!module) return;
     ViewPinFuncs *funcs = NULL;
     IronLIR_SharedChangeEntry *shared = NULL;
+    IronLIR_SharedChangeEntry *bytes = NULL;    /* for the views of bytes */
     for (int fi = 0; fi < module->func_count; fi++) {
         IronLIR_Func *fn = module->funcs[fi];
         if (fn->is_extern || fn->block_count == 0) continue;
@@ -12313,6 +12361,11 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
                 }
                 view_reads_step(&r, in, live, after);
                 if (after) view_reads_in_call(&r, module, shared, in, after);
+                if (after && view_reads_of_bytes(&r, after)) {
+                    if (!bytes) bytes = iron_lir_bytes_change_compute(module);
+                    if (!iron_lir_instr_changes_bytes(module, fn, in, bytes))
+                        view_reads_leave_bytes(&r, after);
+                }
                 if (after) hmput(over, in, after);
             }
             free(live);
@@ -12364,6 +12417,7 @@ void iron_lir_pin_views_over_calls(IronLIR_Module *module) {
     }
     shfree(funcs);
     if (shared) iron_lir_shared_change_free(shared);
+    if (bytes) iron_lir_shared_change_free(bytes);
 }
 
 /* ── Views whose source a running task may change (#3004) ────────────────
@@ -13531,8 +13585,7 @@ static void task_pin_function(TaskViews *tv, int fi) {
 }
 
 void iron_lir_pin_views_of_tasks(IronLIR_Module *module) {
-    const char *left_out = getenv("IRON_LIR_SKIP");
-    if (!module || (left_out && strcmp(left_out, "taskpins") == 0)) return;
+    if (!module || lir_skip_names("taskpins")) return;
     bool views = false;
     for (int fi = 0; fi < module->func_count && !views; fi++) {
         IronLIR_Func *fn = module->funcs[fi];

@@ -158,6 +158,43 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
     return atomic_load_explicit(&iron_row_count, memory_order_acquire) &&
            iron_row_find_slow(place, out);
 }
+/* The lists in columns that a call to a C function was given in rows
+ * (src/lir/emit_native_rows.c), the last one first. Each entry begins a
+ * block of its own that also says where the list is; `end` puts the list
+ * back, with what the function wrote to the rows. */
+typedef struct IronRows {
+    struct IronRows *next;
+    void (*end)(struct IronRows *rows);
+} IronRows;
+static inline void iron_rows_end(IronRows *rows) {
+    while (rows) {
+        IronRows *next = rows->next;
+        rows->end(rows);
+        iron_mem_free(rows);
+        rows = next;
+    }
+}
+
+/* The element types whose lists stay in rows although they are declared
+ * `layout: soa`, since C reaches one behind an address or through a function
+ * value (emit_find_rows_only). A library and its program are two builds, and
+ * each says here what it gives to C, before main and any initialization; a
+ * list of a type they share asks when it is made. Not changed later. */
+typedef struct IronRowsOnly {
+    const char *type;
+    struct IronRowsOnly *next;
+} IronRowsOnly;
+extern IronRowsOnly *iron_rows_only;
+bool iron_columns_kept_slow(const char *type);
+static inline bool iron_columns_kept(const char *type) {
+    return !iron_rows_only || iron_columns_kept_slow(type);
+}
+#define IRON_ROWS_ONLY(T)                                                \
+    __attribute__((constructor)) static void iron_rows_only_##T(void) {  \
+        static IronRowsOnly entry = { #T, NULL };                        \
+        entry.next = iron_rows_only;                                     \
+        iron_rows_only = &entry;                                         \
+    }
 
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
@@ -1001,11 +1038,17 @@ bool   iron_lent_copy_replaced(const void *place, size_t size);
  * leave the operation reading the array as it was arranged
  * (IRON_LENT_REARRANGE_CHECK, #2420). */
 void   iron_lent_copy_guard_place(const void *key, const void *addr, size_t size);
-bool   iron_lent_copy_rearranged(const void *place, size_t size);
-#define IRON_LENT_REARRANGE_CHECK(place, size)                                      \
+/* The same for an operation that is given a view of the `count` elements of
+ * `element` bytes at `addr` (#3688): the bytes are those of elements alone,
+ * or of some of them, and not of the array they lie in. The array whose
+ * elements move holds them, and its elements have that size (`element` of
+ * iron_lent_copy_rearranged). One around it moves them as a whole. */
+void   iron_lent_copy_guard_view(const void *key, const void *addr, size_t element, size_t count);
+bool   iron_lent_copy_rearranged(const void *place, size_t size, size_t element);
+#define IRON_LENT_REARRANGE_CHECK(place, size, element)                             \
     do {                                                                            \
         if (IRON_LENT_GUARDS() &&                                                   \
-            iron_lent_copy_rearranged((const void *)(place), (size)))               \
+            iron_lent_copy_rearranged((const void *)(place), (size), (element)))    \
             iron_lent_changed_panic();                                              \
     } while (0)
 bool   iron_lent_copy_holds(const void *place, size_t size);
@@ -1282,6 +1325,20 @@ void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 #define IRON_LENT_GUARD_OF_VIEW(key, element, size)                                 \
     iron_lent_guard_to_round((const void *)(key), (const void *)(element), (size_t)(size), NULL)
+/* The same where the operand is a variable a lambda or a task has captured,
+ * or a part of one, of which only the address is known (#3107). What `key`
+ * guards and records in the variable of a loop goes to the element when the
+ * round has said what the variable stands for (iron_lent_track_var,
+ * iron_lent_track_object); the rest stays. */
+void   iron_lent_guard_to_element(const void *key);
+/* Whether the `size` bytes at `place`, which a view reads, lie in the
+ * variable of a round that has said what it stands for
+ * (iron_lent_track_var): the loop's copy, which a change of the element
+ * does not reach (#3688). */
+bool   iron_lent_in_round(const void *place, size_t size);
+#define IRON_LENT_IN_ROUND(place, size)                                             \
+    (IRON_LENT_GUARDS() &&                                                          \
+     iron_lent_in_round((const void *)(place), (size_t)(size)))
 void   iron_lent_home_gone(const void *home);
 /* The same for a loop over a view (#3105), which reads its elements where
  * they are: each round notes its own, at `addr`. The list or the object
@@ -1295,6 +1352,9 @@ void   iron_lent_home_gone(const void *home);
  * iron_lent_track_row where the list is kept in columns.) */
 void   iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts);
 void   iron_lent_track_var(const void *round, const void *var);
+/* The implementor of `size` bytes in the variable of a loop over interface
+ * values, at `var`, is a copy of the one at `addr`, in the list (#3107). */
+void   iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size);
 void   iron_lent_bytes_gone(const void *from, size_t size);
 void   iron_lent_block_gone(const void *block);
 void   iron_lent_object_gone(const void *object, size_t size);
@@ -2326,6 +2386,19 @@ void iron_panic_unloaded_list(const char *call);
 __attribute__((noreturn))
 #endif
 void iron_panic_read_range(const char *what, int64_t value);
+/* A read of a mapped file that the system could not answer (#3610): the
+ * file is `shorter` than it was, or its device failed. `at` is the byte of
+ * the file. Runs in the handler of SIGBUS and does only what may be done
+ * there. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_mapped_file_read(const char *path, int64_t at, bool shorter);
+/* MappedFile.bytes() after close(). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_mapped_file_closed(const char *path);
 /* A FileHandle operation given a negative count, offset or size (#2209),
  * and write_at on a handle opened with OpenMode.Append. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -2464,6 +2537,12 @@ void iron_panic_random_int_range(const char *site_file, int site_line, int64_t m
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+/* `ch.send(v)` on a closed channel, and `ch.recv()` on one that is empty too
+ * (#3611). Definition in iron_panic.c. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* A ranked lock taken while the thread holds one whose rank is not higher
  * (#3344). Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -3784,13 +3863,18 @@ typedef struct Iron_Channel Iron_Channel;
 Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
                                        const char *site_file, int site_line);
 #define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
-void          Iron_channel_put(Iron_Channel *ch, const void *item);
-void          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_put(Iron_Channel *ch, const void *item);
+bool          Iron_channel_take(Iron_Channel *ch, void *out);
+bool          Iron_channel_next(Iron_Channel *ch, void *out);   /* take, for `ch.next()` */
+/* No item goes in any more, and those that wait are woken (#3611). put then
+ * answers false, its item still the caller's; take does once the items that
+ * were queued are gone. A second close does nothing. */
+void          Iron_channel_close(Iron_Channel *ch);
 /* take, in a task that can be asked to stop (#3348): false once it was, and
- * then the items stay in the channel. */
+ * then the items stay in the channel, or as take does. */
 bool          Iron_channel_recv_or_stop(Iron_Channel *ch, void *out);
-/* put, in such a task: false when the channel is full and the task was asked
- * to stop, and then `item` is still the caller's. */
+/* put, in such a task: false also when the channel is full and the task was
+ * asked to stop, and then `item` is still the caller's. */
 bool          Iron_channel_send_or_stop(Iron_Channel *ch, const void *item);
 void          Iron_channel_retain(Iron_Channel *ch);
 /* The items nobody received are given to `elem_drop`, in their slots; the
@@ -3805,7 +3889,7 @@ uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
 /* A channel of pointers, for C callers. */
 Iron_Channel *Iron_channel_create(int capacity);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
+bool          Iron_channel_send(Iron_Channel *ch, void *item);
 void         *Iron_channel_recv(Iron_Channel *ch);
 bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 

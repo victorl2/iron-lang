@@ -11,7 +11,9 @@ run it. Each program is checked twice in every mode of the borrow checker:
   - as it is, where it has to be rejected in each of them (E0208, or E0379
     where the thread rule finds it);
   - with a closure that only reads in place of the one that writes, where
-    it has to be accepted with the checker off.
+    it has to be accepted with the checker off, except by the routes of
+    FIELDS: a function held in a field needs a `threadsafe` type whatever
+    it does (E0380, #2437).
 
 The second half holds the rule to closures that race with nothing: state
 the turn or the closure made itself, a loop whose turns run one at a time, a
@@ -75,15 +77,21 @@ object Holder {
     init(cb: func(Int) -> Void) { self.cb = cb }
 }
 func run_held(h: Holder, k: Int) { h.cb(k) }
-object Many {
+enum Job { Run(func(Int) -> Void), Idle }
+'''
+
+# What only one route needs. The turns of `go` call a function held in a
+# field, an error by itself (#2437): in PRELUDE it would refuse every program.
+OF_ROUTE = {
+    'field_list': '''object Many {
     var fs: [func(Int) -> Void]
     init() { self.fs = [] }
     func go() {
         for i in range(8) parallel { self.fs[0](i) }
     }
 }
-enum Job { Run(func(Int) -> Void), Idle }
-'''
+''',
+}
 
 # What is captured, and a statement that changes it.
 WRITES = {
@@ -159,7 +167,10 @@ OFF = ['--borrow-check=off']
 
 # (write, place, route) -> issue; `*` is any.
 KNOWN = {('*', '*', r): 3798 for r in
-         ('field_second_name', 'object_given', 'field_list', 'enum', 'elements_twice', 'higher_order')}
+         ('enum', 'elements_twice', 'higher_order')}
+
+# The routes by a field, where the closure that reads is refused as well.
+FIELDS = ('field_second_name', 'object_given', 'field_list')
 
 ACCEPTED = {
     'closure_state': '''val f = func(k: Int) {
@@ -245,7 +256,7 @@ def program(write, place, route):
     decl, change, read = WRITES[write]
     def text(stmt):
         return '%sfunc main() {\n    %s\n    val f = func(k: Int) {\n        %s\n    }\n    %s\n}\n' % (
-            PRELUDE, decl, PLACES[place].format(w=stmt), ROUTES[route])
+            PRELUDE + OF_ROUTE.get(route, ''), decl, PLACES[place].format(w=stmt), ROUTES[route])
     return text(change), text(read)
 
 
@@ -293,7 +304,10 @@ def main():
                 elif got:
                     return '%s: rejected now (%s): take it out of KNOWN (#%s)' % (name, got, issue)
             got, rc = codes(ironc, reads, OFF)
-            return '%s with a closure that reads: got %s' % (name, got) if got or rc else None
+            want = ['E0380'] if c[2] in FIELDS else []
+            if got != want or bool(rc) != bool(want):
+                return '%s with a closure that reads: got %s, want %s' % (name, got, want)
+            return None
 
         def accepted(item):
             name, body = item

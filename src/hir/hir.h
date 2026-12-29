@@ -178,6 +178,8 @@ typedef struct {
     bool           is_mutable;
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
+    bool           is_captured;  /* a lambda, a task or the body of a parallel `for` captures it (#3107) */
+    bool           is_loop_copy; /* the variable of a `for` over elements, or a capture of one (#3107) */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
     /* The binding of a value match (#2245). It holds nothing until an arm
      * stores its value, so its flag starts as moved. Without a take() it
@@ -235,8 +237,8 @@ typedef struct {
      * (#1612): the program declares it, and neither initializes nor drops
      * it. */
     bool        is_library_decl;
-    /* Declared `pub`: in a library archive its definition is linked by
-     * name by the programs that use the stub. */
+    /* Linked by name by programs that use the stub: a pub binding or a
+     * private binding a generic body of the stub needs. */
     bool        is_pub;
 } IronHIR_Global;
 
@@ -786,7 +788,7 @@ IronHIR_Module *iron_hir_module_create(const char *name);
 /* Package of the archive being lowered, NULL for a program. Every
  * `pub` global of the package is then defined, read or not, since the
  * programs that use the stub link it by name (#1612). */
-void            iron_hir_lower_set_archive(const char *package);
+void            iron_hir_lower_set_archive(const char *package, const char **private_globals);
 void            iron_hir_module_destroy(IronHIR_Module *mod);
 
 /* Variable allocation */
