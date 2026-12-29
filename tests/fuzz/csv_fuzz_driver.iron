@@ -106,27 +106,25 @@ patch object Text {
     func end_record(fields: Int) { self.out.push("{fields};") }
 }
 
-// The errors of `r`, and the numbers of records and fields after the last. With
-// `counts` they come from count(), after `skip` records from next().
+// The errors of `r`, and the number of records after the last. With `counts`
+// it comes from count(), after `skip` records from next().
 func tally(var r: CsvReader, counts: Bool, skip: Int) -> String {
     var out = ""
     var left = skip
     var records = 0
-    var fields = 0
     while true {
         var failed: CsvError? = null
         if counts and left == 0 {
             match r.count() {
-                Result.Ok(n) -> { return out + "{n.records + records} {n.fields + fields} end " + at(r.position()) }
+                Result.Ok(n) -> { return out + "{n + records} end " + at(r.position()) }
                 Result.Err(e) -> { failed = e }
             }
         } else {
             left -= 1
             match r.next() {
                 Result.Ok(more) -> {
-                    if not more { return out + "{records} {fields} end " + at(r.position()) }
+                    if not more { return out + "{records} end " + at(r.position()) }
                     records += 1
-                    fields += r.len()
                 }
                 Result.Err(e) -> { failed = e }
             }
@@ -134,7 +132,6 @@ func tally(var r: CsvReader, counts: Bool, skip: Int) -> String {
         if failed != null {
             out = out + kind(failed) + "|"
             records = 0
-            fields = 0
             left = skip
             match failed {
                 CsvError.FieldCount(_, _, _) -> {}
