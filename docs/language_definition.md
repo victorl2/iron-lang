@@ -15020,8 +15020,12 @@ func large(db: shared Database, least: Float) -> Result[[Trade], DbError] {
 }
 
 func main() {
-    val db = Database.open("trades.db").expect("a database")
-    for t in large(db, 10.0).expect("the trades") { println("{t.symbol} {t.price}") }
+    match Database.open("trades.db") {
+        Result.Ok(db) -> {
+            for t in large(db, 10.0).expect("the trades") { println("{t.symbol} {t.price}") }
+        }
+        Result.Err(e) -> println(Database.describe(e))
+    }
 }
 ```
 
