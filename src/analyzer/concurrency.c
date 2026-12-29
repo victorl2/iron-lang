@@ -13,6 +13,7 @@
 #include "analyzer/typecheck.h"
 #include "hir/stdlib_origin.h"
 #include "analyzer/concurrency.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/borrow_config.h"
 #include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
@@ -3965,7 +3966,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
         /* HARD-05: cancel poll inside top-level decl loop. */
         if (iron_cancel_requested(cancel_flag)) break;
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip_taskless(decl, diags)) continue;
         Iron_BorrowEnforcement enforcement = iron_borrow_enforcement(objects, decl);
         ctx.race_is_error = enforcement.mode != IRON_BORROW_OFF && !enforcement.vouched;
         switch ((int)(decl->kind)) {
@@ -3997,6 +3998,7 @@ void iron_concurrency_check(Iron_Program *program, Iron_Scope *global_scope,
         }
     }
 
+    (void)iron_check_reuse_skip(NULL, diags);
     if (!iron_cancel_requested(cancel_flag)) check_turn_facts(&ctx);
     turn_facts_free(&ctx);
     closures_free(&ctx);

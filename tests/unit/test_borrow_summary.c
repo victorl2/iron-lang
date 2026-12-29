@@ -97,6 +97,58 @@ void test_call_order_guarded_and_stale_are_read_and_printed(void) {
                              iron_borrow_summary_text(s, &arena));
 }
 
+/* What a function does with handles (#3664): read from a stub's line, and
+ * inferred from a body. The two are one text. */
+void test_handle_items_are_read_and_printed(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
+        "//iron:summary writes-shared(a), hands(a>result), hands(b.part>result), writes-within(b), hands-part(b>a)\n"
+        "extern func mix(a: shared Cell, b: [shared Cell]) -> shared Cell\n"
+        "func main() {}\n",
+        STDLIB_FILE);
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "mix");
+    TEST_ASSERT_EQUAL_UINT8(IRON_BORROW_SHARED_OWN, s->params[0].shared_writes);
+    TEST_ASSERT_EQUAL_UINT8(IRON_BORROW_SHARED_WITHIN, s->params[1].shared_writes);
+    TEST_ASSERT_EQUAL_UINT64(IRON_BORROW_HANDS_RESULT, s->params[0].hands);
+    TEST_ASSERT_EQUAL_UINT64(IRON_BORROW_HANDS_OUT_OF | 1u, s->params[1].hands);
+    TEST_ASSERT_EQUAL_STRING("writes-shared(a), hands(a>result), writes-within(b), hands(b.part>result), "
+                             "hands-part(b>a)",
+                             iron_borrow_summary_text(s, &arena));
+}
+
+void test_handle_items_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n init(v: Int) { self.v = v } }\n"
+        "object Two { var a: shared Cell\n var b: shared Cell\n"
+        " init(x: shared Cell, y: shared Cell) { self.a = x\n self.b = y }\n"
+        " readonly func first() -> shared Cell { return self.a } }\n"
+        "val g = shared Cell(0)\n"
+        "func poke(c: shared Cell) { val d = c\n d.v = 1 }\n"
+        "func relay(c: shared Cell) { poke(c) }\n"
+        "func poke_all(cs: [shared Cell]) { for c in cs { c.v = 1 } }\n"
+        "func get() -> shared Cell { return g }\n"
+        "func set() { val n = get()\n n.v = 1 }\n"
+        "func other() { val n = shared Cell(g.v)\n n.v = 1 }\n"
+        "func main() {}\n",
+        "app.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_EQUAL_UINT8(IRON_BORROW_SHARED_OWN, summary(res, "poke")->params[0].shared_writes);
+    TEST_ASSERT_EQUAL_UINT8(IRON_BORROW_SHARED_OWN, summary(res, "relay")->params[0].shared_writes);
+    TEST_ASSERT_EQUAL_UINT8(IRON_BORROW_SHARED_WITHIN, summary(res, "poke_all")->params[0].shared_writes);
+    const Iron_BorrowSummary *init = summary(res, "Two.init");
+    TEST_ASSERT_EQUAL_STRING("a", init->params[1].hands_field);
+    TEST_ASSERT_EQUAL_STRING("b", init->params[2].hands_field);
+    TEST_ASSERT_TRUE(summary(res, "Two.first")->params[0].hands & IRON_BORROW_HANDS_OUT_OF);
+    TEST_ASSERT_EQUAL_INT(1, summary(res, "get")->handed_global_count);
+    const Iron_BorrowSummary *set = summary(res, "set");
+    TEST_ASSERT_EQUAL_INT(1, set->changed_global_count);
+    TEST_ASSERT_EQUAL_STRING("g", set->changed_globals[0].name);
+    TEST_ASSERT_TRUE(set->changed_globals[0].renamed);
+    TEST_ASSERT_EQUAL_INT(0, set->written_global_count);
+    TEST_ASSERT_EQUAL_INT(0, summary(res, "other")->changed_global_count);
+}
+
 /* `replaces(a>b)`: the store replaces all `b` held. Declared for a stub,
  * and read off a setter whose receiver has one field that can hold a
  * borrow and that assigns it last, on every path. */
@@ -1527,6 +1579,8 @@ int main(void) {
     RUN_TEST(test_a_method_that_changes_its_receiver_writes_the_global_it_is_called_on);
     RUN_TEST(test_a_method_that_assigns_a_field_writes_the_global_it_is_called_on);
     RUN_TEST(test_writes_and_lent_are_read_and_printed);
+    RUN_TEST(test_handle_items_are_read_and_printed);
+    RUN_TEST(test_handle_items_are_inferred);
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);
