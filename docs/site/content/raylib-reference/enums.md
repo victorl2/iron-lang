@@ -98,10 +98,25 @@ Category: [System](#system-enums) · raylib: `enum ConfigFlags`
 
 16 window/GL flags, <!-- unreleased -->of which `Window.set_config_flags`, `set_state` and `clear_state` take a list<!-- /unreleased --><!-- released: passed one at a time (Iron enum values do not combine with `|`) -->: `VSYNC_HINT`, `FULLSCREEN_MODE`, `WINDOW_RESIZABLE`, `WINDOW_UNDECORATED`, `WINDOW_HIDDEN`, `WINDOW_MINIMIZED`, `WINDOW_MAXIMIZED`, `WINDOW_UNFOCUSED`, `WINDOW_TOPMOST`, `WINDOW_ALWAYS_RUN`, `WINDOW_TRANSPARENT`, `WINDOW_HIGHDPI`, `WINDOW_MOUSE_PASSTHROUGH`, `BORDERLESS_WINDOWED_MODE`, `MSAA_4X_HINT`, `INTERLACED_HINT`.
 
+<!-- unreleased -->
 ```iron
+Window.set_config_flags(ConfigFlags.VSYNC_HINT)
+Window.init(800, 600, "vsynced").expect("Window.init")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.set_config_flags(ConfigFlags.VSYNC_HINT)
 Window.init(800, 600, "vsynced")
 ```
+-->
+
+<!-- unreleased -->
+```iron
+Window.set_config_flags([ConfigFlags.VSYNC_HINT, ConfigFlags.WINDOW_RESIZABLE])
+Window.init(800, 600, "vsynced")
+```
+<!-- /unreleased -->
 
 <!-- unreleased -->
 ```iron
@@ -146,10 +161,18 @@ Category: [Rendering](#render-enums) · raylib: `enum PixelFormat`
 
 24 formats: `UNCOMPRESSED_GRAYSCALE`, `UNCOMPRESSED_GRAY_ALPHA`, `UNCOMPRESSED_R5G6B5`, `UNCOMPRESSED_R8G8B8`, `UNCOMPRESSED_R8G8B8A8`, `UNCOMPRESSED_R32`, `UNCOMPRESSED_R32G32B32A32`, `COMPRESSED_DXT1_RGB`, `COMPRESSED_DXT3_RGBA`, `COMPRESSED_ETC1_RGB`, `COMPRESSED_ASTC_4x4_RGBA`, and more.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+val rgba = Image.format(img, PixelFormat.UNCOMPRESSED_R8G8B8A8)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 val rgba = Image.format(img, PixelFormat.UNCOMPRESSED_R8G8B8A8)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L510) · [Textures reference](/raylib/reference/tex.html)
 
@@ -159,10 +182,18 @@ Category: [Rendering](#render-enums) · raylib: `enum TextureFilter`
 
 6 filtering modes: `POINT = 0` (nearest-neighbour; pixel-art friendly), `BILINEAR`, `TRILINEAR`, `ANISOTROPIC_4X`, `ANISOTROPIC_8X`, `ANISOTROPIC_16X`.
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+Texture.set_filter(tex, TextureFilter.POINT)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 Texture.set_filter(tex, TextureFilter.POINT)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L538) · [Textures reference](/raylib/reference/tex.html)
 
@@ -172,10 +203,18 @@ Category: [Rendering](#render-enums) · raylib: `enum TextureWrap`
 
 4 wrap modes: `REPEAT = 0`, `CLAMP`, `MIRROR_REPEAT`, `MIRROR_CLAMP`.
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+Texture.set_wrap(tex, TextureWrap.CLAMP)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("assets/player.png")
 Texture.set_wrap(tex, TextureWrap.CLAMP)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L548) · [Textures reference](/raylib/reference/tex.html)
 
@@ -185,10 +224,18 @@ Category: [Rendering](#render-enums) · raylib: `enum CubemapLayout`
 
 5 layouts for unpacking cubemap faces from a single `Image`: `AUTO_DETECT`, `LINE_VERTICAL`, `LINE_HORIZONTAL`, `CROSS_THREE_BY_FOUR`, `CROSS_FOUR_BY_THREE`.
 
+<!-- unreleased -->
 ```iron
+val img = Image.load("assets/player.png").expect("Image.load")
+val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE).expect("Texture.load_cubemap")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.load("assets/player.png")
 val cube = Texture.load_cubemap(img, CubemapLayout.CROSS_FOUR_BY_THREE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L556) · [Textures reference](/raylib/reference/tex.html)
 
@@ -232,11 +279,20 @@ Category: [Material](#material-enums) · raylib: `enum MaterialMapIndex`
 
 11 PBR channels: `ALBEDO` (raylib's diffuse map), `METALNESS` (raylib's specular map), `NORMAL`, `ROUGHNESS`, `OCCLUSION`, `EMISSION`, `HEIGHT`, `CUBEMAP`, `IRRADIANCE`, `PREFILTER`, `BRDF`.
 
+<!-- unreleased -->
 ```iron
+val mat = Material.default()
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val mat = Material.default()
 val tex = Texture.load("assets/player.png")
 Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L435) · [Model reference](/raylib/reference/model.html)
 
@@ -246,11 +302,20 @@ Category: [Material](#material-enums) · raylib: `enum ShaderLocationIndex`
 
 30 built-in shader location slots: `VERTEX_POSITION`, `VERTEX_TEXCOORD01`, `VERTEX_NORMAL`, `VERTEX_TANGENT`, `VERTEX_COLOR`, `MATRIX_MVP`, `MATRIX_VIEW`, `MATRIX_PROJECTION`, `MATRIX_MODEL`, `MATRIX_NORMAL`, `VECTOR_VIEW`, `COLOR_DIFFUSE`, `COLOR_SPECULAR`, `COLOR_AMBIENT`, `MAP_ALBEDO`, `MAP_METALNESS`, `MATRIX_BONETRANSFORMS`, `VERTEX_INSTANCETRANSFORM`, ...
 
+<!-- unreleased -->
 ```iron
+val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
+val loc = Shader.get_location(shader, "u_value")
+Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val shader = Shader.load("", "assets/effect.fs")
 val loc = Shader.get_location(shader, "u_value")
 Shader.set_location(shader, ShaderLocationIndex.MATRIX_MODEL, loc)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L450) · [Shader reference](/raylib/reference/shader.html)
 
@@ -260,13 +325,24 @@ Category: [Material](#material-enums) · raylib: `enum ShaderUniformDataType`
 
 13 uniform types for `Shader.set_value(...)`: `FLOAT = 0`, `VEC2`, `VEC3`, `VEC4`, `INT`, `IVEC2`, `IVEC3`, `IVEC4`, `UINT`, `UIVEC2`, `UIVEC3`, `UIVEC4`, `SAMPLER2D`.
 
+<!-- unreleased -->
 ```iron
+val fx = Shader.load("", "assets/effect.fs").expect("Shader.load")
+val shader = Shader.load("", "assets/effect.fs").expect("Shader.load")
+val loc = Shader.get_location(shader, "u_value")
+val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
+Shader.set_value(fx, loc, intensity_bytes, ShaderUniformDataType.FLOAT)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val fx = Shader.load("", "assets/effect.fs")
 val shader = Shader.load("", "assets/effect.fs")
 val loc = Shader.get_location(shader, "u_value")
 val intensity_bytes: [UInt8] = [UInt8(0), UInt8(0), UInt8(128), UInt8(63)]
 Shader.set_value(fx, loc, intensity_bytes, ShaderUniformDataType.FLOAT)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L484) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
@@ -321,6 +397,30 @@ var cam = Camera3D(pos, tgt, up, Float32(45.0), CameraProjection.PERSPECTIVE)
 ```
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L609) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/rotating_cube/rotating_cube.iron)
+
+<!-- unreleased -->
+## Errors {#errors}
+
+### `enum RaylibError` {#rayliberror}
+
+Category: [Errors](#errors) · Iron's (no raylib counterpart)
+
+Why raylib, the file system, the graphics driver or the sound device refused an operation. The [raylib guide](https://ironlang.dev/raylib/) says what each variant holds: `File`, `Unsupported`, `Decode`, `Empty`, `Gpu`, `ShaderCompile`, `ShaderLink`, `Platform`, `Rejected`, `AudioDeviceNotReady`, `AudioDeviceInit`, `AudioBuffer`, `NoFreeSlot`.
+
+```iron
+match Texture.load("assets/player.png") {
+    Result.Ok(player) -> { player.unload() }
+    Result.Err(e) -> {
+        match e {
+            RaylibError.File(cause) -> { println("the file: {cause}") }
+            else -> { println("{e}") }
+        }
+    }
+}
+```
+
+[Iron source](https://github.com/victorl2/iron-lang/blob/main/src/stdlib/raylib.iron#L640) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/raylib/nowindow/failures.iron)
+<!-- /unreleased -->
 
 ## See also {#see-also}
 

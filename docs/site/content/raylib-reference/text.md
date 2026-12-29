@@ -22,11 +22,18 @@ val font = Font.default()
 
 Category: [Loading](#font-load) · raylib: `LoadFont`
 
-Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- unreleased --> `is_valid` is false for a file that is not there and for one that is not a font.<!-- /unreleased -->
+Load TTF/OTF/FNT. Check `Font.is_valid(f)`; unload with `Font.unload(f)`.<!-- unreleased --> `is_valid` is false for a file that is not there and for one that is not a font. Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("tests/assets/fonts/roboto.ttf").expect("Font.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("tests/assets/fonts/roboto.ttf")
 ```
+-->
 
 <!-- unreleased -->
 A font loaded with no window open is valid, since its glyphs are there for `Image.text_ex` and `Image.draw_text_ex`, but it has no texture, and text drawn to the screen with it comes in the built-in font: load a font that is drawn after `Window.init`.
@@ -38,11 +45,18 @@ A font loaded with no window open is valid, since its glyphs are there for `Imag
 
 Category: [Loading](#font-load) · raylib: `LoadFontEx`
 
-Load font with specific pixel size + subset of codepoints (smaller atlas). Empty codepoints loads 95 printable ASCII.
+Load font with specific pixel size + subset of codepoints (smaller atlas). Empty codepoints loads 95 printable ASCII.<!-- unreleased --> Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val font = Font.load_ex("roboto.ttf", Int32(32), []).expect("Font.load_ex")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load_ex("roboto.ttf", Int32(32), [])
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1673) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -50,12 +64,20 @@ val font = Font.load_ex("roboto.ttf", Int32(32), [])
 
 Category: [Loading](#font-load) · raylib: `LoadFontFromImage`
 
-Build font from an atlas image — `keyColor` pixels separate glyphs.
+Build font from an atlas image — `keyColor` pixels separate glyphs.<!-- unreleased --> Returns `Result[Font, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val atlas = Image.load("assets/font_atlas.png").expect("Image.load")
+val font = Font.from_image(atlas, MAGENTA, Int32(32)).expect("Font.from_image")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val atlas = Image.load("assets/font_atlas.png")
 val font = Font.from_image(atlas, MAGENTA, Int32(32))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1675) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -63,16 +85,24 @@ val font = Font.from_image(atlas, MAGENTA, Int32(32))
 
 Category: [Loading](#font-load) · raylib: `LoadFontFromMemory`
 
-Load font from in-memory byte buffer (e.g. embedded resource).
+Load font from in-memory byte buffer (e.g. embedded resource).<!-- unreleased --> Returns `Result[Font, RaylibError]`, and takes no `data_size`: the list knows its length.<!-- /unreleased -->
 
 > **In-memory font bytes**
 >
 > Use this when the font bytes already live in memory, such as embedded assets or data loaded with `Files.load_data`.
 
+<!-- unreleased -->
 ```iron
+val bytes = Files.load_data("assets/data.bin")
+val font = Font.from_memory(".ttf", bytes, Int32(32), []).expect("Font.from_memory")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bytes = Files.load_data("assets/data.bin")
 val font = Font.from_memory(".ttf", bytes, Int32(bytes.len()), Int32(32), [])
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1717) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -82,10 +112,18 @@ Category: [Loading](#font-load) · raylib: `IsFontValid / UnloadFont`
 
 Validity guard + release.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+if Font.is_valid(font) { Font.unload(font) }
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 if Font.is_valid(font) { Font.unload(font) }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1676) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -95,14 +133,22 @@ if Font.is_valid(font) { Font.unload(font) }
 
 Category: [Export](#font-export) · raylib: `ExportFontAsCode / GenImageFontAtlas / UnloadFontData`
 
-Dump font as C source; pack glyphs into a new atlas image; free glyph table. `Font.load_data(file_data, data_size, font_size, codepoints, type)` loads that glyph table (`[GlyphInfo]`) from the bytes of a font file.
+Dump font as C source; pack glyphs into a new atlas image; free glyph table. `Font.load_data(file_data, data_size, font_size, codepoints, type)` loads that glyph table (`[GlyphInfo]`) from the bytes of a font file.<!-- unreleased --> `export_as_code` returns `Result[Void, RaylibError]`; `load_data` returns `Result[[GlyphInfo], RaylibError]` and takes no `data_size`.<!-- /unreleased -->
 
 `gen_image_atlas` returns the empty image and no rectangles when there is nothing it can pack: no glyphs, a `fontSize` below 1, a negative `padding`, a `packMethod` other than 0 and 1, or sizes whose atlas would not fit raylib's arithmetic (more than 32768 by 16384 pixels).
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+Font.export_as_code(font, "embedded_font.h").expect("Font.export_as_code")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 Font.export_as_code(font, "embedded_font.h")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1680) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -126,11 +172,20 @@ Category: [Draw](#text-draw) · raylib: `DrawTextEx`
 
 Draw with specific loaded font at float position + spacing.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Font.draw_ex(font, "hi", pos, Float32(32.0), Float32(2.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_ex(font, "hi", pos, Float32(32.0), Float32(2.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1682) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -140,12 +195,22 @@ Category: [Draw](#text-draw) · raylib: `DrawTextPro`
 
 Draw with rotation around an origin point.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+val origin = Vector2(Float32(0.0), Float32(0.0))
+Font.draw_pro(font, "ROTATE", pos, origin, Float32(45.0), Float32(32.0), Float32(0.0), RED)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 val origin = Vector2(Float32(0.0), Float32(0.0))
 Font.draw_pro(font, "ROTATE", pos, origin, Float32(45.0), Float32(32.0), Float32(0.0), RED)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1686) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -155,11 +220,20 @@ Category: [Draw](#text-draw) · raylib: `DrawTextCodepoint / Codepoints`
 
 Single codepoint or explicit array (skip UTF-8 decoding).
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val pos = Vector2(Float32(100.0), Float32(100.0))
+Font.draw_codepoint(font, Int32(0x1F600), pos, Float32(64.0), WHITE)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val pos = Vector2(Float32(100.0), Float32(100.0))
 Font.draw_codepoint(font, Int32(0x1F600), pos, Float32(64.0), WHITE)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1690) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 
@@ -191,10 +265,18 @@ Per-codepoint metadata: slot in atlas, full `GlyphInfo` struct, source rectangle
 
 A font whose load failed has no glyphs: the index is 0, the glyph and the rectangle are zero.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val info = Font.get_glyph_info(font, Int32(0x41))
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val info = Font.get_glyph_info(font, Int32(0x41))
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1710) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/text_smoke.iron)
 

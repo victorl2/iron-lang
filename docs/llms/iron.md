@@ -786,7 +786,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
 | `ml` | | tensors and automatic differentiation backed by LibTorch ([guide](../ml.md)) |
-| `raylib` | | graphics, input, audio (ships with the compiler) |
+| `raylib` | | graphics, input, audio (ships with the compiler)<!-- unreleased -->; opening the window or the sound device, the loaders and the writers return a `Result` with a `RaylibError`: `Window.init(800, 600, "game").expect("the window")`, `Texture.load(path)`, `Image.load_anim(path)` (the image and its frames)<!-- /unreleased --> |
 
 <!-- unreleased -->
 Random numbers that must repeat come from a `RandomStream`, not from

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static Iron_String str(const char *s) { return iron_string_from_cstr(s, strlen(s)); }
@@ -136,12 +137,22 @@ static char *reference(const char *declaration) {
     assert(strstr(captured, declaration));
     char *result = captured;
     captured = NULL;
+    SetSaveFileTextCallback(NULL);  /* the shim writes the file */
     return result;
 }
 
 static void compare(char *expected) {
-    assert(strcmp(expected, captured) == 0);
+    FILE *f = fopen("some-dir/my-data.h", "rb");
+    assert(f);
+    size_t size = strlen(expected);
+    char *written = malloc(size + 2);
+    assert(written);
+    assert(fread(written, 1, size + 1, f) == size);
+    assert(memcmp(expected, written, size) == 0);
+    fclose(f);
+    free(written);
     free(expected);
+    SetSaveFileTextCallback(capture);
 }
 
 static void exporters(void) {
@@ -150,10 +161,15 @@ static void exporters(void) {
     unsigned short indices[] = {0, 1, 2};
     const char *file = "some-dir/my-data.h";
     Iron_String path = str(file);
+    char here[4096], scratch[] = "/tmp/iron_raylib_scratch_XXXXXX";
+    assert(getcwd(here, sizeof(here)) && mkdtemp(scratch) && chdir(scratch) == 0);
+    assert(!Iron_files__export_data_as_code((Iron_List_uint8_t){.items=pixels, .count=24}, path));
+    assert(Iron_raylibfailure__code() == 1);  /* File: there is no directory */
+    assert(mkdir("some-dir", 0700) == 0);
     SetSaveFileTextCallback(capture);
     assert(ExportDataAsCode(pixels, sizeof(pixels), file));
     char *expected = reference("#define MY_DATA_DATA_SIZE     24");
-    assert(Iron_files_export_data_as_code((Iron_List_uint8_t){.items=pixels, .count=24}, path));
+    assert(Iron_files__export_data_as_code((Iron_List_uint8_t){.items=pixels, .count=24}, path));
     compare(expected);
 
     Image image = {pixels, 3, 2, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -161,7 +177,7 @@ static void exporters(void) {
     memcpy(&img, &image, sizeof(image));
     assert(ExportImageAsCode(image, file));
     expected = reference("MY-DATA_DATA[24] = { 0x1,\n0x2, 0xff, ");
-    assert(Iron_image_export_as_code(img, path));
+    assert(Iron_image__export_as_code(img, path));
     compare(expected);
 
     Wave wave = {24, 8000, 8, 1, pixels};
@@ -170,7 +186,7 @@ static void exporters(void) {
         memcpy(&mirror, &wave, sizeof(wave));
         assert(ExportWaveAsCode(wave, file));
         expected = reference(i ? "0.0000f, 0.2500f, -1.0000f" : "MY-DATA_DATA[24] = { 0x1, 0x2");
-        assert(Iron_wave_export_as_code(mirror, path));
+        assert(Iron_wave__export_as_code(mirror, path));
         compare(expected);
         wave = (Wave){9, 8000, 32, 1, coords};
     }
@@ -182,10 +198,10 @@ static void exporters(void) {
     memcpy(&mirror, &mesh, sizeof(mesh));
     assert(ExportMeshAsCode(mesh, file));
     expected = reference("MY-DATA_INDEX_DATA[3] = { 0,\n1, 2 };");
-    assert(Iron_mesh_export_as_code(mirror, path));
+    assert(Iron_mesh__export_as_code(mirror, path));
     compare(expected);
     SetSaveFileTextCallback(NULL);
-    free(captured);
+    assert(unlink(file) == 0 && rmdir("some-dir") == 0 && chdir(here) == 0 && rmdir(scratch) == 0);
     iron_string_release(&path);
 }
 

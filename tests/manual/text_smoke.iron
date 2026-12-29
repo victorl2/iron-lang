@@ -24,7 +24,7 @@ import raylib
 
 func main() -> Int32 {
     -- Prerequisite: Window.init (Pitfall 1 — default font bootstrap).
-    Window.init(Int32(800), Int32(600), "Phase 67 text_smoke")
+    Window.init(Int32(800), Int32(600), "Phase 67 text_smoke").expect("Window.init")
 
 -- ── TEXT-01: Default font ─────────────────────────────────────────
     val f = Font.default()
@@ -32,19 +32,15 @@ func main() -> Int32 {
     val glyph_count = f.glyphCount
     print("TEXT-01: Font.default() operational")
 
--- ── TEXT-02: Font.load + is_valid guard on missing path ──────────
-    -- raylib returns a baseSize=0 shell for missing files; no crash,
-    -- Font.is_valid is the caller-facing guard. Don't unload the bad
-    -- Font (baseSize=0 shells skip UnloadFont per rtext.c:248-258).
-    val bad = Font.load("does/not/exist.ttf")
-    val bad_valid = Font.is_valid(bad)
-    print("TEXT-02: Font.load + is_valid guard exercised")
+-- ── TEXT-02: Font.load of a missing path ─────────────────────────
+    val bad_valid = Font.load("does/not/exist.ttf").is_ok()
+    print("TEXT-02: Font.load of a missing path exercised")
 
 -- ── TEXT-03: Font.load_ex with codepoints whitelist ──────────────
     -- Font.from_memory + Font.load_data DEFERRED ([UInt8] FFI).
     -- load_ex with a codepoint array covers the non-[UInt8] path.
     val ascii_codepoints: [Int32] = [Int32(65), Int32(66), Int32(67)]
-    val f3 = Font.load_ex("does/not/exist.ttf", Int32(48), ascii_codepoints)
+    val _f3 = Font.load_ex("does/not/exist.ttf", Int32(48), ascii_codepoints).is_ok()
     print("TEXT-03: Font.load_ex codepoint whitelist path exercised")
 
 -- ── TEXT-04: font.is_valid ───────────────────────────────────────
@@ -59,7 +55,7 @@ func main() -> Int32 {
     print("TEXT-05: [GlyphInfo] data-path deferred ([UInt8] FFI gap)")
 
 -- ── TEXT-06: Font.export_as_code (writes to /tmp) ────────────────
-    val export_ok = Font.export_as_code(f, "/tmp/iron_phase67_font_export.h")
+    val export_ok = Font.export_as_code(f, "/tmp/iron_phase67_font_export.h").is_ok()
     print("TEXT-06: Font.export_as_code operational")
 
 -- ── TEXT-07: Draw.fps + Text.measure default-font ────────────────
@@ -151,7 +147,6 @@ func main() -> Int32 {
 
     glyph_info.image.unload()
     Font.unload(f)
-    Font.unload(f3)
 
     Window.close()
 

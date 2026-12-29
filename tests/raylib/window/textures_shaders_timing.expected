@@ -14,8 +14,8 @@ shader valid true
 loc found true missing -1
 shader 4,4: 110 41 230 255
 shader 20,4: 255 121 0 255
-bad shader valid false
-missing tex valid false id 0
+bad shader true
+missing texture true
 20 frames at 100 fps take at least 0.15 s: true
 frame time at least 5 ms: true
 fps measured: true

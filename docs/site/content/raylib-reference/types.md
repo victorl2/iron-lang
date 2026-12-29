@@ -105,11 +105,20 @@ Category: [Rendering](#rendering) · raylib: `struct Image`
 
 CPU-side pixel buffer. Load from file, manipulate pixels, then `image.to_texture()` to upload to GPU.
 
+<!-- unreleased -->
 ```iron
+val img = Image.checked(Int32(256), Int32(256), Int32(16), Int32(16), RED, WHITE)
+val tex = Image.to_texture(img).expect("Image.to_texture")
+Image.unload(img)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val img = Image.checked(Int32(256), Int32(256), Int32(16), Int32(16), RED, WHITE)
 val tex = Image.to_texture(img)
 Image.unload(img)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L647) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -119,13 +128,24 @@ Category: [Rendering](#rendering) · raylib: `struct Texture` (aka Texture2D)
 
 GPU texture. Loaded via `Texture.load(path)` or `Image.to_texture(img)`. Drawn with `Texture.draw*` family.
 
+<!-- unreleased -->
 ```iron
+val tex = Texture.load("sprite.png").expect("Texture.load")
+if Texture.is_valid(tex) {
+    Texture.draw(tex, Int32(100), Int32(100), WHITE)
+}
+Texture.unload(tex)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val tex = Texture.load("sprite.png")
 if Texture.is_valid(tex) {
     Texture.draw(tex, Int32(100), Int32(100), WHITE)
 }
 Texture.unload(tex)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L661) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/texture_smoke.iron)
 
@@ -135,12 +155,22 @@ Category: [Rendering](#rendering) · raylib: `struct RenderTexture` (aka RenderT
 
 Offscreen framebuffer. `RenderTexture.load(w, h)` creates one; `Draw.begin_texture_mode(rt)` routes draw calls to it. Access the color buffer as `rt.texture` (OpenGL RT is Y-flipped — use negative-height Rectangle when sampling).
 
+<!-- unreleased -->
 ```iron
+val rt = RenderTexture.load(Int32(800), Int32(600)).expect("RenderTexture.load")
+Draw.begin_texture_mode(rt)
+Draw.clear(RAYWHITE)
+Draw.end_texture_mode()
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val rt = RenderTexture.load(Int32(800), Int32(600))
 Draw.begin_texture_mode(rt)
 Draw.clear(RAYWHITE)
 Draw.end_texture_mode()
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L673) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
@@ -170,10 +200,18 @@ Category: [Rendering](#rendering) · raylib: `struct GlyphInfo`
 
 Per-glyph metadata inside a loaded `Font`: codepoint, offset X/Y, advance, image. `Font.get_glyph_info(font, codepoint)` returns a glyph with an independent image. Call `g.image.unload()` after using it.
 
+<!-- unreleased -->
 ```iron
+val font = Font.load("assets/font.ttf").expect("Font.load")
+val g = Font.get_glyph_info(font, Int32(0x41))  -- 'A'
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val font = Font.load("assets/font.ttf")
 val g = Font.get_glyph_info(font, Int32(0x41))  -- 'A'
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L692) · [Text reference](/raylib/reference/text.html)
 
@@ -255,9 +293,16 @@ Category: [Models](#models) · raylib: `struct Shader`
 
 GLSL program. `Shader.load(vs_path, fs_path)` for file-based; `Shader.load_from_memory(vs, fs)` for inline. Pass an empty VS path to use raylib's built-in.
 
+<!-- unreleased -->
 ```iron
+val fx = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val fx = Shader.load("", "tests/assets/shaders/grayscale.fs")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L820) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/post_fx/post_fx.iron)
 
@@ -267,12 +312,22 @@ Category: [Models](#models) · raylib: `struct MaterialMap`
 
 Texture slot + color tint + float value. One per `MaterialMapIndex` channel (diffuse, normal, roughness, ...).
 
+<!-- unreleased -->
 ```iron
+val mat = Material.default()
+val tex = Texture.load("assets/player.png").expect("Texture.load")
+-- Set by Material.set_texture; rarely built manually
+Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val mat = Material.default()
 val tex = Texture.load("assets/player.png")
 -- Set by Material.set_texture; rarely built manually
 Material.set_texture(mat, MaterialMapIndex.ALBEDO, tex)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L826) · [Model reference](/raylib/reference/model.html)
 
@@ -294,13 +349,24 @@ Category: [Models](#models) · raylib: `struct Model`
 
 Meshes + materials + embedded `ModelSkeleton` + runtime pose/matrix pointers + transform. Load from .obj/.gltf/.glb/.iqm/.vox/.m3d via `Model.load(path)`.
 
+<!-- unreleased -->
 ```iron
+val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
+val model = Model.load("tests/assets/models/cube.obj").expect("Model.load")
+if Model.is_valid(model) {
+    Model.draw(model, origin, Float32(1.0), WHITE)
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val origin = Vector3(Float32(0.0), Float32(0.0), Float32(0.0))
 val model = Model.load("tests/assets/models/cube.obj")
 if Model.is_valid(model) {
     Model.draw(model, origin, Float32(1.0), WHITE)
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L845) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/model_viewer/model_viewer.iron)
 
@@ -310,9 +376,16 @@ Category: [Models](#models) · raylib: `struct ModelAnimation`
 
 Skeletal animation clip — name + bone count + keyframe-pose table. Load via `ModelAnimation.load(path)`; drive via `Model.update_animation(m, a, frame)` or `update_animation_ex(...)`.
 
+<!-- unreleased -->
 ```iron
+val anims: [ModelAnimation] = ModelAnimation.load("character.iqm").expect("ModelAnimation.load")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val anims: [ModelAnimation] = ModelAnimation.load("character.iqm")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L859) · [Animation reference](/raylib/reference/model.html#animation)
 
@@ -389,11 +462,20 @@ Category: [Geometry](#geometry) · raylib: `struct BoundingBox`
 
 Axis-aligned min/max Vector3 pair. Compute via `Mesh.bounding_box(mesh)` / `Model.bounding_box(model)`.
 
+<!-- unreleased -->
 ```iron
+val model = Model.load("assets/ship.obj").expect("Model.load")
+val bbox = Model.bounding_box(model)
+Draw.bounding_box(bbox, GREEN)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val model = Model.load("assets/ship.obj")
 val bbox = Model.bounding_box(model)
 Draw.bounding_box(bbox, GREEN)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L917) · [3D Drawing reference](/raylib/reference/draw3d.html)
 
@@ -405,10 +487,18 @@ Category: [Audio](#audio) · raylib: `struct Wave`
 
 CPU-side PCM samples + metadata. `Wave.load(path)` loads from WAV/OGG/MP3/FLAC/QOA/XM/MOD. Convert to a `Sound` via `Wave.to_sound(w)`.
 
+<!-- unreleased -->
 ```iron
+val w = Wave.load("tests/assets/bounce.wav").expect("Wave.load")
+val s = Wave.to_sound(w).expect("Wave.to_sound")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val w = Wave.load("tests/assets/bounce.wav")
 val s = Wave.to_sound(w)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L923) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -418,10 +508,18 @@ Category: [Audio](#audio) · raylib: `struct AudioStream`
 
 Low-level streaming audio — you supply samples per-frame via `AudioStream.update(stream, data, count)`. Used by Music internally; useful for synthesis.
 
+<!-- unreleased -->
 ```iron
+val st = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2)).expect("AudioStream.load")
+AudioStream.play(st)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val st = AudioStream.load(UInt32(44100), UInt32(16), UInt32(2))
 AudioStream.play(st)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L934) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 
@@ -431,10 +529,18 @@ Category: [Audio](#audio) · raylib: `struct Sound`
 
 GPU-side short sound effect. `Sound.load(path)` for one-shots; `Sound.alias(source)` for independently-playing copies.
 
+<!-- unreleased -->
 ```iron
+val bounce = Sound.load("tests/assets/bounce.wav").expect("Sound.load")
+Sound.play(bounce)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bounce = Sound.load("tests/assets/bounce.wav")
 val _ = Sound.play(bounce)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L943) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -444,10 +550,18 @@ Category: [Audio](#audio) · raylib: `struct Music`
 
 Long streaming audio (BGM). `Music.load(path)` to open, `Music.update(m)` every frame to feed the buffer.
 
+<!-- unreleased -->
 ```iron
+val bgm = Music.load("tests/assets/loop.ogg").expect("Music.load")
+Music.play(bgm)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val bgm = Music.load("tests/assets/loop.ogg")
 val _ = Music.play(bgm)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L950) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/manual/audio_smoke.iron)
 

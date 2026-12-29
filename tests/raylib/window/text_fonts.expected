@@ -8,6 +8,6 @@ idx A 0 ç 1 € 5 missing Z 0
 measure true 32
 lit true
 euro lit true
-bad valid false glyphs 0
+missing font true
 bad font image text true true
 bad font image draw lit true

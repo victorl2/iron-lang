@@ -39,7 +39,7 @@ module mysql.iron verified=88 vouched=0 foreign=51
 module net.iron verified=0 vouched=0 foreign=18
 module os.iron verified=1 vouched=0 foreign=8
 module ptr.iron verified=0 vouched=0 foreign=2
-module raylib.iron verified=29 vouched=0 foreign=709
+module raylib.iron verified=81 vouched=0 foreign=722
 module regex.iron verified=28 vouched=0 foreign=0
 module regex_engine.iron verified=14 vouched=0 foreign=0
 module regex_parse.iron verified=71 vouched=0 foreign=0

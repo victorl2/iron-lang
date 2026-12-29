@@ -6,12 +6,12 @@
 import raylib
 
 func main() -> Int32 {
-    Window.init(Int32(320), Int32(240), "shader_test")
+    Window.init(Int32(320), Int32(240), "shader_test").expect("Window.init")
 
-    val sh_file = Shader.load("", "tests/assets/shaders/grayscale.fs")
+    val sh_file = Shader.load("", "tests/assets/shaders/grayscale.fs").expect("Shader.load")
     val ok_file = Shader.is_valid(sh_file)
 
-    val sh_mem = Shader.load_from_memory("", "")
+    val sh_mem = Shader.load_from_memory("", "").expect("Shader.load_from_memory")
     val ok_mem = Shader.is_valid(sh_mem)
 
     val loc_mvp = Shader.get_location(sh_file, "mvp")
@@ -27,7 +27,7 @@ func main() -> Int32 {
     val ident = Matrix.identity()
     Shader.set_value_matrix(sh_file, loc_mvp, ident)
 
-    val rt = RenderTexture.load(Int32(64), Int32(64))
+    val rt = RenderTexture.load(Int32(64), Int32(64)).expect("RenderTexture.load")
     Shader.set_value_texture(sh_file, loc_tex, rt.texture)
 
     Shader.unload(sh_file)

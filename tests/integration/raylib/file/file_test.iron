@@ -20,7 +20,7 @@ func main() -> Int32 {
     -- Data utilities (known-value hashes)
     val abc: [UInt8] = [UInt8(97), UInt8(98), UInt8(99)]
     val compressed = Files.compress(abc)
-    val decompressed = Files.decompress(compressed)
+    val decompressed = Files.decompress(compressed).expect("Files.decompress")
     val b64 = Files.encode_base64(abc)
     val decoded = Files.decode_base64(b64)
     val crc = Files.compute_crc32(abc)

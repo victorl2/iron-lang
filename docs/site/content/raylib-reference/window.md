@@ -10,11 +10,18 @@
 
 Category: [Lifecycle](#lifecycle) · raylib: `InitWindow(w, h, title)`
 
-Opens the window, creates the GL context. Must be called once at program start.
+Opens the window, creates the GL context. Must be called once at program start.<!-- unreleased --> Returns `Result[Void, RaylibError]`: `Platform(number, description, step)` when the window cannot be opened.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+Window.init(800, 600, "Iron Pong").expect("Window.init")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.init(800, 600, "Iron Pong")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1928) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/examples/pong/pong.iron)
 
@@ -138,10 +145,18 @@ Category: [Properties](#properties) · raylib: `SetWindowIcon`
 
 Set the window title bar icon. Image format must be `UNCOMPRESSED_R8G8B8A8`.
 
+<!-- unreleased -->
 ```iron
+val icon = Image.load("icon.png").expect("Image.load")
+Window.set_icon(icon)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
+-->
 
 <!-- unreleased -->
 `Window.set_icons(images: [Image])` (`SetWindowIcons`) gives the same icon in several sizes, 16 to 256 pixels wide, and the system takes the one that fits the title bar, the task bar or the window switcher. Images of another format, or that did not load, are left out; with none left the window has its default icon.
@@ -410,13 +425,22 @@ Window.wait_time(0.016)  -- 16 ms (~60 FPS)
 
 Category: [Misc](#misc) · raylib: `TakeScreenshot`
 
-Save current framebuffer to a PNG file.
+Save current framebuffer to a PNG file.<!-- unreleased --> Returns `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+if Keyboard.is_pressed(KeyboardKey.F12) {
+    Window.take_screenshot("screen.png").expect("Window.take_screenshot")
+}
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 if Keyboard.is_pressed(KeyboardKey.F12) {
     Window.take_screenshot("screen.png")
 }
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2017) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -424,12 +448,20 @@ if Keyboard.is_pressed(KeyboardKey.F12) {
 
 Category: [Misc](#misc) · raylib: `LoadImageFromScreen`
 
-Capture framebuffer as an in-memory `Image`. Remember to `Image.unload(img)`.
+Capture framebuffer as an in-memory `Image`. Remember to `Image.unload(img)`.<!-- unreleased --> Returns `Result[Image, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val shot = Window.load_image_from_screen().expect("Window.load_image_from_screen")
+Image.unload(shot)
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val shot = Window.load_image_from_screen()
 Image.unload(shot)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2019) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 
@@ -437,11 +469,18 @@ Image.unload(shot)
 
 Category: [Misc](#misc) · raylib: `OpenURL`
 
-Open URL in the system default browser.
+Open URL in the system default browser.<!-- unreleased --> Returns `Result[Void, RaylibError]`.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+Window.open_url("https://ironlang.dev/raylib/").expect("Window.open_url")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 Window.open_url("https://ironlang.dev/raylib/")
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2050) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 

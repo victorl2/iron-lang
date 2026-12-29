@@ -221,12 +221,20 @@ val lx = Gamepad.get_axis_movement(Int32(0), GamepadAxis.LEFT_X)
 
 Category: [Gamepad](#gamepad) · raylib: `SetGamepadMappings`
 
-Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Returns count loaded.
+Load SDL\_GameControllerDB strings (multiple mappings separated by newlines). Returns count loaded.<!-- unreleased --> Returns `Result[Void, RaylibError]`, not a count.<!-- /unreleased -->
 
+<!-- unreleased -->
 ```iron
+val db_string = Files.load_text("assets/gamecontrollerdb.txt")
+Gamepad.set_mappings(db_string).expect("Gamepad.set_mappings")
+```
+<!-- /unreleased -->
+<!-- released:
+```released iron
 val db_string = Files.load_text("assets/gamecontrollerdb.txt")
 Gamepad.set_mappings(db_string)
 ```
+-->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L2276) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/input/input_test.iron)
 

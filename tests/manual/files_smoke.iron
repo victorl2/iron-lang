@@ -20,7 +20,7 @@ func main() {
     val _k_save_ok = save_ok
     val loaded: [UInt8] = Files.load_data("/tmp/iron_phase72/raw.bin")
     val _k_loaded = loaded.len()
-    val code_ok: Bool = Files.export_data_as_code(bytes, "/tmp/iron_phase72/raw.h")
+    val code_ok: Bool = Files.export_data_as_code(bytes, "/tmp/iron_phase72/raw.h").is_ok()
     val _k_code_ok = code_ok
     print("FILE-01 done")
 
@@ -88,7 +88,7 @@ func main() {
     val abc: [UInt8] = [UInt8(97), UInt8(98), UInt8(99)]
     val compressed: [UInt8] = Files.compress(abc)
     val _k_compressed = compressed.len()
-    val decompressed: [UInt8] = Files.decompress(compressed)
+    val decompressed: [UInt8] = Files.decompress(compressed).expect("Files.decompress")
     val _k_decompressed = decompressed.len()
     val b64: String = Files.encode_base64(abc)
     val _k_b64 = b64
