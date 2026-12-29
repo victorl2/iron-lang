@@ -2353,7 +2353,12 @@ static Val eval_method(Run *r, const Iron_Node *e) {
     if (is_scalar(type_of(object)) && decl && !seen) {
         /* A method of a number or a string, whose body is native. */
         if (!s || !s->steady) return stop(r);
-        return unknown(0);
+        uint64_t key = name_of(40, (uint64_t)(uintptr_t)s | 1, key_of(r, recv));
+        for (int i = 0; i < argc; i++) {
+            Val v = eval(r, args[i]);
+            key = name_of(41, key, is_scalar(type_of(args[i])) ? key_of(r, v) : 0);
+        }
+        return is_scalar(type_of(e)) ? unknown(key) : unknown(0);
     }
     const Iron_Type *in = behind(type_of(object));
     if (in && in->kind == IRON_TYPE_INTERFACE && (recv.kind == V_OBJ || recv.kind == V_REF) && !recv.may_be_null) {
@@ -2611,6 +2616,14 @@ static Val eval(Run *r, const Iron_Node *e) {
             if (!is_new(c->inner)) v = copied(r, v, false);
             v.kind = V_REF;
             return v;
+        }
+        case IRON_NODE_HEAP: {
+            /* The object is made, and what its name holds later is not known. */
+            const Iron_HeapExpr *h = (const Iron_HeapExpr *)e;
+            Val v = h->arena_expr ? stop(r) : eval(r, h->inner);
+            if (runs_blocks(r, type_of(h->inner))) r->makes = true;
+            if (v.kind == V_LOCK || v.kind == V_SYNC || v.kind == V_GUARD) return stop(r);
+            return unknown(0);
         }
         case IRON_NODE_LAMBDA:
             r->closures = true;
@@ -2918,6 +2931,12 @@ static Go run_one(Run *r, const Iron_Node *s) {
                 if (yes && !r->left) return run_block(r, c->body);
             }
             return r->left ? GO_ON : run_block(r, m->else_body);
+        }
+        case IRON_NODE_FREE:
+        case IRON_NODE_LEAK: {
+            const Iron_Node *e = s->kind == IRON_NODE_FREE ? ((const Iron_FreeStmt *)s)->expr : ((const Iron_LeakStmt *)s)->expr;
+            if (!e || e->kind != IRON_NODE_IDENT || runs_blocks(r, type_of(e))) (void)stop(r);
+            return GO_ON;
         }
         case IRON_NODE_DEFER:
             arrput(r->defers, ((Deferred){ ((const Iron_DeferStmt *)s)->expr, r->depth }));

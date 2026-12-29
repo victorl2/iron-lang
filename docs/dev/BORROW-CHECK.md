@@ -3788,6 +3788,28 @@ pass only adds findings, and what it does not follow it leaves:
   hashed into the key of a function with tasks, since they depend on bodies
   that its summary key does not have.
 
+**What is followed (#3849).** The turn is left at an expression the pass does
+not know, so what it knows decides which races a build without the checker
+sees. Beside calls, operators and the methods that change a list:
+
+- A slice, `to_list()`, `filter`, `keys()`, `values()` and `copy()` give a new
+  list with a copy of each element. A view does not: `v.slice(a, b)` is the
+  list with a start and a count (`V_VIEW`), and `v[i]`, `fill` and `copy_from`
+  reach the element of the list itself. So does the variable of a loop over a
+  view, and an element that `forEach`, `map`, `filter` or `reduce` lends its
+  function: what else changes it meanwhile makes it unknown (`Obj.either`).
+- A stage runs its function once for each element in the order of the list. The
+  optimizer fuses stages only where no program can tell.
+- A map or a set that the turn made has all its entries known (`Obj.whole`)
+  while every key is a number or a string as it is written. So `has`, `len`,
+  `remove` and a `find` that finds nothing are known. The order of the entries
+  is not said by the language: a loop over more than one of them runs as often
+  as there are entries, each with an unknown key and value. The same goes for
+  a list that is `unordered`.
+- `x is T` and an arm of a `match` on an interface value ask which object is
+  behind it, as a method call does.
+- `try` on an `Err` ends the function there: `defer`s run and its guards end.
+
 **With the locks they hold (#3829).** `borrow_turn_locks.c` says where *a*
 lock may be held, not which one. So a turn is followed through its guards,
 which last as section 7.3 of the manual says (to the end of the block, or of
