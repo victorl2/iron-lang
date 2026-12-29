@@ -21,6 +21,7 @@ IRON_SAFE, IRON_UNCHECKED, RUNTIME_C = "iron-safe", "iron-unchecked", "runtime-c
 # Iron changes the entry here.
 _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
+_LZ4 = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _SEARCH = (IRON_SAFE, ["bench/blood/log_search.iron"])
 _TO_FLOAT = (IRON_SAFE, ["src/stdlib/float_text.iron"])
 HOT_PATHS = {
