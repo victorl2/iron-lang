@@ -56,4 +56,10 @@ const struct Iron_Type *iron_borrow_global_type(const Iron_Node *g, const char *
  * (`on`) before they are asked, and released. */
 void iron_borrow_hidden_table(Iron_Program *program, bool on);
 
+/* The local `sym` of `fn`, a `val`, was given a new object: true when no use of it
+ * can have left the handle where a global leads to (#3856). */
+bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const Iron_Symbol *sym);
+
 #endif

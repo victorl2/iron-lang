@@ -110,6 +110,12 @@
  * holds: `func __iron_changes_held_<package>_<n>(_kept: [func(Int) -> Void])`
  * gives the type of each such global that holds a function, here `kept`.
  *
+ * Format 18 writes that line for every private global that leads to an object
+ * by a handle, a function or an interface value (#3855): a function whose
+ * summary names the global (`globals(rw: cur)`) reaches the objects of that
+ * type, and a global without the line leads to none. In a stub of an older
+ * format it leads to any object.
+ *
  * These lines may name a private type that nothing else of the stub names.
  * It is declared as `__iron_changes_own_<n>_<package>_<type>`, <n> being the
  * length of the package's word, so that a program or another library may
@@ -126,7 +132,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 16
+#define IRON_STUB_BORROW_VERSION 18
 /* The first format that states what a `drop` or `copy` block touches. */
 #define IRON_STUB_BLOCKS_FORMAT 15
 /* The first format that states what the library's closures capture. */
@@ -140,12 +146,14 @@ Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d);
 /* The type of capture `i` of such a function; `*var`: the closure captured a
  * `var`, `*heap`: a `heap` value. */
 const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
-/* What a private global `name` of a library may hold a function in: the type
+/* What a private global `name` of a library may lead to an object by: the type
  * into `*out` (one for each library that has such a global: `at` is where
  * the search starts, and the next start is returned, -1 at the end). `*out`
  * is NULL when the stub cannot say. */
 int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const struct Iron_Type **out);
-
+/* A stub of an older format is in the program: what a private global of it
+ * holds is not said. */
+bool iron_borrow_stub_held_unsaid(const Iron_Program *program);
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
  * read (a newer format). */

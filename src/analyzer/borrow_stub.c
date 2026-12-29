@@ -132,6 +132,16 @@ int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at,
     return -1;
 }
 
+bool iron_borrow_stub_held_unsaid(const Iron_Program *program) {
+    for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        if (d && d->span.filename && iron_borrow_is_library_stub(d->span.filename) &&
+            iron_stub_borrow_version(d->span.filename) != IRON_STUB_BORROW_VERSION)
+            return true;
+    }
+    return false;
+}
+
 /* ── Reading ─────────────────────────────────────────────────────────────── */
 
 static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
@@ -738,7 +748,53 @@ static bool closure_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-/* A private global that holds a function, by its name and type (NULL: not
+/* Does a value of the type lead to an object another name may lead to as well:
+ * by a handle, or by what a function or an interface value hides? */
+static bool leads_out(const Iron_Type *t, const void ***seen, int depth) {
+    if (!t || depth > 64) return true;
+    switch ((int)t->kind) {
+        case IRON_TYPE_FUNC: case IRON_TYPE_INTERFACE: case IRON_TYPE_RC: case IRON_TYPE_WEAK_RC: return true;
+        case IRON_TYPE_NULLABLE: return leads_out(t->nullable.inner, seen, depth + 1);
+        case IRON_TYPE_PTR:      return leads_out(t->ptr.pointee, seen, depth + 1);
+        case IRON_TYPE_ARRAY:    return leads_out(t->array.elem, seen, depth + 1);
+        case IRON_TYPE_TUPLE:
+            for (int i = 0; i < t->tuple.elem_count; i++)
+                if (leads_out(t->tuple.elem_types[i], seen, depth + 1)) return true;
+            return false;
+        case IRON_TYPE_ENUM:
+        case IRON_TYPE_OBJECT: break;
+        default: return false;
+    }
+    bool object = t->kind == IRON_TYPE_OBJECT;
+    if (object && ((t->object.elem && leads_out(t->object.elem, seen, depth + 1)) ||
+                   (t->object.elem2 && leads_out(t->object.elem2, seen, depth + 1))))
+        return true;
+    /* (Each instance of a generic enum has payload types of its own.) */
+    const void *key = object ? (const void *)t->object.decl
+                    : t->enu.type_arg_count > 0 ? (const void *)t->enu.variant_payload_types : (const void *)t->enu.decl;
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == key) return false;
+    arrput(*seen, key);
+    for (int i = 0; object && t->object.decl && i < t->object.decl->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)t->object.decl->fields[i];
+        if (f && f->kind == IRON_NODE_FIELD && leads_out(f->resolved_type, seen, depth + 1)) return true;
+    }
+    for (int v = 0; !object && t->enu.decl && t->enu.variant_payload_types && v < t->enu.decl->variant_count; v++) {
+        const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
+        for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
+            if (leads_out(t->enu.variant_payload_types[v][k], seen, depth + 1)) return true;
+    }
+    return false;
+}
+
+static bool global_leads_out(const Iron_Type *t) {
+    const void **seen = NULL;
+    bool out = leads_out(t, &seen, 0);
+    arrfree(seen);
+    return out;
+}
+
+/* A private global that leads to an object, by its name and type (NULL: not
  * known). */
 static void held_add(ClosureWriter *k, const char *name, const Iron_Type *t) {
     const char *text = t ? iron_borrow_operand_type_text(t, &k->w->arena) : NULL;
@@ -756,8 +812,8 @@ static void lines_write(FILE *out, const char *prefix, const char *package, cons
 }
 
 /* What each closure of the library captures, and the private globals that
- * hold a function: a consumer has no other way to know what a function value
- * it is given may reach. The body of a generic function or method is in the
+ * lead to an object: a consumer has no other way to know what a function value
+ * it is given may reach, or a function of the library that names the global. The body of a generic function or method is in the
  * stub, with the lambdas in it; its instances are here, those of a library
  * below too. (What else that one has is in its own stub, #3074.) */
 static void writer_late(void *ctx, FILE *out, const char *package) {
@@ -778,7 +834,7 @@ static void writer_late(void *ctx, FILE *out, const char *package) {
         for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++) {
             const char *name = rd ? rd->name : vd->binding_count ? vd->binding_names[b] : vd->name;
             const Iron_Type *t = name ? iron_borrow_type_of_global(d, name) : NULL;
-            if (name && (!t || iron_borrow_type_holds_function(t))) held_add(&k, name, t);
+            if (name && global_leads_out(t)) held_add(&k, name, t);
         }
     }
     lines_write(out, IRON_STUB_CLOSURE, package, k.seen, k.any);

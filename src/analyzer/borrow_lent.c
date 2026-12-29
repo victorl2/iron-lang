@@ -75,6 +75,7 @@ typedef enum {
     ROOT_SHARED,    /* the object behind a `shared` handle, known by its type */
     ROOT_CALLS,     /* whatever the function given for a parameter writes */
     ROOT_ANY,       /* whatever a function nothing shows writes */
+    ROOT_OBJECTS,   /* any object: a private global of a library, of a type its stub does not say */
     ROOT_LOST,      /* any place: the pointers were too many to follow */
 } RootKind;
 
@@ -86,6 +87,8 @@ typedef struct {
     const char      *name;
     const Iron_Type *type;     /* ROOT_SHARED: the object */
     const void      *fresh;    /* ROOT_SHARED: the local that was given the new object */
+    Iron_BorrowFunc *fresh_in; /* ... and the function it is a local of */
+    bool             by_global; /* ROOT_SHARED: what a global leads to, for the callee that names it */
     const Iron_Node *global;   /* ROOT_SHARED: the global `name` whose handle this is */
     bool             unnamed;  /* ROOT_SHARED: whose handle it is was not followed */
     bool             by_value;  /* ROOT_ANY: a function value */
@@ -162,6 +165,7 @@ typedef struct {
      * function value nothing shows may reach (#3673). */
     struct ValueGlobal { Iron_BorrowGlobal g; bool write; } *by_values;   /* stb_ds */
     bool                        by_values_built;
+    NodeSet                    *staying;     /* the local of a new object -> 1: no global leads to it, 2: one may */
     NodeSet                    *copied;      /* globals whose handle gets another name */
     bool                        copied_built;
     bool                        hidden;
@@ -525,7 +529,7 @@ static bool same_place(const Place *a, const Place *b) {
     if (a->root != b->root || a->id != b->id || a->n != b->n || a->open != b->open || a->fresh != b->fresh)
         return false;
     if (a->root == ROOT_SHARED && a->type != b->type && !same_type(a->type, b->type)) return false;
-    if (a->unnamed != b->unnamed || global_of(a) != global_of(b)) return false;
+    if (a->unnamed != b->unnamed || a->by_global != b->by_global || global_of(a) != global_of(b)) return false;
     for (int i = 0; i < a->n; i++) {
         const Step *x = &a->step[i], *y = &b->step[i];
         if (x->kind != y->kind || x->lit != y->lit || x->index != y->index || x->to != y->to) return false;
@@ -693,7 +697,7 @@ static void through(Lent *c, Place p, const Iron_Type *t, int depth, Place **out
         }
         Place q = { .root = ROOT_SHARED, .name = p.name, .type = behind(t),
                     .id = shared_decl(behind(t)),
-                    .fresh = fresh_local(sym),
+                    .fresh = fresh_local(sym), .fresh_in = c->fn,
                     .global = p.root == ROOT_GLOBAL && p.n == 0 ? p.id : NULL,
                     .renamed = p.renamed, .base = p.base, .by_pointer = true,
                     .by_handle = true };
@@ -1062,17 +1066,36 @@ static void use_held(Doing *d, const Iron_Node *e) {
     add_places(d, e, ps, false, false);
 }
 
-/* The global `g`, and when it is written what the handles it holds share. */
+/* The objects the global leads to (stb_ds). One that a stub names and does not
+ * declare has the type the stub gives it (#3855). False when nothing says what
+ * it holds: any object. */
+static bool global_objects(Lent *c, const Iron_BorrowGlobal *g, const void ***objects) {
+    hidden_on(c);
+    if (g->decl) {
+        iron_borrow_type_shared_objects(iron_borrow_global_type(g->decl, g->name), objects);
+        return true;
+    }
+    const Iron_Type *t = NULL;
+    for (int at = 0; (at = iron_borrow_stub_held(c->program, g->name, at, &t)) >= 0;) {
+        if (!t) return false;
+        iron_borrow_type_shared_objects(t, objects);
+    }
+    return !iron_borrow_stub_held_unsaid(c->program);
+}
+
+/* The global `g`, and what the handles it holds share: the callee may reach
+ * the object by the global when the code beside it has it by another name
+ * (#3856). */
 static void use_changed_global(Doing *d, const Iron_BorrowGlobal *g, bool write) {
-    add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g->decl, .name = g->name, .open = true }, write, false);
-    if (!write) return;
+    if (g->decl) add_use(d, (Place){ .root = ROOT_GLOBAL, .id = g->decl, .name = g->name, .open = true }, write, false);
     const void **objects = NULL;
-    hidden_on(d->c);
-    iron_borrow_type_shared_objects(iron_borrow_global_type(g->decl, g->name), &objects);
+    if (!global_objects(d->c, g, &objects))
+        add_use(d, (Place){ .root = ROOT_OBJECTS, .name = g->name, .open = true, .renamed = true, .by_pointer = true },
+                write, false);
     for (ptrdiff_t k = 0; k < arrlen(objects); k++)
         add_use(d, (Place){ .root = ROOT_SHARED, .id = objects[k], .name = g->name, .open = true,
-                            .global = g->decl, .renamed = true, .by_pointer = true },
-                true, false);
+                            .global = g->decl, .by_global = true, .renamed = true, .by_pointer = true },
+                write, false);
     arrfree(objects);
 }
 
@@ -1083,7 +1106,7 @@ static void use_own_globals(Doing *d, const Iron_BorrowSummary *s) {
         int n = pass == 0 ? s->written_global_count : pass == 1 ? s->changed_global_count
                                                                 : s->read_global_count;
         for (int i = 0; i < n; i++) {
-            if (g[i].decl) use_changed_global(d, &g[i], pass < 2);
+            use_changed_global(d, &g[i], pass < 2);
         }
     }
     if (s->writes_globals) add_use(d, (Place){ .root = ROOT_ANY, .name = "a global" }, true, false);
@@ -1544,6 +1567,13 @@ static bool global_written(Lent *c, const Iron_Node *g) {
     return hmgeti(c->written, g) >= 0;
 }
 
+static bool global_written_as(Lent *c, const Iron_BorrowGlobal *g) {
+    build_written(c);
+    for (ptrdiff_t i = 0; i < arrlen(c->written_names); i++)
+        if (c->written_names[i].decl == g->decl && strcmp(c->written_names[i].name, g->name) == 0) return true;
+    return false;
+}
+
 typedef struct {
     Lent             *c;
     const Iron_Node **parents;   /* stb_ds */
@@ -1633,7 +1663,6 @@ static bool one_object(Lent *c, const Place *a, const Place *b) {
 
 static void value_globals(Lent *c, const Iron_BorrowGlobal *g, int n, bool write) {
     for (int k = 0; k < n; k++) {
-        if (!g[k].decl) continue;
         bool had = false;
         for (ptrdiff_t i = 0; !had && i < arrlen(c->by_values); i++) {
             struct ValueGlobal *v = &c->by_values[i];
@@ -1665,10 +1694,11 @@ static bool values_visit(Iron_Visitor *v, Iron_Node *n) {
     if (n->kind == IRON_NODE_IDENT) {
         const Iron_Symbol *sym = ((const Iron_Ident *)n)->resolved_sym;
         if (sym && sym->sym_kind == IRON_SYM_FUNCTION && n != x->callee) value_summary(x->c, sym->decl_node);
-        /* (What a lambda does with a global it names is not told apart.) */
+        /* (What a lambda does with a global it names is not told apart: it
+         * may write one that something writes.) */
         if (sym && x->lambdas && is_global(sym->decl_node)) {
             Iron_BorrowGlobal g = { .decl = sym->decl_node, .name = sym->name };
-            value_globals(x->c, &g, 1, true);
+            value_globals(x->c, &g, 1, global_written_as(x->c, &g));
         }
     }
     if (x->lambdas && (n->kind == IRON_NODE_CALL || n->kind == IRON_NODE_METHOD_CALL || n->kind == IRON_NODE_CONSTRUCT)) {
@@ -1705,49 +1735,61 @@ static void build_values(Lent *c) {
     }
 }
 
-/* May a function value nothing shows touch what the global `g` holds, and
- * write it unless the other side does (`other`)? */
-static bool value_reaches(Lent *c, const Iron_BorrowGlobal *g, bool other) {
-    build_values(c);
-    for (ptrdiff_t i = 0; i < arrlen(c->by_values); i++) {
-        const struct ValueGlobal *v = &c->by_values[i];
-        if (v->g.decl == g->decl && strcmp(v->g.name, g->name) == 0) return v->write || other;
+/* The object of `p` is new, held by a local, and no global leads to it. */
+static bool stays_local(Lent *c, const Place *p) {
+    if (!p->fresh) return false;
+    ptrdiff_t at = hmgeti(c->staying, (const Iron_Node *)p->fresh);
+    if (at < 0) {
+        bool stays = iron_borrow_object_stays(p->fresh_in, c->program, c->summaries, c->arena, p->fresh);
+        hmput(c->staying, (const Iron_Node *)p->fresh, stays ? 1 : 2);
+        at = hmgeti(c->staying, (const Iron_Node *)p->fresh);
     }
-    return false;
+    return c->staying[at].value == 1;
+}
+
+/* May the object of `p` be one that the global leads to? */
+static bool global_leads_to(Lent *c, const Iron_BorrowGlobal *g, const Place *p) {
+    const void **objects = NULL;
+    bool met = !global_objects(c, g, &objects);
+    for (ptrdiff_t k = 0; !met && k < arrlen(objects); k++) {
+        Place at = { .root = ROOT_SHARED, .id = objects[k], .name = g->name, .open = true,
+                     .global = g->decl, .by_global = true, .renamed = true, .by_pointer = true };
+        met = one_object(c, &at, p) && !other_object(c, &at, p) && !other_object(c, p, &at);
+    }
+    arrfree(objects);
+    return met;
 }
 
 /* May the function `any` that nothing shows write the object `p`, or read
- * it when `other` writes it? Such a function reaches it through a global
- * that some function of the program writes. */
+ * it when `other` writes it? Such a function reaches it through a global:
+ * one that a function used as a value touches, or, for one that writes some
+ * global the stub does not name, one that the program writes. */
 static bool object_written(Lent *c, const Place *any, const Place *p, bool other) {
-    if (p->fresh) return false;
-    build_written(c);
-    hidden_on(c);
     bool met = false;
-    for (ptrdiff_t i = 0; !met && i < arrlen(c->written_names); i++) {
-        const Iron_BorrowGlobal *g = &c->written_names[i];
-        if (any->by_value && !value_reaches(c, g, other)) continue;
-        const void **objects = NULL;
-        iron_borrow_type_shared_objects(iron_borrow_global_type(g->decl, g->name), &objects);
-        for (ptrdiff_t k = 0; !met && k < arrlen(objects); k++) {
-            Place at = { .root = ROOT_SHARED, .id = objects[k], .name = g->name, .open = true,
-                         .global = g->decl, .renamed = true, .by_pointer = true };
-            met = one_object(c, &at, p) && !other_object(c, &at, p) && !other_object(c, p, &at);
-        }
-        arrfree(objects);
+    if (any->by_value) {
+        build_values(c);
+        for (ptrdiff_t i = 0; !met && i < arrlen(c->by_values); i++)
+            met = (c->by_values[i].write || other) && global_leads_to(c, &c->by_values[i].g, p);
+        return met && !stays_local(c, p);
     }
-    return met;
+    build_written(c);
+    for (ptrdiff_t i = 0; !met && i < arrlen(c->written_names); i++) met = global_leads_to(c, &c->written_names[i], p);
+    return met && !stays_local(c, p);
 }
 
 static bool one_root(Lent *c, const Place *a, const Place *b, bool b_write, bool a_write) {
     if (a->root == ROOT_LOST || b->root == ROOT_LOST) return true;
+    if (a->root == ROOT_OBJECTS || b->root == ROOT_OBJECTS) {
+        const Place *p = a->root == ROOT_OBJECTS ? b : a;
+        return p->root == ROOT_OBJECTS || p->root == ROOT_ANY || (p->root == ROOT_SHARED && !stays_local(c, p));
+    }
     if (a->root == ROOT_ANY && b->root == ROOT_ANY) return true;
     if (a->root == ROOT_ANY)
         return b->root == ROOT_SHARED ? object_written(c, a, b, b_write) : b->root == ROOT_GLOBAL && global_written(c, b->id);
     if (b->root == ROOT_ANY) return one_root(c, b, a, a_write, b_write);
     if (a->root != b->root) return false;
     if (a->root == ROOT_SHARED)
-        return one_object(c, a, b) &&
+        return one_object(c, a, b) && !(a->by_global && stays_local(c, b)) && !(b->by_global && stays_local(c, a)) &&
                !(a->fresh && b->fresh && a->fresh != b->fresh) && !other_object(c, a, b) && !other_object(c, b, a);
     if (a->root == ROOT_GLOBAL && a->id == b->id) return strcmp(a->name, b->name) == 0;
     return a->root != ROOT_CALLS && a->id == b->id;
@@ -2321,6 +2363,7 @@ void iron_borrow_lent_check(Iron_Program *program, Iron_BorrowResult *result, Ir
     hmfree(c.reported);
     hmfree(c.written);
     arrfree(c.by_values);
+    hmfree(c.staying);
     arrfree(c.written_names);
     hmfree(c.copied);
     arrfree(c.following);

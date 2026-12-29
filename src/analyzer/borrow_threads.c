@@ -1621,7 +1621,7 @@ static _Thread_local HiddenRow g_hidden_any;
 static _Thread_local bool g_hidden_any_on;
 
 /* Which object types implement which interfaces, by name. */
-typedef struct { const char *iface, *type; } ImplRow;
+typedef struct { const char *iface, *type; const Iron_ObjectDecl *decl; } ImplRow;
 static _Thread_local ImplRow *g_impls;      /* stb_ds */
 
 static bool implements(const char *type, const char *iface) {
@@ -2159,7 +2159,7 @@ static void hidden_build(const Iron_Program *program) {
         const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)program->decls[i];
         if (!od || od->kind != IRON_NODE_OBJECT_DECL || !od->name) continue;
         for (int k = 0; k < od->implements_count; k++)
-            if (od->implements_names[k]) arrput(g_impls, ((ImplRow){ od->implements_names[k], od->name }));
+            if (od->implements_names[k]) arrput(g_impls, ((ImplRow){ od->implements_names[k], od->name, od }));
     }
     /* A field of an implementor may itself be an interface value, and a
      * capture a closure: until nothing is added. The third stage starts
@@ -3161,11 +3161,30 @@ static void global_lock_accesses(const Ctx *c, const Iron_Node *call, CallAccess
     }
 }
 
+static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth);
+
+/* ... of an object: those its fields hold. */
+static void object_functions_reach(const Iron_ObjectDecl *od, const void ***out, const void ***seen, int depth) {
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == (const void *)od) return;
+    arrput(*seen, (const void *)od);
+    for (int i = 0; od && i < od->field_count; i++) {
+        const Iron_Field *f = (const Iron_Field *)od->fields[i];
+        if (f) functions_reach(f->resolved_type, out, seen, depth + 1);
+    }
+}
+
 /* What the functions a value of type `t` holds captured (hidden_row), and
- * nothing else the value reaches. */
+ * nothing else the value reaches. An interface value is an object of any type
+ * that implements the interface (#3856). */
 static void functions_reach(const Iron_Type *t, const void ***out, const void ***seen, int depth) {
     if (!t || depth > 64) return;
     switch ((int)t->kind) {
+        case IRON_TYPE_INTERFACE:
+            for (ptrdiff_t i = 0; t->interface.decl && t->interface.decl->name && i < arrlen(g_impls); i++)
+                if (strcmp(g_impls[i].iface, t->interface.decl->name) == 0)
+                    object_functions_reach(g_impls[i].decl, out, seen, depth + 1);
+            return;
         case IRON_TYPE_FUNC:     reach_types_in(t, out, seen, LOCKS_CLOSED, depth); return;
         case IRON_TYPE_NULLABLE: functions_reach(t->nullable.inner, out, seen, depth + 1); return;
         case IRON_TYPE_RC:       functions_reach(t->rc.inner, out, seen, depth + 1); return;
@@ -3187,13 +3206,7 @@ static void functions_reach(const Iron_Type *t, const void ***out, const void **
             const Iron_ObjectDecl *od = t->object.decl;
             functions_reach(t->object.elem, out, seen, depth + 1);
             functions_reach(t->object.elem2, out, seen, depth + 1);
-            for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
-                if ((*seen)[i] == (const void *)od) return;
-            arrput(*seen, (const void *)od);
-            for (int i = 0; od && i < od->field_count; i++) {
-                const Iron_Field *f = (const Iron_Field *)od->fields[i];
-                if (f) functions_reach(f->resolved_type, out, seen, depth + 1);
-            }
+            object_functions_reach(od, out, seen, depth);
             return;
         }
         default: return;
@@ -3211,12 +3224,7 @@ static void private_global_reach(const char *name, const void ***out, const void
         if (t) functions_reach(t, out, seen, 0);
         else any = true;
     }
-    for (int i = 0; program && !any && i < program->decl_count + program->prelude_decl_count; i++) {
-        const Iron_Node *d = program->decls[i];
-        any = d && d->span.filename && iron_borrow_is_library_stub(d->span.filename) &&
-              iron_stub_borrow_version(d->span.filename) != IRON_STUB_BORROW_VERSION;
-    }
-    if (!any) return;
+    if (!any && !iron_borrow_stub_held_unsaid(program)) return;
     hidden_any_fill(program);
     for (ptrdiff_t i = 0; i < arrlen(g_hidden_any.types); i++)
         if (!in_types(*out, g_hidden_any.types[i])) arrput(*out, g_hidden_any.types[i]);
@@ -4994,6 +5002,12 @@ typedef struct {
      * reaches: that task is one more user of the same objects, which are
      * still reached through nothing else (own_root). */
     bool tasks;
+    /* With `anywhere`: a use in a lambda counts too, a `val` that copies the
+     * handle is one more such binding (`copies`), and the function may return
+     * it. What is asked is whether a global, or a value a global leads to,
+     * can have the handle while the function runs (iron_borrow_object_stays). */
+    bool stays;
+    const Iron_Node **copies;     /* stb_ds */
 } Confine;
 
 /* A value put into what the binding reaches, or given to a call beside
@@ -5070,12 +5084,26 @@ static bool holds_no_handle(const Iron_Node *n) {
     return t && !iron_thread_unsafe_type(t, false, false, &part);
 }
 
+/* `val b = a`, and `return a` in the body of the function itself: nothing a
+ * global leads to has the handle by it. */
+static bool use_stays(Confine *k, const Iron_Node *id, const Iron_Node *parent) {
+    if (!parent) return false;
+    if (parent->kind == IRON_NODE_RETURN) return !arrlen(k->closures);
+    const Iron_ValDecl *vd = parent->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)parent : NULL;
+    if (!vd || vd->is_global || vd->binding_count || vd->init != id) return false;
+    for (ptrdiff_t i = 0; i < arrlen(k->copies); i++)
+        if (k->copies[i] == parent) return true;
+    arrput(k->copies, parent);
+    return true;
+}
+
 /* The identifier at the top of the parent stack names the binding: does
  * this use keep the object where it is? */
 static bool use_confined(Confine *k) {
     ptrdiff_t i = arrlen(k->parents) - 1;
     const Iron_Node *child = k->parents[i];
     const Iron_Node *parent = i > 0 ? k->parents[i - 1] : NULL;
+    if (k->stays && use_stays(k, child, parent)) return true;
     bool place = false;
     /* `h.f`, `h[i].f`: what is read out must hold no handle, unless it is
      * written or reached further. */
@@ -5176,7 +5204,7 @@ static bool confine_visit(Iron_Visitor *v, Iron_Node *n) {
         }
         if (k->anywhere) {
             inside = true;
-            for (ptrdiff_t c = arrlen(k->closures) - 1; inside && c >= 0; c--)
+            for (ptrdiff_t c = arrlen(k->closures) - 1; !k->stays && inside && c >= 0; c--)
                 if (k->closures[c]->kind == IRON_NODE_LAMBDA) inside = false;
         }
         if (!inside || !use_confined(k)) k->escapes = true;
@@ -5257,6 +5285,37 @@ static bool binding_sole(Ctx *c, const Iron_Symbol *sym) {
     arrfree(k.parents);
     arrfree(k.closures);
     return k.homed && !k.escapes;
+}
+
+/* The local `sym` of the function was given a new object. Does every use of
+ * it, and of each `val` that copies it, leave the object out of the reach of
+ * every global? What a lambda that names it does is what the lambda captured,
+ * which the types show (hidden_row). */
+bool iron_borrow_object_stays(Iron_BorrowFunc *fn, Iron_Program *program,
+                              const Iron_BorrowSummaries *summaries, Iron_Arena *arena,
+                              const Iron_Symbol *sym) {
+    const Iron_Node *d = sym ? sym->decl_node : NULL;
+    if (!fn || !fn->decl || !d || d->kind != IRON_NODE_VAL_DECL) return false;
+    const Iron_ValDecl *vd = (const Iron_ValDecl *)d;
+    if (vd->is_global || vd->binding_count || !vd->init || vd->init->kind != IRON_NODE_RC) return false;
+    Ctx c = { .fn = fn, .program = program, .summaries = summaries, .arena = arena };
+    Confine k = { .c = &c, .anywhere = true, .stays = true };
+    arrput(k.copies, d);
+    bool stays = true;
+    for (ptrdiff_t i = 0; stays && i < arrlen(k.copies); i++) {
+        k.decl = k.copies[i];
+        k.homed = false;
+        Iron_Visitor v = { &k, confine_visit, confine_post };
+        iron_ast_walk((Iron_Node *)fn->decl, &v);
+        stays = k.homed && !k.escapes;
+        arrsetlen(k.parents, 0);
+        arrsetlen(k.closures, 0);
+    }
+    arrfree(k.parents);
+    arrfree(k.closures);
+    arrfree(k.copies);
+    ctx_release(&c);
+    return stays;
 }
 
 static bool block_leaves_task(const Ctx *c, const Iron_Node *block) {
