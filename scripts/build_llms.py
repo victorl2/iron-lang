@@ -92,6 +92,7 @@ PRIMARY_MODULES = {
     "compress": "Zstd, Gzip, Zlib and Lz4: whole buffers, and readers and writers that stream a file",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
     "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
+    "image": "Bitmap and Png: pictures in memory in eight pixel layouts, PNG files read and written",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {

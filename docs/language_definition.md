@@ -3798,7 +3798,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing` and `regex`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing`, `regex` and `image`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -14989,6 +14989,115 @@ there.
 <!-- /unreleased -->
 
 ---
+
+### 9.19 `image` (import)
+
+<!-- unreleased -->
+`import image` gives `Bitmap`, a picture in memory, and `Png`, which reads
+and writes PNG files. JPEG and WebP are not there yet. All of it is written
+in Iron, and it works on whole buffers.
+
+```iron
+import image
+
+func main() {
+    val picture = Bitmap.of(2, 2, PixelLayout.Rgb8, [
+        UInt8(255), UInt8(0), UInt8(0), UInt8(0), UInt8(255), UInt8(0),
+        UInt8(0), UInt8(0), UInt8(255), UInt8(255), UInt8(255), UInt8(255)])
+    val file = Png.encode(picture, 6).expect("a small picture")
+
+    match Png.decode_as(file, PixelLayout.Rgba8, ImageLimits.standard()) {
+        Result.Ok(back) -> {
+            println("{back.width} x {back.height}")
+            for y in range(back.height) {
+                println("{back.pixels.view().slice(back.row_start(y), back.row_start(y + 1)).to_list()}")
+            }
+        }
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+    match Png.decode("GIF89a") {
+        Result.Ok(_) -> println("a picture")
+        Result.Err(e) -> println(Bitmap.describe(e))
+    }
+}
+```
+
+```output
+2 x 2
+[255, 0, 0, 255, 0, 255, 0, 255]
+[0, 0, 255, 255, 255, 255, 255, 255]
+the data is not in this format
+```
+
+**Pictures.** A `Bitmap` has a `width`, a `height`, a `layout` and the list
+of bytes `pixels`. The rows follow each other from the top to the bottom,
+without padding. The layout says what a pixel is: `Gray8`, `GrayAlpha8`,
+`Rgb8` or `Rgba8` with a byte for each channel, `Gray16`, `GrayAlpha16`,
+`Rgb16` or `Rgba16` with two, the low one first on every machine. The
+channels are in the order of the name, and alpha is not multiplied into the
+colour. (`Bitmap` is not the `Image` of `raylib`, so a program may import
+both.)
+
+| Member | Result |
+|--------|--------|
+| `Bitmap(width, height, layout)` | a picture whose bytes are all 0 |
+| `Bitmap.of(width, height, layout, pixels: [UInt8])` | a picture of the program's pixels |
+| `stride() -> Int` | the bytes of a row |
+| `row_start(y: Int) -> Int` | where row `y` starts in `pixels`; `y` may be the height |
+| `convert(layout: PixelLayout) -> Bitmap` | the same picture in another layout |
+| `crop(x, y, width, height) -> Bitmap` | a copy of a part, which has to lie inside the picture |
+| `Bitmap.pixel_bytes(layout) -> Int` | the bytes of a pixel |
+| `Bitmap.describe(error: ImageError) -> String` | the error as one line of text |
+
+`convert` gives the three colours the value of gray, makes a missing alpha
+opaque, and drops an alpha without blending. 8 bits become 16 by repeating
+the byte and 16 become 8 by keeping the high byte. Gray is 0.299 of red,
+0.587 of green and 0.114 of blue. A side of 0, a list of another length than
+the size asks for, a row or a part outside the picture stop the program.
+
+**Reading.**
+
+| Function | Result |
+|--------|--------|
+| `Png.info(data: Bytes)` | `Result[ImageInfo, ImageError]`: `format`, `width`, `height`, `layout`; `data` may end where the pixels start |
+| `Png.decode(data: Bytes)` | `Result[Bitmap, ImageError]`: the picture in the layout of the file, within `ImageLimits.standard()` |
+| `Png.decode_as(data: Bytes, layout: PixelLayout, limits: ImageLimits)` | the same in the layout `layout`, by the rules of `convert` |
+| `Png.decode_into(data: Bytes, layout: PixelLayout, limits: ImageLimits, out: ViewMut[UInt8])` | `Result[ImageInfo, ImageError]`: the pixels are written to the start of `out`, a buffer of the program that can be used again |
+
+Every kind of pixel of the format is read, interlaced or not. The layout of
+the file is the one that keeps every value: a palette is `Rgb8`, gray of 1, 2
+and 4 bits is `Gray8`, and a transparent colour (tRNS) adds an alpha. Every
+checksum is compared. No colour is changed: gamma, colour profiles and
+other metadata are passed over, and of an animation the still picture is
+read. An index outside the palette is black, and bytes after the end of the
+compressed pixels or of the file are ignored, as other readers do.
+
+**Limits.** `ImageLimits(max_width, max_height, max_pixels)` says which
+sizes the program is ready for; `ImageLimits.standard()` is 65,535 on each
+side and 100 million pixels. The size is compared before memory is taken for
+the pixels, and a file that is too short to hold its picture is refused
+before as well.
+
+**Writing.** `Png.encode(image: Bitmap, level: Int)` gives the file as a
+`Result[String, ImageError]`, which `IO.write_file` writes. Levels are those
+of `Zlib`, 1 to 9. The file has the layout of the picture, but an alpha that
+is opaque everywhere is left out, so an opaque `Rgba8` reads back as `Rgb8`.
+
+**Failure.** Bad data is never a panic, and nothing of a damaged picture is
+given.
+
+| `ImageError` | Meaning |
+|---------|---------|
+| `NotThisFormat` | the data does not start as this format does |
+| `Truncated` | the data ends too early |
+| `Corrupt(String)` | the data is not what the format allows; the text says what |
+| `BadChecksum` | a checksum of the file does not match |
+| `Unsupported(String)` | a valid file of a kind that the library does not read |
+| `TooLarge(Int, Int)` | the width and the height of a picture over the limits, or whose file could pass 2 GiB |
+| `NoRoom(Int)` | the buffer of `decode_into` is too short; the bytes it needs |
+
+The module is not available for the web target.
+<!-- /unreleased -->
 
 ## 10. Programs, projects and the command line
 
