@@ -402,12 +402,16 @@ def one(tool, work, cell, sanitize):
     if sanitize:
         exe = path[:-5]
         with open(path, 'w', encoding='utf-8') as f:
-            f.write(text.replace('for i in range(4) parallel', 'for i in range(200000) parallel'))
+            f.write(text.replace('parallel { add(i) }', 'parallel { for r in range(20000) { add(i) } }'))
         code, out = run([tool, 'build', '--borrow-check=off', path, '-o', exe],
                         env=dict(os.environ, IRON_CFLAGS='-fsanitize=thread -g -O1'))
         if code:
-            return [f'{kind} {name}: not built: {out[-300:]}']
-        code, out = run([exe], env=dict(os.environ, TSAN_OPTIONS='exitcode=0'))
+            return [f'{kind} {name}: not built: {out.splitlines()[0]}']
+        # (#2470: the cleanup entry of an init that panics is one for all threads)
+        quiet = exe + '.quiet'
+        with open(quiet, 'w', encoding='utf-8') as f:
+            f.write('race:iron_init_cleanup\n')
+        code, out = run([exe], env=dict(os.environ, TSAN_OPTIONS=f'exitcode=0 suppressions={quiet}'))
         return [f'{kind} {name}: ' + ('a race' if 'ThreadSanitizer: data race' in out else 'no report')]
     bad = []
     for mode in ('off', 'on', 'strict') if kind == 'race' else ('off',):

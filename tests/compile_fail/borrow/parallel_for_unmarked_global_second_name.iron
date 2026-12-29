@@ -1,0 +1,23 @@
+-- #3788: no marker here and no `--borrow-check`. The function the turns call
+-- gives the object of the global another name before it writes it. Every
+-- turn has the same object, and the builder is corrupted.
+object Page {
+    var v: StringBuilder
+    init() {
+        self.v = StringBuilder.new()
+    }
+}
+
+val page = shared Page()
+
+func add(i: Int) {
+    val h = page
+    h.v.push_str("x")
+}
+
+func main() {
+    for i in range(200000) parallel {
+        add(i)
+    }
+    println("{page.v.len()}")
+}

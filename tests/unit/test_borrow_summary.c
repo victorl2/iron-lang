@@ -148,6 +148,59 @@ void test_handle_items_are_inferred(void) {
     TEST_ASSERT_EQUAL_INT(0, summary(res, "other")->changed_global_count);
 }
 
+/* Which of these writes are of one place on every call (#3788): by fields
+ * alone, with no index, no new value and nothing stored in between. */
+void test_fixed_ways_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n var xs: [Int]\n init() { self.v = 0\n self.xs = [0] }\n"
+        " func add() { self.v += 1 }\n func put(i: Int) { self.xs[i] = 1 } }\n"
+        "object Two { var a: shared Cell\n var b: shared Cell\n"
+        " init(x: shared Cell, y: shared Cell) { self.a = x\n self.b = y }\n"
+        " readonly func fill() { val h = self.a\n h.v = 1 }\n"
+        " func renew() { self.a = shared Cell() } }\n"
+        "val g = shared Cell()\n"
+        "val t = Two(shared Cell(), shared Cell())\n"
+        "val cs: [shared Cell] = [shared Cell()]\n"
+        "func poke(c: shared Cell) { c.v = 1 }\n"
+        "func part(c: shared Cell, i: Int) { c.xs[i] = 1 }\n"
+        "func get() -> shared Cell { return g }\n"
+        "func at(i: Int) -> shared Cell { return cs[i] }\n"
+        "func f1() { val n = g\n n.v = 1 }\n"
+        "func f2() { poke(t.a) }\n"
+        "func f3() { get().v = 1 }\n"
+        "func f4() { t.fill() }\n"
+        "func f5() { val n = g\n n.add() }\n"
+        "func f6() { val w = Two(g, shared Cell())\n w.fill() }\n"
+        "func n1(i: Int) { val n = cs[i]\n n.v = 1 }\n"
+        "func n2(i: Int) { at(i).v = 1 }\n"
+        "func n3(i: Int) { part(g, i) }\n"
+        "func n4(i: Int) { val n = g\n n.put(i) }\n"
+        "func n5() { for c in cs { c.v = 1 } }\n"
+        "func n6() { var w = t\n w.renew()\n w.a.v = 1 }\n"
+        "func main() {}\n",
+        "app.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    TEST_ASSERT_TRUE(summary(res, "Cell.add")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
+    TEST_ASSERT_FALSE(summary(res, "Cell.put")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
+    TEST_ASSERT_TRUE(summary(res, "poke")->params[0].fixed & IRON_BORROW_FIXED_OWN);
+    TEST_ASSERT_FALSE(summary(res, "part")->params[0].fixed & IRON_BORROW_FIXED_OWN);
+    TEST_ASSERT_TRUE(summary(res, "Two.fill")->params[0].fixed & IRON_BORROW_FIXED_WITHIN);
+    TEST_ASSERT_EQUAL_STRING("a", summary(res, "Two.fill")->params[0].fixed_field);
+    TEST_ASSERT_TRUE(summary(res, "Two.init")->params[1].fixed & IRON_BORROW_FIXED_SELF);
+    TEST_ASSERT_TRUE(summary(res, "get")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
+    TEST_ASSERT_FALSE(summary(res, "at")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
+    static const char *const one[] = { "f1", "f2", "f3", "f4", "f5", "f6" };
+    static const char *const own[] = { "n1", "n2", "n3", "n4", "n5", "n6" };
+    for (int i = 0; i < 6; i++) {
+        const Iron_BorrowSummary *s = summary(res, one[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, one[i]);
+        TEST_ASSERT_TRUE_MESSAGE(s->changed_globals[0].fixed, one[i]);
+        s = summary(res, own[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, own[i]);
+        TEST_ASSERT_FALSE_MESSAGE(s->changed_globals[0].fixed, own[i]);
+    }
+}
+
 /* `replaces(a>b)`: the store replaces all `b` held. Declared for a stub,
  * and read off a setter whose receiver has one field that can hold a
  * borrow and that assigns it last, on every path. */
@@ -1580,6 +1633,7 @@ int main(void) {
     RUN_TEST(test_writes_and_lent_are_read_and_printed);
     RUN_TEST(test_handle_items_are_read_and_printed);
     RUN_TEST(test_handle_items_are_inferred);
+    RUN_TEST(test_fixed_ways_are_inferred);
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);

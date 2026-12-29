@@ -1214,8 +1214,18 @@ static void call_writes(Handles *h, const Iron_Node *n) {
          * the place holds. */
         if (i >= recv && is_var_param(c.decl, first + (int)i - recv)) write_place(h, x, p->fixed & IRON_BORROW_FIXED_STORAGE);
         else if ((iron_borrow_summary_writes_slot(c.s, slot) || p->changes) && !orders(type_of(x)))
-            write_storage(h, x, p->fixed & IRON_BORROW_FIXED_STORAGE);
+            write_storage(h, x, (p->fixed & IRON_BORROW_FIXED_STORAGE) ||
+                                    (i < recv && iron_native_method_changes_self(c.decl)));
         if (p->shared_writes) write_shared(h, x, p->shared_writes, p);
+    }
+    /* State that native code keeps for `self` is one place (#2446). The
+     * change itself is recorded with the loans. */
+    for (ptrdiff_t i = 0; iron_native_call_changes_self(h->table, h->decl, c.decl) && i < count; i++) {
+        begin(h, NULL);
+        ask_place(h, c.args[i].expr, false);
+        for (ptrdiff_t k = arrlen(h->found) - 1; k >= 0; k--)
+            if (!h->found[k].direct) arrdel(h->found, k);
+        written(h);
     }
     /* A function given by name is called with what the call is given. */
     for (ptrdiff_t f = 0; f < count; f++) {

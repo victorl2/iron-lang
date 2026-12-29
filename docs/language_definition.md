@@ -9008,7 +9008,13 @@ the program has ("Values that hide state" below).
   by a statement of the body is `E0208` (7.4). A turn may not run a
   function that writes a global either: a function it calls or names, at
   any depth of calls, a `drop` or `copy` block of a value it copies or
-  ends, a lambda bound outside the loop that it calls. And where a turn
+  ends, a lambda bound outside the loop that it calls. <!-- unreleased -->It
+  writes the global under another name too: `val h = page` and then
+  `h.n += 1`, `poke(page)` where `poke` writes through its parameter, a
+  handle that a function returns, and one read from a field of the global,
+  because every turn then has the same object. An object read from an
+  element (`pages[i]`), and an element of an object (`h.rows[i] = v`), may
+  be the turn's own, and is left to the checked modes. <!-- /unreleased -->And where a turn
   writes its own element of a global list (`G[i] = ...`, 7.4), it may not
   run a function that reads that global: the element read may be the one
   another turn is writing. Both are `E0380` in every build, unless a lock

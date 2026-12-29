@@ -1,0 +1,34 @@
+-- #3788: no marker here and no `--borrow-check`. The object is reached from
+-- the global by a field and written by a function that is given it.
+object Page {
+    var rows: [Int]
+    init() {
+        self.rows = []
+    }
+}
+
+object Book {
+    val first: shared Page
+    val pages: [shared Page]
+    init() {
+        self.first = shared Page()
+        self.pages = [shared Page(), shared Page()]
+    }
+}
+
+val book = shared Book()
+
+func poke(h: shared Page, x: Int) {
+    h.rows.push(x)
+}
+
+func add(i: Int) {
+    poke(book.first, i)
+}
+
+func main() {
+    for i in range(200000) parallel {
+        add(i)
+    }
+    println("{book.first.rows.len()}")
+}

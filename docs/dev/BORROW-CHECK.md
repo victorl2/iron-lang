@@ -3522,7 +3522,35 @@ the global (E0379, `renamed_writes`). Two rules leave it out on purpose:
   is found by E0379, which knows when it runs;
 - what every build says of the turns of a parallel `for` (#2325): a
   function may write an object of its own turn (`val n = nodes[i]`), which
-  only the checked modes refuse.
+  only the checked modes refuse. A write that is of one place on every call
+  is not left out (#3788, below).
+
+**One place on every call (#3788).** The rest of this section says what a
+write MAY change. For the turns of a parallel `for` in a default build that
+is not enough: `val n = g` and `val n = nodes[i]` are both a write of a
+global under another name, and only the first is the same object for every
+turn. So the walk carries, beside each handle it finds, whether the way to
+it is *fixed*: the value of the global or the parameter itself, and fields
+of it, through handles, `weak` upgrades, optional and enum payloads. An
+index, the variable of a loop, a slice, a built-in lookup and a new value (a
+construction, a list, `shared T(...)`) end it. A local is taken for what it
+was given only while nothing was stored in it, and no call changed it, since
+(`changed_since`). The same holds of the write: `n.xs[i] = v`,
+`n.xs.set(i, v)` and a method that does so are not fixed, as each turn may
+have its own element.
+
+The facts are `fixed` on a parameter (its storage, the object it is a handle
+to, one reached from it and by which first field, what goes to the result,
+what is left in a field of `self`) and on the globals of `changed_globals`
+and `handed_globals`. No stub carries them: a function of a library is code
+that is not in view of the one rule that asks (`turn_callee`,
+`task_node_globals`). A global whose object is or holds a lock leaves the
+loop to the checked modes, as for a write by name.
+
+Accepted by a default build though the turns race, since the way does not
+show it: a constant index (`nodes[0]`), a loop over all elements in each
+turn, a list made in the turn that holds the global, and a part of a tuple
+that a call made. `turn_shared_object_matrix.py` lists them as `known`.
 
 **Refused without a race.** A global is written whole, and E0379 tells
 objects apart by type, so a function that writes `h` beside a task that

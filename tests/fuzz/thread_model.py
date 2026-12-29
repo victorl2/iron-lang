@@ -755,12 +755,16 @@ class Prog:
         # functions take it.
         self.turn_globals = []
         self.turn_lock = {}
+        # `--renamed` (#3788): cell global -> how the function that writes
+        # it names it, one of TURN_ROUTES.
+        self.turn_routes = {}
 
     def like(self, body=None, **changes):
         """This program with another body, or other settings."""
         p = Prog(self.body if body is None else body, self.note, self.handles, self.globals,
                  self.split, self.deep)
         p.turn_globals = self.turn_globals
+        p.turn_routes = self.turn_routes
         p.turn_lock = self.turn_lock
         for k, v in changes.items():
             setattr(p, k, v)
@@ -1526,7 +1530,10 @@ def _turn_checked_verdict(prog, lines):
     itself a lock). A turn may write its own element of a list that no
     other code of the turns uses and that the program gives no other name
     (`_turn_owned`, #3284)."""
-    written = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[3] == 'w'}
+    # (`--renamed`: a write under another name is no reason to refuse a read,
+    # as in _global_verdict)
+    written = {s[2] for s in _walk(prog.body)
+               if s[0] == 'tg' and s[3] == 'w' and s[2] not in prog.turn_routes}
     named_twice = {s[2] for s in _walk(prog.body) if s[0] == 'tg' and s[1] == 'beside'}
 
     def judge(stmts, in_task, owned=frozenset()):
@@ -1631,6 +1638,33 @@ def turn_gap(prog, lines, racy):
     return all(a in at and b in at for a, b, _ in racy)
 
 
+# `--renamed` (#3788): the body of the function that writes the cell global
+# {n}, which every turn that calls it writes, under another name.
+TURN_ROUTES = {
+    'local': ['val c = {n}', 'c.v = c.v + 1'],
+    'given': ['{n}_poke({n})'],
+    'returned': ['val c = {n}_cell()', 'c.v = c.v + 1'],
+    'field': ['val c = {n}_box.c', 'c.v = c.v + 1'],
+    'method': ['{n}_box.hit()'],
+    'weak': ['val c = {n}.weak().shared()', 'if c != null {{ c.v = c.v + 1 }}'],
+    'wrapped': ['val b = TBox({n})', 'b.c.v = b.c.v + 1'],
+    'wrapped_method': ['val b = TBox({n})', 'b.hit()'],
+}
+
+
+def _turn_route_lines(prog):
+    """What the routes of `--renamed` use."""
+    if not prog.turn_routes:
+        return []
+    out = ['object TBox {', '    val c: shared Cell', '    init(c: shared Cell) {', '        self.c = c', '    }',
+           '    readonly func hit() {', '        val h = self.c', '        h.v = h.v + 1', '    }', '}']
+    for n in sorted(prog.turn_routes):
+        out += [f'val {n}_box = TBox({n})',
+                f'func {n}_poke(c: shared Cell) {{', '    c.v = c.v + 1', '}',
+                f'func {n}_cell() -> shared Cell {{', f'    return {n}', '}']
+    return out
+
+
 def _turn_lines(prog):
     """The declarations of the `tg` globals and the functions that use
     them (those the program calls)."""
@@ -1657,6 +1691,7 @@ def _turn_lines(prog):
                 '        return self.m.len()', '    }', '}']
     for name, kind in prog.turn_globals:
         out.append(init[kind].format(n=name))
+    out += _turn_route_lines(prog)
     lock_of = {v: k for k, v in prog.turn_lock.items()}
     used = {(s[1], s[2], s[3]) for s in _walk(prog.body) if s[0] == 'tg'}
     used |= {('fn', n, rw) for how, n, rw in used if how in ('fn2', 'lockhere')}
@@ -1679,7 +1714,9 @@ def _turn_lines(prog):
             out += [f'func {n}_locked() {{', f'    val guard = {lock_of[n]}.lock()',
                     f'    {bump}', '}']
         elif how == 'cfn':
-            out += ([f'func {n}_set() {{', f'    {n}.v = {n}.v + 1', '}'] if w else
+            body = [x.format(n=n) for x in TURN_ROUTES[prog.turn_routes[n]]] if n in prog.turn_routes else \
+                [f'{n}.v = {n}.v + 1']
+            out += ([f'func {n}_set() {{'] + ['    ' + x for x in body] + ['}'] if w else
                     [f'func {n}_get() -> Int {{', f'    return {n}.v', '}'])
         elif how == 'ownfn':
             out += [f'func {n}_set(i: Int) {{', f'    {n}[i] = {n}[i] + 1', '}']
