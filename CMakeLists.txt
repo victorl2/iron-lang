@@ -470,6 +470,14 @@ set_source_files_properties(
     src/stdlib/iron_compress_inffast.c
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
+# ── iron_regex static library ──────────────────────────────────────────────
+# The engine of the regex module (#3291), which `ironc build` compiles into
+# a program that imports regex. Built here as well so that every platform
+# and every sanitizer build compiles it, and for tests/fuzz/regex.
+add_library(iron_regex STATIC src/stdlib/iron_regex.c)
+target_include_directories(iron_regex PUBLIC src PRIVATE src/vendor)
+target_link_libraries(iron_regex iron_runtime Threads::Threads)
+
 # ── Fuzz targets (opt-in) ──────────────────────────────────────────────────
 # Gated behind -DIRON_ENABLE_FUZZING=ON to keep normal developer builds
 # hermetic. Not part of ctest — fuzz binaries are invoked directly from
@@ -4872,6 +4880,21 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc>)
         if(IRON_PERF_TESTS)
             set_tests_properties(perf_compress_decode PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+        # The regex module: its own cases, those of Rust's regex, and
+        # generated patterns against Python's re (#3291). The second test
+        # is the same program built with AddressSanitizer and UBSan.
+        add_test(NAME test_regex_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_regex_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_regex_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=3000)
+            set_tests_properties(test_regex_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once

@@ -2156,6 +2156,18 @@ if(NOT IRON_ENABLE_FUZZING)
     endforeach()
 endif()
 
+# The engine of the regex module on patterns made at random (#3291):
+# tests/fuzz/regex/fuzz_regex.c built without libFuzzer. The sanitizer
+# builds run it instrumented.
+if(NOT IRON_ENABLE_FUZZING)
+    add_executable(test_regex_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c)
+    target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
+    target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
+    add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
+    set_tests_properties(regex_fuzz PROPERTIES
+        LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
+endif()
+
 # The unit tests that also hold an upper limit on a measured time (a timed
 # wait that returns no later than so many milliseconds). The limit holds on
 # an idle machine only, so the suite does not assert it (#1825): these rows

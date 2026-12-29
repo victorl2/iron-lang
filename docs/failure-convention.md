@@ -108,9 +108,10 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
+| Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| Total (TLS not added) | 4011 | 415 | 3596 | 138 | |
+| Total (TLS not added) | 4024 | 428 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -872,6 +873,22 @@ The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Ove
 | `func to_int(mode: RoundingMode) -> Result[Int, DecimalError]`, `func to_scaled(scale: Int, mode: RoundingMode) -> Result[Int, DecimalError]` (2) | `Err(Overflow)` when the whole number is outside `Int`. A scale outside 0..18 panics. | fine: Result; panic on a broken invariant | unchanged |
 
 The panics are raised in Iron with `assert`, so they print the message without the line of the call, like `Result.expect`.
+
+### Regex (`src/stdlib/regex.iron`)
+
+Fallible operations: 13. Follow the rule: 13. Do not: 0.
+
+The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, String)`, `Unsupported(Int, String)` and `TooLarge(Int, String)`, each with the byte of the pattern where the construct starts and a text that says what is wrong; `Regex.describe(error)` is the error as one line of text. Only the two functions that compile a pattern return one: a compiled pattern searches any text, valid UTF-8 or not, and no match is an ordinary absence. The panics are raised in Iron with `assert`.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func compile(pattern: String) -> Result[Regex, RegexError]`, `static func compile_bytes(pattern: String) -> Result[Regex, RegexError]` (2) | `Err` as above. A pattern that is not valid UTF-8 is `Invalid`. | fine: Result | unchanged |
+| `readonly func find(text: Bytes) -> RegexMatch?`, `readonly func captures(text: Bytes) -> RegexCaptures?` (2) | `null` when nothing matches. | fine: absence as T? | unchanged |
+| `readonly func find_from(text: Bytes, start: Int) -> RegexMatch?`, `readonly func captures_from(text: Bytes, start: Int) -> RegexCaptures?`, `readonly func find_after(text: Bytes, previous: RegexMatch) -> RegexMatch?` (3) | `null` when nothing more matches. A start outside 0 to `text.len()` panics. | fine: absence as T?; panic on a broken invariant | unchanged |
+| `readonly func group_index(name: String) -> Int?` | `null` when the pattern has no group of this name. | fine: absence as T? | unchanged |
+| `readonly func replace(text: String, with: String) -> String`, `readonly func replace_first(text: String, with: String) -> String` (2) | A `$` in `with` that names no group of the pattern panics. | fine: panic on a broken invariant | unchanged |
+| `readonly func get(i: Int) -> RegexMatch?`, `readonly func named(name: String) -> RegexMatch?` on a `RegexCaptures` (2) | `null` when the group took no part in the match. A number or a name the pattern does not have panics. | fine: absence as T?; panic on a broken invariant | unchanged |
+| `readonly func text(source: String) -> String` on a `RegexMatch` | A match that lies outside `source` panics (`byte_slice`). | fine: panic on a broken invariant | unchanged |
 
 ### Compress (`src/stdlib/compress.iron`)
 
