@@ -2906,6 +2906,7 @@ static void settle_lent_guards(EmitCtx *ctx, IronLIR_Func *fn) {
             const char *n = settle_glue_name(fn, in);
             if (!n || strcmp(n, "$lent_guard") != 0 || in->call.arg_count < 2) continue;
             Iron_Type *gt = emit_get_value_type(fn, in->call.args[0]);
+            if (gt && gt->kind == IRON_TYPE_VIEW) continue;     /* (a record alone, #3688) */
             /* (the object behind a handle or a pointer the place names) */
             if (gt && gt->kind == IRON_TYPE_RC && gt->rc.inner) gt = gt->rc.inner;
             else if (gt && gt->kind == IRON_TYPE_PTR && gt->ptr.pointee) gt = gt->ptr.pointee;

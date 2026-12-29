@@ -8681,7 +8681,10 @@ keeps an operand that is in use by value, in every mode:
   read when the round began, and for a view of an array in the variable of
   another loop, which stands for the array in the element of that loop. A
   lambda or a task that captured the variable and lends it to a call lends
-  the same element. A
+  the same element. An object declared `nocopy` that is lent out of a view
+  of an array in the variable stands for the one in the element too, and
+  so does each element of such a view that is given to a call, where a
+  change of their order counts as well. A
   `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as

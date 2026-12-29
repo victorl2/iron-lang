@@ -39,7 +39,10 @@ different, a call on a part of an interface value that may replace the value
 (#3447, "A call on a part of an interface value that may replace the value"
 below). Calls the compiler
 inserts are edges too. `to_string()` of an interpolation and a deferred
-call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
+call are nodes of the tree. For an interpolated `T?` the type checker writes
+the same call and marks it (`receiver_is_optional`): the receiver has the type
+`T`, as after a null check, so a rule reads the call of a plain value (#3686,
+`tests/integration/optional_text_matrix.py`). `drop`, `copy`, and `hash` and `equals` of a
 Map or Set key have no node: a unit gets one edge to each such block of
 every type one of its expressions has (`type_units`, through fields,
 elements, payloads and `shared` and `weak` handles, not through a pointer:
@@ -11991,9 +11994,7 @@ the variable of a loop (`alloc_lifted_capture`), which `operand_is_loop_copy`
 asks. Not for a variable that was narrowed before it was captured: that
 capture is a read of the element in the list, so the function sees the change.
 A function that itself replaces the element goes on with the copy, which the
-round keeps, as in a loop over an array. Left: an object lent through a view
-of an array in the variable, with or without a lambda (#3688).
-
+round keeps, as in a loop over an array.
 An element `xs[i]` of a list of a type that some list of the program keeps in
 columns, lent as it is, had no record at all: only the guard against a release
 was taken, member by member. The record is taken there too
@@ -12011,6 +12012,38 @@ Fixtures: `operand_kept/changed_captured_*`,
 `tests/unit/test_runtime_match_hold.c`, and the programs of
 `lent_nocopy_matrix.py` whose name ends in `lambda`, `nested`, `task` or
 `loop`.
+
+**An object declared `nocopy` read through a view of such an array (#3688).**
+`operand_is_loop_copy` goes by the variable an operand names. `v[0]` names a
+view, which may read the loop's copy or the element itself, and only the
+address tells, when the code runs. So the guard of an operand that is an
+element of a view, or a part of one in its bytes, is marked `call.of_view`
+(`operand_may_be_loop_copy`), and what `of_loop_copy` records is recorded under
+`IRON_LENT_IN_ROUND(element, size)` (`iron_lent_in_round`): the bytes lie in
+the variable of a round that has said what it stands for. `IRON_LENT_GUARD_OF_VIEW`
+then moves the record to the element. Anywhere else nothing is recorded, and
+the callee sees the change. The variable of a loop over a list of interface
+values does not count: it follows what a method changes in its element
+(`iron_round_hold`).
+
+A view that is itself given to a function, a method or a function value gets a
+`$lent_guard(view, key)` with a record and no guard (`note_lent_view`,
+`emit_lent_view_record`), under the same question for all its bytes: the
+objects declared `nocopy` in each of its elements, and the order of the
+elements (`iron_lent_copy_guard_view`). The bytes of a view are not those of
+the array, so an array whose elements move is known by the size of its
+elements, which `IRON_LENT_REARRANGE_CHECK` is given; one around it moves them
+as a whole. The callee may read any element, so a change of each one stops, as
+for an array given by value. An object that is replaced ends its record: the
+loop keeps the old one, which the view goes on showing. `prune_iter_pins`
+takes both out where nothing the call reaches writes a place that is not its
+own; what a view reads has no slot, so every store counts.
+
+Fixtures: `operand_kept/changed_nocopy_*view*`,
+`changed_view_of_loop_variable_given*`, `kept_lent_view_of_loop_variable`,
+`test_view_in_the_variable_of_a_round` in
+`tests/unit/test_runtime_match_hold.c`, and the kinds `view*` of
+`lent_nocopy_matrix.py`.
 
 Fixtures of #3105: `operand_kept/changed_view_*`, `kept_lent_view_loop_variable_gone`,
 `borrow_accept/for_view_lent_nocopy_near_misses.iron`, `test_track_of_*` in
@@ -12040,10 +12073,10 @@ Fixtures: `operand_kept/changed_array_*`,
 `kept_lent_array_loop_variable_gone`,
 `borrow_accept/for_array_lent_nocopy_near_misses.iron`, `test_track_*` in
 `tests/unit/test_runtime_match_hold.c`, and
-`tests/integration/for_round/lent_nocopy_matrix.py` (85,838 programs: how
+`tests/integration/for_round/lent_nocopy_matrix.py` (117,722 programs: how
 the object lies in what is lent, by what is looped over and where that is,
 what the round did to the array before the call and what is changed under
-it; the suite runs every 211th).
+it; the suite runs every 293rd).
 
 **The gate** (`tests/integration/take_place`, `test_take_place_gate`):
 each case is one program written three ways, `P.take()`, `P = null` and

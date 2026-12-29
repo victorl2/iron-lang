@@ -1184,6 +1184,12 @@ typedef struct {
     bool               is_memberwise : 1;
     bool               is_builtin_len : 1;  /* list or hash container length, without user code */
     bool               is_task_take : 1;  /* consumes a Task[T] ticket */
+    /* The `to_string()` call typecheck.c writes for an interpolated `T?` of
+     * an object (#451, #3686). The receiver is typed `T`, as a null check
+     * would leave it, so every rule reads the call of a plain value; its
+     * value is the `T?`. hir_lower.c gives "null" when there is none, and
+     * the call runs only when there is one. */
+    bool               receiver_is_optional : 1;
     /* `x.copy()` on a type that is copied implicitly (#1846): the value
      * itself, copied by whatever receives it as naming `x` would be. */
     bool               is_value_copy : 1;

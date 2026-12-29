@@ -521,6 +521,13 @@ struct IronLIR_Instr {
             /* With `of_loop_copy`: only that record is made, and releasing
              * the object where the element is stops nothing. */
             bool            records_only;
+            /* On a `$lent_guard` (#3688): the operand is an element of a
+             * view or a part of it in its bytes, lent where it lies, or
+             * (the place is of a view type) the view itself. It is the
+             * loop's copy when the view is of an array in the variable of
+             * a loop, which the address says when the code runs: what
+             * `of_loop_copy` records is recorded then, and only then. */
+            bool            of_view;
             /* The receiver is a `shared` handle to an interface value (an
              * Iron_I * in C) and the callee, the interface's dispatcher,
              * takes the value: the emitter passes `(*args[0])` (#1202). */
