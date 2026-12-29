@@ -84,8 +84,8 @@ The subset is chosen for what it covers per second:
   (`test_stdlib_imports`, `test_stdlib_private`, `test_enum_visibility`,
   `test_reflection_visibility`), library stubs, packages and the command
   line;
-- the part of the Windows job that costs seconds (`test_windows_syntax`,
-  `test_fixture_tmp_paths`; see below).
+- the part of the Windows job that costs seconds (`test_fixture_tmp_paths`,
+  `test_node_import_paths`; see below).
 
 No absolute instruction budget is in it. `test_diagnostic_budget` was, and
 on 2026-12-24 main itself was over its 150 million instructions by the
@@ -105,7 +105,10 @@ programs; and #1901 made file operations return a `Result`, which showed
 that two run fixtures had always failed to write under `/tmp` on Windows.
 The Windows job takes most of an hour and nobody waits for it.
 
-Three tests of the subset now find these kinds on Linux:
+Three tests find these kinds on Linux. The second and the third are in the
+subset. The first was, until 2026-12-29: it takes all four processors for 40
+to 57 s, and the full suite runs it before anything is merged (#3775). Run it
+yourself after a change to C code that Windows builds.
 
 - `test_windows_syntax` (`scripts/ci/windows_syntax.py`) configures the
   tree for Windows with the MinGW-w64 cross compiler, which makes CMake
@@ -114,8 +117,8 @@ Three tests of the subset now find these kinds on Linux:
   built. It is skipped
   without the cross compiler (`apt install mingw-w64`), and a skipped
   test checks nothing: read the skipped lines of the report.
-  `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure; the
-  pull request check must install `mingw-w64` and set it. MinGW-w64 is not
+  `IRON_REQUIRE_WINDOWS_SYNTAX=1` makes a missing compiler a failure.
+  MinGW-w64 is not
   the Windows SDK the real build uses, and `src/util/os.h` leaves three
   declarations to MinGW-w64 that it makes itself for the SDK. Two kinds of
   difference the test finds for itself.
@@ -419,9 +422,8 @@ The three it misses, and the kinds they stand for:
   accepted programs of the borrow rule (#1580): only the whole-corpus
   borrow run (`test_borrow_corpus`, over a minute) checks it.
 
-The share depends on the sample: with every fourth fixture it was 34 of 40,
-with the whole corpus 38 of 40. It has held every third since #3775, which
-was not measured this way; the merge train runs every fixture. This measures whether a bug of the kind
+The share depends on the sample: with every fourth fixture, as now, it was 34
+of 40, with the whole corpus 38 of 40. This measures whether a bug of the kind
 that was fixed would be seen if it came back, since the tests that show it
 were written with the fix; a new bug that no test describes yet is caught
 by neither the subset nor the full suite.
