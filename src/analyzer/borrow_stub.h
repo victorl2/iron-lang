@@ -103,7 +103,12 @@
  * captured `heap` value has `heap` in its name. One without parameters
  * stands for a closure whose types a consumer cannot name. That one, and a
  * stub of an older format that names a function type, say that a function
- * value may reach anything. */
+ * value may reach anything.
+ *
+ * A summary that says that a function runs what it does not name
+ * (`calls-unfollowed`) and reads a private global may run what the global
+ * holds: `func __iron_changes_held_<global>(_0: [func(Int) -> Void])` gives
+ * the type of each such global that holds a function. */
 #ifndef IRON_BORROW_STUB_H
 #define IRON_BORROW_STUB_H
 
@@ -129,6 +134,11 @@ typedef enum { IRON_STUB_NO_CLOSURE, IRON_STUB_ONE_CLOSURE, IRON_STUB_ANY_CLOSUR
 Iron_StubClosure iron_borrow_stub_closure(const Iron_Node *d);
 /* The type of capture `i` of such a function; `*var`: the closure captured a
  * `var`, `*heap`: a `heap` value. */
+/* What a private global `name` of a library may hold a function in: the type
+ * into `*out` (one for each library that has such a global: `at` is where
+ * the search starts, and the next start is returned, -1 at the end). `*out`
+ * is NULL when the stub cannot say. */
+int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const struct Iron_Type **out);
 const struct Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, bool *heap);
 
 

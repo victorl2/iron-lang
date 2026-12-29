@@ -1456,7 +1456,10 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
         /* What a library's closures capture (iron_loan_rc_local_call). */
         Iron_StubClosure closure = iron_borrow_stub_closure(d);
         if (closure != IRON_STUB_NO_CLOSURE) k->library_blocks = mix(k->library_blocks, 0xc105 + (uint64_t)closure);
-        for (int p = 0; closure == IRON_STUB_ONE_CLOSURE && p < ((const Iron_FuncDecl *)d)->param_count; p++)
+        bool stated = closure == IRON_STUB_ONE_CLOSURE ||
+                      (d->kind == IRON_NODE_FUNC_DECL &&
+                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
+        for (int p = 0; stated && p < ((const Iron_FuncDecl *)d)->param_count; p++)
             k->library_blocks = mix(k->library_blocks,
                                     type_sig(k, ((const Iron_Param *)((const Iron_FuncDecl *)d)->params[p])->resolved_type, 0));
     }

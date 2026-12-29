@@ -2089,12 +2089,19 @@ static bool hidden_any_visit(Iron_Visitor *v, Iron_Node *n) {
     return true;
 }
 
-static void hidden_any_build(const Iron_Program *program) {
+static bool hidden_any_wanted(const Iron_Program *program) {
     int total = program->decl_count + program->prelude_decl_count;
-    for (int i = 0; i < total && !g_hidden_any_on; i++)
-        g_hidden_any_on = iron_borrow_stub_closure(program->decls[i]) == IRON_STUB_ANY_CLOSURE;
+    for (int i = 0; i < total; i++)
+        if (iron_borrow_stub_closure(program->decls[i]) == IRON_STUB_ANY_CLOSURE) return true;
+    return false;
+}
+
+/* Every object of the program. */
+static void hidden_any_fill(const Iron_Program *program) {
+    if (!program || arrlen(g_hidden_any.types)) return;
+    int total = program->decl_count + program->prelude_decl_count;
     Iron_Visitor v = { NULL, hidden_any_visit, NULL };
-    for (int i = 0; g_hidden_any_on && i < total; i++) {
+    for (int i = 0; i < total; i++) {
         Iron_Node *d = program->decls[i];
         if (d && d->kind == IRON_NODE_OBJECT_DECL && !in_types(g_hidden_any.types, d))
             arrput(g_hidden_any.types, (const void *)d);
@@ -2145,7 +2152,8 @@ static void hidden_build(const Iron_Program *program) {
      * from one lock for all: a value that holds another such value has the
      * lock of that one, and since a value is made of finite parts, `one`
      * stands until a part of some implementor shows two. */
-    hidden_any_build(program);
+    g_hidden_any_on = hidden_any_wanted(program);
+    if (g_hidden_any_on) hidden_any_fill(program);
     const Iron_Node **sources = hidden_sources(program);
     for (int stage = HIDDEN_OPEN; stage <= HIDDEN_COUNT; stage++)
         while (hidden_pass(sources, stage)) {}
@@ -3189,6 +3197,28 @@ static void functions_reach(const Iron_Type *t, const void ***out, const void **
     }
 }
 
+/* The same of a global a library's stub names and does not declare: the stub
+ * gives its type when it holds a function (#3712). One of an older format
+ * does not, and the function may reach anything. */
+static void private_global_reach(const char *name, const void ***out, const void ***seen) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    const Iron_Type *t = NULL;
+    bool any = false;
+    for (int at = 0; (at = iron_borrow_stub_held(program, name, at, &t)) >= 0;) {
+        if (t) functions_reach(t, out, seen, 0);
+        else any = true;
+    }
+    for (int i = 0; program && !any && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        any = d && d->span.filename && iron_borrow_is_library_stub(d->span.filename) &&
+              iron_stub_borrow_version(d->span.filename) != IRON_STUB_BORROW_VERSION;
+    }
+    if (!any) return;
+    hidden_any_fill(program);
+    for (ptrdiff_t i = 0; i < arrlen(g_hidden_any.types); i++)
+        if (!in_types(*out, g_hidden_any.types[i])) arrput(*out, g_hidden_any.types[i]);
+}
+
 /* A callee that runs a function value nothing names may have it from a
  * global it reads, a list of handlers say: the function reaches what it
  * captured where it was made (#3673). */
@@ -3200,6 +3230,7 @@ static void global_function_accesses(const Ctx *c, const Iron_Node *call, CallAc
     for (int i = 0; i < s->read_global_count; i++)
         if (s->read_globals[i].decl)
             functions_reach(global_type(s->read_globals[i].decl, s->read_globals[i].name), &types, &seen, 0);
+        else private_global_reach(s->read_globals[i].name, &types, &seen);
     for (ptrdiff_t i = 0; i < arrlen(types); i++)
         arrput(*out, ((CallAccess){ .type = types[i] }));
     arrfree(types);

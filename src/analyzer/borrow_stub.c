@@ -114,6 +114,22 @@ const Iron_Type *iron_borrow_stub_capture(const Iron_Node *d, int i, bool *var, 
     return p->resolved_type;
 }
 
+int iron_borrow_stub_held(const Iron_Program *program, const char *name, int at, const Iron_Type **out) {
+    static const size_t len = sizeof(IRON_STUB_HELD) - 1;
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
+    for (int i = at; name && i < total; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_FuncDecl *fd = d && d->kind == IRON_NODE_FUNC_DECL ? (const Iron_FuncDecl *)d : NULL;
+        if (!fd || !fd->name || strncmp(fd->name, IRON_STUB_HELD, len) != 0 || strcmp(fd->name + len, name) != 0 ||
+            !iron_origin_is_stub_changes_types(d->span.filename, fd->name))
+            continue;
+        const Iron_Type *t = fd->param_count == 1 && fd->params[0] ? ((const Iron_Param *)fd->params[0])->resolved_type : NULL;
+        *out = t && t->kind != IRON_TYPE_ERROR ? t : NULL;
+        return i + 1;
+    }
+    return -1;
+}
+
 /* ── Reading ─────────────────────────────────────────────────────────────── */
 
 static const Iron_Directive *decl_directives(const Iron_Node *d, int *count) {
@@ -732,6 +748,20 @@ static void closures_write(StubWriter *w, const Iron_Program *program, FILE *out
         fprintf(out, "_%d(%s) {\n}\n\n", (int)i, i < arrlen(k.seen) ? k.seen[i] : "");
     }
     arrfree(k.seen);
+    for (int i = 0; i < program->decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        const Iron_ValDecl *vd = d && d->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)d : NULL;
+        const Iron_VarDecl *rd = d && d->kind == IRON_NODE_VAR_DECL ? (const Iron_VarDecl *)d : NULL;
+        if ((!vd && !rd) || (vd ? vd->is_pub : rd->is_pub)) continue;
+        if (d->span.filename && iron_borrow_is_library_stub(d->span.filename)) continue;
+        for (int b = 0; b < (vd && vd->binding_count ? vd->binding_count : 1); b++) {
+            const char *name = rd ? rd->name : vd->binding_count ? vd->binding_names[b] : vd->name;
+            const Iron_Type *t = name ? iron_borrow_type_of_global(d, name) : NULL;
+            if (!name || (t && !iron_borrow_type_holds_function(t))) continue;
+            const char *text = t ? iron_borrow_operand_type_text(t, &w->arena) : NULL;
+            fprintf(out, "func %s%s(%s%s) {\n}\n\n", IRON_STUB_HELD, name, text ? "_0: " : "", text ? text : "");
+        }
+    }
 }
 
 /* What the `drop` and `copy` blocks of the library change, as the line of

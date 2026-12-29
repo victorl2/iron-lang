@@ -3781,6 +3781,14 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_task_objects OK"
         TIMEOUT 300
     )
+    # What a closure made inside a library reaches, by the kind of value it
+    # captured, the way it leaves the library and its use beside a task (#3712).
+    add_test(
+        NAME test_stub_closure_matrix
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/stub_closure_matrix.py
+                $<TARGET_FILE_DIR:iron> -j 4
+    )
+    set_tests_properties(test_stub_closure_matrix PROPERTIES TIMEOUT 600)
     # A library function that runs the function it is given, read from its
     # stub by the rule on loops (#1723).
     add_test(
