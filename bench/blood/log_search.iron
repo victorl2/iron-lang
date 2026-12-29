@@ -5,13 +5,12 @@
 --        log_search slow <file>           the lines of services 00 to 15 that
 --                                         took 800 ms or more, as
 --          `rg 'svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}' <file>` prints them
---
--- The standard library has no regular expressions, so the second search is
--- written out for its one pattern.
 import filehandle
 import io
 import os
+import regex
 
+val SLOW = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]\{2}"
 val CHUNK = 256 * 1024
 
 -- The first position at or after `from` where `needle` starts, or -1.
@@ -79,40 +78,22 @@ func count_lines(data: Bytes, needle: Bytes) -> Int {
     return count
 }
 
-func digit(data: Bytes, at: Int) -> Bool {
-    return at < data.len() and data[at] >= 48 and data[at] <= 57
+-- Where the line that holds position `at` starts, if that is after `from`.
+func line_start(data: Bytes, from: Int, at: Int) -> Int {
+    var i = at
+    while i > from and data[i - 1] != 10 { i -= 1 }
+    return i
 }
 
--- Whether the rest of a line has ms=[89][0-9]{2}.
-func slow_rest(rest: Bytes) -> Bool {
-    var ms = find(rest, "ms=", 0)
-    while ms >= 0 {
-        if digit(rest, ms + 3) and rest[ms + 3] >= 56 and digit(rest, ms + 4) and digit(rest, ms + 5) {
-            return true
-        }
-        ms = find(rest, "ms=", ms + 1)
-    }
-    return false
-}
-
--- Adds the lines that match svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}. Goes from
--- one "svc-" to the next and looks at a line only where the number fits.
-func slow_lines(data: Bytes, var out: StringBuilder) {
-    var svc = find(data, "svc-", 0)
-    while svc >= 0 {
-        val n = svc + 4
-        var next = n
-        if digit(data, n) and digit(data, n + 1) and
-           (data[n] == 48 or (data[n] == 49 and data[n + 1] <= 53)) {
-            next = next_line(data, n + 2)
-            if slow_rest(data.slice(n + 2, next)) {
-                var start = svc
-                while start > 0 and data[start - 1] != 10 { start -= 1 }
-                out.push_bytes(data.slice(start, next))
-                if data[next - 1] != 10 { out.push_byte(10) }
-            }
-        }
-        svc = find(data, "svc-", next)
+func slow_lines(data: Bytes, slow: Regex, var out: StringBuilder) {
+    var next = 0
+    while next < data.len() {
+        val found = slow.find_from(data, next)
+        if found == null { return }
+        val start = line_start(data, next, found.start)
+        next = next_line(data, found.end)
+        out.push_bytes(data.slice(start, next))
+        if data[next - 1] != 10 { out.push_byte(10) }
     }
 }
 
@@ -155,9 +136,10 @@ func main(args: [String]) {
         return
     }
     if args.len() == 2 and args[0] == "slow" {
+        val slow = Regex.compile(SLOW).expect("the pattern is valid")
         each_chunk(args[1], func(lines: Bytes) {
             var out = StringBuilder()
-            slow_lines(lines, out)
+            slow_lines(lines, slow, out)
             IO.write_stdout(out.finish()).expect("the output can be written")
         }).expect("the file can be read")
         return
