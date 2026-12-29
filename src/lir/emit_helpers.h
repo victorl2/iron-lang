@@ -738,6 +738,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
  *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
  *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
  *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
+ *   - Iron_Channel_<T>_close(Iron_Channel*)  no more items
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 

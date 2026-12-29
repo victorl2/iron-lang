@@ -1569,7 +1569,8 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
 
     /* send moves the value into a slot of the ring and recv moves it out.
      * `_new` is a macro, so that the runtime is told the Iron line of the
-     * `Channel[T](capacity)` whose capacity it refuses. */
+     * `Channel[T](capacity)` whose capacity it refuses, and so are the two
+     * for the line of a call on a closed channel (#3611). */
     /* (declared for the drop of an item that holds a channel of its own
      * type, which comes first) */
     iron_strbuf_appendf(&ctx->struct_bodies,
@@ -1589,18 +1590,22 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "/* Phase 33 STDLIB-08: Channel[%s] per-T glue */\n"
         "#define Iron_Channel_%s_new(capacity) Iron_channel_create_of((capacity), sizeof(%s))\n"
-        "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value) {\n"
-        "    Iron_channel_put(*ch, &value);\n"
+        "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value, const char *sf, int sl) {\n"
+        "    if (!Iron_channel_put(*ch, &value)) iron_panic_channel_closed(sf, sl, true);\n"
         "}\n"
-        "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch) {\n"
+        "#define Iron_Channel_%s_send(...) (Iron_Channel_%s_send)(__VA_ARGS__, IRON_SITE)\n"
+        "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch, const char *sf, int sl) {\n"
         "    %s out;\n"
-        "    Iron_channel_take(*ch, &out);\n"
+        "    if (!Iron_channel_take(*ch, &out)) iron_panic_channel_closed(sf, sl, false);\n"
         "    return out;\n"
-        "}\n",
+        "}\n"
+        "#define Iron_Channel_%s_recv(ch) (Iron_Channel_%s_recv)((ch), IRON_SITE)\n"
+        "#define Iron_Channel_%s_close(ch) Iron_channel_close(*(ch))\n",
         /* comment */ elem_c,
         /* _new */    esc, elem_c,
-        /* _send */   esc, elem_c,
-        /* _recv */   elem_c, esc, elem_c);
+        /* _send */   esc, elem_c, esc, esc,
+        /* _recv */   elem_c, esc, elem_c, esc, esc,
+        /* _close */  esc);
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
@@ -1618,19 +1623,20 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     }
 }
 
-/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348), written the
- * first time a program calls one: the optional's C type may exist nowhere
- * else in it. An item that was not sent is dropped here. */
-static void emit_ensure_channel_or_stop(EmitCtx *ctx, const Iron_Type *elem_type, bool send) {
+/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348) and `next`
+ * (#3611), written the first time a program calls one: the optional's C type
+ * may exist nowhere else in it. An item that was not sent is dropped here. */
+static void emit_ensure_channel_call(EmitCtx *ctx, const Iron_Type *elem_type, const char *call) {
+    bool send = strcmp(call, "send_or_stop") == 0;
     const char *elem_c = emit_type_to_c(elem_type, ctx);
     const char *esc = emit_elem_c_escaped(ctx, elem_type);
     if (!elem_c || !esc) return;
     char key[512];
-    snprintf(key, sizeof(key), "%s %s_or_stop", esc, send ? "send" : "recv");
+    snprintf(key, sizeof(key), "%s %s", esc, call);
     for (int i = 0; i < (int)arrlen(ctx->emitted_channels); i++)
         if (strcmp(ctx->emitted_channels[i], key) == 0) return;
     char *kept = iron_arena_strdup(ctx->arena, key, strlen(key));
-    if (!kept) iron_oom_abort("emit_helpers.c:emit_ensure_channel_or_stop");
+    if (!kept) iron_oom_abort("emit_helpers.c:emit_ensure_channel_call");
     arrput(ctx->emitted_channels, kept);
 
     if (send) {
@@ -1647,13 +1653,14 @@ static void emit_ensure_channel_or_stop(EmitCtx *ctx, const Iron_Type *elem_type
     emit_ensure_optional(ctx, elem_type);
     const char *opt_c = emit_optional_struct_name(elem_type, ctx);
     iron_strbuf_appendf(&ctx->lifted_funcs,
-        "static %s Iron_Channel_%s_recv_or_stop(Iron_Channel *const *ch) {\n"
+        "static %s Iron_Channel_%s_%s(Iron_Channel *const *ch) {\n"
         "    %s out;\n"
         "    iron_mem_set(&out, 0, sizeof out);\n"
-        "    out.has_value = Iron_channel_recv_or_stop(*ch, &out.value);\n"
+        "    out.has_value = %s(*ch, &out.value);\n"
         "    return out;\n"
         "}\n\n",
-        opt_c, esc, opt_c);
+        opt_c, esc, call, opt_c,
+        strcmp(call, "next") == 0 ? "Iron_channel_next" : "Iron_channel_recv_or_stop");
 }
 
 void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1811,8 +1818,9 @@ void emit_resolve_resource_calls(EmitCtx *ctx) {
             else if (strncmp(fmt, "Iron_Mutex", 10) == 0) emit_ensure_mutex(ctx, et);
             else if (strncmp(fmt, "Iron_Channel", 12) == 0) {
                 emit_ensure_channel(ctx, et);
-                if (strstr(fmt, "_or_stop"))
-                    emit_ensure_channel_or_stop(ctx, et, strstr(fmt, "_send_") != NULL);
+                const char *call = fmt + strlen("Iron_Channel_%s_");
+                if (strcmp(call, "next") == 0 || strstr(call, "_or_stop"))
+                    emit_ensure_channel_call(ctx, et, call);
             }
             else emit_ensure_rwlock(ctx, et);
             const char *esc = emit_elem_c_escaped(ctx, et);
