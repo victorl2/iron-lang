@@ -4104,8 +4104,10 @@ stores somewhere (`turn_stored`): it is refused only when one of those
 reaches the element. A closure that runs a parameter of the function
 around it holds what that was given (`turn_param_held`). `E0380` often
 says the same of a global that a called function reads, but nothing here
-leaves a pair to it: the thread rule is silent for a loop with a lock or a
-call it cannot see through (`ordered`, #3811).
+leaves a pair to it: the thread rule knows the global that is read and not
+which part of it, so for a read it is silent in a loop with a lock, a method
+called through an interface or a call it cannot see through (`quiet` in
+`turn_globals`). A write of the global is judged at its place (#3811).
 
 **Two handles to one type** may hold one object (`turn_may_be_one`)
 unless one of them is sole: a local or a global that is only given new
