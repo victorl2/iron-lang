@@ -285,6 +285,16 @@ An instance the consumer makes of a generic object of the library loses the
 library's interfaces when it is made (`drop_library_interfaces` in
 `generics.c`), so it is in no union and has no tag.
 
+A library stub normally carries only the template. A concrete instance
+the library made can still be needed for an interface's set of tags or
+for the type of an inferred global. The printer follows those references
+as it does for private types and marks a retained declaration with
+`//iron:instance`. Only a stub can set this marker. When the consumer
+asks for that instance, `materialize_one` reuses the declaration in the
+same stub. Other instances are built in the consumer. Their functions
+and methods have internal linkage there, even when the archive also
+instantiated them (#1694).
+
 The same holds for what a value of a library type runs without a call
 being written (#1611). The stub of an object declares, with empty bodies,
 every `init` (one without `pub` too, which a consumer may not call:

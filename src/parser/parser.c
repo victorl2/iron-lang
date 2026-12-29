@@ -436,6 +436,13 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         /* The span takes the file of the node (stdlib prepend, markers). */
         if (n->span.filename) sp.filename = n->span.filename;
         char msg[256];
+        /* A concrete implementor or global type the archive must describe
+         * alongside the template. Only generated stubs have this marker. */
+        if (vl == 8 && memcmp(v, "instance", 8) == 0 && !dirs[i].trailing &&
+            n->kind == IRON_NODE_OBJECT_DECL && iron_origin_is_library_stub(sp.filename)) {
+            ((Iron_ObjectDecl *)n)->is_generic_instance = true;
+            continue;
+        }
         if (vl == 7 && memcmp(v, "fusible", 7) == 0) {
             if (!dirs[i].trailing && n->kind == IRON_NODE_FUNC_DECL) {
                 ((Iron_FuncDecl *)n)->is_fusible = true;
@@ -1232,7 +1239,7 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
         ann->layout_hint       = IRON_LAYOUT_HINT_NONE;
         ann->is_unordered      = false;
 
-        /* element type: either func(...) -> R or a named type */
+        /* Parse the element before the array's layout, size and optional '?'. */
         if (iron_check(p, IRON_TOK_FUNC) || iron_check(p, IRON_TOK_THREADSAFE)) {
             /* Parse func type as array element: [func(T) -> R] */
             Iron_Node *elem = iron_parse_type_annotation(p);
@@ -1249,8 +1256,8 @@ static Iron_Node *iron_parse_type_annotation_impl(Iron_Parser *p) {
             }
         } else if (iron_check(p, IRON_TOK_SHARED) || iron_check(p, IRON_TOK_WEAK) ||
                    iron_check(p, IRON_TOK_LBRACKET) || iron_check(p, IRON_TOK_STAR) ||
-                   iron_check(p, IRON_TOK_LPAREN)) {
-            /* Element with its own structure: [shared T], [[Int]], [*T], [(A, B)] */
+                   iron_check(p, IRON_TOK_QUESTION) || iron_check(p, IRON_TOK_LPAREN)) {
+            /* Keep the leading '?' of [?*T] on the pointer, even in [?*T]?. */
             ann->array_elem_ann = iron_parse_type_annotation(p);
             ann->name = NULL;
         } else if (!iron_check(p, IRON_TOK_IDENTIFIER)) {

@@ -895,6 +895,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     h = mix_str(h, s->unfollowed_call ? s->unfollowed_call : "");
+    h = mix_str(h, s->unfollowed_field ? s->unfollowed_field : "");
     for (int i = 0; i < s->param_count; i++) {
         const Iron_BorrowParamSummary *p = &s->params[i];
         h = mix_str(h, p->name);
