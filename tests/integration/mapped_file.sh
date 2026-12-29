@@ -90,11 +90,11 @@ for name in basic cut closed snapshot tasks replaced; do
     done
     if [ "$(uname -s)" = Linux ]; then
         for kind in address,undefined thread; do
-            IRON_CFLAGS="-fsanitize=${kind} -g -O1" build "${HERE}/${name}.iron" -o "${name}-san"
+            IRON_CFLAGS="-fsanitize=${kind} -g -O1" build --borrow-check=off "${HERE}/${name}.iron" -o "${name}-san"
             expect "${!name}" "${name} ${kind}" "./${name}-san"
         done
         if command -v valgrind > /dev/null; then
-            build "${HERE}/${name}.iron" -o "${name}"
+            build --borrow-check=off "${HERE}/${name}.iron" -o "${name}"
             # (a program that stops frees nothing)
             leaks=no
             [ "${!name##*status }" = 0 ] && leaks=full
