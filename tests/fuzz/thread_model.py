@@ -1562,11 +1562,17 @@ def _turn_checked_verdict(prog, lines):
     return judge(prog.body, False)
 
 
-def turn_ordered(prog, loop):
-    """Could a lock order the turns of LOOP, as a default build asks
-    (manual 6.9.8)? Its body, or a function it runs, names a global that is
-    or may hold a lock; or it names a value from outside the loop that may
-    hold one. A lock the turn makes orders nothing."""
+# The declarations whose value is a lock with a guard: it is let go where the
+# guard ends.
+TURN_SCOPED = ('mutex', 'mutexof', 'mutexh', 'rwlock')
+
+
+def turn_locks(prog, loop):
+    """What of LOOP may be a lock (manual 6.9.8), by the id of its
+    statement: 'scoped', a lock that is let go where its guard ends, or
+    'hand', what may be a lock made by hand, held from there on: a channel,
+    an atomic, a wait for another task, or a value that may hold one of
+    these. A lock the turn makes orders nothing."""
     kinds = {}
     for s in _walk(prog.body):
         if s[0] == 'decl':
@@ -1576,34 +1582,83 @@ def turn_ordered(prog, loop):
     inside = {s[2] for s in _walk(loop[1]) if s[0] == 'decl'}
     inside |= {s[1] for s in _walk(loop[1]) if s[0] in ('spawn', 'spawnr') and s[1]}
     inside |= {s[2] for s in _walk(loop[1]) if s[0] in ('awaitr', 'turnlock')}
+    global_kinds = prog.global_kinds() if prog.globals else {}
 
-    def lockish(name):
+    def of_name(name):
         if name is None or name in inside:
-            return False
+            return None
         kind = kinds.get(name)
-        return kind is None or kind in TURN_LOCKISH or hides(kind)
+        if kind in TURN_SCOPED:
+            return 'scoped'
+        return 'hand' if kind is None or kind in TURN_LOCKISH or hides(kind) else None
 
-    for s in _walk(loop[1]):
+    def of(s):
         k = s[0]
-        if k == 'tg' and s[1] in ('locked', 'lockhere'):
-            return True
-        if k == 'acc' and (s[1].startswith('g:') or hides(s[1]) or lockish(s[2])):
-            return True
-        if k == 'decl' and (hides(s[1]) or lockish(s[3])):
-            return True
-        if k in ('turnlock', 'set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
-            return True
+        if k == 'tg':
+            return 'scoped' if s[1] in ('locked', 'lockhere') else None
+        if k == 'acc' and s[1].startswith('g:'):
+            return 'scoped' if global_kinds.get(s[2]) == 'lock' else 'hand'
+        if k == 'acc':
+            return 'hand' if hides(s[1]) else of_name(s[2])
+        if k == 'decl':
+            return 'hand' if hides(s[1]) else of_name(s[3])
+        if k == 'turnlock':
+            return 'scoped'
+        if k in ('set', 'wait', 'send', 'sendh', 'sendn', 'sendk', 'recv', 'drain'):
+            return 'hand'
         if k in ('await', 'awaitr') and s[1] not in inside:
-            return True
-    return False
+            return 'hand'
+        return None
+    return {id(s): of(s) for s in _walk(loop[1]) if of(s)}
+
+
+def turn_ordered_at(prog, loop, use):
+    """Could a lock order the turns of LOOP at the `tg` statement USE, as a
+    build without the checker asks (manual 6.9.8, #3811)? A guard is held
+    there; or what may be a lock made by hand came before it; or only some
+    turns come there and a lock may have chosen them; or it runs at a time
+    the place does not show, and the body uses a lock at all."""
+    if use[1] in ('locked', 'lockhere') or (loop[1] and loop[1][0][0] == 'turnlock'):
+        return True
+    locks = turn_locks(prog, loop)
+    by_hand = 'hand' in locks.values()
+    # A `drop` block, and a function that is only named.
+    if use[1] in ('drop', 'val', 'arg') and locks:
+        return True
+    # What a turn may only read, a lock made by hand anywhere may keep apart.
+    if use[3] == 'r' and by_hand:
+        return True
+    met = set()
+
+    def go(stmts, some):
+        """The answer at USE in STMTS; None when it is not there."""
+        for s in stmts:
+            if s is use:
+                return 'hand' in met or (some and (bool(met) or by_hand))
+            if id(s) in locks:
+                met.add(locks[id(s)])
+            if s[0] in ('spawn', 'spawnr'):
+                got = go(s[2], some)
+            elif s[0] in ('loop', 'if0', 'pfor', 'each'):
+                if s[0] != 'if0' and any(x is use for x in _walk(s[1])):
+                    # (a round before may have used it)
+                    met.update(locks[id(x)] for x in _walk(s[1]) if id(x) in locks)
+                got = go(s[1], some or s[0] == 'if0')
+            else:
+                got = None
+                some = some or s[0] == 'continue'
+            if got is not None:
+                return got
+        return None
+    return bool(go(loop[1], False))
 
 
 def turn_default_verdict(prog, lines):
     """Why a build with no marker rejects a program for what the turns of
     a parallel `for` do to a `tg` global, or None (#2325): a turn writes
-    one by name (`E0208`); or, unless a lock could order the turns, a
-    function a turn runs writes one, or reads a list whose own element the
-    turn writes (`E0380`)."""
+    one by name (`E0208`); or, where no lock could order the turns
+    (`turn_ordered_at`), a function a turn runs writes one, or reads a list
+    whose own element the turn writes (`E0380`)."""
     for loop in _walk(prog.body):
         if loop[0] != 'pfor':
             continue
@@ -1611,15 +1666,14 @@ def turn_default_verdict(prog, lines):
         for s in uses:
             if s[1] == 'name' and s[3] == 'w':
                 return f'a turn writes the global {s[2]}: line {lines.get(id(s), 0)}'
-        if turn_ordered(prog, loop):
-            continue
         for s in uses:
-            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION:
+            if s[3] == 'w' and s[1] in TURN_WRITES_BY_FUNCTION and not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs writes the global {s[2]}: '
                         f'line {lines.get(id(s), 0)}')
         own = {s[2] for s in loop[1] if s[0] == 'tg' and s[1] == 'own'}
         for s in uses:
-            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own:
+            if s[3] == 'r' and s[1] in TURN_READS_BY_FUNCTION and s[2] in own and \
+                    not turn_ordered_at(prog, loop, s):
                 return (f'a function a turn runs reads the global {s[2]}, whose own element '
                         f'the turn writes: line {lines.get(id(s), 0)}')
     return None
@@ -1627,15 +1681,16 @@ def turn_default_verdict(prog, lines):
 
 def turn_gap(prog, lines, racy):
     """Is every race of RACY (those of a default build) one between `tg`
-    uses in a parallel `for` whose turns a lock could order? Such a loop
-    stays with the checked modes."""
+    uses in a parallel `for`, one of them where a lock could order the
+    turns? Such a use stays with the checked modes."""
     at = {}
     for loop in _walk(prog.body):
-        if loop[0] == 'pfor' and turn_ordered(prog, loop):
+        if loop[0] == 'pfor':
             for s in _walk(loop[1]):
                 if s[0] == 'tg':
-                    at[lines.get(id(s), 0)] = True
-    return all(a in at and b in at for a, b, _ in racy)
+                    line = lines.get(id(s), 0)
+                    at[line] = at.get(line, False) or turn_ordered_at(prog, loop, s)
+    return all(a in at and b in at and (at[a] or at[b]) for a, b, _ in racy)
 
 
 # `--renamed` (#3788): the body of the function that writes the cell global

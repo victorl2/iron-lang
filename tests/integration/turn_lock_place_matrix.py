@@ -108,6 +108,15 @@ object Retry impl Again {
 func wait_c(r: Again) {
     if not try_gate() { r.again() }
 }
+func bump_first() -> Int {
+    bump()
+    return 1
+}
+val ROUNDS: [Int] = [1, 2]
+func bump_each() {
+    for k in ROUNDS { bump() }
+}
+func gives_bump() -> Int { return bump_first() }
 func add_in(b: shared Bank) {
     val c = b
     c.add()
@@ -230,6 +239,9 @@ RACING_BODIES = {
     "lambda": ("val fs = [three]\nval f = func() { bump() }", "val a = fs[0]()\nf()"),
     "own lock in a match": ("", "val e = Slot.Has(shared Bank())\nmatch e {\n    Slot.Has(b) -> { b.add() }\n    Slot.Free -> {}\n}"),
     "own lock given to a lambda": ("", "val f = func(b: shared Bank) { b.add() }\nf(shared Bank())"),
+    "after a lock taken by tasks of a loop": ("", "for k in range(2) {\n    val h = spawn(\"t\") {\n        log_it()\n        return 0\n    }\n    await h\n}\nbump()"),
+    "for each of a val global after a lock": ("", "log_it()\nbump_each()"),
+    "in a return after a lock": ("", "log_it()\nval r = gives_bump()"),
     "in a task after a lock": ("", "log_it()\nval h = spawn(\"t\") { bump() }\nawait h"),
     "write, then its own lock": ("", "late()"),
     "every turn, then a channel": ("val ch: Channel[Int] = Channel[Int](100000)", "send_late(ch)"),
