@@ -36,6 +36,7 @@
  * deferred block names a binding declared in that block: all E0338. */
 
 #include "analyzer/take_check.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/scope.h"
 #include "lexer/lexer.h"
 #include "analyzer/types.h"
@@ -839,7 +840,7 @@ void iron_take_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
     c.cancel = cancel_flag;
     for (int i = 0; i < program->decl_count && !tk_cancelled(&c); i++) {
         Iron_Node *decl = program->decls[i];
-        if (!decl) continue;
+        if (!decl || iron_check_reuse_skip(decl, diags)) continue;
         if (decl->kind == IRON_NODE_FUNC_DECL) check_function(&c, ((Iron_FuncDecl *)decl)->body);
         else if (decl->kind == IRON_NODE_METHOD_DECL)
             check_function(&c, ((Iron_MethodDecl *)decl)->body);
@@ -851,7 +852,9 @@ void iron_take_check(Iron_Program *program, Iron_Arena *arena, Iron_DiagList *di
     }
     Iron_Visitor unread = { .ctx = &c, .visit_node = unread_visit, .post_visit = NULL };
     for (int i = 0; i < program->decl_count && !tk_cancelled(&c); i++)
-        if (program->decls[i]) iron_ast_walk(program->decls[i], &unread);
+        if (program->decls[i] && !iron_check_reuse_skip(program->decls[i], diags))
+            iron_ast_walk(program->decls[i], &unread);
+    (void)iron_check_reuse_skip(NULL, diags);
     hmfree(c.scanned);
     hmfree(c.tracked);
     hmfree(c.reported);

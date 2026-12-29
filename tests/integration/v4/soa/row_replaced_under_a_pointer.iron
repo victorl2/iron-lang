@@ -1,0 +1,33 @@
+-- @expect-panic: stale pointer dereference
+-- #3117: a pointer into an interface value that is a field of an element of
+-- a list in columns. The element is replaced as a whole through a `var`
+-- parameter, by a function it is handed to: the pointer has ended, as it
+-- has where the list is kept in rows. The program read the new value
+-- through it.
+interface Shape {
+    func first() -> *Int
+}
+object Dot impl Shape {
+    val x: Int
+    func first() -> *Int { return self.x }
+}
+object Crate impl Shape {
+    val a: Int
+    val b: Int
+    func first() -> *Int { return self.b }
+}
+object Holder {
+    val n: Int
+    val sh: Shape
+}
+func swap_in(var h: Holder) { h = Holder(2, Crate(77, 78)) }
+func work(var h: Holder) {
+    val p = h.sh.first()
+    println("{p}")
+    swap_in(h)
+    println("{p}")
+}
+func main() {
+    var hs: [Holder, layout: soa] = [Holder(0, Dot(4)), Holder(1, Dot(5))]
+    work(hs[1])
+}
