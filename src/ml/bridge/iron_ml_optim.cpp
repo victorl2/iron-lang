@@ -519,9 +519,12 @@ IronMlStatus iron_ml_optimizer_step_closure(IronMlOptimizer *o, IronMlLossClosur
             }
             at::Tensor t = h->tensor;
             iron_ml_tensor_release(h);
+            // Before the step, so that nothing is stepped.
+            if (!t.defined()) throw ArgumentError{"the closure returned an undefined tensor as the loss"};
             return t;
         });
-        return r.defined() ? r.item<double>() : std::nan("");
+        if (!r.defined()) throw ArgumentError{"the step returned no loss"};
+        return r.item<double>();
     });
     // The closure's own error is the caller's to report; the bridge's
     // message for the exception it threw is not.

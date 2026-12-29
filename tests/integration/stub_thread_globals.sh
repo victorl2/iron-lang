@@ -117,7 +117,7 @@ both() {
         want="${stub_want}"
         [ "${side}" = stub ] || want="${source_want}"
         [ "${want}" != none ] || continue
-        for mode in "" --borrow-check=on --borrow-check=strict; do
+        for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
             if [ "${side}" = stub ]; then
                 "${IRONC}" check ${mode} --packed-source package.iron > check.log 2>&1; rc=$?
             else
@@ -125,11 +125,11 @@ both() {
             fi
             if [ "${want}" = ok ]; then
                 grep -q '^error\[E0380\]' check.log && { cat check.log; fail "${name} ${side} ${mode}: E0380"; }
-                [ -n "${mode}" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
+                [ "${mode}" != "--borrow-check=off" ] || [ "${rc}" = 0 ] || { cat check.log; fail "${name} ${side}: rejected"; }
             else
                 [ "${rc}" != 0 ] || fail "${name} ${side} ${mode}: accepted"
                 grep -q '^error\[E0380\]' check.log || { cat check.log; fail "${name} ${side} ${mode}: not E0380"; }
-                [ -n "${mode}" ] || ! grep '^error' check.log | grep -qv '^error\[E0380\]' ||
+                [ "${mode}" != "--borrow-check=off" ] || ! grep '^error' check.log | grep -qv '^error\[E0380\]' ||
                     { cat check.log; fail "${name} ${side}: another error"; }
             fi
         done

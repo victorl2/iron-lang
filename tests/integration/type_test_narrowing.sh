@@ -4,7 +4,7 @@
 #       `var` a closure captures, or a `var` parameter of interface type
 #       (in any function: the rule is read from the signature), and the
 #       block uses a field of T. Each is E0348, and nothing else, in the
-#       default mode, with --borrow-check=on and with
+#       unchecked mode, with --borrow-check=on and with
 #       --borrow-check=strict. Before, each was
 #       accepted in every mode and read the new value as the old type.
 #       The forms_*.iron fixtures (#2031) hold several cases each (the
@@ -17,7 +17,7 @@
 #       in the three modes, and each prints its expected output; under
 #       valgrind where there is one, without a memory error or a leak.
 #   type_test_narrowing/match_form/*.iron  the `match` the help of E0348
-#       names, for a rejected program: a default build accepts it and it
+#       names, for a rejected program: a build without the checker accepts it and it
 #       prints the value the arm matched; with the checker on the
 #       replacement under the arm is E0377.
 # A test of a path of fields (`if self.shape is Circle`, `if p.note != null`)
@@ -96,6 +96,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 dir="${TESTS}/integration/type_test_narrowing"
 fail() { echo "FAIL: $*"; exit 1; }
 work="$(mktemp -d)"
@@ -104,7 +107,7 @@ trap 'rm -rf "${work}"' EXIT
 rejected=0
 marked=0
 for f in "${dir}"/reject/*.iron; do
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0348\]' <<< "${out}" || { echo "${out}"; fail "no E0348 (${mode:-default}): ${f}"; }
         grep 'error\[' <<< "${out}" | grep -qv 'error\[E0348\]' &&
@@ -135,7 +138,7 @@ field_rejected=0
 for f in "${TESTS}"/integration/v4-fail/regressions/field_type_test_*.iron "${TESTS}"/integration/v4-fail/regressions/field_null_check_*.iron "${TESTS}"/integration/v4-fail/regressions/field_narrowing_*.iron; do
     want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
     [ -n "${want}" ] || fail "no expected error in ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
     done
@@ -147,7 +150,7 @@ global_rejected=0
 for f in "${TESTS}"/integration/v4-fail/regressions/global_var_null_check_*.iron; do
     want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
     [ -n "${want}" ] || fail "no expected error in ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
         grep -q "^note\[${want}\]: the null check of '[a-z]*' does not narrow it: '[a-z]*' is a global \`var\`" <<< "${out}" ||
@@ -164,10 +167,10 @@ for f in "${TESTS}"/integration/v4-fail/regressions/binding_null_check_*.iron; d
     want="$(sed -n 's/^-- @expected-error: \(E[0-9]*\).*/\1/p' "${f}" | head -1)"
     note="$(sed -n 's/^-- @expected-note: \(.*\)$/\1/p' "${f}" | head -1)"
     [ -n "${want}" ] || fail "no expected error in ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q "error\[${want}\]" <<< "${out}" || { echo "${out}"; fail "no ${want} (${mode:-default}): ${f}"; }
-        if [ -z "${mode}" ]; then
+        if [ "${mode}" = "--borrow-check=off" ]; then
             [ "$(grep -c '^error\[' <<< "${out}")" -eq 1 ] ||
                 { echo "${out}"; fail "more than one error (default): ${f}"; }
         fi
@@ -192,7 +195,7 @@ for f in "${dir}"/accept/*.iron "${dir}"/match_form/*.iron; do
             grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode}): ${f}"; }
         done
     else
-        for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+        for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
             out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
         done
     fi

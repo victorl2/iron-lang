@@ -1,0 +1,204 @@
+// A `JsonStream` ends by `finish()`, on every way out, and the result is
+// used (#3332): the marked error on each marked line and no other, in every
+// mode. What the library cannot see ended would be an error of the text that
+// nobody hears of.
+import json
+
+func never(text: String) -> Int {
+    var r = JsonReader.stream(text) // E0315
+    return r.int_or(0)
+}
+
+func at_the_end(text: String) {
+    val r = JsonReader.stream(text) // E0315
+    println("{r.peek() == JsonKind.Null}")
+}
+
+func with_limits(text: String) {
+    var r = JsonReader.stream_with_limits(text, JsonLimits(8, 100)) // E0315
+    r.skip()
+}
+
+func early_return(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text) // E0315
+    if not r.begin_array() { return Result.Ok(0) }
+    val n = r.int_or(0)
+    try r.finish()
+    return Result.Ok(n)
+}
+
+func early_break(texts: [String]) -> Result[Int, JsonError] {
+    var n = 0
+    for text in texts {
+        var r = JsonReader.stream(text) // E0315
+        n += r.int_or(0)
+        if n > 10 { break }
+        try r.finish()
+    }
+    return Result.Ok(n)
+}
+
+func early_continue(texts: [String]) -> Result[Int, JsonError] {
+    var n = 0
+    for text in texts {
+        var r = JsonReader.stream(text) // E0315
+        if r.peek() != JsonKind.Int { continue }
+        n += r.int_or(0)
+        try r.finish()
+    }
+    return Result.Ok(n)
+}
+
+func check(n: Int) -> Result[Void, JsonError] {
+    if n > 3 { return Result.Err(JsonError.TooDeep(n, JsonPosition(0, 1, 1))) }
+    return Result.Ok()
+}
+
+func early_try(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text) // E0315
+    val n = r.int_or(0)
+    try check(n)
+    try r.finish()
+    return Result.Ok(n)
+}
+
+func one_arm(text: String, deep: Bool) -> Result[Void, JsonError] {
+    var r = JsonReader.stream(text) // E0315
+    if deep {
+        r.skip()
+        try r.finish()
+    } else {
+        r.skip()
+    }
+    return Result.Ok()
+}
+
+func replaced(one: String, two: String) -> Result[Void, JsonError] {
+    var r = JsonReader.stream(one)
+    r.skip()
+    r = JsonReader.stream(two) // E0315
+    return r.finish()
+}
+
+func lend(r: JsonStream) -> Bool { return r.peek() == JsonKind.Int }
+
+func unheld(text: String) {
+    JsonReader.stream(text) // E0315
+    val _ = JsonReader.stream(text) // E0315
+    println("{lend(JsonReader.stream(text))}") // E0315
+    println("{JsonReader.stream(text).int_or(0)}") // E0315
+}
+
+func moved_then_dropped(text: String) {
+    var r = JsonReader.stream(text)
+    val s = r.take() // E0315
+    println("{s.peek() == JsonKind.Null}")
+}
+
+func statement(text: String) {
+    var r = JsonReader.stream(text)
+    r.skip()
+    r.finish() // E0316
+}
+
+func underscore(text: String) {
+    var r = JsonReader.stream(text)
+    val _ = r.finish() // E0316
+}
+
+func behind_a_call(text: String) {
+    var r = JsonReader.stream(text)
+    r.finish().is_ok() // E0316
+}
+
+func deferred(text: String) -> Int {
+    var r = JsonReader.stream(text)
+    defer r.finish() // E0316
+    return r.int_or(0)
+}
+
+func never_read(text: String) {
+    var r = JsonReader.stream(text)
+    val done = r.finish() // E0316
+}
+
+func read_on_one_way(text: String, tell: Bool) {
+    var r = JsonReader.stream(text)
+    val done = r.finish() // E0316
+    if tell { println("{done.is_ok()}") }
+}
+
+func overwritten(one: String, two: String) -> Bool {
+    var r = JsonReader.stream(one)
+    var s = JsonReader.stream(two)
+    var done = r.finish() // E0316
+    done = s.finish()
+    return done.is_ok()
+}
+
+func after(text: String) -> Result[Int, JsonError] {
+    var r = JsonReader.stream(text)
+    try r.finish()
+    return Result.Ok(r.int_or(0)) // E0317
+}
+
+func twice(text: String) -> Result[Void, JsonError] {
+    var r = JsonReader.stream(text)
+    try r.finish()
+    return r.finish() // E0317
+}
+
+func after_on_one_way(text: String, early: Bool) -> Result[Void, JsonError] {
+    var r = JsonReader.stream(text)
+    if early { try r.finish() }
+    r.skip() // E0317
+    return r.finish() // E0317
+}
+
+func in_a_loop(text: String) -> Result[Void, JsonError] {
+    var r = JsonReader.stream(text) // E0315
+    for i in range(3) {
+        try r.finish() // E0317
+    }
+    return Result.Ok()
+}
+
+func of_the_caller(var r: JsonStream) -> Result[Void, JsonError] {
+    return r.finish() // E0317
+}
+
+func generic[T](text: String, x: T) -> T {
+    var r = JsonReader.stream(text) // E0315
+    r.skip()
+    return x
+}
+
+func in_a_closure(text: String) {
+    val f = func() {
+        var r = JsonReader.stream(text) // E0315
+        r.skip()
+    }
+    f()
+}
+
+func in_a_task(text: String) {
+    val h = spawn("read") {
+        var r = JsonReader.stream(text) // E0315
+        r.skip()
+    }
+    await h
+}
+
+nocopy object Holder {
+    val r: JsonStream
+}
+
+func leaked(text: String) {
+    val h = heap Holder(JsonReader.stream(text)) // E0315
+    println("{h.r.peek() == JsonKind.Null}")
+    free h
+}
+
+func main() {
+    println("{generic("1", 2)} {generic("1", "x")}")
+}
