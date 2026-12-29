@@ -7786,15 +7786,13 @@ Iron_Node *iron_parse(Iron_Parser *p) {
             decl_count++;
             iron_set_token_hash(p, extra_decls[i], decl_start, p->pos);
         }
-        int noted = decl_count - 1 - (int)arrlen(extra_decls), text_end = p->pos;
+        int noted = decl_count - 1 - (int)arrlen(extra_decls);
         if (arrlen(extra_decls) > 0) arrsetlen(extra_decls, 0);
         iron_skip_newlines(p);
         if (p->want_text) {
-            /* The comments between two declarations are part of both. (Those
-             * after a declaration may be read with it already: a directive
-             * there is about the next one.) */
-            while (text_end > decl_start && p->tokens[text_end - 1].kind == IRON_TOK_NEWLINE)
-                text_end--;
+            /* The comments between two declarations are part of both: a
+             * directive there is about the next one. Not those before the
+             * marker of another file. */
             Iron_DeclText *t = iron_decl_text_note(p->arena, p->tokens + text_from,
                                                    p->pos - text_from, p->filename,
                                                    p->generic_instance, decls + noted,
@@ -7802,7 +7800,10 @@ Iron_Node *iron_parse(Iron_Parser *p) {
             if (last_text) last_text->next = t;
             else texts = t;
             last_text = t;
-            text_from = text_end;
+            text_from = p->pos;
+            while (text_from > decl_start && p->tokens[text_from - 1].kind == IRON_TOK_NEWLINE &&
+                   !(p->tokens[text_from - 1].comment & IRON_COMMENT_MARKER))
+                text_from--;
         }
         /* No-progress guard at the top level: if iron_parse_decl failed to
          * consume any tokens, emit one generic diagnostic and skip one token.
