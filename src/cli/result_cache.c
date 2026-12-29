@@ -1145,6 +1145,9 @@ static void record_shadows(char **words, char **headers) {
 
 static char **s_headers;
 static void keep_header(const char *path) {
+    /* The units of one program read the same headers. */
+    for (ptrdiff_t i = 0; i < arrlen(s_headers); i++)
+        if (strcmp(s_headers[i], path) == 0) return;
     record_dep(path);
     arrput(s_headers, strdup(path));
 }

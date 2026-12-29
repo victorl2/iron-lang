@@ -9,6 +9,7 @@
 #include "cli/prereqs.h"
 #include "cli/toml.h"
 #include "cli/ml_backend.h"
+#include "cli/c_units.h"
 #include "cli/cc_cache.h"
 #include "hir/stdlib_origin.h"
 
@@ -1788,12 +1789,76 @@ static bool bundle_native(IronBuildOpts *opts) {
 #endif
 }
 
+/* What became of a program that was cut into units (c_units.h). */
+typedef enum { CUT_NONE, CUT_BUILT, CUT_NOT_COMPILED, CUT_NOT_LINKED } CutResult;
+
+/* The C files of the units of a default build, or NULL when the program is
+ * compiled as one file: it is small, or the cut is off or not possible. */
+static char **cut_program(IronBuildOpts opts, int *n) {
+    *n = 0;
+    IronCUnitsMode mode = iron_c_units_mode();
+    if (!opts.program_c || opts.release || opts.debug_build || opts.debug_info ||
+        mode == IRON_C_UNITS_OFF || !iron_cc_cache_enabled()) return NULL;
+    const char *why = NULL;
+    int count = 0;
+    char **units = iron_c_units_cut(opts.program_c, mode == IRON_C_UNITS_FORCE, &count, &why);
+    if (!units) {
+        if (why && (opts.verbose || mode == IRON_C_UNITS_FORCE))
+            fprintf(stderr, "note: the generated C is compiled as one file: %s\n", why);
+        return NULL;
+    }
+    for (int i = 0; i < count; i++) {
+        char *path = *n == i ? write_temp_c(units[i], false, NULL) : NULL;
+        free(units[i]);
+        units[i] = path;
+        if (path) (*n)++;
+    }
+    if (*n == count && count > 0) {
+        if (opts.verbose) fprintf(stderr, "note: the program is cut into %d units\n", count);
+        return units;
+    }
+    for (int i = 0; i < *n; i++) { unlink(units[i]); free(units[i]); }
+    free(units);
+    *n = 0;
+    return NULL;
+}
+
+/* Removes the units' C, or says where it is when a forced cut failed. */
+static void cut_done(char **units, int n, CutResult result) {
+    bool keep = result > CUT_BUILT && iron_c_units_mode() == IRON_C_UNITS_FORCE;
+    if (n > 0 && keep) fprintf(stderr, "note: the units of the program:");
+    for (int i = 0; i < n; i++) {
+        if (keep) fprintf(stderr, " %s", units[i]);
+        else unlink(units[i]);
+        free(units[i]);
+    }
+    if (n > 0 && keep) fprintf(stderr, "\n");
+    free(units);
+}
+
+/* Writes the names of the units' objects, one on a line, for a linker's
+ * `@file`. */
+static bool write_object_list(const char *path, const IronCcUnit *units, int n) {
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    for (int i = 0; i < n; i++) {
+        fputc('"', f);
+        for (const char *c = units[i].obj; *c; c++) {
+            if (*c == '"' || *c == '\\') fputc('\\', f);
+            fputc(*c, f);
+        }
+        fputs("\"\n", f);
+    }
+    return fclose(f) == 0;
+}
+
 /* Build for a cross target (target.h): the generated C is freestanding, so
  * it is compiled with the pinned clang for the target's triple against the
  * compiler's own headers only, then linked with lld against the target's
  * runtime bundle (rtbundle.h): the runtime precompiled for the target, its
  * static libc and the compiler builtins. No SDK, no system compiler. */
-static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir) {
+static int invoke_cross(const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir,
+                        CutResult *cut) {
     const IronCrossTarget *t = opts.cross_target;
     if (!t) return 1;
     const IronToolchain *tc = iron_toolchain_get(true);
@@ -1871,6 +1936,12 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     /* The program's object comes from the object cache (cc_cache.h) when
      * it is not a debug build: an unchanged program only links. */
     bool cached = false;
+    /* The object of the program; for a program cut into units (c_units.h) a
+     * file that lists theirs, which every linker of the toolchain reads. */
+    char link_obj[4300], list[4300] = "";
+    IronCcUnit *cut_units = NULL;
+    int cut_n = 0;
+    snprintf(link_obj, sizeof(link_obj), "%s", obj);
     if (!source_debug && input == c_file && iron_cc_cache_enabled()) {
         bool g = false;
         for (int i = 1; i < ci; i++) g |= strncmp(cc[i], "-g", 2) == 0;
@@ -1879,8 +1950,26 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         unit.src = input;
         unit.program = true;
         unit.key_path = opts.debug_build;
-        if (!g && iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, &unit, 1,
-                                        opts.verbose) == 0) {
+        char **cut_c = !g ? cut_program(opts, &cut_n) : NULL;
+        if (cut_n > 0) {
+            snprintf(list, sizeof(list), "%s.objects", obj);
+            cut_units = (IronCcUnit *)calloc((size_t)cut_n, sizeof(*cut_units));
+            for (int i = 0; cut_units && i < cut_n; i++) {
+                cut_units[i].whole = c_file;
+                cut_units[i].src = cut_c[i];
+                cut_units[i].program = true;
+            }
+            cached = cut_units &&
+                     iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, cut_units,
+                                           cut_n, opts.verbose) == 0 &&
+                     write_object_list(list, cut_units, cut_n);
+            *cut = cached ? CUT_BUILT : CUT_NOT_COMPILED;
+            cut_done(cut_c, cut_n, *cut);
+            if (cached) snprintf(link_obj, sizeof(link_obj), "@%s", list);
+        }
+        if (!cached && !g &&
+            iron_cc_cache_objects(clang_path, (const char *const *)cc + 1, ci - 1, &unit, 1,
+                                  opts.verbose) == 0) {
             unlink(obj);
             cached = copy_file(unit.obj, obj);
             iron_cc_cache_done(&unit, 1);
@@ -1905,8 +1994,12 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     }
 
     if (t->os == IRON_OS_WINDOWS || t->os == IRON_OS_MACOS) {
-        rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, obj, output, opts)
-                                      : link_macos(tc, rt, obj, output, opts);
+        rc = t->os == IRON_OS_WINDOWS ? link_windows(tc, rt, link_obj, output, opts)
+                                      : link_macos(tc, rt, link_obj, output, opts);
+        if (rc && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+        if (*cut >= CUT_BUILT) unlink(list);
+        iron_cc_cache_done(cut_units, cut_n);
+        free(cut_units);
         /* A temporary 'run --debug' executable only needs the debug map
          * until it exits. Keep the object with it instead of leaving a dSYM. */
         if (!rc && source_debug && t->os == IRON_OS_MACOS && output == iron_run_tempfile_path &&
@@ -1938,7 +2031,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
     ld[li++] = (char *)output;
     ld[li++] = crt1;
     ld[li++] = crti;
-    ld[li++] = obj;
+    ld[li++] = link_obj;
     for (int i = 0; opts.extra_link_flags && i < opts.extra_link_flag_count && li < 56; i++)
         ld[li++] = (char *)opts.extra_link_flags[i];
     ld[li++] = librt;
@@ -1954,6 +2047,10 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         fprintf(stderr, "\n");
     }
     rc = iron_toolchain_run(ld);
+    if (rc != 0 && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+    if (*cut >= CUT_BUILT) unlink(list);
+    iron_cc_cache_done(cut_units, cut_n);
+    free(cut_units);
     if (!opts.debug_build) unlink(obj);
     free(base_dir);
     if (rc != 0) {
@@ -1988,17 +2085,18 @@ static bool write_build_key(const char *path, const char *key, bool unlinked) {
 static bool link_recorded(const char *clang, const char *const *argv, int argc,
                           const char *output, const IronCcUnit *units, int n) {
     char made[4200], depfile[4200], dep_flag[4300];
-    const char *args[180];
-    if (argc + 2 > (int)(sizeof(args) / sizeof(args[0])) ||
-        snprintf(made, sizeof(made), "%s.%d.tmp", output, (int)getpid()) >= (int)sizeof(made) ||
+    const char **args = NULL;
+    if (snprintf(made, sizeof(made), "%s.%d.tmp", output, (int)getpid()) >= (int)sizeof(made) ||
         snprintf(depfile, sizeof(depfile), "%s.%d.d", output, (int)getpid()) >= (int)sizeof(depfile) ||
         strchr(depfile, ',')) return false;
     snprintf(dep_flag, sizeof(dep_flag), "-Wl,--dependency-file=%s", depfile);
+    args = (const char **)malloc(sizeof(*args) * (size_t)(argc + 2));
+    if (!args) return false;
     for (int i = 0; i < argc; i++) args[i] = i > 0 && strcmp(argv[i - 1], "-o") == 0 ? made : argv[i];
     args[argc] = dep_flag;
     args[argc + 1] = NULL;
     IronCcCapture cap;
-    if (!iron_cc_capture_open(&cap)) return false;
+    if (!iron_cc_capture_open(&cap)) { free(args); return false; }
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, cap.fd, STDERR_FILENO);
@@ -2006,6 +2104,7 @@ static bool link_recorded(const char *clang, const char *const *argv, int argc,
     int status = -1;
     /* What it reads is recorded below. */
     bool ok = (posix_spawnp)(&pid, clang, &fa, NULL, (char *const *)args, environ) == 0;
+    free(args);
     posix_spawn_file_actions_destroy(&fa);
     ok = ok && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     if (ok) {
@@ -2025,7 +2124,7 @@ static bool link_recorded(const char *clang, const char *const *argv, int argc,
 #endif
 
 static int invoke_clang(const char *c_file, const char *output,
-                         IronBuildOpts opts, char **debug_ir) {
+                        IronBuildOpts opts, char **debug_ir, CutResult *cut) {
 
     const IronToolchain *tc = iron_toolchain_get(true);
     if (!tc) return 1;
@@ -2247,6 +2346,9 @@ static int invoke_clang(const char *c_file, const char *output,
      * through it fails, the command compiles every source as before. */
     IronCcUnit *cc_units = NULL;
     int cc_n = 0;
+    char **cut_c = NULL;           /* the C of the program's units */
+    int cut_n = 0;
+    const char **cmd = argv_buf;   /* the command, with the units' objects */
     /* A key file of an earlier build never outlives a build without a key. */
     if (getenv("IRON_BUILD_KEY_FILE") && *getenv("IRON_BUILD_KEY_FILE"))
         unlink(getenv("IRON_BUILD_KEY_FILE"));
@@ -2260,8 +2362,10 @@ static int invoke_clang(const char *c_file, const char *output,
         for (int i = 1; i < o; i++)
             if (strncmp(argv_buf[i], "-g", 2) == 0) program_debug = true;
         int cc_idx[176];
-        if (o > 0 && ai + 1 < (int)(sizeof(argv_buf) / sizeof(argv_buf[0])))
-            cc_units = (IronCcUnit *)calloc((size_t)ai, sizeof(*cc_units));
+        if (o > 0 && ai + 1 < (int)(sizeof(argv_buf) / sizeof(argv_buf[0]))) {
+            if (!program_debug) cut_c = cut_program(opts, &cut_n);
+            cc_units = (IronCcUnit *)calloc((size_t)(ai + cut_n), sizeof(*cc_units));
+        }
         for (int i = o + 2; cc_units && i < ai; i++) {
             size_t len = strlen(argv_buf[i]);
             if (len < 3 || strcmp(argv_buf[i] + len - 2, ".c") != 0) continue;
@@ -2272,6 +2376,16 @@ static int invoke_clang(const char *c_file, const char *output,
             cc_units[cc_n].key_path = opts.debug_build;  /* .iron-build/<name>.c, not a fresh name */
             cc_idx[cc_n++] = i;
         }
+        /* The units: the first in the place of the program, the others
+         * after every source. */
+        for (int u = 0; cc_units && u < cut_n; u++) {
+            IronCcUnit *unit = &cc_units[u == 0 ? 0 : cc_n + u - 1];
+            unit->whole = c_file;
+            unit->src = cut_c[u];
+            unit->program = true;
+        }
+        int sources = cc_n;
+        if (cc_units && cut_n > 0) cc_n += cut_n - 1;
         /* IRON_BUILD_KEY_FILE and IRON_BUILD_KEY_DIR (cc_cache.h, "Build
          * key"): the test runners ask for the key of this build, and skip
          * a test that already passed with it. The key is of the command as
@@ -2296,6 +2410,7 @@ static int invoke_clang(const char *c_file, const char *output,
             /* A test passed with this very binary: nothing to compile or
              * link. A binary of an earlier build is not left in its place. */
             unlink(output);
+            cut_done(cut_c, cut_n, CUT_NONE);
             free(key_argv);
             free(cc_units);
             for (int k = 0; k < rl_obj_count; k++) { unlink(rl_objs[k]); free(rl_objs[k]); }
@@ -2321,12 +2436,24 @@ static int invoke_clang(const char *c_file, const char *output,
                 write_build_key(key_file, build_key, false);
             free(key_argv);
             key_argv = NULL;
-            for (int k = 0; k < cc_n; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
+            for (int k = 0; k < sources; k++) argv_buf[cc_idx[k]] = cc_units[k].obj;
             /* Compile flags on a command that only links are expected. */
             memmove(&argv_buf[o + 1], &argv_buf[o], sizeof(argv_buf[0]) * (size_t)(ai - o + 1));
             argv_buf[o] = "-Wno-unused-command-line-argument";
             ai++;
+            if (cut_n > 0) *cut = CUT_BUILT;
+            if (cut_n > 1) {
+                /* The other units' objects follow the first. */
+                int at = cc_idx[0] + 2, more = cut_n - 1;
+                cmd = (const char **)malloc(sizeof(*cmd) * (size_t)(ai + more + 1));
+                if (!cmd) iron_oom_abort("link command");
+                memcpy(cmd, argv_buf, sizeof(*cmd) * (size_t)at);
+                for (int u = 0; u < more; u++) cmd[at + u] = cc_units[sources + u].obj;
+                memcpy(cmd + at + more, argv_buf + at, sizeof(*cmd) * (size_t)(ai - at + 1));
+                ai += more;
+            }
         } else {
+            if (cut_n > 0) *cut = CUT_NOT_COMPILED;
             free(key_argv);
             free(cc_units);
             cc_units = NULL;
@@ -2335,7 +2462,7 @@ static int invoke_clang(const char *c_file, const char *output,
     }
 
     bool linked = cc_n > 0 && iron_result_cache_recording() &&
-                  link_recorded(clang_path, argv_buf, ai, output, cc_units, cc_n);
+                  link_recorded(clang_path, cmd, ai, output, cc_units, cc_n);
 
     /* The compiler's stderr is captured so a missing SDK or C library can
      * be recognized and explained (prereqs.c). */
@@ -2346,8 +2473,9 @@ static int invoke_clang(const char *c_file, const char *output,
     if (captured) posix_spawn_file_actions_adddup2(&cap_fa, cap.fd, STDERR_FILENO);
     pid_t pid;
     int status = linked ? 0 : posix_spawnp(&pid, clang_path, &cap_fa, NULL,
-                                           (char *const *)argv_buf, environ);
+                                           (char *const *)cmd, environ);
     posix_spawn_file_actions_destroy(&cap_fa);
+    if (cmd != argv_buf) free(cmd);
 
     free_src_list(base_dir, src_i_flag, vendor_i_flag, stdlib_i_flag,
                   rt_stb, rt_arena, rt_strbuf,
@@ -2367,11 +2495,15 @@ static int invoke_clang(const char *c_file, const char *output,
         fprintf(stderr, "error: failed to spawn clang: %s\n",
                 strerror(status));
         if (captured) iron_cc_capture_finish(&cap, false);
+        cut_done(cut_c, cut_n, *cut);
         iron_cc_cache_done(cc_units, cc_n);
         free(cc_units);
         return 1;
     }
     int wait_rc = linked ? 0 : waitpid(pid, &status, 0);
+    bool cc_failed = wait_rc >= 0 && (!WIFEXITED(status) || WEXITSTATUS(status) != 0);
+    if (cc_failed && *cut == CUT_BUILT) *cut = CUT_NOT_LINKED;
+    cut_done(cut_c, cut_n, *cut);
     iron_cc_cache_done(cc_units, cc_n);
     free(cc_units);
     if (wait_rc < 0) {
@@ -2379,7 +2511,12 @@ static int invoke_clang(const char *c_file, const char *output,
         if (captured) iron_cc_capture_finish(&cap, false);
         return 1;
     }
-    bool cc_failed = !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    if (*cut == CUT_NOT_LINKED && captured) {
+        /* The program is built again as one file, which says what is wrong. */
+        close(cap.fd);
+        unlink(cap.path);
+        return 1;
+    }
     if (captured) iron_cc_capture_finish(&cap, cc_failed);
     if (cc_failed) {
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -2388,6 +2525,25 @@ static int invoke_clang(const char *c_file, const char *output,
     }
     return 0;
 #endif
+}
+
+/* Compiles and links the program with `step`: as one file when cutting it
+ * into units did not work, which a forced cut reports. */
+static int build_native(int (*step)(const char *, const char *, IronBuildOpts, char **, CutResult *),
+                        const char *c_file, const char *output, IronBuildOpts opts, char **debug_ir) {
+    CutResult cut = CUT_NONE, again = CUT_NONE;
+    int rc = step(c_file, output, opts, debug_ir, &cut);
+    if (cut == CUT_NOT_LINKED) {
+        if (opts.verbose) fprintf(stderr, "note: the units do not link; compiling the program as one file\n");
+        opts.program_c = NULL;
+        rc = step(c_file, output, opts, debug_ir, &again);
+    }
+    if (rc == 0 && cut > CUT_BUILT && iron_c_units_mode() == IRON_C_UNITS_FORCE) {
+        fprintf(stderr, "error: IRON_C_UNITS=force: the program compiles as one file and not cut into units\n");
+        unlink(output);
+        return 1;
+    }
+    return rc;
 }
 
 /* ── Main build function ─────────────────────────────────────────────────── */
@@ -3592,6 +3748,7 @@ int iron_build(const char *source_path, const char *output_path,
     }
 #endif
     char *debug_ir = NULL;
+    opts.program_c = c_src;
     char **var_locations = opts.debug_info && !opts.release &&
         strstr(c_src, "#ifdef IRON_VAR_LOCATION") ? &debug_ir : NULL;
     if (opts.target == IRON_TARGET_WEB) {
@@ -3629,11 +3786,11 @@ int iron_build(const char *source_path, const char *output_path,
         free(web_lib_dir);
         if (web_proj) iron_toml_free(web_proj);
     } else if (opts.target == IRON_TARGET_CROSS) {
-        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_cross, c_file_path, binary_name, opts, var_locations);
     } else if (bundle_native(&opts)) {
-        ret = invoke_cross(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_cross, c_file_path, binary_name, opts, var_locations);
     } else {
-        ret = invoke_clang(c_file_path, binary_name, opts, var_locations);
+        ret = build_native(invoke_clang, c_file_path, binary_name, opts, var_locations);
     }
 
     if (debug_ir) {

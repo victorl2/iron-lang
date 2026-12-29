@@ -453,6 +453,21 @@ objects are cached. Without the cache (`--no-c-cache`, `IRON_NO_C_CACHE=1`,
 an unwritable cache directory, or a failed compilation) the single clang
 command compiles every source as before.
 
+A default build (also with `--dev`) of a program with 2,000 functions or
+more cuts the generated C into units first (`src/cli/c_units.c`), each an
+entry of the object cache: they compile in parallel, and an edit inside one
+function compiles one of them. A source file with 1,000 functions is a unit
+of its own and the others are grouped by a hash of their path. The cut reads
+the finished C text as top-level items. A unit has its own functions and
+what they reach: prototypes, types, static helpers and literals are
+repeated, while module globals are defined in unit 0 and declared hidden
+elsewhere. What the cut cannot read, or units that do not compile or link,
+make the program one file as before. `--release`, `--debug` and
+`--debug-build` builds are always one file. `IRON_C_UNITS=force` cuts every
+default build by function and makes a cut that fails an error, which is how
+the corpus tests it (`tests/integration/c_units`); `IRON_C_UNITS=off` cuts
+none.
+
 Above it, `src/cli/result_cache.c` keeps the result of a whole `check`,
 `build` or `test` of a package. Its key and the argument for why a kept
 result cannot be stale are in `src/cli/result_cache.h`. It rests on

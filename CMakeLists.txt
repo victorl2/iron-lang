@@ -787,6 +787,7 @@ add_library(ironc_cli OBJECT
     src/cli/build.c
     src/cli/build_manifest.c
     src/cli/borrow_audit.c
+    src/cli/c_units.c
     src/cli/cc_cache.c
     src/cli/result_cache.c
     src/cli/debug_locations.c
@@ -2173,6 +2174,28 @@ if(NOT WIN32)
         LABELS "integration"
         PASS_REGULAR_EXPRESSION "c_cache_smoke OK"
         TIMEOUT 600
+    )
+    # The generated C cut into units (src/cli/c_units.h, #3513): a program of
+    # each directory of the corpus prints the same with the cut forced, and
+    # an edit of a large program compiles one unit.
+    add_test(
+        NAME test_c_units_same_output
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/c_units/same_output.py
+                $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_c_units_same_output PROPERTIES
+        LABELS "integration"
+        TIMEOUT 3600
+    )
+    add_test(
+        NAME test_c_units_edit
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/c_units/edit_one_unit.py
+                $<TARGET_FILE:iron> $<TARGET_FILE:ironc>
+    )
+    set_tests_properties(test_c_units_edit PROPERTIES
+        LABELS "integration"
+        PASS_REGULAR_EXPRESSION "edit_one_unit OK"
+        TIMEOUT 3600
     )
     # The kept results of whole commands (src/cli/result_cache.h, #3515):
     # against fresh ones while a package is edited at random; that every
