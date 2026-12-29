@@ -270,6 +270,8 @@ static int ironc_command(int argc, char **argv) {
     const char *extern_header = NULL;
     bool update_contracts = false;   /* --update-contracts (borrow_contract.h) */
     int report_caps = 0;     /* --report-caps: 1 text, 2 json */
+    int report_allocs = 0;   /* --report-allocs: the same */
+    int report_panics = 0;   /* --report-panics: the same */
     bool update_ratchet = false;     /* --update-ratchet (borrow_ratchet.h) */
     bool manifest = false;           /* --build-manifest[=FILE] (build_manifest.h) */
     const char *manifest_file = NULL, *manifest_check = NULL;
@@ -530,6 +532,17 @@ static int ironc_command(int argc, char **argv) {
             else if (strcmp(argv[i] + 9, "text") == 0) format_json = false;
             else {
                 fprintf(stderr, "error: --format takes text or json, not '%s'\n", argv[i] + 9);
+                return 1;
+            }
+        } else if (strncmp(argv[i], "--report-allocs", 15) == 0 ||
+                   strncmp(argv[i], "--report-panics", 15) == 0) {
+            int *report = argv[i][9] == 'a' ? &report_allocs : &report_panics;
+            const char *form = argv[i] + 15;
+            if (strcmp(form, "=json") == 0) *report = 2;
+            else if (*form == '\0' || strcmp(form, "=text") == 0) *report = 1;
+            else {
+                fprintf(stderr, "error: %.15s takes text or json, not '%s'\n", argv[i],
+                        *form == '=' ? form + 1 : form);
                 return 1;
             }
         } else if (strcmp(argv[i], "--report-caps") == 0) {
@@ -826,6 +839,17 @@ static int ironc_command(int argc, char **argv) {
                         "output: run them separately\n");
         return 1;
     }
+    if (format_json && (report_allocs || report_panics)) {
+        fprintf(stderr, "error: --format=json and %s both write to standard output: run them "
+                        "separately\n", report_allocs ? "--report-allocs" : "--report-panics");
+        return 1;
+    }
+    if ((report_allocs || report_panics) && strcmp(cmd, "check") != 0) {
+        const char *flag = report_allocs ? "--report-allocs" : "--report-panics";
+        fprintf(stderr, "error: %s belongs to the check command: %s check %s\n", flag,
+                IRON_BINARY_NAME, flag);
+        return 1;
+    }
     if (report_caps && strcmp(cmd, "check") != 0) {
         fprintf(stderr, "error: --report-caps belongs to the check command: "
                         "%s check --report-caps\n", IRON_BINARY_NAME);
@@ -949,6 +973,8 @@ static int ironc_command(int argc, char **argv) {
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
                                      .report_caps = report_caps,
+                                     .report_allocs = report_allocs,
+                                     .report_panics = report_panics,
                                      .extern_header = extern_header };
         char why_file[4096];
         if (why_arg) {

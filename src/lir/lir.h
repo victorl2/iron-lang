@@ -954,6 +954,8 @@ typedef struct {
 #define IRON_LIR_PARAM_HOLD_NONE 0
 #define IRON_LIR_PARAM_HOLD_RC   1   /* a `shared` / `weak` handle: a retain */
 #define IRON_LIR_PARAM_HOLD_COPY 2   /* the copy of a `val` binding into a slot */
+#define IRON_LIR_PARAM_HOLD_GIVEN 3  /* none: every caller holds the value, or, given by address, keeps the
+                                      * object where it is, and none of its type is written whole (#3526) */
 
 /* ── Function ─────────────────────────────────────────────────────────────── */
 

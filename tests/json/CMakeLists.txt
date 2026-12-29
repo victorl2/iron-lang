@@ -31,6 +31,33 @@ if(NOT WIN32)
     add_test(NAME test_json_stream_unfinished
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/unfinished.sh $<TARGET_FILE:ironc>)
     set_tests_properties(test_json_stream_unfinished PROPERTIES LABELS "stdlib")
+    # The same with the steps of the readers that the library does not use:
+    # they are written in Iron and in C (#3456).
+    foreach(program reader stream)
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${program}_c)
+        add_test(NAME test_json_${program}_other_steps
+            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/other_steps.sh
+                    $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/${program}.iron
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${program}_c)
+        set_tests_properties(test_json_${program}_other_steps PROPERTIES LABELS "stdlib")
+    endforeach()
+    add_test(NAME test_json_unfinished_other_steps
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/other_steps.sh
+                ${CMAKE_CURRENT_SOURCE_DIR}/unfinished.sh $<TARGET_FILE:ironc>)
+    set_tests_properties(test_json_unfinished_other_steps PROPERTIES LABELS "stdlib")
+    # The UTF-8 check of the steps against the validator's, for both.
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream_utf8_all)
+    add_test(NAME test_json_stream_utf8_all
+        COMMAND $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/stream_utf8.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream_utf8_all)
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream_utf8_other)
+    add_test(NAME test_json_stream_utf8_other_steps
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/other_steps.sh
+                $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/stream_utf8.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream_utf8_other)
+    set_tests_properties(test_json_stream_utf8_all test_json_stream_utf8_other_steps PROPERTIES
+        LABELS "stdlib" TIMEOUT 600
+        PASS_REGULAR_EXPRESSION "utf-8: 13271040 texts agree, 286720 of them valid")
     # ironc links the fixture and generated program outside CMake. Use the
     # same sanitizer runtime for both. The pinned clang has no profile runtime.
     if(IRON_ENABLE_COVERAGE)
@@ -109,6 +136,14 @@ if(NOT WIN32)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     )
     set_tests_properties(test_json_conformance PROPERTIES LABELS "stdlib")
+    add_test(
+        NAME test_json_conformance_other_steps
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/other_steps.sh
+                ${CMAKE_SOURCE_DIR}/tests/json/conformance/run_conformance.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_json_conformance_other_steps PROPERTIES LABELS "stdlib")
 endif()
 
 # The same documents through the json module built with scalar code, with SIMD
