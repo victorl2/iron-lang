@@ -1950,19 +1950,24 @@ func __jpeg_split_part(pixels: Simd[UInt8, 32]) -> [Simd[Int32, 8]; 3] {
     val g = (all >> 8) & 255
     val b = (all >> 16) & 255
     val rb = (all & 0xff00ff).bitcast[Simd[Int16, 16]]()
-    val gs = g.bitcast[Simd[Int16, 16]]()
-    val light = (__jpeg_products(rb, 19595, 7471) + __jpeg_products(gs, -27066, 0) + 32768) >> 16
-    val blue = (__jpeg_products(rb, -11059, -32768) + __jpeg_products(gs, -21709, 0) + 8421375) >> 16
-    val red = (__jpeg_products(rb, -32768, -5329) + __jpeg_products(gs, -27439, 0) + 8421375) >> 16
-    return [light + g, blue + b, red + r]
+    -- Beside the green, what the rounding is made of: 2 * 16384, and 32767.
+    val g2 = (g | 0x20000).bitcast[Simd[Int16, 16]]()
+    val g1 = (g | 0x10000).bitcast[Simd[Int16, 16]]()
+    val light = (__jpeg_products(rb, 19595, 7471) + __jpeg_products(g2, -27066, 16384)) >> 16
+    val blue = (__jpeg_products(rb, -11059, -32768) + __jpeg_products(g1, -21709, 32767)) >> 16
+    val red = (__jpeg_products(rb, -32768, -5329) + __jpeg_products(g1, -27439, 32767)) >> 16
+    return [light + g, blue + b + 128, red + r + 128]
 }
 
 //iron:inline
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __jpeg_pack(a: Simd[Int32, 8], b: Simd[Int32, 8], c: Simd[Int32, 8], d: Simd[Int32, 8]) -> Simd[UInt8, 32] {
-    val ab = Simd.concat(a, b).narrow_sat[Simd[Int16, 16]]()
-    val cd = Simd.concat(c, d).narrow_sat[Simd[Int16, 16]]()
-    return Simd.concat(ab, cd).narrow_sat[Simd[UInt8, 32]]()
+    val ab = __jpeg_join(a, b)
+    val cd = __jpeg_join(c, d)
+    val all = Simd.concat(ab, cd).narrow_sat[Simd[UInt8, 32]]().bitcast[Simd[Int64, 4]]()
+    -- (each half has a, b, c and d; the C compiler sees one shuffle)
+    val halves = Simd.shuffle(all, all, [0, 2, 1, 3]).bitcast[Simd[Int32, 8]]()
+    return Simd.shuffle(halves, halves, [0, 4, 1, 5, 2, 6, 3, 7]).bitcast[Simd[UInt8, 32]]()
 }
 
 -- The mean of each four pixels, two of each line. What is added before the
@@ -2056,7 +2061,7 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
                 val first = Int(numbers[128 * (slot >> 1) + 8 * (slot & 1)])
                 change = first - before[part]
                 before[part] = first
-                rest = others[slot]
+                rest = others[slot] & 0xfffffffffffffffe
             }
             val size = 64 - abs(change).leading_zeros()
             var entry = __jpeg_with_bits(table[size & 255], change, size)
@@ -2066,38 +2071,43 @@ func __jpeg_write_units(light: Bytes, blue: Bytes, red: Bytes, stride: Int, colo
             val to = raw.slice(pos, pos + 232)
             var at = 0
             val small = bytes.view().slice(64 * slot, 64 * slot + 64)
-            var k = 1
             val full = (rest >> 63) == 1
-            rest = rest >> 1
+            var last = 0
             while rest != 0 {
-                val zeros = rest.trailing_zeros()
-                k += zeros
-                var run = zeros
                 __jpeg_store_word(to, at, word, valid)
                 at += valid >> 3
                 valid = valid & 7
-                if Hint.unlikely(run > 15) {
-                    val long = table[256 + 0xf0]
-                    while run > 15 {
-                        word = word << UInt64(long & 31) | UInt64(long >> 5)
-                        valid += Int(long & 31)
-                        run -= 16
+                -- Two numbers at a time: 7 bits and 54 fit a word.
+                for turn_ in range(2) {
+                    val k = rest.trailing_zeros() & 63
+                    var run = k - last - 1
+                    last = k
+                    rest = rest & (rest - 1)
+                    if Hint.unlikely(run > 15) {
+                        -- (they have up to 33 bits together)
+                        __jpeg_store_word(to, at, word, valid)
+                        at += valid >> 3
+                        valid = valid & 7
+                        val long = table[256 + 0xf0]
+                        while run > 15 {
+                            word = word << UInt64(long & 31) | UInt64(long >> 5)
+                            valid += Int(long & 31)
+                            run -= 16
+                        }
+                        __jpeg_store_word(to, at, word, valid)
+                        at += valid >> 3
+                        valid = valid & 7
                     }
-                    __jpeg_store_word(to, at, word, valid)
-                    at += valid >> 3
-                    valid = valid & 7
+                    entry = table[512 + ((run & 15) << 8 | Int(small[k]))]
+                    if Hint.unlikely(entry == 0) {
+                        val value = max(-1023, min(1023, Int(numbers[128 * (slot >> 1) + 8 * (slot & 1) + __JPEG_ORDER[k]])))
+                        val bits = 64 - abs(value).leading_zeros()
+                        entry = __jpeg_with_bits(table[256 + (run << 4 | bits) & 511], value, bits)
+                    }
+                    word = word << UInt64(entry & 31) | UInt64(entry >> 5)
+                    valid += Int(entry & 31)
+                    if rest == 0 { break }
                 }
-                entry = table[512 + ((run & 15) << 8 | Int(small[k & 63]))]
-                if Hint.unlikely(entry == 0) {
-                    val value = max(-1023, min(1023, Int(numbers[128 * (slot >> 1) + 8 * (slot & 1) + __JPEG_ORDER[k & 63]])))
-                    val bits = 64 - abs(value).leading_zeros()
-                    entry = __jpeg_with_bits(table[256 + (run << 4 | bits) & 511], value, bits)
-                }
-                word = word << UInt64(entry & 31) | UInt64(entry >> 5)
-                valid += Int(entry & 31)
-                k += 1
-                rest = rest >> UInt64(zeros & 63)
-                rest = rest >> 1
             }
             if not full {
                 __jpeg_store_word(to, at, word, valid)
@@ -2210,10 +2220,13 @@ func __jpeg_two_rows(a: Simd[Int16, 16], b: Simd[Int16, 16]) -> Simd[UInt8, 32] 
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __jpeg_divided(numbers: Simd[Int16, 16], by: View[UInt16], at: Int) -> Simd[Int16, 16] {
     val sign = numbers >> 15
-    val size = ((numbers ^ sign) - sign).bitcast[Simd[UInt16, 16]]() + Simd[UInt16, 16].load(by, at)
-    val part = __jpeg_high_half(size, Simd[UInt16, 16].load(by, at + 16))
-    val whole = __jpeg_high_half(part, Simd[UInt16, 16].load(by, at + 32)).bitcast[Simd[Int16, 16]]()
-    return (whole ^ sign) - sign
+    val size = numbers.abs().bitcast[Simd[UInt16, 16]]() + Simd[UInt16, 16].load(by, at)
+    val part = __jpeg_high_half(size, Simd[UInt16, 16].load(by, at + 16)).bitcast[Simd[Int16, 16]]()
+    -- The second factor is a power of two, and for those the opposite bits
+    -- give the opposite bits: the sign can come back before it.
+    val shift = Simd[UInt16, 16].load(by, at + 32).bitcast[Simd[Int16, 16]]()
+    val whole = (((part ^ sign).convert[Simd[Int32, 16]]() * shift.convert[Simd[Int32, 16]]()) >> 16).convert[Simd[Int16, 16]]()
+    return whole - sign
 }
 
 //iron:inline
@@ -2252,14 +2265,22 @@ func __jpeg_forward_pass(r: [Simd[Int16, 16]; 8], first: Bool) -> [Simd[Int16, 1
     }
     val cd0 = __jpeg_pairs(c, d, false)
     val cd1 = __jpeg_pairs(c, d, true)
-    val p0 = __jpeg_pairs(d4, d5, false)
-    val p1 = __jpeg_pairs(d4, d5, true)
-    val q0 = __jpeg_pairs(d6, d7, false)
-    val q1 = __jpeg_pairs(d6, d7, true)
-    return [even, __jpeg_four(p0, p1, q0, q1, 2260, 6437, 9633, 11363, shift),
-        __jpeg_two(cd0, cd1, 10703, 4433, shift), __jpeg_four(p0, p1, q0, q1, -6436, -11362, -2259, 9633, shift),
-        middle, __jpeg_four(p0, p1, q0, q1, 9633, 2261, -11362, 6437, shift),
-        __jpeg_two(cd0, cd1, 4433, -10704, shift), __jpeg_four(p0, p1, q0, q1, -11363, 9633, -6436, 2260, shift)]
+    val p0 = __jpeg_pairs(d4, d7, false)
+    val p1 = __jpeg_pairs(d4, d7, true)
+    val q0 = __jpeg_pairs(d5, d6, false)
+    val q1 = __jpeg_pairs(d5, d6, true)
+    -- What the outer and the inner two of the odd rows have in common.
+    val z0 = __jpeg_pairs(d4 + d6, d5 + d7, false)
+    val z1 = __jpeg_pairs(d4 + d6, d5 + d7, true)
+    val half = Simd[Int32, 8].splat(Int32((1 << (shift - 1)) & 0x7fffffff))
+    val x0 = __jpeg_products(z0, -6436, 9633) + half
+    val x1 = __jpeg_products(z1, -6436, 9633) + half
+    val y0 = __jpeg_products(z0, 9633, 6437) + half
+    val y1 = __jpeg_products(z1, 9633, 6437) + half
+    return [even, __jpeg_four(p0, p1, y0, y1, -7373, 4926, shift),
+        __jpeg_two(cd0, cd1, 10703, 4433, shift), __jpeg_four(q0, q1, x0, x1, -20995, 4177, shift),
+        middle, __jpeg_four(q0, q1, y0, y1, -4176, -20995, shift),
+        __jpeg_two(cd0, cd1, 4433, -10704, shift), __jpeg_four(p0, p1, x0, x1, -4927, -7373, shift)]
 }
 
 //iron:inline
@@ -2271,11 +2292,8 @@ func __jpeg_two(low: Simd[Int16, 16], high: Simd[Int16, 16], by_a: Int, by_b: In
 
 //iron:inline
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_four(low: Simd[Int16, 16], high: Simd[Int16, 16], low_2: Simd[Int16, 16], high_2: Simd[Int16, 16], by_a: Int, by_b: Int, by_c: Int, by_d: Int, shift: Int) -> Simd[Int16, 16] {
-    val half = Simd[Int32, 8].splat(Int32((1 << (shift - 1)) & 0x7fffffff))
-    val first = __jpeg_products(low, by_a, by_b) + __jpeg_products(low_2, by_c, by_d) + half
-    val last = __jpeg_products(high, by_a, by_b) + __jpeg_products(high_2, by_c, by_d) + half
-    return __jpeg_join(first >> shift, last >> shift)
+func __jpeg_four(low: Simd[Int16, 16], high: Simd[Int16, 16], add_low: Simd[Int32, 8], add_high: Simd[Int32, 8], by_a: Int, by_b: Int, shift: Int) -> Simd[Int16, 16] {
+    return __jpeg_join((__jpeg_products(low, by_a, by_b) + add_low) >> shift, (__jpeg_products(high, by_a, by_b) + add_high) >> shift)
 }
 
 -- Copies the bytes with a zero after each that is 255, and gives how many
