@@ -1,0 +1,15 @@
+-- Channel.send_or_stop is declared `value>self`: the channel keeps what is sent.
+object P {
+    val hp: Int
+}
+
+//iron:borrow
+func main() {
+    val ch = Channel[*P](1)
+    {
+        val inner = P(8)
+        println("{ch.send_or_stop(inner)}")
+    }
+    val back: *P = ch.recv()
+    println("{back.hp}")
+}
