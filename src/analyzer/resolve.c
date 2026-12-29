@@ -177,7 +177,9 @@ static const char *discard_global_name(ResolveCtx *ctx, const char *name) {
 static bool global_predefined(ResolveCtx *ctx, const char *name, Iron_Node *decl) {
     if (!name || ctx->current_scope != ctx->global_scope) return false;
     Iron_Symbol *sym = iron_scope_lookup_local(ctx->global_scope, name);
-    return sym && sym->decl_node == decl;
+    /* Pass 1a also rejected globals with built-in names. Do not put
+     * them back into scope after resolving their initializer. */
+    return (sym && sym->decl_node == decl) || iron_builtin_type_without_symbol(name);
 }
 
 /* Emit an "undefined variable" diagnostic for an unresolved identifier.
@@ -289,6 +291,28 @@ static void emit_cross_module_private(ResolveCtx *ctx,
 
 /* ── Pass 1a: Collect top-level declarations ─────────────────────────────── */
 
+/* Primitive types already occupy the global scope for conversions
+ * such as Int(x). These names have no symbol: Simd[T, N], for example,
+ * is recognized precisely when lookup finds no declaration (#1729). */
+bool iron_builtin_type_without_symbol(const char *name) {
+    if (!name || name[0] < 'A' || name[0] > 'Z') return false;
+    return strcmp(name, "Void") == 0 || strcmp(name, "Simd") == 0 ||
+           strcmp(name, "Mask") == 0 || strcmp(name, "Task") == 0 ||
+           strcmp(name, "View") == 0 || strcmp(name, "ViewMut") == 0 ||
+           strcmp(name, "Bytes") == 0 || strcmp(name, "Self") == 0;
+}
+
+static bool conflicts_with_builtin(ResolveCtx *ctx, const char *name, Iron_Span span) {
+    if (!iron_builtin_type_without_symbol(name)) return false;
+    char msg[128];
+    snprintf(msg, sizeof(msg), "'%s' is a built-in type name", name);
+    iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
+                   IRON_ERR_DUPLICATE_DECL, span,
+                   iron_arena_strdup(ctx->arena, msg, strlen(msg)),
+                   "choose another name for this top-level declaration");
+    return true;
+}
+
 /* Type names the core runtime header (always included in generated C)
  * already defines as Iron_<Name>. A user type with one of these names
  * emitted a second `struct Iron_<Name>` and failed in clang. */
@@ -327,6 +351,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
              * registry (iron_type_patch_registry_build) keys on
              * target_type_name, so no global symbol is needed here. */
             if (od->is_patch) break;
+            if (conflicts_with_builtin(ctx, od->name, od->span)) break;
             check_runtime_type_name(ctx, od->name, od->span);
             /* A field named twice (the C struct had a duplicate member). */
             for (int i = 0; i < od->field_count; i++) {
@@ -398,6 +423,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_INTERFACE_DECL: {
             Iron_InterfaceDecl *id = (Iron_InterfaceDecl *)node;
+            if (conflicts_with_builtin(ctx, id->name, id->span)) break;
             check_runtime_type_name(ctx, id->name, id->span);
             /* A method declared twice (the C defined its dispatcher twice). */
             for (int i = 0; i < id->method_count; i++) {
@@ -437,6 +463,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_ENUM_DECL: {
             Iron_EnumDecl *ed = (Iron_EnumDecl *)node;
+            if (conflicts_with_builtin(ctx, ed->name, ed->span)) break;
             check_runtime_type_name(ctx, ed->name, ed->span);
             Iron_Type *ty = iron_type_make_enum(ctx->arena, ed);
             Iron_Symbol *enum_sym = iron_symbol_create(ctx->arena, ed->name,
@@ -551,6 +578,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         }
         case IRON_NODE_FUNC_DECL: {
             Iron_FuncDecl *fd = (Iron_FuncDecl *)node;
+            if (conflicts_with_builtin(ctx, fd->name, fd->span)) break;
             Iron_Symbol *sym = iron_symbol_create(ctx->arena, fd->name,
                                                    IRON_SYM_FUNCTION,
                                                    node, fd->span);
@@ -596,6 +624,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
             for (int i = 0; i < vd->binding_count; i++) {
                 const char *bn = vd->binding_names[i];
                 if (!bn) continue;  /* wildcard */
+                if (conflicts_with_builtin(ctx, bn, vd->span)) continue;
                 define_sym(ctx, bn, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
                 if (vd->is_pub) {
@@ -604,6 +633,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 }
             }
             if (vd->name && vd->binding_count == 0) {
+                if (conflicts_with_builtin(ctx, vd->name, vd->span)) break;
                 vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/false, /*is_private=*/false);
@@ -617,6 +647,7 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
         case IRON_NODE_VAR_DECL: {
             Iron_VarDecl *vd = (Iron_VarDecl *)node;
             if (vd->name) {
+                if (conflicts_with_builtin(ctx, vd->name, vd->span)) break;
                 vd->name = discard_global_name(ctx, vd->name);
                 define_sym(ctx, vd->name, IRON_SYM_VARIABLE, node, vd->span,
                            /*is_mutable=*/true, /*is_private=*/false);
@@ -2352,7 +2383,7 @@ void iron_type_patch_registry_free(Iron_TypePatchRegistry *reg) {
 /* Stdlib modules an `import` may name (src/stdlib/<name>.iron). */
 static const char *const k_stdlib_modules[] = {
     "arena", "atomic", "binary", "box", "channel", "compress", "crypto", "decimal", "encoding", "filehandle", "float",
-    "simd", "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math", "regex",
+    "hashable", "hint", "http", "int", "io", "json", "list", "log", "map", "math", "regex",
     "ml", "mutex", "mysql", "net", "os",
     "ptr", "raylib", "rwlock", "set", "string", "testing", "time", "url",
     "websocket", NULL

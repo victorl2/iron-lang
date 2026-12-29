@@ -165,6 +165,17 @@ also significant in one place: in `X.Y(args)` and `X.Y`, an uppercase `X`
 makes the expression a possible enum variant construction; the resolver
 distinguishes it from a method call or field access (section 3.6).
 
+<!-- unreleased -->
+A top-level declaration cannot use a built-in type name (E0201). This
+applies to objects, interfaces, enums, functions and global bindings,
+including private declarations and individual names in a destructuring
+`val`. The names are `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`,
+`Bool`, `String`, `Void`, `Simd`, `Mask`, `Task`, `View`, `ViewMut`, `Bytes`
+and `Self`. For example, rename `object View` to `object CellView`.
+Local bindings, fields and enum variants can still use these names.
+<!-- /unreleased -->
+
 The following words are keywords and cannot be used as identifiers:
 
 ```text
@@ -3952,7 +3963,8 @@ Everything else in section 9 (strings, lists, `Result`, `ParseError`,
 `RangeError`, `IOError`, `Box`,
 `Arena`, `Channel`, `Mutex`, `RWLock`, `FileHandle`, `Hashable`, `Ptr`)
 and the vector types of section 2.10 are available without an import.
-`import simd` is still accepted and makes nothing available.
+<!-- unreleased -->There is no standard module named `simd`. Remove `import simd` (E0209).
+Use `Simd[T, N]` and `Mask[T, N]` directly.<!-- /unreleased --><!-- released: `import simd` is still accepted and makes nothing available. -->
 
 A standard library import is per package, not per file: a module imported
 by one file of a package is usable in every file of it, and the other

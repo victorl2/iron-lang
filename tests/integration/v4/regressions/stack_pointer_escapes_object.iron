@@ -9,15 +9,15 @@ object P {
     }
 }
 
-object View {
+object CellView {
     val p: *P
 }
 
-func wrap(p: *P) -> View {
-    return View(p)
+func wrap(p: *P) -> CellView {
+    return CellView(p)
 }
 
-func make() -> View {
+func make() -> CellView {
     val local = P(5)
     return wrap(local)
 }

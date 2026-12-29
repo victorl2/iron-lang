@@ -44,7 +44,7 @@ CASES = [
     ('func main() {\n    val c = Simd.|\n}\n', {"concat", "shuffle"}, {"splat", "from_bits"}),
     ('func main() {\n    val v = Simd[UInt8, 16].zero()\n    val w = v.|\n}\n',
      {"lookup", "add_sat", "reduce_add"}, {"splat", "concat"}),
-    ('object Simd[T] {\n    val lanes: T\n}\nfunc main() {\n    val s = Simd[Int](3)\n    val n = s.|\n}\n',
+    ('object Vector[T] {\n    val lanes: T\n}\nfunc main() {\n    val s = Vector[Int](3)\n    val n = s.|\n}\n',
      {"lanes"}, {"splat", "concat"}),
 ]
 
