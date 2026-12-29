@@ -1,6 +1,6 @@
 -- The ways an arm comes to read its payload after it replaced its subject
 -- (#3429): in a later round, from a deferred block, in a loop or an
--- inner match over the payload. The borrow checker refuses each
+-- inner match over the payload, in a parallel loop or a task. The borrow checker refuses each
 -- (E0377); a program built without it reads the value the arm matched,
 -- whose `drop` block runs when the arm ends.
 object Item {
@@ -151,6 +151,51 @@ func by_method() {
     }
 }
 
+interface Shape { readonly func area() -> Int }
+object Poly impl Shape {
+    val sides: [Int]
+    val item: Item
+    readonly func area() -> Int { return self.sides[0] }
+}
+object Line impl Shape {
+    val sides: [Int]
+    readonly func area() -> Int { return self.sides[0] }
+}
+object Dot impl Shape {
+    val at: Int
+    readonly func area() -> Int { return self.at }
+}
+
+-- The arm of a type match reads its binding in a parallel loop, or a task.
+func in_parallel() {
+    var s: Shape = Poly([4, 5], Item("parallel item"))
+    match s {
+        Poly(p) -> {
+            s = Dot(3)
+            for i in range(2) parallel {
+                val n = p.sides[i] + p.item.name.len()
+                if n != 17 + i { println("wrong {n}") }
+            }
+            println("parallel done")
+        }
+        Line(l) -> println("line")
+        Dot(d) -> println("dot {d.at}")
+    }
+}
+
+func in_a_task() {
+    var s: Shape = Line([4, 5])
+    match s {
+        Line(p) -> {
+            s = Dot(3)
+            val t = spawn("reader") { return p.sides[1] + p.sides.len() }
+            println("task {await t}")
+        }
+        Poly(q) -> println("poly")
+        Dot(d) -> println("dot {d.at}")
+    }
+}
+
 func main() {
     later_round()
     after_continue()
@@ -162,4 +207,6 @@ func main() {
     loop_over_payload()
     inner_match()
     by_method()
+    in_parallel()
+    in_a_task()
 }

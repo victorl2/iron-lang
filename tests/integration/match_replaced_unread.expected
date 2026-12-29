@@ -51,3 +51,21 @@ read left first item
   drop left first item
   drop left second item
 end of the arm
+  drop used first item
+  drop used second item
+made
+used 2 2 1 1 used first item
+  drop used first item
+  drop used second item
+end of the arm
+log
+  drop used first item
+  drop used second item
+read other first item
+  drop other first item
+  drop other second item
+end of the arm
+task 15
+  drop task first item
+  drop task second item
+end of the arm

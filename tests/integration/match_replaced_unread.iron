@@ -178,6 +178,71 @@ func beside() {
     }
 }
 
+-- What is done with the subject before it is replaced replaces nothing: it
+-- is given by value to a method, a list and an `init`, a method changes
+-- another field, a view is one of another list, a task has ended.
+object Desk {
+    var bag: Bag
+    var notes: [String]
+    init(bag: Bag) {
+        self.bag = bag
+        self.notes = []
+    }
+    func note(text: String) {
+        self.notes.push(text)
+        if text != "" { self.note("") }
+    }
+    func size() -> Int { return self.notes.len() }
+    readonly func look(b: Bag) -> Int { return self.notes.len() }
+}
+
+func look(var b: Bag) -> Int { return 1 }
+
+func used_first() {
+    var d = Desk(items("used"))
+    var log: [Bag] = []
+    println("made")
+    match d.bag {
+        Bag.Items(xs) -> {
+            log.push(d.bag)
+            d.note("a note")
+            println("used {d.size()} {d.look(d.bag)} {look(d.bag)} {log.len()} {xs[0].name}")
+            d.bag = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+    println("log")
+}
+
+func other_list() {
+    var bs = [Bag.Empty]
+    var b = items("other")
+    val m = bs.view_mut()
+    match b {
+        Bag.Items(xs) -> {
+            m[0] = Bag.Empty
+            println("read {xs[0].name}")
+            b = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
+func after_the_task() {
+    var b = items("task")
+    match b {
+        Bag.Items(xs) -> {
+            val t = spawn("reader") { return xs[0].name.len() }
+            println("task {await t}")
+            b = Bag.Empty
+            println("end of the arm")
+        }
+        else -> println("other")
+    }
+}
+
 func main() {
     unread()
     read_before()
@@ -190,4 +255,7 @@ func main() {
     asked_first()
     through_view()
     beside()
+    used_first()
+    other_list()
+    after_the_task()
 }

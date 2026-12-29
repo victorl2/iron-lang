@@ -36,3 +36,6 @@ inner inner first item
 method method second item
   drop method first item
   drop method second item
+parallel done
+  drop parallel item
+task 7
