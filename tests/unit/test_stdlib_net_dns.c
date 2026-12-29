@@ -105,7 +105,7 @@ void test_dns_timeout_synthetic(void) {
     TEST_ASSERT_NOT_NULL(w);
 
     atomic_store(&g_slow_worker_release, 0);
-    Iron_pool_submit_wait(Iron_io_pool, slow_worker_fn, NULL, w);
+    uint64_t ticket = Iron_pool_submit_wait(Iron_io_pool, slow_worker_fn, NULL, w);
 
     uint64_t t0 = Iron_monotonic_now_ms();
     int rc = Iron_poolwait_wait_ms(w, 100);
@@ -115,15 +115,15 @@ void test_dns_timeout_synthetic(void) {
      * the wait returns is the scheduler's business: no upper limit. */
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "wait_ms should return 0 (timeout)");
     uint64_t elapsed = t1 - t0;
-    TEST_ASSERT_MESSAGE(elapsed >= 50,
-        "wait_ms returned before its timeout (< 50 ms of 100)");
+    TEST_ASSERT_MESSAGE(elapsed >= 100,
+        "wait_ms returned before its timeout (< 100 ms)");
     if (test_perf_assert()) {   /* perf-manual: an idle machine only */
         TEST_ASSERT_MESSAGE(elapsed <= 400, "wait_ms returned after 400 ms");
     }
 
     /* Caller abandons and marks the worker leaked. */
     Iron_poolwait_set_abandoned(w);
-    Iron_pool_mark_one_leaked(Iron_io_pool);
+    TEST_ASSERT_TRUE(Iron_pool_mark_leaked(Iron_io_pool, ticket));
 
     int leaked_after = Iron_pool_leaked_count(Iron_io_pool);
     TEST_ASSERT_EQUAL_INT_MESSAGE(leaked_before + 1, leaked_after,
