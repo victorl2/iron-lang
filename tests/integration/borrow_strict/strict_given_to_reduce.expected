@@ -1,0 +1,1 @@
+error[E0381]: `reduce` may call `bad_sum`, which is given to it here and can reach `bad_read`, and that is not verified
