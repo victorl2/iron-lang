@@ -4,7 +4,10 @@
 --                          in hexadecimal, then its parameters as values (the bits of a float as a signed
 --                          integer)
 --
--- and prints, for each, "columns NAME...", a line "row VALUE..." for every
+--   --damaged DATABASE...  statements over files that are damaged: a line for
+--                          each file, "read", or "error" when one failed
+--
+-- and prints, for each statement, "columns NAME...", a line "row VALUE..." for every
 -- row and "end", or "error TEXT". Values are N, I<int>, F<bits>, T<hex>,
 -- B<hex>, and names in hexadecimal.
 import io
@@ -78,10 +81,54 @@ func run(db: shared Database, line: String) -> Result[Void, DbError] {
     return Result.Ok()
 }
 
+-- Whatever a file holds, a statement ends with rows or with an error.
+func damaged(path: String) -> Result[Void, DbError] {
+    val db = try Database.open(path)
+    db.set_cache_size(0)
+    var failure: DbError? = null
+    for table in try db.tables() {
+        var list = ""
+        val first = "\"{table.columns[0].name.replace("\"", "\"\"")}\""
+        for c in table.columns { list += ", max(\"{c.name.replace("\"", "\"\"")}\")" }
+        val name = "\"{table.name.replace("\"", "\"\"")}\""
+        for sql in ["SELECT count(*) FROM {name}", "SELECT count(*){list} FROM {name}", "SELECT * FROM {name} ORDER BY 1 DESC LIMIT 5",
+                "SELECT {first}, count(*), min({first}) FROM {name} WHERE {first} >= 3 GROUP BY {first}",
+                "SELECT count(*) FROM {name} AS a JOIN {name} AS b ON a.rowid = b.rowid"] {
+            match rows_of(db, sql) {
+                Result.Ok(_) -> {}
+                Result.Err(e) -> { failure = e }
+            }
+        }
+    }
+    if failure != null { return Result.Err(failure) }
+    return Result.Ok()
+}
+
+func rows_of(db: shared Database, sql: String) -> Result[Int, DbError] {
+    var statement = try db.prepare(sql)
+    var rows = 0
+    while try statement.step() {
+        for i in range(statement.column_count()) { val _ = statement.value(i) }
+        rows += 1
+    }
+    return Result.Ok(rows)
+}
+
 func main(args: [String]) {
+    if args[0] == "--damaged" {
+        for i in range(args.len() - 1) {
+            match damaged(args[i + 1]) {
+                Result.Ok(_) -> println("read")
+                Result.Err(e) -> println("error {Database.describe(e)}")
+            }
+        }
+        return
+    }
     val text = IO.read_file(args[1]).expect("the statements")
     match Database.open(args[0]) {
         Result.Ok(db) -> {
+            -- (the fewest pages it can do with, so that they are read again)
+            db.set_cache_size(0)
             for line in text.split("\n") {
                 if line == "" { continue }
                 match run(db, line) {
