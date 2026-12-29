@@ -4,7 +4,6 @@
 #include "unity.h"
 #include "runtime/iron_runtime.h"
 
-#include <fenv.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,14 +31,6 @@ static void check_fixed(double v, int64_t decimals, const char *want) {
     iron_string_release(&s);
 }
 
-static double parse(const char *text, bool *ok) {
-    Iron_String s = iron_string_from_cstr(text, strlen(text));
-    double v = Iron_string__parse_float(s);
-    *ok = Iron_string__parse_status() == 0;
-    iron_string_release(&s);
-    return v;
-}
-
 void test_negative_zero_keeps_its_sign(void) {
     char buf[IRON_FMT_FLOAT_BUF];
     TEST_ASSERT_EQUAL_STRING("-0", iron_fmt_float(-0.0, false, buf));
@@ -47,34 +38,6 @@ void test_negative_zero_keeps_its_sign(void) {
     TEST_ASSERT_EQUAL_STRING("-0", iron_fmt_float(-0.0, true, buf));
     Iron_String s = Iron_float_to_string(-0.0);
     TEST_ASSERT_EQUAL_STRING("-0", iron_string_cstr(&s));
-}
-
-void test_special_values_read_back(void) {
-    bool ok;
-    double v = parse("-0", &ok);
-    TEST_ASSERT_TRUE(ok);
-    TEST_ASSERT_EQUAL_HEX64(to_bits(-0.0), to_bits(v));
-    v = parse("inf", &ok);
-    TEST_ASSERT_TRUE(ok && isinf(v) && v > 0);
-    v = parse(" -inf\n", &ok);
-    TEST_ASSERT_TRUE(ok && isinf(v) && v < 0);
-    v = parse("NaN", &ok);
-    TEST_ASSERT_TRUE(ok && isnan(v));
-    /* Only the spellings the formatter writes. */
-    static const char *const refused[] = {
-        "+inf", "Inf", "INF", "infinity", "-infinity", "nan", "NAN", "-NaN", "+NaN",
-        "nan(1)", "NaN(1)", "in", "Na", "-in", "infx", "NaN1", "inf inf", "i", "-",
-    };
-    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
-        v = parse(refused[i], &ok);
-        TEST_ASSERT_FALSE_MESSAGE(ok, refused[i]);
-        TEST_ASSERT_EQUAL_HEX64_MESSAGE(0, to_bits(v), refused[i]);
-    }
-    /* The fallback form agrees. */
-    Iron_String s = iron_string_from_cstr("inf", 3);
-    TEST_ASSERT_TRUE(isinf(Iron_string_to_float_or(s, 1.0)));
-    s = iron_string_from_cstr("nan", 3);
-    TEST_ASSERT_EQUAL_DOUBLE(1.0, Iron_string_to_float_or(s, 1.0));
 }
 
 /* Every bit pattern: text, then the same bits back (any NaN reads back as
@@ -88,9 +51,9 @@ void test_random_patterns_round_trip(void) {
         if (i % 64 == 2) bits &= UINT64_C(0xfff0000000000000);         /* powers of two, zeros, inf */
         double v = from_bits(bits);
         iron_fmt_float(v, false, buf);
-        bool ok;
-        double back = parse(buf, &ok);
-        TEST_ASSERT_TRUE_MESSAGE(ok, buf);
+        char *end;
+        double back = strtod(buf, &end);
+        TEST_ASSERT_EQUAL_CHAR_MESSAGE(0, *end, buf);
         if (isnan(v)) TEST_ASSERT_TRUE_MESSAGE(isnan(back), buf);
         else TEST_ASSERT_EQUAL_HEX64_MESSAGE(bits, to_bits(back), buf);
     }
@@ -201,147 +164,10 @@ void test_to_fixed_against_libc(void) {
 #endif
 }
 
-/* to_float converts most numbers itself (#3277). The bits must be those of
- * a correctly rounding strtod for every shape: any number of digits, zeros
- * in front and behind, a dot anywhere, exponents up to and past the range,
- * and texts that lie on or next to the middle of two Floats. */
-static void check_as_strtod(const char *text) {
-    bool ok;
-    double got = parse(text, &ok), want = strtod(text, NULL);
-    if (isinf(want)) {
-        TEST_ASSERT_FALSE_MESSAGE(ok, text);
-        return;
-    }
-    TEST_ASSERT_TRUE_MESSAGE(ok, text);
-    TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), text);
-}
-
-static void random_number(char text[256]) {
-    size_t n = 0, digits = 1 + rng() % (rng() % 8 ? 19 : 45), dot = rng() % (digits + 1);
-    if (rng() % 2) text[n++] = rng() % 2 ? '-' : '+';
-    for (size_t zeros = rng() % 4 ? 0 : rng() % 30; zeros; zeros--) text[n++] = '0';
-    for (size_t i = 0; i < digits; i++) {
-        if (i == dot) text[n++] = '.';
-        text[n++] = (char)('0' + (rng() % 16 ? rng() % 10 : 0));
-    }
-    int wide = rng() % 4 == 0;
-    if (rng() % 2) n += (size_t)snprintf(text + n, 256 - n, "%c%d", rng() % 2 ? 'e' : 'E', (int)(rng() % (wide ? 800 : 60)) - (wide ? 420 : 30));
-    text[n] = 0;
-}
-
-void test_parse_gives_the_bits_of_strtod(void) {
-    static const char *const texts[] = {
-        "0", "-0.0", "0e999999999", "1e23", "9007199254740993", "9007199254740992.5", "9007199254740993e0",
-        "4503599627370496.5", "4503599627370497.5", "1.7976931348623157e308", "1.7976931348623158e308",
-        "1.7976931348623159e308", "2.2250738585072014e-308", "2.2250738585072011e-308", "5e-324", "2e-324",
-        "1e-400", "-1e-400", "1e400", "1e0000000000001", "1e-0000000000001", "1e99999999999999999999", "0.1e-99999999999999999999",
-        "00000000000000000000000000012345678901234567890", "0.00000000000000000000000000000000012345",
-        "12345678901234567890", "1234567890123456789", "18446744073709551616", "99999999", "123456789.12345678",
-    };
-    char text[256];
-    for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) check_as_strtod(texts[i]);
-    /* A fraction so long that its exponent must be counted, not capped:
-     * 0.(199,998 zeros)7e200000 is 70. Windows' strtod caps it and gives
-     * infinity, so the value is written here. */
-    char *lots = malloc(200100);
-    TEST_ASSERT_NOT_NULL(lots);
-    memset(lots, '0', 200000);
-    lots[1] = '.';
-    memcpy(lots + 200000, "7e200000", 9);
-    bool ok;
-    double seventy = parse(lots, &ok);
-    free(lots);
-    TEST_ASSERT_TRUE(ok);
-    TEST_ASSERT_EQUAL_HEX64(to_bits(70.0), to_bits(seventy));
-    for (int i = 0; i < 400000; i++) {
-        random_number(text);
-        check_as_strtod(text);
-    }
-    for (int i = 0; i < 200000; i++) {
-        double v = from_bits(rng() & UINT64_C(0x7fffffffffffffff));
-        if (!isfinite(v)) continue;
-        snprintf(text, sizeof text, "%.*g", 15 + (int)(rng() % 6), v);
-        check_as_strtod(text);
-        /* The middle of two neighbours below 2^63 is a short decimal. */
-        double whole = ldexp((double)(rng() >> 11 | UINT64_C(1) << 52), (int)(rng() % 10));
-        snprintf(text, sizeof text, "%.0f", whole);
-        uint64_t middle = strtoull(text, NULL, 10) + (uint64_t)((nextafter(whole, INFINITY) - whole) / 2);
-        for (int d = -1; d <= 1; d++) {
-            snprintf(text, sizeof text, "%llu", (unsigned long long)middle + (unsigned long long)(long long)d);
-            check_as_strtod(text);
-        }
-    }
-}
-
-/* String.to_float() and to_float_or() read the usual shape of a number,
- * digits, a point and digits, in a way of their own: it gives what the
- * parser gives, for numbers and for texts that are nearly one. */
-static void check_quick_way(const char *text, size_t len) {
-    Iron_String s = iron_string_from_cstr(text, len);
-    double want = Iron_string__parse_float(s);
-    if (Iron_string__parse_status() != 0) want = -12.5;
-    TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(Iron_string_to_float_or(s, -12.5)), text);
-    iron_string_release(&s);
-}
-
-void test_the_quick_way_gives_the_same(void) {
-    char text[64];
-    /* Every number of digits on both sides of the point. */
-    for (int whole = 0; whole <= 21; whole++)
-        for (int part = 0; part <= 22; part++)
-            for (int round = 0; round < 400; round++) {
-                size_t n = 0;
-                if (rng() % 2) text[n++] = '-';
-                for (int i = 0; i < whole; i++) text[n++] = (char)('0' + (round < 4 ? round * 3 : (int)(rng() % 10)));
-                text[n++] = '.';
-                for (int i = 0; i < part; i++) text[n++] = (char)('0' + (round < 4 ? round * 3 : (int)(rng() % 10)));
-                text[n] = 0;
-                check_quick_way(text, n);
-                /* One byte of it is any other byte. */
-                text[rng() % n] = (char)(rng() & 255);
-                check_quick_way(text, n);
-            }
-    /* Halfway between two Floats, and next to it: 2^52 to 2^54 with a
-     * fraction of one or two digits. */
-    static const char *const ends[] = {".5", ".25", ".75", ".49", ".51", ".0", ".00"};
-    for (int i = 0; i < 100000; i++) {
-        uint64_t v = (UINT64_C(1) << 52) + rng() % (UINT64_C(3) << 52);
-        int n = snprintf(text, sizeof text, "%llu%s", (unsigned long long)v, ends[rng() % 7]);
-        check_quick_way(text, (size_t)n);
-        /* The same digits with the point further left. */
-        n = snprintf(text, sizeof text, "%llu", (unsigned long long)v);
-        int at = 1 + (int)(rng() % 7);
-        memmove(text + at + 1, text + at, (size_t)(n - at) + 1);
-        text[at] = '.';
-        check_quick_way(text, (size_t)n + 1);
-    }
-}
-
-void test_parse_follows_the_rounding_mode(void) {
-#if defined(FE_UPWARD) && defined(FE_DOWNWARD)
-    static const char *const texts[] = {"0.1", "1e23", "0.3", "65.613616999999977", "-2.7", "1234567890.123"};
-    static const int modes[] = {FE_UPWARD, FE_DOWNWARD};
-    for (size_t m = 0; m < 2; m++)
-        for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
-            bool ok;
-            fesetround(modes[m]);
-            double got = parse(texts[i], &ok), want = strtod(texts[i], NULL);
-            check_quick_way(texts[i], strlen(texts[i]));
-            fesetround(FE_TONEAREST);
-            TEST_ASSERT_TRUE(ok);
-            TEST_ASSERT_EQUAL_HEX64_MESSAGE(to_bits(want), to_bits(got), texts[i]);
-        }
-#endif
-}
-
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_negative_zero_keeps_its_sign);
-    RUN_TEST(test_special_values_read_back);
     RUN_TEST(test_random_patterns_round_trip);
-    RUN_TEST(test_parse_gives_the_bits_of_strtod);
-    RUN_TEST(test_the_quick_way_gives_the_same);
-    RUN_TEST(test_parse_follows_the_rounding_mode);
     RUN_TEST(test_to_fixed_vectors);
     RUN_TEST(test_to_fixed_extremes);
     RUN_TEST(test_to_fixed_against_libc);

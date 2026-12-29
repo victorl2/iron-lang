@@ -97,7 +97,7 @@ for file in "${SRC}"/reject/*.iron; do
     want="$(head -1 "${file}" | sed -n 's/^-- expect: \(E[0-9]*\)$/\1/p')"
     if [ -z "${want}" ]; then note "reject/${name}: no '-- expect: E0NNN' first line"; continue; fi
     rejects=$((rejects + 1))
-    for mode in "" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=strict"; do
         if "${IRONC}" check ${mode} "${file}" > check.log 2>&1; then
             note "reject/${name}: accepted ${mode}"; continue
         fi
