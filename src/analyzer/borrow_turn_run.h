@@ -15,6 +15,9 @@ typedef struct {
     const char      *place;     /* `pages[0].n` */
     long long        first, second;   /* the turns: their numbers, or the values of the variable of the loop */
     bool             counted;   /* the loop surely has both */
+    /* A lock that each of them holds there, not the same one; NULL: none
+     * that another turn can take (#3829). */
+    const char      *first_lock, *second_lock;
 } Iron_TurnClash;
 
 /* Follows the first turns of `loop`, one after the other and each on its

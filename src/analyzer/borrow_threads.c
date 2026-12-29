@@ -6126,9 +6126,9 @@ static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
 }
 
 /* Two turns that surely write one place of a global, found by following the
- * first turns with the values they have (#3818, borrow_turn_run.c). Each is
- * followed up to the first lock, so none orders what is found: this is said
- * of a loop that is left to the checked modes as well. */
+ * first turns with the values they have (#3818, borrow_turn_run.c), and the
+ * locks they hold (#3829): none orders what is found, so this is said of a
+ * loop that is left to the checked modes as well. */
 static void turn_clashes(Ctx *c, Iron_Node *loop) {
     Iron_TurnClash *found = NULL;
     iron_borrow_turn_run(c->summaries, (const Iron_ForStmt *)loop, c->arena, &found);
@@ -6144,11 +6144,22 @@ static void turn_clashes(Ctx *c, Iron_Node *loop) {
         else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
         snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld%s both write `%s`",
                  who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place);
+        if (x->first_lock || x->second_lock) {
+            char first[120] = "no lock that others take", second[120] = "no lock that others take";
+            if (x->first_lock) snprintf(first, sizeof(first), "`%s`", x->first_lock);
+            if (x->second_lock) snprintf(second, sizeof(second), "`%s`", x->second_lock);
+            snprintf(msg, sizeof(msg),
+                     "%s %s, which writes the global `%s`, and no one lock is held at every write: turns %lld and %lld%s "
+                     "both write `%s`, the first while it holds %s and the second while it holds %s",
+                     who, act, x->name, x->first, x->second, x->counted ? "" : " (when there are as many)", x->place,
+                     first, second);
+        }
         Iron_Span none;
         memset(&none, 0, sizeof(none));
         iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
                                      iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
-                                     x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
+                                     x->first_lock || x->second_lock ? "take one lock at every write of it, or keep it in a `Mutex` or an atomic"
+                                     : x->counted ? "give each turn an object of its own, or keep it in a `Mutex` or an atomic"
                                                 : "give each turn an object of its own (`i` itself chooses one, `i % 4` does not), "
                                                   "or keep it in a `Mutex` or an atomic");
     }
