@@ -1,0 +1,34 @@
+-- Closures the turns of a parallel `for` run that share nothing they
+-- change (#3790): state the closure or the turn made itself, and a value
+-- kept in a lock.
+object Tally {
+    var n: Int
+    init() { self.n = 0 }
+    func add(k: Int) { self.n += k }
+}
+func run(f: func(Int) -> Void, k: Int) { f(k) }
+func main() {
+    val sum = Mutex(0)
+    val keep = func(k: Int) {
+        var twice = 0
+        val add = func(j: Int) { twice += j }
+        val again = add
+        add(k)
+        run(again, k)
+        val g = sum.lock()
+        g.set(g.get() + twice)
+    }
+    val second = keep
+    for i in range(100) parallel { second(i) }
+
+    for i in range(100) parallel {
+        var tally = Tally()
+        val add = func(k: Int) { tally.add(k) }
+        val also = add
+        also(i)
+        run(add, i)
+        keep(tally.n)
+    }
+    val g = sum.lock()
+    println("{g.get()}")
+}

@@ -1,0 +1,10 @@
+// Every turn of the loop in `each` runs what `each` is given: the closure
+// may not change what it captured (E0208, manual 7.4, #3790).
+func each(f: func(Int) -> Void) {
+    for i in range(4) parallel { f(i) }
+}
+func main() {
+    var total = 0
+    each(func(k: Int) { total += k })
+    println("{total}")
+}
