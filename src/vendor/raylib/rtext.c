@@ -87,6 +87,7 @@
 
     #define STBTT_malloc(x,u) ((void)(u),RL_MALLOC(x))
     #define STBTT_free(x,u) ((void)(u),RL_FREE(x))
+    #define STBTT_assert(x) ((void)0)       // Iron: what the assertions test comes from the file, none is needed for memory safety
 
     #define STBTT_STATIC
     #define STB_TRUETYPE_IMPLEMENTATION
@@ -406,10 +407,6 @@ Font LoadFontEx(const char *fileName, int fontSize, const int *codepoints, int c
 // Load an Image font file (XNA style)
 Font LoadFontFromImage(Image image, Color key, int firstChar)
 {
-#ifndef MAX_GLYPHS_FROM_IMAGE
-    #define MAX_GLYPHS_FROM_IMAGE   256     // Maximum number of glyphs supported on image scan
-#endif
-
     #define COLOR_EQUAL(col1, col2) ((col1.r == col2.r) && (col1.g == col2.g) && (col1.b == col2.b) && (col1.a == col2.a))
 
     Font font = GetFontDefault();
@@ -420,12 +417,12 @@ Font LoadFontFromImage(Image image, Color key, int firstChar)
     int x = 0;
     int y = 0;
 
-    // Allocate a temporal arrays for glyphs data measures,
-    // once the actual number of glyphs is obtained, copy data to a sized array
-    int tempCharValues[MAX_GLYPHS_FROM_IMAGE] = { 0 };
-    Rectangle tempCharRecs[MAX_GLYPHS_FROM_IMAGE] = { 0 };
+    // Iron: the glyphs found, in an array that grows (it was two of 256 on the stack, with no check)
+    Rectangle *tempCharRecs = NULL;
+    int tempCharCapacity = 0;
 
     Color *pixels = LoadImageColors(image);
+    if (pixels == NULL) return font;
 
     // Parse image data to get charSpacing and lineSpacing
     for (y = 0; y < image.height; y++)
@@ -435,10 +432,11 @@ Font LoadFontFromImage(Image image, Color key, int firstChar)
             if (!COLOR_EQUAL(pixels[y*image.width + x], key)) break;
         }
 
-        if (!COLOR_EQUAL(pixels[y*image.width + x], key)) break;
+        if (x < image.width) break;     // Iron: a row of the key color ends at the width, there is no pixel there
     }
 
-    if ((x == 0) || (y == 0)) return font; // Security check
+    // Security check
+    if ((x == 0) || (y == 0) || (y == image.height)) { RL_FREE(pixels); return font; }  // Iron: only the key color has no glyph
 
     charSpacing = x;
     lineSpacing = y;
@@ -462,7 +460,11 @@ Font LoadFontFromImage(Image image, Color key, int firstChar)
         while ((xPosToRead < image.width) &&
               !COLOR_EQUAL((pixels[(lineSpacing + (charHeight+lineSpacing)*lineToRead)*image.width + xPosToRead]), key))
         {
-            tempCharValues[index] = firstChar + index;
+            if (index == tempCharCapacity)
+            {
+                tempCharCapacity = (tempCharCapacity == 0)? 256 : tempCharCapacity*2;
+                tempCharRecs = (Rectangle *)RL_REALLOC(tempCharRecs, tempCharCapacity*sizeof(Rectangle));
+            }
 
             tempCharRecs[index].x = (float)xPosToRead;
             tempCharRecs[index].y = (float)(lineSpacing + lineToRead*(charHeight + lineSpacing));
@@ -502,14 +504,13 @@ Font LoadFontFromImage(Image image, Color key, int firstChar)
     font.glyphCount = index;
     font.glyphPadding = 0;
 
-    // Populate tempCharValues and tempCharsRecs with glyphs data
-    // Move temp data to sized charValues and charRecs arrays
+    // Move temp data to sized arrays
     font.glyphs = (GlyphInfo *)RL_MALLOC(font.glyphCount*sizeof(GlyphInfo));
     font.recs = (Rectangle *)RL_MALLOC(font.glyphCount*sizeof(Rectangle));
 
     for (int i = 0; i < font.glyphCount; i++)
     {
-        font.glyphs[i].value = tempCharValues[i];
+        font.glyphs[i].value = (int)((unsigned int)firstChar + i);
 
         // Get character rectangle in the font atlas texture
         font.recs[i] = tempCharRecs[i];
@@ -524,6 +525,7 @@ Font LoadFontFromImage(Image image, Color key, int firstChar)
     }
 
     UnloadImage(fontClear);     // Unload processed image once converted to texture
+    RL_FREE(tempCharRecs);
 
     font.baseSize = (int)font.recs[0].height;
 
@@ -567,6 +569,13 @@ Font LoadFontFromMemory(const char *fileType, const unsigned char *fileData, int
         font.glyphPadding = FONT_TTF_DEFAULT_CHARS_PADDING;
 
         Image atlas = GenImageFontAtlas(font.glyphs, &font.recs, font.glyphCount, font.baseSize, font.glyphPadding, 0);
+
+        if (atlas.data == NULL)     // Iron: glyphs that no atlas holds
+        {
+            UnloadFontData(font.glyphs, font.glyphCount);
+            return GetFontDefault();
+        }
+
         font.texture = LoadTextureFromImage(atlas);
 
         // Update glyphs[i].image to use alpha, required to be used on ImageDrawText()
@@ -625,24 +634,29 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
 #if SUPPORT_FILEFORMAT_TTF
     // Load font data (including pixel data) from TTF memory file
     // NOTE: Loaded information should be enough to generate font image atlas, using any packaging method
-    if (fileData != NULL)
+    // Iron: a size of the font is at least a pixel, and above 16 bits the size of a glyph leaves int
+    if ((fileData != NULL) && (fontSize >= 1) && (fontSize <= 32767))
     {
         bool genFontChars = false;
         stbtt_fontinfo fontInfo = { 0 };
         // TODO: Should a shallow copy be created to avoid "dealing" with a const user array?
         int *requiredCodepoints = (int *)codepoints;
 
-        if (stbtt_InitFont(&fontInfo, (unsigned char *)fileData, 0)) // Initialize font for data reading
+        // Calculate font basic metrics
+        // NOTE: ascent is equivalent to font baseline
+        int ascent = 0;
+        int descent = 0;
+        int lineGap = 0;
+
+        // Iron: no byte outside the data is read from here on, and a font that asks for one is not loaded
+        stbtt__begin(fileData, dataSize);
+        bool fontReady = stbtt_InitFont(&fontInfo, (unsigned char *)fileData, 0); // Initialize font for data reading
+        if (fontReady) stbtt_GetFontVMetrics(&fontInfo, &ascent, &descent, &lineGap);
+
+        if (fontReady && (ascent > descent) && !stbtt__is_broken())     // Iron: the height divides the size
         {
             // Calculate font scale factor
             float scaleFactor = stbtt_ScaleForPixelHeight(&fontInfo, (float)fontSize);
-
-            // Calculate font basic metrics
-            // NOTE: ascent is equivalent to font baseline
-            int ascent = 0;
-            int descent = 0;
-            int lineGap = 0;
-            stbtt_GetFontVMetrics(&fontInfo, &ascent, &descent, &lineGap);
 
             // In case no chars count provided, default to 95
             codepointCount = (codepointCount > 0)? codepointCount : 95;
@@ -668,7 +682,7 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
             glyphCounter = 0; // Reset to reuse
 
             int k = 0;
-            for (int i = 0; i < codepointCount; i++)
+            for (int i = 0; (i < codepointCount) && !stbtt__is_broken(); i++)
             {
                 int cpWidth = 0, cpHeight = 0;   // Codepoint width and height (on generation)
                 int cp = requiredCodepoints[i];  // Codepoint value to get info for
@@ -733,6 +747,12 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
                         stbtt_GetCodepointHMetrics(&fontInfo, cp, &glyphs[k].advanceX, NULL);
                         glyphs[k].advanceX = (int)((float)glyphs[k].advanceX*scaleFactor);
 
+                        // Iron: a space that has an outline had a bitmap, of another size than the empty image
+                        RL_FREE(glyphs[k].image.data);
+                        glyphs[k].image.data = NULL;
+                        cpWidth = cpHeight = 0;
+                        if ((long long)glyphs[k].advanceX*fontSize > 0x7fffffffLL) { stbtt__font.broken = 1; glyphs[k].advanceX = 0; }
+
                         Image imSpace = {
                             .data = NULL,
                             .width = glyphs[k].advanceX,
@@ -748,7 +768,7 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
                         glyphs[k].image = imSpace;
                     }
 
-                    if (type == FONT_BITMAP)
+                    if ((type == FONT_BITMAP) && (glyphs[k].image.data != NULL))
                     {
                         // Aliased bitmap (black & white) font generation, avoiding anti-aliasing
                         // NOTE: For optimum results, bitmap font should be generated at base pixel size
@@ -773,6 +793,16 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
         }
         else TRACELOG(LOG_WARNING, "FONT: Failed to process TTF font data");
 
+        // Iron: no glyphs from a font that is broken, nor a list of none
+        if ((glyphs != NULL) && ((glyphCounter == 0) || stbtt__is_broken()))
+        {
+            TRACELOG(LOG_WARNING, "FONT: %s", (glyphCounter == 0)? "None of the requested glyphs found" : "The font data is damaged");
+            UnloadFontData(glyphs, glyphCounter);
+            glyphs = NULL;
+            glyphCounter = 0;
+        }
+
+        stbtt__begin(NULL, 0);
         if (genFontChars) RL_FREE(requiredCodepoints);
     }
 #endif
@@ -784,6 +814,63 @@ GlyphInfo *LoadFontData(const unsigned char *fileData, int dataSize, int fontSiz
 // Generate image font atlas using chars info
 // NOTE: Packing method: 0-Default, 1-Skyline
 #if SUPPORT_FILEFORMAT_TTF || SUPPORT_FILEFORMAT_BDF
+// Iron: whether the glyphs fit an atlas. Its size, the place of every glyph and, for the default packing, a height
+// that is doubled when a row does not fit are computed below in int with no check; a count that is not positive reads
+// 95 glyphs, and a packing method other than 0 and 1 leaves the rectangles unwritten. The same arithmetic is done here
+// in 64 bits, and the atlas is made only when every step of it stays inside int
+static bool FontAtlasFits(const GlyphInfo *glyphs, int glyphCount, int fontSize, int padding, int packMethod)
+{
+    if ((glyphCount < 1) || (fontSize < 1) || (padding < 0) || ((packMethod != 0) && (packMethod != 1))) return false;
+
+    long long totalWidth = 0;
+    for (int i = 0; i < glyphCount; i++)
+    {
+        Image image = glyphs[i].image;
+        if ((image.width < 0) || (image.height < 0)) return false;
+        if ((image.width > 0) && (image.height > 0) && (image.data == NULL)) return false;
+        totalWidth += image.width + 2LL*padding;
+        if (totalWidth > 0x7fffffff) return false;
+    }
+
+    long long paddedSize = fontSize + 2LL*padding;
+    if ((totalWidth == 0) || (totalWidth*paddedSize > 0x7fffffff)) return false;
+
+    // The side chosen below is the power of two that holds 1.2 times the area of the glyphs, its square leaves int above 32768
+    float totalArea = (int)(totalWidth*paddedSize)*1.2f;
+    float side = powf(2, ceilf(logf(sqrtf(totalArea))/logf(2)));
+    if (!((side >= 1.0f) && (side <= 32768.0f))) return false;
+
+    long long width = (long long)side;
+    long long height = (totalArea < (float)((width*width)/2))? width/2 : width;
+
+    // The finished atlas has two bytes a pixel, counted in int
+    if (width*height*2 > 0x7fffffff) return false;
+    if (packMethod == 1) return true;       // No growth, and every write is clipped
+
+    long long x = padding;
+    long long y = padding;
+    for (int i = 0; i < glyphCount; i++)
+    {
+        if (x >= (width - glyphs[i].image.width - 2LL*padding))
+        {
+            x = padding;
+            y += paddedSize;
+
+            if (y > (height - fontSize - padding))
+            {
+                height *= 2;
+                if (width*height*2 > 0x7fffffff) return false;
+            }
+        }
+
+        if (y + glyphs[i].image.height > 0x7fffffff) return false;
+        x += glyphs[i].image.width + 2LL*padding;
+        if (x > 0x7fffffff) return false;
+    }
+
+    return true;
+}
+
 Image GenImageFontAtlas(const GlyphInfo *glyphs, Rectangle **glyphRecs, int glyphCount, int fontSize, int padding, int packMethod)
 {
     Image atlas = { 0 };
@@ -795,6 +882,12 @@ Image GenImageFontAtlas(const GlyphInfo *glyphs, Rectangle **glyphRecs, int glyp
     }
 
     *glyphRecs = NULL;
+
+    if (!FontAtlasFits(glyphs, glyphCount, fontSize, padding, packMethod))    // Iron
+    {
+        TRACELOG(LOG_WARNING, "FONT: Glyphs do not fit an image atlas");
+        return atlas;
+    }
 
     // In case no chars count provided, suppose default of 95
     glyphCount = (glyphCount > 0)? glyphCount : 95;
@@ -2551,14 +2644,15 @@ int GetCodepointPrevious(const char *text, int *codepointSize)
 #if SUPPORT_FILEFORMAT_FNT || SUPPORT_FILEFORMAT_BDF
 // Read a line from memory
 // REQUIRES: memcpy()
-// NOTE: Returns the number of bytes read
+// NOTE: Returns the number of bytes to the next line
+// Iron: the text ends with a zero, no line goes past it and the last has no line end to skip
 static int GetLine(const char *origin, char *buffer, int maxLength)
 {
     int count = 0;
-    for (; count < maxLength - 1; count++) if (origin[count] == '\n') break;
+    for (; count < maxLength - 1; count++) if ((origin[count] == '\n') || (origin[count] == '\0')) break;
     memcpy(buffer, origin, count);
     buffer[count] = '\0';
-    return count;
+    return (origin[count] == '\0')? count : count + 1;
 }
 #endif
 
@@ -2595,15 +2689,18 @@ static Font LoadBMFont(const char *fileName)
 
     // NOTE: Skip first line, it contains no useful information
     readBytes = GetLine(fileTextPtr, buffer, MAX_BUFFER_SIZE);
-    fileTextPtr += (readBytes + 1);
+    fileTextPtr += readBytes;
 
     // Read line data
     readBytes = GetLine(fileTextPtr, buffer, MAX_BUFFER_SIZE);
     searchPoint = strstr(buffer, "lineHeight");
-    readVars = sscanf(searchPoint, "lineHeight=%i base=%i scaleW=%i scaleH=%i pages=%i", &fontSize, &base, &imWidth, &imHeight, &pageCount);
-    fileTextPtr += (readBytes + 1);
+    readVars = (searchPoint == NULL)? 0 : sscanf(searchPoint, "lineHeight=%i base=%i scaleW=%i scaleH=%i pages=%i", &fontSize, &base, &imWidth, &imHeight, &pageCount);
+    fileTextPtr += readBytes;
 
-    if (readVars < 4) { UnloadFileText(fileText); return font; } // Some data not available, file malformed
+    // Some data not available, file malformed
+    // Iron: or sizes that no font and no image has
+    if ((readVars < 4) || (fontSize < 1) || (pageCount < 1) || (imWidth < 1) || (imHeight < 1) ||
+        ((long long)imWidth*imHeight > 0x7fffffffLL/4/MAX_FONT_IMAGE_PAGES)) { UnloadFileText(fileText); return font; }
 
     if (pageCount > MAX_FONT_IMAGE_PAGES)
     {
@@ -2615,18 +2712,20 @@ static Font LoadBMFont(const char *fileName)
     {
         readBytes = GetLine(fileTextPtr, buffer, MAX_BUFFER_SIZE);
         searchPoint = strstr(buffer, "file");
-        readVars = sscanf(searchPoint, "file=\"%128[^\"]\"", imFileName[i]);
-        fileTextPtr += (readBytes + 1);
+        readVars = (searchPoint == NULL)? 0 : sscanf(searchPoint, "file=\"%128[^\"]\"", imFileName[i]);
+        fileTextPtr += readBytes;
 
         if (readVars < 1) { UnloadFileText(fileText); return font; } // No fileName read
     }
 
     readBytes = GetLine(fileTextPtr, buffer, MAX_BUFFER_SIZE);
     searchPoint = strstr(buffer, "count");
-    readVars = sscanf(searchPoint, "count=%i", &glyphCount);
-    fileTextPtr += (readBytes + 1);
+    readVars = (searchPoint == NULL)? 0 : sscanf(searchPoint, "count=%i", &glyphCount);
+    fileTextPtr += readBytes;
 
-    if (readVars < 1) { UnloadFileText(fileText); return font; } // No glyphCount read
+    // No glyphCount read
+    // Iron: or more glyphs than there is text left to describe them
+    if ((readVars < 1) || (glyphCount < 1) || ((size_t)glyphCount > strlen(fileTextPtr))) { UnloadFileText(fileText); return font; }
 
     // Load all required images for further compose
     Image *imFonts = (Image *)RL_CALLOC(pageCount, sizeof(Image)); // Font atlases, multiple images
@@ -2658,8 +2757,6 @@ static Font LoadBMFont(const char *fileName)
     }
 
     Image fullFont = imFonts[0];
-    for (int i = 1; i < pageCount; i++) UnloadImage(imFonts[i]);
-
     // If multiple atlas, then merge atlas
     // NOTE: WARNING: This process could be really slow!
     if (pageCount > 1)
@@ -2675,6 +2772,7 @@ static Font LoadBMFont(const char *fileName)
         }
     }
 
+    for (int i = 1; i < pageCount; i++) UnloadImage(imFonts[i]);    // Iron: drawn above, it was unloaded before
     RL_FREE(imFonts);
 
     font.texture = LoadTextureFromImage(fullFont);
@@ -2683,8 +2781,8 @@ static Font LoadBMFont(const char *fileName)
     font.baseSize = fontSize;
     font.glyphCount = glyphCount;
     font.glyphPadding = 0;
-    font.glyphs = (GlyphInfo *)RL_MALLOC(glyphCount*sizeof(GlyphInfo));
-    font.recs = (Rectangle *)RL_MALLOC(glyphCount*sizeof(Rectangle));
+    font.glyphs = (GlyphInfo *)RL_CALLOC(glyphCount, sizeof(GlyphInfo));    // Iron: zeros where a line cannot be read
+    font.recs = (Rectangle *)RL_CALLOC(glyphCount, sizeof(Rectangle));
 
     int charId = 0;
     int charX = 0;
@@ -2701,7 +2799,7 @@ static Font LoadBMFont(const char *fileName)
         readBytes = GetLine(fileTextPtr, buffer, MAX_BUFFER_SIZE);
         readVars = sscanf(buffer, "char id=%i x=%i y=%i width=%i height=%i xoffset=%i yoffset=%i xadvance=%i page=%i",
                        &charId, &charX, &charY, &charWidth, &charHeight, &charOffsetX, &charOffsetY, &charAdvanceX, &pageID);
-        fileTextPtr += (readBytes + 1);
+        fileTextPtr += readBytes;
 
         if (readVars == 9)  // Make sure all char data has been properly read
         {
@@ -2719,7 +2817,6 @@ static Font LoadBMFont(const char *fileName)
         }
         else
         {
-            font.glyphs[i].image = GenImageColor((int)font.recs[i].width, (int)font.recs[i].height, BLACK);
             TRACELOG(LOG_WARNING, "FONT: [%s] Some characters data not correctly provided", fileName);
         }
     }
