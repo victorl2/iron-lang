@@ -51,7 +51,7 @@
  * (a copy of a global `var` while nothing may assign the global: see
  * global_copy_followed). An
  * element is named without its index, so two elements of one list are one
- * place. A list inside an element ends when the list around it is replaced
+ * place (but see element_apart()). A list inside an element ends when the list around it is replaced
  * or loses the element, and when the element is assigned: a hold on it is
  * a hold on those too (#1764). The list around it may grow. Nothing is
  * assumed about a list reached another way (an `rc` handle stored in a
@@ -285,6 +285,9 @@ typedef struct {
      * the function ran is not asked: a change the function makes through
      * an interface counts as one it makes by name does (#2726). */
     bool             view_run;
+    /* HOLD_FOR: the loop, when it is over a list or an array written as a
+     * place: see element_apart() (#3283). */
+    const Iron_ForStmt *loop;
     /* HOLD_VIEW: what the view reads is kept where it was taken: it is a
      * part of the variable of a `for` loop, read in the round it was taken
      * in (view_in_round), or of the copy of a parameter that a lambda
@@ -332,6 +335,8 @@ static void callee_text(const Iron_Node *d, char *buf, size_t size);
 
 typedef struct { const Iron_Node *key; Hold value; } ForBody;
 typedef struct { const Iron_Node *key; Hold *value; } ForMore;
+typedef struct { const Iron_ForStmt *key; int value; } LoopReach;
+typedef struct { const Iron_Symbol *key; char value; } LentRoot;
 typedef struct { const Iron_Node *key; Hold *value; } LambdaHolds;   /* stb_ds array of holds */
 typedef struct { const Iron_Node *key; const Iron_Node *value; } LambdaSites;
 typedef struct { int depth; const Iron_Node *call; const Iron_Node *lambda; } RunSite;
@@ -443,6 +448,10 @@ typedef struct {
      * this reading to those it has. */
     bool             again;
     ForMore         *for_more;      /* loop body -> the holds of the other readings (stb_ds) */
+    LoopReach       *loop_reach;    /* a loop -> loop_reach_of() (#3283) */
+    LoopReach       *loop_quiet;    /* a loop -> quiet_body() */
+    LentRoot        *lent_roots;    /* locals that something beside their name may reach */
+    bool             lent_scanned;  /* lent_roots is filled */
     /* A clash of a function that is not called here but given, to the
      * function `given_to`, which calls it (value_fn_placed, #2666): said
      * so in a report. */
@@ -12686,6 +12695,467 @@ static bool lambda_root(const Structural *c, const Place *place) {
     return true;
 }
 
+/* ── Two elements of one list with constant indices (#3283) ──────────────── */
+
+/* `for x in books[0] { books[1].push(x) }`: a place has no index, because an
+ * index names another element after anything that moves the elements of the
+ * list. Where nothing does that while the loop runs, two constant indices
+ * that differ are two elements for the whole of the loop. This is asked for
+ * a change written in the body of the loop itself and for nothing else (no
+ * callee, no closure), and the proof is read off the source:
+ *
+ *   1. The list of the loop and the changed place are written as paths from
+ *      one binding, through fields and elements that lie in place (no
+ *      handle, no view, no name that stands for another place), with the
+ *      same fields up to a step where both have a constant index and the
+ *      two differ (`parts_at`).
+ *   2. While the body runs, from its first statement to its last and so
+ *      also on the way back to the top, no statement of it names the list
+ *      of that step or something that list lies in, but to go on to an
+ *      element or a part beside it or to ask for `len()` (`loop_reach_of`).
+ *      A statement that can move its elements has to name it.
+ *   3. Nothing else can: the binding is a local that no closure, task,
+ *      `defer`, pointer or view of the function refers to (lent_root); or
+ *      it is `self`, a `var` parameter or a global, which other code may
+ *      reach, and the body runs no other code and writes to nothing but
+ *      locals and places under the binding (quiet_body).
+ *
+ * A path is a tree of values, so two elements of one list share no storage.
+ * Steps before the one that parts them are not compared by index: whatever
+ * `i` and `j` are, `g[i][0]` and `g[j][1]` are two lists, as long as (2)
+ * holds for the lists on both. */
+typedef struct {
+    const Iron_Ident *root;
+    const char       *field[PLACE_MAX];   /* NULL: an element */
+    const Iron_Node  *index[PLACE_MAX];
+    int               depth;
+} WrittenPath;
+
+/* A value that lies where it is named. */
+static bool lies_in_place(const Iron_Type *t) {
+    return t && (t->kind == IRON_TYPE_ARRAY || t->kind == IRON_TYPE_OBJECT);
+}
+
+static bool written_path(const Iron_Node *e, WrittenPath *out) {
+    memset(out, 0, sizeof(*out));
+    for (;;) {
+        if (!e) return false;
+        if (e->kind == IRON_NODE_UNARY &&
+            ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS) {
+            e = ((const Iron_UnaryExpr *)e)->operand;
+            continue;
+        }
+        const Iron_Node *in = NULL, *index = NULL;
+        const char *field = NULL;
+        if (e->kind == IRON_NODE_IDENT) {
+            out->root = (const Iron_Ident *)e;
+            break;
+        }
+        if (e->kind == IRON_NODE_FIELD_ACCESS) {
+            in = ((const Iron_FieldAccess *)e)->object;
+            field = ((const Iron_FieldAccess *)e)->field;
+            if (!field) return false;
+        } else if (e->kind == IRON_NODE_INDEX) {
+            in = ((const Iron_IndexExpr *)e)->object;
+            index = ((const Iron_IndexExpr *)e)->index;
+            if (!in || !index || !expr_type(in) || expr_type(in)->kind != IRON_TYPE_ARRAY)
+                return false;
+        } else {
+            return false;
+        }
+        const Iron_Node *under = in;
+        while (under && under->kind == IRON_NODE_UNARY &&
+               ((const Iron_UnaryExpr *)under)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
+            under = ((const Iron_UnaryExpr *)under)->operand;
+        if (!under || !lies_in_place(expr_type(under)) || out->depth >= PLACE_MAX) return false;
+        out->field[out->depth] = field;
+        out->index[out->depth++] = index;
+        e = in;
+    }
+    for (int i = 0, j = out->depth - 1; i < j; i++, j--) {
+        const char *f = out->field[i];
+        const Iron_Node *x = out->index[i];
+        out->field[i] = out->field[j];
+        out->index[i] = out->index[j];
+        out->field[j] = f;
+        out->index[j] = x;
+    }
+    return true;
+}
+
+static bool one_written_root(const Iron_Ident *a, const Iron_Ident *b) {
+    if (a->resolved_sym || b->resolved_sym) return a->resolved_sym == b->resolved_sym;
+    return a->name && b->name && strcmp(a->name, "self") == 0 && strcmp(b->name, "self") == 0;
+}
+
+/* The value of an index that is a decimal literal, or a `val` bound to one:
+ * -1 for any other. */
+static long constant_index(const Iron_Node *e) {
+    for (int i = 0; e && e->kind == IRON_NODE_IDENT && i < 8; i++) {
+        const Iron_Symbol *sym = ((const Iron_Ident *)e)->resolved_sym;
+        const Iron_Node *d = sym ? sym->decl_node : NULL;
+        if (!d || d->kind != IRON_NODE_VAL_DECL || ((const Iron_ValDecl *)d)->binding_count > 0)
+            return -1;
+        e = ((const Iron_ValDecl *)d)->init;
+    }
+    const char *v = e && e->kind == IRON_NODE_INT_LIT ? ((const Iron_IntLit *)e)->value : NULL;
+    if (!v || !*v) return -1;
+    long n = 0;
+    for (; *v; v++) {
+        if (*v == '_') continue;
+        if (*v < '0' || *v > '9' || n > 100000000) return -1;
+        n = n * 10 + (*v - '0');
+    }
+    return n;
+}
+
+/* The first step at which the two paths are two elements of one list for
+ * certain, with the same fields before it; -1 when there is none. */
+static int parts_at(const WrittenPath *a, const WrittenPath *b) {
+    for (int i = 0; i < a->depth && i < b->depth; i++) {
+        if (!a->field[i] != !b->field[i]) return -1;
+        if (a->field[i]) {
+            if (strcmp(a->field[i], b->field[i]) != 0) return -1;
+            continue;
+        }
+        long x = constant_index(a->index[i]), y = constant_index(b->index[i]);
+        if (x >= 0 && y >= 0 && x != y) return i;
+    }
+    return -1;
+}
+
+/* The locals of the function that something beside their own name may reach
+ * while a loop runs. Read once for a function. */
+typedef struct { const Iron_Node *node; int count; } LentScope;
+typedef struct {
+    LentRoot       **out;
+    int              later;       /* closures, tasks, `defer`s and parallel loops entered */
+    LentScope       *scopes;      /* stb_ds: loops and matches entered, and what they are over */
+    const Iron_Symbol **over;     /* stb_ds */
+} LentScan;
+
+typedef struct { LentRoot **out; const Iron_Symbol ***list; } LentMark;
+
+static bool lent_mark_visit(Iron_Visitor *v, Iron_Node *n) {
+    LentMark *m = (LentMark *)v->ctx;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && m->out) hmput(*m->out, sym, 1);
+    if (sym && m->list) arrput(*m->list, sym);
+    return true;
+}
+
+static void lent_mark(LentRoot **out, const Iron_Node *e, const Iron_Symbol ***list) {
+    if (!e) return;
+    LentMark m = { out, list };
+    Iron_Visitor v = { &m, lent_mark_visit, NULL };
+    iron_ast_walk((Iron_Node *)e, &v);
+}
+
+static bool lent_out(const Iron_Node *n) {
+    return n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN ||
+           n->kind == IRON_NODE_DEFER ||
+           (n->kind == IRON_NODE_FOR && ((const Iron_ForStmt *)n)->is_parallel);
+}
+
+static bool lent_visit(Iron_Visitor *v, Iron_Node *n) {
+    LentScan *x = (LentScan *)v->ctx;
+    if (lent_out(n)) x->later++;
+    if (n->kind == IRON_NODE_IDENT) {
+        if (x->later && ((const Iron_Ident *)n)->resolved_sym)
+            hmput(*x->out, ((const Iron_Ident *)n)->resolved_sym, 1);
+        return true;
+    }
+    /* A pointer or a view made of a place of it, also as the result of a
+     * call that was given it. (A `var` parameter is given no such node: it
+     * ends with its call, and what keeps its address is E0376.) */
+    if (n->kind == IRON_NODE_UNARY) {
+        if (is_handle(((const Iron_UnaryExpr *)n)->resolved_type)) lent_mark(x->out, n, NULL);
+        return true;
+    }
+    const Iron_Type *t = expr_type(n);
+    if (is_view(t) || is_handle(t)) lent_mark(x->out, n, NULL);
+    /* The variable of a loop and the binding of an arm are second names of
+     * what lies in the list and in the subject. */
+    if (n->kind == IRON_NODE_FOR || n->kind == IRON_NODE_MATCH) {
+        const Iron_Node *of = n->kind == IRON_NODE_FOR ? ((const Iron_ForStmt *)n)->iterable
+                                                       : ((const Iron_MatchStmt *)n)->subject;
+        const Iron_Symbol **mine = NULL;
+        lent_mark(NULL, of, &mine);
+        for (int i = 0; n->kind == IRON_NODE_FOR && i < (int)arrlen(mine); i++)
+            for (int k = 0; k < (int)arrlen(x->over); k++)
+                if (x->over[k] == mine[i]) {
+                    hmput(*x->out, mine[i], 1);
+                    break;
+                }
+        LentScope s = { n, (int)arrlen(mine) };
+        for (int i = 0; i < s.count; i++) arrput(x->over, mine[i]);
+        arrput(x->scopes, s);
+        arrfree(mine);
+    }
+    return true;
+}
+
+static void lent_leave(Iron_Visitor *v, Iron_Node *n) {
+    LentScan *x = (LentScan *)v->ctx;
+    if (lent_out(n)) x->later--;
+    if (arrlen(x->scopes) > 0 && x->scopes[arrlen(x->scopes) - 1].node == n) {
+        LentScope s = arrpop(x->scopes);
+        arrsetlen(x->over, arrlen(x->over) - s.count);
+    }
+}
+
+static bool lent_root(Structural *c, const Iron_Symbol *sym) {
+    if (!c->lent_scanned) {
+        LentScan x = { &c->lent_roots, 0, NULL, NULL };
+        Iron_Visitor v = { &x, lent_visit, lent_leave };
+        iron_ast_walk((Iron_Node *)c->decl, &v);
+        arrfree(x.scopes);
+        arrfree(x.over);
+        c->lent_scanned = true;
+    }
+    return hmgeti(c->lent_roots, sym) >= 0;
+}
+
+/* What the body of a loop says of the binding its list is reached from: the
+ * fewest steps with which it names something the list lies in, other than
+ * for `len()` (PLACE_MAX + 1: nowhere). */
+typedef struct {
+    const WrittenPath *list;
+    int                least;
+    NodeSet           *judged;    /* names read as the root of a longer path */
+} ReachScan;
+
+static bool reach_visit(Iron_Visitor *v, Iron_Node *n) {
+    ReachScan *x = (ReachScan *)v->ctx;
+    WrittenPath p;
+    bool length = false;
+    const Iron_Node *e = n;
+    if (n->kind == IRON_NODE_METHOD_CALL) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+        const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
+        if (!t || t->kind != IRON_TYPE_ARRAY || !mc->method || strcmp(mc->method, "len") != 0 ||
+            mc->arg_count != 0)
+            return true;
+        length = true;
+        e = mc->object;
+    } else if (n->kind != IRON_NODE_IDENT && n->kind != IRON_NODE_FIELD_ACCESS &&
+               n->kind != IRON_NODE_INDEX) {
+        return true;
+    }
+    if (!written_path(e, &p) || !one_written_root(p.root, x->list->root)) return true;
+    if (hmgeti(x->judged, (const Iron_Node *)p.root) >= 0) return true;
+    hmput(x->judged, (const Iron_Node *)p.root, 1);
+    if (length) return true;
+    for (int i = 0; i < p.depth && i < x->list->depth; i++) {
+        /* Another part of the value. */
+        if (!p.field[i] != !x->list->field[i]) break;
+        if (p.field[i] && strcmp(p.field[i], x->list->field[i]) != 0) return true;
+    }
+    if (p.depth < x->least) x->least = p.depth;
+    return true;
+}
+
+/* The binding of a path: a local of the function that holds the value
+ * itself. */
+static bool plain_local(const Iron_Ident *id) {
+    const Iron_Node *d = id->resolved_sym ? id->resolved_sym->decl_node : NULL;
+    if (!d) return false;
+    if (d->kind == IRON_NODE_VAR_DECL) return !((const Iron_VarDecl *)d)->is_global;
+    return d->kind == IRON_NODE_VAL_DECL && !((const Iron_ValDecl *)d)->is_global;
+}
+
+typedef struct { Structural *c; const Iron_Ident *root; bool ok; } QuietScan;
+
+/* Is `e` a number, a Bool or a String, or made of such values by operators
+ * (whose operands are asked themselves)? */
+static bool plain_value(const Iron_Node *e) {
+    switch ((int)e->kind) {
+        case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT: case IRON_NODE_STRING_LIT:
+        case IRON_NODE_BOOL_LIT: case IRON_NODE_INTERP_STRING: case IRON_NODE_BINARY:
+        case IRON_NODE_UNARY:
+            return true;
+        default: break;
+    }
+    const Iron_Type *t = expr_type(e);
+    return t && (t->kind == IRON_TYPE_STRING || t->kind == IRON_TYPE_BOOL ||
+                 iron_type_is_numeric(t));
+}
+
+/* `println(s)` and `print(s)`, the built-in ones. */
+static bool prints(const Iron_CallExpr *ce) {
+    if (!ce->callee || ce->callee->kind != IRON_NODE_IDENT || ce->arg_count != 1 || !ce->args[0] ||
+        !plain_value(ce->args[0]))
+        return false;
+    const Iron_Ident *id = (const Iron_Ident *)ce->callee;
+    return id->name && id->resolved_sym && !id->resolved_sym->decl_node &&
+           id->resolved_sym->sym_kind == IRON_SYM_FUNCTION &&
+           (strcmp(id->name, "println") == 0 || strcmp(id->name, "print") == 0);
+}
+
+static bool quiet_visit(Iron_Visitor *v, Iron_Node *n) {
+    QuietScan *x = (QuietScan *)v->ctx;
+    if (!x->ok) return false;
+    const Iron_Node *written = NULL;
+    switch ((int)n->kind) {
+        case IRON_NODE_BLOCK: case IRON_NODE_IF: case IRON_NODE_WHILE:
+        case IRON_NODE_BREAK: case IRON_NODE_CONTINUE: case IRON_NODE_VAL_DECL:
+        case IRON_NODE_VAR_DECL: case IRON_NODE_INT_LIT: case IRON_NODE_FLOAT_LIT:
+        case IRON_NODE_STRING_LIT: case IRON_NODE_BOOL_LIT: case IRON_NODE_IDENT:
+        case IRON_NODE_FIELD_ACCESS: case IRON_NODE_TYPE_ANNOTATION:
+            break;
+        case IRON_NODE_INDEX: {
+            const Iron_Node *in = ((const Iron_IndexExpr *)n)->object;
+            const Iron_Type *t = in ? expr_type(in) : NULL;
+            if (!t || t->kind != IRON_TYPE_ARRAY) x->ok = false;
+            break;
+        }
+        case IRON_NODE_INTERP_STRING: {
+            const Iron_InterpString *is = (const Iron_InterpString *)n;
+            for (int i = 0; i < is->part_count; i++)
+                if (!is->parts[i] || !plain_value(is->parts[i])) x->ok = false;
+            break;
+        }
+        case IRON_NODE_BINARY: {
+            const Iron_BinaryExpr *b = (const Iron_BinaryExpr *)n;
+            if (!b->left || !b->right || !plain_value(b->left) || !plain_value(b->right))
+                x->ok = false;
+            break;
+        }
+        case IRON_NODE_UNARY: {
+            const Iron_UnaryExpr *u = (const Iron_UnaryExpr *)n;
+            if (u->op != (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS &&
+                (is_handle(u->resolved_type) || !u->operand || !plain_value(u->operand)))
+                x->ok = false;
+            break;
+        }
+        case IRON_NODE_FOR: {
+            const Iron_ForStmt *fs = (const Iron_ForStmt *)n;
+            const Iron_Type *t = fs->iterable ? expr_type(fs->iterable) : NULL;
+            if (fs->is_parallel || fs->is_comptime || !t || t->kind != IRON_TYPE_ARRAY) x->ok = false;
+            break;
+        }
+        case IRON_NODE_CALL:
+            if (!((const Iron_CallExpr *)n)->is_primitive_cast && !prints((const Iron_CallExpr *)n))
+                x->ok = false;
+            break;
+        case IRON_NODE_METHOD_CALL: {
+            const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
+            const Iron_Type *t = mc->object ? expr_type(mc->object) : NULL;
+            const char *m = mc->method;
+            if (!t || t->kind != IRON_TYPE_ARRAY || !m || target_of(x->c->summaries, n)) {
+                x->ok = false;
+                break;
+            }
+            if (strcmp(m, "len") == 0 || strcmp(m, "get") == 0) break;
+            if (!is_change(m, false) || strcmp(m, "spare") == 0) {
+                x->ok = false;
+                break;
+            }
+            written = mc->object;
+            break;
+        }
+        case IRON_NODE_ASSIGN:
+            written = ((const Iron_AssignStmt *)n)->target;
+            if (!written) x->ok = false;
+            break;
+        default:
+            x->ok = false;
+            break;
+    }
+    if (written) {
+        WrittenPath p;
+        if (!written_path(written, &p) ||
+            !(one_written_root(p.root, x->root) || plain_local(p.root)) ||
+            is_handle(expr_type((const Iron_Node *)p.root)) || is_view(expr_type(written)))
+            x->ok = false;
+    }
+    if (x->ok && x->c->blocks) {
+        const Iron_Node **blocks = NULL;
+        iron_borrow_blocks_at(n, x->c->read_in_place, &blocks);
+        if (arrlen(blocks) > 0) x->ok = false;
+        arrfree(blocks);
+    }
+    return x->ok;
+}
+
+/* `self`, a `var` parameter or a global `var` that is reached by its name
+ * alone while the loop runs: its body runs no code but its own statements,
+ * and each write of it is to a local or under the binding. */
+static bool quiet_body(Structural *c, const Iron_ForStmt *fs, const Iron_Ident *root) {
+    ptrdiff_t at = hmgeti(c->loop_quiet, fs);
+    if (at >= 0) return c->loop_quiet[at].value != 0;
+    QuietScan x = { c, root, true };
+    Iron_Visitor v = { &x, quiet_visit, NULL };
+    iron_ast_walk(fs->body, &v);
+    hmput(c->loop_quiet, fs, x.ok ? 1 : 0);
+    return x.ok;
+}
+
+/* How many steps the body of `fs` has to go down from the binding of the
+ * list it is over before nothing can move what is there (above): the
+ * elements of the list `n` steps down stay where they are when n is less
+ * than this. 0: not known. */
+static int loop_reach_of(Structural *c, const Iron_ForStmt *fs, const WrittenPath *list) {
+    ptrdiff_t at = hmgeti(c->loop_reach, fs);
+    if (at >= 0) return c->loop_reach[at].value;
+    int reach = 0;
+    const Iron_Ident *root = list->root;
+    const Iron_Node *d = root->resolved_sym ? root->resolved_sym->decl_node : NULL;
+    bool known;
+    if (plain_local(root)) {
+        known = !lent_root(c, root->resolved_sym);
+    } else {
+        bool global = d && d->kind == IRON_NODE_VAR_DECL;
+        bool var_param = d && d->kind == IRON_NODE_PARAM && ((const Iron_Param *)d)->is_var;
+        bool self = root->name && strcmp(root->name, "self") == 0;
+        known = (global || var_param || self) && c->lambda_depth == 0 &&
+                quiet_body(c, fs, root);
+    }
+    if (known) {
+        ReachScan x = { list, PLACE_MAX + 1, NULL };
+        Iron_Visitor v = { &x, reach_visit, NULL };
+        iron_ast_walk(fs->body, &v);
+        hmfree(x.judged);
+        reach = x.least;
+    }
+    hmput(c->loop_reach, fs, reach);
+    return reach;
+}
+
+/* The place a statement changes, as it is written. */
+static const Iron_Node *changed_node(const Iron_Node *at) {
+    if (at->kind == IRON_NODE_METHOD_CALL) return ((const Iron_MethodCallExpr *)at)->object;
+    if (at->kind == IRON_NODE_ASSIGN) return ((const Iron_AssignStmt *)at)->target;
+    return NULL;
+}
+
+/* Is what the statement `at` of the body of the loop of `h` changes another
+ * element of a list than the one the loop reads, for certain (above)? */
+static bool element_apart(Structural *c, const Iron_Node *at, const Hold *h, const Place *place,
+                          const Effect *how) {
+    if (h->kind != HOLD_FOR || !h->loop || h->view_loop || h->elements_only || h->is_table ||
+        place->through_shared || g_subst)
+        return false;
+    WrittenPath list, change;
+    const Iron_Node *target = changed_node(at);
+    if (!target || !written_path(h->loop->iterable, &list) || !written_path(target, &change) ||
+        !one_written_root(list.root, change.root) || is_handle(expr_type((const Iron_Node *)list.root)))
+        return false;
+    /* What the statement changes is what it names: `xs.set(i, v)` names the
+     * list. */
+    if (change.depth != place->depth || list.depth != h->place.depth) return false;
+    int d = parts_at(&list, &change);
+    if (d < 0) return false;
+    /* A change of an element under the loop that reads it has no pin to
+     * stop it, so it is asked of a local alone, which no other task has, in a body
+     * that runs no code but its own: that holds without the checker too,
+     * which this error does not need either. */
+    if (element_change(place, how->replaced, how->owned, h) &&
+        (!plain_local(list.root) || !quiet_body(c, h->loop, list.root)))
+        return false;
+    return d < loop_reach_of(c, h->loop, &list);
+}
+
 /* A change of `place` was reached: is it held? `direct` when E0346 looks
  * at this kind of change. */
 static void changed(Structural *c, const Iron_Node *at, const Place *named, const Effect *how,
@@ -12729,6 +13199,7 @@ static void changed(Structural *c, const Iron_Node *at, const Place *named, cons
             if (report_ends(c, at, true, &met)) return;
             continue;
         }
+        if (own_body && element_apart(c, at, h, place, how)) continue;
         if (how->counted) continue;      /* for a view alone */
         if (element_change(place, replaced, how->owned, h)) {
             report_element(c, at, h, place, replaced, table, how->builder, own_body);
@@ -13021,6 +13492,7 @@ static void start_for(Structural *c, Iron_ForStmt *fs) {
     h.is_table = table;
     h.elem = table ? NULL : reached(t)->array.elem;
     h.plain = h.place.depth == 0 && !fixed;
+    h.loop = fs;
     /* A list or an array in an element of a view parameter; an array of
      * fixed size or a bounded vector that is the caller's (under `self`
      * or a `var` parameter), which has no pin and no name here either. */
@@ -17502,6 +17974,9 @@ static void structural_free(Structural *c) {
     hmfree(c->for_bodies);
     for (int i = 0; i < (int)hmlen(c->for_more); i++) arrfree(c->for_more[i].value);
     hmfree(c->for_more);
+    hmfree(c->loop_reach);
+    hmfree(c->loop_quiet);
+    hmfree(c->lent_roots);
     hmfree(c->reported);
     arrfree(c->holds);
     arrfree(c->saved);

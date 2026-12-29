@@ -49,13 +49,13 @@ static Iron_Closure closure(atomic_int *calls) {
 /* As a program does with a function literal: its share ends with the call. */
 static void set_callback(const struct Iron_AudioStream *stream, atomic_int *calls) {
     Iron_Closure cb = closure(calls);
-    Iron_audiostream_set_callback((struct Iron_AudioStream){0}, stream, cb);
+    Iron_audiostream_set_callback(*stream, cb);
     iron_closure_release(cb);
 }
 
 static void attach_processor(const struct Iron_AudioStream *stream, atomic_int *calls) {
     Iron_Closure cb = closure(calls);
-    Iron_audiostream_attach_processor((struct Iron_AudioStream){0}, stream, cb);
+    Iron_audiostream_attach_processor(*stream, cb);
     iron_closure_release(cb);
 }
 
