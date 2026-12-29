@@ -1,0 +1,110 @@
+-- A method that does not change its receiver, called through a `shared`
+-- handle that lies in an element of a list, does not borrow the element: the
+-- object lies in no list, and the handle is kept for the call. So the list may
+-- grow and lose the element under the method (#3285).
+object Part {
+    var v: Int
+    var s: String
+    init(v: Int) {
+        self.v = v
+        self.s = "a text of the part {v}, long enough for the heap"
+    }
+    readonly func look(f: func() -> Void) -> Int {
+        f()
+        return self.v
+    }
+}
+object Res {
+    var p: Part
+    var xs: [Int]
+    init(n: Int) {
+        self.p = Part(n)
+        self.xs = [n, n + 1]
+    }
+    drop { println("drop {self.p.v}") }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.p.v + self.xs[1]
+    }
+    readonly func with(q: Part, f: func() -> Void) -> Int {
+        f()
+        return self.p.v + q.v
+    }
+    func poke(f: func() -> Void) -> Int {
+        f()
+        self.p.v += 1
+        return self.p.v
+    }
+}
+object Slot {
+    var h: shared Res
+    var a: Part
+    init(n: Int) {
+        self.h = shared Res(n)
+        self.a = Part(n + 50)
+    }
+}
+object Desk {
+    var slots: [Slot]
+    init() { self.slots = [Slot(1), Slot(2)] }
+    //iron:borrow
+    func ask() -> Int { return self.slots[1].h.peek(func() { self.slots.clear() }) }
+}
+object Cell[T] {
+    var v: T
+    init(v: T) { self.v = v }
+    readonly func peek(f: func() -> Void) -> T {
+        f()
+        return self.v
+    }
+}
+var slots: [Slot] = []
+var cols: [Slot, layout: soa] = []
+var rows: [[shared Res]] = []
+func grow() { for k in range(20) { slots.push(Slot(100 + k)) } }
+func wipe() { slots.clear() }
+func grow_cols() { for k in range(20) { cols.push(Slot(200 + k)) } }
+func wipe_cols() { cols.clear() }
+func wipe_rows() { rows.clear() }
+//iron:borrow
+func fields() {
+    slots = [Slot(10), Slot(20)]
+    println("grown {slots[1].h.peek(grow)} {slots.len()}")
+    println("cleared {slots[1].h.peek(wipe)} {slots.len()}")
+}
+//iron:borrow
+func columns() {
+    cols.push(Slot(30))
+    cols.push(Slot(40))
+    println("columns grown {cols[1].h.peek(grow_cols)} {cols.len()}")
+    println("columns cleared {cols[1].h.peek(wipe_cols)} {cols.len()}")
+}
+//iron:borrow
+func elements() {
+    rows = [[shared Res(50)], [shared Res(60)]]
+    println("inner {rows[1][0].peek(wipe_rows)} {rows.len()}")
+    var hs: [shared Res] = [shared Res(70), shared Res(80)]
+    println("popped {hs[1].peek(func() { val gone = hs.pop() })} {hs.len()}")
+}
+//iron:borrow
+func arguments() {
+    var own: [Slot] = [Slot(90)]
+    val q = Part(5)
+    println("own argument {own[0].h.with(q, func() { own.clear() })} {own.len()}")
+}
+//iron:borrow
+func generic() {
+    var cells: [shared Cell[String]] = [shared Cell("a text long enough to be on the heap")]
+    val got = cells[0].peek(func() { cells.clear() })
+    println("generic {got} {cells.len()}")
+}
+func main() {
+    fields()
+    columns()
+    elements()
+    arguments()
+    generic()
+    var d = Desk()
+    println("self {d.ask()} {d.slots.len()}")
+    println("end")
+}

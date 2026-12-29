@@ -1,0 +1,7 @@
+-- A list of an object without fields divided by a size of 0 when it grew
+-- (#3031).
+object Zero {}
+func main() {
+    val zs: [Zero] = [Zero(), Zero()]
+    println("{zs.len()}")
+}

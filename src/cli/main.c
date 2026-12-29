@@ -229,6 +229,8 @@ static int ironc_command(int argc, char **argv) {
     bool test_build = false;
     const char *test_filter = NULL;
     const char *test_fuzz = NULL, *test_replay = NULL;   /* --fuzz, --replay */
+    bool test_allocations = false;                       /* --allocations[=N] */
+    const char *test_warmup = NULL;
     bool in_package = false;
     bool force_comptime = false;
     bool dump_ir_passes = false;
@@ -240,6 +242,7 @@ static int ironc_command(int argc, char **argv) {
     bool report_elided = false;
     bool strict_v3 = true;
     int report_borrow = 0;   /* --report-borrow: 1 text, 2 json */
+    const char *borrow_entry = NULL;   /* --borrow-entry: the function its entry view starts at */
     bool format_json = false; /* check, build and test --format=json */
     const char *why_arg = NULL;          /* check --why <file>:<line>[:<col>] */
     const char *why_summary_arg = NULL;  /* check --why-summary <func> */
@@ -393,6 +396,11 @@ static int ironc_command(int argc, char **argv) {
             test_fuzz = argv[i] + 7;
         } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--replay=", 9) == 0) {
             test_replay = argv[i] + 9;
+        } else if (strcmp(cmd, "test") == 0 && strcmp(argv[i], "--allocations") == 0) {
+            test_allocations = true;
+        } else if (strcmp(cmd, "test") == 0 && strncmp(argv[i], "--allocations=", 14) == 0) {
+            test_allocations = true;
+            test_warmup = argv[i] + 14;
         } else if (strcmp(argv[i], "--packed-source") == 0) {
             /* Internal (iron): the source is a package packed into one
              * file (target/combined.iron, target/tests.iron), whose files
@@ -404,6 +412,12 @@ static int ironc_command(int argc, char **argv) {
             if (i + 1 < argc) {
                 iron_comptime_set_package_root(argv[++i]);
                 in_package = true;
+                /* (read by the report of `iron test --allocations`) */
+#ifdef _WIN32
+                _putenv_s("IRON_TEST_SOURCES", argv[i]);
+#else
+                setenv("IRON_TEST_SOURCES", argv[i], 1);
+#endif
             } else {
                 fprintf(stderr, "%s: --package-root requires a value\n", IRON_BINARY_NAME);
                 return 1;
@@ -425,6 +439,11 @@ static int ironc_command(int argc, char **argv) {
                         argv[i] + 16);
                 return 1;
             }
+        } else if (strncmp(argv[i], "--borrow-entry=", 15) == 0) {
+            borrow_entry = argv[i] + 15;
+        } else if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
+            return 1;
         } else if (strcmp(argv[i], "--borrow-audit") == 0) {
             borrow_audit = true;
         } else if (strcmp(argv[i], "--emit-witness") == 0) {
@@ -741,6 +760,13 @@ static int ironc_command(int argc, char **argv) {
         return 1;
     }
 
+    if (borrow_entry && (!report_borrow || !borrow_entry[0])) {
+        fprintf(stderr, "error: --borrow-entry names the function the entry view of "
+                        "--report-borrow starts at: %s check --report-borrow "
+                        "--borrow-entry=main\n", IRON_BINARY_NAME);
+        return 1;
+    }
+
     if (strcmp(cmd, "build") == 0) {
         if (!source_file) {
             fprintf(stderr, "%s build: missing source file\n", IRON_BINARY_NAME);
@@ -829,7 +855,8 @@ static int ironc_command(int argc, char **argv) {
             fprintf(stderr, "%s check: missing source file\n", IRON_BINARY_NAME);
             return 1;
         }
-        IronCheckOpts check_opts = { .report_borrow = report_borrow, .json = format_json,
+        IronCheckOpts check_opts = { .report_borrow = report_borrow,
+                                     .borrow_entry = borrow_entry, .json = format_json,
                                      .why_summary = why_summary_arg,
                                      .witness = emit_witness, .witness_dir = witness_dir,
                                      .report_caps = report_caps,
@@ -902,13 +929,13 @@ static int ironc_command(int argc, char **argv) {
         if (pl > 5 && strcmp(path + pl - 5, ".iron") == 0) {
             char command[1100];
             snprintf(command, sizeof(command), "ironc test %s", path);
-            IronTestOpts topts = { test_filter, test_fuzz, test_replay,
+            IronTestOpts topts = { test_filter, test_fuzz, test_replay, test_allocations, test_warmup,
                                    in_package ? "iron test" : command };
             return iron_test_file(path, &topts);
         }
-        if (test_fuzz || test_replay) {
+        if (test_fuzz || test_replay || test_allocations) {
             fprintf(stderr, "error: %s takes a .iron file with `test` blocks, not a directory\n",
-                    test_fuzz ? "--fuzz" : "--replay");
+                    test_fuzz ? "--fuzz" : test_replay ? "--replay" : "--allocations");
             return 1;
         }
         return iron_test(path);

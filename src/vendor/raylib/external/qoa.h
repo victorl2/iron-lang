@@ -265,11 +265,11 @@ This is all done with fixed point integers. Hence the right-shifts when updating
 the weights and calculating the prediction. */
 
 static int qoa_lms_predict(qoa_lms_t *lms) {
-	int prediction = 0;
+	unsigned int prediction = 0; // Iron: the weights of a damaged file leave int, and wrap
 	for (int i = 0; i < QOA_LMS_LEN; i++) {
-		prediction += lms->weights[i] * lms->history[i];
+		prediction += (unsigned int)lms->weights[i] * (unsigned int)lms->history[i];
 	}
-	return prediction >> 13;
+	return (int)prediction >> 13;
 }
 
 static void qoa_lms_update(qoa_lms_t *lms, int sample, int residual) {
@@ -571,7 +571,8 @@ unsigned int qoa_decode_header(const unsigned char *bytes, int size, qoa_desc *q
 	qoa->channels   = (frame_header >> 56) & 0x0000ff;
 	qoa->samplerate = (frame_header >> 32) & 0xffffff;
 
-	if (qoa->channels == 0 || qoa->samples == 0 || qoa->samplerate == 0) {
+	/* Iron: lms has QOA_MAX_CHANNELS entries */
+	if (qoa->channels == 0 || qoa->channels > QOA_MAX_CHANNELS || qoa->samples == 0 || qoa->samplerate == 0) {
 		return 0;
 	}
 
@@ -596,6 +597,17 @@ unsigned int qoa_decode_frame(const unsigned char *bytes, unsigned int size, qoa
 	unsigned int data_size = frame_size - 8 - QOA_LMS_LEN * 4 * channels;
 	unsigned int num_slices = data_size / 8;
 	unsigned int max_total_samples = num_slices * QOA_SLICE_LEN;
+
+	/* Iron: a frame shorter than its header, or longer than a frame can be,
+	which is what the callers have room for. The slices are counted for each
+	channel, a short last one is whole. */
+	if (
+		frame_size < 8 + QOA_LMS_LEN * 4 * channels ||
+		samples > QOA_FRAME_LEN ||
+		(samples + QOA_SLICE_LEN - 1) / QOA_SLICE_LEN * channels > num_slices
+	) {
+		return 0;
+	}
 
 	if (
 		channels != qoa->channels || 
@@ -656,8 +668,17 @@ short *qoa_decode(const unsigned char *bytes, int size, qoa_desc *qoa) {
 	}
 
 	/* Calculate the required size of the sample buffer and allocate */
-	int total_samples = qoa->samples * qoa->channels;
+	/* Iron: in 64 bits, no more than the slices of the file hold, and with
+	room for a whole last frame */
+	unsigned long long held = (unsigned long long)size / 8 * QOA_SLICE_LEN / qoa->channels;
+	if (qoa->samples > held) {
+		qoa->samples = (unsigned int)held;
+	}
+	unsigned long long total_samples = ((unsigned long long)qoa->samples + QOA_FRAME_LEN) * qoa->channels;
 	short *sample_data = QOA_MALLOC(total_samples * sizeof(short));
+	if (!sample_data) {
+		return NULL;
+	}
 
 	unsigned int sample_index = 0;
 	unsigned int frame_len;
