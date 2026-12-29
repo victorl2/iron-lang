@@ -2539,6 +2539,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # min, max, clamp and abs of Ints are no calls (#3521).
+    if(NOT WIN32)
+        add_test(NAME test_int_builtins_inline
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/int_builtins_inline.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_int_builtins_inline PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "int_builtins_inline OK")
+    endif()
     # A task that is still running when main returns uses the globals and
     # the runtime's worker pools until the process ends (#1929, #2049):
     # the programs of the issues run several times under valgrind, where
