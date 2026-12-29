@@ -1419,6 +1419,20 @@ static const void *object_of_handle(const Iron_Node *x) {
     return x ? object_of_type(((const Iron_ExprNode *)x)->resolved_type) : NULL;
 }
 
+/* Whether a walk over the parts of a type meets the enum `t` again; it is
+ * kept in `seen` otherwise. An enum that holds two of itself
+ * (`Node(Tree, Tree)`) doubles a walk that does not ask at every level down
+ * to its depth limit, and the check did not end (#2303). An instance of a
+ * generic enum has payload types of its own, and is known by them. */
+static bool enum_met(const Iron_Type *t, const void ***seen) {
+    const void *key = t->enu.type_arg_count > 0 ? (const void *)t->enu.variant_payload_types
+                                                : (const void *)t->enu.decl;
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == key) return true;
+    arrput(*seen, key);
+    return false;
+}
+
 /* The objects a value of type `t` reaches through the `shared` and `weak`
  * handles it holds, in its fields, elements, tuple parts and payloads and
  * through the objects those handles share, that can be written: what a
@@ -1633,6 +1647,7 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
             return;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return;
+            if (enum_met(t, seen)) return;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
@@ -2936,6 +2951,7 @@ static bool type_inert_in(const Iron_Type *t, const void ***seen, int depth) {
             return true;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            if (enum_met(t, seen)) return true;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
@@ -4798,6 +4814,7 @@ static bool type_may_hold(const Iron_Type *t, const void *type, const void ***se
             return false;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            if (enum_met(t, seen)) return false;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
