@@ -15804,6 +15804,11 @@ compiler flags (separated by spaces, at most 16) to the compilation of the
 program and of the runtime built into it, for example
 `IRON_CFLAGS="-g -fsanitize=address,undefined" iron build` for a sanitizer
 build.
+<!-- unreleased -->
+A library build passes the same flags to the C compiler for the objects
+in its archive. To instrument a library and its caller, set `IRON_CFLAGS`
+when building each of them.
+<!-- /unreleased -->
 
 `iron debug` builds the program with `--debug` and starts gdb on it (lldb
 on macOS; `--gdb` and `--lldb` choose), `iron dap` is the debug adapter

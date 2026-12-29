@@ -817,6 +817,23 @@ static bool write_debug_natvis(const char *c_file, char *out, size_t out_cap) {
 static char *windows_library_arg(Iron_Arena *arena, IronBuildOpts opts, const char *arg);
 /* Holds the library arguments of the one clang-cl command a build runs. */
 static Iron_Arena s_fallback_lib_args;
+#else
+enum { MAX_EXTRA_CFLAGS = 16 };
+
+/* The program, its runtime and library objects need the same flags
+ * (#1735). The arguments live through the spawn after build_src_list. */
+static int append_cflags(const char **out) {
+    static _Thread_local char copy[1024];
+    const char *flags = getenv("IRON_CFLAGS");
+    if (!flags || !*flags) return 0;
+    snprintf(copy, sizeof(copy), "%s", flags);
+    int count = 0;
+    char *next = NULL;
+    for (char *arg = strtok_r(copy, " \t", &next); arg && count < MAX_EXTRA_CFLAGS;
+         arg = strtok_r(NULL, " \t", &next))
+        out[count++] = arg;
+    return count;
+}
 #endif
 
 static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
@@ -1156,25 +1173,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (opts.debug_build && !opts.release) {
         argv_buf[ai++] = "-DIRON_DEBUG_ALLOCATOR";
     }
-    /* IRON_CFLAGS: extra C compiler flags for the program and the runtime
-     * compiled into it, such as "-fsanitize=address,undefined -g" for a
-     * sanitizer build of a whole project. Split on spaces, at most 16. */
-    {
-        static char cflags_copy[1024];
-        const char *env_cflags = getenv("IRON_CFLAGS");
-        if (env_cflags && env_cflags[0]) {
-            snprintf(cflags_copy, sizeof(cflags_copy), "%s", env_cflags);
-            int added = 0;
-            char *p = cflags_copy;
-            while (*p && added < 16) {
-                while (*p == ' ' || *p == '\t') *p++ = 0;
-                if (!*p) break;
-                argv_buf[ai++] = p;
-                added++;
-                while (*p && *p != ' ' && *p != '\t') p++;
-            }
-        }
-    }
+    ai += append_cflags(argv_buf + ai);
     if (opts.use_tls) {
         argv_buf[ai++] = "-DIRON_HAVE_OPENSSL=1";
 #ifdef IRON_CLI_OPENSSL_INCLUDE_DIR
@@ -1455,7 +1454,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
     if (!stdlib_i_flag) { free(vendor_i_flag); free(src_i_flag); free(base_dir); return 1; }
     snprintf(stdlib_i_flag, stdlib_i_len, "-I%s/stdlib", base_dir);
 
-    const char *argv_buf[32];
+    const char *argv_buf[32 + MAX_EXTRA_CFLAGS];
     int ai = 0;
     argv_buf[ai++] = clang_path;
     argv_buf[ai++] = "-std=gnu17";
@@ -1499,6 +1498,7 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
      * changes. */
     argv_buf[ai++] = "-fvisibility=default";
     argv_buf[ai++] = "-DIRON_BUILDING_ARCHIVE";
+    ai += append_cflags(argv_buf + ai);
     argv_buf[ai++] = c_file;
     argv_buf[ai++] = "-o";
     argv_buf[ai++] = obj_path;
