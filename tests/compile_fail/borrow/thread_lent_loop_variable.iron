@@ -1,0 +1,23 @@
+-- B7: the variable of a loop is a row of the list, which its owner writes
+-- while the task reads it (#3494).
+object Book {
+    var bids: [Int]
+    var last: Int
+    init() {
+        self.bids = [0, 0]
+        self.last = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    var rows: [[Int]] = [[1, 2], [3, 4]]
+    for row in rows {
+        val reader = spawn("reader") {
+            println("{row[0]}")
+        }
+        rows[0][0] = 7
+        await reader
+    }
+    println("{Book().last}")
+}
