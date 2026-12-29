@@ -178,6 +178,8 @@ typedef struct {
     bool           is_mutable;
     bool           is_boxed;     /* a var a closure writes: lives in a counted cell (#210) */
     bool           needs_storage; /* Ptr.of addresses this binding or a place inside it */
+    bool           is_captured;  /* a lambda, a task or the body of a parallel `for` captures it (#3107) */
+    bool           is_loop_copy; /* the variable of a `for` over elements, or a capture of one (#3107) */
     bool           is_taken;     /* some `x.take()` moves this local binding out (#1473) */
     /* The binding of a value match (#2245). It holds nothing until an arm
      * stores its value, so its flag starts as moved. Without a take() it
@@ -302,6 +304,7 @@ struct IronHIR_Stmt {
              * (lower_lent_subject, #2397). */
             bool           subject_lent;
             struct IronHIR_ViewUse *view_uses;
+            const IronHIR_Block *view_arm;  /* the arm of a `type_view` */
             /* `//iron:align=N` on the binding (IRON_ALIGN_CACHELINE for
              * cacheline); 0 = natural. The binding gets a stack slot. */
             uint16_t       align;

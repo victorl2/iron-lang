@@ -3138,7 +3138,9 @@ void emit_type_decls(EmitCtx *ctx) {
             } else if (ir_type_decl_is_adt(it->td)) {
                 emit_enum_decl(ctx, it->td);
             } else {
-                emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
+                /* (a type of the runtime has no body here, and takes no tag) */
+                if (!ir_is_runtime_provided_type(it->td->name))
+                    emit_object_struct_body(ctx, it->td, ctx->next_type_tag++);
             }
         }
         if (structs > 0) iron_strbuf_appendf(&ctx->struct_bodies, "\n");

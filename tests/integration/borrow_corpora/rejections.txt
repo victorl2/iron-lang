@@ -562,7 +562,6 @@ tests/integration/v4/regressions/extern_string_result.iron | E0374 | raw-memory
 tests/integration/v4/regressions/for_iface_list_impl_change_ok.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_later_element_new_impl.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/for_iface_list_new_impl_by_callee.iron | E0377 | correct-rejection
-tests/integration/v4/regressions/for_iface_list_pin_ok.iron | E0377 | over-rejection
 tests/integration/v4/regressions/for_iface_list_within_capacity.iron | E0377 | correct-rejection
 tests/integration/v4/regressions/http_poller_keep_alive.iron | E0379 | correct-rejection
 tests/integration/v4/regressions/iface_list_elem_method_assigned_kept.iron | E0377 | correct-rejection
@@ -600,6 +599,8 @@ tests/integration/operand_kept/changed_lent_nocopy_implementor_array.iron | E037
 tests/integration/operand_kept/changed_lent_nocopy_implementor_field.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_array_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_array_loop_variable_stored_again.iron | E0377 | correct-rejection
+tests/integration/operand_kept/changed_captured_view_loop_variable_in_task.iron | E0380 | correct-rejection
+tests/integration/operand_kept/changed_interface_list_captured_loop_variable.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_view_list_cleared.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_view_list_cleared_kept_in_columns_elsewhere.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_view_loop_variable_moved.iron | E0377 | correct-rejection
@@ -620,6 +621,7 @@ tests/integration/operand_kept/kept_lent_drop_part_string_reasons.iron | E0377 |
 tests/integration/operand_kept/kept_lent_drop_part_string_ways.iron | E0377 | correct-rejection
 tests/integration/operand_kept/changed_loop_variable_nocopy_stored_again.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_loop_variable_nocopy_elsewhere.iron | E0377 | correct-rejection
+tests/integration/operand_kept/kept_lent_captured_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/kept_lent_view_loop_variable_gone.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_replaced.iron | E0377 | correct-rejection
 tests/integration/operand_kept/released_lent_drop_part_string_tuple.iron | E0377 | correct-rejection
