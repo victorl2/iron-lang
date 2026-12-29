@@ -6272,6 +6272,22 @@ if(Python3_EXECUTABLE)
                 PASS_REGULAR_EXPRESSION "ending_place_matrix (OK|SKIPPED)")
         endforeach()
     endif()
+    # A lock, a channel or an arena held directly by a value (#1871,
+    # #2990): every kind of holder (an optional, an array of fixed size, a
+    # bounded vector, a tuple, an enum payload, a map value) by what is
+    # done with it, under valgrind: each one is destroyed once, with what
+    # holds it. The four parts together are the whole matrix.
+    if(IRON_MATCHHELD_VALGRIND)
+        foreach(_part 0 1 2 3)
+            add_test(NAME test_lock_holders_matrix_${_part}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/lock_holders/matrix.py
+                    $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lock_holders_matrix_${_part}
+                    -j 1 --shard ${_part}/4)
+            set_tests_properties(test_lock_holders_matrix_${_part} PROPERTIES
+                LABELS "codegen;borrow" TIMEOUT 1800
+                PASS_REGULAR_EXPRESSION "lock_holders (OK|SKIPPED)")
+        endforeach()
+    endif()
     # A `drop` block that runs at the end of the program uses a `shared`
     # handle that ended before it (#2831): each run is compared with a
     # model of what it prints, under valgrind.

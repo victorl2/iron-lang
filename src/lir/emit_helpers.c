@@ -679,23 +679,22 @@ const char *emit_ensure_nullable_list(EmitCtx *ctx, const Iron_Type *elem) {
 }
 
 /* Is `t` a stdlib container whose C value is a table or a runtime handle
- * (Map, Set, Channel, Mutex, RWLock) rather than an Iron_<Name> struct? A list of them
+ * (Map, Set, Channel, Mutex, RWLock, Arena) rather than an Iron_<Name> struct? A list of them
  * needs its own instantiation (#307). */
 bool emit_type_is_container_elem(const Iron_Type *t) {
+    if (iron_type_is_shared_handle(t)) return true;
     if (!t || t->kind != IRON_TYPE_OBJECT || !t->object.decl ||
         !t->object.decl->name || !t->object.elem) return false;
     const char *on = t->object.decl->name;
-    return strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0 ||
-           strcmp(on, "Channel") == 0 || strcmp(on, "Mutex") == 0 ||
-           strcmp(on, "RWLock") == 0;
+    return strcmp(on, "Map") == 0 || strcmp(on, "Set") == 0;
 }
 
 /* `[Map[K, V]]`, `[Set[T]]`, `[Channel[T]]`, `[Mutex[T]]`, `[RWLock[T]]`: a
  * list of tables or of handles, named as emit_type_to_c names any list
  * (iron_c_list_name). A table element is cloned and freed through the
  * table's own _copied / _drop (emitted with it by emit_ensure_hash); a
- * channel or a lock is destroyed with the list, and never cloned, since it
- * is nocopy and the checker rejects copying one (#1873). Returns the list's C type name. */
+ * channel or a lock is destroyed with the list (#1873), and an element of a
+ * copy of the list takes a count of its own. Returns the list's C type name. */
 const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
     const char *elem_c = emit_type_to_c((Iron_Type *)elem, ctx);
     const char *result = iron_c_list_name(elem, ctx->module, ctx->arena);
@@ -714,19 +713,11 @@ const char *emit_ensure_container_list(EmitCtx *ctx, const Iron_Type *elem) {
         "IRON_LIST_IMPL_CORE(%s, %s)\n",
         result, elem_c, result, elem_c, suffix, elem_c, suffix);
 
-    const char *on = elem->object.decl->name;
-    bool is_handle = strcmp(on, "Map") != 0 && strcmp(on, "Set") != 0;
     bool copy_runs = iron_lir_copy_runs_code(ctx->module, elem);
     Iron_StrBuf drop_sb = iron_strbuf_create(64);
     Iron_StrBuf copy_sb = iron_strbuf_create(64);
-    if (is_handle) {
-        const char *esc = emit_elem_c_escaped(ctx, elem->object.elem);
-        iron_strbuf_appendf(&drop_sb, "        Iron_%s_%s_destroy(&_walk.items[_i]);\n",
-                            on, esc ? esc : "");
-    } else {
-        emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
-        emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
-    }
+    emit_elem_lifecycle_stmt(ctx, &drop_sb, elem, "_walk.items[_i]", true);
+    emit_elem_lifecycle_stmt(ctx, &copy_sb, elem, "dst.items[_i]", false);
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "%s %s_clone(const %s *src) {\n"
         "    %s dst;\n"
@@ -1634,6 +1625,8 @@ void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
         elem_c, lock_name, lock_name,
         lock_name, esc,
         lock_name, esc);
+    iron_strbuf_appendf(&ctx->struct_bodies,
+        "static void Iron_RWLock_%s_retain(%s *l);\n", esc, lock_name);
     Iron_StrBuf lock_body = iron_strbuf_create(128);
     iron_strbuf_appendf(&lock_body,
         "struct %s { iron_rwlock_t lk; iron_atomic_u64 refs; %s value; };\n",
@@ -2391,6 +2384,31 @@ static const char *emit_resource_field_kind(const Iron_Type *ft) {
     return NULL;
 }
 
+/* The statement that takes one more count of the lock, channel or arena at
+ * `lv`, or gives one back (`drop`): the last one destroys it. A handle that
+ * a value holds directly (an optional, an array of fixed size, a bounded
+ * vector, a tuple, an enum payload, a map value) is given back with that
+ * value, and a copy of the value takes a count of its own (#1871). */
+void emit_resource_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
+                        bool drop) {
+    const char *kind = emit_resource_field_kind(t);
+    if (!kind) return;
+    if (strcmp(kind, "Arena") == 0) {
+        iron_strbuf_appendf(sb, "        iron_arena_rt_%s(%s);\n", drop ? "destroy" : "retain", lv);
+        return;
+    }
+    (void)emit_type_to_c((Iron_Type *)t, ctx);   /* seats the helpers */
+    const char *esc = emit_elem_c_escaped(ctx, t->object.elem);
+    if (!esc) return;
+    if (drop)
+        iron_strbuf_appendf(sb, "        Iron_%s_%s_destroy(&%s);\n", kind, esc, lv);
+    else if (strcmp(kind, "RWLock") == 0)
+        iron_strbuf_appendf(sb, "        Iron_RWLock_%s_retain(%s);\n", esc, lv);
+    else
+        iron_strbuf_appendf(sb, "        Iron_%s_retain(%s);\n",
+                            strcmp(kind, "Mutex") == 0 ? "mutex" : "channel", lv);
+}
+
 /* One walk over what a value holds in its own bytes: does dropping it (or,
  * with `want_copy`, making a copy its own) have work to do? It goes as deep
  * as the value does (#3034), and type_lifecycle_rec in hir_to_lir.c gives
@@ -2443,6 +2461,7 @@ static bool tuple_glue_rec(EmitCtx *ctx, const Iron_Type *t, bool want_copy, Iro
         if (emit_type_is_rc_like(et) || emit_field_is_owned_list(et)) return true;
         if (emit_type_is_string_like(et)) return true;
         if (!want_copy && emit_field_is_box(et)) return true;
+        if (emit_resource_field_kind(et)) return true;
         if (et->kind == IRON_TYPE_FUNC) return true;
         if (et->kind == IRON_TYPE_INTERFACE && iface_needs_glue(ctx, et, want_copy)) return true;
         if (emit_type_is_bvec(et) && bvec_glue_rec(ctx, et, want_copy, seen)) return true;
@@ -2495,6 +2514,7 @@ static bool bvec_glue_rec(EmitCtx *ctx, const Iron_Type *t, bool want_copy, Iron
     if (emit_type_is_rc_like(et) || emit_field_is_owned_list(et)) return true;
     if (emit_type_is_string_like(et)) return true;
     if (!want_copy && emit_field_is_box(et)) return true;
+    if (emit_resource_field_kind(et)) return true;
     if (et->kind == IRON_TYPE_FUNC) return true;
     if (et->kind == IRON_TYPE_INTERFACE) return iface_needs_glue(ctx, et, want_copy);
     if (emit_type_is_bvec(et)) return bvec_glue_rec(ctx, et, want_copy, seen);
@@ -2740,6 +2760,8 @@ void emit_elem_lifecycle_stmt(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *et
         if (!enum_needs_glue(ctx, et, !drop)) return;
         iron_strbuf_appendf(sb, "        %s_%s(&%s);\n", emit_type_to_c((Iron_Type *)et, ctx),
                             drop ? "drop" : "copied", lv);
+    } else if (emit_resource_field_kind(et)) {
+        emit_resource_stmt(ctx, sb, et, lv, drop);
     } else if (et->kind == IRON_TYPE_OBJECT && et->object.decl) {
         const char *oc = emit_type_to_c((Iron_Type *)et, ctx);
         if (drop) {
@@ -2764,6 +2786,7 @@ static bool optional_glue_rec(EmitCtx *ctx, const Iron_Type *t, bool want_copy, 
     case IRON_TYPE_OBJECT:
         /* (a `Box[T]?` frees its cell with the optional, #1313) */
         if (!want_copy && emit_field_is_box(in)) return true;
+        if (emit_resource_field_kind(in)) return true;
         return in->object.decl && od_lifecycle_rec(ctx, in->object.decl, want_copy, seen);
     case IRON_TYPE_INTERFACE: return iface_needs_glue(ctx, in, want_copy);
     case IRON_TYPE_ENUM:      return enum_glue_rec(ctx, in, want_copy, seen);
@@ -2794,6 +2817,7 @@ static bool enum_glue_rec(EmitCtx *ctx, const Iron_Type *t, bool want_copy, Iron
             if (emit_type_is_rc_like(pt) || emit_type_is_string_like(pt) ||
                 pt->kind == IRON_TYPE_FUNC || emit_field_is_owned_list(pt)) return true;
             if (!want_copy && emit_field_is_box(pt)) return true;
+            if (emit_resource_field_kind(pt)) return true;
             if (pt->kind == IRON_TYPE_OBJECT && pt->object.decl &&
                 od_lifecycle_rec(ctx, pt->object.decl, want_copy, seen)) return true;
             if (pt->kind == IRON_TYPE_INTERFACE && iface_needs_glue(ctx, pt, want_copy)) return true;
