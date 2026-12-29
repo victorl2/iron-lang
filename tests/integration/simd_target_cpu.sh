@@ -122,4 +122,16 @@ for cpu in "" $cpus; do
         ran=$((ran + 1))
     done
 done
+
+# The lanes of a shuffle are given to the C compiler as numbers, so 32 of them
+# are no loop (#3751).
+cat > lanes.iron <<'IRON'
+func main() {
+    val a = Simd[UInt8, 32].iota()
+    val b = Simd.shuffle(a, a + 32, [32, 0, 33, 1, 34, 2, 35, 3, 36, 4, 37, 5, 38, 6, 39, 7, 40, 8, 41, 9, 42, 10, 43, 11, 44, 12, 45, 13, 46, 14, 47, 15])
+    println("{b[0]} {b[31]}")
+}
+IRON
+"$IRONC" build lanes.iron --emit-c > log 2>&1 || fail "a shuffle of 32 lanes does not build"
+grep -rq 'iron_t_simd_shuffle_lanes(' --include='*.c' . || fail "a shuffle does not have its lanes in the call"
 echo "simd_target_cpu OK: $ran builds, $(cat expected.out)"

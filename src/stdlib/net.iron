@@ -51,6 +51,10 @@ enum NetError {
     -- The budget ended: endpoint, the timeout in milliseconds, and the
     -- bytes written before it (0 outside write).
     TimedOut(String, Int, Int),
+    -- The task was asked to stop (TaskGroup, manual 7.6), before the call
+    -- or while it waited: endpoint, and the bytes written before it (0
+    -- outside write). Bytes that were written may have arrived.
+    Cancelled(String, Int),
     -- The datagram is larger than can be sent: endpoint, its length.
     MessageTooLarge(String, Int),
     OutOfMemory,
@@ -111,6 +115,7 @@ patch object Net {
         if kind == 8 { return NetError.PermissionDenied(endpoint, Net._error_errno()) }
         if kind == 9 { return NetError.Reset(endpoint, Net._error_errno(), Net._error_count()) }
         if kind == 10 { return NetError.TimedOut(endpoint, timeout, Net._error_count()) }
+        if kind == 15 { return NetError.Cancelled(endpoint, Net._error_count()) }
         if kind == 11 { return NetError.MessageTooLarge(endpoint, Net._error_count()) }
         return NetError.Other(endpoint, Net._error_errno(), Net._error_message())
     }
