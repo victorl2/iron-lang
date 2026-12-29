@@ -454,13 +454,11 @@ of the file is read, whatever its header says.
   or patterns without rows, is not loaded. A sample that was cut plays as far
   as it goes, and a loop that leaves its sample ends with it.
 
-- A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`) with a corner, a triangle,
+- A model (`.obj`, `.gltf`, `.glb`, `.iqm`, `.vox`, `.m3d`) with a corner, a triangle,
   a joint or an array the file does not have is not loaded, and an animation
   file like that gives no animations. An `.obj` whose normal or texture corner
   is missing loads without it. A face may have any number of corners: it is cut
   into triangles from its first corner.
-
-`.m3d` models are not checked in this way (#3552): load those from files you trust.
 <!-- /unreleased -->
 
 ## Numbers outside a range

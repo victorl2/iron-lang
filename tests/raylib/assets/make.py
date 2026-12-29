@@ -757,6 +757,135 @@ FILES["bad/long_chunk.vox"] = vox(VOXEL_SIZE, (b"nTRN", b"", 0xFFFFFFF0))
 FILES["bad/half_a_chunk.vox"] = vox(VOXEL_SIZE, VOXELS) + b"RGB"
 
 
+M3D_PICTURE = png(2, 1, [bytes([255, 0, 0, 255, 0, 0, 255, 255])])
+M3D_TEXTS = b"model\0free\0nobody\0a test\0hip\0knee\0red\0sign\0walk\0picture\0flat\0a corner\0en\0"
+
+
+def m3d_text(name):
+    return bytes([M3D_TEXTS.index(name + b"\0")])
+
+
+def m3d_chunk(kind, data, size=None):
+    return kind + le32(len(data) + 8 if size is None else size) + data
+
+
+def m3d_types(coordinate=0, vertex=0, text=0, color=3, texture=3, bone=3, weights=0, skin=3, frame=3, shape=3, face=3, voxel=0, voxel_type=0):
+    """The size of each kind of number, as a power of two; 3 is none for most."""
+    kinds = (coordinate, vertex, text, color, texture, bone, weights, skin, frame, shape, face, voxel, voxel_type)
+    return sum(size << 2 * i for i, size in enumerate(kinds))
+
+
+def m3d(types, *chunks, texts=M3D_TEXTS, before=b"", end=b"OMD3", inflated=False, size=None):
+    body = m3d_chunk(b"HEAD", struct.pack("<fI", 1.0, types) + texts) + b"".join(chunks) + end
+    body = before + (zlib.compress(body, 0) if inflated else body)
+    return m3d_chunk(b"3DMO", body, size)
+
+
+def m3d_mesh(*faces, kind=0):
+    return m3d_chunk(b"MESH", b"".join(bytes([0x30 | kind]) + bytes(face) for face in faces))
+
+
+def m3d_parts(**other):
+    """The chunks of a model that has something of everything, but voxels."""
+    corners = ((0, 0, 0, 0), (127, 0, 0, 0), (0, 127, 0, 0), (0, 0, 127, 0), (0, 0, 0, 127))
+    parts = {
+        "colors": m3d_chunk(b"CMAP", le32(0xFF0000FF, 0x80FFFFFF)),
+        "corners_of_the_picture": m3d_chunk(b"TMAP", bytes([0, 0, 255, 0, 0, 255])),
+        # x, y, z, w, a color and a skin
+        "vertices": m3d_chunk(b"VRTS", b"".join(bytes(v) + bytes([i % 2, (0, 1, 1, 255, 255)[i]]) for i, v in enumerate(corners))),
+        # a parent, a name, a position and an orientation; two weights and their bones
+        "bones": m3d_chunk(b"BONE", bytes([2, 2]) + b"\xff" + m3d_text(b"hip") + bytes([0, 4]) + b"\0" + m3d_text(b"knee") + bytes([1, 4])
+                           + bytes([255, 0, 0]) + bytes([100, 155, 0, 1])),
+        "material": m3d_chunk(b"MTRL", m3d_text(b"red") + bytes([0, 0, 3]) + struct.pack("<f", 2.5) + bytes([8, 2])
+                              + bytes([128]) + m3d_text(b"picture") + bytes([128]) + m3d_text(b"picture") + bytes([130]) + m3d_text(b"flat")),
+        "second_material": m3d_chunk(b"MTRL", m3d_text(b"sign") + bytes([2, 1])),
+        "surface": m3d_chunk(b"PROC", m3d_text(b"flat")),
+        # the material red, faces with a texture and with a normal, the other material, a face without
+        "faces": m3d_chunk(b"MESH", b"\0" + m3d_text(b"red") + bytes([0x33, 0, 0, 3, 1, 1, 3, 2, 2, 3])
+                           + b"\0" + m3d_text(b"sign") + bytes([0x30, 0, 2, 1])),
+        # a use of a material and a line of two points
+        "shape": m3d_chunk(b"SHPE", m3d_text(b"flat") + b"\xff" + b"\0" + m3d_text(b"red") + b"\x1e" + le32(2) + bytes([0, 1])),
+        "labels": m3d_chunk(b"LBLS", m3d_text(b"flat") + m3d_text(b"en") + b"\0" + bytes([1]) + m3d_text(b"a corner")),
+        # its frames at 0 and 40 of 100 ms, each with one bone
+        "animation": m3d_chunk(b"ACTN", m3d_text(b"walk") + le16(2) + le32(100) + le32(0) + bytes([1, 0, 0, 4]) + le32(40) + bytes([1, 1, 2, 0])),
+        "picture": m3d_chunk(b"ASET", m3d_text(b"picture") + M3D_PICTURE),
+        "not_a_picture": m3d_chunk(b"ASET", m3d_text(b"flat") + b"\x89PNG"),
+        "of_another_kind": m3d_chunk(b"XTRA", b"abc"),
+    }
+    assert other.keys() <= parts.keys(), other.keys()
+    return [other.get(name, part) for name, part in parts.items()]
+
+
+M3D_ALL = m3d_types(color=0, texture=0, bone=0, weights=1, skin=0, frame=0, shape=0, face=0)
+M3D_PLAIN = m3d_types()
+M3D_CORNERS = m3d_chunk(b"VRTS", bytes([0, 0, 0, 127, 127, 0, 0, 127, 0, 127, 0, 127]))
+M3D_VOXELS = m3d_types(color=0)
+M3D_COLORS = m3d_chunk(b"CMAP", le32(0xFF0000FF, 0xFFFF0000))
+# a color, a name, a rotation, a shape, a count of items and the items
+M3D_VOXEL_KINDS = m3d_chunk(b"VOXT", b"\0" + m3d_text(b"red") + bytes([0, 0, 1]) + le16(3) + m3d_text(b"sign") + bytes([1, 0, 0, 0, 0]))
+
+
+def m3d_voxels(place=(0, 0, 0), size=(3, 2, 2), runs=bytes([0x84, 0, 0x02, 1, 255, 0, 0x83, 1])):
+    return m3d_chunk(b"VOXD", m3d_text(b"flat") + struct.pack("<3b3B", *place, *size) + bytes([0, 0]) + runs)
+
+
+FILES["good/triangle.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)))
+FILES["good/floats.m3d"] = m3d(m3d_types(coordinate=2, vertex=1, text=2), m3d_chunk(b"VRTS", struct.pack("<12f", 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1)),
+                               m3d_chunk(b"MESH", b"\x30" + le16(0, 1, 2)))
+FILES["good/everything.m3d"] = m3d(M3D_ALL, *m3d_parts(), before=m3d_chunk(b"PRVW", M3D_PICTURE))
+FILES["good/material_nothing_uses.m3d"] = m3d(M3D_ALL, *m3d_parts(faces=m3d_mesh((0, 1, 2))))
+FILES["good/inflated.m3d"] = m3d(M3D_ALL, *m3d_parts(), inflated=True)
+FILES["good/voxels.m3d"] = m3d(M3D_VOXELS, M3D_COLORS, M3D_VOXEL_KINDS, m3d_voxels(), m3d_voxels((-3, 5, 0), (1, 1, 200), bytes([0xFF, 0, 0xC7, 1])))
+FILES["good/one_corner_without_a_normal.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 0, 1, 1, 2, 255), kind=2))
+FILES["bad/magic_only.m3d"] = b"3DMO"
+FILES["bad/head_cut.m3d"] = b"3DMO" + le32(16) + b"HEAD" + le32(8)
+FILES["bad/longer_than_the_file.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), size=1 << 20)
+FILES["bad/no_end.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), end=b"")
+FILES["bad/preview_past_the_end.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), before=m3d_chunk(b"PRVW", b"", 0x7FFFFFF0))
+FILES["bad/last_text_without_end.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), texts=b"model")
+FILES["bad/deflated_to_nothing.m3d"] = m3d_chunk(b"3DMO", zlib.compress(b"HEAD", 0))
+FILES["bad/chunk_of_0.m3d"] = m3d(M3D_PLAIN, m3d_chunk(b"VRTS", b"", 0))
+FILES["bad/long_chunk.m3d"] = m3d(M3D_PLAIN, m3d_chunk(b"VRTS", b"", 0x7FFFFFFF))
+FILES["bad/vertex_200.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 200)))
+FILES["bad/normal_200.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 0, 1, 1, 2, 200), kind=2))
+FILES["bad/no_vertices.m3d"] = m3d(M3D_PLAIN, m3d_mesh((0, 1, 2)))
+FILES["bad/half_a_face.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1)))
+FILES["bad/square.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), m3d_chunk(b"MESH", bytes([0x40, 0, 1, 2, 0])))
+FILES["bad/name_past_the_end.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_chunk(b"MTRL", bytes([250])), m3d_mesh((0, 1, 2)))
+FILES["bad/material_without_name.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_chunk(b"MTRL", b"\0"), m3d_chunk(b"MTRL", b"\0"), m3d_mesh((0, 1, 2)))
+FILES["bad/asset_without_name.m3d"] = m3d(M3D_PLAIN, M3D_CORNERS, m3d_mesh((0, 1, 2)), m3d_chunk(b"ASET", b""))
+for name, part, data in (
+    ("color_9", "vertices", bytes([0, 0, 0, 0, 9, 255]) * 5),
+    ("texture_corner_9", "faces", bytes([0x31, 0, 0, 1, 1, 2, 9])),
+    ("many_bones", "bones", bytes([250, 1])),
+    ("many_skins", "bones", b"\1\xfa\xff" + m3d_text(b"hip") + bytes([0, 4])),
+    ("bone_in_itself", "bones", b"\1\0\0" + m3d_text(b"hip") + bytes([0, 4])),
+    ("bone_at_vertex_99", "bones", b"\1\0\xff" + m3d_text(b"hip") + bytes([99, 4])),
+    ("skin_of_bone_9", "bones", b"\1\1\xff" + m3d_text(b"hip") + bytes([0, 4]) + bytes([255, 0, 9])),
+    ("half_a_property", "material", m3d_text(b"red") + bytes([3, 0])),
+    ("many_points", "shape", m3d_text(b"flat") + b"\xff\x1e" + le32(0x7FFFFFFF) + bytes([0, 1])),
+    ("half_a_shape", "shape", m3d_text(b"flat") + b"\xff\x23\0"),
+    ("label_past_the_end", "labels", m3d_text(b"flat") + b"\0\0\1\xfa"),
+    ("many_frames", "animation", m3d_text(b"walk") + le16(0xFFFF) + le32(100) + le32(0) + b"\0"),
+    ("many_transforms", "animation", m3d_text(b"walk") + le16(1) + le32(100) + le32(0) + bytes([250, 0, 0, 4])),
+    ("transform_of_bone_9", "animation", m3d_text(b"walk") + le16(1) + le32(100) + le32(0) + bytes([1, 9, 0, 4])),
+    ("transform_to_vertex_99", "animation", m3d_text(b"walk") + le16(1) + le32(100) + le32(0) + bytes([1, 0, 99, 4])),
+):
+    kind = {"vertices": b"VRTS", "faces": b"MESH", "bones": b"BONE", "material": b"MTRL", "shape": b"SHPE", "labels": b"LBLS", "animation": b"ACTN"}[part]
+    FILES[f"bad/{name}.m3d"] = m3d(M3D_ALL, *m3d_parts(**{part: m3d_chunk(kind, data)}))
+# 49 days of poses, and no face, so that there is no model either
+FILES["bad/animation_of_49_days.m3d"] = m3d(M3D_ALL, *m3d_parts(faces=b"", animation=m3d_chunk(b"ACTN", m3d_text(b"walk") + le16(1) + le32(0xFFFFFFFF, 0) + b"\0")))
+FILES["bad/many_items.m3d"] = m3d(M3D_VOXELS, M3D_COLORS, m3d_chunk(b"VOXT", b"\0" + m3d_text(b"red") + bytes([0, 0, 255])), m3d_voxels())
+FILES["bad/no_kinds_of_voxels.m3d"] = m3d(M3D_VOXELS, M3D_COLORS, m3d_voxels())
+FILES["bad/half_the_voxels.m3d"] = m3d(M3D_VOXELS, M3D_COLORS, M3D_VOXEL_KINDS, m3d_voxels(runs=bytes([0x84, 0])))
+FILES["bad/run_past_the_end.m3d"] = m3d(M3D_VOXELS, M3D_COLORS, M3D_VOXEL_KINDS, m3d_voxels(size=(100, 1, 1), runs=bytes([0x7F, 0])))
+M3D_FAR = m3d_types(color=0, voxel=2)
+FILES["bad/voxels_too_far.m3d"] = m3d(M3D_FAR, M3D_COLORS, M3D_VOXEL_KINDS,
+                                      m3d_chunk(b"VOXD", m3d_text(b"flat") + le32(0x7FFFFFFF, 0, 0x80000000, 1, 1, 1) + bytes([0, 0, 0x80, 0])))
+FILES["bad/many_voxels.m3d"] = m3d(M3D_FAR, M3D_COLORS, M3D_VOXEL_KINDS,
+                                   m3d_chunk(b"VOXD", m3d_text(b"flat") + le32(0, 0, 0, 0x10000, 0x10000, 1) + bytes([0, 0, 0xFF, 0])))
+
+
 def main():
     check = "--check" in sys.argv[1:]
     stored = {str(p.relative_to(HERE)) for d in ("good", "bad") for p in (HERE / d).glob("*")}

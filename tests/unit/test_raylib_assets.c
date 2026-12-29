@@ -159,6 +159,37 @@ static void polygons(void) {
     UnloadModel(model);
 }
 
+/* What an .m3d file holds is what the model has, deflated or not (#3552). */
+static void m3d_parts(const char *name) {
+    char path[4096];
+    int count = 0;
+    snprintf(path, sizeof(path), "%s/good/%s", assets, name);
+    Model model = LoadModel(path);
+    assert(model.meshCount == 2 && model.materialCount == 3);
+    assert(model.meshMaterial[0] == 1 && model.meshMaterial[1] == 2);
+    const Mesh *mesh = &model.meshes[0];
+    assert(mesh->triangleCount == 1 && mesh->vertices[3] == 1 && mesh->vertices[7] == 1);
+    assert(mesh->texcoords[2] == 1 && mesh->normals[2] == 1);
+    /* The second corner has two bones, the third too, the first one. */
+    assert(mesh->boneWeights[0] == 1 && mesh->boneIndices[0] == 0);
+    assert(mesh->boneWeights[4] < 0.4f && mesh->boneWeights[5] > 0.6f && mesh->boneIndices[5] == 1);
+    const MaterialMap *map = &model.materials[1].maps[MATERIAL_MAP_DIFFUSE];
+    assert(map->texture.width == 2 && map->texture.height == 1 && map->color.r == 255 && map->color.g == 0);
+    assert(model.materials[1].maps[MATERIAL_MAP_SPECULAR].value == 2.5f);
+    assert(model.materials[1].maps[MATERIAL_MAP_SPECULAR].texture.id == 0);
+    assert(model.skeleton.boneCount == 3 && model.skeleton.bones[1].parent == 0);
+    assert(strcmp(model.skeleton.bones[1].name, "knee") == 0 && model.skeleton.bindPose[1].translation.x == 1);
+    UnloadTexture(map->texture);
+    MemFree(model.currentPose); /* as Iron_model_unload() does */
+    MemFree(model.boneMatrices);
+    UnloadModel(model);
+    ModelAnimation *animations = LoadModelAnimations(path, &count);
+    assert(count == 1 && strcmp(animations[0].name, "walk") == 0);
+    assert(animations[0].keyframeCount == 100 / 17 && animations[0].boneCount == 3);
+    assert(animations[0].keyframePoses[0][1].translation.x == 1 && animations[0].keyframePoses[3][1].translation.y == 1);
+    UnloadModelAnimations(animations, count);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     assets = argv[1];
@@ -174,6 +205,8 @@ int main(int argc, char **argv) {
     int count = 0;
     if (!part) interpolation();
     if (!part) polygons();
+    if (!part) m3d_parts("everything.m3d");
+    if (!part) m3d_parts("inflated.m3d");
     if (!part || named) count += whole("good", part) + whole("bad", part);
     if (named || (part && strcmp(part, "short") == 0)) count += changed(true, named ? part : NULL);
     if (named || (part && strcmp(part, "damaged") == 0)) count += changed(false, named ? part : NULL);
