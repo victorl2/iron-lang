@@ -462,7 +462,9 @@ IRON_INTR_FN int64_t iron_bytes_index_of(Iron_View_uint8_t b, uint8_t x) {
  * bounds check). The fast path is one unaligned load. */
 IRON_INTR_FN uint64_t iron_bytes_load_u64_le_or(Iron_View_uint8_t b, int64_t i, uint8_t fill) {
     const int64_t remaining = b.len - i;
-    if (remaining >= 8) {
+    /* Written as a loop that stops eight bytes before the end writes it, so
+     * the C compiler sees that such a loop has made this check. */
+    if (b.len >= 8 && (uint64_t)i <= (uint64_t)(b.len - 8)) {
         uint64_t word;
         __builtin_memcpy(&word, b.ptr + i, sizeof word);
         const uint16_t one = 1;

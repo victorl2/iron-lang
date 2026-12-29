@@ -13560,14 +13560,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         (iron_type_is_numeric(fet) || fet->kind == IRON_TYPE_BOOL)) {
                         /* Numbers and booleans have no owner to copy: they
                          * are stored straight into the reserved storage, a
-                         * loop the C compiler turns into a block fill. */
+                         * loop the C compiler turns into a block fill. It
+                         * does so only when the address and the value are
+                         * read before: a store may change the list's own
+                         * `items` for all it knows. */
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) ",
-                                            (unsigned)instr->id);
+                        iron_strbuf_appendf(sb, "{ %s *_fill_to = ", fet_c);
                         emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, ".items[_fill_i] = ");
+                        iron_strbuf_appendf(sb, ".items; const %s _fill_v = ", fet_c);
                         emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
+                        iron_strbuf_appendf(sb, "; for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) "
+                                                "_fill_to[_fill_i] = _fill_v; }\n", (unsigned)instr->id);
                         emit_indent(sb, ind);
                         emit_val(sb, instr->id);
                         iron_strbuf_appendf(sb, ".count = _fill_n%u;\n", (unsigned)instr->id);

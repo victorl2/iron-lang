@@ -85,6 +85,17 @@ if(NOT WIN32)
         TIMEOUT 3600)
 endif()
 
+# fill(n, v) of numbers is a block fill.
+if(NOT WIN32)
+    add_test(
+        NAME test_fill_numbers_smoke
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/fill_numbers_smoke.sh
+                ${CMAKE_BINARY_DIR}/ironc
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(test_fill_numbers_smoke PROPERTIES LABELS "integration")
+endif()
+
 if(NOT WIN32)
     # A value given to a call by copy leaves its place unaddressed (#3404).
     add_test(
