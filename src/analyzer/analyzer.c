@@ -10,6 +10,7 @@
 #include "analyzer/expand.h"
 #include "analyzer/init_check.h"
 #include "analyzer/take_check.h"
+#include "analyzer/must_end.h"
 #include "analyzer/global_order.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/view_check.h"
@@ -192,6 +193,28 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
                                             IronBuildTarget target,
                                             const _Atomic bool *cancel_flag);
 
+/* Adds to `kept` the diagnostics of `from` that it does not have yet: what
+ * could not be expanded is reported again in every round. */
+static void keep_new_diags(Iron_DiagList *kept, const Iron_DiagList *from, Iron_Arena *arena) {
+    for (int i = 0; i < from->count; i++) {
+        const Iron_Diagnostic *d = &from->items[i];
+        bool known = false;
+        for (int k = 0; !known && k < kept->count; k++) {
+            const Iron_Diagnostic *o = &kept->items[k];
+            known = o->code == d->code && o->span.line == d->span.line &&
+                    o->span.col == d->span.col && o->message && d->message &&
+                    strcmp(o->message, d->message) == 0 &&
+                    (o->span.filename == d->span.filename ||
+                     (o->span.filename && d->span.filename &&
+                      strcmp(o->span.filename, d->span.filename) == 0)) &&
+                    (o->suggestion == d->suggestion ||
+                     (o->suggestion && d->suggestion && strcmp(o->suggestion, d->suggestion) == 0));
+        }
+        if (!known)
+            iron_diag_emit(kept, arena, d->level, d->code, d->span, d->message, d->suggestion);
+    }
+}
+
 Iron_AnalyzeResult iron_analyze_with_mode(Iron_Program *program,
                                            IronAnalysisMode mode,
                                            Iron_Arena *arena,
@@ -262,11 +285,19 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
      * lowered once, and a later round drops the diagnostics of the one
      * before. */
     Iron_DiagList match_diags = iron_diaglist_create();
+    /* The same for what the expansion of reflection reports: a loop or a
+     * `comptime error` is expanded once and gone in the next round, which
+     * dropped its error whenever the round had made another instance. */
+    Iron_DiagList reflect_diags = iron_diaglist_create();
     for (int round = 0; ; round++) {
         /* Reflection is source expansion. Run it before each resolve round so
          * newly materialised generic instances are expanded with concrete
          * type arguments, while generic templates remain intact. */
-        iron_expand_reflection(program, arena, diags);
+        Iron_DiagList expanded = iron_diaglist_create();
+        iron_expand_reflection(program, arena, &expanded);
+        keep_new_diags(&reflect_diags, &expanded, arena);
+        iron_diaglist_free(&expanded);
+        iron_match_value_flush(&reflect_diags, diags, arena);
         /* A match that gives a value becomes the statement match it stands
          * for (manual 4.7.1): after the expansion, which prints a loop body
          * and parses it again, and for the instances the round before
@@ -277,6 +308,7 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
 
         if (iron_cancel_requested(cancel_flag)) {
             iron_diaglist_free(&match_diags);
+            iron_diaglist_free(&reflect_diags);
             result.has_errors = (diags->error_count > 0);
             return result;
         }
@@ -296,6 +328,7 @@ static Iron_AnalyzeResult analyze_with_mode(Iron_Program *program,
     }
     iron_match_value_flush(&match_diags, diags, arena);
     iron_diaglist_free(&match_diags);
+    iron_diaglist_free(&reflect_diags);
     /* Later passes and lowering see only instances. The LSP keeps the
      * templates for navigation and hover, but runs the later passes on the
      * instances alone too: on a template body they report what ironc check
@@ -363,6 +396,10 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
 
     /* Step 3.52: a binding moved by take() is not used again (#1473). */
     iron_take_check(program, arena, diags, cancel_flag);
+
+    /* Step 3.53: a value the library wants ended by a call (a JsonStream by
+     * finish()) is, on every path, and the result is used (#3332). */
+    iron_must_end_check(program, arena, diags, cancel_flag);
 
     /* Step 3.55: lists get new owners only as fresh values (#174). */
     iron_list_ownership_check(program, arena, diags, cancel_flag);

@@ -5519,15 +5519,14 @@ Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t 
     size_t len = strlen(s), n = strlen(insert);
     if (position < 0 || (size_t)position > len || len >= text_capacity - 1 ||
         n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
-    /* In raylib 6 the suffix starts at the destination index in the source,
-     * skipping n source bytes. Stop at the source NUL even if n crosses it. */
-    size_t end = (size_t)position + n;
-    size_t suffix = end < len ? len - end : 0;
+    /* Not raylib 6's TextInsert: it goes on in the source at position + n,
+     * so the text that follows the insertion point loses n bytes (#1996). */
+    size_t at = (size_t)position;
     char buf[text_capacity];
-    memcpy(buf, s, position);
-    memcpy(buf + position, insert, n);
-    if (suffix) memcpy(buf + end, s + end, suffix);
-    return iron_string_from_cstr(buf, end + suffix);
+    memcpy(buf, s, at);
+    memcpy(buf + at, insert, n);
+    memcpy(buf + at + n, s + at, len - at);
+    return iron_string_from_cstr(buf, len + n);
 }
 
 Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
@@ -5595,12 +5594,12 @@ static Iron_String text_case(Iron_String text, TextCase style) {
         case TEXT_CAMEL:
             if (!n) c = style == TEXT_PASCAL ? ascii_upper(c) : ascii_lower(c);
             else if (c == '_') {
-                /* An unsupported byte after '_' leaves a NUL in raylib's
-                 * buffer. Pascal also accepts digits here, camel does not. */
-                c = *s++;
-                if (c >= 'a' && c <= 'z') c = ascii_upper(c);
-                else if (!(style == TEXT_PASCAL && c >= '0' && c <= '9'))
-                    return iron_string_from_cstr(buf, n);
+                /* What follows the '_' starts a word, whatever it is. raylib
+                 * writes a NUL unless it is a small letter (or, for Pascal,
+                 * a digit), and the rest of the text is lost (#1996). */
+                while (*s == '_') s++;
+                if (!*s) continue;
+                c = ascii_upper(*s++);
             }
             break;
         }
@@ -8137,15 +8136,20 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* The Iron byte lists expose raylib's native-endian digest words. In
- * particular SHA-1 on little-endian targets reverses each four-byte group
- * of the usual hexadecimal digest. Write directly into the returned list. */
+/* The bytes of a digest in the order its standard gives them. The words of
+ * MD5 start with their lowest byte and those of SHA-1 with their highest,
+ * so a copy of the words is not the digest (#1995). */
 static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
-    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
-    unsigned int *words = malloc(size);
-    if (!words) return (Iron_List_uint8_t){0};
+    int size = sha1 ? 20 : 16;
+    uint8_t *bytes = malloc((size_t)size);
+    if (!bytes) return (Iron_List_uint8_t){0};
+    unsigned int words[5];
     raylib_digest_words(data.items, (size_t)data.count, words, sha1);
-    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
+    for (int i = 0; i < size; i++) {
+        int shift = 8 * (sha1 ? 3 - i % 4 : i % 4);
+        bytes[i] = (uint8_t)(words[i / 4] >> shift);
+    }
+    return (Iron_List_uint8_t){.items = bytes, .count = size, .capacity = size};
 }
 
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
