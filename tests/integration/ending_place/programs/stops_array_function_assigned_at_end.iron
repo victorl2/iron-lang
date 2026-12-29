@@ -1,0 +1,16 @@
+-- The block of a capture assigns the element its own function value is in,
+-- at the end of the program: the new value would never be released (#2832).
+object D {
+    var id: Int
+    init(id: Int) { self.id = id }
+    drop { println("drop {self.id}")
+        if self.id == 1 { gs[0] = hook(9) } }
+}
+func hook(i: Int) -> func() -> Void {
+    val d = shared D(i)
+    return func() { println("hook {d.id}") }
+}
+var gs: [func() -> Void; 2] = [hook(1), hook(2)]
+func main() {
+    println("end")
+}

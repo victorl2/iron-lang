@@ -92,6 +92,7 @@ PRIMARY_MODULES = {
     "compress": "Zstd, Gzip and Lz4: whole buffers, and readers and writers that stream a file",
     "csv": "CsvReader and CsvWriter: CSV files of any size, fields lent without a copy",
     "binary": "Binary: checked reads and exact writes of the numbers in a binary record",
+    "regex": "Regex: regular expressions in linear time over text or bytes, matches as byte offsets, captures, replace, split",
 }
 # Built-in types and runtime surfaces that need no import.
 CORE_MODULES = {

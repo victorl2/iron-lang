@@ -108,10 +108,11 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
+| Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
 | CSV | 18 | 18 | 0 | 0 | follows the rule from its first version (#3377) |
-| Total (TLS not added) | 4034 | 438 | 3596 | 138 | |
+| Total (TLS not added) | 4047 | 451 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -627,7 +628,7 @@ Methods are declared inside `patch object T { ... }` with an empty body and are 
 | Shader locations (2): `Shader.get_location(uniform_name: String) -> Int32`, `Shader.get_location_attrib(attrib_name: String) -> Int32` | -1 when the name is not an active uniform or attribute; the setters then do nothing for location -1. | borderline: -1 where an index is expected | `-> Int32?` |
 | `Text.find_index(text: String, find: String) -> Int32` | -1 when not found. | borderline: -1 where an index is expected | `-> Int32?` |
 | Text to number (2): `Text.to_integer(text: String) -> Int32`, `Text.to_float(text: String) -> Float32` | No failure is reported: the leading digits are converted and the rest ignored, so `"abc"` gives 0 and `"12x"` gives 12; overflow wraps. | violates: failure is a valid success value | removed; `String.to_int()` and `String.to_float()` return `Result[_, ParseError]` |
-| Text helpers with a 1023 byte limit (12): `Text.format_i(fmt: String, value: Int32) -> String`, `Text.format_f(fmt: String, value: Float32) -> String`, `Text.format_s(fmt: String, value: String) -> String`, `Text.subtext(text: String, position: Int32, length: Int32) -> String`, `Text.replace(text: String, replace: String, by: String) -> String`, `Text.insert(text: String, insert: String, position: Int32) -> String`, `Text.split(text: String, delimiter: String) -> [String]`, `Text.to_upper(text: String) -> String`, `Text.to_lower(text: String) -> String`, `Text.to_pascal(text: String) -> String`, `Text.to_snake(text: String) -> String`, `Text.to_camel(text: String) -> String` | Silent truncation or an empty string. `format_*`: output cut at 1023 bytes with `...`, `""` if formatting fails or `fmt` is not text with at most one conversion of the argument's type. `subtext`: `""` for a position outside the text, result cut at 1023 bytes. `replace`: `""` for an empty search string or a result of 1023 bytes or more. `insert`: `""` for a position outside the text or a result too long. `split`: input cut at 1023 bytes and 128 fields. Case helpers: cut at 1023 bytes; `to_pascal` and `to_camel` stop at the first `_` not followed by a letter. | violates: failure is a valid success value | removed where `String` already has the operation; otherwise no length limit and a panic on a position outside the text |
+| Text helpers with a 1023 byte limit (12): `Text.format_i(fmt: String, value: Int32) -> String`, `Text.format_f(fmt: String, value: Float32) -> String`, `Text.format_s(fmt: String, value: String) -> String`, `Text.subtext(text: String, position: Int32, length: Int32) -> String`, `Text.replace(text: String, replace: String, by: String) -> String`, `Text.insert(text: String, insert: String, position: Int32) -> String`, `Text.split(text: String, delimiter: String) -> [String]`, `Text.to_upper(text: String) -> String`, `Text.to_lower(text: String) -> String`, `Text.to_pascal(text: String) -> String`, `Text.to_snake(text: String) -> String`, `Text.to_camel(text: String) -> String` | Silent truncation or an empty string. `format_*`: output cut at 1023 bytes with `...`, `""` if formatting fails or `fmt` is not text with at most one conversion of the argument's type. `subtext`: `""` for a position outside the text, result cut at 1023 bytes. `replace`: `""` for an empty search string or a result of 1023 bytes or more. `insert`: `""` for a position outside the text or a result too long. `split`: input cut at 1023 bytes and 128 fields. Case helpers: cut at 1023 bytes. | violates: failure is a valid success value | removed where `String` already has the operation; otherwise no length limit and a panic on a position outside the text |
 | Codepoint readers (3): `Text.codepoint_at(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_next(text: String, offset: Int32) -> (Int32, Int32)`, `Text.codepoint_previous(text: String, offset: Int32) -> (Int32, Int32)` | `(0, 0)` for a byte offset outside `0 ..= length`, and for `codepoint_previous` at offset 0 (checked in the shim, #1944). Malformed UTF-8 gives codepoint `0x3F` (`?`) with size 1, the same as a real `?`. | violates: failure is a valid success value | panic on an offset outside the text; `-> Result[(Int32, Int32), ParseError]` for malformed bytes |
 | `Text.codepoint_to_utf8(codepoint: Int32) -> String` | Empty string for a value above `0x10FFFF`; a negative value produces one arbitrary byte. | violates: failure is a valid success value | `-> String?` |
 | Explicit count or size not checked against the list (18): `Draw.triangle_fan`, `Draw.triangle_strip`, `Draw.line_strip`, `Draw.spline_linear`, `Draw.spline_basis`, `Draw.spline_catmull_rom`, `Draw.spline_bezier_quadratic`, `Draw.spline_bezier_cubic`, `Draw.triangle_strip_3d` (each `(points: [...], count: Int32, ...)`), `Image.draw_triangle_fan`, `Image.draw_triangle_strip` (`point_count`), `Image.kernel_convolution(kernel: [Float32], kernel_size: Int32) -> Image`, `Mesh.draw_instanced(..., transforms: [Matrix], instances: Int32)`, `Mesh.update_buffer(mesh: Mesh, index: Int32, data: [UInt8], data_size: Int32, offset: Int32)`, `Sound.update(data: [Float32], sampleCount: Int32)`, `AudioStream.update(data: [Float32], frameCount: Int32)`, `Shader.set_value(loc: Int32, value: [UInt8], data_type: ShaderUniformDataType)`, `Shader.set_value_v(loc: Int32, values: [UInt8], data_type: ShaderUniformDataType, count: Int32)` | The caller's number is held to the length of the list before raylib sees it (#1944): a larger count draws, copies or sets what the list has. `kernel_convolution` with a size larger than the kernel, `set_value` with a list shorter than the uniform type and `update_buffer` with an index outside `0 ..< 7` do nothing. Nothing is reported. | violates: failure silently ignored | drop the count parameter and use the list length; panic where a length is still implied (`set_value`, `update_buffer`) |
@@ -879,6 +880,22 @@ The module is pure Iron (#1900). Its error type is the enum `DecimalError`: `Ove
 
 The panics are raised in Iron with `assert`, so they print the message without the line of the call, like `Result.expect`.
 
+### Regex (`src/stdlib/regex.iron`)
+
+Fallible operations: 13. Follow the rule: 13. Do not: 0.
+
+The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, String)`, `Unsupported(Int, String)` and `TooLarge(Int, String)`, each with the byte of the pattern where the construct starts and a text that says what is wrong; `Regex.describe(error)` is the error as one line of text. Only the two functions that compile a pattern return one: a compiled pattern searches any text, valid UTF-8 or not, and no match is an ordinary absence. The panics are raised in Iron with `assert`.
+
+| Operation | Failure today | Verdict | Under the rule |
+|---|---|---|---|
+| `static func compile(pattern: String) -> Result[Regex, RegexError]`, `static func compile_bytes(pattern: String) -> Result[Regex, RegexError]` (2) | `Err` as above. A pattern that is not valid UTF-8 is `Invalid`. | fine: Result | unchanged |
+| `readonly func find(text: Bytes) -> RegexMatch?`, `readonly func captures(text: Bytes) -> RegexCaptures?` (2) | `null` when nothing matches. | fine: absence as T? | unchanged |
+| `readonly func find_from(text: Bytes, start: Int) -> RegexMatch?`, `readonly func captures_from(text: Bytes, start: Int) -> RegexCaptures?`, `readonly func find_after(text: Bytes, previous: RegexMatch) -> RegexMatch?` (3) | `null` when nothing more matches. A start outside 0 to `text.len()` panics. | fine: absence as T?; panic on a broken invariant | unchanged |
+| `readonly func group_index(name: String) -> Int?` | `null` when the pattern has no group of this name. | fine: absence as T? | unchanged |
+| `readonly func replace(text: String, with: String) -> String`, `readonly func replace_first(text: String, with: String) -> String` (2) | A `$` in `with` that names no group of the pattern panics. | fine: panic on a broken invariant | unchanged |
+| `readonly func get(i: Int) -> RegexMatch?`, `readonly func named(name: String) -> RegexMatch?` on a `RegexCaptures` (2) | `null` when the group took no part in the match. A number or a name the pattern does not have panics. | fine: absence as T?; panic on a broken invariant | unchanged |
+| `readonly func text(source: String) -> String` on a `RegexMatch` | A match that lies outside `source` panics (`byte_slice`). | fine: panic on a broken invariant | unchanged |
+
 ### Compress (`src/stdlib/compress.iron`)
 
 Fallible operations: 19. Follow the rule: 19. Do not: 0.
@@ -903,7 +920,7 @@ The module (#2694) is `Zstd`, `Gzip` and `Lz4`, with the same members each, a `C
 
 Fallible operations: 0. Follow the rule: 0. Do not: 0.
 
-The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in.
+The methods of `Gen` (#3262) give a value or panic: a wrong range, a `pick` from an empty list, a draw outside a `test` block or in a task is a mistake of the test, which the panic fails. `Testing.check_hashable` (#3340) is an assertion: it fails the test it is called in. `Region.begin` and `Region.end` (#3270) panic when regions cross, under `iron test --allocations`; otherwise they do nothing.
 
 ### Binary (`src/stdlib/binary.iron`)
 
