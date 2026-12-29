@@ -1,6 +1,7 @@
 -- #1522: where the keep-alive of an operand costs something and where it
 -- does not. borrow_operands_memcheck.sh reads the generated C: a function
 -- named quiet_* has no retain and no pin, a function named kept_* has one.
+import atomic
 func name(i: Int) -> String { return "name number {i} long enough for the heap" }
 func width(k: String, n: Int) -> Int { return k.len() + n }
 func total(xs: [String], n: Int) -> Int { return xs.len() + n }
@@ -861,6 +862,58 @@ func kept_guard_entry_put(v: shared Vault) -> Int { return case_puts(v.box, 3) }
 func kept_guard_implementor_stored(v: shared Vault) -> Int { return case_implementor(v.box, 3) }
 func kept_guard_handle_replaced(v: shared Vault) -> Int { return case_ends_handle(v.box) }
 func kept_guard_field_assigned(v: shared Vault, other: shared Vault) -> Int { return case_field(v.box, other, 3) }
+-- #3497: a function that changes a place of somebody else counts a handle it
+-- was lent only when it reads the handle, or something it read out of it, at
+-- the change or after it. A number counts too: a native may work at it.
+func quiet_param_read_before(h: shared Shelf) -> Int {
+    if h.count > 100 { return 0 }
+    g = name(1)
+    return 1
+}
+func quiet_param_one_branch(h: shared Shelf, n: Int) -> Int {
+    if n > 100 {
+        g = name(n)
+        return 1
+    }
+    return h.count
+}
+func kept_param_read_after(h: shared Shelf) -> Int {
+    g = name(1)
+    return h.count
+}
+func kept_param_number_after(h: shared Shelf) -> Int {
+    val n = h.count
+    g = name(1)
+    return n
+}
+func count_into(h: shared Shelf, var n: Int) { n = h.count }
+func kept_param_number_handed_back(h: shared Shelf) -> Int {
+    var n = 0
+    count_into(h, n)
+    g = name(1)
+    return n
+}
+func kept_param_given_on(h: shared Shelf) -> Int { return h.rename() }
+func kept_param_next_round(h: shared Shelf, n: Int) -> Int {
+    for i in range(n) {
+        if h.count > 100 { return 0 }
+        g = name(i)
+    }
+    return 1
+}
+-- A call through a `val` field of a value the function holds a copy of: the
+-- copy counts the handle. A field that may be written is counted again.
+object Shelves {
+    val fixed: shared Shelf
+    var other: shared Shelf
+    init(fixed: shared Shelf, other: shared Shelf) {
+        self.fixed = fixed
+        self.other = other
+    }
+}
+func quiet_pin_val_field(s: Shelves) -> Int { return s.fixed.rename() }
+func kept_pin_var_field(s: Shelves) -> Int { return s.other.rename() }
+func kept_pin_behind_handle(s: shared Shelves) -> Int { return s.fixed.rename() }
 
 -- A list that is a parameter is one value wherever the function names it:
 -- a loop over it inside a loop over it, or an operand held inside a held
@@ -980,5 +1033,13 @@ func main() {
             kept_guard_entry_put(vt) + kept_guard_implementor_stored(vt) + kept_guard_handle_replaced(vt) +
             kept_guard_field_assigned(vt, shared Vault())
     println("{gp} {spare_kept.worth()}")
+    val hits = AtomicInt.new(3)
+    val open = AtomicBool.new(false)
+    open.set(hits.add(2) == 5 and hits.compare_and_set(5, 6))
+    val ph = quiet_param_read_before(h) + quiet_param_one_branch(h, 1) + kept_param_read_after(h) +
+            kept_param_number_after(h) + kept_param_number_handed_back(h) + kept_param_given_on(h) + kept_param_next_round(h, 2)
+    val shelves = Shelves(h, shared Shelf())
+    val pf = quiet_pin_val_field(shelves) + kept_pin_var_field(shelves) + kept_pin_behind_handle(shared shelves.copy())
+    println("{ph} {pf} {hits.get()} {open.get()}")
     println("{n} {c} {kept_interpolation(h)} {kept_operator(h)}")
 }
