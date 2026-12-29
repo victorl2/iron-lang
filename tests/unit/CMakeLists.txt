@@ -34,6 +34,11 @@ add_test(NAME test_parser_errors COMMAND test_parser_errors)
 set_tests_properties(test_parser_errors PROPERTIES LABELS "unit")
 
 # Phase 16 Wave 0: v4 keyword tokenization (RED until Plan 16-02 lands lexer additions).
+add_executable(test_lex_imports test_lex_imports.c)
+target_link_libraries(test_lex_imports iron_compiler unity)
+add_test(NAME test_lex_imports COMMAND test_lex_imports)
+set_tests_properties(test_lex_imports PROPERTIES LABELS "unit")
+
 add_executable(test_lexer_v4_keywords test_lexer_v4_keywords.c)
 target_link_libraries(test_lexer_v4_keywords iron_compiler unity)
 add_test(NAME test_lexer_v4_keywords COMMAND test_lexer_v4_keywords)
