@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The C types of a program are declared in an order that follows what each
-field needs (#1668, #1816, #2312, #2401, #2613).
+field needs (#1668, #1816, #2312, #2401, #2613, #2868, #3032).
 
 A field needs one of three things of the type it names: the complete struct
 (it is held inline), only a name (it is behind a pointer), or functions that
-can come later (a table, a list of optionals, a lock). A cell here is one
+can come later (a table, a list of optionals, a lock, a Box). A cell here is one
 program that `ironc check` accepts and that must build, run and print `ok`:
 
   holder  what has the field: obj (an object), enu (an enum's payload), gen
@@ -15,7 +15,8 @@ program that `ironc check` accepts and that must build, run and print `ok`:
   elem    obj, enu (an enum with a payload), iface (an interface value),
           key (an object that is a key of a Map or a Set), self (the holder
           itself), mobj, menu, miface (an object, an enum, an implementor
-          that hold the holder inline)
+          that hold the holder inline), back (an object that holds it in a
+          Box)
 
 A recursive element is left out where the type would contain itself.
 
@@ -85,6 +86,14 @@ ROUTES = {
                'var i: [{E}] = []\n    i.push({V})\n    return RWLock[[{E}]](i.take())',
                False, False),
     'mutex': ('Mutex[{E}?]', 'Mutex[{E}?](null)', 'return Mutex[{E}?]({V})', False, False),
+    'box': ('Box[{E}]', 'Box.null()', 'return Box[{E}]({V})', False, False),
+    'boxopt': ('Box[{E}?]', 'Box.null()', 'return Box[{E}?]({V})', False, False),
+    'boxlist': ('Box[[{E}]]', 'Box.null()',
+                'var i: [{E}] = []\n    i.push({V})\n    return Box[[{E}]](i.take())', False, False),
+    'boxtuple': ('Box[(Int, {E})]', 'Box.null()', 'return Box[(Int, {E})]((1, {V}))', False, False),
+    'optbox': ('Box[{E}]?', 'null', 'return Box[{E}]({V})', False, False),
+    'listbox': ('[Box[{E}]]', '[]', 'm.push(Box[{E}]({V}))', False, False),
+    'mapbox': ('Map[Int, Box[{E}]]', 'Map[Int, Box[{E}]]()', 'm.put(1, Box[{E}]({V}))', False, False),
     'channel': ('Channel[{E}]', 'Channel[{E}](1)', 'return Channel[{E}](2)', False, False),
 }
 
@@ -102,8 +111,13 @@ ELEMS = {
     'menu': ('M', 'enum M {{ Leaf(Int), Node({G}) }}\n', 'M.Node({W})'),
     'miface': ('Show', 'object P impl Show {{\n    val h: {G}\n'
                        '    readonly func show() -> Int {{ return 5 }}\n}}\n', 'P({W})'),
+    # An object that holds the holder in a box, whose own glue asks for the
+    # glue of the holder and the other way round (box routes only).
+    'back': ('C', 'object C {{\n    var h: Box[{G}]\n    var s: String\n    init(d: Int) {{\n'
+                  '        self.h = Box.null()\n        if d > 1 {{ self.h = Box({W}) }}\n'
+                  '        self.s = "back {{d}}, long enough for the heap"\n    }}\n}}\n', 'C(d)'),
 }
-RECURSIVE = ('self', 'mobj', 'menu', 'miface')
+RECURSIVE = ('self', 'mobj', 'menu', 'miface', 'back')
 
 PRELUDE = '''interface Show {
     readonly func show() -> Int
@@ -191,6 +205,76 @@ func main() {
     println("ok")
 }
 '''),
+    '2868': ('1\n6\n', '''object Node {
+    var v: Int
+    var next: Box[Node]
+    init(v: Int) {
+        self.v = v
+        self.next = Box.null()
+    }
+    readonly func sum() -> Int {
+        if self.next.is_null() { return self.v }
+        return self.v + self.next.unwrap().sum()
+    }
+}
+func main() {
+    var head = Node(1)
+    println("{head.v}")
+    var b = Node(2)
+    b.next = Box(Node(3))
+    head.next = Box(b.take())
+    println("{head.sum()}")
+}
+'''),
+    '2868-two': ('y long enough for the heap, really 3\n3\n', '''object B {
+    var a: Box[A]
+    var xs: [Int]
+    init() {
+        self.a = Box.null()
+        self.xs = [1, 2, 3]
+    }
+}
+object A {
+    var b: Box[B]
+    var s: String
+    init(s: String) {
+        self.b = Box.null()
+        self.s = s + " long enough for the heap, really"
+    }
+}
+var g = A("global")
+func main() {
+    var a = A("x")
+    var b = B()
+    b.a = Box(A("y"))
+    a.b = Box(b.take())
+    println("{a.b.unwrap().a.unwrap().s} {a.b.unwrap().xs.len()}")
+    g.b = Box(B())
+    println("{g.b.unwrap().xs.len()}")
+}
+'''),
+    '3032-enum': ('done\n', '''enum Load {
+    Empty,
+    Many([Int]),
+}
+object Wide {
+    var b: Box[Load]
+    init() { self.b = Box[Load](Load.Many([1, 2])) }
+}
+func main() {
+    val w = Wide()
+    println("done")
+}
+'''),
+    '3032-list': ('done\n', PRELUDE + '''object Wide {
+    var b: Box[[Show]]
+    init() { self.b = Box[[Show]]([Loud("a"), Loud("b")]) }
+}
+func main() {
+    val w = Wide()
+    println("done")
+}
+'''),
     '2613-optional': ('1\n', '''object OptN {
     var xs: [Int]
     var next: [OptN?]
@@ -217,6 +301,10 @@ def program(holder, route, elem):
         return None
     if (route in ('set', 'mapkey')) != (elem == 'key'):
         return None
+    if elem == 'back' and 'box' not in route:
+        return None
+    if route == 'boxtuple' and name == 'Show':
+        return None     # `(1, Loud(..))` is no `(Int, Show)` where it is an argument
     if holder in ('impl', 'held') and elem == 'iface' and inline:
         return None     # an implementor that holds its interface inline
     generic = holder.startswith('gen')
@@ -232,7 +320,7 @@ def program(holder, route, elem):
     v = value.replace('{W}', 'wrap(d - 1)')
     body = '    ' + fill.format(E=outside_e, V=v) + '\n'
     src = PRELUDE
-    src += decl.format(G=inst) if recursive else decl
+    src += decl.format(G=inst, W='wrap(d - 1)') if recursive else decl
     src += HOLDERS[holder].format(T=inside)
     src += 'func mk(d: Int) -> %s {\n' % outside
     if empty is not None:
@@ -261,7 +349,9 @@ def run_cell(args, cell, out):
     exe = os.path.join(out, name + '.exe')
     with open(path, 'w') as f:
         f.write(src)
-    r = subprocess.run([args.ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+    # (what a Box holds is read through an unchecked pointer)
+    mode = ['--borrow-check=off'] if '.unwrap()' in src else []
+    r = subprocess.run([args.ironc, 'build', *mode, path, '-o', exe], capture_output=True, text=True,
                        errors='replace', cwd=out)
     if r.returncode != 0:
         text = re.sub(r'\x1b\[[0-9;]*m', '', r.stdout + r.stderr)
