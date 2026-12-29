@@ -377,7 +377,7 @@ pack lib/target/shapes.iron-stub strict_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a call to a fully verified library function is rejected"; }
 grep -q 'E0381' <<< "${out}" && { echo "${out}"; fail "strict: E0381 on a fully verified library function"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": true' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": true' > /dev/null \
     || { echo "${json}" | grep main; fail "strict: main is not fully verified"; }
 
 pack lib/target/shapes.iron-stub strict_unverified.iron
@@ -386,7 +386,7 @@ out="$(check --borrow-check=strict)" && { echo "${out}"; fail "strict: a call to
 grep -q 'error\[E0381\]: `broken` is not verified' <<< "${out}" || { echo "${out}"; fail "strict unverified: wrong message"; }
 out="$(check --borrow-check=on)" || { echo "${out}"; fail "on: a call to an unverified library function is rejected"; }
 json="$(check --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": false' > /dev/null \
     || { echo "${json}" | grep main; fail "main is fully verified though it calls an unverified library function"; }
 
 pack lib/target/shapes.iron-stub strict_reaches.iron
@@ -415,7 +415,7 @@ IRON
 pack lib/target/shapes.iron-stub strict_drop_ok.iron
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "strict: a library type with a fully verified drop is rejected"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": true' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": true' > /dev/null \
     || { echo "${json}" | grep main; fail "strict drop: main is not fully verified"; }
 pack lib/target/shapes.iron-stub strict_drop_reaches.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "strict: a library type whose drop reaches unverified code is accepted"; }
@@ -424,7 +424,7 @@ grep -qF 'error[E0381]: the compiler runs `Res.drop` of a library type for a val
     || { echo "${out}"; fail "strict drop: wrong message"; }
 out="$(check --borrow-check=on)" || { echo "${out}"; fail "on: a library type whose drop reaches unverified code is rejected"; }
 json="$(check --report-borrow=json)"
-grep '"name": "main"' <<< "${json}" | grep -q '"fully_verified": false' \
+grep '"name": "main"' <<< "${json}" | grep '"fully_verified": false' > /dev/null \
     || { echo "${json}" | grep main; fail "main is fully verified though it drops a value whose block is not"; }
 
 # A stub of format 1 has stamps but says nothing of the blocks of its
@@ -678,7 +678,7 @@ pack links/target/links.iron-stub link_app.iron links.iron-stub
 out="$(check --borrow-check=strict)" || { echo "${out}"; fail "links: a function bound to no capability that holds a pointer is rejected"; }
 json="$(check --borrow-check=strict --report-borrow=json)"
 for name in main made peek; do
-    grep "\"name\": \"${name}\"" <<< "${json}" | grep -q '"fully_verified": true' \
+    grep "\"name\": \"${name}\"" <<< "${json}" | grep '"fully_verified": true' > /dev/null \
         || { grep "\"name\": \"${name}\"" <<< "${json}"; fail "links: ${name} is not fully verified"; }
 done
 "${IRONC}" build --borrow-check=strict --packed-source package.iron -Llinks/target -llinks -o link_app > link_app.log 2>&1 \
