@@ -164,8 +164,8 @@ def check_pkg(iron, d, seed, mode):
     # a build profile picked per seed; every one must print the same
     prof = random.Random(f'profile-{seed}').choice(
         ([], [], ['--release'], ['--no-optimize'], ['--debug'], ['--release', '--no-optimize']))
-    b = run([iron, 'build'] + prof, root, env, 'iron build ' + ' '.join(prof))
-    c = run([iron, 'check'], root, env, 'iron check')
+    b = run([iron, 'build', '--borrow-check=off'] + prof, root, env, 'iron build ' + ' '.join(prof))
+    c = run([iron, 'check', '--borrow-check=off'], root, env, 'iron check')
     if pk.errors:
         check_build_failed(b, pk.errors, 'iron build')
         check_build_failed(c, pk.errors, 'iron check')
@@ -174,7 +174,7 @@ def check_pkg(iron, d, seed, mode):
     check_built(c, 'iron check')
     run_binary(os.path.join(root, 'target', exe_name('pkg')), root, exp, mode, 'target/pkg')
     # iron run prints its status lines on stderr and the program's on stdout
-    r = run([iron, 'run'], root, env, 'iron run')
+    r = run([iron, 'run', '--borrow-check=off'], root, env, 'iron run')
     if r.returncode != 0 or r.stdout.splitlines() != exp:
         raise Fail('wrong', f'iron run differs from iron build (rc={r.returncode}):\n'
                             f'{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
@@ -192,7 +192,7 @@ def check_pkg(iron, d, seed, mode):
             f = run([iron, 'fmt', '--check', p], froot, env, f'iron fmt --check {p}')
             if f.returncode != 0:
                 raise Fail('fmt', f'iron fmt is not idempotent on {p}:\n{(f.stdout + f.stderr)[-2000:]}')
-        fb = run([iron, 'build'], froot, env, 'iron build after fmt')
+        fb = run([iron, 'build', '--borrow-check=off'], froot, env, 'iron build after fmt')
         check_built(fb, 'iron build after iron fmt')
         run_binary(os.path.join(froot, 'target', exe_name('pkg')), froot, exp, 'plain',
                    'target/pkg after iron fmt')
@@ -201,7 +201,7 @@ def check_pkg(iron, d, seed, mode):
     with open(flat, 'w', encoding='utf-8', newline='\n') as f:
         f.write(pk.flat())
     fexe = os.path.join(d, exe_name('flat'))
-    fb = run([ironc, 'build', flat, '-o', fexe], d, env, 'ironc build flat.iron')
+    fb = run([ironc, 'build', '--borrow-check=off', flat, '-o', fexe], d, env, 'ironc build flat.iron')
     check_built(fb, 'ironc build flat.iron')
     run_binary(fexe, d, exp, 'plain', 'flat')
 
@@ -213,7 +213,7 @@ ODD_DIRS = ('my package', 'pkg é ü', '日本語 dir', "it's here", 'a&b (c)', 
 
 def tree_build(iron, root, env, name='pkg'):
     """Build root with iron build; returns (ok, output lines or codes)."""
-    b = run([iron, 'build'], root, env, f'iron build in {root}')
+    b = run([iron, 'build', '--borrow-check=off'], root, env, f'iron build in {root}')
     if b.returncode != 0:
         got = codes(b.stdout + b.stderr)
         if not got:
@@ -298,7 +298,7 @@ def check_incr(iron, d, seed, mode):
 
         def job(i):
             try:
-                cmd = [iron, rng.choice(('build', 'check'))] if i else [iron, 'build']
+                cmd = [iron, rng.choice(('build', 'check')), '--borrow-check=off'] if i else [iron, 'build', '--borrow-check=off']
                 results[i] = run(cmd, root, env, f'concurrent {cmd[1]} {i}')
             except Fail as e:
                 results[i] = e

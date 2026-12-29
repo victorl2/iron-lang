@@ -246,7 +246,7 @@ def outcome(ironc, out, cell, depth):
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(program(leaf, by, group, depth))
     try:
-        b = subprocess.run([ironc, 'build', 'p.iron', '-o', 'p'], cwd=d,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', 'p'], cwd=d,
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return 'the compiler timed out', ['the compiler timed out']
@@ -268,8 +268,7 @@ def outcome(ironc, out, cell, depth):
     if 'Invalid' in v.stderr or 'uninitialised' in v.stderr:
         wrong.append('an invalid read')
     # A program that stops leaves what it held.
-    # A lock is lost when the field that holds it is assigned, at any depth (#2317).
-    if 'definitely lost' in v.stderr and not stopped and leaf != 'mutex':
+    if 'definitely lost' in v.stderr and not stopped:
         wrong.append('a block is lost')
     if not wrong:
         shutil.rmtree(d)

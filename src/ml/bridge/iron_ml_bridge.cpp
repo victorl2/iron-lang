@@ -347,11 +347,8 @@ IronMlStatus iron_ml_synchronize(int32_t device_type, int64_t device_index, char
     });
 }
 
-void iron_ml_manual_seed(uint64_t seed) {
-    try {
-        torch::manual_seed(seed);
-    } catch (...) {
-    }
+IronMlStatus iron_ml_manual_seed(uint64_t seed, char **message) {
+    return checked(message, [&] { torch::manual_seed(seed); });
 }
 
 void iron_ml_tensor_retain(IronMlTensor *t) {
@@ -540,6 +537,8 @@ IronMlStatus iron_ml_tensor_grad(const IronMlTensor *t, IronMlTensor **out, char
     IronMlStatus st = checked(message, [&] {
         require_handle(t, "the receiver");
         if (!out) throw ArgumentError{"no output slot"};
+        // An undefined tensor has no gradient; LibTorch throws when asked.
+        if (!t->tensor.defined()) return;
         const at::Tensor &g = t->tensor.grad();
         if (g.defined()) made.reset(new_handle(g));
     });

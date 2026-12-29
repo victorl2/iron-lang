@@ -100,6 +100,7 @@ CORE_MODULES = {
     "list": "List methods (map, filter, reduce, sum)",
     "int": "Integer to_string",
     "float": "Float to_string",
+    "float_text": "String.to_float and to_float_or: a Float from its text",
     "box": "Box[T]: checked single-owner heap box",
     "arena": "Arena allocation",
     "channel": "Channels for message passing between tasks",

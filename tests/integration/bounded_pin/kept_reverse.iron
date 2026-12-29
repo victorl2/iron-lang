@@ -1,0 +1,67 @@
+// #3160: what a reverse and a sort leave alone: the middle element of an
+// odd number, an element of another vector, a call given the value, the
+// object behind a handle, an element of a list in an element (its buffer
+// goes along), a vector of one element, a call that returned. Also when a
+// later argument makes the change, or takes out the handle.
+object P { var n: Int  init(n: Int) { self.n = n } }
+var ps: [P; <=4] = [P(1), P(2), P(3)]
+var other: [P; <=4] = [P(7), P(8)]
+var one: [Int; <=4] = [5]
+var hs: [shared P; <=4] = [shared P(1), shared P(2)]
+func change(var p: P, f: func() -> Void) {
+    f()
+    p.n += 100
+}
+func bump(var n: Int, f: func() -> Void) {
+    f()
+    n += 100
+}
+func value(p: P, f: func() -> Void) -> Int {
+    f()
+    return p.n
+}
+func object_of(p: shared P, f: func() -> Void) {
+    f()
+    p.n += 100
+}
+object Row {
+    var xs: [Int]
+    init(n: Int) { self.xs = [n, n] }
+}
+var rows: [Row; <=4] = [Row(1), Row(2)]
+var fixed: [shared P; 3] = [shared P(1), shared P(2), shared P(3)]
+func add(var n: Int, k: Int) { n += k }
+func after(f: func() -> Void) -> Int {
+    f()
+    return 100
+}
+func turn() { ps.reverse() }
+func turn_one() {
+    one.reverse()
+    one.sort()
+}
+func turn_handles() { hs.reverse() }
+func main() {
+    change(ps[1], turn)
+    println("{ps[0].n} {ps[1].n} {ps[2].n}")
+    change(other[0], turn)
+    println("{ps[0].n} {other[0].n}")
+    println("{value(ps[0], turn)} {ps[0].n}")
+    bump(one[0], turn_one)
+    println("{one[0]}")
+    object_of(hs[0], turn_handles)
+    println("{hs[0].n} {hs[1].n}")
+    change(ps[0], func() {})
+    ps.reverse()
+    println("{ps[0].n} {ps[1].n} {ps[2].n}")
+    add(hs[0].n, after(turn_handles))
+    println("{hs[0].n} {hs[1].n}")
+    add(hs[0].n, after(func() { hs.remove(0) }))
+    println("{hs[0].n} {hs.len()}")
+    add(fixed[0].n, after(func() { fixed.reverse() }))
+    println("{fixed[0].n} {fixed[1].n} {fixed[2].n}")
+    add(rows[0].xs[0], after(func() { rows.reverse() }))
+    println("{rows[0].xs[0]} {rows[1].xs[0]}")
+    add(rows[0].xs[0], after(func() { rows.insert(0, Row(5)) }))
+    println("{rows[0].xs[0]} {rows[1].xs[0]} {rows[2].xs[0]}")
+}
