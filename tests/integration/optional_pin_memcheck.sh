@@ -122,6 +122,55 @@ grep -qF "${none}" "${work}/.iron-build/cost.c" && fail "cost.iron pins places a
 (cd "${work}" && cp "${dir}/nothing_pinned.iron" . && "${IRONC}" build nothing_pinned.iron --emit-c > none.log 2>&1) ||
     { cat "${work}/none.log"; fail "does not build: nothing_pinned.iron"; }
 grep -qF "${none}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron has pins, or asks for them"
+# The same for the bytes a lent value was read from (#3517): the questions
+# are gone where nothing records any, and only there.
+guards='#define IRON_LENT_GUARDS() 0'
+writes='#define IRON_LENT_WRITE_CHECK(addr) ((void)sizeof(addr))'
+for text in "${guards}" "${writes}"; do
+    grep -qF "${text}" "${work}/.iron-build/nothing_pinned.c" || fail "nothing_pinned.iron guards nothing and asks: ${text}"
+done
+(cd "${work}" && cp "${dir}/something_guarded.iron" . && "${IRONC}" build something_guarded.iron --emit-c > some.log 2>&1) ||
+    { cat "${work}/some.log"; fail "does not build: something_guarded.iron"; }
+for text in "${guards}" "${writes}"; do
+    if grep -qF "${text}" "${work}/.iron-build/something_guarded.c"; then
+        fail "something_guarded.iron records lent bytes and does not ask: ${text}"
+    fi
+done
+# And for the generations a call hands to `var` parameters.
+grep -qF '#define IRON_TAKE_VAR_GENS() ((const uint64_t *)NULL)' "${work}/.iron-build/nothing_pinned.c" ||
+    fail "nothing_pinned.iron hands no generations and takes them"
+# And for the pointers into a payload, an element of a bounded vector or the
+# value of an optional, which a write may end: the question takes the address
+# of what is written.
+written='#define IRON_PLACE_WRITTEN(p, size) ((void)sizeof(p), (void)sizeof(size))'
+grep -qF "${written}" "${work}/.iron-build/nothing_pinned.c" ||
+    fail "nothing_pinned.iron points into no value and asks at every write"
+for file in "${dir}/element_pointed.iron" "${dir}/optional_pointed.iron" "${dir}/../iface_payload_pointer/runs_global.iron"; do
+    name="$(basename "${file}" .iron)"
+    (cd "${work}" && cp "${file}" . && "${IRONC}" build "${name}.iron" --emit-c > into.log 2>&1) ||
+        { cat "${work}/into.log"; fail "does not build: ${name}.iron"; }
+    if grep -qF "${written}" "${work}/.iron-build/${name}.c"; then
+        fail "${name}.iron has a pointer into a value and a write does not ask"
+    fi
+done
+# The compiler decides that by the names of the functions that record (the
+# lists of emit_pin_questions). Each function the runtime declares is one of
+# them, or one that only reads or moves what is recorded.
+runtime="${dir}/../../../src/runtime/iron_runtime.h"
+emitter="${dir}/../../../src/lir/emit_c.c"
+for name in $(grep -oE '^(IRON_[A-Z_]+ |static inline )*void +(iron_lent_(copy_)?guard[a-z_]*|iron_lent_range_pin|iron_opt_pin|iron_bvec_pin)\(' "${runtime}" | grep -oE '[a-z_]+\($' | sort -u); do
+    case "${name}" in
+        iron_lent_guard_cells_next\(|iron_lent_guard_span_next\(|iron_lent_guard_moved_slow\(|iron_lent_guarded_panic\() continue ;;
+    esac
+    grep -qF "\"${name}\"" "${emitter}" || fail "emit_pin_questions does not know ${name})"
+    known=$((${known:-0} + 1))
+done
+for name in $(grep -oE '^uint64_t +iron_(payload_gen[a-z_]*|bvec_elem_gen|opt_value_gen)\(' "${runtime}" | grep -oE '[a-z_]+\($' | sort -u); do
+    grep -qF "\"${name}\"" "${emitter}" || fail "emit_pin_questions does not know ${name})"
+    pointed=$((${pointed:-0} + 1))
+done
+[ "${pointed:-0}" -eq 4 ] || fail "found ${pointed:-0} functions that record a pointer into a value, not 4"
+[ "${known:-0}" -ge 14 ] || fail "found only ${known:-0} functions that record"
 native="$(grep -B14 '^ *\(.* = \)\{0,1\}Iron_jsonnative_prepare_members(' "${work}/.iron-build/nothing_pinned.c")" ||
     fail "nothing_pinned.iron does not call the native"
 grep -q 'var_gens = _vgen' <<< "${native}" && { echo "${native}"; fail "a native is handed generations"; }
