@@ -3536,7 +3536,8 @@ static bool call_makes_new(Ctx *c, const Iron_Node *n) {
  * out later: what is not new is inert (type_inert), not merely free of
  * handles (a channel is neither). */
 static bool fresh_in(Ctx *c, const Iron_Node *n, int depth, bool deep) {
-    if (!n || depth > 32) return false;
+    /* (`val t = spawn(..)`: a statement, with no type of its own.) */
+    if (!n || n->kind == IRON_NODE_SPAWN || depth > 32) return false;
     const Iron_BorrowSummaries *summaries = c->summaries;
     const Iron_Type *t = ((const Iron_ExprNode *)n)->resolved_type;
     Iron_ThreadPart part;

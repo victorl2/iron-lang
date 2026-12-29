@@ -360,6 +360,11 @@ def blocks():
            'val u = spawn("u") { println("{p.n}") return 0 }\nawait u\nawait t')
     bad['block.two_tasks.writes'] = program(two % 'cell', BLOCK_TYPES % ('drop', 'self.c.v += 1'))
     good['block.two_tasks.other_object'] = program(two % 'shared Cell(4)', BLOCK_TYPES % ('drop', 'self.c.v += 1'))
+    # The value a task gives back ends with the name of its result.
+    back = ('val cell = shared Cell(0)\nval p = D(cell, 1)\nval u = spawn("u") { return p }\n'
+            'if true {\n    val r = await u\n    println("{r.n}")\n}\n%s')
+    bad['block.result.starts'] = program(back % 'add(cell)', BLOCK_TYPES % ('drop', start))
+    good['block.result.apart'] = program(back % 'add(cell)', BLOCK_TYPES % ('drop', 'println("over")'))
     # A value a turn of a parallel `for` makes for one expression.
     turn = 'var out = [0, 0, 0, 0]\nfor i in range(4) parallel { out[i] = fresh(i).n }\nprintln("{out[2]}")'
     good['block.turn.temporary'] = program(turn, BLOCK_TYPES % ('drop', 'self.c.v += 1')
