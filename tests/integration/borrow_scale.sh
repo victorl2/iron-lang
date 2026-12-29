@@ -33,7 +33,10 @@ package() {   # $1: name; the source on standard input (not through a pipe: it c
 # One check with the cache; the time the checker took, in whole
 # milliseconds, in $MS, and the counts in $ANALYZED and $LOADED.
 check() {
-    IRON_BORROW_TRACE=1 "${IRON}" check "$@" > out.txt 2>&1
+    # A variable that differs each time: the result of the whole command is
+    # not taken from the time before (#3515), only what the checker stored.
+    RUN=$((${RUN:-0} + 1))
+    BORROW_SCALE_RUN=${RUN} IRON_BORROW_TRACE=1 "${IRON}" check "$@" > out.txt 2>&1
     STATUS=$?
     local line
     line="$(grep '^borrow-check:' out.txt | head -1)"
