@@ -1928,7 +1928,19 @@ void emit_set_value_names(EmitValueName *names) {
     g_value_names = names;
 }
 
+static _Thread_local EmitValueName *g_place_names;
+
+EmitValueName *emit_set_place_names(EmitValueName *names) {
+    EmitValueName *before = g_place_names;
+    g_place_names = names;
+    return before;
+}
+
 const char *emit_vname(IronLIR_ValueId id) {
+    if (g_place_names) {
+        ptrdiff_t i = hmgeti(g_place_names, id);
+        if (i >= 0) return g_place_names[i].value;
+    }
     if (g_value_names) {
         ptrdiff_t i = hmgeti(g_value_names, id);
         if (i >= 0) return g_value_names[i].value;
@@ -6458,6 +6470,9 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->adt_boxed_allocas);
     hmfree(ctx->boxed_early);
     hmfree(ctx->cell_named);
+    hmfree(ctx->texts_in_place);
+    shfree(ctx->text_funcs);
+    iron_lir_shared_change_free(ctx->text_changes);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */

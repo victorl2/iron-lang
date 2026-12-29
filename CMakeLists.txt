@@ -7037,6 +7037,12 @@ if(Python3_EXECUTABLE)
         set_tests_properties(test_view_param_pins_matrix PROPERTIES
             LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 1200
             PASS_REGULAR_EXPRESSION "view_param_pins_matrix (OK|SKIPPED)")
+        # An element of a list of texts is given to a function where it lies
+        # (#3537).
+        add_test(NAME test_text_in_place
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/text_in_place.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_text_in_place PROPERTIES
+            LABELS "codegen;borrow" TIMEOUT 600 PASS_REGULAR_EXPRESSION "text_in_place OK")
         # One place given for two names of a function is E0377 on every
         # build (#3001): what the function views and changes, by how the
         # call writes the one place twice, and near misses that a plain
