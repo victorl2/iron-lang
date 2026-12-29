@@ -316,6 +316,83 @@ static void check_runtime_type_name(ResolveCtx *ctx, const char *name,
     }
 }
 
+static void duplicate_object(const Iron_ObjectDecl *od, bool library, const char *file,
+                             Iron_Arena *arena, Iron_DiagList *diags) {
+    const char *name = od->name ? od->name : "?";
+    char msg[256], help[256];
+    snprintf(msg, sizeof(msg), "duplicate type declaration '%s'", name);
+    if (library && iron_origin_is_library_stub(file))
+        snprintf(help, sizeof(help), "`%s` already declares '%s'; rename this one", file, name);
+    else if (library)
+        snprintf(help, sizeof(help), "the standard library already declares '%s'; rename this one", name);
+    else
+        snprintf(help, sizeof(help), "rename one of the two declarations");
+    iron_diag_emit(diags, arena, IRON_DIAG_ERROR, IRON_ERR_DUPLICATE_DECL, od->span, msg, help);
+}
+
+struct Iron_RejectedObject {
+    const char *key;
+    const char *value; /* file that owns the name */
+};
+
+static void free_rejected_objects(void *ptr) {
+    struct Iron_RejectedObject *objects = ptr;
+    shfree(objects);
+}
+
+bool iron_object_rejected(const Iron_Program *program, const char *name) {
+    if (!program || !program->rejected_objects || !name) return false;
+    struct Iron_RejectedObject *objects = program->rejected_objects;
+    return shgeti(objects, name) >= 0;
+}
+
+/* Object members are separate top-level declarations. Once the library
+ * has the name, attaching a second object's members by name checks its
+ * init against the library's fields and changes calls inside the library.
+ * Do this once, before patches, interface defaults and generic rounds. */
+void iron_reject_library_redeclarations(Iron_Program *program, Iron_Arena *arena,
+                                        Iron_DiagList *diags) {
+    struct { const char *key; Iron_ObjectDecl *value; } *library = NULL;
+    for (int i = 0; i < program->decl_count; i++) {
+        Iron_Node *d = program->decls[i];
+        if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+        Iron_ObjectDecl *od = (Iron_ObjectDecl *)d;
+        if (!od->name || od->is_patch) continue;
+        Iron_ObjectDecl *first = shget(library, od->name);
+        if (!first) {
+            if (iron_stdlib_origin_classify(od->span.filename) == 1)
+                shput(library, od->name, od);
+            continue;
+        }
+        duplicate_object(od, true, first->span.filename, arena, diags);
+        shput(program->rejected_objects, od->name, first->span.filename);
+    }
+    if (program->rejected_objects) {
+        if (!iron_arena_on_free(arena, free_rejected_objects, program->rejected_objects))
+            iron_oom_abort("duplicate object names");
+        int kept = 0;
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *d = program->decls[i];
+            const char *name = NULL;
+            if (d && d->kind == IRON_NODE_OBJECT_DECL) name = ((Iron_ObjectDecl *)d)->name;
+            if (d && d->kind == IRON_NODE_METHOD_DECL) name = ((Iron_MethodDecl *)d)->type_name;
+            const char *owner = name ? shget(program->rejected_objects, name) : NULL;
+            if (owner) {
+                /* Keep the original and its patches, including standard
+                 * library patches declared in another prelude file. */
+                const char *file = d->span.filename;
+                if (iron_stdlib_origin_classify(file) != 1 ||
+                    (iron_origin_is_library_stub(file) && strcmp(file, owner))) continue;
+            }
+            program->decls[kept++] = d;
+        }
+        /* Generic instances are appended to this same array. */
+        arrsetlen(program->decls, kept);
+        program->decl_count = kept;
+    }
+    shfree(library);
+}
+
 static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
     switch ((int)(node->kind)) {
         case IRON_NODE_OBJECT_DECL: {
@@ -369,22 +446,8 @@ static void collect_decl(ResolveCtx *ctx, Iron_Node *node) {
                 !iron_scope_define(ctx->global_scope, ctx->arena, sym)) {
                 Iron_Symbol *prev = iron_scope_lookup(ctx->global_scope, sym->name);
                 bool prev_in_stdlib = prev && is_stdlib_decl(ctx, prev);
-                char dmsg[256], dhelp[256];
-                snprintf(dmsg, sizeof(dmsg), "duplicate type declaration '%s'",
-                         sym->name ? sym->name : "?");
-                if (prev_in_stdlib && iron_origin_is_library_stub(prev->span.filename))
-                    snprintf(dhelp, sizeof(dhelp), "`%s` already declares '%s'; rename this one",
-                             prev->span.filename, sym->name ? sym->name : "?");
-                else if (prev_in_stdlib)
-                    snprintf(dhelp, sizeof(dhelp),
-                             "the standard library already declares '%s'; rename this one",
-                             sym->name ? sym->name : "?");
-                else
-                    snprintf(dhelp, sizeof(dhelp), "rename one of the two declarations");
-                iron_diag_emit(ctx->diags, ctx->arena, IRON_DIAG_ERROR,
-                               IRON_ERR_DUPLICATE_DECL, od->span,
-                               iron_arena_strdup(ctx->arena, dmsg, strlen(dmsg)),
-                               iron_arena_strdup(ctx->arena, dhelp, strlen(dhelp)));
+                duplicate_object(od, prev_in_stdlib, prev ? prev->span.filename : NULL,
+                                 ctx->arena, ctx->diags);
                 if (prev && !prev_in_stdlib && prev->span.line > 0) {
                     char nmsg[256];
                     snprintf(nmsg, sizeof(nmsg), "'%s' is first declared here",
