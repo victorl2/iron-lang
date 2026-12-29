@@ -6,7 +6,7 @@ parameter is E0377: the value is lent and not copied, and the rule of the
 operands in use (borrow_operands.c) compares the place with what the callee
 changes. In `func walk(v: View[Holder]) { use(v[0].shape) }` the place is an
 element of a list of the caller's, which `walk` cannot name, and the call
-was accepted in every mode: a default build read freed memory. Now `walk`
+was accepted in every mode: a build without the checker read freed memory. Now `walk`
 says to its callers what it holds while it makes which change
 (IRON_OPW_HELD), and the call that gives the view compares the two.
 
@@ -39,8 +39,8 @@ and holds each to this:
     that is no near miss;
   - a program that `strict` accepts runs clean under valgrind in a default
     build, unless the reference is stopped at run time as well;
-  - a near miss is accepted in the default mode, with `on` and with
-    `strict`, and its default build runs clean under valgrind.
+  - a near miss is accepted without the checker, with `on` and with
+    `strict`, and its unchecked build runs clean under valgrind.
 
   matrix.py IRONC WORKDIR [-j N] [--list] [--only SUBSTRING] [--stride N]
             [--expect-unheld]
@@ -220,14 +220,14 @@ def one(ironc, work, prog):
     rc, out = run([ironc, 'check', '--borrow-check=strict', path])
     res['strict'] = (rc, codes(out))
     if near:
-        res['default'] = run([ironc, 'check', path])[0]
+        res['default'] = run([ironc, 'check', '--borrow-check=off', path])[0]
         res['on'] = run([ironc, 'check', '--borrow-check=on', path])[0]
     res['memory'] = None
     # Built and run when it is accepted, and always for the compiler from
     # before (what an unheld cell does).
     if rc == 0 or '--expect-unheld' in sys.argv:
         exe = os.path.join(work, name + '.bin')
-        brc, bout = run([ironc, 'build', path, '-o', exe], 600)
+        brc, bout = run([ironc, 'build', '--borrow-check=off', path, '-o', exe], 600)
         if brc != 0:
             res['memory'] = 'no build'
         else:

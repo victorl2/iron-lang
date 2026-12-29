@@ -1,0 +1,27 @@
+-- As changed_view_list_cleared (#3105), in a program that keeps another list
+-- of the same type in columns: every list of it is then cleared by the
+-- function that knows both layouts.
+nocopy object Conn {
+    var port: Int
+    init(i: Int) { self.port = i }
+}
+object Host {
+    var c: Conn
+    init(i: Int) { self.c = Conn(i) }
+}
+var cols: [Host, layout: soa] = [Host(5)]
+var hosts: [Host] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Int {
+    println("before")
+    f()
+    println("after")
+    return h.c.port
+}
+func main() {
+    println("{cols[0].c.port}")
+    val view = hosts.view()
+    for h in view {
+        println("port {use(h, func() { hosts.clear() })}")
+        break
+    }
+}
