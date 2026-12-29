@@ -124,6 +124,18 @@ static int iron_sat_appendf(char *buf, int pos, size_t bufsz,
  * target-dependent intrinsics, but cannot call a target-only function. */
 enum { IRON_CPU_DISPATCH_CONTEXT = 1u << 8 };
 
+/* What a function is compiled for, as one number: the target it asks for, or
+ * the list of its copies. A call between two functions with the same number
+ * stays in code for one processor, so vectors of any width can cross it. */
+static unsigned target_context(const Iron_FuncDecl *fd) {
+    if (!fd) return 0;
+    return fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT | (unsigned)fd->multiversion << 16 : fd->target_features;
+}
+
+static bool is_wide_simd(const Iron_Type *t) {
+    return t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128;
+}
+
 typedef enum {
     RETURN_TO_FUNCTION,
     RETURN_TO_SPAWN,
@@ -11060,6 +11072,21 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                "use a multiversion entry point or an equally capable target on the caller");
                 }
             }
+            /* A function value goes through the dispatcher, whose callers
+             * may be compiled for any processor. */
+            if (target_sym && node != ctx->call_callee && target_sym->sym_kind == IRON_SYM_FUNCTION &&
+                target_sym->decl_node && target_sym->decl_node->kind == IRON_NODE_FUNC_DECL &&
+                ((Iron_FuncDecl *)target_sym->decl_node)->multiversion &&
+                target_sym->type && target_sym->type->kind == IRON_TYPE_FUNC) {
+                const Iron_Type *ft = target_sym->type;
+                for (int i = -1; i < ft->func.param_count; i++) {
+                    if (!is_wide_simd(i < 0 ? ft->func.return_type : ft->func.param_types[i])) continue;
+                    emit_error(ctx, IRON_ERR_SIMD_ABI, node->span,
+                               "a multiversion function with wide SIMD arguments or results has no function value",
+                               "call it from a function with the same //iron:multiversion list, or pass a view instead");
+                    break;
+                }
+            }
             /* A built-in function (println, len, ...) has no function
              * value: the C emitter writes its calls inline. Naming one
              * anywhere but as a callee built a closure from nothing. */
@@ -12335,12 +12362,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     fd_for_parm = (Iron_FuncDecl *)fn_sym->decl_node;
                 }
             }
-            if (ctx->target_features != (fd_for_parm ? fd_for_parm->target_features : 0u)) {
+            if (ctx->target_features != target_context(fd_for_parm)) {
                 for (int i = -1; i < expected_count; i++) {
-                    Iron_Type *t = i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i];
-                    if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
+                    if (is_wide_simd(i < 0 ? callee_type->func.return_type : callee_type->func.param_types[i]))
                         emit_error(ctx, IRON_ERR_SIMD_ABI, ce->span,
-                                   "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
+                                   "wide SIMD arguments and results cannot cross a target boundary",
+                                   "give both functions the same //iron:multiversion list, or pass a view instead");
                 }
             }
 
@@ -20515,12 +20542,6 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
     if (fd->target_features || fd->multiversion) {
         if (fd->name && !strcmp(fd->name, "main"))
             emit_error(ctx, IRON_ERR_SIMD_TARGET, fd->span, "main must use the program baseline", NULL);
-        for (int i = -1; fd->multiversion && i < fd->param_count; i++) {
-            Iron_Type *t = i < 0 ? ret_type : param_types[i];
-            if (t && t->kind == IRON_TYPE_SIMD && t->simd.lanes * iron_simd_lane_bits(t->simd.elem->kind) > 128)
-                emit_error(ctx, IRON_ERR_SIMD_ABI, fd->span,
-                           "wide SIMD arguments and results cannot cross a target boundary", "pass a view instead");
-        }
     }
 
     /* Build and assign function type to the global symbol */
@@ -20547,7 +20568,7 @@ static void check_func_decl(TypeCtx *ctx, Iron_FuncDecl *fd) {
 
     unsigned saved_target = ctx->target_features;
     /* A dispatched body may call baseline helpers, but its clones use differing vector ABIs. */
-    ctx->target_features = fd->multiversion ? IRON_CPU_DISPATCH_CONTEXT : fd->target_features;
+    ctx->target_features = target_context(fd);
     if (fd->body && fd->body->kind == IRON_NODE_BLOCK) {
         Iron_Block *body = (Iron_Block *)fd->body;
         NarrowFacts facts = { .body = fd->body, .ret = ctx->current_return_type };
