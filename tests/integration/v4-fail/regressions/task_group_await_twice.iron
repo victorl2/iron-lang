@@ -1,0 +1,8 @@
+-- @expected-error: E0325
+-- `await_within` is the one await of the handle it is given (#3348).
+func main() {
+    val g = TaskGroup()
+    val t = spawn("t", g) { return 1 }
+    val a = g.await_within(5, t)
+    println("{a} {await t}")
+}
