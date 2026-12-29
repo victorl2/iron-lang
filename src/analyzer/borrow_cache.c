@@ -3,6 +3,7 @@
 #include "analyzer/borrow_cache.h"
 #include "analyzer/channel_methods.h"
 #include "hir/stdlib_origin.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/method_index.h"
@@ -884,11 +885,12 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->writes_globals ? 8u : 0u) | (s->detaches ? 16u : 0u) |
                    (s->declared ? 32u : 0u) | (s->touches_guarded ? 64u : 0u) |
                    (s->handle_lock ? 4096u : 0u) | (s->runs_unknown ? 8192u : 0u) |
-                   (s->calls_foreign ? 16384u : 0u) |
+                   (s->calls_foreign ? 16384u : 0u) | (s->runs_any ? 65536u : 0u) | (s->all_in_view ? 32768u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
                    (s->returns_pointer_arg ? 2048u : 0u));
     /* The label is in the text of the report. */
+    h = mix(h, s->block_touches);
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);
@@ -1144,6 +1146,9 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
             iron_borrow_operand_blocks_of(((const Iron_ExprNode *)node)->resolved_type);
         for (int i = 0; i < (int)arrlen(blocks); i++)
             if (blocks[i] != k->funcs[k->cur].decl) k->h = mix(k->h, callee_sig(k, blocks[i]));
+        /* (And which of them one value runs, #3673.) */
+        if (arrlen(blocks) > 0)
+            k->h = mix(k->h, iron_borrow_operand_ways_hash(((const Iron_ExprNode *)node)->resolved_type));
     }
     /* Those of the value an assignment or the end of a block ends: for an
      * interface value the blocks of its implementors, which another object
@@ -1216,6 +1221,12 @@ static bool key_visit(Iron_Visitor *v, Iron_Node *node) {
                 if (at >= 0) name_unit(k, k->unit_of[at].value);
                 else k->h = mix(k->h, callee_sig(k, sym->decl_node));
                 if (callee_gives_to_task(k, sym->decl_node)) k->cur_has_task = true;
+            }
+            /* A global that holds functions: what they do. */
+            const Iron_Node *code = iron_borrow_global_code(k->summaries, node);
+            if (code) {
+                k->h = mix(k->h, callee_sig(k, code));
+                if (callee_gives_to_task(k, code)) k->cur_has_task = true;
             }
             break;
         }
@@ -1317,7 +1328,8 @@ static void read_unit(Iron_BorrowKeys *k, int u) {
         k->h = mix(k->h, k->global_writes);
         /* And what interface values and closures reach. */
         if (!k->hidden_reach_known) {
-            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program);
+            k->hidden_reach = iron_borrow_hidden_reach_hash(k->program, k->summaries);
+            k->hidden_reach = mix(k->hidden_reach, iron_borrow_interface_locks_hash(k->program));
             k->hidden_reach_known = true;
         }
         k->h = mix(k->h, k->hidden_reach);
@@ -1446,6 +1458,15 @@ Iron_BorrowKeys *iron_borrow_keys_build(Iron_Program *program, Iron_BorrowFunc *
                      (d->kind == IRON_NODE_FUNC_DECL &&
                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
         if (block) k->library_blocks = mix(mix(k->library_blocks, 0xb10c), iron_borrow_structural_effects_hash(d));
+        /* What a library's closures capture (iron_loan_rc_local_call). */
+        Iron_StubClosure closure = iron_borrow_stub_closure(d);
+        if (closure != IRON_STUB_NO_CLOSURE) k->library_blocks = mix(k->library_blocks, 0xc105 + (uint64_t)closure);
+        bool stated = closure == IRON_STUB_ONE_CLOSURE ||
+                      (d->kind == IRON_NODE_FUNC_DECL &&
+                       iron_origin_is_stub_changes_types(d->span.filename, ((const Iron_FuncDecl *)d)->name));
+        for (int p = 0; stated && p < ((const Iron_FuncDecl *)d)->param_count; p++)
+            k->library_blocks = mix(k->library_blocks,
+                                    type_sig(k, ((const Iron_Param *)((const Iron_FuncDecl *)d)->params[p])->resolved_type, 0));
     }
     for (int u = 0; u < count; u++) {
         const Iron_Node *d = funcs[u].decl;

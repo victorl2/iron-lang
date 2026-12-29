@@ -1826,7 +1826,7 @@ static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodD
  * regrouped from prog->decls by type_name (alphabetic by method_name).
  * A private object (one a public declaration names) is written without
  * `pub`. */
-static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
+static void stub_emit_object_as(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog, bool fields_only) {
     stub_emit_comments(out, "", od->doc_comment, od->directives, od->directive_count, od->block_caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
     if (od->is_generic_instance) fputs("//iron:instance\n", out);
@@ -1863,7 +1863,7 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
      * object. Sort by method name for stable output. */
     Iron_MethodDecl **methods = NULL;
     size_t mc = 0, mcap = 0;
-    for (int k = 0; k < prog->decl_count + prog->generic_template_count; k++) {
+    for (int k = 0; !fields_only && k < prog->decl_count + prog->generic_template_count; k++) {
         Iron_Node *m = k < prog->decl_count ? prog->decls[k] : prog->generic_templates[k - prog->decl_count];
         if (!m || m->kind != IRON_NODE_METHOD_DECL) continue;
         Iron_MethodDecl *md = (Iron_MethodDecl *)m;
@@ -1896,8 +1896,14 @@ static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog)
         stub_emit_object_method(out, od, methods[mi]);
     }
     free(methods);
+    /* (An object with a `var` field has to have an `init`, E0264.) */
+    if (fields_only) fputs("    init() {\n    }\n", out);
 
     fprintf(out, "}\n\n");
+}
+
+static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
+    stub_emit_object_as(out, od, prog, false);
 }
 
 /* Emit an enum: full variant list (variants are pure type defs; nothing
@@ -1974,6 +1980,7 @@ typedef struct {
     int         rank;    /* 0 enum, 1 interface, 2 object, 3 function, 4 global */
     int         index;   /* binding of a destructuring, as in StubGlobal */
     bool        taken;
+    bool        late;    /* only the late lines name it (Iron_StubBorrow.late) */
     char       *text;    /* what the stub prints for it, once taken */
     size_t      len;
 } StubPrivate;
@@ -1986,6 +1993,8 @@ typedef struct {
     size_t      *mqueue; /* private methods (g_stub_methods) taken, not yet scanned */
     size_t       mqlen, mqcap;
     bool         methods_taken;
+    bool         late;       /* the late lines are being read */
+    bool         types_only; /* ... and what is read runs no code */
 } StubPrivates;
 
 static int stub_cmp_private(const void *a, const void *b) {
@@ -2064,15 +2073,17 @@ static void stub_private_take(StubPrivates *ps, const char *name, size_t len, bo
     for (size_t i = lo; i < ps->count; i++) {
         StubPrivate *p = &ps->items[i];
         if (strncmp(p->name, name, len) != 0 || p->name[len] != '\0') break;
-        if (p->taken || ((p->rank == 4) != global)) continue;
+        if (p->taken || ((p->rank == 4) != global) || (ps->types_only && p->rank == 3)) continue;
         p->taken = true;
+        /* (A constant that gives the size of an array is one of them.) */
+        p->late = ps->late && (p->rank < 3 || (p->rank == 4 && ps->types_only));
         if (ps->qlen == ps->qcap) {
             ps->qcap = ps->qcap ? ps->qcap * 2 : 8;
             ps->queue = (size_t *)realloc(ps->queue, ps->qcap * sizeof(*ps->queue));
         }
         ps->queue[ps->qlen++] = i;
     }
-    if (global) return;
+    if (global || ps->types_only) return;
     for (size_t i = stub_method_first(name, len); i < g_stub_method_count; i++) {
         StubMethod *m = &g_stub_methods[i];
         if (strncmp(m->md->method_name, name, len) != 0 || m->md->method_name[len] != '\0') break;
@@ -2244,11 +2255,18 @@ static char *stub_read_back(FILE *f, size_t *len) {
     return buf;
 }
 
+/* A generic object is printed with the source of its methods. One that only
+ * the late lines name is there for its fields. */
+static bool stub_late_fields(const StubPrivate *p) {
+    const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)p->decl;
+    return p->late && p->rank == 2 && od->generic_param_count > 0 && od->implements_count == 0;
+}
+
 static void stub_emit_private(FILE *out, StubPrivate *p, Iron_Program *prog) {
     switch (p->rank) {
         case 0: stub_emit_enum(out, (Iron_EnumDecl *)p->decl); break;
         case 1: stub_emit_interface(out, (Iron_InterfaceDecl *)p->decl); break;
-        case 2: stub_emit_object(out, (Iron_ObjectDecl *)p->decl, prog); break;
+        case 2: stub_emit_object_as(out, (Iron_ObjectDecl *)p->decl, prog, stub_late_fields(p)); break;
         case 4: {
             StubGlobal g = { p->decl, p->name, p->index };
             stub_emit_global(out, &g);
@@ -2278,8 +2296,11 @@ int iron_print_pub_stubs(Iron_Program *prog, FILE *out,
 
 /* The package the stub being written is of (for the borrow hints). */
 static const char *g_stub_package;
+/* The private types that only its late lines name (stb_ds, borrowed). */
+static _Thread_local const char **g_stub_late;
 
 static int stub_print(Iron_Program *prog, FILE *out, const char ***globals);
+static void stub_write_late(FILE *out, const char *text, size_t len);
 
 static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
                       const char *pkg_version, const Iron_StubBorrow *borrow,
@@ -2321,7 +2342,20 @@ static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
         fprintf(out, "//iron:caps %s\n", iron_caps_text(prog->initializer_caps, list, sizeof(list)));
     }
     fprintf(out, "func %s%s() {\n}\n\n", IRON_STUB_LIBRARY_INIT, word);
-    if (borrow && borrow->finish) borrow->finish(borrow->ctx, out, pkg_name);
+    if (borrow && borrow->finish) {
+        /* What it declares may name a type under the stub's own name for it. */
+        FILE *tmp = arrlen(g_stub_late) ? tmpfile() : NULL;
+        size_t len = 0;
+        borrow->finish(borrow->ctx, tmp ? tmp : out, pkg_name);
+        char *text = tmp ? stub_read_back(tmp, &len) : NULL;
+        if (tmp) fclose(tmp);
+        g_stub_package = pkg_name;
+        if (text) stub_write_late(out, text, len);
+        free(text);
+        g_stub_package = NULL;
+    }
+    arrfree(g_stub_late);
+    g_stub_late = NULL;
     return emitted;
 }
 
@@ -2444,6 +2478,86 @@ static bool stub_private_scan_method(StubPrivates *ps, Iron_Program *prog, Iron_
     return true;
 }
 
+/* Take what the taken declarations name, until nothing is new. False when
+ * there is no scratch file to print one to. */
+static bool stub_private_close(StubPrivates *ps, Iron_Program *prog) {
+    for (;;) {
+        if (ps->mqlen > 0) {
+            if (!stub_private_scan_method(ps, prog, g_stub_methods[ps->mqueue[--ps->mqlen]].md)) return false;
+            continue;
+        }
+        if (ps->qlen == 0) {
+            /* Everything taken is scanned: the interfaces declared so far
+             * have implementors too, which may name more. */
+            stub_private_take_implementors(ps, prog);
+            if (ps->qlen == 0 && ps->mqlen == 0) return true;
+            continue;
+        }
+        StubPrivate *p = &ps->items[ps->queue[--ps->qlen]];
+        FILE *one = tmpfile();
+        if (one) {
+            stub_emit_private(one, p, prog);
+            p->text = stub_read_back(one, &p->len);
+            fclose(one);
+        }
+        if (!p->text) return false;
+        /* (The methods of a generic object are printed with their bodies.) */
+        ps->types_only = p->late && !(p->rank == 2 && ((Iron_ObjectDecl *)p->decl)->generic_param_count > 0 &&
+                                      !stub_late_fields(p));
+        stub_private_scan(ps, p->text, p->len);
+        ps->types_only = ps->late;
+    }
+}
+
+/* The late lines of the borrow hints, as a malloc'd string, or NULL. */
+static char *stub_late_text(size_t *len) {
+    *len = 0;
+    if (!g_stub_borrow || !g_stub_borrow->late) return NULL;
+    FILE *tmp = tmpfile();
+    if (!tmp) return NULL;
+    g_stub_borrow->late(g_stub_borrow->ctx, tmp, g_stub_package);
+    char *text = stub_read_back(tmp, len);
+    fclose(tmp);
+    return text;
+}
+
+/* Note the names of the types that only the late lines name. */
+static void stub_late_names(const StubPrivates *ps) {
+    /* A type of a library below has its name of the stub's own already. */
+    static const size_t own = sizeof(IRON_STUB_OWN) - 1;
+    for (size_t i = 0; i < ps->count; i++)
+        if (ps->items[i].late && strncmp(ps->items[i].name, IRON_STUB_OWN, own) != 0)
+            arrput(g_stub_late, ps->items[i].name);
+}
+
+static bool stub_late_type(const char *name, size_t len) {
+    ptrdiff_t lo = 0, hi = arrlen(g_stub_late); /* sorted, as the declarations are */
+    while (lo < hi) {
+        ptrdiff_t mid = lo + (hi - lo) / 2;
+        int c = strncmp(g_stub_late[mid], name, len);
+        if (c == 0 && g_stub_late[mid][len] != '\0') c = 1;
+        if (c == 0) return true;
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return false;
+}
+
+/* `text` with each type that only the late lines name under the stub's own
+ * name for it. Nothing else of the stub names one: what does is late too. */
+static void stub_write_late(FILE *out, const char *text, size_t len) {
+    char word[256];
+    iron_origin_package_word(g_stub_package, word, sizeof(word));
+    for (size_t k = 0; k < len;) {
+        size_t e = k;
+        if (stub_word_start(text[k]))
+            while (e < len && stub_word_char(text[e])) e++;
+        else e++;
+        if (stub_word_start(text[k]) && stub_late_type(text + k, e - k)) fprintf(out, "%s%zu_%s_", IRON_STUB_OWN, strlen(word), word);
+        fwrite(text + k, 1, e - k, out);
+        k = e;
+    }
+}
+
 /* The public declarations, then the private types and functions they name
  * (see StubPrivate) and the private implementors of the interfaces
  * declared. */
@@ -2456,7 +2570,11 @@ static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
         if (d) stub_private_add(&ps, &cap, d);
     }
     stub_methods_collect(prog);
-    if (ps.count == 0 && g_stub_method_count == 0) return stub_print_public(prog, out);
+    if (ps.count == 0 && g_stub_method_count == 0) {
+        int count = stub_print_public(prog, out);
+        if (g_stub_borrow && g_stub_borrow->late) g_stub_borrow->late(g_stub_borrow->ctx, out, g_stub_package);
+        return count;
+    }
     if (ps.count > 1) qsort(ps.items, ps.count, sizeof(*ps.items), stub_cmp_private);
 
     for (size_t i = 0; i < ps.count; i++)
@@ -2477,31 +2595,15 @@ static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
     }
     if (text) stub_private_scan(&ps, text, len);
     else all = true;
-    while (!all) {
-        if (ps.mqlen > 0) {
-            if (!stub_private_scan_method(&ps, prog, g_stub_methods[ps.mqueue[--ps.mqlen]].md)) all = true;
-            continue;
-        }
-        if (ps.qlen == 0) {
-            /* Everything taken is scanned: the interfaces declared so far
-             * have implementors too, which may name more. */
-            stub_private_take_implementors(&ps, prog);
-            if (ps.qlen == 0 && ps.mqlen == 0) break;
-            continue;
-        }
-        StubPrivate *p = &ps.items[ps.queue[--ps.qlen]];
-        FILE *one = tmpfile();
-        if (one) {
-            stub_emit_private(one, p, prog);
-            p->text = stub_read_back(one, &p->len);
-            fclose(one);
-        }
-        if (!p->text) {
-            all = true;
-            break;
-        }
-        stub_private_scan(&ps, p->text, p->len);
+    if (!all) all = !stub_private_close(&ps, prog);
+    size_t late_len = 0;
+    char *late = stub_late_text(&late_len);
+    if (late && !all) {
+        ps.late = ps.types_only = true;
+        stub_private_scan(&ps, late, late_len);
+        all = !stub_private_close(&ps, prog);
     }
+    if (!all) stub_late_names(&ps);
     g_stub_uses = NULL;
     for (size_t i = 0; all && i < g_stub_method_count; i++) g_stub_methods[i].taken = true;
     /* The text read back stands, unless a method was taken after its
@@ -2514,11 +2616,15 @@ static int stub_print(Iron_Program *prog, FILE *out, const char ***globals) {
         for (size_t i = 0; i < ps.count; i++) {
             StubPrivate *p = &ps.items[i];
             if (p->rank != rank || !(p->taken || all)) continue;
-            if (rank == 4 && globals) arrput(*globals, p->name);
-            if (p->text && !again) fwrite(p->text, 1, p->len, out);
+            if (rank == 4 && globals && (!p->late || all)) arrput(*globals, p->name);
+            if (p->text && p->late && !all) stub_write_late(out, p->text, p->len);
+            else if (p->text && !again) fwrite(p->text, 1, p->len, out);
             else stub_emit_private(out, p, prog);
         }
     }
+    if (late && !all) stub_write_late(out, late, late_len);
+    else if (late) fwrite(late, 1, late_len, out);
+    free(late);
     for (size_t i = 0; i < ps.count; i++) free(ps.items[i].text);
     free(ps.items);
     free(ps.queue);

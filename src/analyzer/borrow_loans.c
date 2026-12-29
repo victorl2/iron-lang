@@ -64,11 +64,13 @@
 #include "analyzer/borrow_alloc.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_conditions.h"
+#include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_rc.h"
+#include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_places.h"
 #include "analyzer/borrow_why.h"
 #include "analyzer/list_ownership.h"
@@ -4630,6 +4632,32 @@ static void shared_change(Loans *c, const Iron_Type *list) {
     if (name && iron_borrow_summary_add_shared(c->own, name, c->keep)) c->own_changed = true;
 }
 
+/* The value at the place `recv` is changed by a method that no body shows.
+ * What `get` lends is a part of its collection. A handle names the object
+ * it shares: that of a global is changed with the global, that of another
+ * name is followed by borrow_handles.c. */
+static void lent_change(Loans *c, const Iron_Node *recv) {
+    bool shared;
+    const Iron_Type *t = strip(expr_type(recv));
+    bool handle = t && (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC);
+    int slot = handle ? -1 : lent_root_slot(c, recv, &shared);
+    if (slot >= 0) own_changes(c, slot);
+    else if (is_global_var(c, lent_root_of(recv))) own_changed_global(c, lent_root_of(recv));
+}
+
+/* A method of the library hands a part of `self` to native code, which may
+ * change the state it names (#2446). */
+static void native_change(Loans *c, const Iron_Node *callee, const Iron_Node *recv,
+                          Iron_Node **args, int argc) {
+    if (!iron_native_call_changes_self(c->summaries, c->root, callee)) return;
+    int self = iron_borrow_summary_self_slot(c->own);
+    for (int i = -1; i < argc; i++) {
+        bool shared;
+        const Iron_Node *x = i < 0 ? recv : args[i];
+        if (x && self >= 0 && lent_root_slot(c, x, &shared) == self) own_changes(c, self);
+    }
+}
+
 /* A call seen before the analysis: the columns its summary needs, and, for
  * a summary being inferred, what follows from the callee's without
  * following any value. */
@@ -4659,19 +4687,22 @@ static void scan_call(Loans *c, Iron_Node *n) {
                     c->stores_global = true;
                     if (is_global_var(c, root_of(recv))) own_global(c, root_of(recv), true);
                 }
-            } else if (iron_borrow_collection_method_changes(strip(expr_type(recv)), mc->method)) {
-                /* A list, a map or a set changed where it is: for the
-                 * thread rule a write of what holds it (a parameter's
-                 * object, a global), as an assignment of one of its
-                 * fields is (#2435). A fact of its own: the rules about
-                 * pointers read what moves from their own lists. */
-                int slot = root_slot(c, recv, &shared);
-                if (slot >= 0) own_changes(c, slot);
-                else if (is_global_var(c, root_of(recv))) own_changed_global(c, root_of(recv));
+                if (slot < 0 && !shared) lent_change(c, recv);
+            } else if (iron_builtin_receiver_use(expr_type(recv), mc->method) == IRON_RECEIVER_CHANGED) {
+                /* A list, a map, a set or a StringBuilder changed where it
+                 * is: for the thread rule a write of what holds it (a
+                 * parameter's object, a global), as an assignment of one of
+                 * its fields is (#2435, #2586). A fact of its own: the
+                 * rules about pointers read what moves from their own
+                 * lists. */
+                lent_change(c, recv);
                 /* `set`, `set_unchecked` and `put` keep what they are
                  * given, in a place that outlives the call (#2782): the
-                 * flow says what that is. */
-                if (slot < 0 && shared) c->stores_global = true;
+                 * flow says what that is. A StringBuilder keeps bytes. */
+                const Iron_Type *t = strip(expr_type(recv));
+                if (t && t->kind != IRON_TYPE_RC && t->kind != IRON_TYPE_WEAK_RC && !mc->intrinsic &&
+                    root_slot(c, recv, &shared) < 0 && shared)
+                    c->stores_global = true;
             } else if (is_arena_type(expr_type(recv)) && mc->method &&
                        strcmp(mc->method, "reset") == 0) {
                 int slot = root_slot(c, recv, &shared);
@@ -4693,6 +4724,8 @@ static void scan_call(Loans *c, Iron_Node *n) {
     if (c->infer && c->own && !c->own->runs_unknown &&
         iron_borrow_call_runs_unknown(c->summaries, n, c->root))
         own_flag(c, &c->own->runs_unknown);
+    if (c->infer && c->own && !c->own->runs_any && iron_borrow_call_runs_any(c->summaries, n, c->root))
+        own_flag(c, &c->own->runs_any);
     bool field_call = !c->infer && !k.decl && iron_borrow_field_call(c->summaries, n);
     if (!c->infer && ((k.s && k.s->calls_field) || field_call)) {
         Iron_Node *lambda = field_call ? iron_borrow_field_call_lambda(c->root, n, c->summaries)
@@ -4716,11 +4749,12 @@ static void scan_call(Loans *c, Iron_Node *n) {
         if (k.s->touches_guarded) own_flag(c, &c->own->touches_guarded);
         if (k.s->handle_lock) own_flag(c, &c->own->handle_lock);
         if (k.s->runs_unknown) own_flag(c, &c->own->runs_unknown);
+        if (k.s->runs_any) own_flag(c, &c->own->runs_any);
         /* Not through `AtomicInt` and `AtomicBool`: what orders two
          * threads there is the object, which its type shows where it is
          * shared, and one a function makes for itself orders nothing. */
         if (k.s->calls_foreign ||
-            (iron_borrow_callee_foreign(k.decl) &&
+            (iron_borrow_callee_foreign(k.s, k.decl) &&
              !(c->root && iron_stdlib_origin_is_stub_file(c->root->span.filename))))
             own_flag(c, &c->own->calls_foreign);
         /* A call in a closure or a task of the function's own is not made
@@ -4743,14 +4777,21 @@ static void scan_call(Loans *c, Iron_Node *n) {
             if (iron_borrow_summary_add_shared(c->own, k.s->shared_types[i], c->keep))
                 c->own_changed = true;
         /* A method that changes or stores into its receiver, called on a
-         * global: the global is written. */
-        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, lent_root_of(recv)) &&
+         * global (`g.m()`, `T.m(g)`): the global is written. */
+        const Iron_Node *self = recv ? iron_call_receiver(n, k.decl) : NULL;
+        if (self && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, lent_root_of(self)) &&
             iron_borrow_summary_writes_slot(k.s, iron_borrow_summary_self_slot(k.s)))
-            own_global(c, lent_root_of(recv), true);
-        if (recv && k.decl->kind == IRON_NODE_METHOD_DECL && is_global_var(c, lent_root_of(recv)) &&
-            iron_borrow_summary_self_slot(k.s) >= 0 &&
-            iron_borrow_summary_param(k.s, iron_borrow_summary_self_slot(k.s))->changes)
-            own_changed_global(c, lent_root_of(recv));
+            own_global(c, lent_root_of(self), true);
+        /* Through an interface, by what its implementations do, joined: a
+         * fact for the thread rule alone, as the change of a list is. The
+         * rules about pointers follow the implementations themselves. */
+        if (self && is_global_var(c, lent_root_of(self)) &&
+            (k.decl->kind == IRON_NODE_METHOD_DECL
+                 ? iron_borrow_summary_self_slot(k.s) >= 0 &&
+                       iron_borrow_summary_param(k.s, iron_borrow_summary_self_slot(k.s))->changes
+                 : iron_call_changes_receiver(c->summaries, n, k.decl)))
+            own_changed_global(c, lent_root_of(self));
+        native_change(c, k.decl, recv, args, argc);
     }
     for (int a = IRON_LOAN_RECEIVER; a < argc; a++) {
         const Iron_Node *x = a < 0 ? recv : args[a];
@@ -5270,11 +5311,48 @@ bool iron_loan_rc_factory(const Iron_BorrowSummaries *table, const Iron_Node *va
     return true;
 }
 
+/* A built-in method called on the handle `id` to a map, a set or a
+ * StringBuilder runs on the object it shares and keeps no handle to it, as
+ * a method of an object does. Not one whose result holds a handle: it may
+ * be the handle itself (`copy()`), or lead to what the table holds
+ * (`get(k)`, `values()`). */
+bool iron_loan_rc_table_call(const Iron_Node *call, const Iron_Node *id) {
+    if (!call || !id || call->kind != IRON_NODE_METHOD_CALL) return false;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = expr_type(id);
+    if (mc->object != id || !t || t->kind != IRON_TYPE_RC ||
+        iron_builtin_receiver_use(t, mc->method) == IRON_RECEIVER_UNKNOWN)
+        return false;
+    const Iron_Type *r = expr_type(call);
+    Iron_ThreadPart part;
+    return !r || !iron_thread_unsafe_type(r, false, false, &part);
+}
+
+/* May a closure of the library keep a handle it was given? The summary of a
+ * library function says where the function puts a handle (`hands`), but not
+ * that a closure it makes captured it (#3712). The closure may be one that a
+ * library below made for it. */
+static bool library_closure_keeps(const Iron_Node *callee) {
+    const Iron_Program *program = iron_borrow_structural_program();
+    if (!iron_borrow_is_library_stub(callee->span.filename)) return false;
+    for (int i = 0; program && i < program->decl_count + program->prelude_decl_count; i++) {
+        const Iron_Node *d = program->decls[i];
+        Iron_StubClosure is = iron_borrow_stub_closure(d);
+        if (is == IRON_STUB_ANY_CLOSURE) return true;
+        for (int k = 0; is == IRON_STUB_ONE_CLOSURE && k < ((const Iron_FuncDecl *)d)->param_count - 1; k++) {
+            bool var, heap;
+            if (holds_handle(iron_borrow_stub_capture(d, k, &var, &heap), 0)) return true;
+        }
+    }
+    return false;
+}
+
 /* Loan summaries describe the pointers carried by a value. For an inferred
  * summary, a handle to a pointer-free object need not appear in those
  * facts at all. Also require that there is nowhere to put a handle. */
 bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node *call,
                              const Iron_Node *id) {
+    if (iron_loan_rc_table_call(call, id)) return true;
     Callee k = {0};
     k.decl = iron_borrow_call_target(table, call);
     k.s = iron_borrow_summary_of(table, k.decl);
@@ -5296,7 +5374,11 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
             return false;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         return !p->escapes && !p->to_param && !p->to_result &&
-               (k.s->declared || rc_call_keeps_sole(k, call, id));
+               /* (A library says that it leaves the handle somewhere, and that
+                * it runs a function it does not name, which may.) */
+               (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
+                    ? !p->hands && !k.s->unfollowed_call
+                    : rc_call_keeps_sole(k, call, id));
     }
     return false;
 }
@@ -5479,7 +5561,8 @@ static void fn_value_effects(Loans *c, const Iron_Node *decl, bool fields) {
     if (s->touches_guarded) own_flag(c, &c->own->touches_guarded);
     if (s->handle_lock) own_flag(c, &c->own->handle_lock);
     if (s->runs_unknown) own_flag(c, &c->own->runs_unknown);
-    if (s->calls_foreign || iron_borrow_callee_foreign(decl)) own_flag(c, &c->own->calls_foreign);
+    if (s->runs_any) own_flag(c, &c->own->runs_any);
+    if (s->calls_foreign || iron_borrow_callee_foreign(s, decl)) own_flag(c, &c->own->calls_foreign);
     if (s->unfollowed_call && !c->own->unfollowed_call) {
         c->own->unfollowed_call = s->unfollowed_call;
         c->own_changed = true;
