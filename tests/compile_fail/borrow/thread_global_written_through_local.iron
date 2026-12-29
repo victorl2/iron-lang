@@ -1,0 +1,24 @@
+-- B7: a function writes the object of a global through a local handle, beside a
+-- task that reads it under another name (#3664).
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+
+val g = shared Cell(0)
+
+//iron:borrow
+func set() {
+    val n = g
+    n.v = 3
+}
+
+//iron:borrow
+func main() {
+    val h = g
+    val t = spawn("t") {
+        println("{h.v}")
+    }
+    set()
+    await t
+}

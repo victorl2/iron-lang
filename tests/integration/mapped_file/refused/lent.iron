@@ -1,0 +1,18 @@
+import io
+
+object Holder {
+    var file: shared MappedFile
+    init(file: shared MappedFile) { self.file = file }
+}
+
+-- The view is of what the other parameter holds.
+func first_after(held: Bytes, var holder: Holder) -> UInt8 {
+    holder.file = MappedFile.open("mapped_o.txt").expect("maps")
+    return held[0]
+}
+
+func main() {
+    IO.write_file("mapped_o.txt", "some text").expect("written")
+    var holder = Holder(MappedFile.open("mapped_o.txt").expect("maps"))
+    println("{first_after(holder.file.bytes(), holder)}")
+}
