@@ -1,4 +1,4 @@
--- #3794: no marker here and no `--borrow-check`. The function the turns call
+-- #3794: an error in every build, with the checker off too. The function the turns call
 -- writes the first element of a global list of handles, the same one in
 -- every turn, and the builder is corrupted.
 object Page {

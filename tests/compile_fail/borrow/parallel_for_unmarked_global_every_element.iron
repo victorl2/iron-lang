@@ -1,4 +1,4 @@
--- #3794: no marker here and no `--borrow-check`. Every turn writes each
+-- #3794: an error in every build, with the checker off too. Every turn writes each
 -- element of a global list of handles, so all of them write the same ones.
 object Page {
     var n: Int

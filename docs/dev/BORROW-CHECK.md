@@ -3581,7 +3581,7 @@ the global (E0379, `renamed_writes`). Two rules leave it out on purpose:
   is not left out (#3788, below).
 
 **One place on every call (#3788).** The rest of this section says what a
-write MAY change. For the turns of a parallel `for` in a default build that
+write MAY change. For the turns of a parallel `for` in a build without the checker that
 is not enough: `val n = g` and `val n = nodes[i]` are both a write of a
 global under another name, and only the first is the same object for every
 turn. So the walk carries, beside each handle it finds, whether the way to
@@ -3632,8 +3632,8 @@ that is not in view of the one rule that asks (`turn_callee`,
 `task_node_globals`). A global whose object is or holds a lock leaves the
 loop to the checked modes, as for a write by name.
 
-Accepted by a default build though the turns race, since the way does not
-show it: a part of a tuple that a call made, an index the callee is given
+Accepted by a build without the checker though the turns race, since the
+way does not show it: a part of a tuple that a call made, an index the callee is given
 (`at(nodes, 0)`), a loop that writes an element under a condition on what a
 call changes in it, and two elements that several turns choose alike
 (`i % 2`). `turn_shared_object_matrix.py` lists them as `known`.
