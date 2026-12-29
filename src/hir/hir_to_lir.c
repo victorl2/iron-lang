@@ -9916,9 +9916,12 @@ static IronLIR_ValueId lower_expr_inner(HIR_to_LIR_Ctx *ctx, IronHIR_Expr *expr)
                 fname = strcmp(m, "get") == 0 ? "Iron_MutexGuard_%s_get" : "Iron_MutexGuard_%s_set";
                 res_elem = elem;
             } else if (strcmp(rn, "Channel") == 0 &&
-                       (iron_channel_sends(m) || iron_channel_receives(m)) && elem) {
+                       (iron_channel_sends(m) || iron_channel_receives(m) ||
+                        strcmp(m, "close") == 0) && elem) {
                 fname = strcmp(m, "send") == 0 ? "Iron_Channel_%s_send"
                       : strcmp(m, "recv") == 0 ? "Iron_Channel_%s_recv"
+                      : strcmp(m, "next") == 0 ? "Iron_Channel_%s_next"
+                      : strcmp(m, "close") == 0 ? "Iron_Channel_%s_close"
                       : strcmp(m, "send_or_stop") == 0 ? "Iron_Channel_%s_send_or_stop"
                                                        : "Iron_Channel_%s_recv_or_stop";
                 res_elem = elem;

@@ -1018,6 +1018,28 @@ void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t c
     abort();
 }
 
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send) {
+    fflush(stdout);  /* the program's earlier output comes first */
+    if (iron_init_cleanup_top) iron_init_cleanup_run_and_clear();
+    const char *what = send ? "send on a closed channel" : "recv on a closed channel that is empty";
+    if (iron_in_destructor) {
+        iron_destructor_panic(what, site_file, site_line);
+    }
+    const char *sf = site_file ? site_file : "<unknown>";
+    if (s_iron_panic_format == 1) {
+        fprintf(stderr, "{\"panic\":\"channel_closed\",\"call\":\"%s\",\"site\":", send ? "send" : "recv");
+        write_json_site(sf, site_line);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "iron: %s\n  site: %s:%d\n", what, sf, site_line);
+        fputs(send ? "  close a channel when nobody sends on it any more\n"
+                   : "  next() gives null when no more items come\n", stderr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    abort();
+}
+
 /* A ranked lock taken while the thread holds one whose rank is not higher
  * (#3344): the order in which the program takes its locks is not the one
  * the ranks say, and with another thread in the other order both could wait

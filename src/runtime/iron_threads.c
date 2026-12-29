@@ -1933,6 +1933,7 @@ struct Iron_Channel {
     int             count;
     int             receivers;  /* waiting for an item */
     int             senders;    /* waiting for room */
+    bool            closed;     /* no item goes in any more (#3611) */
     _Alignas(IRON_CACHELINE) iron_mutex_t lock;
     iron_cond_t     not_full;
     iron_cond_t     not_empty;
@@ -1951,6 +1952,9 @@ struct Iron_Channel {
     int             lent_head, lent_tail;
     uint64_t        sender, receiver;
     bool            more;
+    /* What the task that closed the channel told, for every receiver that
+     * goes on because no item comes any more. */
+    void           *lent_closed;
 };
 
 uint64_t Iron_channel_shares(Iron_Channel *ch) {
@@ -1989,6 +1993,8 @@ Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
     ch->count     = 0;
     ch->receivers = 0;
     ch->senders   = 0;
+    ch->closed    = false;
+    ch->lent_closed = NULL;
     ch->lent      = NULL;
     ch->lent_head = 0;
     ch->lent_tail = 0;
@@ -2007,7 +2013,8 @@ Iron_Channel *Iron_channel_create(int capacity) {
     return (Iron_channel_create_of)(capacity, sizeof(void *), NULL, 0);
 }
 
-/* send and recv have no failure to report: they wait. A channel that is
+/* The two answer whether the item went in or came out: false says that the
+ * channel is closed, for the callers to stop the program or say so. A channel that is
  * not there (no Iron program reaches this; the generated destroy clears its
  * slot) stops the program rather than dropping the item or answering a
  * value made of zero bytes (#1878). */
@@ -2097,42 +2104,77 @@ static bool channel_push(Iron_Channel *ch, const void *item) {
     return stop;
 }
 
-void Iron_channel_put(Iron_Channel *ch, const void *item) {
+/* The end of the items: the channel is closed and none is left. What was
+ * done before the close is known from here on. The lock is held; answers as
+ * channel_lent does. */
+static bool channel_ended(const Iron_Channel *ch) {
+    return ch->lent_closed && iron_lent_learn(ch->lent_closed);
+}
+
+bool Iron_channel_put(Iron_Channel *ch, const void *item) {
     if (!ch) channel_gone("send");
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == ch->capacity) {
+    while (!ch->closed && ch->count == ch->capacity) {
         iron_sched_why("room in a full channel (send)", NULL);
         ch->senders++;
         IRON_COND_WAIT(ch->not_full, ch->lock);
         ch->senders--;
     }
-    bool stop = channel_push(ch, item);
+    bool sent = !ch->closed;
+    bool stop = sent && channel_push(ch, item);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return sent;
 }
 
-void Iron_channel_take(Iron_Channel *ch, void *out) {
-    if (!ch) channel_gone("recv");
+/* `why` is the wait, for a schedule that hangs. */
+static bool channel_take(Iron_Channel *ch, void *out, const char *why) {
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == 0) {
-        iron_sched_why("an item in an empty channel (recv)", NULL);
+    while (ch->count == 0 && !ch->closed) {
+        iron_sched_why(why, NULL);
         ch->receivers++;
         IRON_COND_WAIT(ch->not_empty, ch->lock);
         ch->receivers--;
     }
-    bool stop = channel_pop(ch, out);
+    bool got  = ch->count > 0;
+    bool stop = got ? channel_pop(ch, out) : channel_ended(ch);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
+    return got;
+}
+
+bool Iron_channel_take(Iron_Channel *ch, void *out) {
+    if (!ch) channel_gone("recv");
+    return channel_take(ch, out, "an item in an empty channel (recv)");
+}
+
+bool Iron_channel_next(Iron_Channel *ch, void *out) {
+    if (!ch) channel_gone("next");
+    return channel_take(ch, out, "an item in an empty channel (next)");
+}
+
+/* Every one that waits looks again: a receiver finds the end once the items
+ * are gone, and a sender that its item has no place to go to. */
+void Iron_channel_close(Iron_Channel *ch) {
+    if (!ch) channel_gone("close");
+    IRON_MUTEX_LOCK(ch->lock);
+    if (!ch->closed) {
+        ch->closed = true;
+        ch->lent_closed = iron_lent_range_span != 0 ? iron_lent_tell() : NULL;
+        if (ch->receivers > 0) IRON_COND_BROADCAST(ch->not_empty);
+        if (ch->senders > 0) IRON_COND_BROADCAST(ch->not_full);
+    }
+    IRON_MUTEX_UNLOCK(ch->lock);
 }
 
 /* The channel of pointers of C callers (Iron_channel_create). */
-void Iron_channel_send(Iron_Channel *ch, void *item) {
-    Iron_channel_put(ch, &item);
+bool Iron_channel_send(Iron_Channel *ch, void *item) {
+    return Iron_channel_put(ch, &item);
 }
 
 void *Iron_channel_recv(Iron_Channel *ch) {
-    void *item;
-    Iron_channel_take(ch, &item);
+    void *item = NULL;
+    (void)Iron_channel_take(ch, &item);
     return item;
 }
 
@@ -2141,15 +2183,12 @@ void *Iron_channel_recv(Iron_Channel *ch) {
  * done the first time the task has to wait, and the channel looked at again. */
 bool Iron_channel_recv_or_stop(Iron_Channel *ch, void *out) {
     IronTaskToken *t = current_token;
-    if (!t) {
-        Iron_channel_take(ch, out);
-        return true;
-    }
+    if (!t) return Iron_channel_take(ch, out);
     if (!ch) channel_gone("recv_or_stop");
     CancelWaiter w;
     bool waits = false, asked, stop = false;
     IRON_MUTEX_LOCK(ch->lock);
-    while (!(asked = token_cancelled(t)) && ch->count == 0) {
+    while (!(asked = token_cancelled(t)) && ch->count == 0 && !ch->closed) {
         if (!waits) {
             IRON_MUTEX_UNLOCK(ch->lock);
             waiter_add(t, &w, &ch->lock, &ch->not_empty);
@@ -2162,27 +2201,26 @@ bool Iron_channel_recv_or_stop(Iron_Channel *ch, void *out) {
         IRON_COND_WAIT(ch->not_empty, ch->lock);
         ch->receivers--;
     }
-    if (!asked) stop = channel_pop(ch, out);
+    bool got = !asked && ch->count > 0;
+    if (got) stop = channel_pop(ch, out);
+    else if (!asked) stop = channel_ended(ch);
     /* The signal of an item may have woken this task: pass it on to another
      * one that waits. */
     else if (ch->count > 0 && ch->receivers > 0) IRON_COND_SIGNAL(ch->not_empty);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (waits) waiter_remove(t, &w);
     if (stop) iron_lent_learned_stop(IRON_LENT_BY_MESSAGE);
-    return !asked;
+    return got;
 }
 
 bool Iron_channel_send_or_stop(Iron_Channel *ch, const void *item) {
     IronTaskToken *t = current_token;
-    if (!t) {
-        Iron_channel_put(ch, item);
-        return true;
-    }
+    if (!t) return Iron_channel_put(ch, item);
     if (!ch) channel_gone("send_or_stop");
     CancelWaiter w;
     bool waits = false;
     IRON_MUTEX_LOCK(ch->lock);
-    while (ch->count == ch->capacity && !token_cancelled(t)) {
+    while (!ch->closed && ch->count == ch->capacity && !token_cancelled(t)) {
         if (!waits) {
             IRON_MUTEX_UNLOCK(ch->lock);
             waiter_add(t, &w, &ch->lock, &ch->not_full);
@@ -2196,7 +2234,7 @@ bool Iron_channel_send_or_stop(Iron_Channel *ch, const void *item) {
         ch->senders--;
     }
     /* Room and a request to stop: nothing has to wait, so it is sent. */
-    bool sent = ch->count < ch->capacity;
+    bool sent = !ch->closed && ch->count < ch->capacity;
     bool stop = sent && channel_push(ch, item);
     IRON_MUTEX_UNLOCK(ch->lock);
     if (waits) waiter_remove(t, &w);
@@ -2214,12 +2252,6 @@ bool Iron_channel_try_recv(Iron_Channel *ch, void **out) {
     return found;
 }
 
-/* There is no close: a channel ends when its last holder lets go of it
- * (Iron_channel_destroy_with). The runtime used to carry a close that
- * nothing called, after which send dropped its item and recv answered a
- * value made of zero bytes; a close added later must make recv a `T?` and
- * send report the closed channel in the same change (#1878). */
-
 void Iron_channel_retain(Iron_Channel *ch) {
     if (ch) (void)IRON_ATOMIC_U64_FETCH_ADD_RELAXED(ch->refs, 1);
 }
@@ -2234,6 +2266,7 @@ void Iron_channel_destroy_with(Iron_Channel *ch, void (*elem_drop)(void *)) {
     iron_mem_free_aligned(ch->ring);
     for (int i = 0; ch->lent && i < ch->capacity; i++) iron_lent_told_free(ch->lent[i]);
     free(ch->lent);
+    iron_lent_told_free(ch->lent_closed);
     IRON_MUTEX_DESTROY(ch->lock);
     IRON_COND_DESTROY(ch->not_full);
     IRON_COND_DESTROY(ch->not_empty);
