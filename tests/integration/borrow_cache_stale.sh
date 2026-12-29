@@ -522,4 +522,74 @@ grep -q 'E0377' plain.txt || { cat plain.txt; fail "ended: uncached, no E0377"; 
 "${IRON}" check > warm.txt 2>&1 && fail "ended: a warm cache accepted"
 cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "ended: warm and uncached differ"; }
 
+# ── What is on the channels that functions take from (#3707) ───────────────
+# `main` and what it calls by name are not edited: `on` still calls `go`. Then
+# `go` takes a job and uses it; or it sends one that is not new to a pool; or
+# nothing it does changes and a global channel is declared, whose items a
+# function that takes from some global channel may use.
+items_with() {   # $1: the body of `go`; $2: a declaration
+    cat > src/main.iron <<IRON
+object Cell {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+object Job {
+    val m: Mutex[shared Cell]
+    init(c: shared Cell) { self.m = Mutex(c) }
+    readonly func run() { self.m.lock().get().v += 1 }
+}
+object Other {
+    val m: Mutex[[Int]]
+    val n: shared Mutex[shared Far]
+}
+object Far {
+    var v: Int
+    init(v: Int) { self.v = v }
+}
+val kept = shared Job(shared Cell(1))
+val others = Channel[shared Other](4)
+$2
+func rd(c: shared Cell) -> Int { return c.v }
+func go(q: Channel[shared Job]) { $1 }
+func on(q: Channel[shared Job]) { go(q) }
+func other() { println("{others.recv().n.lock().get().v}") }
+func work(q: Channel[shared Job]) {
+    val x = q.recv()
+    x.run()
+}
+func beside() {
+    val c = shared Cell(0)
+    val q = Channel[shared Job](4)
+    q.send(shared Job(c))
+    val t = spawn("t") { return rd(c) }
+    on(q)
+    val never = 1
+    if never > 2 { other() }
+    println("{await t}")
+}
+func workers() {
+    val q = Channel[shared Job](4)
+    for i in range(2) { spawn("w") { work(q) } }
+    on(q)
+    on(q)
+}
+func main() {
+    beside()
+    workers()
+}
+IRON
+}
+first="q.send(shared Job(shared Cell(1)))"
+for edit in "q.recv().run()|" "q.send(kept)|" "${first}|val more = Channel[shared Job](4)"; do
+    items_with "${first}" ""
+    "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "items (${edit}): the first program was rejected"; }
+    items_with "${edit%|*}" "${edit#*|}"
+    "${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "items (${edit}): uncached, accepted"
+    grep -q 'E0379' plain.txt || { cat plain.txt; fail "items (${edit}): uncached, no E0379"; }
+    "${IRON}" check > warm.txt 2>&1 && fail "items (${edit}): a warm cache accepted"
+    cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "items (${edit}): warm and uncached differ"; }
+    items_with "${first}" ""
+    "${IRON}" check > back.txt 2>&1 || { cat back.txt; fail "items (${edit}): a warm cache rejected the first program"; }
+done
+
 echo "borrow_cache_stale OK"

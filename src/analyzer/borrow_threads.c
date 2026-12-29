@@ -2191,6 +2191,8 @@ static uint64_t hidden_sig(const Iron_Type *t, int depth) {
     }
 }
 
+static uint64_t global_items_hash(const Iron_Program *program, uint64_t h);
+
 uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowSummaries *summaries) {
     hidden_build(program);
     uint64_t h = 0x68696464;
@@ -2210,6 +2212,8 @@ uint64_t iron_borrow_hidden_reach_hash(Iron_Program *program, const Iron_BorrowS
     }
     for (ptrdiff_t i = 0; i < arrlen(g_impls); i++)
         h = hidden_str(hidden_str(h, g_impls[i].iface), g_impls[i].type);
+    /* What the global channels hand to a function that takes from one. */
+    h = global_items_hash(program, h);
     /* Which types of function may leave a task running. (A type that no
      * value has is one that may.) */
     (void)fn_leaves(program, summaries, NULL);
@@ -6201,14 +6205,10 @@ static void item_accesses(const Ctx *cc, const Iron_Node *call, const Iron_Node 
     if (!channel_of_new(c, v)) item_accesses_of(v, t, out);
 }
 
-/* A callee that takes from a channel no parameter shows: a global one. */
-static void global_item_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
-    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
-    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
-    if (!s || !s->takes_items || !c->program) return;
-    int total = c->program->decl_count + c->program->prelude_decl_count;
+static void global_items(const Iron_Program *program, CallAccess **out) {
+    int total = program ? program->decl_count + program->prelude_decl_count : 0;
     for (int i = 0; i < total; i++) {
-        const Iron_Node *g = c->program->decls[i];
+        const Iron_Node *g = program->decls[i];
         const Iron_ValDecl *vd = g && g->kind == IRON_NODE_VAL_DECL ? (const Iron_ValDecl *)g : NULL;
         if (vd ? !vd->is_global : !g || g->kind != IRON_NODE_VAR_DECL || !((const Iron_VarDecl *)g)->is_global) continue;
         for (int k = 0; k < (vd && vd->binding_count ? vd->binding_count : 1); k++) {
@@ -6216,6 +6216,21 @@ static void global_item_accesses(const Ctx *c, const Iron_Node *call, CallAccess
             if (name) item_accesses_of(NULL, global_type(g, name), out);
         }
     }
+}
+
+static uint64_t global_items_hash(const Iron_Program *program, uint64_t h) {
+    CallAccess *items = NULL;
+    global_items(program, &items);
+    for (ptrdiff_t i = 0; i < arrlen(items); i++) h = hidden_mix(hidden_str(h, type_name_of(items[i].type)), 11);
+    arrfree(items);
+    return h;
+}
+
+/* A callee that takes from a channel no parameter shows: a global one. */
+static void global_item_accesses(const Ctx *c, const Iron_Node *call, CallAccess **out) {
+    const Iron_Node *d = iron_borrow_call_target(c->summaries, call);
+    const Iron_BorrowSummary *s = d ? iron_borrow_summary_of(c->summaries, d) : NULL;
+    if (s && s->takes_items) global_items(c->program, out);
 }
 
 /* ── The facts of one function ───────────────────────────────────────────── */

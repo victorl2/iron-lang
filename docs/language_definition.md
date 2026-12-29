@@ -9264,12 +9264,27 @@ the program has ("Values that hide state" below).
   holds, under that lock. Two calls of one such value (`sink.put()` in four
   tasks, `hook.f()` in two) are ordered when every type that implements the
   interface, or every closure of the function type, has one lock for that
-  object.<!-- /unreleased --> A write through
+  object.
+  A function that takes a value from a channel it is given, or from a global one,
+  uses what that value's lock holds, under a lock with no name: beside a task that
+  reads `cell`, `run(jobs)` is `E0379` when a job may have a handle to `cell`. A
+  channel hands each job to one taker, so there is nothing to order when every
+  job is new: the channel is a local `val` made there, what is sent on it is made in
+  the `send` or held by a local that shares nothing it reaches, and the functions
+  it is given to do no more than send such values and take them. A pool of
+  workers over a channel of new jobs is accepted, and so is a function that
+  only sends.<!-- /unreleased --> A write through
   what a read guard hands out is not ordered against the other readers.
   Between the tasks of one spawn in a loop the name must also stand for
   one lock on every turn: a lock declared in the loop, in a closure
   around the spawn or in the task itself is another lock each time, and
-  orders the tasks of two turns with nothing.
+  orders the tasks of two turns with nothing.<!-- unreleased --> The same holds for the
+  code around the tasks: with `val m = locks[i]` in the loop, or `m` the parameter of
+  a closure that is called twice, a use under `m` is not ordered against the task of an
+  earlier turn, which has the lock `m` was then. `await` the task before the turn
+  ends, or declare the lock outside the loop. A lock that the turn makes, with
+  everything it holds, is no matter: no other turn has those objects. Nor is a task
+  whose handle ends with the turn, since that waits for the task (7.1).<!-- /unreleased -->
   **A handle taken from a guard ends before the guard.** When what a lock
   holds has a `shared` or `weak` handle in it, `get()` hands out a copy
   of the handle, and a copy that outlives the guard reaches the object
