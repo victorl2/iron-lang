@@ -35,6 +35,9 @@ typedef struct {
                              (plus its path when key_path), compiled without
                              waiting on other builds, and its own path is not
                              a dependency */
+    const char *whole;    /* program only: the C file this is a unit of
+                             (c_units.h), or NULL; the build key then has the
+                             content of every unit */
     bool key_path;        /* program only: the path is part of the key (it is
                              not a fresh temporary name) */
     char obj[4400];       /* out: the object to link */
@@ -45,8 +48,8 @@ typedef struct {
 /* --no-c-cache. */
 void iron_cc_cache_disable(void);
 
-/* False after iron_cc_cache_disable, with IRON_NO_C_CACHE set to anything
- * but "" or "0", and on Windows. */
+/* False after iron_cc_cache_disable, with IRON_NO_C_CACHE or IRON_NO_CACHE
+ * set to anything but "" or "0", and on Windows. */
 bool iron_cc_cache_enabled(void);
 
 /* Resolves every unit to an object compiled with `clang flags... -c src`,
@@ -59,6 +62,18 @@ int iron_cc_cache_objects(const char *clang, const char *const *flags, int nflag
 
 /* After the link: removes the units' temporary files. */
 void iron_cc_cache_done(IronCcUnit *units, int n);
+
+/* The time now, for iron_cc_unchanged_since. */
+long long iron_cc_now_ns(void);
+
+/* Whether the file at `path` is as it was at `since`: a program that ran
+ * from then on read what is there now. False when that cannot be told. */
+bool iron_cc_unchanged_since(const char *path, long long since);
+
+/* Before iron_cc_cache_done: calls `each` for every file the compilations
+ * of `units` read (the program's generated C left out). False when that is
+ * not known, or a file is no longer what its object was compiled from. */
+bool iron_cc_cache_inputs(const IronCcUnit *units, int n, void (*each)(const char *path));
 
 /* ── Build key ──────────────────────────────────────────────────────────
  *

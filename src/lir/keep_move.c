@@ -185,7 +185,9 @@ static bool km_quiet_object(IronLIR_Module *m, KmNames *copy_methods,
         return km_loud(q, "an object the runtime implements");
     if (!m->user_glue_known || shgeti(m->user_glue, od->name) >= 0)
         return km_loud(q, "a drop or a copy block");
-    if (shgeti(copy_methods, od->name) >= 0) return km_loud(q, "a method named copy");
+    /* (a lookup in an empty table makes one, which only this copy of the
+     * pointer would hold) */
+    if (copy_methods && shgeti(copy_methods, od->name) >= 0) return km_loud(q, "a method named copy");
     /* An object that holds itself (in a list, an optional): quiet
      * unless something else in it is not. */
     for (int i = 0; i < q->depth; i++)
@@ -1163,6 +1165,7 @@ static bool km_patch_site(IronLIR_Func *fn, IronLIR_Instr *site, IronLIR_ValueId
         /* The list as it was given, in place of its clone. */
         Iron_Type *t = site->type;
         IronLIR_ValueId id = site->id;
+        arrfree(site->call.args);
         memset(&site->call, 0, sizeof(site->call));
         site->kind = IRON_LIR_LOAD;
         site->id = id;
