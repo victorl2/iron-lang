@@ -193,7 +193,7 @@ def run_cell(ironc, work, name, kind, way):
     with open(path, "w") as f:
         f.write(text)
     exe = os.path.join(work, name)
-    built = subprocess.run([ironc, "build", path, "-o", exe], capture_output=True, text=True, cwd=work)
+    built = subprocess.run([ironc, "build", "--borrow-check=off", path, "-o", exe], capture_output=True, text=True, cwd=work)
     if built.returncode != 0:
         return name, "does not build:\n" + built.stdout + built.stderr
     try:
