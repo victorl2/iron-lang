@@ -120,6 +120,7 @@ typedef struct {
     bool             lost;      /* what it holds is not known any more */
     bool             deep;      /* a copy() of `base`: its lists are copied too */
     Reach            reach;     /* of what is shared: how it was come to */
+    bool             given;     /* the turn's own, and put where others find it */
     int              base;      /* what it is a copy of, where it has no slot; -1 */
     int              len;       /* of a list; -1: not known */
     const char      *variant;   /* of an enum */
@@ -157,6 +158,7 @@ typedef struct {
     Reach       reach;
     bool        read;    /* the read guard of an `RWLock` */
     int         since;   /* of one that is held: where Run.taken goes on after it */
+    bool        kept;    /* the turn made it, and never gave others anything */
 } Lock;
 
 typedef struct {
@@ -201,6 +203,7 @@ typedef struct {
     int                         depth;      /* blocks around the statement */
     int                         ends_at;    /* leaving a block this deep ends a value with a `drop` block; 0: none */
     bool                        makes;      /* the statement made one */
+    bool                        gave;       /* something the turn made is where others find it */
     bool                        blocks;     /* the program has such blocks */
     bool                        closures;   /* a lambda was made: it names the bindings as they are */
     bool                        counted;    /* it is known how many turns there are */
@@ -441,7 +444,7 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     if (s) return s->v;
     const Obj o = r->objs[obj];
     /* (a lock stays the one it is) */
-    if (o.lost && !(o.shared && is_lock(type))) return unknown(0);
+    if (o.lost && !((o.shared || o.base >= 0) && is_lock(type))) return unknown(0);
     if (o.base >= 0) {
         Val v = slot_get(r, o.base, name, type);
         s = slot_in(r, obj, name);
@@ -455,7 +458,18 @@ static Val slot_get(Run *r, int obj, const char *name, const Iron_Type *type) {
     return v;
 }
 
+/* The value is put where other turns may find it, with what it leads to:
+ * they may change that from now on, under a lock. */
+static void give(Run *r, Val v) {
+    if (v.kind == V_FUNC && v.func && v.func->kind == IRON_NODE_LAMBDA) (void)stop(r);   /* with what it captured */
+    if (v.kind != V_REF && v.kind != V_OBJ && v.kind != V_LOCK) return;
+    if (r->objs[v.obj].shared || r->objs[v.obj].given) return;
+    r->objs[v.obj].given = r->gave = true;
+    for (ptrdiff_t i = 0; i < arrlen(r->objs[v.obj].slots); i++) give(r, r->objs[v.obj].slots[i].v);
+}
+
 static void slot_put(Run *r, int obj, const char *name, Val v) {
+    if (r->objs[obj].shared || r->objs[obj].given) give(r, v);
     /* A loop goes over the list as it is or as it was, which is not told. */
     if (r->objs[obj].looped > 0) (void)stop(r);
     Slot *s = slot_in(r, obj, name);
@@ -523,6 +537,14 @@ static bool is_new(const Iron_Node *e) {
                  (e->kind == IRON_NODE_CALL && named_type(((const Iron_CallExpr *)e)->callee)));
 }
 
+/* Does the declaration make its value? (`val b = a` of two global locks is
+ * one lock with two names.) */
+static bool made_there(const Iron_Node *d) {
+    const Iron_Node *made = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
+                          : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
+    return is_new(made) || (made && (made->kind == IRON_NODE_ARRAY_LIT || made->kind == IRON_NODE_RC));
+}
+
 static const Iron_Node *without_address(const Iron_Node *e) {
     while (e && e->kind == IRON_NODE_UNARY && ((const Iron_UnaryExpr *)e)->op == (Iron_OpKind)IRON_OP_IMPLICIT_ADDRESS)
         e = ((const Iron_UnaryExpr *)e)->operand;
@@ -576,7 +598,8 @@ static bool keep_locks(Run *r, Write *w) {
 static bool one_lock(const Lock *a, const Lock *b, bool own) {
     if (a->read && b->read) return false;
     if (!a->path && !b->path) return own && a->obj == b->obj;
-    if (!a->path || !b->path) return (a->path ? a : b)->reach != REACH_SURE;   /* it may have been given to others */
+    if (!a->path || !b->path)   /* others may have been given it */
+        return (a->path ? a : b)->reach != REACH_SURE && !(a->path ? b : a)->kept;
     if (strcmp(a->path, b->path) == 0) return true;
     if (a->reach == REACH_UNKNOWN || b->reach == REACH_UNKNOWN) return true;
     return a->reach == REACH_HANDLE && b->reach == REACH_HANDLE;
@@ -698,6 +721,8 @@ static bool use_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node *fn = iron_borrow_function_value(n);
     if (fn && fn->kind == IRON_NODE_FUNC_DECL) scan_callee(u, fn);
     if (fn && fn->kind == IRON_NODE_LAMBDA) scan_body(u, fn);
+    if (u->lock && is_lock(type_of(n)) && sym->decl_node->kind != IRON_NODE_PARAM && !made_there(sym->decl_node))
+        u->changes = true;   /* it may be the same lock */
     if (u->lock && (names(u, n) || among(u->guards, sym->decl_node))) u->changes |= !among(u->asked, n);
     return true;
 }
@@ -754,8 +779,8 @@ static Val take_lock(Run *r, Val of, bool read) {
     Lock l = { .path = o->shared ? o->path : NULL, .obj = of.obj, .reach = o->reach, .read = read };
     for (ptrdiff_t i = 0; i < arrlen(r->held); i++)
         if (one_lock(&r->held[i], &l, true)) return stop(r);   /* it stops the program, or waits for itself */
-    for (ptrdiff_t i = 0; l.path && i < arrlen(r->objs); i++) {
-        if (!r->objs[i].shared || r->objs[i].lost || stays(r, (int)i)) continue;
+    for (ptrdiff_t i = 0; (l.path || o->given) && i < arrlen(r->objs); i++) {
+        if (r->objs[i].shared ? r->objs[i].lost || stays(r, (int)i) : !r->objs[i].given) continue;
         arrsetlen(r->objs[i].slots, 0);
         r->objs[i].lost = true;
     }
@@ -804,6 +829,7 @@ static Val lock_method(Run *r, const Iron_MethodCallExpr *mc) {
     if (strcmp(mc->method, "set") == 0 && mc->arg_count == 1) {
         Val in = given(r, mc->args[0]);
         if (r->left || runs_blocks(r, type_of(mc->args[0]))) return stop(r);
+        if (r->objs[of.obj].shared || r->objs[of.obj].given) give(r, in);
         s = slot_in(r, of.obj, IN_LOCK);
         if (s) s->v = in;
         return unknown(0);
@@ -980,10 +1006,7 @@ static int root_of(Run *r, const Iron_Symbol *sym, const Iron_Type *type) {
     r->objs[at].root = d;
     o->global = is_global(d) ? d : NULL;
     o->global_name = sym->name;
-    const Iron_Node *made = d->kind == IRON_NODE_VAL_DECL ? ((const Iron_ValDecl *)d)->init
-                          : d->kind == IRON_NODE_VAR_DECL ? ((const Iron_VarDecl *)d)->init : NULL;
-    o->reach = is_global(d) || is_new(made) || (made && made->kind == IRON_NODE_ARRAY_LIT) ||
-                       (made && made->kind == IRON_NODE_RC) ? REACH_SURE : REACH_UNKNOWN;
+    o->reach = made_there(d) || (is_global(d) && !is_lock(type)) ? REACH_SURE : REACH_UNKNOWN;
     o->lost = arrlen(r->held) > 0 && !stays(r, at);
     o = &r->objs[at];
     /* A `val` keeps its length: a list that is one cannot grow. */
@@ -1200,6 +1223,7 @@ static Val run_builtin(Run *r, const Iron_MethodCallExpr *mc, Val recv, bool cha
         /* A function runs where it is given. */
         if (!t || t->kind == IRON_TYPE_FUNC) return stop(r);
         args[i] = given(r, mc->args[i]);
+        if (changes && (r->objs[recv.obj].shared || r->objs[recv.obj].given)) give(r, args[i]);
     }
     if (r->left) return unknown(0);
     bool list = type->kind == IRON_TYPE_ARRAY;
@@ -1545,11 +1569,12 @@ static Val eval(Run *r, const Iron_Node *e) {
             return v;
         }
         case IRON_NODE_LAMBDA:
-            if (r->blocks) r->makes = true;   /* what it captured ends with it */
             r->closures = true;
             /* A copy that a block changes is not what the name has. */
-            for (int i = 0; r->blocks && i < ((const Iron_LambdaExpr *)e)->capture_count; i++)
+            for (int i = 0; r->blocks && i < ((const Iron_LambdaExpr *)e)->capture_count; i++) {
+                if (runs_blocks(r, ((const Iron_LambdaExpr *)e)->captures[i].type)) r->makes = true;   /* it ends with it */
                 if (iron_borrow_copy_block_in(((const Iron_LambdaExpr *)e)->captures[i].type)) return stop(r);
+            }
             return (Val){ .kind = V_FUNC, .func = e, .frame = arrlast(r->frames).id };
         case IRON_NODE_COMPTIME: return eval(r, ((const Iron_ComptimeExpr *)e)->inner);
         default: return stop(r);
@@ -1855,7 +1880,7 @@ static void forget(Run *r) {
     arrsetlen(r->held, 0);
     arrsetlen(r->taken, 0);
     r->steps = r->depth = r->ends_at = 0;
-    r->makes = r->left = r->closures = false;
+    r->makes = r->left = r->closures = r->gave = false;
     r->call = r->callee = NULL;
 }
 
@@ -1873,6 +1898,10 @@ static bool run_turn(Run *r, long long *value) {
     r->written = (int)arrlen(r->writes);
     (void)run_block(r, r->loop->body);
     r->total += r->steps;
+    for (ptrdiff_t i = r->written; !r->gave && i < arrlen(r->writes); i++) {
+        for (int k = 0; k < r->writes[i].held_count; k++) r->writes[i].held[k].kept = !r->writes[i].held[k].path;
+        for (int k = 0; k < r->writes[i].taken_count; k++) r->writes[i].taken[k].kept = !r->writes[i].taken[k].path;
+    }
     arrput(r->followed, ((Way){ r->turn, r->written, (int)arrlen(r->writes), !r->left && arrlen(r->assumed) <= WAYS_BITS }));
     return true;
 }

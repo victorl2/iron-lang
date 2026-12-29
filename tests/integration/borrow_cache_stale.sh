@@ -268,13 +268,21 @@ func main() {
 }
 IRON
 }
-turns_with "AtomicBool" "AtomicBool.new(false)" "eat(1)"
+seize_flag='while not DESK.gate.compare_and_set(false, true) {}'
+seize_gate='while true {
+        val g = GATE.lock()
+        if g.get() == 0 {
+            g.set(1)
+            return
+        }
+    }'
+turns_with "AtomicBool" "AtomicBool.new(false)" "${seize_flag}"
 "${IRON}" check > cold.txt 2>&1 || { cat cold.txt; fail "turns and globals: the first program was rejected"; }
 for start in field guarded foreign; do
     # each start is accepted for one reason, and the edit takes it away
     case "${start}" in
-        field)   turns_with "AtomicBool" "AtomicBool.new(false)" "eat(1)" ;;
-        guarded) turns_with "Int" "0" "while GATE.lock().get() == 1 {}" ;;
+        field)   turns_with "AtomicBool" "AtomicBool.new(false)" "${seize_flag}" ;;
+        guarded) turns_with "Int" "0" "${seize_gate}" ;;
         foreign) turns_with "Int" "0" "outside_lock()" ;;
     esac
     "${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "turns and globals (${start}): the first program was rejected"; }
@@ -285,8 +293,8 @@ for start in field guarded foreign; do
     cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "turns and globals (${start}): warm and uncached differ"; }
     # and back: a warm cache must not keep the rejection
     case "${start}" in
-        field)   turns_with "AtomicBool" "AtomicBool.new(false)" "eat(1)" ;;
-        guarded) turns_with "Int" "0" "while GATE.lock().get() == 1 {}" ;;
+        field)   turns_with "AtomicBool" "AtomicBool.new(false)" "${seize_flag}" ;;
+        guarded) turns_with "Int" "0" "${seize_gate}" ;;
         foreign) turns_with "Int" "0" "outside_lock()" ;;
     esac
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
