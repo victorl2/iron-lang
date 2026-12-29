@@ -1282,6 +1282,12 @@ void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
 #define IRON_LENT_GUARD_OF_VIEW(key, element, size)                                 \
     iron_lent_guard_to_round((const void *)(key), (const void *)(element), (size_t)(size), NULL)
+/* The same where the operand is a variable a lambda or a task has captured,
+ * or a part of one, of which only the address is known (#3107). What `key`
+ * guards and records in the variable of a loop goes to the element when the
+ * round has said what the variable stands for (iron_lent_track_var,
+ * iron_lent_track_object); the rest stays. */
+void   iron_lent_guard_to_element(const void *key);
 void   iron_lent_home_gone(const void *home);
 /* The same for a loop over a view (#3105), which reads its elements where
  * they are: each round notes its own, at `addr`. The list or the object
@@ -1295,6 +1301,9 @@ void   iron_lent_home_gone(const void *home);
  * iron_lent_track_row where the list is kept in columns.) */
 void   iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts);
 void   iron_lent_track_var(const void *round, const void *var);
+/* The implementor of `size` bytes in the variable of a loop over interface
+ * values, at `var`, is a copy of the one at `addr`, in the list (#3107). */
+void   iron_lent_track_object(const void *round, const void *var, const void *addr, size_t size);
 void   iron_lent_bytes_gone(const void *from, size_t size);
 void   iron_lent_block_gone(const void *block);
 void   iron_lent_object_gone(const void *object, size_t size);
