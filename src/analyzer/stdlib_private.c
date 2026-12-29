@@ -698,7 +698,6 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "AudioStream", "_processor" },
     { "AudioStream", "_held" },
     { "Music", "_ctxData" },
-    { "FilePathList", "_paths" },
     { "RWLock", "inner" },
     { "RWReadGuard", "inner" },
     { "RWWriteGuard", "inner" },
