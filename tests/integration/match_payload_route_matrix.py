@@ -51,7 +51,8 @@ errors of every build: --no-borrow-check) and run under
 valgrind: a near miss runs clean; of the breaks that were accepted by a
 unchecked build before the rule (FREED), each reads freed memory, or stops
 where a view held over a call of a function value is pinned (#2963) before it
-does: the error stands for a real failure. No near miss may stop (#3139).
+does: the error stands for a real failure. Those whose arm holds the subject
+(HELD, #3429) run clean. No near miss may stop (#3139).
 
 Usage: match_payload_route_matrix.py IRONC [--full] [--only SUBSTRING] [--write DIR]
 """
@@ -225,6 +226,11 @@ def expected(cell):
     return ["reject" if form == "break" else "accept"] * 3
 
 
+def held(cell):
+    """Without the rule the payload lives until the arm ends: it runs clean."""
+    return cell[3] == "break" and cell[:3] in HELD
+
+
 def freed(cell):
     """A build without the checker of main before #3019 accepted it and read freed memory."""
     s, c, r, form = cell
@@ -246,9 +252,9 @@ FREED = {
                (c in ("keptslice", "keptpart", "carried") and r in ("lent", "loop"))} |
               {("carried", "after"), ("again", "after")},
     "element": {(c, r) for c, r in PAST if r != "operand"} | {("again", "after")},
-    "iface": {("part", "loop")},
-    "looped": {("name", "after")},
 }
+# Read freed memory too, until the arm held a subject it may replace (#3429).
+HELD = {("iface", "part", "loop"), ("looped", "name", "after")}
 
 
 def run(cmd, timeout=120, **kw):
@@ -263,7 +269,7 @@ def is_run(cell, full):
     s, c, r, form = cell
     if s == "iface" and r == "lambda":
         return False    # does not compile: #1930
-    if full or freed(cell) or pinned(cell):
+    if full or freed(cell) or pinned(cell) or held(cell):
         return True
     return form != "break" and (len(s) + 3 * CARRIES.index(c) + READS.index(r)) % 4 == 0
 
@@ -293,7 +299,7 @@ def observe(ironc, work, cell, full, valgrind):
             return None
         if rc == 0 or "list changed while a pointer to one of its elements is in use" not in out or "Invalid" in out:
             return "%s: not stopped by the pin (exit %d)\n%s" % (label, rc, out[:900])
-    elif cell[3] != "break":
+    elif cell[3] != "break" or held(cell):
         if rc != 0:
             return "%s: does not run clean (exit %d)\n%s" % (label, rc, out[:900])
     elif freed(cell) and "Invalid read" not in out and not stopped_by_view_pin(rc, out):

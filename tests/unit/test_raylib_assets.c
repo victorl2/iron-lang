@@ -27,6 +27,14 @@ static const char *const partly[] = {
     "no_tempo.xm", "starts_again_at_200.xm", "notes_after_the_last.xm", "notes_past_the_end.xm", "row_99.xm",
     "envelope_of_200_points.xm", "envelope_loops_at_250.xm", "loop_past_the_sample.xm", "loop_after_the_sample.xm",
     "sample_of_4_gb.xm", "repeats_no_sample.xm", "note_below_the_first.xm", "period_0.xm", "turns_round.xm",
+    "normal_9.obj", "no_normals.obj", "exponent.obj", "empty_words.obj", "long_name.mtl", "zeros.mtl",
+    "colors_past_white.glb", "image_without_type.glb", "image_past_the_end.glb", "joint_200.glb", "no_joints.glb",
+    "animation_of_a_year.glb", "animation_has_no_end.glb", "fewer_poses_than_times.glb",
+    "moved_by_four_numbers.glb", "times_at_an_odd_byte.glb",
+    /* The model without its animations, or the animations without the model. */
+    "names_past_the_end.iqm", "more_channels_than_frames_have.iqm", "frames_past_the_end.iqm",
+    "array_past_the_end.iqm", "mesh_past_its_corners.iqm", "mesh_past_its_triangles.iqm", "index_9.iqm",
+    "voxel_outside.vox",
 };
 
 typedef struct {
@@ -107,6 +115,20 @@ static int changed(bool shorter, const char *only) {
     return count;
 }
 
+/* A bone of bones.glb turns by a linear sampler and grows by a stepped one:
+ * each channel has its own way, not the one of the bone's last channel. */
+static void interpolation(void) {
+    char path[4096];
+    int count = 0;
+    snprintf(path, sizeof(path), "%s/good/bones.glb", assets);
+    ModelAnimation *animations = LoadModelAnimations(path, &count);
+    assert(count == 1 && animations[0].keyframeCount == 4 && animations[0].boneCount == 2);
+    Transform first = animations[0].keyframePoses[0][0], second = animations[0].keyframePoses[1][0];
+    assert(first.rotation.z == 0 && second.rotation.z > 0.4f && second.rotation.z < 0.6f);
+    assert(first.scale.y == second.scale.y);
+    UnloadModelAnimations(animations, count);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     assets = argv[1];
@@ -120,6 +142,7 @@ int main(int argc, char **argv) {
     Iron_audio_init();
     assert(Iron_window_is_ready() && Iron_audio_is_ready());
     int count = 0;
+    if (!part) interpolation();
     if (!part || named) count += whole("good", part) + whole("bad", part);
     if (named || (part && strcmp(part, "short") == 0)) count += changed(true, named ? part : NULL);
     if (named || (part && strcmp(part, "damaged") == 0)) count += changed(false, named ? part : NULL);

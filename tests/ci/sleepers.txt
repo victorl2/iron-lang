@@ -30,6 +30,7 @@ tests/integration/ml/data_workers.iron 3
 tests/integration/os_failure/process.iron 1
 tests/integration/os_failure_convention.sh 1
 tests/integration/schedule_seed.py 2
+tests/integration/task_group.py 6
 tests/integration/time_failure/signal_awake.iron 1
 tests/integration/time_failure/sleep_signal.iron 6
 tests/integration/time_failure/sleep_signal_task.iron 2
@@ -39,6 +40,8 @@ tests/integration/v4/regressions/http_close_wakes_accept.iron 1
 tests/integration/v4/regressions/http_failure_causes.iron 1
 tests/integration/v4/regressions/net_close_owns_descriptor.iron 3
 tests/integration/v4/regressions/net_failure_causes.iron 2
+tests/integration/v4/regressions/task_group_answers.iron 6
+tests/integration/v4/regressions/task_group_waits.iron 2
 tests/integration/v4/regressions/net_poller_echo.iron 1
 tests/integration/v4/regressions/net_poller_tasks.iron 8
 tests/integration/v4/regressions/task_handle_end_once.iron 3

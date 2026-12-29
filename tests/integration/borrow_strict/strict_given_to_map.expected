@@ -1,0 +1,1 @@
+error[E0381]: `map` may call `bad_read`, which is given to it here and is not verified
