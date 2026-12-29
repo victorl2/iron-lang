@@ -274,6 +274,10 @@ Category: [Strings](#strings) · raylib: `TextSubtext / Replace / Insert / FindI
 
 Substring extraction / replace / insertion / index search.
 
+<!-- unreleased -->
+`insert(text, insert, position)` puts `insert` before the byte at `position` and keeps all of `text`; at the length of the text it appends. Positions count bytes.
+<!-- /unreleased -->
+
 ```iron
 val text = "Hello, Iron"
 val part = Text.subtext(text, Int32(0), Int32(5))
@@ -298,6 +302,10 @@ val parts = Text.split("a,b,c", ",")
 Category: [Strings](#strings) · raylib: `TextToUpper / Lower / Pascal / Snake / Camel`
 
 Case conversions (identifier-friendly for code generators).
+
+<!-- unreleased -->
+They change ASCII letters only. `to_pascal` and `to_camel` drop each `_` after the first character and write what follows it as a capital: `some_Name_2` gives `SomeName2` and `someName2`.
+<!-- /unreleased -->
 
 ```iron
 val id = Text.to_snake("HelloWorld")  -- "hello_world"
