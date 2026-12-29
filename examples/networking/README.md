@@ -18,6 +18,8 @@ curl -X POST -H 'Content-Type: application/json' \
 The server deliberately uses a standalone fire-and-forget `spawn` for each
 accepted connection. Bind a spawn expression to a task handle when its result
 must be awaited; leave it standalone for an intentionally detached handler.
+Nothing can read the result of a detached task, so the handler's `Result` is
+taken apart inside the task and a failed request is printed there.
 
 The complete practical guide is published at
 [ironlang.dev/networking](https://ironlang.dev/networking/).

@@ -130,12 +130,12 @@ static bool caps_list_valid(const char *v) {
     return none != named;
 }
 
-/* ── Helper: Levenshtein distance for misspelled-section detection ──────── */
+/* ── Helper: Levenshtein distance, to suggest what a wrong name meant ───── */
 /*
  * Naive single-row rolling DP.  Input strings are bounded by line length
  * (< 1024) so a 66-element stack array is sufficient given the 64-char cap.
  * Returns INT_MAX if either string exceeds 64 characters (unreasonable for
- * section names).  Characters are compared case-sensitively; TOML section
+ * a name).  Characters are compared case-sensitively; TOML section
  * headers are case-sensitive ([Web] ≠ [web]).
  */
 static int levenshtein(const char *a, const char *b) {
@@ -165,15 +165,100 @@ static int levenshtein(const char *a, const char *b) {
     return v0[lb];
 }
 
-/* ── Known section names (for Levenshtein typo detection) ───────────────── */
-static const char *KNOWN_SECTIONS[] = {
-    "package",
-    "project",
-    "web",
-    "fmt",        /* Phase 5 Plan 05-01 (D-02, FMT-05) */
-    "borrow",
-    NULL
+/* ── Tables and keys iron.toml may hold ──────────────────────────────────── */
+static const char *const KNOWN_SECTIONS[] = {
+    "package", "project", "web", "fmt", "build", "borrow", "ml", "vendor", NULL
 };
+static const char *const VENDOR_KEYS[] = { "caps", NULL };
+static const char *const PACKAGE_KEYS[] = {
+    "name", "version", "entry", "type", "description", "iron", "caps", "borrow_check",
+    "elide_checks", "warnings_as_errors", NULL
+};
+static const char *const BUILD_KEYS[] = { "target_cpu", "simd", NULL };
+
+/* The name of `known` within two edits of `name`, or NULL. */
+static const char *did_you_mean(const char *name, const char *const *known) {
+    int best = 3;
+    const char *match = NULL;
+    for (int i = 0; known[i]; i++) {
+        int d = levenshtein(name, known[i]);
+        /* Not one short name for another (`os`, `ml`). */
+        if (d < best && d < (int)strlen(known[i])) { best = d; match = known[i]; }
+    }
+    return match;
+}
+
+static bool in_list(const char *name, const char *const *known) {
+    for (int i = 0; known[i]; i++) if (strcmp(name, known[i]) == 0) return true;
+    return false;
+}
+
+/* The first error of the manifest: `line N: <what> '<name>'<rest>`. A name
+ * nobody reads is an error and not a warning: the keys include limits
+ * (`caps`, `borrow_check`), and a misspelled limit would limit nothing
+ * (#3265). */
+static void name_error(IronProject *proj, int lineno, const char *what, const char *name,
+                       const char *rest, const char *meant) {
+    if (proj->error) return;
+    char msg[512];
+    snprintf(msg, sizeof(msg), "line %d: %s '%.200s'%s%s%s%s", lineno, what, name, rest,
+             meant ? "; did you mean '" : "", meant ? meant : "", meant ? "'?" : "");
+    proj->error = strdup(msg);
+}
+
+static void caps_error(IronProject *proj, int lineno) {
+    if (proj->error) return;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "line %d: caps must be \"none\", \"all\" or capabilities from io, "
+             "net, spawn, time, random, ffi and panic (E0385)", lineno);
+    proj->error = strdup(msg);
+}
+
+/* ── [vendor.NAME] ───────────────────────────────────────────────────────── */
+/* NAME is the name of a directory in vendor/: a bare key, or quoted when it
+ * has other characters (`[vendor."my.lib"]`). Starts the table and returns
+ * true, or records the error. `rest` is the header after `vendor`. */
+static bool vendor_table(IronProject *proj, int lineno, char *rest) {
+    static const char bare[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    rest = trim(rest);
+    if (*rest != '.') {
+        name_error(proj, lineno, "table", "vendor",
+                   " needs the name of a library: [vendor.NAME] for vendor/NAME", NULL);
+        return false;
+    }
+    char *name = trim(rest + 1);
+    size_t n = strlen(name);
+    bool ok;
+    if (n >= 2 && (name[0] == '"' || name[0] == '\'') && name[n - 1] == name[0]) {
+        name[n - 1] = '\0';
+        name++;
+        ok = *name && !strpbrk(name, "/\\\"'") && strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+    } else {
+        ok = n > 0 && strspn(name, bare) == n;
+    }
+    if (!ok) {
+        name_error(proj, lineno, "the name in [vendor.NAME] is that of one directory in vendor/, "
+                   "quoted unless it is letters, digits, '_' and '-', not", name, "", NULL);
+        return false;
+    }
+    for (int i = 0; i < proj->vendor_count; i++) {
+        if (strcmp(proj->vendor[i].name, name) != 0) continue;
+        name_error(proj, lineno, "a second [vendor] table for", name, "", NULL);
+        return false;
+    }
+    struct IronVendorLimit *grown = (struct IronVendorLimit *)realloc(
+        proj->vendor, sizeof(*grown) * (size_t)(proj->vendor_count + 1));
+    if (grown) proj->vendor = grown;
+    char *copy = grown ? strdup(name) : NULL;
+    if (!copy) {
+        name_error(proj, lineno, "out of memory reading table", name, "", NULL);
+        return false;
+    }
+    struct IronVendorLimit limit = { copy, NULL, lineno };
+    proj->vendor[proj->vendor_count++] = limit;
+    return true;
+}
 
 /* ── Helper: parse TOML inline string array into char** + count ─────────── */
 /*
@@ -276,7 +361,9 @@ IronProject *iron_toml_parse(const char *path) {
     }
 
     /* Track current section: 0 = none, 1 = [package]/[project],
-     * 2 = [dependencies] (legacy), 3 = [web], 4 = [fmt] */
+     * 2 = [dependencies] (legacy), 3 = [web], 4 = [fmt], 5 = [build],
+     * 6 = [borrow], 7 = [ml], 8 = [vendor.NAME] (the last of
+     * proj->vendor), -1 = unknown (an error already) */
     int section = 0;
 
     char line[1024];
@@ -333,37 +420,51 @@ IronProject *iron_toml_parse(const char *path) {
                     section = 6;
                 } else if (!strcmp(sec_name, "ml")) {
                     section = 7;
+                } else if (strncmp(sec_name, "vendor", 6) == 0 &&
+                           strchr(". \t", sec_name[6])) {   /* its end too */
+                    section = vendor_table(proj, lineno, sec_name + 6) ? 8 : -1;
                 } else {
-                    /* Unknown section: check if it's a typo of a known one (Levenshtein ≤2). */
-                    int best_dist = INT_MAX;
-                    const char *best_match = NULL;
-                    for (int ki = 0; KNOWN_SECTIONS[ki]; ki++) {
-                        int d = levenshtein(sec_name, KNOWN_SECTIONS[ki]);
-                        if (d < best_dist) {
-                            best_dist = d;
-                            best_match = KNOWN_SECTIONS[ki];
-                        }
-                    }
-                    if (best_dist > 0 && best_dist <= 2 && best_match) {
-                        fprintf(stderr, "warning: unknown section [%s] — did you mean [%s]? (ignored)\n",
-                                sec_name, best_match);
-                    }
-                    /* distance > 2 or no match: silently ignore. */
-                    section = 0;
+                    /* `[vendro.csv]`: the first part is what is misspelled. */
+                    char first[80];
+                    snprintf(first, sizeof(first), "%.*s", (int)strcspn(sec_name, "."), sec_name);
+                    name_error(proj, lineno, "unknown table", sec_name, "",
+                               did_you_mean(first, KNOWN_SECTIONS));
+                    section = -1;   /* its keys are not reported as well */
                 }
+            } else {
+                name_error(proj, lineno, "a table name without its ']':", s, "", NULL);
+                section = -1;
             }
             continue;
         }
 
         /* Key = value line */
         char *eq = strchr(s, '=');
-        if (!eq) continue;
+        if (!eq) {
+            /* [web] and [fmt] keep reading what they do not know: an array
+             * written over several lines ends up here. */
+            if (section != -1 && section != 2 && section != 3 && section != 4)
+                name_error(proj, lineno, "expected 'key = value', found", s, "", NULL);
+            continue;
+        }
 
         *eq = '\0';
         char *key = trim(s);
         char *val_str = trim(eq + 1);
 
-        if ((section == 1 || section == 5 || section == 6 || section == 7) && !proj->error) {
+        if (section == 0)
+            name_error(proj, lineno, "key", key,
+                       in_list(key, PACKAGE_KEYS) ? " stands before any table: it belongs under [package]"
+                                                  : " stands before any table", NULL);
+        /* A key of [package] written below another table. [borrow], [ml] and
+         * [build] refuse every key they do not have. */
+        else if ((section == 3 || section == 4) && in_list(key, PACKAGE_KEYS))
+            name_error(proj, lineno, "key", key,
+                       section == 3 ? " belongs under [package], not [web]"
+                                    : " belongs under [package], not [fmt]", NULL);
+
+        if ((section == 1 || section == 5 || section == 6 || section == 7 ||
+             section == 8) && !proj->error) {
             /* A malformed string in [package] stops iron (proj->error). */
             const char *verr = NULL;
             char *probe = extract_value_err(val_str, &verr);
@@ -400,16 +501,7 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (strcmp(key, "caps") == 0) {
                 free(proj->caps);
                 proj->caps = extract_value(val_str);
-                if (!caps_list_valid(proj->caps)) {
-                    proj->caps_invalid = true;
-                    if (!proj->error) {
-                        char msg[256];
-                        snprintf(msg, sizeof(msg),
-                                 "line %d: caps must be \"none\", \"all\" or capabilities from io, "
-                                 "net, spawn, time, random, ffi and panic (E0385)", lineno);
-                        proj->error = strdup(msg);
-                    }
-                }
+                if (!caps_list_valid(proj->caps)) caps_error(proj, lineno);
             } else if (strcmp(key, "borrow_check") == 0) {
                 free(proj->borrow_check);
                 proj->borrow_check = extract_value(val_str);
@@ -443,6 +535,9 @@ IronProject *iron_toml_parse(const char *path) {
                              "line %d: warnings_as_errors must be \"off\" or \"on\"", lineno);
                     proj->error = strdup(msg);
                 }
+            } else {
+                name_error(proj, lineno, "unknown [package] key", key, "",
+                           did_you_mean(key, PACKAGE_KEYS));
             }
         } else if (section == 6) {
             /* [borrow]: the package's borrow-check contracts (manual 6.9.17). */
@@ -510,6 +605,17 @@ IronProject *iron_toml_parse(const char *path) {
                 snprintf(msg, sizeof(msg), "line %d: unknown [ml] key '%.200s'", lineno, key);
                 proj->error = strdup(msg);
             }
+        } else if (section == 8) {
+            struct IronVendorLimit *limit = &proj->vendor[proj->vendor_count - 1];
+            if (strcmp(key, "caps") == 0) {
+                if (limit->caps) name_error(proj, lineno, "a second key", key, "", NULL);
+                free(limit->caps);
+                limit->caps = extract_value(val_str);
+                if (!caps_list_valid(limit->caps)) caps_error(proj, lineno);
+            } else {
+                name_error(proj, lineno, "unknown [vendor] key", key, "",
+                           did_you_mean(key, VENDOR_KEYS));
+            }
         } else if (section == 5) {
             if (!strcmp(key, "target_cpu")) {
                 free(proj->target_cpu);
@@ -517,6 +623,9 @@ IronProject *iron_toml_parse(const char *path) {
             } else if (!strcmp(key, "simd")) {
                 free(proj->simd);
                 proj->simd = extract_value(val_str);
+            } else {
+                name_error(proj, lineno, "unknown [build] key", key, "",
+                           did_you_mean(key, BUILD_KEYS));
             }
         } else if (section == 2) {
             /* Legacy [dependencies]: remember the first real entry so the
@@ -632,6 +741,11 @@ IronProject *iron_toml_parse(const char *path) {
     }
 
     fclose(f);
+    /* A table that says nothing limits nothing: not what it was written for. */
+    for (int i = 0; i < proj->vendor_count; i++)
+        if (!proj->vendor[i].caps)
+            name_error(proj, proj->vendor[i].line, "no caps in the [vendor] table of",
+                       proj->vendor[i].name, "", NULL);
     return proj;
 }
 
@@ -655,6 +769,11 @@ void iron_toml_free(IronProject *proj) {
     free(proj->simd);
     free(proj->ml_backend);
     free(proj->legacy_dep_name);
+    for (int i = 0; i < proj->vendor_count; i++) {
+        free(proj->vendor[i].name);
+        free(proj->vendor[i].caps);
+    }
+    free(proj->vendor);
     /* [web] section (Phase 2 — WEB-MANIFEST-01) */
     free(proj->web.title);
     free(proj->web.shell);

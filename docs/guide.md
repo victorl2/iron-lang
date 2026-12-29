@@ -201,7 +201,7 @@ missing, `iron debug` and `iron dap` say which and how to get it, and
 an editor shows the same message when its debug session fails to start.
 Where the pieces come from:
 
-| | `iron debug` | `iron dap` (editors) |
+| Platform | `iron debug` | `iron dap` (editors) |
 |---|---|---|
 | macOS | lldb, from the Xcode Command Line Tools (`xcode-select --install`), which building already needs | Python 3 and `lldb-dap`, both from the Command Line Tools |
 | Linux | gdb or lldb from the distribution (`sudo apt install gdb`, `sudo dnf install gdb`) | Python 3 (installed on most distributions) and `lldb-dap` (`sudo apt install lldb`) or gdb 14 or later |
@@ -415,6 +415,45 @@ program, and the program's `main` is not run by the tests.
 A `tests/test_*.iron` file with its own `func main` is a standalone test
 program, run as a whole: it passes when it exits with status 0.
 
+<!-- unreleased -->
+A test can take generated input: it makes a `Gen` (`import testing`) and
+draws its values from it.
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func clamp_percent(x: Int) -> Int {
+    if x < 0 {
+        return 0
+    }
+    if x > 100 {
+        return 100
+    }
+    return x
+}
+
+test "a percentage stays in range" {
+    val g = Gen()
+    val p = clamp_percent(g.int(-1000, 1000))
+    assert(p >= 0 and p <= 100)
+}
+```
+
+`iron test` runs it on a fixed set of 16 cases. `iron test --fuzz 5000`, or
+`--fuzz 30s`, goes on with new ones. A failing case is made smaller, and the
+report shows its values and a line `replay: iron test --replay <token>` that
+runs exactly that case again. The manual has the methods of `Gen` (section
+9.16) and the details (section 10.2.1).
+
+To find out what a part of a test allocates, put it between
+`Region.begin("name")` and `Region.end("name")` (`import testing`), run it a
+few times in a loop, and use `iron test --allocations`. The report lists each
+source line that asked for memory after the first pass, with how often and
+how many bytes, copies the compiler makes among them. Section 10.2.1 of the
+manual explains its lines.
+<!-- /unreleased -->
+
 `ironc test file.iron [filter]` runs the test blocks of a single file, and
 `ironc build --test` builds the test program itself (`--iron-list` prints
 the test names, `--iron-test <n>` runs one).
@@ -458,7 +497,7 @@ they never reach out to the network.
 ### Vendoring
 
 Put third-party code under `vendor/`, one subdirectory per library.
-Nothing is declared in `iron.toml`:
+Nothing <!-- released: is declared --><!-- unreleased -->has to be declared<!-- /unreleased --> in `iron.toml`:
 
 ```text
 my-game/
@@ -506,6 +545,21 @@ func main() {
     println(greet("Iron"))
 }
 ```
+
+<!-- unreleased -->
+A vendored library can do whatever Iron code can. When yours needs no
+files, no network and no foreign code, say so in your own `iron.toml`, and
+a version of it that starts to use them no longer builds:
+
+```toml
+[vendor.greeter]
+caps = "none"
+```
+
+The library cannot lift this limit. `iron check --report-caps` lists what
+each of its functions uses today
+([capabilities](language_definition.md#511-capabilities)).
+<!-- /unreleased -->
 
 Vendored code shares the project's namespace. If two libraries declare
 the same name the build fails with a duplicate declaration error; rename

@@ -10,7 +10,7 @@
 
 Category: [Lifecycle](#lifecycle) · raylib: `LoadShader`
 
-Load vertex + fragment stages from files. Pass `""` for either to use raylib's built-in default stage (common for full-screen post-FX).
+Load vertex + fragment stages from files. Pass `""` for either to use raylib's built-in default stage (common for full-screen post-FX).<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val fx_grayscale = Shader.load("", "tests/assets/shaders/grayscale.fs")
@@ -23,7 +23,7 @@ val fx_invert    = Shader.load("", "tests/assets/shaders/invert.fs")
 
 Category: [Lifecycle](#lifecycle) · raylib: `LoadShaderFromMemory`
 
-Load shader from inline GLSL strings. Useful for embedded/codegen'd shaders.
+Load shader from inline GLSL strings. Useful for embedded/codegen'd shaders.<!-- unreleased --> It needs a window: called when none is open it stops the program with a message.<!-- /unreleased -->
 
 ```iron
 val vs_src = Files.load_text("assets/effect.vs")

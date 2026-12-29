@@ -133,6 +133,18 @@ patch object FileHandle {
         return Result.Ok(data)
     }
 
+    -- Reads the next bytes of the file into `out` and gives their number:
+    -- `out` is filled unless the file ends first (on a pipe or a terminal
+    -- it is what is there, as with `read`), and 0 is the end of the file.
+    -- The position moves past them. No String is made: this is the read
+    -- for bytes that are not text and for a buffer that is used again.
+    //iron:caps io
+    readonly func read_into(out: ViewMut[UInt8]) -> Result[Int, IOError] {
+        val count = FileHandle._read_into(self.fd, self.stamp, out)
+        if FileHandle._error_code() != 0 { return Result.Err(FileHandle._error(self.fd, self.stamp)) }
+        return Result.Ok(count)
+    }
+
     -- The bytes from byte `offset` on, at most `max_bytes` of them, as
     -- IO.read_range gives them: fewer when the file ends first, "" at or
     -- past its end. The position does not move.
@@ -219,6 +231,8 @@ patch object FileHandle {
     static func _path(fd: Int, stamp: Int) -> String {}
     //iron:caps io
     static func _read(fd: Int, stamp: Int, max_bytes: Int) -> String {}
+    //iron:caps io
+    static func _read_into(fd: Int, stamp: Int, out: ViewMut[UInt8]) -> Int {}
     //iron:caps io
     static func _read_at(fd: Int, stamp: Int, offset: Int, max_bytes: Int) -> String {}
     //iron:caps io
