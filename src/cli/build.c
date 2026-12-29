@@ -2592,13 +2592,6 @@ int iron_build(const char *source_path, const char *output_path,
      * not offered for the web target yet. */
     s_imports_compress = iron_detect_import(source, source_path, "compress", &detect_arena);
     if (s_imports_compress) {
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the compress module is not available for the web target\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/compress.iron",
                                 line_markers);
@@ -2607,14 +2600,6 @@ int iron_build(const char *source_path, const char *output_path,
     /* `import regex` prepends regex.iron and links its engine (#3291). */
     s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
     if (s_imports_regex) {
-        /* Plain C, but never run there: not offered for the web yet. */
-        if (opts.target == IRON_TARGET_WEB) {
-            fprintf(stderr, "error: the regex module is not available for the web target\n");
-            iron_arena_free(&detect_arena);
-            free(source);
-            free(base_dir);
-            return 1;
-        }
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/regex.iron",
                                 line_markers);

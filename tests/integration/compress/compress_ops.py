@@ -789,7 +789,7 @@ def web_refusal(ironc, work):
                            "-o", os.path.join(work, "web.html")], env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=600)
     err = done.stderr.decode("utf-8", "replace")
-    check(done.returncode != 0 and "error: the compress module is not available for the web target" in err,
+    check(done.returncode != 0 and "error[E0209]: the compress module is not available for the web target" in err,
           "web target: exit %d, %s" % (done.returncode, err[-300:]))
 
 
