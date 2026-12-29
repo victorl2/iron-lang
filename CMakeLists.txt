@@ -3810,6 +3810,15 @@ if(NOT WIN32)
         PASS_REGULAR_EXPRESSION "stub_globals OK"
         TIMEOUT 300
     )
+    # What the stub says of the functions a library's globals hold (#3420).
+    add_test(
+        NAME test_stub_held_functions
+        COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/stub_held_functions.sh $<TARGET_FILE:iron>
+    )
+    set_tests_properties(test_stub_held_functions PROPERTIES
+        PASS_REGULAR_EXPRESSION "stub_held_functions OK"
+        TIMEOUT 600
+    )
     # The initializers of a library's globals run in each consumer of its
     # stub: private globals only, no global, two names that differ in `-`
     # and `_`, a library over a library (#1733).

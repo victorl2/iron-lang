@@ -182,7 +182,19 @@ typedef struct Iron_BorrowResult {
     /* What one entry point reaches (borrow_entry.h): only when a report
      * asked for it and the program has the function, else NULL. */
     struct Iron_BorrowEntry *entry;
+    /* The globals that hold a function, themselves or inside their value,
+     * as borrow_reach.c finds them: what the stub of a library states. */
+    struct Iron_BorrowHeld *held;
+    int              held_count;
 } Iron_BorrowResult;
+
+/* A global that holds a function. `full`: every function it may hold is
+ * verified and reaches only such functions. */
+typedef struct Iron_BorrowHeld {
+    const Iron_Node *decl;    /* Iron_ValDecl or Iron_VarDecl */
+    Iron_BorrowStamp stamp;   /* of its initializer */
+    bool             full;
+} Iron_BorrowHeld;
 
 /* One function without an Iron body that the package's code can reach. */
 typedef struct Iron_BorrowForeign {
