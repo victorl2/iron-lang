@@ -9,4 +9,8 @@ Ml.from_floats failed (InvalidArgument): size -1 of dimension 0 is negative
 Ml.from_floats failed (DeviceUnavailable)
 Tensor.to failed (DeviceUnavailable)
 a @ b^T has 4 values, first 14, last 77
+an undefined loss: MlOptimizer.step_with failed (InvalidArgument): the closure returned an undefined tensor as the loss
+not stepped: true
+a NaN loss: ok, the loss is a number: false
+the undefined tensor: defined false, a gradient false
 still running

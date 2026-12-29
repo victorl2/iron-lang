@@ -219,6 +219,24 @@ static bool type_owns_bytes(IronLIR_Module *module, const Iron_Type *t) {
     return owns;
 }
 
+bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t) {
+    if (type_is_scalar(t)) return true;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_ARRAY)
+        return t->array.size >= 0 && !t->array.is_bounded && iron_lir_only_numbers(module, t->array.elem);
+    if (t->kind != IRON_TYPE_OBJECT) return false;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2 || od->field_count == 0) return false;
+    if (!module || !module->user_glue_known) return false;
+    ptrdiff_t gi = shgeti(module->user_glue, od->name);
+    if (gi >= 0 && (module->user_glue[gi].value & (GLUE_DROP | GLUE_COPY))) return false;
+    /* (An object holds no value of its own type but through a handle or a
+     * list, which end the walk.) */
+    for (int i = 0; i < od->field_count; i++)
+        if (!iron_lir_only_numbers(module, field_type(od->fields[i]))) return false;
+    return true;
+}
+
 /* ── Values ──────────────────────────────────────────────────────────────── */
 
 static IronLIR_Instr *value_def(IronLIR_Func *fn, IronLIR_ValueId v) {
@@ -377,12 +395,20 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
      * view (hir_to_lir.c, lower_intrinsic). */
     if (!cf && (strncmp(name, "iron_simd_", 10) == 0 || strncmp(name, "iron_t_simd_", 12) == 0 ||
                 strncmp(name, "iron_ctz_", 9) == 0 || strncmp(name, "iron_clz_", 9) == 0 ||
+                strncmp(name, "iron_add_", 9) == 0 || strncmp(name, "iron_sub_", 9) == 0 ||
+                strncmp(name, "iron_mul_", 9) == 0 || strncmp(name, "iron_bswap_", 11) == 0 ||
+                strncmp(name, "iron_lowest_bit_", 16) == 0 ||
                 strncmp(name, "iron_popcount_", 14) == 0 || strncmp(name, "iron_rotl_", 10) == 0 ||
                 strncmp(name, "iron_rotr_", 10) == 0 || strncmp(name, "iron_f64_", 9) == 0 ||
-                strncmp(name, "iron_clear_lowest_", 18) == 0)) {
+                strncmp(name, "iron_clear_lowest_", 18) == 0 || strncmp(name, "iron_lowest_bit_", 16) == 0 ||
+                strncmp(name, "iron_bswap_", 11) == 0 || strncmp(name, "iron_mul_hi_", 12) == 0 ||
+                strncmp(name, "iron_mul_lo_", 12) == 0)) {
         if (in->call.self_by_addr || in->call.args_by_addr) return false;
         for (int i = 0; i < in->call.arg_count; i++) {
             const Iron_Type *at = value_type(fn, in->call.args[i]);
+            /* (The indices of a shuffle, the lanes of a vector made from an
+             * array: numbers kept in place, which own nothing, #3637.) */
+            if (at && at->kind == IRON_TYPE_ARRAY && at->array.size >= 0 && type_is_scalar(at->array.elem)) continue;
             if (!type_is_plain_value(at) && !(at && at->kind == IRON_TYPE_SIMD)) return false;
         }
         return true;
@@ -627,6 +653,18 @@ bool iron_lir_call_hands_shared_place(IronLIR_Module *module, IronLIR_Func *fn, 
     return call_hands_shared_place(module, fn, in, false);
 }
 
+/* `v.push(x)` on a bounded vector of values that own nothing, which the
+ * runtime carries out in place. */
+static bool bounded_push_of_plain(IronLIR_Func *fn, IronLIR_Instr *in, const char *name, IronLIR_Func *cf) {
+    if (in->call.func_decl || in->call.arg_count != 2 || (cf && !cf->is_extern && cf->block_count > 0) ||
+        strncmp(name, "Iron_List_", 10) != 0 || !has_suffix(name, "_push"))
+        return false;
+    const Iron_Type *t = value_type(fn, in->call.args[0]);
+    if (t && t->kind == IRON_TYPE_PTR) t = t->ptr.pointee;
+    return t && t->kind == IRON_TYPE_ARRAY && t->array.is_bounded && type_is_scalar(t->array.elem) &&
+           type_is_scalar(value_type(fn, in->call.args[1]));
+}
+
 /* Whether what the store `in` replaces may be or own what the question `what`
  * is about (type_matters). The type of the place says it, not that of the value:
  * a null, or an implementor stored where an interface value lies, says nothing
@@ -824,9 +862,15 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
             }
             if (!part) return false;
         }
+        /* A view of a list or a bounded vector is its address and its
+         * length: taking one releases nothing. A write through it is an
+         * instruction of its own, or a call that is asked about here. */
+        if ((what == CHANGE_VIEWED || what == CHANGE_OWNED || what == CHANGE_PARTS ||
+             what == CHANGE_BYTES) && !cf &&
+            (strcmp(name, "iron_t_list_view") == 0 || strcmp(name, "iron_t_bvec_view") == 0))
+            return false;
         if ((what == CHANGE_VIEWED || what == CHANGE_PARTS || what == CHANGE_BYTES) && !cf &&
-            (strcmp(name, "iron_t_list_view") == 0 || strcmp(name, "iron_t_bvec_view") == 0 ||
-             strcmp(name, "iron_t_view_index_of") == 0))
+            strcmp(name, "iron_t_view_index_of") == 0)
             return false;
         /* An operation on an atomic number writes that number. Taking a lock
          * and reading what is behind it release and replace nothing: the
@@ -837,6 +881,9 @@ static bool instr_changes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Inst
               (has_suffix(name, "_lock") ||
                (has_suffix(name, "_get") && !type_glue_runs_code(module, in->type, true))))))
             return false;
+        /* A number appended to a bounded vector is written after the last
+         * element: nothing moves and nothing is released. */
+        if ((what == CHANGE_OWNED || what == CHANGE_PARTS) && bounded_push_of_plain(fn, in, name, cf)) return false;
         if (!cf || cf->is_extern || cf->block_count == 0)
             return !runtime_reads_values(module, fn, in, name, cf, own_locals);
         if (iron_lir_shared_change_lookup(map, name)) return true;

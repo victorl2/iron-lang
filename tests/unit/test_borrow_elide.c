@@ -27,6 +27,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
     iron_elide_set_force(IRON_ELIDE_FORCE_NONE);
 }

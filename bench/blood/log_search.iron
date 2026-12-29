@@ -48,12 +48,31 @@ func next_line(data: Bytes, at: Int) -> Int {
     return data.len()
 }
 
+-- A position at or after `from` with no start of `needle` before it: passes
+-- 128 positions at a time while the first and the last byte of the needle
+-- match nowhere.
+func pass(data: Bytes, needle: Bytes, from: Int) -> Int {
+    val last = needle.len() - 1
+    val a = Simd[UInt8, 64].splat(needle[0])
+    val b = Simd[UInt8, 64].splat(needle[last])
+    var i = from
+    while i <= data.len() - last - 128 {
+        val heads = data.slice(i, i + 128)
+        val tails = data.slice(i + last, i + last + 128)
+        val near = (Simd[UInt8, 64].load(heads, 0) == a) & (Simd[UInt8, 64].load(tails, 0) == b)
+        val far = (Simd[UInt8, 64].load(heads, 64) == a) & (Simd[UInt8, 64].load(tails, 64) == b)
+        if (near | far).any() { break }
+        i += 128
+    }
+    return i
+}
+
 func count_lines(data: Bytes, needle: Bytes) -> Int {
     var count = 0
-    var at = find(data, needle, 0)
+    var at = find(data, needle, pass(data, needle, 0))
     while at >= 0 {
         count += 1
-        at = find(data, needle, next_line(data, at))
+        at = find(data, needle, pass(data, needle, next_line(data, at)))
     }
     return count
 }

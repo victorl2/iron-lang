@@ -394,7 +394,7 @@ def check_mutant(ironc, d, name, text):
     if bad or b.returncode != 0:
         return bad
     exe = program_executable(d, name)
-    b, to, log = run_ironc(ironc, ['build', src, '-o', exe], d)
+    b, to, log = run_ironc(ironc, ['build', '--borrow-check=off', src, '-o', exe], d)
     bad = classify(b, to, log)
     if bad or b.returncode != 0:
         return bad

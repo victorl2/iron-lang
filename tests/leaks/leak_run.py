@@ -243,7 +243,9 @@ def one_program(ironc, outdir, name, iters, viters, use_valgrind, each):
     binary = os.path.join(outdir, name)
     with open(src, 'w') as f:
         f.write(text)
-    rc, out, err = sh([ironc, 'build', src, '-o', binary], 1200)
+    # (Correct programs the checker refuses are among them: `try` on a
+    # Result that can hold an interface value, #2062.)
+    rc, out, err = sh([ironc, 'build', '--borrow-check=off', src, '-o', binary], 1200)
     if rc != 0 or not os.path.exists(binary):
         errors = re.findall(r'^error.*$', out + err, re.M)
         return name, ['FAIL %s: does not compile: %s' % (name, ' | '.join(errors[:4]) or (out + err)[-400:])]
