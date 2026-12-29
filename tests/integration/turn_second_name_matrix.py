@@ -337,6 +337,8 @@ RACE = {
                              'var gl: [Look] = [];func hp() -> Int { return gl[0].f0() } | '
                              'gl.push(Look(g)); @ g.xs[i] = hp() + 1 }',
 }
+PEEKS = ('interface Peeks { readonly func peeks() -> Int }\nobject ByYs impl Peeks {\n    init() { }\n'
+         '    readonly func peeks() -> Int { return g.ys[0] }\n}')
 OWN = {
     'closure_other_array': SELF + 'val f = func() -> Int { return self.gs[0] }; @ self.fs[i] = f() + 1 }',
     'closure_other_object': ARR + 'val f = func() -> Int { return gs[0] }; @ fs[i] = f() + 1 }',
@@ -407,6 +409,10 @@ OWN = {
                        'for i in range(2) parallel { val q = Simd[Float32, 4].load(v, i * 4); q.store(v, i * 4) }',
     'lock_whole_turn': 'val m = Mutex(0); @ val q = m.lock(); g.xs[i] = first() + 1; q.set(i) }',
     'lock_after_other': 'val m = Mutex(0); @ g.xs[i] = second() + 1; val q = m.lock(); q.set(i) }',
+    'lock_before_other': 'val m = Mutex(0); @ if true { val q = m.lock(); q.set(i) }; g.xs[i] = second() + 1 }',
+    'channel_after_other': 'val ch = Channel[Int](8); @ g.xs[i] = second() + 1; ch.send(i) }',
+    'iface_method_other': PEEKS + ' | val p: Peeks = ByYs(); @ g.xs[i] = p.peeks() + 1 }',
+    'iface_global_other': PEEKS + '\nval PY: Peeks = ByYs() | @ g.xs[i] = PY.peeks() + 1 }',
     'drop_block_other': DR + '@ val q = Dr(); g2.xs[i] = 1 }',
     'decorated_other': DECO + 'val w = deco(second); @ g.xs[i] = w() + 1 }',
     'sent_other': SH + 'val k = shared C(); val ch = Channel[Int](8); ch.send(h.xs[0]); h.run(k)',
