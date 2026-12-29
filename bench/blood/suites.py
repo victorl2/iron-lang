@@ -23,6 +23,7 @@ _JSON_C = (RUNTIME_C, ["src/stdlib/iron_json.c"])
 _COMPRESS = (IRON_SAFE, ["src/stdlib/compress.iron"])
 _PNG = (IRON_SAFE, ["src/stdlib/image_png.iron", "src/stdlib/image.iron", "src/stdlib/compress.iron"])
 _JPEG = (IRON_SAFE, ["src/stdlib/image_jpeg.iron"])
+_WEBP = (IRON_SAFE, ["src/stdlib/image_webp.iron"])
 _TEXT_C = (RUNTIME_C, ["src/runtime/iron_string.c"])   # the check and count of the characters of what was read
 HOT_PATHS = {
     "log-regex": _TEXT_C, "log-count": _TEXT_C, "json-filter": _JSON_C, "floats-canada": _TEXT_C,
@@ -32,6 +33,7 @@ HOT_PATHS = {
     "lz4-frame-decompress": _COMPRESS, "lz4-frame-compress": _COMPRESS,
     "png-photo-decode": _PNG, "png-ui-decode": _PNG, "png-photo-encode": _PNG, "png-ui-encode": _PNG,
     "jpeg-420-decode": _JPEG, "jpeg-444-decode": _JPEG, "jpeg-420-encode": _JPEG, "jpeg-444-encode": _JPEG,
+    "webp-photo-decode": _WEBP, "webp-ui-decode": _WEBP, "webp-ui-encode": _WEBP,
 }
 
 
@@ -218,6 +220,7 @@ SUITES = {
         "programs": {
             "libpng": c_library("libpng", "image-c", "-O3 -DNDEBUG {march}"),
             "libjpeg-turbo": c_library("libjpeg-turbo", "image-c", "-O3 -DNDEBUG {march}"),
+            "libwebp": c_library("libwebp", "image-c", "-O3 -DNDEBUG {march}"),
             "blood": blood("Blood", "image-blood"),
             "iron": iron("iron_image_files"),
         },
@@ -230,6 +233,9 @@ SUITES = {
             image_workload("jpeg-444-decode", "Decode a photo from JPEG, 4:4:4", 10, "photo_4k_444_q85.jpg", "libjpeg-turbo", ("dec_lossy", "jpeg")),
             image_workload("jpeg-420-encode", "Encode a photo as JPEG, 4:2:0", 10, "photo_4k.rgba", "libjpeg-turbo", ("enc_jpg420_85", "jpeg-e-420")),
             image_workload("jpeg-444-encode", "Encode a photo as JPEG, 4:4:4", 10, "photo_4k.rgba", "libjpeg-turbo", ("enc_jpg85", "jpeg-e-444")),
+            image_workload("webp-photo-decode", "Decode a photo from lossy WebP", 5, "photo_4k_vp8_q80.webp", "libwebp", ("dec_lossy", "webp")),
+            image_workload("webp-ui-decode", "Decode a screenshot from lossless WebP", 10, "ui_4k_vp8l.webp", "libwebp", ("dec", "webp-l")),
+            image_workload("webp-ui-encode", "Encode a screenshot as lossless WebP", 5, "ui_4k.rgba", "libwebp", ("enc_webp", "webp-e")),
         ],
     },
 }
