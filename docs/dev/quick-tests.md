@@ -353,16 +353,18 @@ and 110 s on 2026-12-29).
 Commit the one with the median sum of tests. When the median is over the
 limit, make the subset smaller; do not pick a faster runner's record.
 
-| run on 2026-12-29, sample one in three | build | tests | test-seconds |
+| run on 2026-12-29, 685 tests | build | tests | test-seconds |
 |---|---|---|---|
-| 52463994306 | 48 s | 279.4 s | 815.0 |
-| 52463981210, the record | 51 s | 294.6 s | 857.4 |
-| 52463967705, refused: over 300 s | 78 s | 401.8 s | 1179.8 |
+| 52511555367 | 50 s | 219.0 s | 663.8 |
+| 52511567830, the record | 75 s | 293.0 s | 915.0 |
+| 52511542584, refused: over 300 s | 111 s | 348.8 s | 1095.2 |
 
-Three runs before them, not recorded together: 838.8, 1083.0 and 1402.5
-test-seconds with builds of 53, 63 and 112 s. So a run on a slow runner is
-at about 1.64 times this record. The wall time of the record is 5 s under
-the limit: the next growth of the corpus needs a smaller subset.
+Six recordings on the same day with a larger subset (one fixture in three, or
+with `test_windows_syntax` and `lsp_stdlib_visibility`) had medians of 318 and
+358 s and were not used. A test that takes several processors costs more than
+its own time: `test_windows_syntax` took all four, so 52 s of it were 52 s of
+the run. The record is 7 s under the limit on a runner of middle speed: the
+next growth of the corpus needs a smaller subset.
 
 When the subset is over the limit, or close to it, take tests out of
 `tests/quick/tests.txt` or raise `IRON_QUICK_SAMPLE`; do not raise the limit.
