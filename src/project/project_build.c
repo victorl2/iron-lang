@@ -2174,7 +2174,7 @@ static bool defines_main(const char *path) {
 static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-cache", "--no-c-cache",
-        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--check-overflow", "--no-check-overflow", 
+        "--dev", "--no-dev", "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--check-overflow", "--no-check-overflow",
         "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
         "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
