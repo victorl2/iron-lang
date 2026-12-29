@@ -20,7 +20,7 @@ For every cell two programs:
             mode, with --borrow-check=on and with --borrow-check=strict.
             Before #2806 the cells of the pointer parameters, of a number
             given to a `var` parameter and every cell of a `var` local were
-            accepted in the default mode, most of them in the three, and
+            accepted without the checker, most of them in the three, and
             the callee read the bytes of no value (an element stored into a
             `var` local wrote into a freed list).
   harmless  the later operand cannot reach the place. Accepted in the three
@@ -39,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 
-MODES = [[], ["--borrow-check=on"], ["--borrow-check=strict"]]
+MODES = [["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]]
 NOTE = "name number 4 long enough for the heap"
 
 PRE = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
@@ -158,7 +158,7 @@ PLACES = {
 #   "rejected": the arguments of a method are read again against the
 #       parameter types after the later one ended the test: E0217, a
 #       rejection in every mode with another code.
-#   "checker": a `var` local given by value. The default build stops at run
+#   "checker": a `var` local given by value. The unchecked build stops at run
 #       time and the borrow checker gives its own E0377; the rule of every
 #       build covers what is used in place.
 def ender_expectation(place, way):
@@ -187,7 +187,7 @@ def cell_exists(place, way):
 
 
 # What the rule leaves to a copy: a `var` of the function read before the
-# later operand and not used where it lives. Accepted in the default mode
+# later operand and not used where it lives. Accepted without the checker
 # (the borrow checker has its own E0377 for a value read before a later
 # operand changes its variable); the program prints what the variable held.
 COPIED = '''func name(i: Int) -> String { return "name number {i} long enough for the heap" }
@@ -267,7 +267,7 @@ def main():
                                 failures.append("%s: accepted" % label)
                             elif want == "copied" and rc != 0:
                                 failures.append("%s: a copied number is rejected: %s" % (label, found))
-                            elif want == "checker" and ((rc == 0) != (not mode)):
+                            elif want == "checker" and ((rc == 0) != ('--borrow-check=off' in mode)):
                                 failures.append("%s: rc=%d %s" % (label, rc, found))
                         enders += 1
                 if programs:
@@ -293,7 +293,7 @@ def main():
             if not ok:
                 continue
             exe = os.path.join(work, "harmless_%s.bin" % place)
-            b = subprocess.run([ironc, "build", path, "-o", exe], stdout=subprocess.PIPE,
+            b = subprocess.run([ironc, "build", "--borrow-check=off", path, "-o", exe], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, timeout=600, cwd=work)
             if b.returncode != 0:
                 failures.append("%s harmless: does not build\n%s" % (place, b.stdout.decode("utf-8", "replace")))
@@ -307,12 +307,12 @@ def main():
         with open(path, "w") as f:
             f.write(COPIED)
         if not programs:
-            rc, found, out = codes(ironc, path, [])
+            rc, found, out = codes(ironc, path, ["--borrow-check=off"])
             if rc != 0:
-                failures.append("copied_local: rejected in the default mode %s\n%s" % (found, out))
+                failures.append("copied_local: rejected without the checker %s\n%s" % (found, out))
             else:
                 exe = os.path.join(work, "copied_local.bin")
-                b = subprocess.run([ironc, "build", path, "-o", exe], stdout=subprocess.PIPE,
+                b = subprocess.run([ironc, "build", "--borrow-check=off", path, "-o", exe], stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, timeout=600, cwd=work)
                 r = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    timeout=60) if b.returncode == 0 else None
