@@ -555,6 +555,23 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
                            "move it directly above the `func` or `object` it is for");
             continue;
         }
+        bool must_end = vl == 8 && memcmp(v, "must_end", 8) == 0;
+        if (must_end || (vl == 5 && memcmp(v, "lends", 5) == 0)) {
+            bool own = iron_origin_may_declare_summary(sp.filename);
+            if (own && n->kind == IRON_NODE_METHOD_DECL && !dirs[i].trailing) {
+                ((Iron_MethodDecl *)n)->hints |= must_end ? IRON_HINT_MUST_END : IRON_HINT_LENDS;
+                continue;
+            }
+            if (p->quiet_hints) continue;
+            iron_diag_emit(p->diags, p->arena, IRON_DIAG_ERROR, IRON_ERR_BORROW_SUMMARY, sp,
+                           own ? "this directive must be directly above a method"
+                           : must_end ? "`//iron:must_end` outside the standard library: only the library "
+                                        "can ask for its values to be ended by a call"
+                                      : "`//iron:lends` outside the standard library: a method returns a "
+                                        "view of a view, String or list parameter",
+                           own ? "move it directly above the method" : "remove it");
+            continue;
+        }
         if (vl >= 7 && memcmp(v, "summary", 7) == 0 &&
             (vl == 7 || v[7] == ' ' || v[7] == '\t')) {
             /* A declared borrow-check summary. The text stays in the
@@ -2920,8 +2937,8 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
                                                   strlen(name_tok->value));
             if (!name) { /* HARD-09 REPLACE (iron_parse_expr_prec dot name) */ name = "?"; }
 
-            /* `x.m[Type, ...](args)`: explicit type arguments of a generic
-             * method. Told apart from indexing a field (`x.fs[i](a)`) by the
+            /* `x.m[Type, ...](args)` and `Type.f[Type, ...](args)`: explicit
+             * type arguments of a generic method or static function. Told apart from indexing a field (`x.fs[i](a)`) by the
              * first token inside the brackets (a capitalised type name, a
              * `[` of a list type, or a token that starts only a type: `shared`,
              * `weak`, `*`, `?`, or a `func` with no body) and the `(` right
@@ -2935,8 +2952,9 @@ static Iron_Node *iron_parse_expr_prec_impl(Iron_Parser *p, int min_prec) {
             /* The cast target is a type annotation, including compound types. */
             bool ptr_cast = type_namespace && !strcmp(((Iron_Ident *)left)->name, "Ptr") &&
                             !strcmp(name, "cast");
-            if ((!type_namespace || ptr_cast) &&
-                iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
+            /* `Type.Variant` is a variant, not a function. */
+            bool variant = type_namespace && name[0] >= 'A' && name[0] <= 'Z';
+            if (!variant && iron_check(p, IRON_TOK_LBRACKET) && p->pos + 1 < p->token_count) {
                 Iron_Token *first = &p->tokens[p->pos + 1];
                 bool typeish = first->kind == IRON_TOK_LBRACKET ||
                                first->kind == IRON_TOK_SHARED ||

@@ -1,0 +1,15 @@
+-- Decoding is opted into, by each type (#3565).
+import json
+
+object Leg {
+    val size: Int
+}
+
+object Order impl JsonDecodable {
+    val id: Int
+    val leg: Leg
+}
+
+func main() {
+    println("{Json.decode[Order]("").is_ok()}")
+}

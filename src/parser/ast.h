@@ -224,6 +224,13 @@ enum {
      * compiler reject a program; an accepted one behaves the same without. */
     IRON_HINT_BORROW   = 1u << 3,
     IRON_HINT_NOBORROW = 1u << 4,
+    /* `//iron:must_end`, in the standard library alone: every value of the
+     * method's object is ended by this method (analyzer/must_end.h). */
+    IRON_HINT_MUST_END = 1u << 5,
+    /* `//iron:lends`, in the standard library alone: the view the method
+     * returns is a view of its receiver, which ends with the next change
+     * of the receiver (analyzer/view_check.c). */
+    IRON_HINT_LENDS    = 1u << 6,
 };
 
 enum {
@@ -756,6 +763,10 @@ typedef struct {
      * the fields below and the two flags) when `Type.method(args)` was
      * parsed as an enum construct. */
     bool               reserved_flags[2];
+    /* Written by the compiler as the starting value of a field that
+     * Fields[T]() builds, as Iron_Ident's: not a use of the enum's name by
+     * the file of the interface. */
+    bool               stands_for_self;
     /* Cloned from the body of a reflection loop, as Iron_Ident's: the
      * resolver passes it on to the identifier it builds when the name is
      * not an enum (#1707). Sits in padding: the size stays that of
@@ -1170,6 +1181,10 @@ typedef struct {
      * is the call of that function (typecheck.c), so every rule reads it
      * as a place given to a `var` parameter that the callee assigns. */
     bool               moves_place : 1;
+    /* The standard library's `x.__moved()` in a generic body, which has to
+     * hand on a T whether or not a T is copied implicitly: this take()
+     * moves a value of any type out of a local binding. */
+    bool               moves_any : 1;
     /* Set by iron_match_value_lower: a value match among the arguments runs
      * before this call's statement and may change the receiver. That keeps
      * program order only for a receiver the method uses where it lives, so
