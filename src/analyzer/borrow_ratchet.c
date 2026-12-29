@@ -91,7 +91,7 @@ static void check_vouches(const Iron_Program *program, Iron_BorrowResult *result
         size_t len = 0;
         const char *reason = iron_borrow_vouch_reason(dir, &len);
         fn->vouch_reason = iron_arena_strdup(arena, reason, len);
-        fn->vouch_needed = fn->violations > 0 || fn->incomplete;
+        fn->vouch_needed = fn->violations > 0 || fn->incomplete || fn->unproved;
         fn->vouch_new = changed && iron_borrow_config_lines_changed(owner->span.filename,
                                                                     dir->line, dir->line);
         if (fn->group != IRON_BORROW_GROUP_PACKAGE) continue;

@@ -1,0 +1,11 @@
+import io
+
+func main() {
+    IO.write_file("mapped_o.txt", "some text").expect("written")
+    val file = MappedFile.open("mapped_o.txt").expect("maps")
+    val held = file.bytes()
+    file.close().expect("the same")
+    -- (the file stays mapped until the last reference ends)
+    println("{held[0]}")
+    println("{file.bytes().len()}")
+}

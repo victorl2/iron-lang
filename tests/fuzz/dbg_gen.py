@@ -61,10 +61,9 @@ def float_text(v, is_f32=False):
 
 
 def float_lit(v, is_f32=False):
-    """An Iron float literal for v (no exponent form: the digits written out)."""
-    import decimal
-    txt = format(decimal.Decimal(float_text(abs(v), is_f32)), "f")
-    if "." not in txt:
+    """Use the same digits and exponent the debugger prints."""
+    txt = float_text(abs(v), is_f32)
+    if "." not in txt and "e" not in txt and "E" not in txt:
         txt += ".0"
     return ("-" + txt) if v < 0 else txt
 
