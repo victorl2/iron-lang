@@ -36,7 +36,7 @@ SAN = re.compile(r'AddressSanitizer|LeakSanitizer|runtime error:|UndefinedBehavi
 
 SUBS_IRONC = ['build', 'run', 'check', 'fmt', 'test', 'toolchain']
 SUBS_IRON = ['build', 'run', 'check', 'fmt', 'test', 'init', 'toolchain']
-FLAGS = ['--release', '--debug', '--debug-build', '--emit-c', '--test', '--no-optimize',
+FLAGS = ['--release', '--debug', '--check-overflow', '--no-check-overflow', '--debug-build', '--emit-c', '--test', '--no-optimize',
          '--strict-v3', '--no-strict-v3', '--force-comptime', '--dump-ir-passes',
          '--report-compression', '--warn-fusion-break', '--verbose', '--check', '--lib']
 VALUE_FLAGS = ['-o', '--output', '--target', '--pkg-name', '--pkg-version']
