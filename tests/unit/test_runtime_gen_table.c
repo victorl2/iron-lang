@@ -202,21 +202,32 @@ void test_list_pins(void) {
     iron_list_unpin(buf, g1);
     TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
     TEST_ASSERT_FALSE(iron_gen_live(g1));
-    /* The pin of an element lent by its position is a pin of the list, and
-     * counts apart from the others of the same list (#2884). */
+    /* The pin of an element a call has where it is, is a pin of the list,
+     * and is told from the others of the same list (#2884, #3153): a
+     * reverse asks whether that element goes elsewhere. */
     iron_list_iter_pin(buf);
-    TEST_ASSERT_FALSE(iron_list_row_is_lent(buf));
-    uint64_t r1 = iron_list_row_pin(buf);
-    iron_list_row_hold(buf);
+    TEST_ASSERT_FALSE(iron_list_row_moves(buf, 3, true));
+    uint64_t r1 = iron_list_row_pin(buf, 1);
     TEST_ASSERT_TRUE(iron_gen_live(r1));
-    TEST_ASSERT_TRUE(iron_list_row_is_lent(buf));
-    iron_list_row_unpin(buf, r1);
+    TEST_ASSERT_FALSE(iron_list_row_moves(buf, 3, true));       /* the middle one */
+    TEST_ASSERT_TRUE(iron_list_row_moves(buf, 4, true));        /* no longer, after a push */
+    TEST_ASSERT_TRUE(iron_list_row_moves(buf, 3, false));       /* a sort may move it */
+    TEST_ASSERT_FALSE(iron_list_row_moves(buf, 1, false));
+    iron_list_row_hold(buf, 0);
+    iron_list_row_hold(buf, 0);
+    TEST_ASSERT_TRUE(iron_list_row_moves(buf, 3, true));
+    iron_list_row_unhold(buf, 0);
+    iron_list_row_unpin(buf, r1, 1);
     TEST_ASSERT_FALSE(iron_gen_live(r1));
-    TEST_ASSERT_TRUE(iron_list_row_is_lent(buf));
-    iron_list_row_unhold(buf);
-    TEST_ASSERT_FALSE(iron_list_row_is_lent(buf));
+    TEST_ASSERT_TRUE(iron_list_row_moves(buf, 3, true));
+    iron_list_row_unhold(buf, 0);
+    TEST_ASSERT_FALSE(iron_list_row_moves(buf, 3, false));
     TEST_ASSERT_TRUE(iron_list_is_pinned(buf));
     iron_list_iter_unpin(buf);
+    TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
+    iron_list_row_hold(buf, 2);
+    TEST_ASSERT_TRUE(iron_list_is_pinned(buf));
+    iron_list_row_unhold(buf, 2);
     TEST_ASSERT_FALSE(iron_list_is_pinned(buf));
     uint64_t g3 = iron_list_pin(NULL);               /* a stack array: no pin, a generation */
     TEST_ASSERT_TRUE(iron_gen_live(g3));
@@ -516,6 +527,51 @@ void test_narrow_pin_kind(void) {
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_list_pin_count));
 }
 
+/* A reverse or a sort of an array of fixed size finds the element a call
+ * has where it is (#3153), and what is pinned inside one. */
+void test_array_reorder_finds_pinned_element(void) {
+    struct { char pad[8]; uint32_t len; int64_t data[3]; } a = { {0}, 3, {0} };
+    struct { uint32_t len; int64_t data[3]; } other = { 3, {0} };
+    const size_t size = sizeof(a.data[0]);
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    iron_bvec_pin(&a.len, 0);
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    a.len = 1;
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    a.len = 3;
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&other.len, other.data, size, false));      /* another array */
+    iron_opt_unpin(&a.len);
+    /* the middle one of an odd number stays under a reverse */
+    iron_bvec_pin(&a.len, 1);
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    iron_bvec_pin(&a.len, 2);
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    iron_opt_unpin(&a.len);
+    iron_opt_unpin(&a.len);
+    /* a vector inside an element, by the address of its own length */
+    iron_bvec_pin(&a.data[2], 0);
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    iron_opt_unpin(&a.data[2]);
+    iron_bvec_pin(&a.data[1], 0);
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    iron_opt_unpin(&a.data[1]);
+    /* other threads are told of the pins, and it is found by them and by
+     * the thread that made it, until its call lets it go */
+    iron_bvec_pin(&a.len, 0);
+    iron_elem_pins_share();
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    uint32_t mine = iron_opt_pin_count;
+    iron_opt_pin_count = 0;             /* what another thread sees */
+    TEST_ASSERT_TRUE(iron_elems_reordered_hit(&a.len, a.data, size, true));
+    iron_opt_pin_count = mine;
+    iron_opt_unpin(&a.len);
+    TEST_ASSERT_FALSE(iron_elems_reordered_hit(&a.len, a.data, size, false));
+    TEST_ASSERT_EQUAL_UINT32(0, iron_opt_pin_count);
+}
+
 /* The payload generation of a row (#2316) ends where the row is replaced
  * or moved, and a write to the first field of the object leaves it. */
 void test_payload_gen_row_kind(void) {
@@ -548,7 +604,7 @@ void test_payload_gen_row_kind(void) {
 }
 
 /* The generation of a pointer to an element of a bounded vector (#2848):
- * live while the slot has held an element all along. */
+ * live while the element has kept its slot. */
 void test_bvec_elem_gen(void) {
     struct Inner { uint32_t len; int64_t data[2]; };
     struct { uint32_t len; struct Inner data[4]; } v;
@@ -600,6 +656,37 @@ void test_bvec_elem_gen(void) {
     uint64_t g0 = iron_bvec_elem_gen(&v.len, &v.data[0], 0, owner);
     TEST_ASSERT_TRUE(iron_gen_end(owner));
     TEST_ASSERT_FALSE(iron_gen_live(g0));
+    TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
+}
+
+/* A reverse of a bounded vector or of an array of fixed size ends the
+ * pointers to the elements that change places and to what lies in them,
+ * and leaves those to the middle one of an odd number (#3160). */
+void test_bvec_elems_reversed(void) {
+    struct Inner { uint32_t len; int64_t data[2]; };
+    struct { uint32_t len; struct Inner data[4]; } v;
+    memset(&v, 0, sizeof(v));
+    const size_t size = sizeof(v.data[0]);
+    uint64_t owner = iron_gen_new(false);
+    for (uint32_t count = 1; count <= 4; count++) {
+        uint64_t g[4], in[4];
+        v.len = count;
+        for (uint32_t i = 0; i < count; i++) {
+            v.data[i].len = 2;
+            g[i] = iron_bvec_elem_gen(&v.len, &v.data[i], i, owner);
+            in[i] = iron_bvec_elem_gen(&v.data[i].len, &v.data[i].data[1], 1, g[i]);
+        }
+        IRON_BVEC_ELEMS_REVERSED(v.data, (size_t)v.len, size);
+        for (uint32_t i = 0; i < count; i++) {
+            bool stays = i == count - 1 - i;
+            TEST_ASSERT_EQUAL(stays, iron_gen_live(g[i]));
+            TEST_ASSERT_EQUAL(stays, iron_gen_live(in[i]));
+        }
+        IRON_BVEC_ELEMS_LEFT(v.data, sizeof(v.data));
+    }
+    IRON_BVEC_ELEMS_REVERSED(v.data, (size_t)0, size);
+    TEST_ASSERT_TRUE(iron_gen_live(owner));
+    TEST_ASSERT_TRUE(iron_gen_end(owner));
     TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&iron_payload_gen_count));
 }
 
@@ -661,7 +748,9 @@ int main(void) {
     RUN_TEST(test_recv_pin_row_kind);
     RUN_TEST(test_narrow_pin_kind);
     RUN_TEST(test_payload_gen_row_kind);
+    RUN_TEST(test_array_reorder_finds_pinned_element);
     RUN_TEST(test_bvec_elem_gen);
+    RUN_TEST(test_bvec_elems_reversed);
     RUN_TEST(test_opt_value_gen);
     return UNITY_END();
 }

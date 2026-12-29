@@ -66,7 +66,19 @@ with zlib.
 
 The regex target is built the same way: `regex_fuzz` runs
 `build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
-made from pieces of the syntax with a fixed seed.
+made from pieces of the syntax with a fixed seed. Every search is made by the
+automaton and by the simulation, which must agree; `regex_fuzz_small` does it
+with an automaton that has almost no memory.
+
+The engine written in Iron (`src/stdlib/regex_engine.iron`, #3396) is compared
+with the one in C on patterns and texts made the same way: the errors and
+their places, the matches, the groups, the matches asked for one at a time,
+and those of the simulation alone. `test_regex_engines` runs 20,000 patterns.
+For more, or another seed:
+
+```sh
+tests/integration/regex/regex_engines.sh build/ironc 1000000 7
+```
 
 The image module is written in Iron as well. Its fuzzer is the last part of
 `tests/integration/image/image_ops.py`: small PNG files of every kind,
@@ -505,9 +517,9 @@ seed that moves with the run number, reduces the failures and writes
 
 ## The asset decoders of raylib
 
-`fuzz_raylib_assets` gives fonts, pictures and sounds to the loaders of the
-raylib binding and uses what they return (#1972). It is run by hand, not
-every night. The files of `tests/raylib/assets/good` are its seeds:
+`fuzz_raylib_assets` gives fonts, pictures, sounds and 3D models to the
+loaders of the raylib binding and uses what they return (#1972, #3495). It is
+run by hand, not every night. The files of `tests/raylib/assets/good` are its seeds:
 
 ```sh
 cmake -S . -B build-fuzz -G Ninja -DIRON_ENABLE_FUZZING=ON \

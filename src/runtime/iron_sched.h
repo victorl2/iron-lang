@@ -35,7 +35,7 @@ static inline void iron_sched_why(const char *what, const char *name) {
 }
 
 /* True when the schedule did the sleep. */
-bool iron_sched_sleep_ms(int64_t ms);
+bool iron_sched_sleep_ns(int64_t ns);
 
 /* The time of the schedule in nanoseconds, true when there is one. The wall
  * clock starts at 2026-01-01T00:00:00Z. */

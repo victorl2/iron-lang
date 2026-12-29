@@ -2,13 +2,13 @@
 # An element changed under the `for` loop that reads it (#1538), under
 # valgrind:
 #   compile_fail/borrow/for_element_*.iron   each is rejected (E0377) with
-#       --borrow-check=on and with strict, and in the default mode as it is
+#       --borrow-check=on and with strict, and without the checker as it is
 #       written. What the same program does when it is built without the
 #       rule:
 #     for_element_by_*   carry //iron:borrow: the change is made by
 #       something the body of the loop calls (a function, a method, a
 #       closure a callee runs, a `drop` block, the callee's own loop).
-#       Without the hint the default mode accepts them, or rejects them
+#       Without the hint the unchecked mode accepts them, or rejects them
 #       with E0377 alone where the loop is over a view of a global that
 #       what the call runs changes (#2840).
 #     the others         carry no hint: an error on every build. The change
@@ -222,6 +222,9 @@
 #       whose elements hold a `nocopy` object (#3042; the changes that stop
 #       are operand_kept/changed_*, an element that is gone is in
 #       operand_kept/kept_lent_array_loop_variable_gone)
+#   borrow_accept/for_view_lent_nocopy_near_misses.iron   the same for a loop
+#       over a view (#3105; operand_kept/changed_view_*,
+#       kept_lent_view_loop_variable_gone)
 #   borrow_accept/for_round_nocopy_parts.iron   the same for an element
 #       with a part that is never copied (#2360): a `nocopy` object, also
 #       one with a `drop` block, a box beside the part that is replaced,
@@ -255,7 +258,7 @@
 #       holds in its own bytes, an object with a `drop` block (#2382): the
 #       round guards the element, and the change that would run the block
 #       under the round stops the program. Accepted in the three modes (in
-#       the default mode only where the fixture says so); stopped with
+#       the unchecked mode only where the fixture says so); stopped with
 #       `an element that a for loop is reading was released`, or with the
 #       panic the fixture names in a `-- Panic:` line (take(), pop(),
 #       remove(); pop() and remove() of a list under a loop over a view),
@@ -308,6 +311,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "borrow_for_element_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -325,7 +331,7 @@ builder=0
 builder_panic='StringBuilder changed while a for loop is reading the element it is in'
 for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" && fail "accepted (${mode:-default}): ${f}"
         grep -q 'error\[E0377\]' <<< "${out}" || { echo "${out}"; fail "no E0377 (${mode:-default}): ${f}"; }
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "${out}" | grep -v E0377)" ] ||
@@ -335,13 +341,13 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
     case "${name}" in
         for_element_by_*)
             grep -q '^ *//iron:borrow' "${f}" || fail "a change made by a callee needs the hint: ${f}"
-            # Without the hint a default build accepts it, or rejects it
+            # Without the hint a build without the checker accepts it, or rejects it
             # with E0377 alone: a view of a global that the function a call
             # runs changes is an error of every build (#2840).
             if ! (cd "${work}" && "${IRONC}" check "${name}.iron" > "${name}.log" 2>&1); then
                 grep -q 'error\[E0377\]' "${work}/${name}.log" &&
                     [ -z "$(grep -o 'error\[E[0-9]*\]' "${work}/${name}.log" | grep -v E0377)" ] ||
-                    { cat "${work}/${name}.log"; fail "rejected in the default mode without the hint: ${f}"; }
+                    { cat "${work}/${name}.log"; fail "rejected without the checker without the hint: ${f}"; }
                 called_every=$((called_every + 1))
             fi
             (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
@@ -350,7 +356,7 @@ for f in "${TESTS}"/compile_fail/borrow/for_element_*.iron; do
         *)
             grep -q '^ *//iron:borrow' "${f}" && fail "an error on every build needs no hint: ${f}"
             (cd "${work}" && "${IRONC}" build "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) &&
-                fail "builds in the default mode: ${f}"
+                fail "builds without the checker: ${f}"
             (cd "${work}" && "${IRONC}" build --no-borrow-check "${name}.iron" -o "${name}.bin" > "${name}.log" 2>&1) ||
                 { cat "${work}/${name}.log"; fail "does not build with --no-borrow-check: ${f}"; }
             always=$((always + 1)) ;;
@@ -446,7 +452,7 @@ done
 [ "${stopped}" -eq 17 ] || fail "${stopped} fixtures stopped at the pin, expected 17"
 [ "${unkept}" -eq 1 ] || fail "${unkept} fixtures not kept, expected 1"
 [ "${left}" -eq 2 ] || fail "${left} fixtures stopped at the pin of a view whose element left, expected 2"
-[ "${builder}" -eq 20 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 20"
+[ "${builder}" -eq 21 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 21"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \
@@ -462,10 +468,11 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
             for_round_parked_under_arm for_round_parked_whole \
             for_view_param_route_near_misses for_view_element_route_near_misses \
             for_loop_guard_near_misses \
-            for_loop_guard_value_parameter for_array_lent_nocopy_near_misses; do
+            for_loop_guard_value_parameter for_array_lent_nocopy_near_misses \
+            for_view_lent_nocopy_near_misses; do
     f="${TESTS}/integration/borrow_accept/${near}.iron"
     [ -f "${f}" ] || fail "missing fixture: ${f}"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
     for flavor in "" "--release"; do
@@ -481,12 +488,12 @@ for near in for_element_near_misses for_view_near_misses for_route_near_misses \
     done
 done
 
-# A fixture of the default build whose view is of a part of a global that
+# A fixture of the unchecked build whose view is of a part of a global that
 # code which is called changes is rejected there with E0377 alone (#2840,
 # an error of every build); --no-borrow-check builds it.
 every=0
 every_build() {
-    [ -z "$3" ] && grep -q '^-- Default build only' "$2" && grep -q 'error\[E0377\]' <<< "$1" &&
+    [ "$3" = "--borrow-check=off" ] && grep -q '^-- Default build only' "$2" && grep -q 'error\[E0377\]' <<< "$1" &&
         [ -z "$(grep -o 'error\[E[0-9]*\]' <<< "$1" | grep -v E0377)" ] ||
         { echo "$1"; fail "rejected (${3:-default}): $2"; }
     every=$((every + 1))
@@ -498,10 +505,10 @@ for f in "${TESTS}"/integration/borrow_for_element_stops/*.iron; do
     name="stop_$(basename "${f}" .iron)"
     message="$(sed -n 's/^-- Panic: //p' "${f}")"
     [ -n "${message}" ] || message='list changed while a pointer to one of its elements is in use'
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
-        # A fixture that says so is for the default build: the checker has
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
+        # A fixture that says so is for the unchecked build: the checker has
         # a rule for it.
-        [ -n "${mode}" ] && grep -q '^-- Default build only' "${f}" && continue
+        [ "${mode}" != "--borrow-check=off" ] && grep -q '^-- Default build only' "${f}" && continue
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || every_build "${out}" "${f}" "${mode}"
     done
     for flavor in "" "--release"; do
@@ -524,8 +531,8 @@ for f in "${TESTS}"/integration/borrow_for_element_drops/*.iron; do
     name="drop_$(basename "${f}" .iron)"
     message="$(sed -n 's/^-- Panic: //p' "${f}")"
     [ -n "${message}" ] || message='an element that a for loop is reading was released'
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
-        [ -n "${mode}" ] && grep -q '^-- Default build only' "${f}" && continue
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
+        [ "${mode}" != "--borrow-check=off" ] && grep -q '^-- Default build only' "${f}" && continue
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || every_build "${out}" "${f}" "${mode}"
     done
     for flavor in "" "--release"; do
