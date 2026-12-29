@@ -1398,7 +1398,7 @@ check still catches it. The gaps are listed below and in the manual
 | `tests/integration/stub_private_types.sh` | the private types a stub declares (#1430): which, without `pub`, deterministic, `E0320` and `E0201` in a consumer as with the library's source vendored, and the drop stamp above a private object read under strict |
 | `tests/integration/stub_changes.sh` | `//iron:changes` (#1635): what the stub states for each kind of change, and 53 consumers with the same verdict against the stub and against the library's source in default, `on` and `strict` mode; among them the instance of a generic library type whose method a generic function of the library calls or that has a `drop` block, the copy of a default method, and the block of a private type behind an interface or a function value; a method only the library calls is read by `ironc check`; a stub without the lines, with one taken out, stated twice, unreadable or with an item cut short rejects; a verdict in the borrow cache does not outlive a block's line; `//iron:changes` in a program is `E0382` |
 | `tests/integration/stub_clashes/` (`test_stub_clashes`, `test_stub_clashes_split`) | `//iron:clashes` (#1770): what a library function holds, calls and changes, with one verdict against the stub and against the library's source |
-| `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; a stub of format 15; a verdict in the cache |
+| `tests/integration/stub_closure_matrix.py` (`test_stub_closure_matrix`) | what a closure made inside a library reaches (#3712): 600 programs, by the value captured, the way it leaves the library and its use beside a task, with one verdict against the stub and against the source with the checker off, `on` and `strict`; every use that races is refused and every other accepted. Seven more with state the closure keeps, a lock on one side, and functions a library keeps; 7 with a type of the name of a private one of the library, which also run; 8 with two libraries; a stub of format 15; a verdict in the cache |
 | `tests/integration/stub_runs.sh` | a library function that runs the function it is given (#1723): the `calls(f)` the stub states, and 25 consumers (a lambda or a named function that changes the list of a running loop, given to a library function that calls it, hands it on, calls it on one path, calls and keeps it, hands it to an interface, to a library method, to a function of the program that hands it to the library) with the same verdict against the stub and against the source in default, `on` and `strict` mode; kept and not called, never used, read only, after the loop, another list are accepted |
 | `tests/compile_fail/borrow/structural_for_val_*`, `structural_callee_for_val_*`, `structural_callee_for_wrapped_parameter`, `structural_for_named_function_in_callee`, `thread_val_*`, `thread_named_function_argument`; `borrow_accept/review_function_value_near_misses`, `thread_function_value_near_misses` | a function value the code can see (#1763): the reduced programs of each shape, rejected in the three modes, and the near misses, which run to their end (the thread one under the thread sanitizer) |
 | `tests/compile_fail/borrow/thread_promise_*` (19), `tests/integration/thread_promise/reject_*` (2), `tests/integration/thread_promise.sh` (`test_thread_promise`); `borrow_accept/thread_promise_near_misses`; `thread_fuzz.py --promised` | what a `threadsafe func` does (#2175): each place a named function or a lambda is made one, rejected with one `E0380` in the three modes (the two whose value is made in unmarked code: with the checker on), and the 17 of them that a second thread runs report a data race under the thread sanitizer when built with the rule off; the same places with functions that use an atomic, a `Mutex`, a channel or a global nobody writes, accepted and clean under the thread sanitizer; the generated programs against the model |
@@ -4348,10 +4348,12 @@ states three things (borrow format 16, `borrow_stub.h`).
   is a `var` parameter, a `heap` value has `heap` in its name, and a global
   the body names counts, as it does for a lambda in view. The consumer's front
   end resolves the types, and both tables read the function as they read a
-  lambda (`iron_borrow_stub_closure`). The private types it names are declared
-  in the stub like any other (#1430).
-- **What a private global holds**: `func __iron_changes_held_kept(_0:
-  [func(Int) -> Void])` for each private global whose type holds a function.
+  lambda (`iron_borrow_stub_closure`). A library built on another writes the
+  closures of the instances it makes of the other's templates; the rest are in
+  the stub of the library below, which the program has too (#3074).
+- **What a private global holds**: `func __iron_changes_held_svc_0(_kept:
+  [func(Int) -> Void])` for each private global whose type holds a function,
+  here `kept`.
   A function of the library that runs what it does not name and reads the
   global runs one of those (`private_global_reach`).
 - **Where a handle goes** needs no line of its own. A summary says that a
@@ -4359,15 +4361,29 @@ states three things (borrow format 16, `borrow_stub.h`).
   makes captured it. When a closure of the library captures anything that
   holds a handle, a call that is given one is judged by the types of its
   result and its arguments, as a call of a function in view is
-  (`library_closure_keeps` in `borrow_loans.c`).
+  (`library_closure_keeps` in `borrow_loans.c`). The closure may be one of
+  another library, which made it for this one.
 
-A closure whose types a consumer cannot name is a function without
-parameters. That, and a stub of an older format that names a function type,
+The lines are written last, when every other declaration of the stub is chosen
+(`Iron_StubBorrow.late` in `printer.h`). A private type that only they name is
+declared as `__iron_changes_own_3_svc_Node`: under its own name it would clash
+with a `Node` of the program or of another library (`E0201`) for no reason a
+user could see. An error names it `Node`. A type the stub declares for another
+reason keeps its name, so a type has one name in a stub.
+
+A capture whose type cannot be written and that shares nothing is written as
+an `Int`. A closure with any other type a consumer cannot name is a function
+without parameters. That, and a stub of an older format that names a function type,
 make a function value reach every object of the program.
 
 `tests/integration/stub_closure_matrix.py` compares the verdict through the
 stub with the one with the library's source for 15 kinds of captured value,
-10 ways out of the library and 4 uses beside a task.
+10 ways out of the library and 4 uses beside a task. It also holds the programs
+that share a type's name with the library, and those with two libraries.
+
+Not seen yet: what a private global that holds a handle and no function reaches
+(#3855), and a function value that reaches a global's object through a function
+it calls by name (#3856, the same with the library's source).
 
 ### What the turns of a parallel `for` do to globals, in every build (#2325)
 
