@@ -288,6 +288,56 @@ for start in field guarded foreign; do
     "${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "turns and globals (${start}): rejected after the edit was undone"; }
 done
 
+# ── A global list gets another name (#3284) ────────────────────────────────
+# `refill` has a parallel `for` whose turns write their own elements of `G`,
+# which is right as long as no task can have the list under another name.
+# Neither `refill` nor what it calls is edited: `other`, which it never
+# meets, begins to lend the list to a function that runs `refill` beside a
+# task.
+owned_with() {   # $1: what `other` does
+    cat > src/main.iron <<IRON
+var G: [Int] = [0, 0, 0, 0]
+
+//iron:borrow
+func refill() {
+    for i in range(4) parallel {
+        G[i] = i
+    }
+}
+
+func show(xs: [Int]) {
+    println("{xs[0]}")
+}
+
+func beside(xs: [Int]) {
+    val t = spawn("reader") {
+        println("{xs[0]}")
+        return 0
+    }
+    refill()
+    await t
+}
+
+func other() {
+    $1
+}
+
+func main() {
+    refill()
+    other()
+}
+IRON
+}
+owned_with "show(G)"
+"${IRON}" check > first.txt 2>&1 || { cat first.txt; fail "own element of a global: the first program was rejected"; }
+owned_with "beside(G)"
+"${IRON}" check --no-borrow-cache > plain.txt 2>&1 && fail "own element of a global: uncached, accepted"
+grep -q 'E0380' plain.txt || { cat plain.txt; fail "own element of a global: uncached, no E0380"; }
+"${IRON}" check > warm.txt 2>&1 && fail "own element of a global: a warm cache accepted the edit"
+cmp -s plain.txt warm.txt || { diff plain.txt warm.txt | head -20; fail "own element of a global: warm and uncached differ"; }
+owned_with "show(G)"
+"${IRON}" check > again.txt 2>&1 || { cat again.txt; fail "own element of a global: rejected after the edit was undone"; }
+
 # ── A function that is only given changes what it does (#2666) ────────────
 # `main`, the function that calls its parameter and the method that holds
 # the view are not edited: `touch` is, and it is given as a value, to a

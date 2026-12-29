@@ -1127,6 +1127,52 @@ typedef int stbtt__test_oversample_pow2[(STBTT_MAX_OVERSAMPLE & (STBTT_MAX_OVERS
 
 //////////////////////////////////////////////////////////////////////////
 //
+// Iron: the bytes a font may be read from. The library is given no size and
+// follows the offsets of a file wherever they point; here every read of the
+// file goes through stbtt__at(). One outside the font reads zeros and marks
+// the font as broken, which the caller asks for with stbtt__is_broken()
+// after it is done and before it uses what it got. The same mark is set for
+// content no font has: glyphs made of themselves, sizes that leave int.
+//
+// The state is of the thread: a caller names the font, reads it, and ends.
+
+#define STBTT__MAX_COMPONENTS  4096      // parts of one glyph, those of its parts included
+#define STBTT__MAX_DEPTH       64        // parts of parts
+#define STBTT__MAX_VERTICES    0x40000   // maxp counts the points of a glyph in 16 bits, at most 3 vertices each
+#define STBTT__MAX_OPERATORS   0x100000  // numbers and operators of one Type 2 charstring, with its subroutines
+#define STBTT__MAX_POINTS      0x1000000 // points of the lines a glyph is flattened to
+
+static _Thread_local struct {
+   const stbtt_uint8 *data;
+   size_t size;
+   int broken;
+   int depth, components;
+} stbtt__font;
+
+static void stbtt__begin(const unsigned char *data, int size)
+{
+   stbtt__font.data = data;
+   stbtt__font.size = size > 0 ? (size_t) size : 0;
+   stbtt__font.broken = 0;
+   stbtt__font.depth = stbtt__font.components = 0;
+}
+
+static int stbtt__is_broken(void)
+{
+   return stbtt__font.broken;
+}
+
+static stbtt_uint8 *stbtt__at(const stbtt_uint8 *p, size_t n)
+{
+   static const stbtt_uint8 zeros[8] = { 0 };
+   size_t offset = (size_t) p - (size_t) stbtt__font.data;
+   if (offset <= stbtt__font.size && n <= stbtt__font.size - offset) return (stbtt_uint8 *) p;
+   stbtt__font.broken = 1;
+   return (stbtt_uint8 *) zeros;
+}
+
+//////////////////////////////////////////////////////////////////////////
+//
 // stbtt__buf helpers to parse data from file
 //
 
@@ -1152,7 +1198,8 @@ static void stbtt__buf_seek(stbtt__buf *b, int o)
 
 static void stbtt__buf_skip(stbtt__buf *b, int o)
 {
-   stbtt__buf_seek(b, b->cursor + o);
+   // Iron: a skip past the end that leaves int
+   stbtt__buf_seek(b, o > b->size - b->cursor ? b->size : b->cursor + o);
 }
 
 static stbtt_uint32 stbtt__buf_get(stbtt__buf *b, int n)
@@ -1181,7 +1228,7 @@ static stbtt__buf stbtt__new_buf(const void *p, size_t size)
 static stbtt__buf stbtt__buf_range(const stbtt__buf *b, int o, int s)
 {
    stbtt__buf r = stbtt__new_buf(NULL, 0);
-   if (o < 0 || s < 0 || o > b->size || s > b->size - o) return r;
+   if (b->data == NULL || o < 0 || s < 0 || o > b->size || s > b->size - o) return r;
    r.data = b->data + o;
    r.size = s;
    return r;
@@ -1268,6 +1315,8 @@ static stbtt__buf stbtt__cff_index_get(stbtt__buf b, int i)
    stbtt__buf_skip(&b, i*offsize);
    start = stbtt__buf_get(&b, offsize);
    end = stbtt__buf_get(&b, offsize);
+   // Iron: 32 bit offsets of the file, whose sum and difference can leave int
+   if (start < 0 || end < start || start > b.size) return stbtt__buf_range(&b, 0, 0);
    return stbtt__buf_range(&b, 2+(count+1)*offsize+start, end - start);
 }
 
@@ -1279,16 +1328,21 @@ static stbtt__buf stbtt__cff_index_get(stbtt__buf b, int i)
 // on platforms that don't allow misaligned reads, if we want to allow
 // truetype fonts that aren't padded to alignment, define ALLOW_UNALIGNED_TRUETYPE
 
-#define ttBYTE(p)     (* (stbtt_uint8 *) (p))
-#define ttCHAR(p)     (* (stbtt_int8 *) (p))
+// Iron: through stbtt__at(), and shifted as unsigned
+#define ttBYTE(p)     (* stbtt__at((stbtt_uint8 *) (p), 1))
+#define ttCHAR(p)     ((stbtt_int8) ttBYTE(p))
 #define ttFixed(p)    ttLONG(p)
 
-static stbtt_uint16 ttUSHORT(stbtt_uint8 *p) { return p[0]*256 + p[1]; }
-static stbtt_int16 ttSHORT(stbtt_uint8 *p)   { return p[0]*256 + p[1]; }
-static stbtt_uint32 ttULONG(stbtt_uint8 *p)  { return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
-static stbtt_int32 ttLONG(stbtt_uint8 *p)    { return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
+static stbtt_uint16 ttUSHORT(stbtt_uint8 *p) { p = stbtt__at(p, 2); return p[0]*256 + p[1]; }
+static stbtt_int16 ttSHORT(stbtt_uint8 *p)   { return (stbtt_int16) ttUSHORT(p); }
+static stbtt_uint32 ttULONG(stbtt_uint8 *p)  { p = stbtt__at(p, 4); return ((stbtt_uint32) p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
+static stbtt_int32 ttLONG(stbtt_uint8 *p)    { return (stbtt_int32) ttULONG(p); }
 
-#define stbtt_tag4(p,c0,c1,c2,c3) ((p)[0] == (c0) && (p)[1] == (c1) && (p)[2] == (c2) && (p)[3] == (c3))
+static int stbtt_tag4(stbtt_uint8 *p, int c0, int c1, int c2, int c3)
+{
+   p = stbtt__at(p, 4);
+   return p[0] == c0 && p[1] == c1 && p[2] == c2 && p[3] == c3;
+}
 #define stbtt_tag(p,str)           stbtt_tag4(p,str[0],str[1],str[2],str[3])
 
 static int stbtt__isfont(stbtt_uint8 *font)
@@ -1415,8 +1469,9 @@ static int stbtt_InitFont_internal(stbtt_fontinfo *info, unsigned char *data, in
       info->fontdicts = stbtt__new_buf(NULL, 0);
       info->fdselect = stbtt__new_buf(NULL, 0);
 
-      // @TODO this should use size from table (not 512MB)
-      info->cff = stbtt__new_buf(data+cff, 512*1024*1024);
+      // Iron: up to the end of the file (it was 512MB)
+      if (cff >= stbtt__font.size) return 0;
+      info->cff = stbtt__new_buf(data+cff, stbtt__font.size - cff);
       b = info->cff;
 
       // read the header
@@ -1565,14 +1620,14 @@ STBTT_DEF int stbtt_FindGlyphIndex(const stbtt_fontinfo *info, int unicode_codep
       // Binary search the right group.
       while (low < high) {
          stbtt_int32 mid = low + ((high-low) >> 1); // rounds down, so low <= mid < high
-         stbtt_uint32 start_char = ttULONG(data+index_map+16+mid*12);
-         stbtt_uint32 end_char = ttULONG(data+index_map+16+mid*12+4);
+         stbtt_uint32 start_char = ttULONG(data+index_map+16+(stbtt_uint32)mid*12);
+         stbtt_uint32 end_char = ttULONG(data+index_map+16+(stbtt_uint32)mid*12+4);
          if ((stbtt_uint32) unicode_codepoint < start_char)
             high = mid;
          else if ((stbtt_uint32) unicode_codepoint > end_char)
             low = mid+1;
          else {
-            stbtt_uint32 start_glyph = ttULONG(data+index_map+16+mid*12+8);
+            stbtt_uint32 start_glyph = ttULONG(data+index_map+16+(stbtt_uint32)mid*12+8);
             if (format == 12)
                return start_glyph + unicode_codepoint-start_char;
             else // format == 13
@@ -1655,6 +1710,14 @@ STBTT_DEF int stbtt_IsGlyphEmpty(const stbtt_fontinfo *info, int glyph_index)
    return numberOfContours == 0;
 }
 
+// Iron: the coordinates of a glyph are 16 bits, and a float does not have to fit int
+static int stbtt__coordinate(float value)
+{
+   if (value >= -32768.0f && value <= 32767.0f) return (int) value;
+   stbtt__font.broken = 1;
+   return 0;
+}
+
 static int stbtt__close_shape(stbtt_vertex *vertices, int num_vertices, int was_off, int start_off,
     stbtt_int32 sx, stbtt_int32 sy, stbtt_int32 scx, stbtt_int32 scy, stbtt_int32 cx, stbtt_int32 cy)
 {
@@ -1715,9 +1778,10 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
 
       for (i=0; i < n; ++i) {
          if (flagcount == 0) {
-            flags = *points++;
-            if (flags & 8)
-               flagcount = *points++;
+            flags = ttBYTE(points); ++points;
+            if (flags & 8) {
+               flagcount = ttBYTE(points); ++points;
+            }
          } else
             --flagcount;
          vertices[off+i].type = flags;
@@ -1728,11 +1792,11 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
       for (i=0; i < n; ++i) {
          flags = vertices[off+i].type;
          if (flags & 2) {
-            stbtt_int16 dx = *points++;
+            stbtt_int16 dx = ttBYTE(points); ++points;
             x += (flags & 16) ? dx : -dx; // ???
          } else {
             if (!(flags & 16)) {
-               x = x + (stbtt_int16) (points[0]*256 + points[1]);
+               x = x + ttSHORT(points);
                points += 2;
             }
          }
@@ -1744,11 +1808,11 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
       for (i=0; i < n; ++i) {
          flags = vertices[off+i].type;
          if (flags & 4) {
-            stbtt_int16 dy = *points++;
+            stbtt_int16 dy = ttBYTE(points); ++points;
             y += (flags & 32) ? dy : -dy; // ???
          } else {
             if (!(flags & 32)) {
-               y = y + (stbtt_int16) (points[0]*256 + points[1]);
+               y = y + ttSHORT(points);
                points += 2;
             }
          }
@@ -1774,7 +1838,10 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
                // where we can start, and we need to save some state for when we wraparound.
                scx = x;
                scy = y;
-               if (!(vertices[off+i+1].type & 1)) {
+               if (i+1 == n) { // Iron: the last point has none after it
+                  sx = x;
+                  sy = y;
+               } else if (!(vertices[off+i+1].type & 1)) {
                   // next point is also a curve point, so interpolate an on-point curve
                   sx = (x + (stbtt_int32) vertices[off+i+1].x) >> 1;
                   sy = (y + (stbtt_int32) vertices[off+i+1].y) >> 1;
@@ -1824,6 +1891,12 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
          flags = ttSHORT(comp); comp+=2;
          gidx = ttSHORT(comp); comp+=2;
 
+         // Iron: a glyph can name itself as its part, and parts of parts multiply
+         if (stbtt__font.broken || ++stbtt__font.components > STBTT__MAX_COMPONENTS) {
+            stbtt__font.broken = 1;
+            break;
+         }
+
          if (flags & 2) { // XY values
             if (flags & 1) { // shorts
                mtx[4] = ttSHORT(comp); comp+=2;
@@ -1863,13 +1936,18 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
                stbtt_vertex* v = &comp_verts[i];
                stbtt_vertex_type x,y;
                x=v->x; y=v->y;
-               v->x = (stbtt_vertex_type)(mtx[0]*x + mtx[2]*y + mtx[4]*m);
-               v->y = (stbtt_vertex_type)(mtx[1]*x + mtx[3]*y + mtx[5]*n);
+               v->x = (stbtt_vertex_type)stbtt__coordinate(mtx[0]*x + mtx[2]*y + mtx[4]*m);
+               v->y = (stbtt_vertex_type)stbtt__coordinate(mtx[1]*x + mtx[3]*y + mtx[5]*n);
                x=v->cx; y=v->cy;
-               v->cx = (stbtt_vertex_type)(mtx[0]*x + mtx[2]*y + mtx[4]*m);
-               v->cy = (stbtt_vertex_type)(mtx[1]*x + mtx[3]*y + mtx[5]*n);
+               v->cx = (stbtt_vertex_type)stbtt__coordinate(mtx[0]*x + mtx[2]*y + mtx[4]*m);
+               v->cy = (stbtt_vertex_type)stbtt__coordinate(mtx[1]*x + mtx[3]*y + mtx[5]*n);
             }
             // Append vertices.
+            if (num_vertices+comp_num_verts > STBTT__MAX_VERTICES) { // Iron
+               stbtt__font.broken = 1;
+               STBTT_free(comp_verts, info->userdata);
+               break;
+            }
             tmp = (stbtt_vertex*)STBTT_malloc((num_vertices+comp_num_verts)*sizeof(stbtt_vertex), info->userdata);
             if (!tmp) {
                if (vertices) STBTT_free(vertices, info->userdata);
@@ -1936,7 +2014,7 @@ static void stbtt__csctx_v(stbtt__csctx *c, stbtt_uint8 type, stbtt_int32 x, stb
 static void stbtt__csctx_close_shape(stbtt__csctx *ctx)
 {
    if (ctx->first_x != ctx->x || ctx->first_y != ctx->y)
-      stbtt__csctx_v(ctx, STBTT_vline, (int)ctx->first_x, (int)ctx->first_y, 0, 0, 0, 0);
+      stbtt__csctx_v(ctx, STBTT_vline, stbtt__coordinate(ctx->first_x), stbtt__coordinate(ctx->first_y), 0, 0, 0, 0);
 }
 
 static void stbtt__csctx_rmove_to(stbtt__csctx *ctx, float dx, float dy)
@@ -1944,14 +2022,14 @@ static void stbtt__csctx_rmove_to(stbtt__csctx *ctx, float dx, float dy)
    stbtt__csctx_close_shape(ctx);
    ctx->first_x = ctx->x = ctx->x + dx;
    ctx->first_y = ctx->y = ctx->y + dy;
-   stbtt__csctx_v(ctx, STBTT_vmove, (int)ctx->x, (int)ctx->y, 0, 0, 0, 0);
+   stbtt__csctx_v(ctx, STBTT_vmove, stbtt__coordinate(ctx->x), stbtt__coordinate(ctx->y), 0, 0, 0, 0);
 }
 
 static void stbtt__csctx_rline_to(stbtt__csctx *ctx, float dx, float dy)
 {
    ctx->x += dx;
    ctx->y += dy;
-   stbtt__csctx_v(ctx, STBTT_vline, (int)ctx->x, (int)ctx->y, 0, 0, 0, 0);
+   stbtt__csctx_v(ctx, STBTT_vline, stbtt__coordinate(ctx->x), stbtt__coordinate(ctx->y), 0, 0, 0, 0);
 }
 
 static void stbtt__csctx_rccurve_to(stbtt__csctx *ctx, float dx1, float dy1, float dx2, float dy2, float dx3, float dy3)
@@ -1962,7 +2040,7 @@ static void stbtt__csctx_rccurve_to(stbtt__csctx *ctx, float dx1, float dy1, flo
    float cy2 = cy1 + dy2;
    ctx->x = cx2 + dx3;
    ctx->y = cy2 + dy3;
-   stbtt__csctx_v(ctx, STBTT_vcubic, (int)ctx->x, (int)ctx->y, (int)cx1, (int)cy1, (int)cx2, (int)cy2);
+   stbtt__csctx_v(ctx, STBTT_vcubic, stbtt__coordinate(ctx->x), stbtt__coordinate(ctx->y), stbtt__coordinate(cx1), stbtt__coordinate(cy1), stbtt__coordinate(cx2), stbtt__coordinate(cy2));
 }
 
 static stbtt__buf stbtt__get_subr(stbtt__buf idx, int n)
@@ -2003,14 +2081,14 @@ static stbtt__buf stbtt__cid_get_glyph_subrs(const stbtt_fontinfo *info, int gly
          start = end;
       }
    }
-   if (fdselector == -1) stbtt__new_buf(NULL, 0);
+   if (fdselector == -1) return stbtt__new_buf(NULL, 0);
    return stbtt__get_subrs(info->cff, stbtt__cff_index_get(info->fontdicts, fdselector));
 }
 
 static int stbtt__run_charstring(const stbtt_fontinfo *info, int glyph_index, stbtt__csctx *c)
 {
    int in_header = 1, maskbits = 0, subr_stack_height = 0, sp = 0, v, i, b0;
-   int has_subrs = 0, clear_stack;
+   int has_subrs = 0, clear_stack, operators = 0;
    float s[48];
    stbtt__buf subr_stack[10], subrs = info->subrs, b;
    float f;
@@ -2022,6 +2100,10 @@ static int stbtt__run_charstring(const stbtt_fontinfo *info, int glyph_index, st
    while (b.cursor < b.size) {
       i = 0;
       clear_stack = 1;
+      if (++operators > STBTT__MAX_OPERATORS) { // Iron: subroutines multiply
+         stbtt__font.broken = 1;
+         return STBTT__CSERR("too long");
+      }
       b0 = stbtt__buf_get8(&b);
       switch (b0) {
       // @TODO implement hinting
@@ -2278,6 +2360,7 @@ static int stbtt__GetGlyphShapeT2(const stbtt_fontinfo *info, int glyph_index, s
          STBTT_assert(output_ctx.num_vertices == count_ctx.num_vertices);
          return output_ctx.num_vertices;
       }
+      STBTT_free(*pvertices, info->userdata); // Iron
    }
    *pvertices = NULL;
    return 0;
@@ -2296,10 +2379,27 @@ static int stbtt__GetGlyphInfoT2(const stbtt_fontinfo *info, int glyph_index, in
 
 STBTT_DEF int stbtt_GetGlyphShape(const stbtt_fontinfo *info, int glyph_index, stbtt_vertex **pvertices)
 {
+   int n;
+   *pvertices = NULL;
+   if (stbtt__font.depth == 0) stbtt__font.components = 0; // Iron: counted for each glyph with its parts
+   if (stbtt__font.depth >= STBTT__MAX_DEPTH) {
+      stbtt__font.broken = 1;
+      return 0;
+   }
+   stbtt__font.depth++;
    if (!info->cff.size)
-      return stbtt__GetGlyphShapeTT(info, glyph_index, pvertices);
+      n = stbtt__GetGlyphShapeTT(info, glyph_index, pvertices);
    else
-      return stbtt__GetGlyphShapeT2(info, glyph_index, pvertices);
+      n = stbtt__GetGlyphShapeT2(info, glyph_index, pvertices);
+   stbtt__font.depth--;
+   // Iron: a charstring can draw before its first move, and the rasterizers read the vertex before a line
+   if (n > 0 && (*pvertices)[0].type != STBTT_vmove) {
+      stbtt__font.broken = 1;
+      STBTT_free(*pvertices, info->userdata);
+      *pvertices = NULL;
+      n = 0;
+   }
+   return n;
 }
 
 STBTT_DEF void stbtt_GetGlyphHMetrics(const stbtt_fontinfo *info, int glyph_index, int *advanceWidth, int *leftSideBearing)
@@ -3641,13 +3741,14 @@ static stbtt__point *stbtt_FlattenCurves(stbtt_vertex *vertices, int num_verts, 
    // make two passes through the points so we don't need to realloc
    for (pass=0; pass < 2; ++pass) {
       float x=0,y=0;
+      if (num_points > STBTT__MAX_POINTS) { stbtt__font.broken = 1; goto error; } // Iron
       if (pass == 1) {
          points = (stbtt__point *) STBTT_malloc(num_points * sizeof(points[0]), userdata);
          if (points == NULL) goto error;
       }
       num_points = 0;
       n= -1;
-      for (i=0; i < num_verts; ++i) {
+      for (i=0; i < num_verts && num_points <= STBTT__MAX_POINTS; ++i) { // Iron
          switch (vertices[i].type) {
             case STBTT_vmove:
                // start the next contour
@@ -3710,6 +3811,16 @@ STBTT_DEF void stbtt_FreeBitmap(unsigned char *bitmap, void *userdata)
    STBTT_free(bitmap, userdata);
 }
 
+// Iron: whether the box of a glyph is one to allocate. A letter is about as large as the font; a box of the
+// file 64 times that in either direction is not a glyph, and its bytes are counted in int
+static int stbtt__box_fits(const stbtt_fontinfo *info, float scale, int w, int h)
+{
+   float limit = 64 * scale * (ttSHORT(info->data + info->hhea + 4) - ttSHORT(info->data + info->hhea + 6));
+   if (w >= 0 && h >= 0 && w <= limit && h <= limit && (h == 0 || w <= 0x7fffffff / h)) return 1;
+   stbtt__font.broken = 1;
+   return 0;
+}
+
 STBTT_DEF unsigned char *stbtt_GetGlyphBitmapSubpixel(const stbtt_fontinfo *info, float scale_x, float scale_y, float shift_x, float shift_y, int glyph, int *width, int *height, int *xoff, int *yoff)
 {
    int ix0,iy0,ix1,iy1;
@@ -3732,6 +3843,7 @@ STBTT_DEF unsigned char *stbtt_GetGlyphBitmapSubpixel(const stbtt_fontinfo *info
    gbm.w = (ix1 - ix0);
    gbm.h = (iy1 - iy0);
    gbm.pixels = NULL; // in case we error
+   if (!stbtt__box_fits(info, scale_y, gbm.w, gbm.h)) gbm.w = gbm.h = 0; // Iron
 
    if (width ) *width  = gbm.w;
    if (height) *height = gbm.h;
@@ -3741,6 +3853,7 @@ STBTT_DEF unsigned char *stbtt_GetGlyphBitmapSubpixel(const stbtt_fontinfo *info
    if (gbm.w && gbm.h) {
       gbm.pixels = (unsigned char *) STBTT_malloc(gbm.w * gbm.h, info->userdata);
       if (gbm.pixels) {
+         STBTT_memset(gbm.pixels, 0, gbm.w * gbm.h); // Iron: an outline that is refused draws nothing
          gbm.stride = gbm.w;
 
          stbtt_Rasterize(&gbm, 0.35f, vertices, num_verts, scale_x, scale_y, shift_x, shift_y, ix0, iy0, 1, info->userdata);
@@ -4587,6 +4700,8 @@ STBTT_DEF unsigned char * stbtt_GetGlyphSDF(const stbtt_fontinfo *info, float sc
    if (ix0 == ix1 || iy0 == iy1)
       return NULL;
 
+   if (!stbtt__box_fits(info, scale, ix1 - ix0, iy1 - iy0)) return NULL; // Iron
+
    ix0 -= padding;
    iy0 -= padding;
    ix1 += padding;
@@ -4610,7 +4725,7 @@ STBTT_DEF unsigned char * stbtt_GetGlyphSDF(const stbtt_fontinfo *info, float sc
       float *precompute;
       stbtt_vertex *verts;
       int num_verts = stbtt_GetGlyphShape(info, glyph, &verts);
-      data = (unsigned char *) STBTT_malloc(w * h, info->userdata);
+      data = (unsigned char *) STBTT_malloc((size_t) w * h, info->userdata); // Iron: with the padding
       precompute = (float *) STBTT_malloc(num_verts * sizeof(float), info->userdata);
 
       for (i=0,j=num_verts-1; i < num_verts; j=i++) {
