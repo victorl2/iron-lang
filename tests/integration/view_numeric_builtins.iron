@@ -82,13 +82,13 @@ object Copied {
     }
 }
 
-func copy(var copied: Copied, word: UInt64) {
+func copy_word(var copied: Copied, word: UInt64) {
     copied.bytes.push(UInt8(word & 255))
     copied.at += 8
 }
 
 func copy_bytes(data: Bytes, var copied: Copied) {
-    while copied.at < data.len() { copy(copied, word_at(data, copied.at)) }
+    while copied.at < data.len() { copy_word(copied, word_at(data, copied.at)) }
 }
 
 func larger(a: Int, b: Int) -> Int {
