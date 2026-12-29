@@ -2624,6 +2624,19 @@ if(NOT WIN32)
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
     endif()
+    # TaskGroup (#3348): requests to stop that race with the end of a task,
+    # as they are, under schedules and under the thread sanitizer; answers
+    # nobody reads under valgrind; panics, misuse and a wait that goes on.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_group
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/task_group.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_group PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "task_group OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -4863,6 +4876,12 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
     set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
 
+    # The manual can be cut into one file per section: unique numbers, no
+    # section without the one above it, every link with its target (#3248).
+    add_test(NAME manual_sections
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/split_manual.py --check)
+    set_tests_properties(manual_sections PROPERTIES LABELS "spec;docs" TIMEOUT 30)
+
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
     # the release tag (skipped without the tag), the tests of those checks, and
@@ -5128,6 +5147,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_select_kth PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "select_kth OK")
+        # The reductions, the solve and the random streams of math against an
+        # implementation in Python, to the bit, with 1, 2 and 4 threads; and
+        # MRG32k3a as a compatibility fixture (#3271).
+        add_test(NAME test_reproducible
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/reproducible.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_reproducible PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "reproducible OK")
         # Float as text: negative zero keeps its sign, the text of every
         # Float reads back as the same value, to_fixed prints a fixed number
         # of decimals and panics with the Iron line for a negative one (#1820).
