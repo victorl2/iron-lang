@@ -1904,7 +1904,8 @@ released), the program stops with
 the call would go on with the bytes of another value. What the call
 changes inside the implementor does not stop it. A `readonly` method and
 a parameter that is not `var` are given the value the test found, which
-is kept for the call (6.8).
+is kept for the call (6.8). With `borrow_check = "strict"` such a program
+is refused when it is checked (6.9.10).
 <!-- /unreleased -->
 
 The test narrows a binding only while nothing the block cannot see can
@@ -10137,6 +10138,30 @@ function's first failure:
 error[E0381]: `bad_read` is not verified, and this function is checked as strict
 ```
 
+<!-- unreleased -->
+A call that uses a part of an interface value where it is (3.9) stops the
+program when code it runs replaces that value. Where the borrow checker
+sees that it does, the call is an error (`E0377`, 6.9.7). Where it can show
+neither that nor the opposite, because the call runs a function value or
+writes the same field of an object that may be this one, `"on"` accepts the
+call, the function around it is not fully verified, and `"strict"` reports
+it:
+
+```text
+error[E0381]: this call uses `self.shape.e`, a part of the interface value `self.shape`, and may run code that replaces `self.shape`
+```
+
+Make the call on a copy of the implementor in a local `var` and assign the
+interface value from it, or run the function value after the call. A method that runs a function its caller
+gives it is not reported itself: the caller is, unless the function it gives
+is known and leaves the value alone. This is the one `E0381` that is about
+the function's own body, so `//iron:noborrow` on the function takes it away.
+
+One stop is left to the run-time check: a `drop` block that calls a function
+value whose captured variable is already gone passes, and the program stops
+with `destructor panicked` (6.4).
+<!-- /unreleased -->
+
 One mistake is reported once. A function that fails where the checker is
 enforced has its own error, and its callers get none for it; and when a
 strict function is reported, the strict functions that call it are not. So
@@ -16357,7 +16382,7 @@ codes cited in this manual:
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
 | E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var`<!-- unreleased -->, or a value lent under another name,<!-- /unreleased --> is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
-| E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
+| E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced<!-- unreleased -->, or uses a part of an interface value and may run code that replaces the value (6.9.10)<!-- /unreleased --> |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
 | E0383 | pointee access or arithmetic on an opaque unchecked pointer |
 | E0388 | `Void` outside a result type (of a function or of a task, `Task[Void]`), `*unchecked Void` and a type argument of an enum; a call or an `await` that gives nothing, used as a value (2.1.1) |

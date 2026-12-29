@@ -34,7 +34,10 @@ summary, and nothing about foreign or vouched code. *Fully verified*
 rules on every build) adds that no Iron function reachable through calls is
 unverified; `strict` reports the first call out of strict code that breaks
 it (`E0381`). `E0381` is emitted directly, not through the door of I2: it
-is never cached and does not change the caller's stamp. Calls the compiler
+is never cached and does not change the caller's stamp. One `E0381` is
+different, a call on a part of an interface value that may replace the value
+(#3447, "A call on a part of an interface value that may replace the value"
+below). Calls the compiler
 inserts are edges too. `to_string()` of an interpolation and a deferred
 call are nodes of the tree. `drop`, `copy`, and `hash` and `equals` of a
 Map or Set key have no node: a unit gets one edge to each such block of
@@ -5354,12 +5357,55 @@ another place, nothing, after the call) by the layout: 1246 programs, 616
 that stop after printing "before" with no memory error and 630 that print
 the computed number with no error and no leak. `narrowed_pin_memcheck.sh`
 (`test_narrowed_pin_memcheck`): `narrowed_pin/stopped_*` (the forms of
-the issue, in the default build, the release build and with
-`--borrow-check=strict`, where two are `E0377`), `kept_values` (what the
+the issue, in the default build and the release build; refused with
+`--borrow-check=strict`), `kept_values` (what the
 callee changes inside the implementor, a call under a call, 80 calls
 deep, 200 calls in a row and then the place replaced: every pin was let
 go), `cost.iron` (`quiet_*`: a callee that writes numbers, a reader, a
 local; `pinned_*`).
+
+**A call on a part of an interface value that may replace the value
+(#3447).** The pin above stops every such program, in every build: it is not
+one of the checks `--elide-checks` may drop (`elide_checks.c` never clears
+`pin_narrow_mask`). The checker did not announce the stop: `hold_of()` holds
+an operand given by address only when a step of its place may move
+(`path.unstable`), and an interface value does not move, it is replaced. So
+strict called a program fully verified that then stopped.
+
+`mark_narrowed` in `borrow_operands.c` marks a hold whose place goes through
+a narrowed interface value, for an operand given by address and for one given
+by value that is read in place (`lent_in_place`: it owns a list, a map or a
+set). `narrowed_change` compares what the call changes with the place:
+
+| What the callee's list says | Verdict |
+|---|---|
+| a write of the interface value or of what holds it, both places rooted at the same variable, `self` of the running function included | `E0377`, `on` and `strict` |
+| the same field of an object of the type that is rooted elsewhere; a value that may hold the object; a function value; a list that is "anything" | not shown: `E0381` under `strict`, accepted under `on` |
+| the callee's own function parameter | nothing here; the `lends` entry of the summary tells the callers, whose known function is compared as above |
+| a function value, run while the callee lends a place its list does not name (`lends(N)any`: deeper than `IRON_OPERAND_STEPS`, more than `LENDS_MAX` of them, or a stub that does not say): `Hold.unnamed` | not shown, as above |
+| a write inside the implementor, of a number, of a type that cannot hold the value | nothing |
+
+The second row is not an error under `on` because a method that runs a
+handler, or that changes another object of its type, is right far more often
+than not. It is reported through `iron_borrow_call_unproved`: a violation
+with the code `E0381` that `emit` drops unless the function's mode is
+strict. It does not change the stamp. It sets `Iron_BorrowFunc.unproved`,
+which `borrow_reach.c` reads as "not fully verified", for the function and
+for every one that reaches it, for the ` full` of a stub, and for the
+functions whose run-time checks may go. It is kept and replayed with the
+result of the function, unlike the other `E0381`.
+
+A function that is on its way with the interface value as a whole
+(`self.shape.area()` through the interface) is not covered: it is the row
+"An interface variable replaced during one of its methods" of "What closing
+the remaining gaps would take".
+
+`narrowed_iface_pin_matrix.py` asks strict about each of its programs: every
+one that stops is refused, with `E0377` or `E0381`, and every one whose call
+replaces nothing is accepted. `borrow_strict/replaced_*` are the forms by
+hand, `accept_interface_part` what strict goes on accepting, and
+`compile_fail/borrow/operand_part_of_interface_given_function` the function
+given by a caller.
 
 **A pointer to an element of a bounded vector that is kept (#2848).** The
 pin above holds an element for a call that is running. A pointer kept in
@@ -19359,7 +19405,7 @@ The table includes missed diagnostics and rejections of correct programs.
 | The always-on view check (E0370) | a global list or String changed by a function the code calls by name, or by a chain of them, while a view of it is live: the check follows direct changes, `var` arguments, lambdas at the call and the block of a task at its `spawn` (#2843) only. A function's summary says `globals(w: g)` as a "may" fact, and E0370 is on every build: reporting it would reject correct programs that compile today. B3 holds the view until it is last read and reports the call as E0377 (#2228, "A view is held until it is last read"); for a view of a global, of a part of one or of a local that a closure shares that is an error of every build (#2840, "A view a callee reaches without being given it"), for any other view an error with the checker, and a default build accepts it with nothing to stop the program at run time. A change made through an interface method, a function value read out of storage or a function given beside the view is followed since #2376 ("A view against an interface, a stored function value and a function given beside it"). A function value whose function holds the view while it runs a function it is given is followed since #2570 ("A function given to a function value"). Not followed with the checker either: a callee without a body, a `shared` handle a callee reads out of a field of what it was given (`tests/integration/borrow_view_read_gaps/`) |
 | B4 | field-specific results of opaque multi-field constructors and callees; individual origins in a list with mixed elements or unknown mutations; a lambda that stores its own parameter in a global, unless it is held by a `val`, or by a `var` that is never assigned, and called by that name, or the callee proves the direct short-lived argument described below |
 | B7 | a second holder of a strong handle reached through storage or with uncertain identity; a global written through a pointer to it that was stored first (a write is recorded for a method on the global whose summary says `restructures(self)`, `x>self` or `writes(self)`, and for `f(global)` with `writes(a)`); a read through a callee whose summary says `globals(r)` without names (only a declaration in the program can say so: the standard library names its globals, and a stub repeats what the library declared); a write through a handle read out of a global, by a function given it or through a copy of it (`touch(g)`, `val c = g; c.v = 1`): it is a write of nothing the rule follows, so a task and another thread that both do it are accepted (#1731; `1731_global_handle_argument` in `thread_fuzz.py`); state a C library shares between its callers without a lock and without a main-thread rule (raylib's random generator: a lone task that uses it is correct, so only `main-thread` functions are reported); a function value a task calls whose function the task cannot see: a parameter of the function around the task, an element of a list of functions or a `var` declared before it, the result of a call whose callee names no function (a function the task names, and a `val` around it bound to a named function or a lambda, are followed, #1763): the globals it touches are not the task's, so a race through it is accepted; stores to undeclared fields and conversions to undeclared interfaces carry no thread-safety promise |
-| reach | a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
+| reach | what a `drop` block does at the end of a value or of the program: one that calls a function value whose captured variable is gone is fully verified and stops with "destructor panicked" (`ending_place/programs/stops_function_called_at_end`, `stops_captured_called_after_end`, `stops_captured_field_called_after_end`; manual 6.9.10); a type of a library stub of format 1: nothing states what its blocks reach, so strict reports any value that holds it (`collect_stub_blocks` in `borrow_reach.c`). In formats 2 through 6 the stamp of `drop` and `copy` is the join over the library's types the object holds in fields (`type_blocks` in `borrow_stub.c`), which over-counts. Inserted calls of types whose source is in the build are followed by type, which over-counts |
 
 ## What closing the remaining gaps would take
 

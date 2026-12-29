@@ -235,6 +235,8 @@ static void emit(const Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *di
                  const Iron_BorrowViolation *v) {
     if (fn->enforcement.vouched) return;
     if (fn->enforcement.mode == IRON_BORROW_OFF && (!v->always || iron_borrow_config_waived())) return;
+    /* (iron_borrow_call_unproved) */
+    if (v->code == IRON_ERR_BORROW_STRICT_CALL && fn->enforcement.mode != IRON_BORROW_STRICT) return;
     Iron_DiagLevel level = v->code == IRON_WARN_BORROW_EMPTY_LIST ? IRON_DIAG_WARNING : IRON_DIAG_ERROR;
     /* B3 in the body of a lambda that was read with its arguments in the
      * place of its parameters (#2677): the step that says where it runs and
@@ -571,7 +573,14 @@ static void violation(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *dia
     /* Kept for the end of the pass when the pass is running; if it cannot
      * be kept it is reported now, and the function is not cached. */
     bool kept = fn->log && log_add(fn->log, arena, &v);
-    if (code != IRON_WARN_BORROW_EMPTY_LIST) account(fn, arena, code, span, message);
+    if (code == IRON_ERR_BORROW_STRICT_CALL) {
+        if (!fn->unproved) {
+            fn->unproved = message ? iron_arena_strdup(arena, message, strlen(message)) : "";
+            fn->unproved_span = span;
+        }
+    } else if (code != IRON_WARN_BORROW_EMPTY_LIST) {
+        account(fn, arena, code, span, message);
+    }
     if (!kept) emit(fn, arena, diags, &v);
 }
 
@@ -589,6 +598,14 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   const char *related_label, const char *hint) {
     violation(fn, arena, diags, code, span, message, label, related_span, related_label, hint,
               true);
+}
+
+void iron_borrow_call_unproved(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                               Iron_Span span, const char *message, const char *label,
+                               const char *hint) {
+    Iron_Span none = { 0 };
+    violation(fn, arena, diags, IRON_ERR_BORROW_STRICT_CALL, span, message, label, none, NULL, hint,
+              false);
 }
 
 /* ── Report ──────────────────────────────────────────────────────────────── */

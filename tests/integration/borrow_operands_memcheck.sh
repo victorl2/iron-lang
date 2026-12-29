@@ -420,6 +420,10 @@ GUARDED='operand_callee_drop_block'
 # put them there. The rejected fixtures that end so with the checker off.
 CHANGED_MESSAGE='^iron: collection changed while its elements were ending'
 CHANGED='operand_clear_runs_drop'
+# The stop of an interface value that is replaced while a call uses a part
+# of it (#2849, #3447; narrowed_pin_memcheck.sh has the forms of it).
+NARROWED_MESSAGE='an interface value was replaced while a call that uses its implementor is running'
+NARROWED='operand_part_of_interface_given_function'
 stopped_by_message() {
     [ "${rc}" -eq 134 ] && grep -q "$2" "${work}/$1.vg" && no_memory_error "$1"
 }
@@ -435,6 +439,7 @@ kept=0
 pinned=0
 guarded=0
 changed_stops=0
+narrowed_stops=0
 lent_list_stops=0
 unkept=0
 if in_group rejected; then
@@ -474,6 +479,11 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
             cat "${work}/${name}.vg"; fail "stopped where a collection is changed by its own elements, and not expected to: ${f}" ;;
         esac
         changed_stops=$((changed_stops + 1))
+    elif stopped_by_message "${name}" "${NARROWED_MESSAGE}"; then
+        case " ${NARROWED} " in *" ${name} "*) ;; *)
+            cat "${work}/${name}.vg"; fail "stopped where an interface value is replaced, and not expected to: ${f}" ;;
+        esac
+        narrowed_stops=$((narrowed_stops + 1))
     else
         { [ "${rc}" -eq 0 ] && no_memory_error "${name}"; } ||
             { cat "${work}/${name}.vg"; fail "memory error or failure with the checker off (exit ${rc}): ${f}"; }
@@ -482,6 +492,8 @@ for f in "${TESTS}"/compile_fail/borrow/operand_*.iron; do
     rejected=$((rejected + 1))
 done
 [ "${rejected}" -ge 30 ] || fail "only ${rejected} rejected fixtures found"
+[ "${narrowed_stops}" -eq "$(wc -w <<< "${NARROWED}")" ] ||
+    fail "${narrowed_stops} fixtures stopped where an interface value is replaced, expected: ${NARROWED}"
 [ "${guarded}" -eq "$(wc -w <<< "${GUARDED}")" ] ||
     fail "${guarded} fixtures stopped by the guard of a lent value, expected: ${GUARDED}"
 [ "${lent_list_stops}" -eq "$(wc -w <<< "${LENT_LIST_REJECTED}")" ] ||
