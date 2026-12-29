@@ -69,6 +69,7 @@
 #include "lexer/lexer.h"
 #include "analyzer/borrow_receiver.h"
 #include "analyzer/borrow_handles.h"
+#include "analyzer/borrow_turn_run.h"
 #include "vendor/stb_ds.h"
 
 #include <stdio.h>
@@ -6249,6 +6250,34 @@ static void turn_read(Ctx *c, Iron_Node *loop, TurnPass *tp) {
     c->turn = NULL;
 }
 
+/* Two turns that surely write one place of a global, found by following the
+ * first turns with the values they have (#3818, borrow_turn_run.c). Each is
+ * followed up to the first lock, so none orders what is found: this is said
+ * of a loop that is left to the checked modes as well. */
+static void turn_clashes(Ctx *c, Iron_Node *loop) {
+    Iron_TurnClash *found = NULL;
+    iron_borrow_turn_run(c->summaries, (const Iron_ForStmt *)loop, c->arena, &found);
+    char who[160], name[200], act[240], msg[900];
+    task_name(loop, who, sizeof(who));
+    for (ptrdiff_t i = 0; i < arrlen(found); i++) {
+        const Iron_TurnClash *x = &found[i];
+        const Iron_Node *key = global_key(x->global, x->name);
+        if (hmgeti(c->turn_reported, key) >= 0) continue;
+        hmput(c->turn_reported, key, 1);
+        hmput(c->reported, key, 1);
+        if (x->callee->kind == IRON_NODE_LAMBDA) snprintf(act, sizeof(act), "calls a closure");
+        else snprintf(act, sizeof(act), "calls `%s`", callee_label(x->callee, name, sizeof(name)));
+        snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s` without a lock: turns %lld and %lld both write `%s`",
+                 who, act, x->name, x->first, x->second, x->place);
+        Iron_Span none;
+        memset(&none, 0, sizeof(none));
+        iron_borrow_violation_always(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, x->call->span,
+                                     iron_arena_strdup(c->arena, msg, strlen(msg)), "called here", none, NULL,
+                                     "give each turn an object of its own, or keep it in a `Mutex` or an atomic");
+    }
+    arrfree(found);
+}
+
 static void turn_globals(Ctx *c, Iron_Node *loop) {
     const Iron_ForStmt *f = (const Iron_ForStmt *)loop;
     if (!f->body || c->turn) return;
@@ -6282,6 +6311,7 @@ static void turn_globals(Ctx *c, Iron_Node *loop) {
     arrfree(tp.found);
     hmfree(tp.own);
     iron_arena_free(&scratch);
+    turn_clashes(c, loop);
 }
 
 /* ── The turn's own element of a global (#3284) ──────────────────────────── */
