@@ -2539,6 +2539,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # min, max, clamp and abs of Ints are no calls (#3521).
+    if(NOT WIN32)
+        add_test(NAME test_int_builtins_inline
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/int_builtins_inline.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_int_builtins_inline PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "int_builtins_inline OK")
+    endif()
     # A task that is still running when main returns uses the globals and
     # the runtime's worker pools until the process ends (#1929, #2049):
     # the programs of the issues run several times under valgrind, where
@@ -2552,6 +2559,17 @@ if(NOT WIN32)
             LABELS "integration" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "tasks_at_exit_memcheck (OK|SKIPPED)")
     endif()
+    # Loops whose index leaves the list or view stop in every build: the
+    # bounds check elimination keeps the check (#3531).
+    if(NOT WIN32)
+        add_test(
+            NAME test_bounds_kept
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounds_kept.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_bounds_kept PROPERTIES
+            LABELS "integration" TIMEOUT 1800
+            PASS_REGULAR_EXPRESSION "bounds_kept OK")
+    endif()
     # The end of a task handle waits for the task (#3296): the shapes that
     # wait for ever, a panic and OS.exit under a live handle, and the
     # fixtures under valgrind and the thread sanitizer.
@@ -2564,17 +2582,6 @@ if(NOT WIN32)
             LABELS "integration;tsan" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
-    endif()
-    # Loops whose index leaves the list or view stop in every build: the
-    # bounds check elimination keeps the check (#3531).
-    if(NOT WIN32)
-        add_test(
-            NAME test_bounds_kept
-            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/bounds_kept.sh $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
-        )
-        set_tests_properties(test_bounds_kept PROPERTIES
-            LABELS "integration" TIMEOUT 1800
-            PASS_REGULAR_EXPRESSION "bounds_kept OK")
     endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read

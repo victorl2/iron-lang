@@ -1410,6 +1410,15 @@ static bool emit_val_is_checked_ptr_typed(IronLIR_Func *fn,
     Iron_Type *t = emit_get_value_type(fn, vid);
     return t && t->kind == IRON_TYPE_PTR && !t->ptr.is_unchecked;
 }
+
+/* `<open>iron_bounds_idx(`: the start of the checked index of `in`, with the
+ * answer the loop already has when it asked before its first round. */
+static void emit_bounds_call(Iron_StrBuf *sb, const IronLIR_Instr *in, const char *open) {
+    iron_strbuf_appendf(sb, "%s%s(", open, in->index.bounds_ok ? "iron_bounds_idx_unless" : "iron_bounds_idx");
+    if (!in->index.bounds_ok) return;
+    emit_val(sb, in->index.bounds_ok);
+    iron_strbuf_appendf(sb, ", ");
+}
 static bool emit_vid_is_storage_path(IronLIR_Func *fn, IronLIR_ValueId vid);
 static bool emit_is_optional_unwrap(IronLIR_Func *fn, IronLIR_Instr *in);
 static bool emit_is_iface_object_view(IronLIR_Func *fn, IronLIR_Instr *in,
@@ -2425,7 +2434,7 @@ static void emit_view_elem(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
         iron_strbuf_appendf(sb, "]");
         return;
     }
-    iron_strbuf_appendf(sb, ".ptr[iron_bounds_idx(");
+    emit_bounds_call(sb, instr, ".ptr[");
     emit_expr_to_buf(sb, instr->index.index, fn, ctx, bid, depth);
     iron_strbuf_appendf(sb, ", ");
     emit_expr_to_buf(sb, instr->index.array, fn, ctx, bid, depth);
@@ -6889,7 +6898,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                 iron_strbuf_appendf(sb, "]");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -6956,7 +6965,7 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                     iron_strbuf_appendf(sb, "]");
                 } else {
-                    iron_strbuf_appendf(sb, ".items[iron_bounds_idx(");
+                    emit_bounds_call(sb, instr, ".items[");
                     emit_expr_to_buf(sb, instr->index.index, fn, ctx, use_block_id, depth+1);
                     iron_strbuf_appendf(sb, ", (int64_t)");
                     emit_expr_to_buf(sb, instr->index.array, fn, ctx, use_block_id, depth+1);
@@ -8674,6 +8683,40 @@ static void emit_lent_write_checks(Iron_StrBuf *sb, IronLIR_Instr *instr, IronLI
     default:
         return;
     }
+}
+
+/* The macro that repeats the expectation of `if Hint.likely(c)` on the branch,
+ * NULL when the condition has none. The hint's own result goes through a
+ * variable, and clang reads expectations before variables become values, so
+ * there it said nothing about the branch. */
+static const char *branch_hint(IronLIR_Func *fn, IronLIR_ValueId cond) {
+    bool turned = false;
+    while (cond != IRON_LIR_VALUE_INVALID && cond < (IronLIR_ValueId)arrlen(fn->value_table)) {
+        IronLIR_Instr *in = fn->value_table[cond];
+        if (!in) return NULL;
+        if (in->kind == IRON_LIR_NOT) {
+            turned = !turned;
+            cond = in->unop.operand;
+            continue;
+        }
+        if (in->kind != IRON_LIR_CALL) return NULL;
+        IronLIR_ValueId f = in->call.func_ptr;
+        if (f == IRON_LIR_VALUE_INVALID || f >= (IronLIR_ValueId)arrlen(fn->value_table) || !fn->value_table[f] ||
+            fn->value_table[f]->kind != IRON_LIR_FUNC_REF) return NULL;
+        const char *name = fn->value_table[f]->func_ref.func_name;
+        bool likely = strcmp(name, "iron_hint_likely") == 0;
+        if (!likely && strcmp(name, "iron_hint_unlikely") != 0) return NULL;
+        return likely != turned ? "iron_hint_likely" : "iron_hint_unlikely";
+    }
+    return NULL;
+}
+
+static void emit_branch_cond(Iron_StrBuf *sb, IronLIR_ValueId cond, IronLIR_Func *fn, EmitCtx *ctx) {
+    const char *hint = branch_hint(fn, cond);
+    if (hint) iron_strbuf_appendf(sb, "%s(", hint);
+    ctx->bare_cond = true;
+    emit_expr_to_buf(sb, cond, fn, ctx, ctx->current_block_id, 0);
+    if (hint) iron_strbuf_appendf(sb, ")");
 }
 
 static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
@@ -10547,7 +10590,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, "];\n");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -10617,7 +10660,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * sites (UNCHK-IDX). */
                 if (!instr->index.bounds_elide && !instr->index.bounds_unchecked) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if ((uint64_t)");
+                iron_strbuf_appendf(sb, "if (");
+                if (instr->index.bounds_ok) {
+                    iron_strbuf_appendf(sb, "!");
+                    emit_val(sb, instr->index.bounds_ok);
+                    iron_strbuf_appendf(sb, " && ");
+                }
+                iron_strbuf_appendf(sb, "(uint64_t)");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, " >= (uint64_t)");
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -10701,7 +10750,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, "] = ");
             } else {
-                iron_strbuf_appendf(sb, "[iron_bounds_idx(");
+                emit_bounds_call(sb, instr, "[");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, ", ");
                 emit_val(sb, instr->index.array);
@@ -10831,7 +10880,13 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                  * sites (UNCHK-IDX). */
                 if (!instr->index.bounds_elide && !instr->index.bounds_unchecked) {
                 emit_indent(sb, ind);
-                iron_strbuf_appendf(sb, "if ((uint64_t)");
+                iron_strbuf_appendf(sb, "if (");
+                if (instr->index.bounds_ok) {
+                    iron_strbuf_appendf(sb, "!");
+                    emit_val(sb, instr->index.bounds_ok);
+                    iron_strbuf_appendf(sb, " && ");
+                }
+                iron_strbuf_appendf(sb, "(uint64_t)");
                 emit_expr_to_buf(sb, instr->index.index, fn, ctx, ctx->current_block_id, 0);
                 iron_strbuf_appendf(sb, " >= (uint64_t)");
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
@@ -13505,14 +13560,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                         (iron_type_is_numeric(fet) || fet->kind == IRON_TYPE_BOOL)) {
                         /* Numbers and booleans have no owner to copy: they
                          * are stored straight into the reserved storage, a
-                         * loop the C compiler turns into a block fill. */
+                         * loop the C compiler turns into a block fill. It
+                         * does so only when the address and the value are
+                         * read before: a store may change the list's own
+                         * `items` for all it knows. */
                         emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb, "for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) ",
-                                            (unsigned)instr->id);
+                        iron_strbuf_appendf(sb, "{ %s *_fill_to = ", fet_c);
                         emit_val(sb, instr->id);
-                        iron_strbuf_appendf(sb, ".items[_fill_i] = ");
+                        iron_strbuf_appendf(sb, ".items; const %s _fill_v = ", fet_c);
                         emit_expr_to_buf(sb, instr->call.args[1], fn, ctx, ctx->current_block_id, 0);
-                        iron_strbuf_appendf(sb, ";\n");
+                        iron_strbuf_appendf(sb, "; for (int64_t _fill_i = 0; _fill_i < _fill_n%u; _fill_i++) "
+                                                "_fill_to[_fill_i] = _fill_v; }\n", (unsigned)instr->id);
                         emit_indent(sb, ind);
                         emit_val(sb, instr->id);
                         iron_strbuf_appendf(sb, ".count = _fill_n%u;\n", (unsigned)instr->id);
@@ -15659,8 +15717,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
     case IRON_LIR_BRANCH:
         emit_indent(sb, ind);
         iron_strbuf_appendf(sb, "if (");
-        ctx->bare_cond = true;
-        emit_expr_to_buf(sb, instr->branch.cond, fn, ctx, ctx->current_block_id, 0);
+        emit_branch_cond(sb, instr->branch.cond, fn, ctx);
         iron_strbuf_appendf(sb, ") goto %s; else goto %s;\n",
                             emit_resolve_label(fn, instr->branch.then_block, ctx->arena),
                             emit_resolve_label(fn, instr->branch.else_block, ctx->arena));
@@ -19227,9 +19284,7 @@ static void emit_structured_member_block(Iron_StrBuf *sb, IronLIR_Func *fn,
                     in->branch.else_block == fn->blocks[owner->header_bi]->id)) {
             emit_indent(sb, ctx->indent);
             iron_strbuf_appendf(sb, "if (");
-            ctx->bare_cond = true;
-            emit_expr_to_buf(sb, in->branch.cond, fn, ctx,
-                             ctx->current_block_id, 0);
+            emit_branch_cond(sb, in->branch.cond, fn, ctx);
             if (in->branch.then_block == fn->blocks[owner->header_bi]->id) {
                 iron_strbuf_appendf(sb, ") continue; else goto %s;\n",
                     emit_resolve_label(fn, in->branch.else_block, ctx->arena));
@@ -19269,7 +19324,8 @@ static void emit_structured_loop(Iron_StrBuf *sb, IronLIR_Func *fn,
     for (int ii = 0; ii < header->instr_count - 1; ii++)
         emit_instr(sb, header->instrs[ii], fn, ctx);
     emit_indent(sb, ctx->indent);
-    iron_strbuf_appendf(sb, "if (!( ");
+    const char *hint = branch_hint(fn, branch->branch.cond);
+    iron_strbuf_appendf(sb, "if (!%s( ", hint ? hint : "");
     emit_expr_to_buf(sb, branch->branch.cond, fn, ctx,
                      ctx->current_block_id, 0);
     iron_strbuf_appendf(sb, " )) break;\n");
