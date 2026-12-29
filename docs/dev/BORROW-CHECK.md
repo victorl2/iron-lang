@@ -4191,7 +4191,7 @@ leaves another running is not over when it is awaited (`leaves_visit`). A
 value whose end leaves a task running does not keep to
 itself what it reaches (`leaves_task`), even when nothing else names it.
 
-A library's stub states what its blocks do since format 15
+A library's stub states what its blocks do since format 16
 (`iron_borrow_block_touches`): the tasks they start, the globals they use, and
 `touches(r)` or `touches(w)` for the objects behind the handles of the value.
 `__iron_changes_blocks_<package>` has the join
