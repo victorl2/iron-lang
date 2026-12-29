@@ -929,7 +929,9 @@ func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], c
             }
             var end = 64
             if k > 64 {
-                if k <= 128 { return (pos, word, valid, false) }
+                -- (more than 192: a step went past the end before the block
+                -- was said to be over)
+                if k <= 128 or k > 192 { return (pos, word, valid, false) }
                 end = k - 128
             }
             val pair = place / __JPEG_ROOM

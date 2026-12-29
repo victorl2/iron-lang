@@ -334,6 +334,22 @@ def rules(tool, rng):
         check(got == want or got.split("(")[0] == want, f"{name}: {got}, not {want}")
         said = expected(data)[0] if name != "over the limits" else want
         check(want.split()[1] in said and want[:3] == said[:3], f"{name}: the reference says {said}, not {want}")
+    # The codes are 00 for the end of a block, 01 for a number and 10 for 15
+    # zeros and a number. Three times 10 leaves 14 places, the fourth is too
+    # much, whether the block is said to be over behind it or not.
+    head = good[:2] + jpeg.segment(0xdb, bytes([0] + [1] * 64)) + jpeg.segment(0xc0, bytes([8, 0, 8, 0, 8, 1, 1, 17, 0]))
+    head += jpeg.segment(0xc4, bytes([0, 1] + [0] * 15 + [0])) + jpeg.segment(0xc4, bytes([16, 0, 3] + [0] * 14 + [0, 1, 0xf1]))
+    head += jpeg.segment(0xda, bytes([1, 1, 0, 0, 63, 0]))
+    for number in ("", "011"):
+        for runs, want in ((3, "ok 8 8 Gray8"), (4, corrupt)):
+            for end in ("00", ""):
+                bits = "0" + number + "101" * runs + end
+                bits += "1" * (-len(bits) % 8) + ("" if end else "1" * 32)
+                data = head + int(bits, 2).to_bytes(len(bits) // 8, "big").replace(b"\xff", b"\xff\0") + b"\xff\xd9"
+                got = tool.run("decode", data)
+                name = f"{runs} runs of 15 after '{number}', then '{end}'"
+                check(got.split("(")[0] == (want if end else corrupt), f"{name}: {got}")
+                check(expected(data)[0].split("|")[0] in (want if end else corrupt, "err Truncated"), f"{name}: the reference")
     # A picture of 400 million pixels, and 100 million in a few bytes.
     large = changed(changed(changed(changed(gray, 0xc0, 5, 78), 0xc0, 6, 32), 0xc0, 7, 78), 0xc0, 8, 32)
     check(tool.run("decode", large) == "err TooLarge(20000, 20000)", "a picture over the limits")

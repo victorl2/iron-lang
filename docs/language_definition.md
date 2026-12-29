@@ -15122,11 +15122,8 @@ func main() {
     for i in range(picture.pixels.len()) { picture.pixels[i] = UInt8(i / 40 & 255) }
     val file = Jpeg.encode(picture, 85, JpegSampling.Yuv420).expect("a small picture")
 
-    match Bitmap.format_of(file) {
-        null -> println("not a picture")
-        ImageFormat.Png -> println("PNG")
-        ImageFormat.Jpeg -> println("JPEG")
-    }
+    val format = Bitmap.format_of(file)
+    if format != null and format == ImageFormat.Jpeg { println("JPEG") }
     match Jpeg.info(file) {
         Result.Ok(found) -> println("{found.width} x {found.height}, orientation {found.orientation}")
         Result.Err(e) -> println(Bitmap.describe(e))
