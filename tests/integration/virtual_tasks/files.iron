@@ -37,12 +37,16 @@ func on_files(dir: String, id: Int) -> Int {
     return good
 }
 
-func serve(c: HttpConnection) -> Int {
+-- "/slow" tells `held` that it has the connection, and answers after `go`.
+func serve(c: HttpConnection, held: Channel[Int], go: Channel[Int]) -> Int {
     var n = 0
     while true {
         match HttpConnection.read_request(c, 8192, 8192, LONG) {
             Result.Ok(q) -> {
-                if q.target == "/slow" { Time.sleep(120) }
+                if q.target == "/slow" {
+                    held.send(1)
+                    val answer: Int = go.recv()
+                }
                 n += 1
                 match HttpConnection.send_response_keep_alive(c, Http.text_response(200, q.target), true, LONG) {
                     Result.Ok(_) -> {}
@@ -93,12 +97,14 @@ func main(args: [String]) {
     val server = Http.listen("127.0.0.1", 0).expect("a server")
     val port = HttpServer.port(server).expect("its port")
     val stop = AtomicInt.new(0)
+    val held = Channel[Int](1)
+    val go = Channel[Int](1)
     val accepts = spawn("accepts") {
         var open: [Task[Int]] = []
         while stop.get() == 0 {
             match HttpServer.accept(server, 50) {
                 Result.Ok(c) -> {
-                    val t = spawn("connection") { return serve(c) }
+                    val t = spawn("connection") { return serve(c, held, go) }
                     open.push(t.take())
                 }
                 Result.Err(_) -> {}
@@ -142,27 +148,31 @@ func main(args: [String]) {
     -- One connection: who waits for it runs out of time, and the next has it.
     val one = HttpClient.open("http://127.0.0.1:{port}", "", false, 1, LONG).expect("a client")
     val holds = spawn("holds") { return text(HttpClient.request(one, "GET", "/slow", "", "", 100, LONG)) }
-    Time.sleep(40)
+    val first: Int = held.recv()
     val late = spawn("late") { return text(HttpClient.request(one, "GET", "/a", "", "", 100, 20)) }
     val next = spawn("next") { return text(HttpClient.request(one, "GET", "/b", "", "", 100, LONG)) }
-    val a = await holds
     val b = await late
+    go.send(1)
+    val a = await holds
     val c = await next
     println("holds {a}, late {b}, next {c}")
 
-    -- A close ends the waits for it.
+    -- A close ends the waits for it, and itself waits for the request that
+    -- has the connection.
     val last = spawn("last") { return text(HttpClient.request(one, "GET", "/slow", "", "", 100, LONG)) }
-    Time.sleep(40)
+    val second: Int = held.recv()
     var waits: [Task[String]] = []
     for i in range(8) {
         val t = spawn("waits") { return text(HttpClient.request(one, "GET", "/c", "", "", 100, LONG)) }
         waits.push(t.take())
     }
-    Time.sleep(20)
-    HttpClient.close(one)
+    Time.sleep(20)              -- (most wait by now; one that comes later is told the same)
+    val closes = spawn("closes") { HttpClient.close(one) }
     var closed = 0
     for i in range(8) { if (await waits[i]) == "closed" { closed += 1 } }
+    go.send(1)
     val d = await last
+    await closes
     println("last {d}, closed {closed}")
     stop.set(1)
     val served = await accepts
