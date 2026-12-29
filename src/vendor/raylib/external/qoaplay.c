@@ -90,11 +90,11 @@ qoaplay_desc *qoaplay_open(const char *path)
     // Read and decode the file header
     unsigned char header[QOA_MIN_FILESIZE];
     int read = fread(header, QOA_MIN_FILESIZE, 1, file);
-    if (!read) return NULL;
+    if (!read) { fclose(file); return NULL; }   // Iron
 
     qoa_desc qoa;
     unsigned int first_frame_pos = qoa_decode_header(header, QOA_MIN_FILESIZE, &qoa);
-    if (!first_frame_pos) return NULL;
+    if (!first_frame_pos) { fclose(file); return NULL; }    // Iron
 
     // Rewind the file back to beginning of the first frame
     fseek(file, first_frame_pos, SEEK_SET);
@@ -120,6 +120,10 @@ qoaplay_desc *qoaplay_open(const char *path)
     qoa_ctx->info.channels = qoa.channels;
     qoa_ctx->info.samplerate = qoa.samplerate;
     qoa_ctx->info.samples = qoa.samples;
+
+    // Iron: a file whose first frame cannot be read is not a sound
+    if (!qoaplay_decode_frame(qoa_ctx)) { qoaplay_close(qoa_ctx); return NULL; }
+    qoaplay_rewind(qoa_ctx);
 
     return qoa_ctx;
 }
@@ -155,6 +159,10 @@ qoaplay_desc *qoaplay_open_memory(const unsigned char *data, int data_size)
     qoa_ctx->info.channels = qoa.channels;
     qoa_ctx->info.samplerate = qoa.samplerate;
     qoa_ctx->info.samples = qoa.samples;
+
+    // Iron: a file whose first frame cannot be read is not a sound
+    if (!qoaplay_decode_frame(qoa_ctx)) { qoaplay_close(qoa_ctx); return NULL; }
+    qoaplay_rewind(qoa_ctx);
 
     return qoa_ctx;
 }
@@ -225,7 +233,12 @@ unsigned int qoaplay_decode(qoaplay_desc *qoa_ctx, float *sample_data, int num_s
             {
                 // Loop to the beginning
                 qoaplay_rewind(qoa_ctx);
-                qoaplay_decode_frame(qoa_ctx);
+                if (!qoaplay_decode_frame(qoa_ctx))
+                {
+                    // Iron: not even the first frame can be read, the rest is silence
+                    memset(sample_data + dst_index, 0, (size_t)(num_samples - i)*qoa_ctx->info.channels*sizeof(float));
+                    return num_samples;
+                }
             }
 
             src_index = 0;
