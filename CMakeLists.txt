@@ -3809,6 +3809,13 @@ if(Python3_FOUND)
         add_test(NAME test_git_version COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/tests/ci/test_git_version.py)
     endif()
+    # The benchmark receipts in bench/blood/results are whole and their
+    # numbers follow from their samples (#3371). It measures nothing.
+    if(NOT WIN32)
+        add_test(NAME test_blood_receipts COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/tests/ci/test_blood_receipts.py)
+        set_tests_properties(test_blood_receipts PROPERTIES LABELS "unit" TIMEOUT 300)
+    endif()
     # What an entry point reaches that is taken on trust (#3338).
     add_test(NAME test_borrow_entry
              COMMAND ${Python3_EXECUTABLE}

@@ -1,0 +1,649 @@
+{
+ "schema": "iron-bench.receipt.v1",
+ "suite": "json",
+ "title": "Reading JSON as a stream",
+ "iron_version": "9.0.0-alpha.dev.202+g58e6e3b4",
+ "captured_at": "2026-12-28T04:20:53Z",
+ "measurement_tier": "exploratory",
+ "gates": [
+  {
+   "name": "parity",
+   "required": "every program prints the same bytes",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "order",
+   "required": "ABBA",
+   "observed": "ABBA",
+   "ok": true
+  },
+  {
+   "name": "runs",
+   "required": ">= 10",
+   "observed": 10,
+   "ok": true
+  },
+  {
+   "name": "lock",
+   "required": "one session at a time",
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "instructions and cycles counted",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "load before each workload",
+   "required": "<= 0.5",
+   "observed": 4.34,
+   "ok": false
+  },
+  {
+   "name": "processors busy with other work",
+   "required": "<= 0.5",
+   "observed": 0.82,
+   "ok": false
+  },
+  {
+   "name": "mains power",
+   "required": true,
+   "observed": true,
+   "ok": true
+  },
+  {
+   "name": "cycles on performance cores",
+   "required": ">= 0.95",
+   "observed": 0.9993,
+   "ok": true
+  }
+ ],
+ "machine": {
+  "cpu": "Apple M5",
+  "architecture": "arm64",
+  "system": "macOS",
+  "system_version": "26.5.1",
+  "processors": 10,
+  "memory_bytes": 34359738368
+ },
+ "session": {
+  "runner": "sampler_macos",
+  "order": "ABBA",
+  "runs": 10,
+  "warmup": 3,
+  "locked": true,
+  "pinned_cpu": null,
+  "mains_power": true,
+  "counters": "user and kernel mode"
+ },
+ "programs": {
+  "simdjson": {
+   "name": "simdjson On-Demand",
+   "role": "reference",
+   "language": "C++",
+   "binary": "bin/simdjson_bench",
+   "flags": "-O3 -std=c++17 -flto=thin -DSIMDJSON_EXCEPTIONS=0 -mcpu=apple-m1",
+   "allocator": "system",
+   "version": "5.4.1",
+   "compiler": "clang 23.1.2",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 201944,
+   "sha256": "dbfbddc3766495ea4cd658e77f2abe3f60d01e3caef9782a9160ced31b94786b"
+  },
+  "blood": {
+   "name": "Blood",
+   "role": "blood",
+   "language": "Blood",
+   "binary": "bin/blood-json-thin",
+   "flags": "blood build --release --lto=thin",
+   "allocator": "Blood's default",
+   "version": "0.0.25 (store vintage #e480e909)",
+   "compiler": "0.0.25 (store vintage #e480e909)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 796584,
+   "sha256": "62d7980b18b9e7f5eafd6591477b72ea7d5c6f3ff3b43a64204d6618afdcc684"
+  },
+  "iron": {
+   "name": "Iron",
+   "role": "iron",
+   "language": "Iron",
+   "binary": "bin/iron_json_stream",
+   "flags": "ironc build --release --target-cpu=apple-m1",
+   "allocator": "system",
+   "version": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "compiler": "9.0.0-alpha.dev.202+g58e6e3b4 (58e6e3b4 2026-12-28)",
+   "cpu_target": "apple-m1",
+   "stripped_bytes": 610600,
+   "sha256": "b2f6fc13cca2dbf7c9f4979d520aa65fada68739096494bc88d23047403da4d6"
+  }
+ },
+ "workloads": [
+  {
+   "id": "stream-twitter",
+   "title": "twitter.json",
+   "repeat": 80,
+   "inputs": [
+    {
+     "name": "twitter.json",
+     "bytes": 631515,
+     "sha256": "30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200"
+    }
+   ],
+   "caveats": [],
+   "load_before": 4.34,
+   "other_cpu": 0.82,
+   "parity": {
+    "ok": true,
+    "sha256": "3870754aec7d8aea3fea4dbcc49762d608a99940f94b5481890be5d0909d8ca0",
+    "stdout_bytes": 228
+   },
+   "results": {
+    "simdjson": {
+     "command": "bin/simdjson_bench ondemand-reuse data/twitter.json 80",
+     "hot_path": {
+      "written_in": "C++",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [27716625, 27707917, 27604667, 27875875, 27616208, 27555041, 27785500, 27501166, 27671875, 27692125],
+      "user_ns": [26834000, 26807000, 26688000, 26948000, 26717000, 26667000, 26868000, 26611000, 26777000, 26787000],
+      "sys_ns": [485000, 515000, 506000, 530000, 533000, 510000, 563000, 493000, 539000, 527000],
+      "peak_rss_bytes": [2867200, 2867200, 2867200, 2867200, 2867200, 2867200, 2867200, 2867200, 2867200, 2867200],
+      "instructions": [538575374, 538698476, 538567607, 538675781, 538654000, 538601419, 538617471, 538610986, 538675705, 538679835],
+      "cycles": [118359574, 118028491, 117215832, 117563442, 118144526, 117560262, 117959657, 117276045, 117141772, 118166185],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 27682000.0,
+     "user_ns_median": 26782000.0,
+     "sys_ns_median": 521000.0,
+     "peak_rss_bytes_median": 2867200.0,
+     "instructions_median": 538635735.5,
+     "cycles_median": 117761549.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [27604667.0, 27746708.5]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin pull data/twitter.json 80",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [30368333, 30176000, 30272667, 30186625, 30065417, 30014333, 30469125, 30209083, 30211916, 30169083],
+      "user_ns": [29433000, 29258000, 29337000, 29277000, 29203000, 29158000, 29394000, 29328000, 29266000, 29271000],
+      "sys_ns": [595000, 521000, 684000, 536000, 505000, 501000, 634000, 526000, 540000, 520000],
+      "peak_rss_bytes": [2473984, 2473984, 2473984, 2473984, 2473984, 2473984, 2473984, 2473984, 2473984, 2473984],
+      "instructions": [486665753, 486676440, 486668903, 486652201, 486654770, 486635019, 486709599, 486672748, 486677046, 486585640],
+      "cycles": [129457867, 128950903, 129477985, 128785952, 128739918, 128662693, 129009668, 129294271, 129202009, 128978460],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 30197854.0,
+     "user_ns_median": 29274000.0,
+     "sys_ns_median": 531000.0,
+     "peak_rss_bytes_median": 2473984.0,
+     "instructions_median": 486667328.0,
+     "cycles_median": 128994064.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [30126021.0, 30290124.5]
+    },
+    "iron": {
+     "command": "bin/iron_json_stream data/twitter.json 80",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [69032042, 67804416, 67539625, 67573417, 67633792, 67692750, 68639375, 69056000, 67783958, 68325084],
+      "user_ns": [67848000, 66774000, 66466000, 66617000, 66652000, 66500000, 67546000, 67935000, 66732000, 67304000],
+      "sys_ns": [690000, 637000, 604000, 557000, 581000, 775000, 671000, 635000, 662000, 613000],
+      "peak_rss_bytes": [4390912, 4390912, 4374528, 4374528, 4390912, 4374528, 4390912, 4390912, 4390912, 4390912],
+      "instructions": [1626873358, 1626685036, 1626888795, 1626836945, 1626827344, 1627008565, 1626658221, 1626673029, 1626685328, 1626650001],
+      "cycles": [294442523, 291476742, 290217832, 290599270, 290865886, 291100355, 294847605, 295388521, 291148064, 293801105],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 67794187.0,
+     "user_ns_median": 66753000.0,
+     "sys_ns_median": 636000.0,
+     "peak_rss_bytes_median": 4390912.0,
+     "instructions_median": 1626756336.0,
+     "cycles_median": 291312403.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [67633792.0, 68639375.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "simdjson",
+     "ratio": 0.4083,
+     "ci95": [0.4048, 0.4086],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.3311
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.4454,
+     "ci95": [0.4416, 0.4459],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.2992
+    },
+    {
+     "of": "blood",
+     "against": "simdjson",
+     "ratio": 0.9167,
+     "ci95": [0.9119, 0.9183],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 1.1068
+    }
+   ]
+  },
+  {
+   "id": "stream-citm_catalog",
+   "title": "citm_catalog.json",
+   "repeat": 30,
+   "inputs": [
+    {
+     "name": "citm_catalog.json",
+     "bytes": 1727204,
+     "sha256": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059"
+    }
+   ],
+   "caveats": [],
+   "load_before": 4.34,
+   "other_cpu": 0.5,
+   "parity": {
+    "ok": true,
+    "sha256": "ffda46645f480076de119fc1dcb191404c7cdacd359e8a60c805f780c7dddbf8",
+    "stdout_bytes": 214
+   },
+   "results": {
+    "simdjson": {
+     "command": "bin/simdjson_bench ondemand-reuse data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "C++",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [15080500, 14865125, 15062167, 15104875, 14906834, 14967375, 15778083, 15823209, 14958291, 14988250],
+      "user_ns": [14121000, 13963000, 14065000, 14144000, 14026000, 14072000, 14431000, 14569000, 14049000, 14085000],
+      "sys_ns": [550000, 535000, 615000, 575000, 556000, 522000, 905000, 848000, 566000, 547000],
+      "peak_rss_bytes": [4145152, 4145152, 4145152, 4145152, 4145152, 4145152, 4145152, 4145152, 4145152, 4145152],
+      "instructions": [396433072, 396427332, 396344087, 396454024, 396450429, 396458840, 396738559, 396630842, 396448896, 396429210],
+      "cycles": [63517511, 62798000, 63523705, 63579226, 63082649, 63097440, 64633058, 64660253, 63163696, 63305751],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 15025208.5,
+     "user_ns_median": 14078500.0,
+     "sys_ns_median": 561000.0,
+     "peak_rss_bytes_median": 4145152.0,
+     "instructions_median": 396449662.5,
+     "cycles_median": 63411631.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [14947542.0, 15429291.5]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin pull data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [21792291, 22105042, 22344875, 21866167, 22159375, 21787125, 22646417, 23427541, 21918959, 21927791],
+      "user_ns": [20893000, 21189000, 21337000, 20947000, 21234000, 20871000, 20922000, 21823000, 21012000, 20967000],
+      "sys_ns": [549000, 543000, 578000, 550000, 568000, 534000, 1330000, 1139000, 567000, 574000],
+      "peak_rss_bytes": [3571712, 3571712, 3571712, 3571712, 3571712, 3571712, 3571712, 3571712, 3571712, 3571712],
+      "instructions": [352005919, 352006386, 352016890, 351913468, 351991347, 352037226, 352669320, 352539561, 351992271, 352023892],
+      "cycles": [92769090, 94238112, 94412677, 93077192, 94464157, 92787366, 96217911, 96287550, 93375608, 93109692],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 22016416.5,
+     "user_ns_median": 20989500.0,
+     "sys_ns_median": 567500.0,
+     "peak_rss_bytes_median": 3571712.0,
+     "instructions_median": 352011638.0,
+     "cycles_median": 93806860.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [21860041.0, 22495646.0]
+    },
+    "iron": {
+     "command": "bin/iron_json_stream data/citm_catalog.json 30",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [36084584, 36389833, 36340000, 36319167, 36604000, 36539333, 36770375, 37149459, 36312458, 36536958],
+      "user_ns": [35018000, 35317000, 35245000, 35274000, 35575000, 35446000, 35439000, 35969000, 35149000, 35462000],
+      "sys_ns": [655000, 635000, 712000, 645000, 637000, 704000, 886000, 736000, 740000, 688000],
+      "peak_rss_bytes": [5865472, 5849088, 5865472, 5865472, 5849088, 5865472, 5865472, 5865472, 5865472, 5849088],
+      "instructions": [1057486601, 1057461340, 1057429381, 1057380340, 1057486498, 1057412482, 1057602180, 1057416194, 1057395903, 1057482050],
+      "cycles": [154447379, 153643499, 155535942, 155310371, 156589878, 156293624, 157152650, 158314373, 155370796, 156460662],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 36463395.5,
+     "user_ns_median": 35378000.0,
+     "sys_ns_median": 696000.0,
+     "peak_rss_bytes_median": 5865472.0,
+     "instructions_median": 1057445360.5,
+     "cycles_median": 155914783.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [36319167.0, 36654854.0]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "simdjson",
+     "ratio": 0.4121,
+     "ci95": [0.4096, 0.4209],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.3749
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.6038,
+     "ci95": [0.6019, 0.6154],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.3329
+    },
+    {
+     "of": "blood",
+     "against": "simdjson",
+     "ratio": 0.6825,
+     "ci95": [0.6741, 0.6908],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 1.1262
+    }
+   ]
+  },
+  {
+   "id": "stream-canada",
+   "title": "canada.json",
+   "repeat": 20,
+   "inputs": [
+    {
+     "name": "canada.json",
+     "bytes": 2251051,
+     "sha256": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78"
+    }
+   ],
+   "caveats": [],
+   "load_before": 4.34,
+   "other_cpu": 0.49,
+   "parity": {
+    "ok": true,
+    "sha256": "61a4ed54c8173a3f06942617521519fb0a0876a671d3f03661f30a4c63e7e844",
+    "stdout_bytes": 196
+   },
+   "results": {
+    "simdjson": {
+     "command": "bin/simdjson_bench ondemand-reuse data/canada.json 20",
+     "hot_path": {
+      "written_in": "C++",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [29730375, 29107542, 29564917, 29326250, 29643625, 29765375, 29738500, 29446291, 30287708, 29662833],
+      "user_ns": [28690000, 28096000, 28578000, 28334000, 28535000, 28768000, 28697000, 28447000, 29099000, 28624000],
+      "sys_ns": [665000, 611000, 601000, 601000, 660000, 598000, 647000, 623000, 921000, 670000],
+      "peak_rss_bytes": [5242880, 5242880, 5242880, 5242880, 5242880, 5242880, 5242880, 5242880, 5242880, 5242880],
+      "instructions": [859035839, 859036514, 859011170, 859022872, 859047926, 859032970, 859133188, 859025658, 859114750, 859034216],
+      "cycles": [126753563, 124239285, 126383856, 125197015, 126248317, 126841788, 127063364, 125732591, 127181515, 126474719],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 29653229.0,
+     "user_ns_median": 28601000.0,
+     "sys_ns_median": 635000.0,
+     "peak_rss_bytes_median": 5242880.0,
+     "instructions_median": 859035027.5,
+     "cycles_median": 126429287.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [29445583.5, 29738500.0]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin pull data/canada.json 20",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [27343958, 26880917, 27356625, 26746666, 26997208, 26754542, 27041125, 26645250, 27522208, 27048459],
+      "user_ns": [26143000, 25900000, 26396000, 25786000, 26015000, 25765000, 25935000, 25692000, 26454000, 25956000],
+      "sys_ns": [813000, 601000, 612000, 597000, 593000, 607000, 614000, 592000, 648000, 690000],
+      "peak_rss_bytes": [4096000, 4096000, 4096000, 4096000, 4079616, 4096000, 4096000, 4096000, 4096000, 4096000],
+      "instructions": [658744564, 658624921, 658738656, 658725501, 658642356, 658700049, 658725292, 658629921, 658736158, 658740042],
+      "cycles": [116626851, 114681778, 116907892, 114115953, 114915771, 114220852, 114365132, 113613687, 113962501, 115030062],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 27019166.5,
+     "user_ns_median": 25945500.0,
+     "sys_ns_median": 609500.0,
+     "peak_rss_bytes_median": 4096000.0,
+     "instructions_median": 658725396.5,
+     "cycles_median": 114523455.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [26754542.0, 27343958.0]
+    },
+    "iron": {
+     "command": "bin/iron_json_stream data/canada.json 20",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [65308792, 66694833, 68243625, 65492166, 65651000, 69925541, 65211917, 67078250, 71490625, 66439167],
+      "user_ns": [63918000, 65431000, 67035000, 64336000, 64399000, 68705000, 64045000, 65800000, 70157000, 65215000],
+      "sys_ns": [885000, 846000, 775000, 734000, 837000, 786000, 789000, 759000, 836000, 798000],
+      "peak_rss_bytes": [7110656, 7110656, 7110656, 7110656, 7110656, 7127040, 7110656, 7110656, 7110656, 7110656],
+      "instructions": [1968916127, 1968774165, 1968739557, 1968713946, 1968871896, 1968841261, 1968847932, 1968836881, 1968834017, 1968819990],
+      "cycles": [279822928, 286712270, 293350607, 281535600, 282230490, 300257270, 280227605, 285458252, 298310028, 284937388],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 66567000.0,
+     "user_ns_median": 65323000.0,
+     "sys_ns_median": 793500.0,
+     "peak_rss_bytes_median": 7110656.0,
+     "instructions_median": 1968835449.0,
+     "cycles_median": 285197820.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [65479896.0, 68501895.5]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "simdjson",
+     "ratio": 0.4455,
+     "ci95": [0.4313, 0.4515],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.4363
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.4059,
+     "ci95": [0.3929, 0.4115],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.3346
+    },
+    {
+     "of": "blood",
+     "against": "simdjson",
+     "ratio": 1.0975,
+     "ci95": [1.0851, 1.1024],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.3041
+    }
+   ]
+  },
+  {
+   "id": "stream-gsoc-2018",
+   "title": "gsoc-2018.json",
+   "repeat": 20,
+   "inputs": [
+    {
+     "name": "gsoc-2018.json",
+     "bytes": 3327831,
+     "sha256": "72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f"
+    }
+   ],
+   "caveats": [],
+   "load_before": 4.23,
+   "other_cpu": 0.39,
+   "parity": {
+    "ok": true,
+    "sha256": "6d043eb0804289ce94a9b491d723b65456aac1a233337b29a2d2ce1cdbb66734",
+    "stdout_bytes": 202
+   },
+   "results": {
+    "simdjson": {
+     "command": "bin/simdjson_bench ondemand-reuse data/gsoc-2018.json 20",
+     "hot_path": {
+      "written_in": "C++",
+      "files": []
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [60930417, 59875083, 60998917, 61109750, 61030584, 60870583, 61042542, 61299958, 61152208, 61171666],
+      "user_ns": [59608000, 58578000, 59577000, 59693000, 59698000, 59589000, 59558000, 59974000, 59744000, 59844000],
+      "sys_ns": [867000, 848000, 857000, 889000, 904000, 838000, 962000, 881000, 928000, 873000],
+      "peak_rss_bytes": [8224768, 8224768, 8224768, 8224768, 8224768, 8224768, 8224768, 8224768, 8224768, 8224768],
+      "instructions": [577339535, 577367868, 577392229, 577332341, 577339223, 577243817, 577384802, 577352451, 577361686, 577327410],
+      "cycles": [263901997, 260440230, 263931890, 264069428, 264215331, 263764661, 264396215, 263406077, 263942767, 264177692],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 61036563.0,
+     "user_ns_median": 59650500.0,
+     "sys_ns_median": 877000.0,
+     "peak_rss_bytes_median": 8224768.0,
+     "instructions_median": 577345993.0,
+     "cycles_median": 263937328.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [60930417.0, 61152208.0]
+    },
+    "blood": {
+     "command": "bin/blood-json-thin pull data/gsoc-2018.json 20",
+     "hot_path": {
+      "written_in": "Blood",
+      "files": []
+     },
+     "tier": "idiomatic-safe",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [57257875, 57229333, 57546875, 57521125, 57255125, 57189209, 57540750, 57373625, 58154958, 57387625],
+      "user_ns": [56083000, 56018000, 56251000, 56274000, 55986000, 56052000, 56370000, 56210000, 56811000, 56167000],
+      "sys_ns": [711000, 791000, 805000, 763000, 842000, 720000, 742000, 754000, 849000, 788000],
+      "peak_rss_bytes": [5210112, 5210112, 5210112, 5210112, 5210112, 5210112, 5210112, 5210112, 5210112, 5210112],
+      "instructions": [492327989, 492362025, 492414360, 492325815, 492384249, 492368845, 492345295, 492323395, 492376400, 492359442],
+      "cycles": [248919882, 248705025, 248735106, 248726361, 249595495, 248663357, 249705910, 248909659, 250095349, 248753406],
+      "performance_core_share": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 57380625.0,
+     "user_ns_median": 56188500.0,
+     "sys_ns_median": 775500.0,
+     "peak_rss_bytes_median": 5210112.0,
+     "instructions_median": 492360733.5,
+     "cycles_median": 248831532.5,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [57255125.0, 57540750.0]
+    },
+    "iron": {
+     "command": "bin/iron_json_stream data/gsoc-2018.json 20",
+     "hot_path": {
+      "written_in": "runtime-c",
+      "files": [
+       "src/stdlib/iron_json.c"
+      ]
+     },
+     "tier": "unchecked",
+     "coded_bytes": null,
+     "samples": {
+      "wall_ns": [79078292, 79286667, 80013542, 80521083, 79113708, 79389125, 79191542, 79563459, 78891417, 79171542],
+      "user_ns": [77598000, 77789000, 78509000, 78979000, 77662000, 77886000, 77663000, 78099000, 77328000, 77659000],
+      "sys_ns": [958000, 999000, 905000, 1063000, 953000, 984000, 999000, 945000, 968000, 983000],
+      "peak_rss_bytes": [10469376, 10469376, 10469376, 10436608, 10469376, 10452992, 10469376, 10469376, 10469376, 10469376],
+      "instructions": [1048558341, 1048440285, 1048472284, 1048519666, 1048562817, 1048536839, 1048454283, 1048471629, 1048548181, 1048459324],
+      "cycles": [341540911, 343071486, 343479914, 347769858, 341937273, 343259888, 342331824, 343305807, 340136741, 342173414],
+      "performance_core_share": [1.0, 1.0, 0.9993, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+     },
+     "wall_ns_median": 79239104.5,
+     "user_ns_median": 77726000.0,
+     "sys_ns_median": 975500.0,
+     "peak_rss_bytes_median": 10469376.0,
+     "instructions_median": 1048495975.0,
+     "cycles_median": 342701655.0,
+     "performance_core_share_median": 1.0,
+     "wall_ns_ci95": [79113708.0, 79701333.5]
+    }
+   },
+   "comparisons": [
+    {
+     "of": "iron",
+     "against": "simdjson",
+     "ratio": 0.7703,
+     "ci95": [0.7624, 0.7717],
+     "verdict": "slower",
+     "same_tier": true,
+     "instructions_ratio": 0.5506
+    },
+    {
+     "of": "iron",
+     "against": "blood",
+     "ratio": 0.7241,
+     "ci95": [0.7202, 0.7253],
+     "verdict": "slower",
+     "same_tier": false,
+     "instructions_ratio": 0.4696
+    },
+    {
+     "of": "blood",
+     "against": "simdjson",
+     "ratio": 1.0637,
+     "ci95": [1.0562, 1.0659],
+     "verdict": "faster",
+     "same_tier": false,
+     "instructions_ratio": 1.1726
+    }
+   ]
+  }
+ ]
+}
