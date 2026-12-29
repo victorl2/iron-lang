@@ -87,7 +87,7 @@ def exercise(args, work):
     shutil.copytree(ROOT / "tests/integration/package_adapter", package)
     run([clang, *flags, "-c", str(package / "answer.c"), "-o", "answer.obj"])
     run([ar, "rcs", "answer.lib", "answer.obj"])
-    for options in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for options in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         subprocess.run([str(iron), "check", *options], cwd=client, check=True)
     subprocess.run([str(iron), "build", "--borrow-check=strict", "--target=windows-x86_64",
                     f"-L{work}", "-ladapter",

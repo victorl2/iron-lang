@@ -144,7 +144,7 @@ def main():
             if not m or "unused(true)" not in text:
                 bad.append(f"the stored run does not call `unused`: {text[-300:]}")
             else:
-                r = subprocess.run([ironc, "run", "harness.iron"], cwd=os.path.dirname(sibling),
+                r = subprocess.run([ironc, "run", "--borrow-check=off", "harness.iron"], cwd=os.path.dirname(sibling),
                                    capture_output=True, text=True, timeout=300)
                 if r.returncode == 0 or m.group(1).strip() not in r.stderr:
                     bad.append(f"the stored run did not stop with `{m.group(1).strip()}`: "

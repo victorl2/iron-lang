@@ -35,10 +35,12 @@
 
 #include "analyzer/borrow_lent.h"
 
+#include "analyzer/borrow_builtins.h"
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_loans.h"
 #include "analyzer/borrow_operands.h"
 #include "analyzer/borrow_stub.h"
+#include "analyzer/intrinsics.h"
 #include "analyzer/list_ownership.h"
 #include "analyzer/method_index.h"
 #include "analyzer/thread_safety.h"
@@ -100,6 +102,7 @@ typedef struct {
     Place            at;
     bool             write;
     bool             exact;    /* reads the value alone, and nothing under it (`xs.len()`) */
+    bool             lends;    /* a writable view given to a call that may write through it */
     Iron_Span        span;
     const char      *text;     /* the binding as the source names it */
     const Iron_Symbol **locks; /* stb_ds, never freed before the run ends */
@@ -416,6 +419,14 @@ static void store_found(Stores *s, const Iron_Node *value) {
     else held_in(s->h.c, value, s->h.to, s->h.depth + 1, s->h.out);
 }
 
+/* What a view that a call was given `e` for may be of: `e`, when it is
+ * something a view can be taken of. The bytes of a String are written by
+ * nobody. */
+static void view_sources(Lent *c, const Iron_Node *e, int depth, Place **out) {
+    const Iron_Type *t = bare(type_of(e));
+    if (t && (t->kind == IRON_TYPE_VIEW || t->kind == IRON_TYPE_ARRAY)) places_of(c, e, depth + 1, out);
+}
+
 static bool stores_visit(Iron_Visitor *v, Iron_Node *n) {
     Stores *s = v->ctx;
     const Iron_Node *d = s->sym->decl_node;
@@ -438,6 +449,12 @@ static bool stores_visit(Iron_Visitor *v, Iron_Node *n) {
     } else if (n->kind == IRON_NODE_METHOD_CALL) {
         args = ((Iron_MethodCallExpr *)n)->args;
         argc = ((Iron_MethodCallExpr *)n)->arg_count;
+    }
+    /* A `var` view parameter is assigned a view of another argument. */
+    for (int i = 0; s->views && i < argc; i++) {
+        if (!names_symbol(args[i], s->sym) || !marked_var(args[i])) continue;
+        for (int k = 0; k < argc; k++)
+            if (k != i) view_sources(s->h.c, args[k], s->h.depth + 1, s->h.out);
     }
     /* A call that is given the local to write may store another argument in it. */
     bool given = !s->itself && !s->views && n->kind == IRON_NODE_METHOD_CALL &&
@@ -711,6 +728,14 @@ static Step item_step(const Iron_Node *object, const Iron_Node *index) {
     return st;
 }
 
+/* The places from `first` on are what a view is of: anything in them. */
+static void of_view(Place *list, ptrdiff_t first) {
+    for (ptrdiff_t i = first; i < arrlen(list); i++) {
+        list[i].open = list[i].renamed = true;
+        list[i].by_handle = false;
+    }
+}
+
 /* The places `e` may name, none for a value of its own. A pointer or a
  * handle is the place it is kept in, not what it leads to. */
 static void places_of(Lent *c, const Iron_Node *e, int depth, Place **out) {
@@ -779,16 +804,28 @@ static void places_of(Lent *c, const Iron_Node *e, int depth, Place **out) {
                           out);
                 return;
             }
-            /* A view is of the storage it was made of, at positions of its own. */
+            /* A view is of the storage it was made of, at positions of its
+             * own: the receiver of a built-in method, an argument of a
+             * method written in Iron, as of a function. */
             const Iron_Type *t = bare(type_of(e)), *of = bare(type_of(mc->object));
-            if (t && t->kind == IRON_TYPE_VIEW && of && of->kind != IRON_TYPE_STRING) {
-                ptrdiff_t first = arrlen(*out);
-                places_of(c, mc->object, depth + 1, out);
-                for (ptrdiff_t i = first; i < arrlen(*out); i++) {
-                    (*out)[i].open = (*out)[i].renamed = true;
-                    (*out)[i].by_handle = false;
-                }
-            }
+            if (!t || t->kind != IRON_TYPE_VIEW) return;
+            const Iron_Node *held = NULL;
+            bool written = iron_borrow_call_target(c->summaries, e) || iron_borrow_value_call(c->summaries, e, &held);
+            ptrdiff_t first = arrlen(*out);
+            if (written) view_sources(c, mc->object, depth, out);
+            else if (of && of->kind != IRON_TYPE_STRING) places_of(c, mc->object, depth + 1, out);
+            for (int i = 0; written && i < mc->arg_count; i++) view_sources(c, mc->args[i], depth, out);
+            of_view(*out, first);
+            return;
+        }
+        case IRON_NODE_CALL: {
+            /* A function that returns a view returns one of its argument. */
+            const Iron_CallExpr *call = (const Iron_CallExpr *)e;
+            const Iron_Type *t = bare(type_of(e));
+            if (!t || t->kind != IRON_TYPE_VIEW) return;
+            ptrdiff_t first = arrlen(*out);
+            for (int i = 0; i < call->arg_count; i++) view_sources(c, call->args[i], depth, out);
+            of_view(*out, first);
             return;
         }
         default:
@@ -942,7 +979,7 @@ typedef struct {
 
 static void add_use(Doing *d, Place p, bool write, bool exact) {
     const char *text = d->text ? d->text : p.base && p.base->name ? p.base->name : p.name;
-    Use u = { p, write, exact, d->at->span, text, NULL };
+    Use u = { .at = p, .write = write, .exact = exact, .span = d->at->span, .text = text };
     u.locks = locks_at(d->c, d->at, write);
     arrput(*d->out, u);
 }
@@ -1059,6 +1096,158 @@ static bool type_receiver(const Iron_Node *object) {
     return sym && sym->sym_kind == IRON_SYM_TYPE;
 }
 
+/* Does the method, which the language has for a view, write its elements? */
+static bool view_method_writes(const Iron_Type *t, const char *method) {
+    t = bare(t);
+    if (!t || t->kind != IRON_TYPE_VIEW) return false;
+    const Iron_BorrowBuiltin *b = iron_borrow_builtin(IRON_BORROW_BUILTIN_VIEW, method);
+    return b && strstr(b->summary, ">self") != NULL;
+}
+
+typedef struct {
+    Lent             *c;
+    const Iron_Node  *param;
+    const Iron_Node **around;   /* stb_ds */
+    int               closures, depth;
+    bool              named, bad;
+} ViewReads;
+
+static bool view_param_only_read(Lent *c, const Iron_Node *decl, const Iron_Node *param, int depth);
+
+static const Iron_Param *param_of_argument(const Iron_Node *d, int i) {
+    if (d && d->kind == IRON_NODE_FUNC_DECL) {
+        const Iron_FuncDecl *f = (const Iron_FuncDecl *)d;
+        return i < f->param_count ? (const Iron_Param *)f->params[i] : NULL;
+    }
+    if (!d || d->kind != IRON_NODE_METHOD_DECL) return NULL;
+    const Iron_MethodDecl *m = (const Iron_MethodDecl *)d;
+    i += iron_method_recv_count(m);
+    return i < m->param_count ? (const Iron_Param *)m->params[i] : NULL;
+}
+
+/* Is `d` the body the call runs, whatever runs it? A method called through
+ * an interface may be that of any implementation, with a body in the
+ * interface or without. */
+static bool runs_that_body(const Iron_Node *call, const Iron_Node *d) {
+    if (!d || call->kind != IRON_NODE_METHOD_CALL) return d != NULL;
+    const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+    const Iron_Type *t = behind(type_of(mc->object));
+    return d->kind == IRON_NODE_METHOD_DECL && (type_receiver(mc->object) || (t && t->kind == IRON_TYPE_OBJECT));
+}
+
+/* Is the view at the top of `around` only read? An element that is a
+ * number, a Bool or a String is, where nothing assigns it; `len()`,
+ * `to_list()` and `as_view()` are; a slice of it, and what a function it is
+ * given to hands back, are when they are; and a view that is returned is
+ * followed by the caller. Any other use may be a write. */
+static bool view_use_reads(const ViewReads *r) {
+    ptrdiff_t i = arrlen(r->around) - 1;
+    const Iron_Node *e = r->around[i];
+    if (marked_var(e)) return false;
+    for (;;) {
+        const Iron_Node *p = i > 0 ? r->around[--i] : NULL;
+        if (!p) return false;
+        const Iron_Type *t = bare(type_of(e));
+        if (!t || t->kind != IRON_TYPE_VIEW) return false;
+        const Iron_Type *item = bare(t->view.elem);
+        bool plain = item && (iron_type_is_numeric(item) || item->kind == IRON_TYPE_BOOL ||
+                              item->kind == IRON_TYPE_STRING);
+        if (p->kind == IRON_NODE_RETURN) return true;
+        if (p->kind == IRON_NODE_FOR) return plain && ((const Iron_ForStmt *)p)->iterable == e;
+        if (p->kind == IRON_NODE_INDEX) {
+            if (!plain || marked_var(p) || ((const Iron_IndexExpr *)p)->object != e) return false;
+            const Iron_Node *q = i > 0 ? r->around[i - 1] : NULL;
+            return q && q->kind != IRON_NODE_UNARY &&
+                   !(q->kind == IRON_NODE_ASSIGN && ((const Iron_AssignStmt *)q)->target == p);
+        }
+        if (p->kind != IRON_NODE_CALL && p->kind != IRON_NODE_METHOD_CALL) return false;
+        const Iron_Node *d = iron_borrow_call_target(r->c->summaries, p);
+        const Iron_MethodCallExpr *mc = p->kind == IRON_NODE_METHOD_CALL ? (const Iron_MethodCallExpr *)p : NULL;
+        if (mc && mc->object == e) {
+            if (d || !mc->method) return false;
+            if (strcmp(mc->method, "len") == 0 || strcmp(mc->method, "to_list") == 0 ||
+                strcmp(mc->method, "as_view") == 0)
+                return true;
+            if (strcmp(mc->method, "slice") != 0) return false;
+        } else {
+            if (!runs_that_body(p, d) ||
+                (mc && type_receiver(mc->object) && !((const Iron_MethodDecl *)d)->is_static))
+                return false;
+            Iron_Node **args = mc ? mc->args : ((const Iron_CallExpr *)p)->args;
+            int argc = mc ? mc->arg_count : ((const Iron_CallExpr *)p)->arg_count, k = 0;
+            while (k < argc && args[k] != e) k++;
+            const Iron_Param *pm = k < argc ? param_of_argument(d, k) : NULL;
+            const Iron_Type *to = pm && pm->kind == IRON_NODE_PARAM ? bare(pm->resolved_type) : NULL;
+            if (!to || to->kind != IRON_TYPE_VIEW || pm->is_var) return false;
+            if (!to->view.is_mut) return true;
+            if (!view_param_only_read(r->c, d, (const Iron_Node *)pm, r->depth + 1)) return false;
+            const Iron_Type *back = bare(type_of(p));
+            if (!back || back->kind != IRON_TYPE_VIEW) return true;
+        }
+        e = p;
+    }
+}
+
+static bool view_reads_visit(Iron_Visitor *v, Iron_Node *n) {
+    ViewReads *r = v->ctx;
+    if (r->bad) return false;
+    arrput(r->around, (const Iron_Node *)n);
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) r->closures++;
+    const Iron_Symbol *sym = n->kind == IRON_NODE_IDENT ? ((const Iron_Ident *)n)->resolved_sym : NULL;
+    if (sym && sym->decl_node == r->param) {
+        r->named = true;
+        r->bad = r->closures || !view_use_reads(r);
+    }
+    return !r->bad;
+}
+
+static void view_reads_post(Iron_Visitor *v, Iron_Node *n) {
+    ViewReads *r = v->ctx;
+    if (arrlen(r->around) && arrlast(r->around) == n) (void)arrpop(r->around);
+    if (n->kind == IRON_NODE_LAMBDA || n->kind == IRON_NODE_SPAWN) r->closures--;
+}
+
+/* Does the body show that the function only reads through its `ViewMut`
+ * parameter? A body that does not name it shows nothing: it may stand for
+ * one that is written in C, or lies in a library. */
+static bool view_param_only_read(Lent *c, const Iron_Node *decl, const Iron_Node *param, int depth) {
+    if (!decl || depth > 4 || iron_borrow_decl_is_foreign(decl)) return false;
+    if (decl->span.filename && iron_borrow_is_library_stub(decl->span.filename)) return false;
+    if (((const Iron_Param *)param)->is_var) return false;
+    const Iron_Node *body = decl->kind == IRON_NODE_FUNC_DECL ? ((const Iron_FuncDecl *)decl)->body
+                          : decl->kind == IRON_NODE_METHOD_DECL ? ((const Iron_MethodDecl *)decl)->body : NULL;
+    if (!body) return false;
+    ViewReads r = { .c = c, .param = param, .depth = depth };
+    Iron_Visitor v = { &r, view_reads_visit, view_reads_post };
+    iron_ast_walk((Iron_Node *)body, &v);
+    arrfree(r.around);
+    return r.named && !r.bad;
+}
+
+/* Is argument `i` a view the call may write through? One given for a
+ * `ViewMut` parameter is, unless the body of the callee shows that it only
+ * reads; one read as a `View` is not. An operation of the language says so
+ * in its signature. */
+static bool view_lent(Lent *c, const Iron_Node *call, const Iron_Node *arg, int i, const Iron_Node *target,
+                      const Iron_Param *pm, bool value) {
+    const Iron_Type *t = bare(type_of(arg));
+    if (!t || t->kind != IRON_TYPE_VIEW || !t->view.is_mut) return false;
+    const Iron_Type *to = NULL;
+    if (pm && pm->kind == IRON_NODE_PARAM) {
+        to = bare(pm->resolved_type);
+        if (runs_that_body(call, target) && view_param_only_read(c, target, (const Iron_Node *)pm, 0)) return false;
+    } else if (value && call->kind == IRON_NODE_CALL) {
+        const Iron_Type *f = bare(type_of(((const Iron_CallExpr *)call)->callee));
+        if (f && f->kind == IRON_TYPE_FUNC && i < f->func.param_count) to = bare(f->func.param_types[i]);
+    } else if (!value && !target) {
+        const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
+        const Iron_IntrinsicInfo *info = call->kind == IRON_NODE_METHOD_CALL && mc->intrinsic
+                                             ? iron_intrinsic_info((Iron_Intrinsic)mc->intrinsic) : NULL;
+        return info && info->signature && strstr(info->signature, "ViewMut[") != NULL;
+    }
+    return !(to && to->kind == IRON_TYPE_VIEW && !to->view.is_mut);
+}
+
 static void use_call(Doing *d, const Iron_Node *n) {
     Lent *c = d->c;
     Iron_Node **args;
@@ -1076,6 +1265,8 @@ static void use_call(Doing *d, const Iron_Node *n) {
         const Iron_Node *place = iron_borrow_written_place(n);
         if (place) {
             use_value(d, place, true, false);
+        } else if (!target && view_method_writes(type_of(mc->object), mc->method)) {
+            use_value(d, mc->object, true, false);
         } else if (recv && may_change && !iron_sync_type(behind(type_of(recv)))) {
             use_value(d, recv, true, false);
         }
@@ -1096,6 +1287,8 @@ static void use_call(Doing *d, const Iron_Node *n) {
     if (value && n->kind == IRON_NODE_CALL) use_function_value(d, ((const Iron_CallExpr *)n)->callee);
     else if (value) add_use(d, (Place){ .root = ROOT_ANY, .name = "a function value" }, true, false);
     use_globals(d, s);
+    /* (a function value the code shows to be one function) */
+    const Iron_Node *named = held && held->kind == IRON_NODE_FUNC_DECL && value ? held : target;
     Iron_Node **params = NULL;
     int count = 0;
     if (target && target->kind == IRON_NODE_FUNC_DECL) {
@@ -1112,6 +1305,12 @@ static void use_call(Doing *d, const Iron_Node *n) {
             Place *ps = NULL;
             places_of(c, args[i], 0, &ps);
             add_places(d, args[i], ps, true, false);
+            continue;
+        }
+        if (view_lent(c, n, args[i], i, named, named == target ? pm : param_of_argument(named, i), value)) {
+            ptrdiff_t first = arrlen(*d->out);
+            use_value(d, args[i], true, false);
+            for (ptrdiff_t k = first; k < arrlen(*d->out); k++) (*d->out)[k].lends = true;
             continue;
         }
         const Iron_Type *t = bare(type_of(args[i]));
@@ -1481,6 +1680,9 @@ static bool diagnosed_in(const Lent *c, Iron_Span at) {
 static const char LENT_HELP[] =
     "use it after the `await`, give the task a copy, or share it as a `Mutex` or an atomic";
 
+static const char LENT_VIEW_HELP[] =
+    "make the call after the `await`, or give the task a copy; a function that takes a `View` only reads";
+
 static void report_here(Lent *c, const Iron_Node *spawn, const Pair *p) {
     if (hmgeti(c->reported, spawn) >= 0 || reported_in(c, p->code.span) || reported_in(c, p->task.span)) return;
     hmput(c->reported, spawn, 1);
@@ -1497,7 +1699,8 @@ static void report_here(Lent *c, const Iron_Node *spawn, const Pair *p) {
     snprintf(other, sizeof(other), "%s by the task here, as `%s`", p->task.write ? "written" : "read",
              p->task.text);
     iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, p->code.span,
-                                  keep(c, msg), keep(c, label), p->task.span, keep(c, other), LENT_HELP);
+                                  keep(c, msg), keep(c, label), p->task.span, keep(c, other),
+                                  p->code.lends ? LENT_VIEW_HELP : LENT_HELP);
 }
 
 static void report_call(Lent *c, const Iron_Node *call, const Pair *callee, const Pair *here) {
@@ -1852,7 +2055,8 @@ static void library_pairs(Lent *c, const Iron_BorrowFunc *fn) {
         const Iron_Param *pm = (const Iron_Param *)params[i];
         const Iron_BorrowParamSummary *ps = iron_borrow_summary_param(s, iron_borrow_summary_slot(s, d, i));
         const Iron_Type *t = pm->resolved_type;
-        bool write = pm->is_var || pm->is_mut_receiver || (is_shared(t) && ps && ps->writes);
+        bool write = pm->is_var || pm->is_mut_receiver || (is_shared(t) && ps && ps->writes) ||
+                     (bare(t) && bare(t)->kind == IRON_TYPE_VIEW && bare(t)->view.is_mut);
         if (!ps || !t || t->kind == IRON_TYPE_FUNC || iron_sync_type(behind(t)) || (!write && own_copy(t, true)))
             continue;
         Place at = { .root = ROOT_PARAM, .id = pm, .name = pm->name, .open = true };

@@ -14,6 +14,7 @@
  */
 
 #include "unity.h"
+#include "vendor/stb_ds.h"
 #include "analyzer/resolve.h"
 #include "analyzer/typecheck.h"
 #include "analyzer/generics.h"
@@ -59,6 +60,7 @@ static Iron_Program *run_escape(const char *src) {
     count++;
     Iron_Parser  p    = iron_parser_create(tokens, count, src, "test.iron", &g_arena, &g_diags);
     Iron_Node   *root = iron_parse(&p);
+    arrfree(tokens);
     Iron_Program *prog = (Iron_Program *)root;
     Iron_Scope   *global = iron_resolve(prog, &g_arena, &g_diags, NULL);
     iron_typecheck(prog, global, &g_arena, &g_diags, NULL);
@@ -754,11 +756,50 @@ void test_no_false_positive_call_arg_nonheap(void) {
     TEST_ASSERT_FALSE(has_error(IRON_ERR_ESCAPE_NO_FREE));
 }
 
+/* ── W0607: a second free ────────────────────────────────────────────────── */
+
+/* The warning is for a `free` that a path reaches with the object already
+ * freed, not for the second one in the text (#3386). */
+void test_second_free_warns_where_a_path_leads_to_it(void) {
+    static const struct { const char *body; int warnings; } cases[] = {
+        { "free a\n free a", 1 },
+        { "defer free a\n free a", 1 },
+        { "if c { free a }\n if c { free a }", 1 },
+        { "if c { free a }\n if not c { free a }", 0 },
+        { "if c { free a }\n free a", 1 },
+        { "if c { free a } else { free a }", 0 },
+        { "if c { free a } elif d { free a } else { free a }", 0 },
+        { "if c { free a\n return }\n free a", 0 },
+        { "if c { free a }\n if d { free a }", 1 },
+        { "if c { free a }\n if not c { free a\n free a }", 1 },
+        { "free a\n a = heap P(2)\n free a", 0 },
+        { "if c { free a\n a = heap P(2) }\n free a", 0 },
+        { "var e = c\n if e { free a }\n e = d\n if not e { free a }", 1 },
+        { "for i in range(3) { if i == 1 { free a } }\n if c { free a }", 1 },
+        { "if c { defer free a }\n if not c { free a }", 0 },
+        { "spawn(\"t\") { free a }\n if c { free a }", 1 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char src[1024];
+        snprintf(src, sizeof(src),
+                 "object P { val hp: Int }\nfunc f(c: Bool, d: Bool) {\n var a = heap P(1)\n %s\n}\n",
+                 cases[i].body);
+        run_escape(src);
+        int warnings = 0;
+        for (int k = 0; k < g_diags.count; k++)
+            if (g_diags.items[k].code == IRON_WARN_UNREACHABLE_FREE) warnings++;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].warnings, warnings, src);
+        tearDown();
+        setUp();
+    }
+}
+
 /* ── main ─────────────────────────────────────────────────────────────────── */
 
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_second_free_warns_where_a_path_leads_to_it);
     RUN_TEST(test_non_escaping_auto_free);
     RUN_TEST(test_heap_local_no_escape);
     RUN_TEST(test_heap_returned_no_free_emits_e0207);
