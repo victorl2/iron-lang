@@ -2,6 +2,7 @@
 #include "parser/ast.h"
 #include "util/strbuf.h"
 #include "util/arena.h"
+#include "analyzer/caps.h"      /* iron_caps_text */
 #include "analyzer/types.h"     /* the type of a global with none written */
 #include "analyzer/typecheck.h" /* iron_constant_int_value */
 #include "hir/stdlib_origin.h"  /* IRON_STUB_LIBRARY_INIT */
@@ -2307,6 +2308,10 @@ static int stub_write(Iron_Program *prog, FILE *out, const char *pkg_name,
      * stub runs before its own (hir/stdlib_origin.h). */
     char word[256];
     iron_origin_package_word(pkg_name, word, sizeof(word));
+    if (prog->initializer_caps_known) {
+        char list[96];
+        fprintf(out, "//iron:caps %s\n", iron_caps_text(prog->initializer_caps, list, sizeof(list)));
+    }
     fprintf(out, "func %s%s() {\n}\n\n", IRON_STUB_LIBRARY_INIT, word);
     if (borrow && borrow->finish) borrow->finish(borrow->ctx, out, pkg_name);
     return emitted;

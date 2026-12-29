@@ -244,7 +244,7 @@ IRON
     rm -rf high-out && mkdir high-out
     "${IRONC}" build ${flag} --emit-archive --pkg-name high --packed-source high.packed.iron -o high-out/libhigh.a > build.log 2>&1 ||
         { cat build.log; fail "${mode}: building the library high over the stub of low"; }
-    nm high-out/libhigh.a 2>/dev/null | grep -qE " U _?iron_library_init_low$" ||
+    nm high-out/libhigh.a 2>/dev/null | grep -E " U _?iron_library_init_low$" > /dev/null ||
         fail "${mode}: the archive of high does not call the initialization of low"
     if grep -Eq '^(pub )?(object (Cell|Res|Wrap)|interface Count|enum Shade|val number|var kept|func (one|ident|show_|reset_|low_|__iron_library_init_low))' high-out/high.iron-stub; then
         fail "${mode}: high repeats a declaration of low"
