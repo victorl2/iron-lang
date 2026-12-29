@@ -47,6 +47,7 @@
 
 #include "runtime/iron_runtime.h"
 #include "runtime/iron_rc_page.h"
+#include "runtime/iron_spin.h"
 #include "diagnostics/diagnostics.h"  /* iron_oom_abort — runtime canonical abort.
                                        *
                                        * NB: iron_ice lives in iron_compiler
@@ -60,6 +61,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 /* ── Phase 29 OPT-08 input: opt-in rc-op counter ─────────────────────────────
  *
@@ -239,6 +241,14 @@ void *iron_rc_alloc_with_list(size_t size, size_t list_bytes, unsigned lists,
     return cell;
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+#define IRON_RC_PAGE_FRESH 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define IRON_RC_PAGE_FRESH 1
+#endif
+#endif
+
 /* Each published container has its ordinary strong and weak counts. A
  * small backing page is reclaimed after its last independent cell dies,
  * including cells whose original inline list has moved elsewhere. */
@@ -295,6 +305,8 @@ static void rc_page_release(IronRcPage *page, uint64_t count) {
  * A shared cell, weak handle or checked pointer keeps its ordinary release. */
 size_t iron_rc_release_leaf_run(void *last, size_t count, size_t stride, unsigned inline_lists,
                                 void (*drop)(void *), IronRcFinishLeaves finish) {
+    /* (cells that end now are kept one by one, rc_hold_ended) */
+    if (IRON_ENDING_ANY()) return 0;
     if (!last || !finish || count < 2 || stride < IRON_RC_HEADER_TOTAL_SIZE) return 0;
     Iron_RcHeader *header = iron_rc_header_of(last);
     if (header->drop_fn != drop) return 0;
@@ -344,6 +356,25 @@ void iron_rc_page_seal(IronRcPage **cursor) {
      * credit covers all possible cells while construction is in progress,
      * even when a partially built object is released on an error path. */
     rc_page_release(page, UINT32_MAX - page->issued);
+}
+
+/* A page whose every string was released is filled again from its start, so
+ * a program that reads one string after another stays in the same memory.
+ * Only the allocating thread, whose cursor this is, may ask. A view that
+ * still reads the page stops the program here as it does when a page is
+ * freed; AddressSanitizer is given a freed page to watch instead. */
+void iron_rc_page_rewind(IronRcPage **cursor) {
+    IronRcPage *page = *cursor;
+    if (!page || !page->issued ||
+        IRON_ATOMIC_U64_LOAD_ACQUIRE(page->live) != UINT32_MAX - page->issued) return;
+#ifdef IRON_RC_PAGE_FRESH
+    iron_rc_page_seal(cursor);
+#else
+    IRON_VIEW_FREE_CHECK(page);
+    IRON_ATOMIC_U64_INIT(page->live, UINT32_MAX);
+    page->used = 0;
+    page->issued = 0;
+#endif
 }
 
 void iron_page_retain(void *owner) {
@@ -590,8 +621,363 @@ void iron_rc_retain(void *user_ptr) {
  * the overflow guard, so the retains and releases of that glue balance. */
 #define IRON_RC_ENDING (UINT64_C(1) << 62)
 
+/* ── Objects that ended while the globals are released (#2831) ─────────
+ * A handle that ended goes on naming its object (iron_handle_left), so the
+ * object is not freed before iron_runtime_shutdown. Its count stays at
+ * IRON_RC_ENDING: what retains and releases it later never ends it again,
+ * and a weak handle to it is null. The list goes through `drop_fn`, which
+ * has run. A task that a `drop` block started may let go of such an object
+ * as well, so a lock guards what is kept here. */
+_Atomic bool iron_ending_any = false;
+static iron_spin_t s_ending_lock = IRON_SPIN_INIT;
+static void *s_held = NULL;
+
+static void ending_lock(void) { iron_spin_lock(&s_ending_lock); }
+static void ending_unlock(void) { iron_spin_unlock(&s_ending_lock); }
+
+/* The global or the object that this thread is ending: a handle left in it
+ * stays reachable by a name of the program. Not so one in a local of a
+ * `drop` block, whose memory is used again: while the code of a block
+ * runs, this is empty (<TypeName>_drop_code). */
+static _Thread_local IronEndingRange s_ending;
+
+IronEndingRange iron_ending_range(IronEndingRange next) {
+    IronEndingRange was = s_ending;
+    s_ending = next;
+    return was;
+}
+
+/* A set of addresses, each a multiple of 8. One that was taken out keeps
+ * its slot, with the low bit set. */
+typedef struct { uintptr_t *at; size_t cap, used; } AddrSet;
+
+/* Places whose handle has ended while another handle still holds the
+ * object: the place owns no share of it. */
+static AddrSet s_ended_places;
+/* The objects that another handle still held when a handle in such a place
+ * was released: they are kept when their last share goes. */
+static AddrSet s_ended_named;
+/* Places assigned after the handle in them ended. When the value around one
+ * is still ending, what it leaves is asked again at the end of it, and the
+ * new handle owns its share. */
+static AddrSet s_ended_assigned;
+
+static uintptr_t *addr_slot(const AddrSet *set, uintptr_t at) {
+    size_t i = (size_t)(((uint64_t)at >> 3) * UINT64_C(0x9E3779B97F4A7C15) >> 20) & (set->cap - 1);
+    while (set->at[i] && (set->at[i] & ~(uintptr_t)1) != at) i = (i + 1) & (set->cap - 1);
+    return &set->at[i];
+}
+
+static bool addr_has(const AddrSet *set, uintptr_t at) {
+    return set->used && *addr_slot(set, at) == at;
+}
+
+static void addr_add(AddrSet *set, uintptr_t at) {
+    if (2 * (set->used + 1) > set->cap) {
+        AddrSet old = *set;
+        set->cap = old.cap ? 2 * old.cap : 64;
+        set->used = 0;
+        set->at = calloc(set->cap, sizeof(*set->at));
+        if (!set->at) iron_oom_abort("handles that have ended");
+        for (size_t i = 0; i < old.cap; i++) {
+            if (!old.at[i] || (old.at[i] & 1)) continue;
+            *addr_slot(set, old.at[i]) = old.at[i];
+            set->used++;
+        }
+        free(old.at);
+    }
+    uintptr_t *slot = addr_slot(set, at);
+    if (!*slot) set->used++;
+    *slot = at;
+}
+
+static bool addr_take(AddrSet *set, uintptr_t at) {
+    if (!addr_has(set, at)) return false;
+    *addr_slot(set, at) |= 1;
+    return true;
+}
+
+static void addr_swap(AddrSet *set, uintptr_t a, uintptr_t b) {
+    bool at_a = addr_take(set, a), at_b = addr_take(set, b);
+    if (at_a) addr_add(set, b);
+    if (at_b) addr_add(set, a);
+}
+
+static void addr_free(AddrSet *set) {
+    free(set->at);
+    *set = (AddrSet){ NULL, 0, 0 };
+}
+
+static _Thread_local IronEndingRange s_ending_global;
+
+void iron_ending_global(const void *place, size_t size) {
+    iron_ending_begin();
+    atomic_store_explicit(&iron_ending_any, true, memory_order_release);
+    s_ending = s_ending_global = (IronEndingRange){ (uintptr_t)place, size };
+}
+
+/* The range that starts at `at`: the global, an object behind a handle, or
+ * none. (The release of an object keeps this address of the one around it
+ * and no more, which its frame is small for.) */
+static IRON_COLD_FN void ending_range_at(uintptr_t at) {
+    if (at == s_ending_global.at) s_ending = s_ending_global;
+    else s_ending = (IronEndingRange){
+        at, at ? (size_t)(((IronAllocHdr *)at - 1)->size & ~IRON_ALLOC_PADDED) : 0 };
+}
+
+/* The handle at `place` was released. Does the place go on naming the
+ * object? (Otherwise it is left null.) `last`: the value around it has
+ * ended too, and no `drop` block of a part of it is still to run. */
+bool iron_handle_left(const void *place, void *object, bool last) {
+    uintptr_t at = (uintptr_t)place;
+    if (at < s_ending.at || at - s_ending.at >= s_ending.size) return false;
+    ending_lock();
+    /* (An object that another handle holds is among s_ended_named since
+     * before the release, so it is there to be asked.) */
+    if (!addr_has(&s_ended_assigned, at) &&
+        (!last || (object && IRON_ATOMIC_U64_LOAD_ACQUIRE(iron_rc_header_of(object)->refcount) < IRON_RC_ENDING / 2)))
+        addr_add(&s_ended_places, at);
+    ending_unlock();
+    return object != NULL;
+}
+
+void iron_ended_handles_slow(const void *place, size_t size) {
+    ending_lock();
+    uintptr_t at = (uintptr_t)place;
+    for (size_t off = 0; off + sizeof(void *) <= size; off += sizeof(void *)) {
+        if (!addr_take(&s_ended_places, at + off)) continue;
+        void *object;
+        memcpy(&object, (const char *)place + off, sizeof(object));
+        iron_rc_retain(object);
+        addr_add(&s_ended_assigned, at + off);
+    }
+    ending_unlock();
+}
+
+/* The `count` elements of `size` bytes at `data` are about to be put in the
+ * opposite order: what is noted of a place goes with the handle in it. */
+void iron_ended_handles_reversed_slow(const void *data, size_t count, size_t size) {
+    ending_lock();
+    for (size_t i = 0; s_ended_places.used && i < count / 2; i++) {
+        uintptr_t a = (uintptr_t)data + i * size, b = (uintptr_t)data + (count - 1 - i) * size;
+        for (size_t off = 0; off + sizeof(void *) <= size; off += sizeof(void *)) {
+            addr_swap(&s_ended_places, a + off, b + off);
+            addr_swap(&s_ended_assigned, a + off, b + off);
+        }
+    }
+    ending_unlock();
+}
+
+/* Does an object that ends now have a name left? It has when what is ending
+ * lies in a global or in such an object, and when a place that ended before
+ * names it; a temporary object of a `drop` block has none and is freed. */
+static IRON_COLD_FN bool rc_named_after_end(const void *user_ptr) {
+    if (s_ending.size) return true;
+    ending_lock();
+    bool named = addr_has(&s_ended_named, (uintptr_t)user_ptr);
+    ending_unlock();
+    return named;
+}
+
+/* The objects among those kept that have a part whose `drop` block ran, by
+ * the 4 KiB page they lie on: such a part must not be assigned, which would
+ * run its block a second time. */
+typedef struct { uintptr_t at; size_t size; size_t next; } HeldBlock;   /* within one page */
+static HeldBlock *s_blocks = NULL;       /* from 1; 0 ends a chain */
+static size_t     s_blocks_len = 0, s_blocks_cap = 0;
+static size_t    *s_pages = NULL;
+static size_t     s_pages_cap = 0;
+
+static size_t held_page(uintptr_t page) {
+    return (size_t)((uint64_t)page * UINT64_C(0x9E3779B97F4A7C15) >> 20) & (s_pages_cap - 1);
+}
+
+static void held_note(uintptr_t at, size_t size) {
+    ending_lock();
+    for (uintptr_t page = at >> 12; page <= (at + size - 1) >> 12; page++) {
+        if (s_blocks_len + 1 >= s_blocks_cap) {
+            size_t cap = s_blocks_cap ? 2 * s_blocks_cap : 64;
+            HeldBlock *grown = realloc(s_blocks, cap * sizeof(*grown));
+            size_t    *pages = calloc(cap, sizeof(*pages));
+            if (!grown || !pages) iron_oom_abort("objects that have ended");
+            free(s_pages);
+            s_blocks = grown;
+            s_pages = pages;
+            s_blocks_cap = s_pages_cap = cap;
+            for (size_t i = 1; i <= s_blocks_len; i++) {
+                size_t p = held_page(s_blocks[i].at >> 12);
+                s_blocks[i].next = s_pages[p];
+                s_pages[p] = i;
+            }
+        }
+        uintptr_t from = page == at >> 12 ? at : page << 12;
+        uintptr_t to = page == (at + size - 1) >> 12 ? at + size : (page + 1) << 12;
+        size_t i = ++s_blocks_len, p = held_page(page);
+        s_blocks[i] = (HeldBlock){ from, to - from, s_pages[p] };
+        s_pages[p] = i;
+    }
+    ending_unlock();
+}
+
+/* Does `place` lie in an object that has ended, in which `drop` blocks ran? */
+bool iron_rc_in_ended(const void *place, size_t size) {
+    uintptr_t at = (uintptr_t)place;
+    bool in = false;
+    ending_lock();
+    for (size_t i = s_blocks_len && size ? s_pages[held_page(at >> 12)] : 0; i && !in; i = s_blocks[i].next)
+        in = at >= s_blocks[i].at && at - s_blocks[i].at < s_blocks[i].size;
+    ending_unlock();
+    return in;
+}
+
+static void rc_hold_ended(void *user_ptr, Iron_RcHeader *rch) {
+    ending_lock();
+    memcpy(&rch->drop_fn, &s_held, sizeof(s_held));
+    s_held = user_ptr;
+    ending_unlock();
+}
+
+/* Objects that are kept and whose end runs no code of the program. Nothing
+ * can tell when each is emptied, so they end one after the other and not
+ * one inside the other: a chain of any length needs no stack. */
+typedef struct { void *object; size_t size; void (*end)(void *); void (*left)(void *); } EndingObject;
+static _Thread_local struct { EndingObject *at; size_t len, cap; bool on; } s_todo;
+
+static IRON_COLD_FN void ending_later(void *object, void (*end)(void *), void (*left)(void *)) {
+    if (s_todo.len == s_todo.cap) {
+        size_t cap = s_todo.cap ? 2 * s_todo.cap : 16;
+        EndingObject *grown = realloc(s_todo.at, cap * sizeof(*grown));
+        if (!grown) iron_oom_abort("objects that are ending");
+        s_todo.at = grown;
+        s_todo.cap = cap;
+    }
+    s_todo.at[s_todo.len++] = (EndingObject){ object, s_ending.size, end, left };
+    if (!s_todo.on) {
+        IronEndingRange outer = s_ending;
+        s_todo.on = true;
+        while (s_todo.len) {
+            EndingObject next = s_todo.at[--s_todo.len];
+            s_ending = (IronEndingRange){ (uintptr_t)next.object, next.size };
+            next.end(next.object);
+            next.left(next.object);
+        }
+        s_todo.on = false;
+        free(s_todo.at);
+        s_todo.at = NULL;
+        s_todo.cap = 0;
+        s_ending = outer;
+    }
+}
+
+static void left_later(void *object) { (void)object; }
+
+/* The glue of an object: `end` releases what it owns, `left` writes what it
+ * leaves where its memory is kept. `runs_code`: a part of it runs a `drop`
+ * block. `left` waits in `drop_fn`, so that no frame does. */
+void iron_ending_object(void *object, void (*end)(void *), void (*left)(void *), bool runs_code) {
+    bool later = !runs_code && s_ending.size && s_ending.at == (uintptr_t)object;
+    iron_rc_header_of(object)->drop_fn = later ? left_later : left;
+    if (later) ending_later(object, end, left);
+    else end(object);
+}
+
+/* A `drop` block ran in the object, which is kept: its parts must not be
+ * assigned. */
+void iron_ending_object_coded(void *object) {
+    held_note((uintptr_t)object, (size_t)(((IronAllocHdr *)object - 1)->size & ~IRON_ALLOC_PADDED));
+}
+
+/* Gives back one share. Was it the last? The count is then IRON_RC_ENDING,
+ * and was never 0 in between: a block that reads the object by a handle that
+ * ended would end it a second time. */
+static IRON_COLD_FN bool ending_last_share(void *user_ptr) {
+    Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
+    IRON_HB_BEFORE(&rch->refcount);
+    uint64_t count = IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount);
+    do {
+        if (count == 0) iron_oom_abort("iron_rc_release: refcount underflow (already at 0)");
+        /* The place of this handle goes on naming an object that another
+         * handle holds. A task may release that one at any moment, so the
+         * object is noted while this share still keeps it. */
+        if (count > 1 && count < IRON_RC_ENDING / 2 && s_ending.size) {
+            ending_lock();
+            addr_add(&s_ended_named, (uintptr_t)user_ptr);
+            ending_unlock();
+        }
+    } while (!atomic_compare_exchange_weak_explicit(&rch->refcount, &count,
+                                                    count == 1 ? IRON_RC_ENDING : count - 1,
+                                                    memory_order_acq_rel, memory_order_acquire));
+    IRON_RC_COUNT_BUMP_RELEASE();
+    if (count == 1) IRON_HB_AFTER(&rch->refcount);
+    return count == 1;
+}
+
+/* The glue of the object, `drop`, ran: its memory is kept, or freed.
+ * `outer`: where the value around it begins. */
+static IRON_COLD_FN void ending_object_done(void *user_ptr, uintptr_t outer, void (*drop)(void *)) {
+    Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
+    if (IRON_ATOMIC_U64_LOAD_ACQUIRE(rch->refcount) != IRON_RC_ENDING)
+        iron_ending_kept_panic();
+    bool held = s_ending.at == (uintptr_t)user_ptr;
+    if (held && rch->drop_fn) {
+        /* (glue written in C leaves the bytes of what it released) */
+        if (rch->drop_fn == drop) memset(user_ptr, 0, s_ending.size);
+        else rch->drop_fn(user_ptr);
+    }
+    ending_range_at(outer);
+    IRON_LENT_HOME_GONE(user_ptr);
+    uint64_t gen = IRON_ATOMIC_U64_LOAD_ACQUIRE(((IronAllocHdr *)user_ptr - 1)->gen);
+    if (gen) (void)iron_gen_end(gen);
+    if (held) {
+        rc_hold_ended(user_ptr, rch);
+        return;
+    }
+    IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
+    iron_weak_rc_release(user_ptr);
+}
+
+/* iron_rc_release while the globals are released. (Objects with a `drop`
+ * block end one inside the other: this keeps three words over the call.) */
+static IRON_COLD_FN void rc_release_ending(void *user_ptr) {
+    if (!ending_last_share(user_ptr)) return;
+    uintptr_t outer = s_ending.at;
+    ending_range_at(rc_named_after_end(user_ptr) ? (uintptr_t)user_ptr : 0);
+    void (*drop)(void *) = iron_rc_header_of(user_ptr)->drop_fn;
+    if (!drop) drop = left_later;   /* (nothing to do) */
+    drop(user_ptr);
+    ending_object_done(user_ptr, outer, drop);
+}
+
+/* No code of the program runs any more. */
+void iron_rc_free_ended(void) {
+    if (!IRON_ENDING_ANY()) return;
+    iron_ending_on = false;
+    atomic_store_explicit(&iron_ending_any, false, memory_order_release);
+    while (s_held) {
+        void *user_ptr = s_held;
+        Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
+        memcpy(&s_held, &rch->drop_fn, sizeof(s_held));
+        IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
+        iron_weak_rc_release(user_ptr);
+    }
+    addr_free(&s_ended_places);
+    addr_free(&s_ended_named);
+    addr_free(&s_ended_assigned);
+    free(s_blocks);
+    free(s_pages);
+    s_blocks = NULL;
+    s_pages = NULL;
+    s_blocks_len = s_blocks_cap = s_pages_cap = 0;
+}
+
 void iron_rc_release(void *user_ptr) {
     if (!user_ptr) return;
+    /* (out of line and as a tail call: a long chain of objects is released
+     * one inside the other, and a larger frame here shortens it) */
+    if (__builtin_expect(IRON_ENDING_ANY(), 0)) {
+        rc_release_ending(user_ptr);
+        return;
+    }
     Iron_RcHeader *rch = iron_rc_header_of(user_ptr);
 
     IRON_HB_BEFORE(&rch->refcount);
@@ -638,6 +1024,8 @@ void iron_rc_release(void *user_ptr) {
             IRON_ATOMIC_U64_STORE_RELEASE(rch->refcount, 0);
         }
         IRON_LENT_HOME_GONE(user_ptr);
+        IRON_LENT_OBJECT_GONE(user_ptr, ((IronAllocHdr *)((char *)user_ptr - sizeof(IronAllocHdr)))->size &
+                                                ~IRON_ALLOC_PADDED);
 
         /* The object is gone: a checked pointer into it (`&r.field`) is
          * stale from here on, even while weak handles keep the block (#540). */

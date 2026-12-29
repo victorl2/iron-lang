@@ -1,0 +1,831 @@
+// `self` as a whole in an `init` before every field is assigned (#3241). The
+// code that got it read a field that held nothing, or replaced it and ran
+// the `drop` block of a value that was never made; what it stored was lost.
+// Each way of using `self`, in each place of an `init` that can hold it: one
+// error on each marked line and no other, in every mode.
+interface Named {
+    readonly func id() -> Int
+}
+
+object R {
+    var n: Int
+    init(n: Int) {
+        self.n = n
+    }
+    drop { println("drop {self.n}") }
+}
+
+func ask(x: Named) {
+    println("{x.id()}")
+}
+
+object PlainKeeper {
+    val c: Plain
+}
+
+func plain_fill(var c: Plain) {
+    c.r = R(1)
+}
+
+func plain_show(c: Plain) {
+    println("{c.n}")
+}
+
+object Plain impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        plain_fill(self) // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        plain_show(self) // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        ask(self) // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        val c = self.copy() // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        val c = self // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        val c = [self] // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        val c = PlainKeeper(self) // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        Plain.set(self) // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        self.set() // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        println("{self.r.n}") // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        self.count += 1 // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object BranchKeeper {
+    val c: Branch
+}
+
+func branch_fill(var c: Branch) {
+    c.r = R(1)
+}
+
+func branch_show(c: Branch) {
+    println("{c.n}")
+}
+
+object Branch impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        if n > 1 { branch_fill(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        if n > 1 { branch_show(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        if n > 1 { ask(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        if n > 1 { val c = self.copy() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        if n > 1 { val c = self } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        if n > 1 { val c = [self] } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        if n > 1 { val c = BranchKeeper(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        if n > 1 { Branch.set(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        if n > 1 { self.set() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        if n > 1 { println("{self.r.n}") } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        if n > 1 { self.count += 1 } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object LoopKeeper {
+    val c: Loop
+}
+
+func loop_fill(var c: Loop) {
+    c.r = R(1)
+}
+
+func loop_show(c: Loop) {
+    println("{c.n}")
+}
+
+object Loop impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        while self.n < 1 { loop_fill(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        while self.n < 1 { loop_show(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        while self.n < 1 { ask(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        while self.n < 1 { val c = self.copy() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        while self.n < 1 { val c = self } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        while self.n < 1 { val c = [self] } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        while self.n < 1 { val c = LoopKeeper(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        while self.n < 1 { Loop.set(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        while self.n < 1 { self.set() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        while self.n < 1 { println("{self.r.n}") } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        while self.n < 1 { self.count += 1 } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object ArmKeeper {
+    val c: Arm
+}
+
+func arm_fill(var c: Arm) {
+    c.r = R(1)
+}
+
+func arm_show(c: Arm) {
+    println("{c.n}")
+}
+
+object Arm impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        match n {
+            1 -> { arm_fill(self) } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        match n {
+            1 -> { arm_show(self) } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        match n {
+            1 -> { ask(self) } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        match n {
+            1 -> { val c = self.copy() } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        match n {
+            1 -> { val c = self } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        match n {
+            1 -> { val c = [self] } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        match n {
+            1 -> { val c = ArmKeeper(self) } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        match n {
+            1 -> { Arm.set(self) } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        match n {
+            1 -> { self.set() } // E0249
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        match n {
+            1 -> { println("{self.r.n}") } // E0246
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        match n {
+            1 -> { self.count += 1 } // E0246
+            else -> { println("else") }
+        }
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object DeferredKeeper {
+    val c: Deferred
+}
+
+func deferred_fill(var c: Deferred) {
+    c.r = R(1)
+}
+
+func deferred_show(c: Deferred) {
+    println("{c.n}")
+}
+
+object Deferred impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        defer { deferred_fill(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        defer { deferred_show(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        defer { ask(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        defer { val c = self.copy() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        defer { val c = self } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        defer { val c = [self] } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        defer { val c = DeferredKeeper(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        defer { Deferred.set(self) } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        defer { self.set() } // E0249
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        defer { println("{self.r.n}") } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        defer { self.count += 1 } // E0246
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object LambdaKeeper {
+    val c: Lambda
+}
+
+func lambda_fill(var c: Lambda) {
+    c.r = R(1)
+}
+
+func lambda_show(c: Lambda) {
+    println("{c.n}")
+}
+
+object Lambda impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        val f = func() { lambda_fill(self) } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        val f = func() { lambda_show(self) } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        val f = func() { ask(self) } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        val f = func() { val c = self.copy() } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        val f = func() { val c = self } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        val f = func() { val c = [self] } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        val f = func() { val c = LambdaKeeper(self) } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        val f = func() { Lambda.set(self) } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        val f = func() { self.set() } // E0249
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        val f = func() { println("{self.r.n}") } // E0246
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        val f = func() { self.count += 1 } // E0246
+        f()
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+object TaskKeeper {
+    val c: Task
+}
+
+func task_fill(var c: Task) {
+    c.r = R(1)
+}
+
+func task_show(c: Task) {
+    println("{c.n}")
+}
+
+object Task impl Named {
+    var n: Int
+    var count: Int
+    var r: R
+    readonly func id() -> Int { return self.n }
+    func set() { self.r = R(9) }
+    // argument to a var parameter
+    init u0(n: Int) {
+        self.n = n
+        val t = spawn("t") { task_fill(self) } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument
+    init u1(n: Int) {
+        self.n = n
+        val t = spawn("t") { task_show(self) } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument to an interface parameter
+    init u2(n: Int) {
+        self.n = n
+        val t = spawn("t") { ask(self) } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // copy
+    init u3(n: Int) {
+        self.n = n
+        val t = spawn("t") { val c = self.copy() } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // binding
+    init u4(n: Int) {
+        self.n = n
+        val t = spawn("t") { val c = self } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // list element
+    init u5(n: Int) {
+        self.n = n
+        val t = spawn("t") { val c = [self] } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // argument of another init
+    init u6(n: Int) {
+        self.n = n
+        val t = spawn("t") { val c = TaskKeeper(self) } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // type form of a method
+    init u7(n: Int) {
+        self.n = n
+        val t = spawn("t") { Task.set(self) } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // method
+    init u8(n: Int) {
+        self.n = n
+        val t = spawn("t") { self.set() } // E0249
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // read of the field
+    init u9(n: Int) {
+        self.n = n
+        val t = spawn("t") { println("{self.r.n}") } // E0246
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+    // store in the field read first
+    init u10(n: Int) {
+        self.n = n
+        val t = spawn("t") { self.count += 1 } // E0246
+        await t
+        self.count = 0
+        self.r = R(2)
+    }
+}
+
+// A store in a function of its own is an ordinary assignment: it would end
+// a value the field never held.
+object Stores {
+    var n: Int
+    var r: R
+    init lambda() {
+        self.n = 1
+        val f = func() { self.r = R(1) } // E0249
+        f()
+        self.r = R(2)
+    }
+    init nested() {
+        self.n = 1
+        val f = func() {
+            val g = func() { self.r = R(1) } // E0249
+            g()
+        }
+        f()
+        self.r = R(2)
+    }
+    init task() {
+        self.n = 1
+        val t = spawn("t") { self.r = R(1) } // E0249
+        await t
+        self.r = R(2)
+    }
+    init after_defer() {
+        self.n = 1
+        defer { self.r = R(1) }
+        println("{self.r.n}") // E0246
+    }
+    init one_arm(n: Int) { // E0247
+        self.n = n
+        match n {
+            1 -> { println("one") }
+            else -> { self.r = R(4) }
+        }
+    }
+    init inner_arm(n: Int) { // E0247
+        self.n = n
+        match n {
+            1 -> {
+                match n + 1 {
+                    2 -> { self.r = R(3) }
+                    else -> { println("else") }
+                }
+            }
+            else -> { self.r = R(4) }
+        }
+    }
+    init first_arm(n: Int) {
+        match n {
+            1 -> {
+                self.n = 1
+                self.r = R(3)
+            }
+            else -> {
+                println("{self.n}") // E0246
+                self.n = 2
+                self.r = R(4)
+            }
+        }
+    }
+}
+
+object Once {
+    val n: Int
+    init deferred() {
+        defer { self.n = 1 }
+        self.n = 2 // E0248
+    }
+}
+
+func main() {
+    println("not reached")
+}

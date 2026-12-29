@@ -560,8 +560,10 @@ static struct Iron_Music hold_music(Music r) {
  * raylib does not check. Which shims carry the guard is not a matter of
  * taste: tests/raylib/check_window_guards.py derives it from the call
  * graph of the vendored raylib and fails when a shim that reaches that
- * state has no guard. Loading and unloading resources, and queries, are
- * left to raylib's own handling (docs/raylib.md, "Without a window"). */
+ * state has no guard. A load into the GPU is one of them (#1938): raylib
+ * only logs a warning and gives an invalid handle. Fonts, which also serve
+ * the drawing into an Image, unloading and queries are left to raylib's
+ * own handling (docs/raylib.md, "Without a window"). */
 #define IRON_RL_NEED_WINDOW(call) \
     do { if (!IsWindowReady()) iron_panic_no_window(call); } while (0)
 
@@ -669,7 +671,8 @@ bool Iron_window_is_fullscreen(void) { return IsWindowFullscreen(); }
 bool Iron_window_is_hidden(void)     { return IsWindowHidden();     }
 bool Iron_window_is_minimized(void)  { return IsWindowMinimized();  }
 bool Iron_window_is_maximized(void)  { return IsWindowMaximized();  }
-bool Iron_window_is_focused(void)    { return IsWindowFocused();    }
+/* raylib keeps only "lost the focus", which nothing sets without a window. */
+bool Iron_window_is_focused(void)    { return IsWindowReady() && IsWindowFocused(); }
 bool Iron_window_is_resized(void)    { return IsWindowResized();    }
 
 /* Window state toggles (WIN-03) */
@@ -700,6 +703,26 @@ void Iron_window_set_icon(const struct Iron_Image *image) {
     IRON_RL_NEED_WINDOW("Window.set_icon");
     RL_USE(Image, image, icon, image, "Window.set_icon");
     SetWindowIcon(icon);
+}
+
+void Iron_window_set_icons(Iron_List_Iron_Image images) {
+    IRON_RL_NEED_WINDOW("Window.set_icons");
+    int count = images.items && images.count > 0 && images.count <= INT32_MAX ? (int)images.count : 0;
+    Image *icons = count > 0 ? calloc((size_t)count, sizeof(Image)) : NULL;
+    int64_t *uses = count > 0 ? calloc((size_t)count, sizeof(int64_t)) : NULL;
+    if (count > 0 && (!icons || !uses)) iron_oom_abort("Window.set_icons");
+    /* An image that did not load has no pixels; without one that has, the
+     * window gets its default icon, as from set_icon. */
+    int loaded = 0;
+    for (int i = 0; i < count; i++) {
+        uses[i] = begin_use(images.items[i]._held, "Image", "Window.set_icons");
+        Image icon = rl_image(&images.items[i]);
+        if (icon.data) icons[loaded++] = icon;
+    }
+    SetWindowIcons(icons, loaded);
+    for (int i = 0; i < count; i++) end_use(&uses[i]);
+    free(uses);
+    free(icons);
 }
 
 void Iron_window_set_title(Iron_String title) {
@@ -930,6 +953,13 @@ int32_t Iron_keyboard_get_pressed(void) {
  * as Int32 on the Iron side. */
 int32_t Iron_keyboard_get_char_pressed(void) {
     return (int32_t)GetCharPressed();
+}
+
+/* NULL for a key that types nothing, and when no window is open. */
+Iron_String Iron_keyboard_get_name(int32_t key) {
+    const char *name = GetKeyName((int)key);
+    if (!name) name = "";
+    return iron_string_from_cstr(name, strlen(name));
 }
 
 void Iron_keyboard_set_exit_key(int32_t key) {
@@ -1429,6 +1459,28 @@ void Iron_draw_line_ex(struct Iron_Vector2 start, struct Iron_Vector2 end, float
     DrawLineEx(s, e, thick, c);
 }
 
+void Iron_draw_line_dashed(struct Iron_Vector2 start, struct Iron_Vector2 end, int32_t dash_size, int32_t space_size,
+                           struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.line_dashed");
+    Vector2 s, e;
+    Color c;
+    memcpy(&s, &start, sizeof(Vector2));
+    memcpy(&e, &end,   sizeof(Vector2));
+    memcpy(&c, &color, sizeof(Color));
+    if (space_size < 0) space_size = 0;
+    /* raylib walks the line dash by dash in floats, and draws a solid one
+     * when it is too short for a dash. A line of more than 2^20 dashes is
+     * solid too: near 2^24 the step is lost in the sum and the walk does not
+     * end, nor does it for a line without an end. */
+    float step = (float)dash_size + (float)space_size;
+    float length = hypotf(e.x - s.x, e.y - s.y);
+    if (dash_size <= 0 || !(length / step <= (float)(1 << 20)) || step > (float)(1 << 30)) {
+        DrawLineV(s, e, c);
+        return;
+    }
+    DrawLineDashed(s, e, (int)dash_size, (int)space_size, c);
+}
+
 void Iron_draw_line_bezier(struct Iron_Vector2 start, struct Iron_Vector2 end, float thick, struct Iron_Color color) {
     IRON_RL_NEED_WINDOW("Draw.line_bezier");
     Vector2 s, e;
@@ -1517,6 +1569,24 @@ void Iron_draw_ellipse_lines(int32_t cx, int32_t cy, float rh, float rv, struct 
     Color rl;
     memcpy(&rl, &color, sizeof(Color));
     DrawEllipseLines((int)cx, (int)cy, rh, rv, rl);
+}
+
+void Iron_draw_ellipse_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse_v");
+    Vector2 c;
+    Color rl;
+    memcpy(&c, &center, sizeof(Vector2));
+    memcpy(&rl, &color, sizeof(Color));
+    DrawEllipseV(c, rh, rv, rl);
+}
+
+void Iron_draw_ellipse_lines_v(struct Iron_Vector2 center, float rh, float rv, struct Iron_Color color) {
+    IRON_RL_NEED_WINDOW("Draw.ellipse_lines_v");
+    Vector2 c;
+    Color rl;
+    memcpy(&c, &center, sizeof(Vector2));
+    memcpy(&rl, &color, sizeof(Color));
+    DrawEllipseLinesV(c, rh, rv, rl);
 }
 
 /* Ring primitives (DRAW2D-11) */
@@ -4563,6 +4633,7 @@ struct Iron_Image Iron_image_draw_text_ex(struct Iron_Image img, const struct Ir
 /* TEX-08: Texture load/unload/valid (4 shims). */
 
 struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path) {
+    IRON_RL_NEED_WINDOW("Texture.load");
     (void)self;
     const char *cpath = iron_string_cstr(&path);
     Texture2D t = LoadTexture(cpath ? cpath : "");
@@ -4570,6 +4641,7 @@ struct Iron_Texture Iron_texture_load(struct Iron_Texture self, Iron_String path
 }
 
 struct Iron_Texture Iron_image_to_texture(struct Iron_Image img) {
+    IRON_RL_NEED_WINDOW("Image.to_texture");
     RL_USE(Image, image, src, &img, "Image.to_texture");
     Texture2D t = LoadTextureFromImage(src);
     return hold_texture(t);
@@ -4589,6 +4661,7 @@ bool Iron_texture_is_valid(struct Iron_Texture tex) {
  * First RenderTexture-by-value RETURN at 44 B. */
 
 struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const struct Iron_Image *img, int32_t layout) {
+    IRON_RL_NEED_WINDOW("Texture.load_cubemap");
     (void)self;
     RL_USE(Image, image, src, img, "Texture.load_cubemap");
     TextureCubemap tc = LoadTextureCubemap(src, (int)layout);
@@ -4596,6 +4669,7 @@ struct Iron_Texture Iron_texture_load_cubemap(struct Iron_Texture self, const st
 }
 
 struct Iron_RenderTexture Iron_rendertexture_load(struct Iron_RenderTexture self, int32_t width, int32_t height) {
+    IRON_RL_NEED_WINDOW("RenderTexture.load");
     (void)self;
     RenderTexture2D rt = LoadRenderTexture((int)width, (int)height);
     return hold_rendertexture(rt);
@@ -4718,6 +4792,7 @@ void Iron_texture_set_wrap(struct Iron_Texture tex, int32_t wrap) {
 }
 
 struct Iron_Texture Iron_texture_gen_mipmaps(struct Iron_Texture tex) {
+    IRON_RL_NEED_WINDOW("Texture.gen_mipmaps");
     RL_USE(Texture, texture, t, &tex, "Texture.gen_mipmaps");
     GenTextureMipmaps(&t);
     return iron_texture(t, HELD_Texture(&tex));
@@ -4940,55 +5015,6 @@ bool Iron_font_export_as_code(struct Iron_Font font, Iron_String file_name) {
  * See iron_raylib.h Phase 67 section comment for full defer rationale.
  */
 
-/* Whether GenImageFontAtlas can be given these glyphs and numbers. It
- * computes the atlas size, the place of every glyph and, for the default
- * packing, a height it doubles when a row does not fit, all in int and
- * with no check; a count that is not positive makes it read 95 glyphs;
- * a packing method other than 0 and 1 leaves the rectangles it returns
- * unwritten. The same arithmetic is done here in 64 bits, and the atlas is
- * made only when every step of it stays inside int (#1944). */
-static bool iron_rl_atlas_fits(const GlyphInfo *glyphs, int64_t count, int32_t font_size,
-                               int32_t padding, int32_t pack_method) {
-    if (!glyphs || count <= 0 || count > INT32_MAX) return false;
-    if (font_size <= 0 || padding < 0 || (pack_method != 0 && pack_method != 1)) return false;
-    int64_t total_width = 0;
-    for (int64_t i = 0; i < count; i++) {
-        const Image *im = &glyphs[i].image;
-        if (im->width < 0 || im->height < 0) return false;
-        if (im->width > 0 && im->height > 0 && !im->data) return false;
-        total_width += (int64_t)im->width + 2 * (int64_t)padding;
-        if (total_width > INT32_MAX) return false;
-    }
-    int64_t padded = (int64_t)font_size + 2 * (int64_t)padding;
-    if (total_width == 0 || total_width * padded > INT32_MAX) return false;
-    /* The side raylib chooses: the power of two that holds 1.2 times the
-     * area of the glyphs. Above 32768 its square leaves int. */
-    float total_area = (int)(total_width * padded) * 1.2f;
-    float side = powf(2, ceilf(logf(sqrtf(total_area)) / logf(2)));
-    if (!(side >= 1.0f && side <= 32768.0f)) return false;
-    int64_t width = (int64_t)side;
-    int64_t height = total_area < (float)((width * width) / 2) ? width / 2 : width;
-    /* The finished atlas has two bytes a pixel, counted in int. */
-    if (width * height * 2 > INT32_MAX) return false;
-    if (pack_method == 1) return true;  /* no growth; every write is clipped */
-    int64_t x = padding, y = padding;
-    for (int64_t i = 0; i < count; i++) {
-        int64_t w = glyphs[i].image.width, h = glyphs[i].image.height;
-        if (x >= width - w - 2 * (int64_t)padding) {
-            x = padding;
-            y += padded;
-            if (y > height - font_size - padding) {
-                height *= 2;
-                if (width * height * 2 > INT32_MAX) return false;
-            }
-        }
-        if (y + h > INT32_MAX) return false;
-        x += w + 2 * (int64_t)padding;
-        if (x > INT32_MAX) return false;
-    }
-    return true;
-}
-
 Iron_Tuple_Image__Rectangle_
 Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs, int32_t font_size,
                            int32_t padding, int32_t pack_method) {
@@ -4996,7 +5022,7 @@ Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs
     Rectangle *recs_out = NULL;
     Image rl = { 0 };
     /* What cannot be packed gives the empty image and no rectangles, as
-     * raylib gives for no glyphs at all. */
+     * raylib gives for no glyphs at all (FontAtlasFits in rtext.c, #1944). */
     int64_t count = glyphs.items && glyphs.count > 0 ? glyphs.count : 0;
     GlyphInfo *infos = count ? calloc((size_t)count, sizeof(*infos)) : NULL;
     if (count && !infos) iron_oom_abort("Font.gen_image_atlas");
@@ -5004,7 +5030,7 @@ Iron_font_gen_image_atlas(struct Iron_Font self, Iron_List_Iron_GlyphInfo glyphs
         begin_use(glyphs.items[i].image._held, "Image", "Font.gen_image_atlas");
         infos[i] = rl_glyphinfo(&glyphs.items[i]);
     }
-    if (iron_rl_atlas_fits(infos, count, font_size, padding, pack_method)) {
+    if (count > 0 && count <= INT32_MAX) {
         rl = GenImageFontAtlas(infos, &recs_out, (int)count, (int)font_size,
                                (int)padding, (int)pack_method);
     }
@@ -5160,6 +5186,17 @@ struct Iron_Vector2 Iron_font_measure_ex(struct Iron_Font font, Iron_String text
     return out;
 }
 
+struct Iron_Vector2 Iron_font_measure_codepoints(struct Iron_Font font, Iron_List_int32_t codepoints,
+                                                 float font_size, float spacing) {
+    RL_USE(Font, font, f, &font, "Font.measure_codepoints");
+    struct Iron_Vector2 out = {0};
+    if (!codepoints.items || codepoints.count <= 0 || codepoints.count > INT32_MAX) return out;
+    if (!iron_rl_font_has_glyphs(&f)) return out;
+    Vector2 rv = MeasureTextCodepoints(f, (const int *)codepoints.items, (int)codepoints.count, font_size, spacing);
+    memcpy(&out, &rv, sizeof(struct Iron_Vector2));
+    return out;
+}
+
 /* Glyph lookup (TEXT-11) */
 
 int32_t Iron_font_get_glyph_index(struct Iron_Font font, int32_t codepoint) {
@@ -5203,7 +5240,7 @@ struct Iron_Rectangle Iron_font_get_glyph_atlas_rec(struct Iron_Font font, int32
  * expansion needed on the runtime side. This probe confirms the
  * foreign-method-stub return-type scan at emit_structs.c:300-313 (Scan B)
  * behaves correctly for primitive-element lists. Because Scan B's
- * PLAN_63_04_EMIT_LIST_FOR macro only fires for IRON_TYPE_OBJECT
+ * emit_ensure_object_list only writes a list of IRON_TYPE_OBJECT
  * elements, primitive [Int32] bypasses Scan B entirely and relies on
  * the runtime pre-declaration — exactly the contract we want.
  * ══════════════════════════════════════════════════════════════════════ */
@@ -5482,15 +5519,14 @@ Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t 
     size_t len = strlen(s), n = strlen(insert);
     if (position < 0 || (size_t)position > len || len >= text_capacity - 1 ||
         n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
-    /* In raylib 6 the suffix starts at the destination index in the source,
-     * skipping n source bytes. Stop at the source NUL even if n crosses it. */
-    size_t end = (size_t)position + n;
-    size_t suffix = end < len ? len - end : 0;
+    /* Not raylib 6's TextInsert: it goes on in the source at position + n,
+     * so the text that follows the insertion point loses n bytes (#1996). */
+    size_t at = (size_t)position;
     char buf[text_capacity];
-    memcpy(buf, s, position);
-    memcpy(buf + position, insert, n);
-    if (suffix) memcpy(buf + end, s + end, suffix);
-    return iron_string_from_cstr(buf, end + suffix);
+    memcpy(buf, s, at);
+    memcpy(buf + at, insert, n);
+    memcpy(buf + at + n, s + at, len - at);
+    return iron_string_from_cstr(buf, len + n);
 }
 
 Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
@@ -5558,12 +5594,12 @@ static Iron_String text_case(Iron_String text, TextCase style) {
         case TEXT_CAMEL:
             if (!n) c = style == TEXT_PASCAL ? ascii_upper(c) : ascii_lower(c);
             else if (c == '_') {
-                /* An unsupported byte after '_' leaves a NUL in raylib's
-                 * buffer. Pascal also accepts digits here, camel does not. */
-                c = *s++;
-                if (c >= 'a' && c <= 'z') c = ascii_upper(c);
-                else if (!(style == TEXT_PASCAL && c >= '0' && c <= '9'))
-                    return iron_string_from_cstr(buf, n);
+                /* What follows the '_' starts a word, whatever it is. raylib
+                 * writes a NUL unless it is a small letter (or, for Pascal,
+                 * a digit), and the rest of the text is lost (#1996). */
+                while (*s == '_') s++;
+                if (!*s) continue;
+                c = ascii_upper(*s++);
             }
             break;
         }
@@ -5595,15 +5631,17 @@ float Iron_text_to_float(Iron_String text) {
  * Thread safety: raylib invokes the callback from miniaudio's audio thread,
  * with AUDIO.System.lock held. Iron closure bodies MUST be audio-thread-safe
  * (no Iron heap allocation, no blocking, no audio controls, which take that
- * lock). The environment is never released: a call may still be running when
- * the callback is detached.
+ * lock). The compiler releases the closure when the registration returns, so
+ * the mixer has a share of its own (#1943): it is given back once the callback
+ * is detached or replaced, or its stream is unloaded, and no call is running.
  *
  * Lock order: play_lock, then raylib's AUDIO.System.lock. The count query is
  * atomic so it can run inside a callback.
  */
 typedef void (*AudioContextCallback)(void *context, void *bufferData, unsigned int frames);
-void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context);
-void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context);
+typedef void (*AudioContextRelease)(void *context);
+void SetAudioStreamContextCallback(AudioStream stream, AudioContextCallback callback, void *context, AudioContextRelease release);
+void AttachAudioContextProcessor(const AudioStream *stream, AudioContextCallback process, void *context, AudioContextRelease release);
 
 static iron_mutex_t play_lock;
 static iron_once_t audio_locks_once = IRON_ONCE_INIT;
@@ -5624,6 +5662,15 @@ static AudioContextCallback audio_closure_code(Iron_Closure cb) {
     AudioContextCallback code;
     memcpy(&code, &cb.fn, sizeof(code));
     return code;
+}
+
+static void *audio_closure_share(Iron_Closure cb) {
+    iron_closure_retain(cb);
+    return cb.env;
+}
+
+static void audio_closure_release(void *env) {
+    iron_closure_release((Iron_Closure){.env = env});
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -6523,14 +6570,14 @@ void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Ir
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.set_callback");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    SetAudioStreamContextCallback(s, audio_closure_code(cb), cb.env);
+    SetAudioStreamContextCallback(s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
     (void)self;
     RL_USE(AudioStream, audiostream, s, stream, "AudioStream.attach_processor");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
-    AttachAudioContextProcessor(&s, audio_closure_code(cb), cb.env);
+    AttachAudioContextProcessor(&s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
@@ -6540,7 +6587,7 @@ void Iron_audiostream_detach_processor(struct Iron_AudioStream stream) {
 }
 
 void Iron_audio_attach_mixed_processor(Iron_Closure cb) {
-    AttachAudioContextProcessor(NULL, audio_closure_code(cb), cb.env);
+    AttachAudioContextProcessor(NULL, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
 void Iron_audio_detach_mixed_processor(void) {
@@ -7622,6 +7669,7 @@ void Iron_draw_bounding_box(struct Iron_BoundingBox box, struct Iron_Color color
  * See rcore.c:1302-1303: LoadShader calls LoadFileText only if path != NULL.
  * Iron users pass "" to get raylib's default shader for that stage. */
 struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path, Iron_String fs_path) {
+    IRON_RL_NEED_WINDOW("Shader.load");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_path);
     const char *fs_c = iron_string_cstr(&fs_path);
@@ -7635,6 +7683,7 @@ struct Iron_Shader Iron_shader_load(struct Iron_Shader self, Iron_String vs_path
 /* SHADER-01: Same NULL-fallback convention for inline source code strings.
  * "vs_code" / "fs_code" are GLSL source text, NOT paths. */
 struct Iron_Shader Iron_shader_load_from_memory(struct Iron_Shader self, Iron_String vs_code, Iron_String fs_code) {
+    IRON_RL_NEED_WINDOW("Shader.load_from_memory");
     (void)self;
     const char *vs_c = iron_string_cstr(&vs_code);
     const char *fs_c = iron_string_cstr(&fs_code);
@@ -8087,15 +8136,20 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* The Iron byte lists expose raylib's native-endian digest words. In
- * particular SHA-1 on little-endian targets reverses each four-byte group
- * of the usual hexadecimal digest. Write directly into the returned list. */
+/* The bytes of a digest in the order its standard gives them. The words of
+ * MD5 start with their lowest byte and those of SHA-1 with their highest,
+ * so a copy of the words is not the digest (#1995). */
 static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
-    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
-    unsigned int *words = malloc(size);
-    if (!words) return (Iron_List_uint8_t){0};
+    int size = sha1 ? 20 : 16;
+    uint8_t *bytes = malloc((size_t)size);
+    if (!bytes) return (Iron_List_uint8_t){0};
+    unsigned int words[5];
     raylib_digest_words(data.items, (size_t)data.count, words, sha1);
-    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
+    for (int i = 0; i < size; i++) {
+        int shift = 8 * (sha1 ? 3 - i % 4 : i % 4);
+        bytes[i] = (uint8_t)(words[i / 4] >> shift);
+    }
+    return (Iron_List_uint8_t){.items = bytes, .count = size, .capacity = size};
 }
 
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {

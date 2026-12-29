@@ -260,6 +260,10 @@ for mode in dev release; do
             [ -n "${fn}" ] || continue
             theirs="$(grep -E "^[A-Za-z].*[ *]${fn}\(.*\);$" ".iron-build/${name}-stub.c" | grep -v '^static ' | head -1)"
             [ -n "${theirs}" ] || continue
+            # (How the library's own body is compiled, which a stub does not
+            # say and a call does not depend on: iron_runtime.h.)
+            proto="${proto#IRON_NO_TRE }"; proto="${proto#IRON_NO_TRE_WASM }"
+            theirs="${theirs#IRON_NO_TRE }"; theirs="${theirs#IRON_NO_TRE_WASM }"
             [ "${theirs}" = "${proto}" ] ||
                 fail "${mode} ${name}: the library declares \`${proto}\`, its consumer \`${theirs}\`"
             n=$((n + 1))
@@ -402,7 +406,7 @@ refused() {   # $1: name, $2: how the error starts, $3: its help; the program is
     } > package.iron
     cat lib/src/lib.iron "$1.iron" > vendored.iron
     "${IRONC}" check vendored.iron > check.log 2>&1 || { cat check.log; fail "$1: rejected with the source"; }
-    for borrow in "" --borrow-check=on --borrow-check=strict; do
+    for borrow in --borrow-check=off --borrow-check=on --borrow-check=strict; do
         "${IRONC}" check ${borrow} --packed-source package.iron > check.log 2>&1 && fail "$1 ${borrow}: accepted"
         grep -qF "error$2" check.log || { cat check.log; fail "$1 ${borrow}: another error"; }
         grep -qF "$3" check.log || { cat check.log; fail "$1 ${borrow}: another help"; }

@@ -126,6 +126,38 @@ a statement of its own, warns (`W0620`), because its `Err` would vanish
 there. Handle it, or say that it is ignored on purpose:
 `val _ = IO.delete_file(path)`.
 
+<!-- unreleased -->
+The same warning finds the two other places where an `Err` can vanish.
+One is a name that is never read: `val sent = send(order)` with no later
+use of `sent`. The other is a task that returns a `Result` nobody awaits:
+
+```iron
+func handle(request: Int) -> Result[Void, String] {
+    if request < 0 { return Result.Err("request {request} is not valid") }
+    return Result.Ok()
+}
+
+func main() {
+    spawn("lost") { return handle(-1) }           -- W0620
+
+    -- A detached task reports its own failure.
+    spawn("request") {
+        match handle(-1) {
+            Result.Ok(_) -> {}
+            Result.Err(why) -> println("request failed: {why}")
+        }
+    }
+
+    -- Or somebody awaits it.
+    val task = spawn("request") { return handle(1) }
+    println("{(await task).is_ok()}")
+}
+```
+
+`val _ = send(order)` and `val _ = spawn("request") { ... }` drop the
+result on purpose.
+<!-- /unreleased -->
+
 ## `try`: passing a failure to the caller
 
 Most functions that call something fallible cannot do anything about the

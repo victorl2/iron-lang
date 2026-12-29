@@ -26,6 +26,7 @@ that is changed under the call, and runs otherwise.
   target   what the function value changes: the object given (`own`), the
            other one of the array (`other`), one of another array (`far`),
            nothing (`none`); `release` replaces what holds the object
+           with another one, `spare` what holds the other one (#3233)
 
   lent_stored_again_matrix.py IRONC WORKDIR [-j N] [--list]
                    [--only SUBSTRING] [--stride N] [--valgrind] [--expect-stale]
@@ -112,11 +113,25 @@ KINDS['bare'] = (BARE, *D[:7])
 KINDS['owner'] = (OWNER, *D[:7])
 KINDS['inner'] = (INNER, *D[:5], '{at}.c.s.close()', D[6])
 KINDS['each'] = KINDS['direct']
+# The object given to a parameter of its own type, or the receiver of a
+# method that does not change it (#3106): in a field, and the element itself.
+ASK = CONN[:-2] + '''    readonly func ask(f: func() -> Void) -> String {
+        f()
+        return self.name
+    }
+}
+'''
+KINDS['field'] = (CONN, *K['field'][:7])
+KINDS['fieldrecv'] = (ASK, *K['field'][:7])
+KINDS['itself'] = ('', *K['bare'][:7])
+KINDS['itselfrecv'] = KINDS['itself']
+OWN_TYPE = ('field', 'fieldrecv', 'itself', 'itselfrecv')
 # what `assigned` does to the object
-ASSIGN = {CONN: 'c.name = "renamed {c.name}"', BARE: 'c.open = c.open', base.NUMBER: 'c.open = c.open',
-          OWNER: 'c.mode = Mode.Off', INNER: 'c.name = "renamed {c.name}"'}
+RENAME = 'c.name = "renamed {c.name}"'
+ASSIGN = {CONN: RENAME, BARE: 'c.open = c.open', base.NUMBER: 'c.open = c.open',
+          OWNER: 'c.mode = Mode.Off', INNER: RENAME, ASK: RENAME, '': RENAME}
 WEAK = ('number', 'bare')       # nothing they own
-NO_VAL = ('number', 'bare', 'owner', 'inner')
+NO_VAL = ('number', 'bare', 'owner', 'inner', 'itself', 'itselfrecv')
 
 # name -> (array type, where the loop is, what the round does)
 FIXED, SOME = '[H; 2]', '[H; <= 4]'
@@ -132,6 +147,10 @@ MOVES = {
     'optional': ('list', FIXED, 'gs[0].xs', 'hold = gs.remove(0)'),
     'taken': ('list', FIXED, 'gs[0].xs', 'hold = gs.remove(0)\n    val t = hold.take()\n    if t != null { hs.push(t.take()) }'),
     'optelem': ('opt', '[H?; 2]', 'os', 'val t = os[0].take()\n    if t != null { ws.push(t.take()) }'),
+    'optlist': ('opt', '[H?]', 'ol', 'val t = ol[0].take()\n    if t != null { ws.push(t.take()) }'),
+    'optview': ('opt', '[H?]', 'ol.view()', 'val t = ol[0].take()\n    if t != null { ws.push(t.take()) }'),
+    'nestedview': ('shelf', FIXED, 'o.xs.view()', 'ss.push(ss.remove(0))'),
+    'nestedearly': ('shelf', FIXED, 'o.xs.view()', 'ss.push(ss.remove(0))'),
     'element': ('list', SOME, 'gs[0].xs', 'gs[1].xs.push(gs[0].xs.remove(0))'),
     'self': ('list', SOME, 'gs[0].xs', 'gs[0].xs.push(gs[0].xs.remove(0))'),
     'elementlist': ('list', SOME, 'gs[0].xs', 'ws.push(gs[0].xs.remove(0))'),
@@ -141,7 +160,7 @@ MOVES = {
     'gone': ('list', FIXED, 'gs[0].xs', 'val t = gs.remove(0)'),
 }
 BETWEENS = ('none', 'changed', 'assigned')
-TARGETS = ('own', 'other', 'far', 'none', 'release')
+TARGETS = ('own', 'other', 'far', 'none', 'release', 'spare')
 
 
 def program(kind, move):
@@ -178,17 +197,17 @@ func {name}_in({var}o: Holder?, id: Int){ret} {{
 
     helpers = find('chg', '', change + '\n return', '')
     # (the kinds that name the object in their change)
-    part = change[:-len('.shut()')] if change.endswith('.c.shut()') else ''
-    helpers += f'func assign(var c: Conn) {{ {ASSIGN[conn]} }}\n'
+    part = change[:-len('.shut()')] if change.endswith('.c.shut()') or not conn else ''
+    helpers += f'func assign(var c: {'Conn' if conn else 'H'}) {{ {ASSIGN[conn]} }}\n'
     helpers += find('mend', '', (f'assign({part})' if part else change) + '\n return', '')
     helpers += find('truth', ' -> String', f'return {truth}', '    return "gone"\n')
     helpers += find('put', '', '{at} = H(70)\n return', '')
     inner = f'''if x.n == 1 {{
-                moves()
+                {'' if move == 'nestedearly' else 'moves()'}
                 if between == "changed" {{ chg(1) }}
                 if between == "assigned" {{ mend(1) }}
                 val was = truth(1)
-                val got = use({lent}, func() {{ act() }})
+                val got = {f'{lent}.ask(func() {{ act() }})' if kind.endswith('recv') else f'use({lent}, func() {{ act() }})'}
                 if between == "none" and target != "release" and was != "gone" {{ println("R {{got}} T {{truth(1)}}") }}
                 stop = true
             }}'''
@@ -197,7 +216,8 @@ func {name}_in({var}o: Holder?, id: Int){ret} {{
     head, tail = (f'{loop}.forEach(func(x: {"H?" if shape == "opt" else "H"})', '})') if kind == 'each' else (f'for x in {loop}', '}')
     body = f'        {head} {{\n            {inner}\n        {tail}\n'
     if shape == 'shelf':
-        body = f'        for o in ss[0].boxes {{\n{body}        }}\n'
+        early = '            if o.pad == 0 { moves() }\n' if move == 'nestedearly' else ''
+        body = f'        for o in ss[0].boxes {{\n{early}{body}        }}\n'
     return f'''{conn}{decl}object Holder {{
     var pad: Int
     var xs: {'[H; 2]' if shape == 'opt' else aty}
@@ -220,7 +240,7 @@ var one: H = H(40)
 var hold: Holder? = null
 var sh: shared Holder2 = shared Holder2(50)
 var ss: [Shelf] = [Shelf({0 if shape == 'shelf' else 200}), Shelf(210)]
-var os: [H?; 2] = [H({1 if shape == 'opt' else 301}), H({2 if shape == 'opt' else 302})]
+{'var ol: [H?] = [H(1), H(2)]' + chr(10) if move in ('optlist', 'optview') else ''}var os: [H?; 2] = [H({1 if move == 'optelem' else 301}), H({2 if move == 'optelem' else 302})]
 object Holder2 {{
     var h: Holder
     init(b: Int) {{ self.h = Holder(b) }}
@@ -234,6 +254,7 @@ func act() {{
     if target == "other" {{ chg(2) }}
     if target == "far" {{ chg(22) }}
     if target == "release" {{ put(1) }}
+    if target == "spare" {{ put(2) }}
 }}
 func use(p: {pty}, f: func() -> Void) -> String {{
     f()
@@ -259,19 +280,27 @@ def expected(kind, move, between, target):
     if target == 'own':
         return ('stop',)
     if target == 'release':
-        # An object that was changed since, one replaced in a variable and
-        # one that owns no memory are not found when they are released: the
-        # callee reads the object as it ended.
-        if kind in WEAK or between != 'none' or move == 'field':
+        # The assignment knows the type of what it replaces, so the object
+        # is found also when it owns no memory, was changed since it left
+        # or lies in a variable of its own (#3233).
+        # But a call that was lent the loop's copy of it in its own type goes
+        # on: the loop keeps what its copy owns (#3106).
+        if kind in OWN_TYPE:
             return ('ok', 'stop', 'pin')
         return ('stop',)
     if target == 'far' and between != 'none' and kind in NO_VAL:
         # Nothing tells the changed object from one of another array.
         return ('ok', 'stop')
-    if target == 'other' and between != 'none' and kind in WEAK + ('inner',):
+    if target in ('other', 'spare') and between != 'none' and kind in NO_VAL and move in ('nestedview', 'nestedearly'):
+        # A round of a loop over a view knows its own element alone, not that
+        # the other one is where it was (#3105).
+        return ('ok', 'stop')
+    if target in ('other', 'spare') and between != 'none' and kind in WEAK + ('inner',):
         # (`inner`: the object in it that is changed is a number)
         # It may have the value the other one left with.
         return ('ok', 'stop')
+    if target == 'spare' and kind == 'owner':
+        return ('ok', 'pin')    # (the round pins the list of each element)
     return ('ok',)
 
 
@@ -281,12 +310,12 @@ def run_one(ironc, work, kind, move, valgrind):
     src, exe = os.path.join(work, name + '.iron'), os.path.join(work, name + '.bin')
     with open(src, 'w') as f:
         f.write(program(kind, move))
-    b = subprocess.run([ironc, 'build', src, '-o', exe], capture_output=True, text=True, timeout=600)
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe], capture_output=True, text=True, timeout=600)
     if b.returncode != 0:
         return [(name, 'fail', 'does not build: ' + (b.stderr + b.stdout)[:600])]
     out = []
     for between, target in itertools.product(BETWEENS, TARGETS):
-        if move == 'optelem' and target == 'other':
+        if move in ('optelem', 'optlist', 'optview') and target in ('other', 'spare'):
             continue            # (it is not looked up in there)
         want = expected(kind, move, between, target)
         cell = f'{name}_{between}_{target}'

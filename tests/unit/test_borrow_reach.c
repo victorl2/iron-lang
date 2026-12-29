@@ -24,6 +24,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
     iron_file_markers_set_test_mode(true);
 }
@@ -385,10 +386,12 @@ void test_report(void) {
     char *json = render(res, true);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"name\": \"a\", \"stamp\": \"verified\", \"enforcement\": \"off\", \"summary\": \"none\", "
-        "\"violations\": 0, \"reason\": null, \"fully_verified\": true}"), json);
+        "\"violations\": 0, \"reason\": null, \"fully_verified\": true, "
+        "\"origin\": \"inferred\"}"), json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"fully_verified\": false, \"unverified_path\": "
-        "\"deep -> via_bad -> bad_read (E0375 at dep/lib.iron:8)\"}"), json);
+        "\"deep -> via_bad -> bad_read (E0375 at dep/lib.iron:8)\", "
+        "\"origin\": \"inferred\"}"), json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,
         "\"fully_verified\": {\"package\": 3, \"vendor\": 0, \"stdlib\": 0}"), json);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json,

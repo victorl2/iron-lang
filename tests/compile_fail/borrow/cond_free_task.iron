@@ -1,0 +1,25 @@
+// A task that may still read the object when it is released: the condition
+// does not say that the task has ended (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(first: Bool) {
+    val a = heap P(1)
+    val t = spawn("reader") {
+        return a.hp
+    }
+    if first {
+        free a
+    }
+    if not first {
+        println("{await t}")
+        free a
+    }
+}
+func main() {
+    read(true)
+}

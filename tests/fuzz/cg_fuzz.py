@@ -8,7 +8,7 @@ Kinds of check:
           output, exit status and panic text from every build, and the
           output the generator's model expects:
               base        ironc build (C at -O3, every LIR pass)
-              release     --release (C at -O2)
+              release     --release (C at -O3)
               debug       --debug (C at -O0 -g, no LIR optimization, no
                           inlining, #line directives)
               debugbuild  --debug-build (debug allocator, no check elision)
@@ -159,7 +159,7 @@ def build(ironc, src, exe, flags=(), cc=None, skip=None, cwd=None):
     if os.path.exists(exe):
         os.remove(exe)
     try:
-        b = subprocess.run([ironc, 'build'] + list(flags) + [src, '-o', exe], capture_output=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off'] + list(flags) + [src, '-o', exe], capture_output=True,
                            text=True, encoding='utf-8', errors='replace', env=env,
                            timeout=timeout(), cwd=cwd)
     except subprocess.TimeoutExpired:
@@ -259,7 +259,7 @@ def emit_c(ironc, src, d):
     if os.path.exists(c):
         os.remove(c)
     try:
-        subprocess.run([ironc, 'build', '--emit-c', src, '-o', name], cwd=d, capture_output=True,
+        subprocess.run([ironc, 'build', '--borrow-check=off', '--emit-c', src, '-o', name], cwd=d, capture_output=True,
                        timeout=timeout())
     except subprocess.TimeoutExpired:
         return None

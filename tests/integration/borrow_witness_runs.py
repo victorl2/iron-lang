@@ -16,12 +16,13 @@
 
 Usage: borrow_witness_runs.py <iron> <ironc>
 """
-import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+
+import diag_json
 
 B2 = """//iron:borrow
 pub func {name}(done: Bool) {{
@@ -77,7 +78,7 @@ def run(cmd, cwd, env=None):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900,
                        env=dict(os.environ, **env) if env else None)
     try:
-        return json.loads(p.stdout), p
+        return diag_json.parse(p.stdout), p
     except ValueError:
         return None, p
 
@@ -143,7 +144,7 @@ def main():
             if not m or "unused(true)" not in text:
                 bad.append(f"the stored run does not call `unused`: {text[-300:]}")
             else:
-                r = subprocess.run([ironc, "run", "harness.iron"], cwd=os.path.dirname(sibling),
+                r = subprocess.run([ironc, "run", "--borrow-check=off", "harness.iron"], cwd=os.path.dirname(sibling),
                                    capture_output=True, text=True, timeout=300)
                 if r.returncode == 0 or m.group(1).strip() not in r.stderr:
                     bad.append(f"the stored run did not stop with `{m.group(1).strip()}`: "

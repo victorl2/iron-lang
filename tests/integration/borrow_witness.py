@@ -25,7 +25,6 @@ Exit status: 0 when it passes, 1 on a failure, 2 when the only failures
 are traps that could not run in time.
 """
 import concurrent.futures
-import json
 import os
 import re
 import shutil
@@ -33,12 +32,14 @@ import subprocess
 import sys
 import tempfile
 
+import diag_json
+
 
 def check(ironc, path, extra=()):
     p = subprocess.run([ironc, "check", "--emit-witness", "--format=json", *extra,
                         os.path.basename(path)], cwd=os.path.dirname(path),
                        capture_output=True, text=True, timeout=600)
-    return json.loads(p.stdout)
+    return diag_json.parse(p.stdout)
 
 
 def run_stops(ironc, path):
@@ -46,7 +47,7 @@ def run_stops(ironc, path):
         m = re.search(r"@expect-panic:\s*(.+)", f.read())
     if not m:
         return f"{path}: no @expect-panic marker"
-    p = subprocess.run([ironc, "run", os.path.basename(path)], cwd=os.path.dirname(path),
+    p = subprocess.run([ironc, "run", "--borrow-check=off", os.path.basename(path)], cwd=os.path.dirname(path),
                        capture_output=True, text=True, timeout=300)
     if p.returncode == 0 or m.group(1).strip() not in p.stderr:
         return f"{path}: did not stop with `{m.group(1).strip()}` (exit {p.returncode})"

@@ -21,6 +21,7 @@
 #include "iron_json.h"
 #include "runtime/iron_errors.h"
 #include "runtime/iron_rc_page.h"
+#include "runtime/iron_decimal.h"
 #include "iron_json_ryu.h"
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__wasm__)
@@ -298,7 +299,7 @@ static inline JsonBuilder *json_builder(Iron_Optional_Iron_JsonBuildContext_ han
 /* One cursor per object size keeps adjacent similarly sized requests close
  * together. Long-lived but sparsely retained children must not pin a page
  * for every few requests. Sample how many cells actually remain in use. */
-enum { JSON_SHORT_CLASSES = 12 };
+enum { JSON_TEXT_CLASS = 12, JSON_SHORT_CLASSES }; /* the last: strings a JsonReader gives */
 #ifdef IRON_JSON_THREAD_PAGES
 typedef struct {
     IronRcPage *page;
@@ -358,6 +359,7 @@ static IronRcPage **json_short_page(unsigned index) {
     JsonShortPages *pages = json_thread_pages();
     if (!pages) return NULL;
     JsonShortClass *group = &pages->sizes[index];
+    if (index == JSON_TEXT_CLASS) iron_rc_page_rewind(&group->page);
     if (group->skip) {
         --group->skip;
         return NULL;
@@ -3186,6 +3188,8 @@ uint64_t Iron_jsonnative_string_marks(Iron_View_uint8_t data, int64_t base, uint
 #include "kernels/json.generated.h"
 
 #include "iron_json_object_sequence.h"
+#include "iron_json_reader.h"
+#include "iron_json_stream.h"
 
 static int js_number(JsonScan *j, Iron_Json *value) {
     Iron_View_uint8_t data = {(uint8_t *)j->p, (int64_t)j->len};

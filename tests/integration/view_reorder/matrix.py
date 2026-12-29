@@ -10,6 +10,9 @@ of a short String) goes on with those of another value. Each cell is
   change   what is done to it
   route    `named`: a function that is called makes the change. The checker
            sees it, and the program is an error of every build (E0377)
+           `value`: a function value makes it, which no rule follows: the
+           program stops before the view is read again
+           `task`: a task makes it, whose handle is kept in a list
            `lent`: the element is given to a function that returns a view of
            it, and the change is made while that call runs (LENT)
 
@@ -74,6 +77,14 @@ LIST = "var g: [String] = [s(1), s(3), s(2)]"
 BOUNDED = "var g: [String; <=4] = [s(1), s(3), s(2)]"
 FIXED = "var g: [String; 3] = [s(1), s(3), s(2)]"
 SOURCES = {
+    # (A view of an array of fixed size reads what its slots hold.)
+    "slots": ("var g: Deep = deep(1)", "g.pair.view()", WORDS, "s1", {
+        "assign": ("g = deep(1)", False)}),
+    "slots_text": ("var g: Deep = deep(1)", "g.pair[0].bytes()", TEXT, "s1", {
+        "assign": ("g = deep(4)", True)}),
+    # (Nothing moves, which the rule does not know.)
+    "in_order": ("var g: [String] = [s(1), s(2), s(2), s(3)]", "g[0].bytes()", TEXT, "s1", {
+        "sort": ("g.sort()", "rule")}),
     "list": (LIST, "g[0].bytes()", TEXT, "s1", {
         "reverse": ("g.reverse()", True),
         "insert": ("val p = g.pop() g.insert(0, p)", True),
@@ -148,13 +159,19 @@ SOURCES = {
     "raw_text": ("var g: [Bytes] = [raw(1), raw(2)]", "g[0].text.bytes()", TEXT, "s1", {
         "reverse": ("g.reverse()", True), "assign": ("g[0] = raw(2)", True)}),
     "few": ("var g: [Few] = [Few([1, 2]), Few([1, 2])]", "g[0].xs.view()", NUMBERS, "1", {
-        "reverse": ("g.reverse()", False)}),
+        # (The row that comes may be shorter, #3167; this one is not.)
+        "reverse": ("g.reverse()", "rule")}),
+    # (A bounded vector that gets shorter, #3167: here for library.py, the
+    # rest of it is ../bounded_shorter/matrix.py.)
+    "counted": ("var g: [Int; <=4] = [1, 2, 3]", "g.view()", NUMBERS, "1", {
+        "pop": ("val last = g.pop()", True), "assign": ("g = [1]", True),
+        "push": ("g.push(1)", False), "same": ("g = [1, 2, 3]", "rule")}),
     "other": (LIST + "\nvar h: [String] = [s(1), s(2)]", "g[0].bytes()", TEXT, "s1", {
         "reverse": ("h.reverse()", False), "sort": ("h.sort()", False)}),
 }
 # (The start of a builder is an element of the sources that need one.)
 SETUP = {"own_builder": "g[0].sb.push_str(\"s1\")", "builder": "g.push_str(\"s1\")"}
-ROUTES = ("named",)
+ROUTES = ("named", "value", "task")
 # An element that is lent for the view the call returns: the declaration of the
 # list, the type of the parameter, the argument, the view the function returns
 # and how it is read, and what it reads.
@@ -195,6 +212,54 @@ def cells():
                        (source, decl, make, vtype, read, want, body, ends, route))
 
 
+# An element of a list of interface values, which keeps the values of each type
+# in an array of its own: the reading that holds the view, the change, and
+# whether the view is of the bytes that are written.
+SHOWN = """interface Named { func show(f: func() -> Void) }
+object A impl Named {
+    var text: String
+    init(t: String) { self.text = t }
+    func show(f: func() -> Void) {
+        val v = self.text.bytes()
+        println(v.to_string())
+        f()
+        println(v.to_string())
+    }
+}
+object B impl Named {
+    val n: Int
+    func show(f: func() -> Void) { f() }
+}
+var g: [Named] = [A(s(1)), A(s(3)), B(2)]
+"""
+ROUND = """for x in g {
+        if x is A {
+            val v = x.text.bytes()
+            println(v.to_string())
+            f()
+            println(v.to_string())
+        }
+        break
+    }"""
+SHOW = {
+    "receiver": ("g[0].show(f)", "g[0] = A(s(2))", "s1", True),
+    "var": ("lend(g[0], f)", "g[0] = A(s(2))", "s1", True),
+    "other_row": ("g[1].show(f)", "g[0] = A(s(2))", "s3", False),
+    "round": (ROUND, "g[0] = A(s(2))", "s1", False),
+    "round_leaves": (ROUND, "g[0] = B(7)\n    g.push(A(s(8)))\n    g[1] = A(s(9))", "s1", False),
+}
+
+
+def shown_cells():
+    for name, (body, change, want, ends) in SHOW.items():
+        text = (HEAD + SHOWN + "func lend(var x: Named, f: func() -> Void) { x.show(f) }\n"
+                + f"func change() {{\n    {change}\n}}\n"
+                + f"func hold(f: func() -> Void) {{\n    {body}\n}}\n"
+                + "func main() {\n    val hs: [func(func() -> Void) -> Void] = [hold]\n"
+                + "    hs[0](change)\n}\n")
+        yield "interface/" + name, (text, None, None, None, None, want, None, ends, "value")
+
+
 def lent_cells():
     for source, (decl, ptype, arg, made, (vtype, read), want) in LENT.items():
         for by, (params, body, given) in LENT_BY.items():
@@ -218,16 +283,52 @@ def lent_cells():
 
 
 def program(cell):
-    if cell[8] == "lent":
+    if cell[1] is None:
         return cell[0]
     source, decl, make, vtype, read, want, body, ends, route = cell
     text = HEAD + decl + "\nfunc change() { " + "\n    ".join(split(body)) + " }\n"
     setup = SETUP.get(source, "")
-    return text + f'''func main() {{
+    if route == "named":
+        return text + f'''func main() {{
     {setup}
     val v = {make}
     println({read})
     change()
+    println({read})
+}}
+'''
+    if route == "value":
+        return text + f'''func hold(f: func() -> Void) {{
+    val v = {make}
+    println({read})
+    f()
+    println({read})
+}}
+func main() {{
+    {setup}
+    val hs: [func(func() -> Void) -> Void] = [hold]
+    hs[0](change)
+}}
+'''
+    # The channel orders the change after the view is taken; the handle is
+    # awaited out of a list, which ties it to no `spawn` for the check.
+    return text + f'''val go = Channel[Int](1)
+func start() -> Task[Int] {{
+    val t = spawn("a") {{
+        val n = go.recv()
+        change()
+        return 1
+    }}
+    return t.take()
+}}
+func main() {{
+    {setup}
+    var hs: [Task[Int]] = []
+    hs.push(start())
+    val v = {make}
+    println({read})
+    go.send(1)
+    val r = await hs.pop()
     println({read})
 }}
 '''
@@ -246,7 +347,7 @@ def run_cell(ironc, flags, work, item):
         f.write(program(cell))
     env = dict(os.environ, IRON_OFFLINE="1")
     binary = path[:-5] + ".bin"
-    p = subprocess.run([ironc, "build", *flags, path, "-o", binary], cwd=work, env=env,
+    p = subprocess.run([ironc, "build", "--borrow-check=off", *flags, path, "-o", binary], cwd=work, env=env,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = p.stdout.decode(errors="replace")
     if route in ("named", "lent") and ends:
@@ -286,7 +387,7 @@ def main(argv):
         print("view_reorder SKIPPED (no valgrind)")
         return 0
     k, n = (int(x) for x in opt["--part"].split("/"))
-    todo = [c for c in (*cells(), *lent_cells()) if opt["--only"] in c[0]][k::n]
+    todo = [c for c in (*cells(), *lent_cells(), *shown_cells()) if opt["--only"] in c[0]][k::n]
     bad = 0
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(int(opt["--jobs"])) as pool:
         for key, why in pool.map(lambda c: run_cell(ironc, flags, work, c), todo):

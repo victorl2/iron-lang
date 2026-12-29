@@ -558,7 +558,10 @@ that reads it no more goes on. Where the callee gives the value on by
 value, or calls a method of it, the place must keep a value until that
 call returns: leaving it null stops the program at the write, as for a
 `var` parameter.<!-- /unreleased --> Comparing a value whose type is not nullable with `null` warns
-(`W0616`): the answer is known before the program runs.
+(`W0616`): the answer is known before the program runs.<!-- unreleased --> The value is
+evaluated all the same: `xs.pop() != null` takes the last element, and
+`m.get(k) != null` stops the program when the key is missing. A function
+value (`func() -> Void`) is never null; `m.find(k)` gives an optional one.<!-- /unreleased -->
 
 ```iron
 func find(xs: [Int], target: Int) -> Int? {
@@ -953,7 +956,9 @@ A view cannot be stored in a field, global, list, map, nullable, tuple,
 closure or detached task (`E0369`).<!-- unreleased --> Nor is a view the payload of an enum:
 the declaration of an enum with such a payload is the error, as a field
 of that type is, and so is a value of a generic enum whose type argument
-is a view.<!-- /unreleased --> A function may return a view only when
+is a view. A view is not put on the heap either (`heap xs.view()`), and a
+list stage does not make a list of views (`rows.map(f)` with a function
+that returns a view): loop over the rows and take the view of each.<!-- /unreleased --> A function may return a view only when
 it has exactly one view, String or list parameter, and the result comes from
 that parameter.<!-- unreleased --> A lambda is held to these rules as a named function is,
 wherever it is written, the initializer of a global included: a call
@@ -1063,13 +1068,16 @@ a read that races with the task (`E0379`, `E0380`). A default build checks
 it while the program runs: what a view reads is pinned from where the view
 is taken to where it is last read, and a task that moves or frees it (the
 list is replaced or grows past its capacity, the String is assigned), or
-takes an element the view reads out of its place, stops the program with
+takes an element the view reads out of its place, or gives the bytes of a
+String it reads to another one (`reverse()`, `sort()`), stops the program with
 `value changed while a view of it is in use`. This holds for a view in any
 function of a program that starts a task, for a view in the task itself,
 and for the block of a parallel loop. A task that has ended before the
 view is taken, that waits (for a message or a lock) until the view has
 been read, or that changes something else, runs. So does one that gives an
-element another value where it sits: the view reads the new one. The pin
+element another value where it sits: the view reads the new one. A view
+of the payload of a `match` is checked in the same way once its arm has
+ended; while the arm runs it reads the value that was matched. The pin
 is not a lock: a view taken at the very moment the task makes the change
 is a data race, as any other read at that moment is, and taking the view
 under the lock or after the message that orders the two is what avoids
@@ -1917,8 +1925,9 @@ is an error there (`E0348`):
 
 `match` is the form to use there for reading: an arm reads the value it
 matched through its binding, whatever happens to the variable meanwhile
-(section 4.7). The binding of an arm is read-only, so a function that
-changes the implementor through a `var` parameter of interface type
+(section 4.7). The borrow checker asks that the binding is not read after
+the change (`E0377`, 6.9.7), so the arm takes what it needs first. The binding of an arm is
+read-only, so a function that changes the implementor through a `var` parameter of interface type
 assigns the parameter a whole new value, or takes the implementor's own
 type (`var c: Circle`). A `val`, a read-only parameter, and a local `var`
 that no closure captures are narrowed as before.
@@ -1945,8 +1954,9 @@ func main() {
     val replace = func() { sh = Square(5) }
     match sh {
         Circle(c) -> {
+            val r = c.r
             run(replace)
-            println("was a circle of radius {c.r}, is now of area {sh.area()}")
+            println("was a circle of radius {r}, is now of area {sh.area()}")
         }
         else -> { println("not a circle") }
     }
@@ -2661,6 +2671,47 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The same warning covers a failure that no later code can see:
+
+- **a task whose `Result` nobody can await.** A `spawn` without a handle
+  whose body returns a `Result`, a call that gives a `Task[Result[T, E]]`
+  and stands as a statement, and a handle of such a task that is never
+  named again. Take the `Result` apart inside the task, or bind the handle
+  and `await` it.
+- **a `Result` under a name that is never read.** A local `val` or `var`,
+  a name of a destructuring `val (a, b)` included. A mention of the name
+  anywhere is a read: in one branch only, in a closure, a task, a `defer`
+  or a string, as an argument or as the returned value. Assigning the
+  binding is not a read, so a `var` that is only written warns.
+
+A parameter, the variable of a `for`, a name of a pattern and a top-level
+binding are not reported, nor is a value that only holds a `Result` inside
+it (an optional, a tuple, a list). `_` says that the value is dropped on
+purpose; another name, `_r` for example, is a name like any other:
+
+```iron
+enum OrderError { Rejected(String) }
+
+func send(quantity: Int) -> Result[Int, OrderError] {
+    if quantity <= 0 { return Result.Err(OrderError.Rejected("no quantity")) }
+    return Result.Ok(quantity)
+}
+
+func main() {
+    spawn("order") { return send(0) }              -- W0620: nothing can await it
+    val sent = send(0)                             -- W0620: never read
+    val _ = spawn("order") { return send(0) }      -- on purpose
+    val _ = send(0)                                -- on purpose
+    val order = spawn("order") { return send(0) }
+    match await order {
+        Result.Ok(n) -> println("sent {n}")
+        Result.Err(e) -> println("failed: {e}")
+    }
+}
+```
+<!-- /unreleased -->
+
 A warning does not stop a build unless the build is told so
 (`--warnings-as-errors`, or `warnings_as_errors = "on"` in `iron.toml`,
 sections 10.2 and 10.4). No syntax in a source file turns one warning off
@@ -2719,7 +2770,12 @@ the function of a call is `E0395`, since a function type does not carry
 `var` and a call through a function value would hand the body a copy
 of the argument to change (section 2.5).
 The argument must be a local, captured or module-level `var` binding,
-or a mutable field or element of one (E0267). Its storage stays alive
+or a mutable field or element of one (E0267).<!-- unreleased --> The function
+may assign a value of the parameter's type to that place, so the place is
+declared with the same type (`E0217`): one declared `T` cannot hold the `null`
+of a `T?`, and one declared `threadsafe func()` cannot hold what is assigned
+to a `func()`. An object may be given as an interface it implements; the
+program stops if the function then assigns another implementor.<!-- /unreleased --> Its storage stays alive
 for the call. The compiler pins an enclosing list or allocation, so
 changing that list, or freeing or resetting that allocation, aborts while the
 call runs (section 6.4). A list parameter is lent (never copied); a `var`
@@ -2850,7 +2906,11 @@ body assigns every field through `self` exactly once for `val` fields
 (`E0248`) and at least once for `var` fields on every path (`E0247`); it
 may not read a field before assigning it (`E0246`), call a method on the
 partially built `self` (`E0249`), return early (`E0250`), delegate to
-another `init` (`E0251`) or return a value (`E0252`). An object has at
+another `init` (`E0251`) or return a value (`E0252`).<!-- unreleased --> The first
+store of a field of `self` ends nothing. Every other assignment in an `init`,
+to a field that holds a value already or to a field of another object, ends
+the old value as an assignment anywhere else does: its `drop` block runs and
+what it owns is released.<!-- /unreleased --> An object has at
 most one anonymous `init` (`E0201`). `Name.init(args)` is an explicit
 spelling of `Name(args)`. An `init` makes a new object and is called
 only through the name of its type: on a value that exists (`x.init(args)`,
@@ -2860,6 +2920,19 @@ releases what the old value held; a method, which cannot assign `self`,
 assigns the fields. An `init` is not a method of an interface the object
 implements: a named `init` with the name of an interface's method is
 `E0205`.
+
+<!-- unreleased -->
+Until every field is assigned, `self` can be used only to name a field
+(`self.x`). A use of the object as a whole is `E0249`, as a method call is:
+giving it to a function (`register(self)`), copying it, binding it or storing
+it in another value. The code that received it would read a field that holds
+nothing, or end a value that was never made. `self.x += v` reads the field
+(`E0246`). The body of a lambda, a task or a parallel loop written in an
+`init` may read and store the fields assigned before it; reading another
+field there is `E0246`, and storing one is `E0249`. A `match` assigns a field
+when every arm does, as an `if` with an `else` does. A field that a `defer`
+stores is assigned where the block of the `defer` ends, not before.
+<!-- /unreleased -->
 
 `//iron:align=N` directly above an object, field, local `val` or local
 `var` raises its alignment to a power of two from 1 through 4096.
@@ -3530,6 +3603,7 @@ extern func srand(seed: UInt32)
 extern func rand() -> Int32
 extern func strcmp(a: String, b: String) -> Int32
 
+//iron:noborrow: the calls pass plain values, which C does not keep
 func main() {
     srand(1)
     val r = rand()
@@ -3560,7 +3634,8 @@ written as a comment that says why, and gets no prototype or assertion.
 The header is written only for a program without errors.
 [The guide](foreign-libraries.md#the-header-of-the-binding) shows its use.
 
-In a borrow-checked function a direct call to an `extern func` is an error
+In a borrow-checked function<!-- unreleased -->, which every function is by
+default (section 6.9.1),<!-- /unreleased --> a direct call to an `extern func` is an error
 (`E0374`): the call goes in a function marked `//iron:noborrow` (section
 6.9.3). That function's summary is inferred from its body, with the
 `extern func` taken to keep nothing of what it is given; a program cannot
@@ -3740,7 +3815,7 @@ declarations are used by their own names.
 
 The modules that require an import are `math`, `io`, `time`, `log`,
 `hint`, `os`, `atomic`, `net`, `http`, `websocket`, `url`, `json`, `crypto`,
-`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress` and `testing`<!-- /unreleased -->; their functions are
+`encoding`, `mysql`, `ml`, `raylib` and `decimal`<!-- unreleased -->, `compress`, `testing` and `regex`<!-- /unreleased -->; their functions are
 called on the capitalized module object (`import math`, then
 `Math.sqrt(x)`).
 Everything else in section 9 (strings, lists, `Result`, `ParseError`,
@@ -3848,6 +3923,17 @@ the enclosing function the capabilities of that function or lambda body,
 and a call through a function value adds none. So a function that only
 calls what it is given (`apply(f, x)`) has no capability of its own. A
 `comptime` expression adds nothing: it runs in the compiler.
+<!-- unreleased -->
+An interface value has the blocks of every object that implements the
+interface, and a function value those of what it may have captured: of the
+values that the program's closures with as many parameters own. Both end
+with the value's owner, so a function that is only lent one, as a parameter
+that is not `var`, runs none of them by calling it or handing it on; it runs
+them when it copies the value, replaces one, or ends a list, an object or an
+optional that holds one. The stub of a library does not say what such a
+value from the library holds: with a library linked, ending a function value
+or a value of an interface the library declares counts as every capability.
+<!-- /unreleased -->
 
 Allocation is not a capability: nearly every function allocates.
 <!-- unreleased -->
@@ -3901,6 +3987,48 @@ an initializer may do is what the package may<!-- /unreleased -->. `test` blocks
 are not bound by it: a vendored package with its own `iron.toml` takes the
 `caps` of that manifest, other vendored code is not bound.
 
+<!-- unreleased -->
+**A limit on a vendored library.** The bounds above are set by the code they
+bound. For a library in `vendor/` (section 10.3) the program sets one of its
+own, in its `iron.toml`:
+
+```toml
+[vendor.csv]        # the library in vendor/csv
+caps = "none"
+```
+
+No function in `vendor/csv/` may then use a capability outside the list,
+whether the program calls it or not, and neither may the initializers of
+its globals. The limit is a ceiling: the library's own `caps` and its
+`//iron:caps` hints can bound it further and never lift it, not with `all`
+either. What goes past it is an `E0384` at the call in the library, with
+the library, the capability and the way to its source:
+
+```text
+error[E0384]: `parse` of the vendored library `csv` may use `io`, which the program's `[vendor.csv] caps = "none"` does not allow: it calls `IO.read_file`
+```
+
+- **What the library reaches counts,** also through another vendored
+  library or a function of the program that it calls by name. The limit
+  does not extend to that other library: it takes its own table.
+- **What the program gives the library counts for the program:** the body of
+  a function value, the methods of the program's types that implement an
+  interface or stand for a type parameter, and the `drop`, `copy`, `hash`
+  and `equals` blocks of those types.
+- **A function value counts where it is made,** as above: one the library
+  makes is the library's, and a call of one it reads from a global of other
+  code adds nothing to it.
+- **Reading a file while the program is built** (`comptime read_file`) needs
+  `io` here, though it gives the program no capability.
+- **Its `test` blocks,** which `iron test` runs, are held to the limit too,
+  except that they may always use `panic`, which is how `assert` fails.
+
+A library with no table has no limit of the program's. The limit is a check
+of Iron code, against mistakes and surprises, not a sandbox: an `extern
+func` has every capability, so a limit refuses it, but memory written
+through an unchecked pointer (section 6) is no capability and is not seen.
+<!-- /unreleased -->
+
 **Foreign code.** What C code does is not checked, so a call to a
 program's own `extern func` has every capability, `ffi` included. The
 standard library states the capabilities of each of its runtime functions
@@ -3913,7 +4041,8 @@ initializers of the library's globals do.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
-its location and its bound, then totals:
+its location and its bound<!-- unreleased --> (and `[limit ...]`, the
+program's limit on its library)<!-- /unreleased -->, then totals:
 
 ```text
 none     digits  src/main.iron:6  [caps none]
@@ -3929,7 +4058,8 @@ A global whose initializer has a capability has a line too, marked
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
 with `name`, `file`, `line`, `caps` and `bound` (lists of names; `bound` is
-`null` without one) and `via`, which for each capability names the first
+`null` without one)<!-- unreleased -->, `limit` (the program's limit on a
+vendored library, or `null`)<!-- /unreleased --> and `via`, which for each capability names the first
 call that brings it in (`{"io": {"call": "IO.read_file", "line": 13}}`),
 and `totals`.<!-- unreleased --> Each also has `kind`, `function` or
 `initializer`.<!-- /unreleased --> The capabilities are a property of the call graph, separate
@@ -4190,7 +4320,9 @@ runs and the memory is released. All handles see the same object, and a
 field may be written, or a method that changes the object called, through
 any handle, including a `val` one. Handles
 are not nullable (`?shared T` is rejected, `E0297`) and cannot be `leak`ed
-(`E0214`). The type `shared T` may be used for fields, parameters and results.
+(`E0214`). <!-- unreleased -->`shared` of a value that is a handle already,
+strong or weak, is `E0297`, as the types `shared shared T` and
+`shared weak T` are.<!-- /unreleased --> The type `shared T` may be used for fields, parameters and results.
 
 A `shared` allocation copies an object read from an existing binding, field
 or list element; a list or an interface value read from one is copied
@@ -4401,6 +4533,21 @@ aborts with `list changed while a pointer to one of its elements is in
 use`. A `for` loop over a list pins it in the same way (section 4.6). A method called on a list element (`xs[i].m()`) pins the list in
 the same way when it might change a list.
 <!-- unreleased -->
+A `reverse()` or a `sort()` of a list frees and moves no buffer, but it
+puts another element at the address the call was given. So it stops the
+program with the same message while a call has an element of the list, or a
+place in one, through a `var` parameter, a pointer parameter or as the
+receiver of a method that changes it, from the moment the operand is
+evaluated until the call returns. A built-in method of a list, a map or a
+set that is an element counts too, also one that only reads it
+(`xs[0].contains(f())`). A `reverse()` goes on when the element is
+the middle one of an odd number, which stays where it is. A `for` loop over
+the list does not stop either, and neither does a call that was given the
+element by value, or a `shared` handle that is an element (the call has the
+object behind it). An array of fixed size, whose elements lie in the array
+itself, stops both in the same cases, with `array
+reversed or sorted while a call that uses one of its elements is running`.
+
 An element reached through a view (`v[i]`, `v[i].field`, section 6.9.7) is
 the same element by its other name, and what the view is a view of may be
 such a list: its address is allowed only directly as a call argument too
@@ -4422,15 +4569,17 @@ vector under another name. When it takes the element out (`pop()`,
 index (a shorter vector assigned to it, or the object, the optional or the
 outer vector it lies in replaced by one whose vector is shorter), the
 program stops with `an element left its bounded vector while a call that
-uses it is running`. When it removes an element before this one, or
-inserts one before it or at its index, the slot goes to another element,
-and the program stops with `an element moved in its bounded vector while a
+uses it is running`. When it removes an element before this one, inserts
+one before it or at its index, or reverses or sorts the vector
+(`reverse()`, `sort()`), the slot goes to another element, and the program stops with `an element moved in its bounded vector while a
 call that uses it is running`: the call would go on with an element it was
 not given. The same holds for the outer vector when the vector lies in an
 element of another one. A change behind the element does not stop, and
-neither does one that leaves the vector's elements in their slots or
-reverses them: the element assigned, the vector reversed, a vector at
-least as long assigned. The call then sees the value that is in the slot.
+neither does a `reverse()` when the element is the middle one of an odd
+number, which stays in its slot. A `sort()` of two elements or more stops
+under any element. A change that leaves the vector's elements in their
+slots does not stop either: the element assigned, a vector at least as
+long assigned. The call then sees the value that is in the slot.
 With the borrow checker on, a change of the vector the checker can see
 under the call is `E0377` (section 6.9.7).
 <!-- /unreleased -->
@@ -4440,19 +4589,22 @@ under the call is `E0377` (section 6.9.7).
 element of a bounded vector, or to a place inside one, and kept
 (`val q: *Part = v[i]`, `val q: *Leg = v[i].leg`, the result of a function
 or a method that was given the element and returns a pointer into it), is
-good for as long as the storage of the vector lives and the slot holds an
-element without a break. It ends when the slot is left with no element:
-`pop()`, `remove(j)` or `clear()` that leaves the vector with `i` elements
-or fewer, a shorter vector assigned to it, or the object, the optional or
-the outer vector it lies in replaced by one whose vector is shorter. A
-dereference after that stops the program with `stale pointer
-dereference`, also when an element was put into the slot again since. A
-change that leaves an element in the slot does not end the pointer, which
-reads the value that is there: an element before it removed or inserted,
-the vector reversed, the element assigned, a vector at least as long
-assigned. A kept pointer given to a call is a value, not `v[i]`: the call
+good for as long as the storage of the vector lives and the element keeps
+its slot. It ends when the element leaves the vector (`pop()`,
+`remove(i)`, `clear()`), when it moves to another slot (`remove(j)` before
+it, `insert(j, v)` before it or at its index, `reverse()` unless it is the
+middle one of an odd number, `sort()` of two elements or more), and when
+the slot is left with no element: a shorter vector assigned to it, or the
+object, the optional or the outer vector it lies in replaced by one whose
+vector is shorter. A dereference after that stops the program with `stale
+pointer dereference`, also when an element was put into the slot again
+since. A change that leaves the elements in their slots does not end the
+pointer, which reads the value that is there: the element assigned, a
+vector at least as long assigned, an element after it removed or inserted.
+A pointer to an element of an array of fixed size ends in the same way
+when a `reverse()` or a `sort()` moves the element. A kept pointer given to a call is a value, not `v[i]`: the call
 does not hold the element in the vector, and the program stops where the
-pointer is next read once the element has left.
+pointer is next read once the element has left its slot.
 <!-- /unreleased -->
 
 **Receivers.** A method called on a `shared` object read out of a field,
@@ -4617,7 +4769,10 @@ code, use unchecked pointers inside functions marked `//iron:noborrow`.
 
 A pointer to a collection does not expose that collection's methods or
 indexing. Calling a list, map, set, channel or lock operation through a
-pointer is `E0220`; pass or retain the collection value itself instead.
+pointer is `E0220`; pass or retain the collection value itself instead.<!-- unreleased -->
+The methods of a `Box` can be called through a pointer or a `shared` handle to
+it: `bb.unwrap().unwrap()` reads the inner box of a `Box[Box[T]]`, and
+`bb.unwrap().free()` releases it where it lies.<!-- /unreleased -->
 
 ```iron
 object Config {
@@ -4782,17 +4937,24 @@ At the end of the program the globals end where they are, the last declared
 first, and a `drop` block that runs then can still name them. A global whose
 own `drop` block is running can be read as before. A global, or a part of
 one, that has ended is empty: a number is 0, a string and a collection are
-empty, an optional is `null`, an array of fixed size keeps its length and has
-empty elements, an enum keeps its variant and an interface value its object,
-each with empty contents, and using a handle that was in it crashes the program. A
-function value that captured nothing can still be called. What is ending cannot be given another value: an assignment of
+empty, an optional is `null` (one of a `shared` handle keeps it), an array
+of fixed size keeps its length and has empty elements, an enum keeps its
+variant and an interface value its object, each with empty contents. A
+`shared` handle that was in it can still be used: it names the object as it
+is while another handle holds it, an object that ended as well, which is
+then empty in the same way, or an object that owns nothing, whose numbers
+stay. A `shared` array of fixed size that has ended has no elements. A weak
+handle to an object that has ended is null. A `Mutex`, an
+`RWLock` or a `Channel` that has ended stops the program when it is used. A
+function value that captured nothing can still be called. What a `drop`
+block puts into a value that has ended is not ended again. A value with a
+`drop` block that is ending cannot be given another value: an assignment of
 it, or keeping a new handle to a shared object that is ending, stops the
-program, and so does a call of a function value while what it captured
-ends, or after that. A `copy` block that frees, clears or
-shrinks the collection being copied (`copy()`, a slice, `keys()`,
-`values()`) stops the program as such a change under a `for` loop over the
-collection does. Where the checker runs, both are rejected at the
-operation (6.9.7, `E0377`).
+program, and so does a call of a function value while what it captured ends,
+or after that. A `copy` block that frees, clears or shrinks the collection
+being copied (`copy()`, a slice, `keys()`, `values()`) stops the program as
+such a change under a `for` loop over the collection does. Where the checker
+runs, both are rejected at the operation (6.9.7, `E0377`).
 <!-- /unreleased -->
 
 An interface value is never copied implicitly (6.8), so the only copy of
@@ -5460,7 +5622,7 @@ and in a `match` arm that reads the payload of a part of the binding it is
 
 ### 6.9 Borrow checking
 
-The borrow checker is an optional compile-time check for the memory
+The borrow checker is <!-- unreleased -->a compile-time check, on by default,<!-- /unreleased --><!-- released: an optional compile-time check --> for the memory
 mistakes the earlier sections catch while the program runs: a pointer used
 after its storage is gone, a value used after `free`, a list changed while
 it is iterated, data shared between threads without a lock. Where it is
@@ -5489,6 +5651,15 @@ checker on for a function only decides whether a failure in it is reported
 as an error.
 
 #### 6.9.1 Turning it on
+<!-- unreleased -->
+The checker is on by default: with no flag and no `borrow_check` in
+`iron.toml`, `iron` and `ironc` build, run, check and test in the mode
+`on`, and the language server reports the same errors. A program is built
+without it by asking for that: `--borrow-check=off` on the command line, or
+`borrow_check = "off"` under `[package]`. Such a program still behaves
+correctly or stops with a message: the run-time checks of sections 6.2 to
+6.8 do not depend on the checker.
+<!-- /unreleased -->
 
 Strict reachability includes instance methods added to primitive types.
 
@@ -5498,15 +5669,24 @@ There are three switches, from the most to the least specific:
 |--------|-------|--------|
 | `//iron:borrow` | above a function, a method or an object | failures in it are errors |
 | `//iron:noborrow` | above a function, a method or an object | failures in it are not reported; the author vouches for it |
-| `--borrow-check`, `--borrow-check=strict`, `--borrow-check=changed`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
+| `--borrow-check`<!-- unreleased -->, `--borrow-check=off`<!-- /unreleased -->, `--borrow-check=strict`, `--borrow-check=changed`, `--no-borrow-check` | the command line of `iron build`, `run`, `check` and `test` | the default for the package's own code, for this invocation |
 | `borrow_check = "off" \| "on" \| "strict" \| "changed"` | `[package]` in `iron.toml` | the default for the package's own code |
 
 The setting of one function is the first of these that applies: the hint on
 the function, the hint on its object (section 1.2), the command line, the
-manifest, and otherwise off. So a package can leave the checker off and
+manifest, and otherwise <!-- unreleased -->on. So a package can mark the exceptions
+`//iron:noborrow`, or turn the checker off and mark new code
+`//iron:borrow`.<!-- /unreleased --><!-- released: off. So a package can leave the checker off and
 mark new code `//iron:borrow`, or turn it on and mark the exceptions
-`//iron:noborrow`. Both hints on one declaration, and a `borrow_check`
+`//iron:noborrow`. --> Both hints on one declaration, and a `borrow_check`
 value other than the four above, are errors (`E0373`).
+
+<!-- unreleased -->
+`--borrow-check=off` and `--no-borrow-check` differ in one thing. A few
+mistakes the checker finds are errors of every build, whatever its mode;
+`--no-borrow-check` waives those as well, `--borrow-check=off` does not. It
+is for tools that run a rejected program to see what it does.
+<!-- /unreleased -->
 
 `"changed"` is `"on"` for the code that changed since a git revision and
 `"off"` for the rest of the package: a declaration is changed when one of
@@ -5529,6 +5709,18 @@ The package default and the command line cover the package's own code
 vendored directory with its own `iron.toml` follows the `borrow_check`
 written there, other vendored code is off, and hints apply in both. The
 standard library is never affected.
+
+<!-- unreleased -->
+So a library and the program that vendors it may run in different modes.
+A library is checked by default where it is developed, as its own package.
+In the build of a program that vendors it, a mistake in the library is an
+error only when the library's manifest has a `borrow_check` that says so:
+the program's author cannot fix it there. In the other direction a program
+is checked against what a library function does whatever mode the library
+is in, because every function is analyzed on every build and calls are
+judged by its summary (6.9.9). A program in the mode `strict` may not call
+library code that is not verified (`E0381`).
+<!-- /unreleased -->
 
 ```iron
 object Buffer {
@@ -5658,6 +5850,106 @@ given (6.9.9), which nothing checks. They are counted as `assumed`, and
 the text report adds a line with that count when there are any. This is how a package
 that has the checker off finds what would have to change before turning it
 on.
+
+<!-- unreleased -->
+**The entry point.** The counts above are those of the whole package: they
+start from every function in it. The part headed `entry point main` starts
+from `main` and says what a run of the program can reach that the checker
+takes on trust or did not verify, with one call path to each, a shortest
+one, and the line of each call:
+
+<!-- doctest-skip: Declares a function a C adapter defines. tests/integration/borrow_entry_test.py checks this program. -->
+```iron
+extern func c_fill(p: *Int)
+
+//iron:noborrow
+func bridge() {
+    val x = 7
+    c_fill(x)
+}
+
+func main() {
+    bridge()
+}
+```
+
+```text
+entry point main: reaches 2 functions the checker takes on trust or did not verify
+  vouched       bridge  example.iron:4
+    main -> bridge (vouched) at example.iron:10
+  assumed       c_fill  example.iron:1
+    main -> bridge (vouched) at example.iron:10 -> c_fill (assumed) at example.iron:6
+```
+
+With an empty `main` it reaches none, while the totals and the foreign
+boundary of the package stay the same. `--borrow-entry=NAME`, beside
+`--report-borrow`, starts from another function, a method (`Slot.set`) or a
+`test` block (`test "name"`); without it, a program that has no `main`, such
+as a library, has no such part.
+
+What counts as reached:
+
+- every call, and the `drop`, `copy`, `hash` and `equals` the compiler calls;
+- through an interface, the method of every type that implements it;
+- a function whose value is taken in reached code, whoever calls it later: a
+  list's `map` or a C library may, and no call in the program shows it. A
+  function that only unreached code takes is not reached;
+- the initializers of all globals, which run before `main`. A function only
+  they reach is marked `before it`.
+
+A call through a function value or an interface is listed as `unresolved`,
+with the functions it may call as far as the reached code shows them. All of
+them are followed. A function value that C code or a library made is not among
+them, and when there is none the report says so. The initializers of a used
+library's globals are listed there too: its stub does not say what they
+reach.
+
+In the JSON this part is `entry` (`null` where there is none): `name`,
+`file`, `line`, `stamp` and `fully_verified` of the function; `reached`, the
+number of functions reached by origin; `assumptions`; and `unresolved`, each
+with its `kind` (`function_value`, `interface` or `library_initializers`),
+the function it is `in`, its place and its `candidates`. An assumption has its
+`name`, `kind`, `group`, `file`, `line`, `stamp`, `origin` and `summary`, a
+`reason` when it fails a rule, `vouch` for a vouched function, `from`
+(`entry` or `initializer`) and `path`: the functions from the entry point to
+it, each after the first with its `call` (`file`, `line`, `column`, and
+`via`: `call`, `interface`, `value` or `inserted`). The standard library's
+functions are there too; the text form counts them on one line. The
+assumptions are sorted by name.
+
+`origin`, which every entry of `functions` has as well, says where what is
+known of a function comes from:
+
+| `origin` | In the text | Meaning |
+|---|---|---|
+| `inferred` | (not listed) | the checker analyzed its body, and the body breaks no rule |
+| `failed_rule` | `unverified` | the checker analyzed its body, and it breaks a rule |
+| `incomplete_analysis` | `not finished` | the analysis did not finish: nothing is proved |
+| `generated_contract` | `library` | the stamp and the summary a library's own build wrote into its stub |
+| `trusted_declaration` | `vouched`, `declared` | a declaration stands for it: `//iron:noborrow`, a summary the standard library declares, or a signature of plain values only |
+| `missing_summary` | `assumed` | it has no Iron body and no summary, and a value it takes or returns can hold a pointer, a handle, a list or a function: the default summary stands for it, and nothing checks that |
+
+`missing_summary` is wider than the `"summary": "assumed"` of
+`foreign_boundary`, which looks for a pointer, a view or a function in the
+signature itself.
+
+What the rules themselves are known to miss belongs to no function. It is
+under `rule_limits`: each rule with known gaps, with its `rule`, `title` and
+`limit`. Neither it nor `entry` changes what the checker reports or which
+run-time checks a build may drop (6.9.16).
+
+The report is the same for the same sources, so CI can keep a list and fail
+when the entry point reaches something new, also when no total changed:
+
+```sh
+iron check --report-borrow=json |
+    jq -r '.entry.assumptions[] | "\(.origin) \(.name): \(.summary)"' > reached.txt
+diff trusted.txt reached.txt
+```
+
+The JSON has `"version": 2` since `entry`, `origin` and `rule_limits` were
+added; every key of version 1 is there as it was.
+<!-- /unreleased -->
 
 #### 6.9.3 Raw memory stays in vouched functions
 
@@ -5841,6 +6133,54 @@ parameter may not hold a pointer to a local when the function returns,
 since its final value is the caller's. And a value whose type has a `drop`
 block, or a list of such values, may not be destroyed after a local it
 points to: declare that local first.
+
+<!-- unreleased -->
+A condition that is tested twice selects the same paths both times when
+nothing can change its value in between: a comparison or a `Bool` made of
+literals, local `val`s, parameters that are not `var` and loop variables. A
+value that takes a borrow under `if first` may be read under `if not first`
+after the storage is gone, and an object that is released under `if first`
+may be used and released under `if not first`. Whether such a binding is null
+counts too. The second test may be written another way: `x == y` and `x != y`
+are opposites, and so are `x < y` and `x >= y` between integers. Between
+floats `x < y` and `x >= y` are not, since both are false for a NaN. A
+local `var` counts while it is not assigned between the tests, if the function
+only assigns it and reads it: does not give it to a function, a method or a
+closure. A condition over a field or a call says nothing about its next test.
+
+```iron
+object Item {
+    val value: Int
+}
+object Slot {
+    val item: *Item
+}
+
+//iron:borrow
+func show(first: Bool) {
+    val kept = Item(2)
+    var slot = Slot(kept)
+    if true {
+        val inner = Item(1)
+        if first {
+            slot = Slot(inner)
+        }
+    }
+    if not first {
+        println("{slot.item.value}")
+    }
+}
+
+func main() {
+    show(false)
+    show(true)
+}
+```
+
+```output
+2
+```
+<!-- /unreleased -->
 
 A save point belongs to the arena that took it: `b.restore(m)` with `m`
 taken from another arena is `E0376` when both arenas are locals declared
@@ -6210,6 +6550,40 @@ object that owns it. Writing an element (`xs[i] = v`) does not change the
 list, and a call that holds a pointer to an element sees the new value.
 The variable of a `for` loop does not: see "An element is not replaced
 under the loop that reads it" below.
+
+<!-- unreleased -->
+A method called through a `shared` handle that lies in an element
+(`slots[i].h.peek(f)`, `handles[i].peek(f)`) does not borrow the element.
+Its receiver is the object behind the handle, which lies in no list, and
+the call keeps the handle until the method returns. The list may grow, or
+lose the element, while the method runs:
+
+```iron
+object Quote {
+    var price: Int
+    init(price: Int) { self.price = price }
+    readonly func after(f: func() -> Void) -> Int {
+        f()
+        return self.price
+    }
+}
+
+func main() {
+    var quotes: [shared Quote] = [shared Quote(10), shared Quote(20)]
+    println("{quotes[1].after(func() { quotes.clear() })}")   -- 20
+}
+```
+
+The element is borrowed as before when
+
+- the method may change its receiver (it is not `readonly` or `pure`);
+- the object holds a `nocopy` value or a lock, also in a list of its own;
+- the receiver is a part of the object (`slots[i].h.part.peek(f)`), or a
+  value in the element (`slots[i].part.peek(f)`);
+- an argument may lie in an element as well. A number, a `Bool`, a `String`,
+  a function, and a variable or a field of one do not. A parameter may;
+- the call returns a view or a pointer.
+<!-- /unreleased -->
 
 A view of a list also borrows its source until its last use in execution
 order. This is checked on every build (`E0370`, section 2.3.1).
@@ -6712,9 +7086,23 @@ closure or a function a callee is given and runs, by an `init`, or by a
   a String that is stored in an element of a growable list: that list is
   added to, removed from or replaced (a String of 23 bytes or less is
   stored where it sits, and the view points into the buffer of the list);
+<!-- unreleased -->
+- a view of a bounded vector, whatever its elements are: the vector loses
+  elements (`pop`, `remove`, `clear`), it or what it is stored in is
+  assigned, or it lies in an element that changes places as above. The
+  view keeps the length it was taken with, and the vector may be shorter
+  than that from there on. Numbers count as well: nothing is freed, but
+  the view would read elements the vector no longer has. `push`, `insert`,
+  `reverse()`, `sort()` and the assignment of an element are accepted: the
+  vector has as many elements as before, or more;
+- a view of an array of fixed size that lies in an element of a bounded
+  vector: that vector loses elements, or it or what it is stored in is
+  assigned;
+<!-- /unreleased -->
+<!-- released:
 - a view of a bounded vector whose elements own memory: the vector loses
-  elements or is replaced<!-- unreleased -->, or it lies in an element that changes places as
-  above<!-- /unreleased -->.
+  elements or is replaced.
+-->
 <!-- unreleased -->
 - a view of anything that lies in the value an interface value holds (a
   list, an array of fixed size, a bounded vector or a String of the
@@ -6733,10 +7121,15 @@ closure or a function a callee is given and runs, by an `init`, or by a
 
 An element that is given another value where it sits is accepted: the view
 reads the element that is there. So are an array of fixed size that is
-replaced, and a list that grows around the list the view is of.<!-- unreleased --> So are
+replaced<!-- unreleased --> (outside a bounded vector)<!-- /unreleased -->, and a list that grows around the list the view is of.<!-- unreleased --> So are
 elements that change places under a view of the whole list, and under a view
 of what one of them keeps in a buffer of its own (a list in it, the bytes of
-a `StringBuilder` in it), which goes along with it.<!-- /unreleased --> A function
+a `StringBuilder` in it), which goes along with it. A call that is given such
+an element where it lies (`show(v[0], turn)` with `show(p: *P, f: func() -> Void)`,
+a `var` parameter, a method that changes its receiver) is `E0377` on every
+build when the elements change places before it returns: it would go on with
+another element. A view of a bounded vector is the exception, as in section
+6.4.<!-- /unreleased --> A function
 that reads a view it was given, or a view of a list it has through a `var`
 parameter or its receiver, after it changed a global, another `var`
 parameter or its receiver is accepted by itself: the call that makes the
@@ -6756,7 +7149,7 @@ view of the same part taken through the global, or loops over a view of its
 own list while a function it calls adds to that list through the global. A
 call whose function changes nothing the view reads is accepted, whatever else it does. A view
 of another local, of a parameter or of the receiver is held this way where
-borrow checking is on, and so are two views that a default build reads
+borrow checking is on, and so are two views that a build without the checker reads
 safely: a view of a part of the variable of a `for` loop, read in the
 round it was taken in (the round keeps the element, or the program stops
 at the change), and a view of a `val`, which nothing changes; on every build a change of it is followed where the
@@ -6768,21 +7161,26 @@ twice is an error on every build, whatever the view is of: `run(w.c, w.c)`,
 other argument, where the function reads a view it took under one name after
 a change it made under the other. Give one of them a `copy()`. Two elements
 that may be one (`run(cs[i], cs[j])`) are held this way where borrow checking
-is on, and a default build stops at the change when they are one.
+is on, and a build without the checker stops at the change when they are one.
 
 A function value whose function the code does not show (one read from a
 `var`, a field, a list or a global, a parameter, the result of a call) may
 change anything it can reach, and a function that is called through one
 may be given a view of anything. Under a view of a global such a call is
 `E0377` on every build. Under any other view it is `E0377` where borrow
-checking is on, and a default build checks it while the program runs: what
+checking is on, and a build without the checker checks it while the program runs: what
 the view reads is pinned while the function value runs, and the program
 stops with `value changed while a view of it is in use` when the function
 moves or frees it (the list grows past its capacity or is replaced, the
-String or the `StringBuilder` is assigned) or takes an element the view
-reads out of its place (`pop`, `remove`, `insert`, `clear`). A function
-value that changes something else, or gives an element another value where
-it sits, runs. A call through an interface and a call into a library are
+String or the `StringBuilder` is assigned), takes an element the view
+reads out of its place (`pop`, `remove`, `insert`, `clear`), gives the bytes of a
+String the view reads to another one (`reverse()`, `sort()`), leaves a
+bounded vector with fewer elements than the view reads (an assignment of the
+vector or of what it is stored in, elements that change places around it) or
+empties the builder. A function
+value that changes something else, gives an element another value where
+it sits, or gives a bounded vector another value that is long enough for the
+view, runs. A call through an interface and a call into a library are
 checked in the same way, since they may run a function value. So is
 everything a function changes under a view when two of its parameters may
 be one place by their types (`func run(var a: Crate, var b: Crate)`, a
@@ -6847,6 +7245,45 @@ other, each given the handles of the one around it) is not accepted:
 
 A method called through an interface counts for what any type that
 implements it changes.
+
+The `drop` block of a value counts where the value ends, also where no
+expression says so: a local at the end of its block, a payload that a
+match arm copied (or the value a round of a loop over a map copied) at
+the end of the arm or the round, what a `for` or a `match` was entered
+with when it is left, and a value that is made in an expression and not
+kept when the call it was made for returns, or at the end of the
+statement. A view that was taken before that end and is read after it is
+`E0377` when the block changes what the view is of:
+
+<!-- doctest-expect-error: E0377 -->
+```iron
+var orders: [String] = ["carry the overnight position"]
+var archive: [String] = ["yesterday"]
+
+object Session {
+    val name: String
+    init(name: String) { self.name = name }
+    drop { orders.push("close every position of {self.name}") }
+}
+
+func main() {
+    var shown = archive.view()
+    if archive.len() < 10 {
+        val morning = Session("the morning")
+        shown = orders.view()
+    }
+    println(shown[0])
+}
+```
+
+Take the view after the block, or declare the value around everything
+that reads the view. A local that was moved out by `take()`, that was
+returned or that is `null` on every path runs nothing at its end. A
+second name of a `shared` value (`val d = h`) counts once a call or an
+assignment may have ended the other holder. The type of the value says
+which blocks may run: an interface value may be any object that
+implements the interface, but for a `val` that is bound to a value of an
+object type.
 
 A function value whose function the code cannot see where it runs (one
 read from a field, a list element, a `var` or a global, the result of a
@@ -7439,10 +7876,20 @@ The rule in full:
   any other function value the callee runs, which counts as changing every
   global and every local that a closure or a pointer shares. When the
   function called is itself a value, it is such a function value, and it
-  is an operand of the call like the arguments: `g(1)` with `g` a mutable
+  is an operand of the call like the arguments<!-- unreleased -->.
+  An operand that is itself a function is read once,
+  before the call runs, and is kept for the call wherever it was read from:
+  a variable, a global, a field or an element. So a function value that is
+  only possibly replaced, because another function value runs, is not in
+  use: with `g` a mutable global of function type, `g(1)`, `xs.filter(g)`
+  and `run(g)` are accepted, also when the function `g` holds gives `g`
+  another one, which the next read of `g` finds. A change the call shows (a
+  function named there, or a lambda written there, that assigns `g`) is
+  rejected as any other. A task that assigns `g` while another reads it is
+  a data race (`E0380`, section 6.9.8).<!-- /unreleased --><!-- released: : `g(1)` with `g` a mutable
   global of function type is rejected, since the function may replace `g`
   while it runs. A function called through a local binding is kept for
-  the call. During the call, replacing an
+  the call. --> During the call, replacing an
   element whose type owns memory is a change of the list too: the callee
   may have read the element before. A method that changes its receiver is
   held to it for a receiver that is an element or lies behind a handle,
@@ -8003,28 +8450,41 @@ keeps an operand that is in use by value, in every mode:
   grow and its other elements may be inserted and removed; clearing,
   replacing or freeing the list stops the program with `list changed
   while one of its elements is lent by value`. The variable of a `for`
-  loop over an array of fixed size or a bounded vector, and the element a
-  `forEach`, `map`, `filter` or `reduce` of one gives its function, stand
-  for the element where it lies when the call starts: the array may have
-  been reversed, or have gained and lost other elements, since the loop
-  began. Where the element was replaced before the call, the object that
+  loop, and the element a `forEach`, `map`, `filter` or `reduce` of an
+  array of fixed size or a bounded vector gives its function, stand
+  for the element where it lies when the call starts: the list or the
+  array may have been reversed, or a bounded vector may have gained and
+  lost other elements, since the loop began. Where the element was replaced before the call, the object that
   was given is in the array no more, and changing the new one stops
   nothing. An element that `pop`, `remove` or `take` handed out during the
-  loop is followed to where it was stored: changing the object there while
-  the call runs stops the program. Such an object is known by its value. Two
+  loop is followed to where it was stored: changing or replacing the object
+  there while the call runs stops the program. Such an object is known by its value. Two
   that own no memory and are equal in every field are not told apart, and
   one that was changed after it left is told from others of its type by its
-  `val` fields; where nothing tells them apart the program stops. A
+  `val` fields; where nothing tells them apart the program stops. The same holds for the
+  variable of a loop over a view, which stands for the element the view
+  read when the round began, and for a view of an array in the variable of
+  another loop, which stands for the array in the element of that loop. A
   `StringBuilder` is an object declared `nocopy`: pushing to it, reserving,
   clearing or finishing it is a change. Taking a pointer to a place in
   the object (`Ptr.of`) or a writable view of an array in it counts as
   the change, since what is written through them is written unasked. A
   plain field of the value beside that object may be changed. A value that is itself an
   object declared `nocopy`, a lock, a channel or a file is borrowed
-  (section 6.7): the operation reads it where it is kept and sees a change
-  made there. An object behind a `heap` or an arena binding is lent as the
+  (section 6.7): the operation reads it where it is kept and sees a change made there. An object behind a `heap` or an arena binding is lent as the
   same object in a variable is: given by value, it is read when the operand
-  is evaluated, before the later operands run.<!-- /unreleased -->
+  is evaluated, before the later operands run. The variable of
+  a `for` loop is not where the object is kept: an object declared
+  `nocopy` in it, or that is the element, is the loop's copy when it is
+  given to a parameter of its own type or is the receiver of a method, so
+  changing it where the list or the array has it stops the program with
+  `an object that is in use was changed`, as for a value that holds one.
+  Replacing the object there is no such change: the loop keeps what its
+  copy owns, and where nothing else stops the program (`a part of a value
+  that is in use was released`) the call goes on with the object it was
+  given.
+  A `forEach` over a growable list gives its function the element where
+  the list has it, and the function sees the change.<!-- /unreleased -->
 - The element that `forEach`, `map`, `filter` or `reduce` hands to its
   function is an operand of a call of that function, and is kept for the
   call as the variable of a `for` loop given to the function would be: a
@@ -8758,6 +9218,46 @@ the program has ("Values that hide state" below).
   that writes it may not overlap: each must be awaited before the spawn
   runs again. In a borrow-checked function this
   replaces the warning `W0604`.
+<!-- unreleased -->
+- **A value lent under another name.** What a task reads through a checked
+  pointer, a list or `var` parameter, the variable of a `for` over a list,
+  a payload a `match` lends or a pointer kept in an object, a list or a
+  global is the storage of someone else, and the code that started the
+  task may reach the same storage by its own name: `board.n = 1` while the
+  task reads `p.n`, with `val p: *Board = board`. While the task may run,
+  neither side may write what the other uses under any name (`E0379`).
+  The checker compares places. A pointer is the place it was made from; a
+  `var` pointer is what it was last given before the task, on every path;
+  a pointer in a list, an object or the result of a call is any it may
+  have been given there. Two fields by different names, two elements by
+  different literal indexes, `len()` and an element, and two locals are
+  apart. A write is what it is for a captured `var`, below; a method that
+  is not `readonly` or `pure` writes all of its receiver, and a call all
+  of a `var` argument and all of each global the function writes. A part
+  of a `shared` object may be that part of any object of the type, unless
+  both are new objects held by locals. Uses under one lock (`val g =
+  m.lock()` before each, on the same `m`) are ordered.
+
+  A view is a part of what it was taken of, anywhere in it, so a use of a
+  view taken before the task is a use of the list. An element assigned,
+  `fill()` and `copy_from()` write it, and so does a call that is given a
+  `ViewMut` for a `ViewMut` parameter, unless the body of the function
+  shows that it only reads through it; a call through an interface or an
+  unknown function value always does. A view given for a `View` parameter
+  is only read. A view that a function hands back, or leaves in a `var`
+  view parameter, is a view of what the function was given.
+
+  Two parameters, or a parameter and a global, are one value only when a
+  caller makes them so. The function is accepted, and the call that gives
+  it one value under both names is the error, through any number of
+  functions: `work(board.xs, board)` where `work` starts a task that reads
+  its list and writes its `var` parameter beside it. Give the call a copy,
+  or use the value after the `await`. The stub of a library says which
+  parameters a function gives to a task and which it writes, not in what
+  order, so a call of one that gives one value as both is an error. An
+  object, a tuple, an enum or an optional captured from a `val` is the
+  task's copy and lends nothing.
+<!-- /unreleased -->
 - **Channels.** A value sent on a channel may not hold a checked pointer or
   a view, and a `shared` handle to an object that can be written may not be
   sent from a binding the sender uses again, itself or through a second
@@ -8987,6 +9487,32 @@ func main() {
 }
 ```
 
+<!-- unreleased -->
+The owner writes what the task reads through a pointer; after the `await`
+it may:
+
+<!-- doctest-expect-error: E0379 -->
+```iron
+object Board {
+    var best: Int
+    init() {
+        self.best = 0
+    }
+}
+
+//iron:borrow
+func main() {
+    var board = Board()
+    val p: *Board = board
+    val t = spawn("reader") {
+        println("{p.best}")
+    }
+    board.best = 7
+    await t
+}
+```
+<!-- /unreleased -->
+
 A value that hides state does not cross, whatever holds it:
 
 <!-- doctest-expect-error: E0379 -->
@@ -9037,6 +9563,41 @@ function writes, unless the global is a lock, a channel or an atomic
 (`E0380`). Passing a global to a `var` parameter counts as a write
 because the callee can mutate its storage. A global only its
 initializer writes is free to read.
+
+<!-- unreleased -->One write is not one of these: a turn of a parallel `for` over a range,
+outside every task, may write its own element of a global list (`G[i] = ...`
+with `i` the variable of the loop, `b.xs[i] = ...` for a list in a global
+object), as it may of a local one (7.4). Three things must hold. The value
+the global holds has no handle, pointer, view, function or interface value
+in it, at any depth. No code a turn runs besides the body uses the global:
+no function, no `drop` or `copy` block, and every function a turn runs is
+in view. And the program does not give the global, or a part of it that is
+no number, `Bool` or `String`, another name under which a task could reach
+it while the loop runs: a checked pointer to it, a `val` or a loop variable
+that names an element in place around code that starts a task or writes the
+global, an argument or a receiver of a function that keeps or returns it,
+that writes the global itself or through what it calls, or that runs a
+function it is given. Lending the list to a function that only reads it
+(`total(G)`) is no such name. The write still counts as one for every other
+task: a task that uses `G`, or runs a function that does, is `E0380`, and so
+is one that runs a function with the loop in it.
+
+```iron
+var squares: [Int] = [0, 0, 0, 0]
+
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        squares[i] = i * i
+    }
+    println("{squares[3]}")
+}
+```
+
+```output
+9
+```
+<!-- /unreleased -->
 
 A call from a task counts as what the called function does. Its summary
 (6.9.9) lists the globals it may write and may read, itself or through the
@@ -9307,7 +9868,9 @@ lambda or a task is judged within that body. A call that ends the program
 checker does not rely on the program stopping there. A call to a function
 that `detaches` makes its caller `detaches` too. Two cases are correct but
 still count as detaching: a handle passed to a function that awaits it,
-and a handle moved into a list with `take()` and awaited from there.
+and a handle moved into a list with `take()` and awaited from there.<!-- unreleased -->
+A handle that ends in the function without an `await` counts as detaching
+too, though its end waits for the task (7.1).<!-- /unreleased -->
 
 ```iron
 func both(c: Bool) -> Int {
@@ -9713,7 +10276,13 @@ patch, is `E0339` where `I` is an interface of the stub. Implement it in the
 library, or give the library a function that calls the method. An instance
 the program makes of a generic object of the library (`Wrap[String]`) is such
 a type too: it has the methods and satisfies a bound `[T: I]`, and it does
-not convert to `I`.<!-- /unreleased -->
+not convert to `I`.
+
+An object of the stub declares every method of the interfaces in its `impl`
+list: the ones the object writes, the ones a `patch object` of the library
+gives it, and its copies of the default methods. The archive defines them. An
+instance the program makes of a generic object gets its copies of the default
+methods from the program.<!-- /unreleased -->
 
 A program that uses the stub checks its calls into the library against
 those summaries, as it does calls into its own code, and reports each
@@ -9955,11 +10524,19 @@ it; a `--release` build never carries it.
 
 #### 6.9.14 Diagnostics for tools: `--format=json`
 
+<!-- unreleased -->
+`--format=json`, accepted by `iron check`, `iron build` and `iron test`,
+prints each diagnostic as a JSON object on a line of its own, for editors
+and coding agents. Section 10.7 has the format. A borrow-check error also
+has:
+<!-- /unreleased -->
+<!-- released:
 `iron check --format=json` prints the diagnostics on standard output as one
 JSON document instead of the text form, for editors and coding agents. Each
 diagnostic has its `severity`, its `code`, its `message` and `span`, and the
 `label`, `related` location, `note` and `help` of the text form. A
 borrow-check error also has:
+-->
 
 - `rule`, the rule it breaks (`B1` to `B5`, `B7`), and `function`, the
   function it is in;
@@ -9970,7 +10547,8 @@ borrow-check error also has:
   (`end`), and the later use (`use`), as far as they apply. For a list
   changed while it is iterated (6.9.7) the loan is the loop or the call that
   holds the list, and the change is the event that ends it;
-- `fixes`, the edits known to make the error go away. Every fix is applied
+- <!-- unreleased -->`fix` and `other_fixes`, the best edit known to make the error go away and the
+  others<!-- /unreleased --><!-- released: `fixes`, the edits known to make the error go away-->. Every fix is applied
   to the file in memory and the whole program is checked again, types
   included, so the functions whose results depend on the edited one's
   summary are checked too. A fix is listed only when the error is gone, no
@@ -10041,8 +10619,9 @@ check analyzes the whole program again. Only `--format=json`, `--emit-witness`
 and the language server look for fixes; a plain `iron check` does not.
 
 Lines and columns are 1-based and count bytes; the end of a span or an edit
-is exclusive, and an insertion has its end equal to its start. The document
-ends with the error and warning counts and `fixes`, how many candidate
+is exclusive, and an insertion has its end equal to its start. The <!-- unreleased -->last line
+has<!-- /unreleased --><!-- released: document
+ends with--> the error and warning counts and `fixes`, how many candidate
 fixes were tried, how many passed, and how many of those keep the
 program's behaviour (`keeps_behaviour`).
 
@@ -10317,7 +10896,8 @@ from `main` or a harness as a fixture: `DIR/<name>.iron` and
 `DIR/<name>.expected` (the error, as `tests/compile_fail` expects it), and
 the runnable sibling `DIR/witness/<name>.iron`, the program that stopped
 (without the hints, with the harness) and an `@expect-panic:` marker
-naming the check that stops it. The witness runs work on Linux, macOS and
+naming the check that stops it.<!-- unreleased --> Run it with
+`--borrow-check=off`: the checker rejects it, as it did the original.<!-- /unreleased --> The witness runs work on Linux, macOS and
 Windows.
 
 #### 6.9.17 Contracts
@@ -10462,7 +11042,9 @@ handle of type `Task[T]`, where `T` is the type of the returned value.
 A body that returns nothing (no `return`, or only bare `return`s) gives a
 `Task[Void]`: `await` of it waits for the task and has no value, so it is
 written as a statement of its own, like a call of a function that returns
-nothing (`E0388` when it is used as a value, section 2.1.1). `Task[Void]`
+nothing (`E0388` when it is used as a value, section 2.1.1).<!-- unreleased --> A task
+that returns a `Result` and is never awaited warns (`W0620`, section
+4.12): its failure is lost.<!-- /unreleased --> `Task[Void]`
 is written wherever a handle type is: a binding, a parameter, a result, a
 field, a `[Task[Void]]` list.
 A body that returns a value returns one on every path: a bare `return`
@@ -10482,9 +11064,11 @@ or a `defer` may leave unchanged, or a list that something else can
 reorder in between (a global, a list behind a `shared` handle or a pointer, a
 list a closure mentions, or a parameter once any function has been
 called).
-Dropping the last handle lets the task finish and discards its result. A spawn expression may only appear as
+<!-- unreleased -->A handle that ends without having been awaited waits for its task and
+discards the result ("The end of a handle", below).<!-- /unreleased --><!-- released: Dropping the last handle lets the task finish and discards its result. --> A spawn expression may only appear as
 the initializer of a `val` or `var`, or as a statement (its result is then
-discarded and the task is never awaited). A bound spawn (`val h = spawn`)
+discarded and the task is never awaited)<!-- unreleased -->: nothing waits for it, as nothing
+waits for the task of `val _ = spawn(...)`<!-- /unreleased -->. A bound spawn (`val h = spawn`)
 runs on a new operating system thread. A spawn statement is a task for the
 runtime's worker pool, a fixed set of one thread per CPU core but one (the
 environment variable `IRON_WORKERS` sets another size): a
@@ -10508,7 +11092,8 @@ with the code that started it unless that code reads it only after the
 `await` (section 7.5): the write warns (`W0604`), and in a borrow-checked
 function a racing one is an error (`E0379`, 6.9.8). A thread keeps what
 it captured alive until it finishes, even when the block that declared it
-ends first (always possible for a spawn that is never awaited): it holds its
+ends first<!-- unreleased --> (possible for a task without a handle, or one whose handle moved
+on)<!-- /unreleased --><!-- released: (always possible for a spawn that is never awaited) -->: it holds its
 own reference to each captured `Mutex`, `Channel`, `RWLock`, `Arena`, `shared`
 value and `var`, borrows a captured list or `nocopy` value (which is why
 such a spawn must be awaited), and keeps its own copy of the other values. A
@@ -10539,6 +11124,91 @@ copied. Its destructor waits for submitted jobs before joining the workers.
 Both a spawn statement and a bound spawn accept a pool as their second
 argument, for example `val h = spawn("fetch", io) { return fetch() }`.
 A blocked task occupies one of the pool's workers until it can resume.
+<!-- unreleased -->
+
+**The end of a handle.** A task never outlives its handle. Where the life of
+a `Task` ends and nobody has awaited it, the program waits there until the
+task has finished, then drops its result. It does not matter what held the
+handle: a local when its block ends, by `return`, `try`, `break` or
+`continue` as well; a field, an element of a list or map, an optional, an
+enum payload, with the value that holds it; an object behind `shared`
+handles, with the last of them; a place that is assigned, for the handle it
+held before; `clear()`, `pop()` or `remove()` of a list whose result is not
+used; a call that returns a handle and stands as a statement. A handle that
+was awaited or moved with `take()` waits for nothing: the wait is where the
+handle it was moved to ends.
+
+```iron
+func work(n: Int) -> Int {
+    println("working")
+    return n
+}
+
+func book(ok: Bool) -> Int {
+    val t = spawn("work") { return work(1) }
+    if not ok { return -1 }     -- waits for the task here
+    return await t
+}
+
+func main() {
+    println("{book(false)}")
+}
+```
+
+```output
+working
+-1
+```
+
+So a `val t = spawn(...)` in the body of a loop that is never awaited runs
+the turns one after another. To start a task nobody waits for, write the
+`spawn` as a statement.
+
+Nothing waits in these cases:
+
+- a `spawn` statement and `val _ = spawn(...)`, which have no handle (the
+  second still runs on a thread of its own, as a bound spawn does). A handle
+  that a call returns is one: `val _ = start()` holds it to the end of the
+  block and waits there;
+- a global that holds a handle when `main` returns. Globals end with the
+  program, and the end of the program stops the tasks that still run, as
+  described above. Assigning such a global while the program runs does wait
+  for the task it held;
+- a panic, or `OS.exit`: the program ends at once;
+- a task that ends its own handle (it sets to `null` the shared field its
+  handle is in). It cannot wait for itself, and goes on without a handle.
+
+**A handle can wait for ever.** The task has to be able to finish at the
+place where its handle ends. Two shapes hang:
+
+<!-- doctest-skip: Both functions hang. tests/integration/task_handle_end_hangs.sh runs such programs with a time limit. -->
+```iron
+func total(m: Mutex[Int]) -> Int {
+    val g = m.lock()
+    val t = spawn("add") {
+        val h = m.lock()        -- waits for g
+        h.set(h.get() + 1)
+    }
+    return g.get()              -- hangs: t ends before g, and waits for the task
+}
+
+func ask(ok: Bool) -> Int {
+    val replies = Channel[Int](1)
+    val t = spawn("answer") { return replies.recv() * 2 }
+    if not ok { return -1 }     -- hangs: the task waits for a send that never comes
+    replies.send(21)
+    return await t
+}
+```
+
+In the first, locals end in reverse order of declaration (section 7.5), so
+the handle ends while the guard still holds the lock. The order is the same
+for every local, so that a task can use what was declared before its handle. Declare the handle
+before the guard, or give the guard a block of its own that ends before the
+handle does. In the second, send on every way out (a `defer` runs before the
+locals end), or start the task after the last early `return`. The compiler
+does not report either shape.
+<!-- /unreleased -->
 
 ```iron
 func sum_to(n: Int) -> Int {
@@ -12024,6 +12694,12 @@ effects and of anything that can panic. What is allowed is:
 - `if`, `while`, `match`, local `val` and `var`, `return`;
 - reading a field of an object, tuple or enum value held directly, and
   constructing an object or tuple;
+<!-- unreleased -->
+- making an object with an `init` whose body passes: there, assigning a
+  field of the new object is allowed when the field is a number, `Bool`, a
+  plain enum, or an optional, tuple or object made only of those (an `init`
+  that also prints, writes a global or can panic does not pass);
+<!-- /unreleased -->
 - reading a global;
 - calling a function or method of the program that itself passes, generic
   or not. A recursive function does not pass.
@@ -12056,7 +12732,9 @@ list of the layout its type asks for.
 **Bindings.** The stages need not be in one expression. `val a = xs.map(f)`
 followed by `a.filter(g).sum()` is one chain when `a` has no other reader
 and nothing but argument setup stands between the two calls: constants,
-arithmetic, building the callbacks, constructing an object. Any call or
+arithmetic, building the callbacks, constructing an object<!-- unreleased -->, calling a
+function that passes the rule for callbacks (`reduce(Ticks(0), g)`, where
+the `init` of `Ticks` only stores its argument)<!-- /unreleased -->. Any <!-- unreleased -->other <!-- /unreleased -->call or
 other statement in between could change what the earlier stage reads (the
 source list, a global), so it ends the chain there, as does a branch or a
 loop between the two calls. The arguments of a later stage count as "in
@@ -12151,6 +12829,45 @@ true 2 1024 -1
 true 3 5
 ```
 
+<!-- unreleased -->
+`Math.select_kth(xs: ViewMut[Int], k: Int) -> Int` finds the element that a
+full sort would put at index `k`, 0 for the smallest, without sorting. It
+works in place on a writable view: `scores.view_mut()` for a whole list,
+`scores.view_mut().slice(a, b)` for a part of one, with `k` counted from
+the start of the part. Afterwards `xs[k]` is the element it returns, no
+element before it is larger and no element after it is smaller. Any
+element of the view may move, and the order on each side of `k` is not
+specified; elements outside the view stay where they are. The same input
+always gives the same result and the same arrangement. To keep the
+original order, select from a copy.
+
+The result is an element of the data and never a value between two of
+them, as an interpolated percentile is. `k` outside `0 ..< xs.len()` is an
+index out of bounds panic, as for `xs[k]`, and so is every `k` of an empty
+view; nothing has moved then. The work grows with the length of the view on
+ordinary input, and with `n log n` at worst.
+
+```iron
+import math
+
+func main() {
+    var scores = [3, 10, 1, 7, 5, 9, 2, 8, 6, 4]
+    -- The score at index floor(0.9 n) of the sorted scores.
+    val k = Int(Math.floor(0.9 * Float(scores.len())))
+    val threshold = Math.select_kth(scores.view_mut(), k)
+    println("index {k}: {threshold}")
+    -- The second smallest of the first four; the last two do not move.
+    var part = [9, 1, 5, 3, 0, 7]
+    println("{Math.select_kth(part.view_mut().slice(0, 4), 1)} {part[4]} {part[5]}")
+}
+```
+
+```output
+index 9: 10
+3 0 7
+```
+<!-- /unreleased -->
+
 ### 9.5 `io` (import)
 
 Files, directories, paths and the standard streams, as functions on `IO`.
@@ -12166,6 +12883,7 @@ a failed write.
 | `read_lines(path) -> Result[[String], IOError]` | the lines of the file, without their line endings (LF or CRLF) |
 | `write_file(path, content) -> Result[Void, IOError]` | replaces the file's contents, creating the file when it does not exist |
 | `append_file(path, content) -> Result[Void, IOError]` | adds to the end of the file, creating it when it does not exist |
+| <!-- unreleased -->`replace_file(path, content) -> Result[ReplaceSync, ReplaceError]` | replaces the file so that a crash or a power failure leaves the old contents or the new, whole (section 9.5.2)<!-- /unreleased --> |
 | `copy_file(src, dst, overwrite: Bool) -> Result[Int, IOError]` | copies a file; the value is the number of bytes copied. A failed copy leaves no destination |
 | `move_file(src, dst, overwrite: Bool) -> Result[Void, IOError]` | moves a file; without `overwrite` a destination that another process creates meanwhile is never replaced, and a move to another file system publishes only a complete copy |
 | `file_info(path) -> Result[FileInfo, IOError]` | `FileInfo { exists, is_file, is_dir: Bool, size, modified_unix: Int }`. A path that does not exist is `Ok` with `exists` false |
@@ -12475,13 +13193,112 @@ done
 true
 ```
 
+<!-- unreleased -->
+#### 9.5.2 Replacing a file durably: `IO.replace_file`
+
+`write_file` empties a file and then fills it: a program that stops in
+between leaves half of it. `IO.replace_file(path, content)` is for a file
+that must never be seen that way, a checkpoint or a state that is read
+after a restart. It does these steps, in this order:
+
+1. creates a file with a name nobody else has (`.iron-replace-...`) in the
+   directory of `path`;
+2. writes all of `content` to it;
+3. syncs it: the contents are on the device;
+4. puts it in the place of `path` in one step of the file system;
+5. syncs the directory: the new entry is on the device.
+
+Whoever opens `path` at any moment, another process included, finds the
+old contents or the new, whole. The same holds after a crash of the program
+or of the machine. When there is no file at `path`, the call creates it.
+
+The result says how far it came:
+
+| Result | `path` now | After a power failure |
+|---|---|---|
+| `Ok(ReplaceSync.Complete)` | the new contents | the new contents |
+| `Ok(ReplaceSync.ContentsOnly)` | the new contents | the new or the old, whole: the system has no way to sync a directory |
+| `Err(ReplaceError.NotReplaced(e))` | as it was before the call | as it was |
+| `Err(ReplaceError.Uncertain(e))` | the new contents, or the system can no longer say | the new or the old, whole |
+
+`e` is the `IOError` of the step that failed, with `path` as its path;
+`DiskFull(path, written)` counts the bytes of the new file, which is
+removed. After `Uncertain` the program may go on with the new contents, but
+must not tell anyone that they are safe; calling `replace_file` again is
+how it finds out.
+
+```iron
+import io
+
+func save(path: String, state: String) -> String {
+    match IO.replace_file(path, state) {
+        Result.Ok(sync) -> return match sync {
+            ReplaceSync.Complete -> "saved"
+            ReplaceSync.ContentsOnly -> "saved, the directory not synced"
+        }
+        Result.Err(failure) -> return match failure {
+            ReplaceError.NotReplaced(_) -> "not saved, the checkpoint before it stands"
+            ReplaceError.Uncertain(_) -> "saved, perhaps not for good"
+        }
+    }
+}
+
+func main() {
+    val path = "/tmp/iron_manual_checkpoint.txt"
+    println(save(path, "position 41"))
+    println(save(path, "position 42"))
+    println(IO.read_file(path).expect("the checkpoint"))
+    println(save("/tmp/iron_manual_no_directory/checkpoint.txt", "position 43"))
+    IO.delete_file(path).expect("the checkpoint is deleted")
+}
+```
+
+```output
+saved
+saved
+position 42
+not saved, the checkpoint before it stands
+```
+
+**One call, one file.** Two files cannot be replaced in one step. A
+checkpoint that names other files, or says how far they are written, is
+true only if those are on the device first: `sync` each of them (section
+9.5.1), and only then replace the checkpoint. Keep the checkpoint before
+it under another name if the program must be able to go back.
+
+**It waits for the device.** A sync takes as long as the device takes,
+often milliseconds. A program that must not wait does this in a task of its
+own.
+
+**What is kept.** The permissions of the file that was at `path` are given
+to the new one; its owner, extended attributes and other names (hard links)
+are not. A symbolic link at `path` is itself replaced, not the file it
+leads to. A directory, a pipe or a device at `path` is an error. A process
+that is killed before step 4 leaves its `.iron-replace-` file behind; it is
+never read again and can be deleted when no replacement is running.
+
+**It never copies.** `move_file` copies when the two paths are on
+different devices. Here the new file is made in the directory of `path`,
+and if the system refuses the replacement there, the call fails with
+`NotReplaced`.
+
+**Platforms.** On Linux the syncs are `fsync` of the file and of the
+directory; on macOS `F_FULLFSYNC`, which also empties the cache of the
+drive, or `fsync` where the file system does not have it. Windows has no
+sync of a directory: the replacement is `MoveFileEx` with
+`MOVEFILE_REPLACE_EXISTING` and `MOVEFILE_WRITE_THROUGH`, and the best
+result there is `ContentsOnly`. A device that reports a sync it did not do
+cannot be found out.
+<!-- /unreleased -->
+
 ### 9.6 `time` (import)
 
 `Time.now() -> Float` (seconds since the Unix epoch), `Time.unix_ms() -> Int`
 (milliseconds since the Unix epoch), `Time.now_ms() -> Int`
 and `Time.now_ns() -> Int` (milliseconds and nanoseconds of a monotonic clock
 with an arbitrary origin, for measuring durations), `Time.sleep(ms:
-Int)`, `Time.since(start: Float) -> Float` (seconds elapsed since a
+Int)`<!-- unreleased -->, `Time.sleep_ns(ns: Int)` (the same sleep for a time in
+nanoseconds: `Time.sleep_ns(due - Time.now_ns())` sleeps until a deadline)<!-- /unreleased -->, `Time.since(start: Float) -> Float` (seconds elapsed since a
 `Time.now()` value), and `Time.Timer(seconds: Float) -> Timer` with the
 fields `elapsed_ms` and `duration_ms` and the methods `done() -> Bool`,
 `update(dt: Float)` and `reset()` (the last two need a `var` timer).
@@ -12518,6 +13335,10 @@ depends on the system and on its load: on an idle machine `Time.sleep(1)`
 takes between one and two milliseconds on Linux and on Windows 10 (version
 1803) and later. On an older Windows a sleep ends on a tick of the system
 timer, up to 15.6 ms after its time.
+
+What is said of `Time.sleep` holds for `Time.sleep_ns` too. Linux adds up to
+50 microseconds to a sleep by itself, and Windows counts in steps of 100
+nanoseconds, so a very short sleep is mostly the system's part.
 
 <!-- /unreleased -->
 `Duration` is a length of time in nanoseconds, negative for a step toward
@@ -12856,6 +13677,11 @@ func main() {
 false 2
 ```
 
+<!-- unreleased -->
+The compiler does not check that `hash` and `equals` agree. In a `test`,
+`Testing.check_hashable` tries a list of sample keys (section 9.16).
+<!-- /unreleased -->
+
 | Method | Meaning |
 |---|---|
 | `m.put(k, v)` | insert or overwrite; the old value is dropped; takes ownership of `k` and `v` |
@@ -13064,7 +13890,12 @@ bytes_written)`, `TimedOut(endpoint, timeout, bytes_written)`,
 `MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed` (the program
 closed the socket) and `Other(endpoint, errno, message)`. `format` of an
 address value that names no address stops the program.
-`http` provides a server (`Http.listen`, `HttpServer.accept`,
+<!-- unreleased -->`Net.poller() -> Result[NetPoller, NetError]` waits for many sockets at once:
+`poller.add(socket, token, NetInterest.Read)` watches a `TcpSocket`, a
+`TcpListener` or a `UdpSocket`, and `poller.wait(timeout) ->
+Result[[NetReady], NetError]` gives the tokens of those that are ready. The
+poller owns no socket, and closing a socket removes it.
+<!-- /unreleased -->`http` provides a server (`Http.listen`, `HttpServer.accept`,
 `HttpConnection.read_request`, `send_response`, `Http.listen_tls`), a
 client (`Http.get`, `Http.post_json`, `Http.request`, `HttpClient.open`)
 and response builders (`Http.response`, `json_response`, `html_response`,
@@ -13236,6 +14067,28 @@ first where one can arise.<!-- /unreleased --> `JsonWriter` streams JSON into a 
 buffer, and `JsonDoc.parse(text)` and `JsonReader.parse(text)` (both a
 `Result` with the same `JsonError`) read a document without building a
 tree.
+<!-- unreleased -->
+
+`JsonReader.parse` checks the whole text before it gives the first value.
+`JsonReader.stream(text)` gives a `JsonStream`, which has the same methods
+and checks the text while it is read: a program may then have acted on the
+first part of a text that turns out to be broken, so it is for programs
+that can take that back. `finish()`, a `Result[Void, JsonError]`, checks
+the rest and says whether the text was JSON, with the error `parse` gives.
+It cannot be forgotten, in any build: a local reader that can end without
+it, on any way out, is `E0315`; a result of `finish()` that is not used,
+`val _ =` included, is `E0316`; using the reader after it, or calling it on
+a reader that is a parameter or a capture, is `E0317`. A reader that is
+stored where the compiler does not follow it (a field, an optional, a list,
+a payload, a global, a `shared` handle) stops the program when it ends
+unfinished. A reader leaves its function by `return r.take()`.
+
+`key_bytes()` and `string_bytes()` of both readers lend a key or a string
+as `Bytes` instead of copying it: a view of the reader (section 2.3.1),
+which any later step of the reader ends (`E0370`). They stop the program
+where there is no key or no string; `next_item()` and `peek()` ask first.
+The [JSON guide](json.md) has examples of both.
+<!-- /unreleased -->
 
 ```iron
 import json
@@ -13336,7 +14189,9 @@ tuple that holds a tensor list is a generated object with a field per
 element (`MlHistogramddResult` with `hist` and `bin_edges`). Every operation that
 LibTorch can reject returns `MlResult[T]` (`Ok(T)` or `Err(MlError)`), or
 `MlError?` when it has no value; an `MlError` has a `kind` (`MlErrorKind`),
-the operation and LibTorch's message, and nothing panics. `MlDevice.cpu()`
+the operation and LibTorch's <!-- unreleased -->message. The calls that have
+no error in their type and panic instead (`MlModule.new`, `Tensor.grad`, the
+mode guards and a few more) are listed in `docs/ml.md`<!-- /unreleased --><!-- released: message, and nothing panics -->. `MlDevice.cpu()`
 and `MlDevice.cuda(index)` choose a device; a CUDA request without a CUDA
 backend or device is an `MlErrorKind.DeviceUnavailable` error.
 
@@ -13712,8 +14567,12 @@ is not available for the web target: `import compress` is an error there.
 
 ### 9.16 `testing` (import)
 
-`import testing` gives `Gen`, a source of generated values for the `test`
-blocks of section 10.2.1. A test makes one with `Gen()` and draws the values
+`import testing` gives what the `test` blocks of section 10.2.1 use beside
+`assert`: `Gen`, a source of generated values, `Testing.check_hashable`,
+which checks a key type, and `Region`, which marks the part of a test whose
+allocations are counted.
+
+**Generated values.** A test makes one with `Gen()` and draws the values
 it needs; `iron test` runs it on many inputs, and makes a failing input
 smaller. Every method draws the next value of the case the test is run on:
 
@@ -13780,6 +14639,86 @@ take values from: `Gen` is not a source of random numbers for a program
 thread, before it hands them to tasks; a draw in a task panics, since the
 order of the draws is what makes a case the same each time. One case draws at
 most 1048576 values, each character and each item of a list counted.
+
+**Regions.** `Region.begin(name: String)` and `Region.end(name: String)`
+mark a part of a test for `iron test --allocations` (section 10.2.1). Each
+pair is one pass of the region of that name. A region belongs to the thread
+that begins it, which must end it. Regions may lie inside each other, at
+most 16 deep; `end` repeats the name of the one begun last. A test marks at
+most 32 different names. Under the option, breaking one of these rules
+panics; in any other run, and in a program, both functions do nothing.
+
+**The laws of `Hashable`.** `Map` and `Set` find a key by its `hash` and then
+by its `equals` (section 9.10). The compiler checks the signatures of the two
+methods and that they are `pure`, not that they agree: with a key type whose
+equal keys have different hashes, a set does not find a key that is equal to
+one it holds. `Testing.check_hashable(samples)` takes a list of keys and fails
+the test when they show that one of these laws is broken:
+
+1. reflexivity: a key equals itself;
+2. symmetry: `a.equals(b)` and `b.equals(a)` give the same answer;
+3. equal keys have equal hashes;
+4. transitivity: when `a` equals `b` and `b` equals `c`, `a` equals `c`.
+
+<!-- doctest-test -->
+```iron
+import testing
+
+object Key impl Hashable {
+    val id: Int
+    val revision: Int
+    pure func hash() -> Int {
+        return self.id
+    }
+    pure func equals(other: Hashable) -> Bool {
+        if other is Key {
+            return self.id == other.id
+        }
+        return false
+    }
+}
+
+test "Key keeps the laws of Hashable" {
+    Testing.check_hashable([Key(1, 0), Key(1, 1), Key(2, 0)])
+}
+
+test "a set finds an equal key of another revision" {
+    var seen = Set[Key]()
+    seen.add(Key(1, 0))
+    assert(seen.has(Key(1, 1)))
+}
+```
+
+If `hash` returned `self.id * 31 + self.revision`, which reads a field
+`equals` ignores, the first test would fail with the law and the indices of
+the samples, counted from 0:
+
+```text
+test Key keeps the laws of Hashable ... FAILED
+    assertion failed: Hashable law broken: equal keys have equal hashes: samples[0] equals samples[1], their hashes are 31 and 32
+```
+
+- **It is evidence from the samples, not a proof.** A law that only other
+  keys break is not noticed. Choose keys that are equal but differ in a
+  field, keys that differ in one field only, and unequal keys with the same
+  hash, which are allowed: `equals` tells them apart. A list without two
+  equal keys says nothing about hashes. The samples may come from a `Gen`.
+- **Keep the list small,** a few keys to a few dozen: every group of three is
+  looked at, so the time grows with the cube of their number. An empty list
+  fails the test, since it checks nothing.
+- **Keys of several types.** The samples have one type, an object that
+  declares `impl Hashable`, or `Hashable` itself for keys of several types
+  (`val keys: [Hashable] = [Key(1, 0), Tag("a")]`). Then `equals` is called
+  on keys of different types as well. A table does not do that: two keys of
+  different concrete types are never the same entry, whatever `equals` says
+  (section 9.10). So write an `equals` that is false for a key of another
+  type, as `if other is Key` does above. The check reports one that is true
+  in one direction only, or for keys whose hashes differ; one that is true
+  both ways with equal hashes breaks no law here, and a table still keeps the
+  two keys apart. The integer types, `Bool` and `String` are keys without
+  methods to check, and are an error here.
+- **Only for tests.** A program that does not call it has nothing of it, and a
+  build leaves out the `test` blocks that do.
 <!-- /unreleased -->
 
 <!-- unreleased -->
@@ -13874,6 +14813,183 @@ byte 8: 8 bytes needed, 3 left
 ```
 <!-- /unreleased -->
 
+<!-- unreleased -->
+### 9.18 `regex` (import)
+
+`import regex` gives `Regex`: regular expressions over text or bytes. The
+engine never backtracks. One search takes time bounded by the size of the
+pattern times the length of the text, whatever the two are, so a pattern
+or a text that comes from outside the program cannot make it hang. The
+price is that backreferences and look-around do not exist.
+
+```iron
+import regex
+
+func main() {
+    val pair = Regex.compile("(?<key>[a-z]+)=(\\d+)").expect("a valid pattern")
+    val line = "width=80, height=24"
+    for m in pair.find_all(line) {
+        println("{m.start}..{m.end} {m.text(line)}")
+    }
+    val first = pair.captures(line)
+    if first != null {
+        val key = first.named("key")
+        if key != null { println("the key is {key.text(line)}") }
+    }
+    println(pair.replace(line, "$2 $key"))
+    match Regex.compile("(a|b") {
+        Result.Ok(_) -> println("compiled")
+        Result.Err(e) -> println(Regex.describe(e))
+    }
+}
+```
+
+```output
+0..8 width=80
+10..19 height=24
+the key is width
+80 width, 24 height
+invalid regular expression at byte 0: a ( without its )
+```
+
+In an Iron string a `\` is written `\\` and a `{` is written `\{`, so the
+pattern `\d{4}` is `"\\d\{4}"`.
+
+**Members.** `text` is a `Bytes` view, so a `String`, a slice of its bytes
+and a `[UInt8]` are lent without a copy; `replace` and `split`, which make
+new text, take a `String`.
+
+| Member | Result |
+|--------|--------|
+| `Regex.compile(pattern: String)` | `Result[Regex, RegexError]`: a pattern for UTF-8 text |
+| `Regex.compile_bytes(pattern: String)` | `Result[Regex, RegexError]`: a pattern for bytes |
+| `Regex.escape(text: String)` | `String`: a pattern that matches `text` and nothing else |
+| `Regex.describe(error: RegexError)` | `String`: the error as one line of text |
+| `is_match(text)` | `Bool`: whether there is a match anywhere; stops as soon as that is known |
+| `find(text)` | `RegexMatch?`: the first match |
+| `find_from(text, start: Int)` | `RegexMatch?`: the first match that starts at byte `start` or later |
+| `find_after(text, previous: RegexMatch)` | `RegexMatch?`: the match that follows `previous` |
+| `find_all(text)` | `[RegexMatch]`: every match, from left to right, none overlapping |
+| `captures(text)`, `captures_from(text, start: Int)` | `RegexCaptures?`: as `find` and `find_from`, with the groups |
+| `captures_all(text)` | `[RegexCaptures]`: as `find_all`, with the groups |
+| `replace(text: String, with: String)` | `String`: every match replaced |
+| `replace_first(text: String, with: String)` | `String`: the first match replaced |
+| `split(text: String)` | `[String]`: the pieces between the matches |
+| `group_count()` | `Int`: the capturing groups, the whole match not counted |
+| `group_index(name: String)` | `Int?`: the number of a named group |
+
+A `RegexMatch` has `start` and `end`, `len()` and `text(source: String)`.
+A `RegexCaptures` has `whole()`, `get(i: Int) -> RegexMatch?` with groups
+counted from 1 by their opening parentheses (0 is the whole match),
+`named(name: String) -> RegexMatch?` and `group_count()`. A group that took
+no part in the match, as `(b)` in `(a)|(b)` on `"a"`, is `null`; one inside
+a repetition is where it matched last.
+
+**Positions are byte offsets**, in both modes: `text.byte_slice(m.start,
+m.end)` is the match, at no cost that grows with the text, where a position
+in characters would have to be counted from the start of the text at every
+use. In a text pattern every position is on a character boundary.
+`find_from` is not a search in a slice: `^` and `\b` see what comes before
+`start`. To go through the matches without a list of them:
+
+```iron
+import regex
+
+func main() {
+    val word = Regex.compile("\\w+").expect("a valid pattern")
+    val text = "one two  three"
+    var longest = 0
+    var m = word.find(text)
+    while m != null {
+        longest = max(longest, m.len())
+        m = word.find_after(text, m)
+    }
+    println("{longest}")
+}
+```
+
+```output
+5
+```
+
+**Syntax.**
+
+| Syntax | Meaning |
+|--------|---------|
+| `abc` | these characters |
+| `\.` `\\` `\[` ... | an escaped punctuation character or space stands for itself |
+| `\n \r \t \f \v \a`, `\x41`, `\x{1F600}` | control characters, and a character by its number in hexadecimal |
+| `.` | any character but `\n`; under `(?s)` any at all |
+| `[a-z_]`, `[^a-z]` | a class: characters, ranges and escapes; with `^` first, everything else. `]` first and `-` first or last stand for themselves |
+| `[[:alpha:]]`, `[[:^alpha:]]` | in a class, the ASCII classes `alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit` |
+| `\d \w \s`, `\D \W \S` | ASCII digits, `[0-9A-Za-z_]` and ASCII white space, and everything else |
+| `\p{Lu}`, `\pL`, `\P{L}`, `\p{^L}` | a Unicode general category, by its one or two letters (Unicode 15.0), and everything else. Scripts and other properties are not supported |
+| `x*`, `x+`, `x?`, `x{3}`, `x{3,}`, `x{3,7}` | repetition, as many times as possible; followed by `?`, as few as possible. The numbers go up to 1000 |
+| `x\|y` | `x`, or else `y` |
+| `(x)`, `(?:x)` | a group that captures, and one that does not |
+| `(?<name>x)`, `(?P<name>x)` | a capturing group with a name |
+| `^`, `$` | the start and the end of the text; under `(?m)` those of a line. `$` alone is not the place before a last `\n` |
+| `\A`, `\z` | the start and the end of the text, always |
+| `\b`, `\B` | between a `\w` and something else, and not there |
+| `(?i)`, `(?m)`, `(?s)`, `(?x)` | from here to the end of the group: case ignored; `^` and `$` at lines; `.` matches `\n`; white space and `#` comments in the pattern ignored |
+| `(?i-s)`, `(?i:x)`, `(?-i:x)` | flags together, turned off, and for one group only |
+
+`(?i)` uses the simple case folding of Unicode, one character for one
+character: `ß` equals `ẞ` and not `SS`. The classes `\d \w \s` and
+`[[:name:]]` do not grow under it.
+
+**Which match.** The one that starts first. Of the matches that start
+there, the one the order of the pattern prefers, as in Perl and Python:
+`a|ab` on `"ab"` is `"a"`, `a+?` is one `a`. (An engine of the POSIX kind
+would take the longest.) Where matches are listed, the search goes on at the
+end of the last one, and an empty match right after another match is passed
+over: `a*` in `"baac"` is found at 0, 1 to 3 and 4.
+
+**What is refused.** A construct of another engine is never read as
+something else: a pattern compiles with the meaning of the table, or it is
+an error that says where.
+
+| Variant | Meaning |
+|---------|---------|
+| `RegexError.Invalid(Int, String)` | the pattern breaks the syntax: `(a`, `[b-a]`, `*a`, `a**`, `\q`, a `{` that is not a repetition |
+| `RegexError.Unsupported(Int, String)` | a construct this engine does not have: `\1`, `(?=x)`, `(?<=x)`, `(?>x)`, `a*+`, `\Z`, `\p{Greek}` |
+| `RegexError.TooLarge(Int, String)` | a repetition of more than 1000 times, groups nested over 250 deep, or a pattern whose compiled form is over the engine's limit |
+
+The number is the byte of the pattern where the construct starts, and the
+text says what is wrong with it.
+
+**Bytes.** A pattern made by `compile_bytes` reads bytes: `.` is any byte
+but `\n`, `[^a]` any byte but `a`, `\xFF` that byte. A character of the
+pattern beyond ASCII stands for its UTF-8 bytes, and is refused in a class.
+`(?i)` knows ASCII only, and `\p` is refused.
+
+**Text that is not valid UTF-8** is not an error in a text pattern. A byte
+that is not part of a valid character matches nothing, not even `.` or
+`[^a]`, so a match never contains one, and the search goes on after it:
+`.` in `"a\xFFb"` finds `a` and `b`. Use `compile_bytes` when such bytes
+are to be matched.
+
+**Replacement.** In `with`, `$1` or `${1}` is the text of a group (in an Iron
+string the `{` is written `\{`), `$name` or `${name}` that of a named one, `$0` the
+whole match and `$$` a dollar sign. `$name` takes as many letters, digits
+and `_` as follow it. A group that took no part gives no text.
+
+**Mistakes of the program** stop it with a message: a `start` outside
+`0` to `text.len()`, a group number or name the pattern does not have, a
+`$` in a replacement that names nothing.
+
+**Cost.** Compile a pattern once and keep it: a `Regex` is a handle, a copy
+of it is a copy of the handle, and any number of tasks may search with one
+at the same time. Asking for groups costs more than asking for the match,
+and `is_match` is the cheapest question. A search that is running holds a few
+megabytes at most, which the `Regex` keeps for the next one. The bound is that of one search: a
+pattern such as `a.*z|a`, whose every match looks at the rest of the text
+first, makes `find_all` look at it once for each match.
+
+The module is not available for the web target: `import regex` is an error
+there.
+<!-- /unreleased -->
+
 ---
 
 ## 10. Programs, projects and the command line
@@ -13908,7 +15024,7 @@ lists the files it would change. In a package, `iron build`, `iron run` and `iro
 check` take no file argument (a `.iron` file given to them is compiled on
 its own, as a single file of section 10.1, without the package; program
 arguments follow `--` in `iron run`), and `iron test` takes one, a name filter (`iron test -- -name` for
-a filter that starts with `-`)<!-- unreleased -->, `--fuzz` and `--replay` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
+a filter that starts with `-`)<!-- unreleased -->, `--fuzz`, `--replay` and `--allocations` (section 10.2.1)<!-- /unreleased -->; any other argument is an error, as is a
 second file given to `ironc`. Builds and checks of the same package may run
 at the same time. All files of a package share one namespace: a
 `pub` declaration in one file is visible in every other file, and a
@@ -13925,7 +15041,7 @@ version = "0.1.0"
 type = "bin"            # or "lib"
 description = "optional"
 iron = ">= 4.4.0"       # optional compiler version constraint
-borrow_check = "off"    # optional: "off" (the default), "on", "strict" or "changed"
+borrow_check = "on"     # optional: "on", "off", "strict" or "changed"
 elide_checks = "off"    # optional: "off" (the default) or "on"
 caps = "io net"         # optional: the capabilities its functions may use
 ```
@@ -13973,8 +15089,8 @@ version to install. There is no `[dependencies]` table: a manifest that
 declares one fails with a vendoring hint.
 
 `borrow_check` is the package's default for the borrow checker (section
-6.9): with `"on"` or `"strict"` (or `"changed"`, for the code changed since a git revision) a borrow-check failure in the package's own
-code (`src/` and its tests) is a compile error, with `"off"`, the default,
+6.9): with `"on"`<!-- unreleased -->, the default,<!-- /unreleased --> or `"strict"` (or `"changed"`, for the code changed since a git revision) a borrow-check failure in the package's own
+code (`src/` and its tests) is a compile error, with `"off"`<!-- released: , the default, -->
 it is not reported. Any other value stops the build (`E0373`). Hints on
 single functions and the command line come before it, and vendored code
 does not take it (section 6.9.1).
@@ -13988,6 +15104,19 @@ the build (`E0373`).
 `"none"`, `"all"`, or capability names separated by spaces or commas. A
 hint on a function or object comes before it; tests and vendored code do
 not take it. Any other value stops the build (`E0385`).
+
+<!-- unreleased -->
+A `[vendor.NAME]` table holds what the program says about the library in the
+directory `vendor/NAME`: one table for each library, in any order. Its one
+key, `caps`, is required, and is the program's limit on what the library may
+use (section 5.11), in the form of the package's `caps`. A name with other
+characters than letters, digits, `_` and `-` is quoted
+(`[vendor."my.lib"]`). A table whose directory is not there (the case of its
+letters counts), a second table for one library and an unknown key stop the
+build. These tables have an effect only in the manifest of the program being
+built: those in the `iron.toml` of a vendored package are read when that
+package is built on its own.
+<!-- /unreleased -->
 
 #### 10.2.1 Test blocks
 
@@ -14081,6 +15210,95 @@ Making a case smaller stops after 2000 runs or 30 seconds. With `--fuzz`, a
 case that runs longer than 60 seconds fails; it is printed with its token
 and is not made smaller. The tests of a standalone program with its own
 `main` take no generated input.
+
+**Allocation counts.** `iron test --allocations` reports what the marked
+regions of the tests allocate. The first pass of a region is its warm-up and
+is not counted, so that lists reach their size and tables are filled;
+`--allocations=N` leaves out the first N passes (0 counts them all).
+
+<!-- doctest-test -->
+```iron
+import testing
+
+func read_fields(line: Bytes, fields: ViewMut[Int]) {
+    var field = 0
+    var n = 0
+    for b in line {
+        if b == 44 {
+            fields[field] = n
+            field += 1
+            n = 0
+        } else {
+            n = n * 10 + Int(b) - 48
+        }
+    }
+    fields[field] = n
+}
+
+func split_fields(line: String) -> [Int] {
+    var fields: [Int] = []
+    for part in line.split(",") {
+        fields.push(part.to_int_or(0))
+    }
+    return fields
+}
+
+test "decoding a line" {
+    val line = "101,102,5000"
+    var fields = fill(3, 0)
+    for i in range(10) {
+        Region.begin("in place")
+        read_fields(line.bytes(), fields.view_mut())
+        Region.end("in place")
+
+        Region.begin("split")
+        val made = split_fields(line)
+        Region.end("split")
+        assert_eq(made[2], fields[2])
+    }
+}
+```
+
+The first region is reported with `none` on every line, the second with:
+
+```text
+    region "split": 9 passes after 1 of warm-up
+        heap           18 allocations, 2880 bytes
+          src/decode.iron:20: 9 allocations, 2304 bytes: push
+            | for part in line.split(",") {
+          src/decode.iron:21: 9 allocations, 576 bytes: push
+            | fields.push(part.to_int_or(0))
+        arena          none
+        runtime        none
+        foreign calls  none
+        other threads  none
+```
+
+| Line | What it counts |
+|------|----------------|
+| `heap` | Requests of the program and the standard library: how many, how many of them make an existing block larger (`to grow a block`), and the bytes asked for, which for a heap value leave out its header |
+| `arena` | Values placed in an `Arena` and their bytes; then the blocks arenas took from the heap |
+| `runtime` | The runtime's own tables, and the bookkeeping and threads of tasks |
+| `foreign calls` | Requests of C code outside the runtime: a linked library, or the C library itself, as when a file is opened |
+| `other threads` | Requests of any kind by threads that are in no region, while this one is open |
+
+Each source line that causes requests is listed, with what asked: a `push`, a
+`copy`, a text. The line is always one of the program's. What a function of
+the standard library allocates is charged to the line that calls it, and a
+copy the compiler makes to the line it makes it for: `val kept = message`
+shows up as a `copy` when `message` owns a list inside an enum.
+
+A region without a pass after its warm-up is reported as `not measured`, not
+as zero. The report ends with what the counters do not see: memory that does
+not come from `malloc` (`mmap`, the stack, a GPU). `foreign calls` are seen
+on Linux with glibc, without a sanitizer; elsewhere that line says `not
+observed on this platform`. The counters are in the test program of this
+option only, and they make it slower, so the time of a pass that follows the
+report comes from a second run of the test in an ordinary build. Tests run
+one after the other. The report never fails a test. `--allocations` goes with
+a filter and not with `--fuzz` or `--replay`; a test that takes generated
+input runs on its simplest case. On macOS and Windows the option needs the
+platform's C compiler and headers, since it compiles the runtime.
 <!-- /unreleased -->
 
 ### 10.3 Third-party code
@@ -14094,7 +15312,8 @@ contribute every `.iron` file recursively, and `tests/`, `examples/`,
 `target/` and hidden directories are skipped. Vendored code shares the
 package namespace, so its `pub` declarations are used directly; two
 vendored libraries that declare the same name are a duplicate declaration
-(`E0201`).
+(`E0201`).<!-- unreleased --> A `[vendor.<name>]` table in the program's `iron.toml` limits
+the capabilities the library may use (sections 5.11 and 10.2).<!-- /unreleased -->
 
 ### 10.4 Build flags
 
@@ -14108,7 +15327,7 @@ before the C compiler), `--dump-ir-passes`, `--report-compression`,
 `--report-bounds-checks`,
 `--warn-fusion-break`, `--force-comptime` (ignore the comptime cache),
 `--target=web` (section 10.5) and `--target=<os>-<arch>` (cross
-compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`),
+compilation, section 10.6). `--borrow-check` (or `--borrow-check=on`)<!-- unreleased -->, `--borrow-check=off`<!-- /unreleased -->,
 `--borrow-check=strict` and `--no-borrow-check`, also accepted by `iron
 check` and `iron test`, replace the package's `borrow_check` for one
 invocation (section 6.9.1). `iron check --report-borrow` prints the stamp
@@ -14116,7 +15335,9 @@ of each function, and `--report-borrow=json` the same as JSON (section
 6.9.2). `--elide-checks` and `--no-elide-checks`, also accepted by `iron
 test` (whose builds keep every check), replace the package's
 `elide_checks`, and `--report-elided` lists the run-time checks a release
-build dropped and why the others stayed (section 6.9.16). `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
+build dropped and why the others stayed (section 6.9.16).<!-- unreleased --> `--format=json`,
+accepted by `iron check`, `build` and `test`, prints the diagnostics as
+JSON (section 10.7).<!-- /unreleased --> `--warnings-as-errors` and `--no-warnings-as-errors`, accepted by `iron build`, `run`, `check` and `test`, replace the package's
 `warnings_as_errors` (section 10.2). `iron check --update-contracts` writes the package's `iron.borrow`
 (section 6.9.17), and `iron check --update-ratchet` raises the ratchet in
 `iron.toml` (section 6.9.18). `--borrow-base=REV` gives `iron build`,
@@ -14138,6 +15359,9 @@ choose the SIMD implementation and the CPU baseline (the
 (section 9.11.3), and with `--offline`, also accepted by `iron test`,
 nothing is downloaded (the toolchain, a runtime bundle, the ml backend): a
 missing one is an error.
+<!-- unreleased -->`--build-manifest` writes a record of what the
+program was built from, and `--check-build-manifest=FILE` compares a build
+with one (section 10.8).<!-- /unreleased -->
 `--no-strict-v3` accepts a few removed syntax forms for
 debugging old code. `--verbose` prints the generated C and the link line
 and `--version` prints the compiler version and the toolchain it compiles
@@ -14195,6 +15419,45 @@ assets = ["assets/sprites.png"]  # files preloaded into the virtual FS
 
 A web program cannot `await` (`E0501`) and must drive its frame loop from
 `main` with a single canonical `while` loop (`E0700` to `E0703`).
+<!-- unreleased -->
+The canonical loop is `while not Window.should_close() { ... }`:
+
+```iron
+import raylib
+
+func main() {
+    Window.init(800, 450, "frames")
+    var frames = 0
+    while not Window.should_close() {
+        frames += 1
+        Draw.begin()
+        Draw.clear(RAYWHITE)
+        Draw.text("frame {frames}", 20, 20, 20, DARKGRAY)
+        Draw.end()
+    }
+    println("closed after {frames} frames")
+}
+```
+
+A page has to give the thread back to the browser after each frame, so the
+compiler makes a function of one round of that loop, which the browser calls
+for each frame, and keeps the locals of `main` between the calls. The program
+means what it means natively: `break`, `continue` and `return` work in the
+loop, what follows the loop runs when the loop ends, and the `drop` blocks run
+where they do natively. A loop that asks `Window.should_close()` in another
+way would never give the thread back, and is an error:
+
+- a second frame loop (`E0700`);
+- another condition, such as `while not done and not Window.should_close()`,
+  or a condition or body that asks through a function (`E0701`): the other
+  condition goes into the body as `if done { break }`;
+- the loop inside another loop, inside an `in arena` block, or inside a block
+  with a local that a checked pointer refers to (`E0702`);
+- the loop in another function than `main` (`E0703`).
+
+A page is never asked to close, so the loop ends only by its own `break` or
+`return`.
+<!-- /unreleased -->
 
 ### 10.6 The backend
 
@@ -14294,7 +15557,172 @@ IOKit, `libobjc`). A Linux cross build cannot use raylib, because a
 static executable cannot load the system's OpenGL; such a program is
 built on the target, natively.
 
+<!-- unreleased -->
+### 10.7 Diagnostics as JSON
+
+`--format=json` makes `iron check`, `iron build` and `iron test`, and the
+same commands of `ironc`, print their diagnostics for a program to read
+instead of as text (`--format=text`, the default): one JSON object per line
+on standard output, in the order of the text form. The last line gives the
+totals and whether the command succeeded. Everything else goes to standard
+error: the status lines of `iron`, what the tests print, and the messages
+that are not about a place in the source and have no code (a file that
+cannot be read, a flag that does not exist, a program without `main`, an
+error of the C compiler or the linker).
+
+```text
+$ iron check --format=json
+{"schema_version": 1, "type": "diagnostic", "code": "E0200", "severity": "error", "message": "undefined identifier 'totl'", "file": "src/main.iron", "span": {"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19}, "label": null, "notes": [{"kind": "help", "message": "did you mean 'total'?", "span": null}], "fix": {"kind": "replace", "title": "Replace with 'total'", "preferred": true, "effect": null, "behaviour": null, "order": null, "cost": 0, "edits": [{"file": "src/main.iron", "line": 3, "col": 15, "end_line": 3, "end_col": 19, "char_col": 15, "end_char_col": 19, "new_text": "total"}]}, "other_fixes": [], "explain": "iron explain E0200"}
+{"schema_version": 1, "type": "summary", "success": false, "errors": 1, "warnings": 0, "fixes": {"tried": 0, "verified": 0, "keeps_behaviour": 0}, "tests": null}
+```
+
+Every line has:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | the version of the format, `1`. It goes up when a field is taken away or changes its meaning; a new field does not raise it, so ignore the fields you do not know |
+| `type` | `"diagnostic"`, or `"summary"` for the last line |
+
+A diagnostic has:
+
+| Field | Meaning |
+|---|---|
+| `code` | the code as section 11 lists it: `"E0377"`, `"W0613"` |
+| `severity` | `"error"`, `"warning"` or `"note"` |
+| `message` | the first line of the text form, without the code |
+| `file` | the file, as the text form names it; in a package, relative to its root |
+| `span` | the place, or `null` when the diagnostic is about a file as a whole |
+| `label` | what the text form writes under the place, or `null` |
+| `notes` | the secondary lines, in order: each has a `kind` (`"related"` for another place the message refers to, `"note"`, `"help"`), a `message`, and a `span`, `null` when the line is not about a place of its own |
+| `fix` | the best edit the compiler knows for this diagnostic, or `null` |
+| `other_fixes` | the other edits it knows, best first; one of them replaces `fix`, they are not applied together |
+| `explain` | the command that prints the entry of the code |
+| `rule`, `function`, `path` | of a borrow-check error only (section 6.9.14) |
+| `witness` | with `--emit-witness` only, of a borrow-check error (section 6.9.17) |
+
+A span has `file`, `line`, `col`, `end_line` and `end_col`. Lines and
+columns start at 1, columns count bytes, and the end is exclusive.
+`char_col` and `end_char_col` are the same two columns counted in characters
+(Unicode code points); they are `null` when the line is not in the source
+that was compiled.
+
+A fix has:
+
+| Field | Meaning |
+|---|---|
+| `kind` | what sort of edit it is: `"replace"`, `"insert"`, `"remove"`, or a kind of section 6.9.14 |
+| `title` | the edit in a few words |
+| `preferred` | whether it can be applied without choosing: the obvious one, and one that keeps the program's behaviour |
+| `edits` | the edits to apply together: each has the fields of a span, the text it replaces, and `new_text`, the text to put there. An insertion has its end equal to its start |
+| `effect`, `behaviour`, `order`, `cost` | what a verified fix of a borrow-check error changes (section 6.9.14); `null`, and `0` for `cost`, for the other fixes |
+
+These are the quick fixes the language server offers for the same
+diagnostic. A fix of a borrow-check error was checked by analyzing the
+edited program; the others are made from the diagnostic and its line, so
+check the program again after applying one.
+
+The last line has:
+
+| Field | Meaning |
+|---|---|
+| `success` | whether the command succeeded: `true` when the exit status is 0 |
+| `errors`, `warnings` | how many diagnostics of each severity were printed. A command can fail with `errors` at 0: a warning under `--warnings-as-errors`, a failed test, or a message on standard error |
+| `fixes` | the borrow checker's candidate fixes: how many were `tried`, how many were `verified`, how many of those `keeps_behaviour` |
+| `tests` | `null`, or for `iron test` that ran its tests, how many `passed`, `failed` and were `filtered_out` |
+
+The last line is printed also when the command fails before it reads the
+program. When it is missing, the compiler itself was stopped: do not take
+the lines before it as the whole answer.
+
+A run-time stop is not a diagnostic of the compiler and is not part of this
+format: a program that panics, or a test that fails, reports it on standard
+error (with `IRON_PANIC_FORMAT=json`, as JSON of its own, section 6.9.13).
+`iron run` does not accept `--format=json`, since its standard output is the
+program's. `--why` and `--why-summary` (section 6.9.15) with `--format=json`
+print one JSON object of their own.
+<!-- /unreleased -->
+
 ---
+
+<!-- unreleased -->
+### 10.8 The build manifest
+
+`iron build --build-manifest` writes a record of what the program was built
+from, beside the program: `target/app.manifest.json` for `target/app`, or the
+file named by `--build-manifest=FILE`. `ironc build` takes the same flags for
+one file. Two builds of the same inputs write the same bytes, on any machine
+and in any directory; when two results differ, the records of their builds
+name what changed.
+
+```json
+{
+  "format": "iron-build-manifest 1",
+  "compiler": {
+    "sha256": "4f0c...",
+    "version": "10.0.0-alpha.dev.291+g4431102ae"
+  },
+  "flags": {
+    "borrow_check": "on",
+    "profile": "release"
+  },
+  "sources": {
+    "src/main.iron": "9b1d..."
+  }
+}
+```
+
+The file is JSON of two levels: sections of named strings, every section
+present, one entry on each line, the names of a section in byte order. So
+`diff` of two manifests prints the entries that differ. A digest is the
+SHA-256 of a file, as `sha256sum` prints it.
+
+| Section | Entries |
+|---|---|
+| `compiler` | the version of `ironc`, with the commit of a development build, and the digest of its file |
+| `toolchain` | the version of the pinned toolchain, the digest of its `clang`, and the version of the C library whose headers the build reads (on Linux, and in a build that links a runtime bundle) |
+| `runtime` | one digest each for the runtime, the standard library and the C libraries that come with Iron; for the runtime bundle when one is linked (section 10.6); for the `ml` backend when the program imports `ml`, with the version of LibTorch |
+| `target` | the target, and whether the build makes a `program`, an `archive` or the `tests` |
+| `flags` | `profile` (`dev`, `release` or `debug`), `borrow_check`, `borrow_audit`, `debug_build`, `elide_checks`, `optimize`, `strict_v3`, `warnings_as_errors`, and the order of the `-l` libraries when there is more than one |
+| `environment` | the variables that are set and reach the compilation: `IRON_CFLAGS`, `CPATH`, `SDKROOT` and others |
+| `numerics` | `fp_contract` (`off`: every float operation rounds), the options of `IRON_CFLAGS` that change float arithmetic (`-ffast-math` changes `fp_contract` as well), the SIMD mode, and the CPU with the vector extensions the code may use |
+| `libraries` | each `-l` library: the digest of the file found in a `-L` directory, or `system` |
+| `configuration` | the digest of `iron.toml` and `iron.borrow`, the package's own and those of its vendored packages |
+| `sources`, `vendor` | the digest of each `.iron` file of the package, and of its vendored code |
+| `read_files` | the digest of each file read by `comptime read_file` |
+| `supplied` | what the compiler cannot know: `--build-manifest-value=NAME=VALUE`, given any number of times, adds the seeds, the number of workers or the version of a calendar |
+
+Flags that change what the build prints, and not the program, are not in it.
+A setting that `iron.toml` makes is in the entry of the setting and in the
+digest of the file. With `--simd=dispatch`, the default, the vector level
+of the library's kernels is chosen by the machine the program runs on.
+
+`iron build --check-build-manifest=FILE`, given with the flags of the build,
+makes the record again and compares it with `FILE`. It builds and writes
+nothing. Equal records end with status 0. Otherwise it prints each entry that
+was changed, added or removed, and the status is 1:
+
+```text
+error: this build differs from the one recorded in 'target/app.manifest.json':
+  flags "profile" changed: "release", now "dev"
+  sources "src/fees.iron" added: "1c22..."
+```
+
+`supplied` is not compared, since it belongs to a run. A manifest is read back
+only as `iron` writes it: formatted by another tool, it is an error.
+
+**What it does not say.** The manifest holds no time, no name of a user or a
+machine and no path outside the package: an absolute path inside a flag is
+written `<path>`, and a file that a `comptime read_file` takes from elsewhere
+is `<outside>/` and its last name. It has no digest of the program itself. It
+does not cover the libraries of the system (those marked `system`, and OpenSSL
+under `http`, `crypto` and `mysql`), nor the C library the program finds when
+it runs, whose `sin` or `exp` may round differently from another version's.
+The web target has no manifest yet.
+
+A manifest describes the program beside it. A build without the flag removes
+the one an earlier build left there, and a file that is not a build manifest
+is never replaced.
+<!-- /unreleased -->
 
 ## 11. Diagnostics
 
@@ -14343,6 +15771,7 @@ codes cited in this manual:
 | E0303 | an `init` called on a value that exists: `x.init(args)`, `x.name(args)`, `Name.init(x, args)` (5.3) |
 | E0310, E0311, E0312 | invalid cast; constant does not fit; constant index out of range |
 | E0314 | possibly uninitialized `var` |
+| <!-- unreleased -->E0315, E0316, E0317 | a `JsonStream` that can end without `finish()`; the result of `finish()` not used; the reader used after `finish()`, or finished by code that does not own it (section 9.11.1)<!-- /unreleased --> |
 | E0320, E0321 | private declaration used from another file, or a name private to the standard library used in a program; standalone `func Type.method` form |
 | E0322, E0323, E0324, E0325, E0326 | unsupported `is`; unsupported match subject; lambda parameter type; awaited twice; thread pools |
 | E0328, E0329, E0330 | implicit copy or capture of a list or an interface value; using an unordered list by position; address of a growable list element or of a field inside one |
@@ -14355,7 +15784,7 @@ codes cited in this manual:
 | E0376 | a pointer, or a value holding one, used or returned after the storage it points to is gone, or stored in storage of the caller that outlives it, in a borrow-checked function |
 | E0377 | a list added to, removed from or replaced, directly or by a function that is called, while a `for` loop over it runs or a call holds a pointer to one of its elements; a map or set losing entries in a loop over it; an operand read in place and changed by a later operand of the same call, construction, operator, interpolation, subscript or compound assignment, or lent to a call that changes it; an operand used in place through a narrowed path of fields and followed, in the same operation, by an operand that may replace the field (an error on every build); the subject of a `match` replaced while an arm reads its payload in place (an error on every build when the subject is a variable or a path of fields); an element that owns memory, or such a part of it, replaced while a `for` loop over its list or array runs (an error on every build when the body of the loop does it); a pointer into a nullable used after it was set to a value that may be null, in a borrow-checked function |
 | E0378 | a value that borrows from a local stored in a global or in a `shared` object, or passed to a function that keeps its argument in such a place, in a borrow-checked function |
-| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var` is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
+| E0379 | a task captures, a callee gives to a task, or a channel is sent, a value that is not safe to share between threads, or a captured `var`<!-- unreleased -->, or a value lent under another name,<!-- /unreleased --> is written while the other thread may use it, in a borrow-checked function; a turn of a parallel `for` that writes what another turn may reach (6.9.8), in every build |
 | E0380 | a task writes a global, or reads one that a function writes, without a lock, or reads one that holds a value hiding state (6.9.8), in a borrow-checked function; a turn of a parallel `for` that runs a function which writes a global, or which reads a global list whose own element the turn writes, where no lock could order the turns (6.9.8), in every build |
 | E0381 | a call in a function checked as `strict` can reach a function that is not verified and not enforced |
 | E0382 | `//iron:summary` outside the standard library and library stubs (summaries are inferred for Iron code and declared only by the standard library); in those, a malformed one, or one above a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` outside a library stub, or not above a function or method<!-- unreleased -->; `//iron:clashes` there, or one in a stub that cannot be read<!-- /unreleased --> |
@@ -14364,7 +15793,7 @@ codes cited in this manual:
 | E0389 | an assignment whose target is not a variable, a field or an element, or is a field of a temporary (4.3) |
 | E0390 | a public function does more with what it is given than its contract in `iron.borrow` states, or has a lower stamp (6.9.17); as a note, each difference that makes the file out of date |
 | E0391 | `iron.borrow` has a line the compiler does not write, cannot be read or written, or, under `iron check`, is out of date |
-| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps` does not allow; reported at the call that adds it |
+| E0384 | a function<!-- unreleased -->, or the initializer of a global,<!-- /unreleased --> can use a capability that its `//iron:caps`, its object's, or the package's `caps`<!-- unreleased -->, or the program's `[vendor.NAME] caps`,<!-- /unreleased --> does not allow; reported at the call that adds it |
 | E0385 | a malformed `//iron:caps`, two on one declaration, one above a declaration it does not apply to, above an interface method or an `extern func`, `//iron:caps blocks` outside a library stub; a `caps` in `iron.toml` that is not a list of capabilities |
 | E0386 | a lock guard kept anywhere but a local, a parameter or a temporary: in a field, an element, a tuple, an optional, a payload, a channel, a lock or a global, or returned (7.3) |
 | E0387 | a lock taken while a guard of it is still held by the same code: a named guard in scope, or another unnamed guard of the same full expression (7.3) |
@@ -14403,7 +15832,7 @@ codes cited in this manual:
 | W0616, W0619 | comparing a value that is never null with `null`; reading a list known to be empty after `take()` or `clear()` |
 | W0617 | unknown `//iron:` compiler hint, or one on a declaration it does not apply to; a library stub whose borrow-check lines are in a newer format than the compiler reads |
 | W0618 | `//iron:fusible` on a function that has an effect or can panic (reported by `build` and `run`) |
-| W0620 | a `Result` used as a statement, so that its `Err` is dropped (4.12) |
+| W0620 | a `Result` used as a statement<!-- unreleased -->, returned by a task that nothing awaits or held by a name that is never read<!-- /unreleased -->, so that its `Err` is dropped (4.12) |
 | W0625 | `iron.borrow` is out of date, under `iron build`, `run` and `test` (6.9.17) |
 | W0631 | `//iron:inline` cannot be honored because the function is recursive |
 

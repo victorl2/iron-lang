@@ -231,13 +231,16 @@ def main():
         with open(path, "w") as f:
             f.write(src)
         exe = os.path.abspath(os.path.join(a.work, name + flavor + ".bin"))
-        b = subprocess.run([ironc, "build", *([flavor] if flavor else []), path, "-o", exe],
+        b = subprocess.run([ironc, "build", "--borrow-check=off", *([flavor] if flavor else []), path, "-o", exe],
                            capture_output=True, text=True, timeout=600)
         if b.returncode:
             return None, f"does not build\n{(b.stdout + b.stderr)[:1500]}"
         tool = [grind, "-q", "--leak-check=full", "--errors-for-leak-kinds=definite"] if grind else []
         r = subprocess.run(tool + [exe], capture_output=True, text=True, timeout=600)
-        os.remove(exe)
+        # On Windows the compiler writes NAME.bin.exe.
+        for made in (exe, exe + ".exe"):
+            if os.path.exists(made):
+                os.remove(made)
         if re.search(r"Invalid (read|write|free)|uninitialised", r.stderr):
             return None, f"memory error\n{r.stdout[-300:]}{r.stderr[:1500]}"
         if r.returncode == 0 and "definitely lost" in r.stderr:

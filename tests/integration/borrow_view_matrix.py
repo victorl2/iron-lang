@@ -24,9 +24,9 @@ table EXPECT says what each must be:
 
     E0377        rejected with that code and no other, with
                  --borrow-check=on and strict and, for the function that
-                 carries //iron:borrow, in the default mode (the route
+                 carries //iron:borrow, without the checker (the route
                  `global_init` has its code in an initializer, which
-                 carries no marker: the default mode may accept it). A `break`
+                 carries no marker: the unchecked mode may accept it). A `break`
                  cell is then built without the rule and must read freed
                  memory under valgrind: the rejection stands for a real
                  failure. A `near` cell that is rejected is a "may" fact
@@ -213,7 +213,6 @@ for _source in ("list", "string", "handle", "call"):
 # no name (E0370), whatever happens afterwards.
 for _route in ROUTES:
     EXPECT[("map", _route)] = ("E0370", "E0370")
-EXPECT[("map", "stored")] = ("E0370+E0377", "E0370+E0377")
 
 
 def run(cmd, cwd, timeout=300):
@@ -236,13 +235,13 @@ def observe(ironc, work, source, route, kind):
     with open(path, "w") as f:
         f.write(program(source, route, ch))
     verdicts = []
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         if rc == 124:
             return "timeout", None, out
         verdicts.append("accept" if rc == 0 else "+".join(codes(out)) or f"rc={rc}")
     # The code of the route `global_init` is in an initializer, which carries
-    # no marker: the default mode reads it for the errors of every build
+    # no marker: the unchecked mode reads it for the errors of every build
     # only, and may accept what the checker rejects (#2639).
     unmarked = route == "global_init" and verdicts[0] == "accept"
     if len(set(verdicts[1:] if unmarked else verdicts)) != 1:
@@ -268,13 +267,13 @@ def near_misses(ironc, tests, work, name="view_matrix_near_misses"):
         return [f"missing fixture: {path}"]
     with open(path[:-len(".iron")] + ".expected") as f:
         expected = f.read()
-    for mode in ([], ["--borrow-check=on"], ["--borrow-check=strict"]):
+    for mode in (["--borrow-check=off"], ["--borrow-check=on"], ["--borrow-check=strict"]):
         rc, out = run([ironc, "check", path] + mode, work)
         if rc != 0:
             return [f"near misses rejected ({' '.join(mode) or 'default'}):\n{out[:2000]}"]
     for flavor in ([], ["--release"]):
         what = " ".join(flavor) or "default"
-        rc, out = run([ironc, "build"] + flavor + [path, "-o", "near.bin"], work)
+        rc, out = run([ironc, "build", "--borrow-check=off"] + flavor + [path, "-o", "near.bin"], work)
         if rc != 0:
             return [f"near misses do not build ({what}):\n{out[:2000]}"]
         p = subprocess.run(["valgrind", "-q", "--error-exitcode=77", "--leak-check=full",

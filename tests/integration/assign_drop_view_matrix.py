@@ -17,8 +17,8 @@ and, for three of the values and four of the places, for every
   view    what the view is of and how the block changes it (VIEWS)
 
 `again__*` are two stores of a field in an `init` (AGAIN). Each is E0377 in
-the default mode and with --borrow-check=on and strict,
-and, but for `again__*`, reads freed memory (valgrind) when it is built with
+the unchecked mode and with --borrow-check=on and strict,
+and reads freed memory (valgrind) when it is built with
 --no-borrow-check: no rejection is of a program that would have run clean. The programs of
 CLEAN are the near misses: accepted in the three modes, and clean under
 valgrind.
@@ -156,9 +156,7 @@ CLEAN = {
                                'println(v[0].upper())\n}\n}', 'val k = K()'),
 }
 
-# In error, as the store is not the first of its field. Not run without the
-# rule: no store in an `init` ends the value the field had (#1758), so the
-# block does not run there yet.
+# In error, as the store is not the first of its field.
 AGAIN = {
     'field_stored_again': 'self.s = D()\nval v = xs.view()\nself.s = Quiet()\n'
                           'println(v[0].upper())',
@@ -166,7 +164,7 @@ AGAIN = {
                               'self.s = Quiet()\nprintln(v[0].upper())\n}',
 }
 
-MODES = ([], ['--borrow-check=on'], ['--borrow-check=strict'])
+MODES = (['--borrow-check=off'], ['--borrow-check=on'], ['--borrow-check=strict'])
 
 
 def program(change, top, body):
@@ -214,11 +212,11 @@ def run_cell(job):
         codes = {line[6:11] for line in text.splitlines() if line.startswith('error[')}
         if codes != ({'E0377'} if wrong else set()) or (r.returncode != 0) != wrong:
             return name, f'check {" ".join(mode) or "(default)"}: exit {r.returncode}, {codes}\n{text[-1200:]}'
-    if name.startswith('again__') or not shutil.which('valgrind'):
+    if not shutil.which('valgrind'):
         return name, None
     binary = os.path.join(work, name + '.bin')
     build = ['--no-borrow-check'] if wrong else []
-    r = subprocess.run([ironc, 'build', *build, path, '-o', binary], capture_output=True, timeout=600)
+    r = subprocess.run([ironc, 'build', '--borrow-check=off', *build, path, '-o', binary], capture_output=True, timeout=600)
     if r.returncode != 0:
         return name, 'build: ' + (r.stdout + r.stderr).decode(errors='replace')[-1200:]
     r = subprocess.run(['valgrind', '-q', '--error-exitcode=77', '--leak-check=full', binary],

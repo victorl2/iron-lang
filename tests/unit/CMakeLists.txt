@@ -18,6 +18,11 @@ target_link_libraries(test_lexer iron_compiler unity)
 add_test(NAME test_lexer COMMAND test_lexer)
 set_tests_properties(test_lexer PROPERTIES LABELS "unit")
 
+add_executable(test_import_detect test_import_detect.c)
+target_link_libraries(test_import_detect iron_compiler unity)
+add_test(NAME test_import_detect COMMAND test_import_detect)
+set_tests_properties(test_import_detect PROPERTIES LABELS "unit")
+
 add_executable(test_parser test_parser.c)
 target_link_libraries(test_parser iron_compiler unity)
 add_test(NAME test_parser COMMAND test_parser)
@@ -259,6 +264,26 @@ target_link_libraries(test_runtime_string iron_runtime unity)
 add_test(NAME test_runtime_string COMMAND test_runtime_string)
 set_tests_properties(test_runtime_string PROPERTIES LABELS "unit")
 
+# The end of a view (#3477): what Simd.load_or gives when fewer elements are
+# left than the vector has, and that it and the comparison of short bytes read
+# nothing outside. The reads depend on the processor of the build.
+if(NOT WIN32)
+    set(IRON_SIMD_TAIL_BUILDS "plain:-O2" "scalar:-DIRON_SIMD_SCALAR")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        list(APPEND IRON_SIMD_TAIL_BUILDS "v2:-march=x86-64-v2" "v3:-march=x86-64-v3")
+    endif()
+    foreach(IRON_SIMD_TAIL_BUILD IN LISTS IRON_SIMD_TAIL_BUILDS)
+        string(REGEX REPLACE ":.*" "" IRON_SIMD_TAIL_NAME "${IRON_SIMD_TAIL_BUILD}")
+        string(REGEX REPLACE "^[^:]*:" "" IRON_SIMD_TAIL_FLAG "${IRON_SIMD_TAIL_BUILD}")
+        set(IRON_SIMD_TAIL_TEST "test_simd_tail_${IRON_SIMD_TAIL_NAME}")
+        add_executable(${IRON_SIMD_TAIL_TEST} test_simd_tail.c)
+        target_compile_options(${IRON_SIMD_TAIL_TEST} PRIVATE -O2 ${IRON_SIMD_TAIL_FLAG})
+        target_link_libraries(${IRON_SIMD_TAIL_TEST} iron_runtime unity)
+        add_test(NAME ${IRON_SIMD_TAIL_TEST} COMMAND ${IRON_SIMD_TAIL_TEST})
+        set_tests_properties(${IRON_SIMD_TAIL_TEST} PROPERTIES LABELS "unit")
+    endforeach()
+endif()
+
 # Float as text (#1820): -0 keeps its sign, every Float reads back from its
 # text, Float.to_fixed is exact (compared with the C library where that is).
 add_executable(test_float_text test_float_text.c)
@@ -280,6 +305,10 @@ add_executable(test_runtime_threads test_runtime_threads.c)
 target_link_libraries(test_runtime_threads iron_runtime unity)
 add_test(NAME test_runtime_threads COMMAND test_runtime_threads)
 set_tests_properties(test_runtime_threads PROPERTIES LABELS "unit;ordering")
+add_executable(test_runtime_pool_lanes test_runtime_pool_lanes.c)
+target_link_libraries(test_runtime_pool_lanes iron_runtime unity)
+add_test(NAME test_runtime_pool_lanes COMMAND test_runtime_pool_lanes)
+set_tests_properties(test_runtime_pool_lanes PROPERTIES LABELS "unit;ordering" TIMEOUT 600)
 
 add_executable(test_runtime_deadline test_runtime_deadline.c)
 target_link_libraries(test_runtime_deadline iron_runtime unity)
@@ -598,10 +627,7 @@ if(NOT WIN32)
 endif()
 
 # ── Phase 2 (CLI + TOML scaffold) tests ──────────────────────────────────────
-# test_toml_web compiles src/cli/toml.c directly because toml.c is not currently
-# part of any static library (it's linked straight into the ironc executable in
-# the root CMakeLists.txt). A future refactor could extract an iron_cli_toml
-# library, but for Phase 2 this direct-compile approach keeps the diff minimal.
+# test_toml_web compiles src/cli/toml.c directly and links no static library.
 add_executable(test_toml_web
     test_toml_web.c
     ${CMAKE_SOURCE_DIR}/src/cli/toml.c
@@ -1056,55 +1082,15 @@ if(IRON_BUILD_LSP)
         LABELS "unit;phase-m3-invariant"
         TIMEOUT 30)
 
-    # Phase 4 Plan 04-04 Task 01 (EDIT-07, EDIT-08, D-06): code-action
-    # registry + 5 P1 quickfix handler golden tests. Compiles the
-    # registry TU + 5 quickfix TUs + lsp store modules directly so the
-    # test can exercise the handler output shape without booting ironls.
-    # Pulls in lsp store (document, line_index, utf, sha256) because
-    # quickfix_missing_return derives indentation via ilsp_byte_of_line
-    # and the shape tests construct real IronLsp_Document values with
-    # ilsp_document_create.
+    # The quick fixes that need no borrow check, from hand-made diagnostics,
+    # without booting ironls.
     add_executable(test_codeaction_registry
         test_codeaction_registry.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/registry.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_undefined_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_import.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_return.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_type_mismatch_literal.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_redundant_cast.c
-        # Phase 12 Plan 12-02 (QF-02): synthesize default init for code 264.
-        # quickfix_object_no_init.c calls ilsp_facade_compile_for_nav, so
-        # the test must additionally link compile.c + diagnostics.c +
-        # nav/nav_common.c + nav/node_at.c + the transport + obs stack
-        # (matches test_rename_prepare's link shape).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_object_no_init.c
-        # Phase 12 Plan 12-03 (QF-03): multi-edit handler for code 262.
-        # Like quickfix_object_no_init.c, calls ilsp_facade_compile_for_nav
-        # and re-tokenizes via iron_lex_all; same link-stack already in place.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_v3_inline_default.c
-        # Phase 12 Plan 12-03 (QF-04): 2-action handler for code 238.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_write_self.c
-        # Phase 12 Plan 12-03 (QF-05): 1-or-2 action handler for code 239.
-        # Calls ilsp_nav_path_is_stdlib (already linked via nav_common.c).
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_calls_mutating.c
-        # Phase 34 Plan 34-04 (LSP-06..09): 4 new single-action memory-model
-        # quickfix handlers. test_table_sorted_asc_by_code references the
-        # symbols so each TU must be compiled into this test binary.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_missing_val_var.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_forgotten_free.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_unused_var_alloc.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_raw.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_implicit_copy.c
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_borrow_verified.c
-        # Phase 34 Plan 34-04 (LSP-10): two-action readonly-memory handler.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix_readonly_memory.c
+        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/quickfix.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/compile.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/diagnostics.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/nav_common.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/nav/node_at.c
-        # Phase 12 Plan 12-01 (D-23): shared body-indent helper consumed
-        # by quickfix_missing_return.c.
-        ${CMAKE_SOURCE_DIR}/src/lsp/facade/edit/codeaction/codeaction_indent.c
         ${CMAKE_SOURCE_DIR}/src/lsp/facade/span.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/document.c
         ${CMAKE_SOURCE_DIR}/src/lsp/store/line_index.c
@@ -2189,6 +2175,26 @@ if(NOT IRON_ENABLE_FUZZING)
         set_tests_properties(compress_fuzz_${_fmt} PROPERTIES
             LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "compress fuzz OK")
     endforeach()
+endif()
+
+# The engine of the regex module on patterns made at random (#3291):
+# tests/fuzz/regex/fuzz_regex.c built without libFuzzer. The sanitizer
+# builds run it instrumented.
+if(NOT IRON_ENABLE_FUZZING)
+    add_executable(test_regex_fuzz ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c)
+    target_compile_definitions(test_regex_fuzz PRIVATE IRON_FUZZ_STANDALONE)
+    target_link_libraries(test_regex_fuzz iron_regex iron_runtime)
+    add_test(NAME regex_fuzz COMMAND test_regex_fuzz 400000 1)
+    # The same with so little memory for the states of the automaton that it
+    # runs out of them all the time.
+    add_executable(test_regex_fuzz_small ${CMAKE_SOURCE_DIR}/tests/fuzz/regex/fuzz_regex.c
+        ${CMAKE_SOURCE_DIR}/src/stdlib/iron_regex.c)
+    target_include_directories(test_regex_fuzz_small PRIVATE ${CMAKE_SOURCE_DIR}/src/vendor)
+    target_compile_definitions(test_regex_fuzz_small PRIVATE IRON_FUZZ_STANDALONE RX_DFA_BYTES=6000)
+    target_link_libraries(test_regex_fuzz_small iron_runtime)
+    add_test(NAME regex_fuzz_small COMMAND test_regex_fuzz_small 200000 2)
+    set_tests_properties(regex_fuzz regex_fuzz_small PROPERTIES
+        LABELS "unit;stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "regex fuzz OK")
 endif()
 
 # The unit tests that also hold an upper limit on a measured time (a timed

@@ -55,6 +55,44 @@ func offset_of(e: JsonError) -> Int {
     return -1
 }
 
+-- The next value of a stream, put together from single reads.
+func walked(var r: JsonStream) -> Json {
+    match r.peek() {
+        JsonKind.Object -> {
+            val o = Json.obj()
+            r.begin_object()
+            while r.next_item() {
+                val key = r.next_key()
+                val value = walked(r)
+                match o.node {
+                    JsonNode.Obj(members) -> {
+                        if key != null {
+                            members.keys.push(key)
+                            members.values.push(value)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            return o
+        }
+        JsonKind.Array -> {
+            val a = Json.array()
+            r.begin_array()
+            while r.next_item() { a.push(walked(r)) }
+            return a
+        }
+        JsonKind.String -> return Json.str(r.string_or(""))
+        JsonKind.Int -> return Json.int(r.int_or(0))
+        JsonKind.Float -> return Json.float(r.float_or(0.0))
+        JsonKind.Bool -> return Json.bool(r.bool_or(false))
+        JsonKind.Null -> {
+            r.null()
+            return Json.null()
+        }
+    }
+}
+
 -- "" when the case passes, otherwise what went wrong.
 func check(expect: String, input: String, want_out: String, has_out: Bool, opts: String) -> String {
     var limits = Json.default_limits()
@@ -90,6 +128,23 @@ func check(expect: String, input: String, want_out: String, has_out: Bool, opts:
         Result.Err(e) -> {
             if not rejected or variant(e) != kind or offset_of(e) != offset or Json.describe(e) != message {
                 return "tape scanner and tree parser disagree on diagnostics"
+            }
+        }
+    }
+    var stream = JsonReader.stream_with_limits(input, limits)
+    val streamed = walked(stream)
+    match stream.finish() {
+        Result.Ok(_) -> {
+            if rejected {
+                return "stream reader and tree parser disagree on diagnostics"
+            }
+            if streamed.to_string() != value.to_string() {
+                return "stream reader and tree parser disagree on values"
+            }
+        }
+        Result.Err(e) -> {
+            if not rejected or variant(e) != kind or offset_of(e) != offset or Json.describe(e) != message {
+                return "stream reader and tree parser disagree on diagnostics"
             }
         }
     }

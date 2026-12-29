@@ -31,6 +31,7 @@ test_undo_check
 # that Windows runs writes under "/tmp", and no Node code gives import() a
 # path, which Node refuses on Windows (#2170).
 test_fixture_tmp_paths
+test_rt_bundle_sources
 test_node_import_paths
 test_windows_syntax
 

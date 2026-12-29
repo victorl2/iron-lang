@@ -41,13 +41,16 @@ an earlier save point, or the arena's block), a `shared` object
 line)`, ended when the call returns), and what a parameter carries
 (`('param', name)`, for the summary). The lists that may not change at a
 point (a `for` loop over them, an element lent to a call that runs a
-callback) are a stack beside the state (B3). A branch the model cannot
+callback) are a stack beside the state (B3). A function is run once for
+each way its conditions can come out, when nothing can change their value
+between two tests (Model.paths), and any other branch the model cannot
 decide runs and is joined with the other; a loop runs to a fixed point and
 is joined with the state before it, except a literal `range(1)` (once) and
 `range(0)` (never). A lambda runs where it is called: at a direct call of
 the binding that holds it, and, joined with not running, where a callee
 whose summary says `calls(f)` is given it.
 """
+import itertools
 import json
 import re
 
@@ -765,8 +768,8 @@ class State:
         # last holder is uncertain, and its release is no longer followed
         # (6.9.12). An object released on one of the paths stays ended: what
         # borrowed from it may be used after the release (6.9.5). The
-        # conditions of a path (the same test met twice) are not stated
-        # here: no generated program repeats one.
+        # conditions of a path are followed by running each path by itself
+        # (Model.paths).
         uncertain = set()
         for k in set(a.holds) | set(b.holds):
             ha, hb = a.holds.get(k, frozenset()), b.holds.get(k, frozenset())
@@ -848,6 +851,90 @@ def home_of(scope):
     return None
 
 
+def version_vars(fn):
+    """Gives each value of a `var` that an `if` tests a name of its own, so
+    that the conditions of a path over it are as fixed as over a `val`
+    (#3387): the assignment `x = e` becomes the declaration of `x#2`, which
+    the statements after it mention. Done for a `var` that only assignments
+    change: it is only read by operators, conditions and texts, outside
+    closures and `defer`. One that is assigned in another block than the
+    one that declares it is left, and named in `fn.unversioned`: the model
+    does not say what is known of it where the blocks meet."""
+    decls, blocks, tested, bad, assigned = {}, {}, set(), set(), {}
+
+    def seen(e, ok, closed):
+        if isinstance(e, Node) and e.kind == 'name':
+            if not ok or closed:
+                bad.add(e.name)
+        else:
+            walk(e, closed, None)
+
+    def walk(n, closed, block):
+        if isinstance(n, (list, tuple)):
+            for v in n:
+                seen(v, False, closed)
+            return
+        if not isinstance(n, Node):
+            return
+        k = n.kind
+        if k == 'block':
+            for x in n.stmts:
+                walk(x, closed, n)
+            return
+        if k == 'decl':
+            decls.setdefault(n.name, []).append(n)
+            blocks[n.name] = block
+        if k == 'for':
+            decls.setdefault(n.var, []).append(n)
+        if k == 'assign' and n.target.kind == 'name':
+            assigned.setdefault(n.target.name, []).append((n, block))
+        if k == 'if':
+            tested.update(names_in(n.cond))
+        closed = closed or k in ('lambda', 'spawn', 'defer')
+        reads = {'assign': ('target',), 'bin': ('left', 'right'), 'not': ('value',), 'neg': ('value',),
+                 'if': ('cond',), 'while': ('cond',)}.get(k, ())
+        for key, v in n.__dict__.items():
+            if key in ('kind', 'line'):
+                continue
+            if k == 'str' and key == 'parts':
+                for x in v:
+                    seen(x, True, closed)
+            elif isinstance(v, Node) and v.kind == 'block':
+                walk(v, closed, None)
+            else:
+                seen(v, key in reads, closed)
+
+    walk(fn.body, False, None)
+    fn.unversioned = set()
+    params = {p[0] for p in fn.params}
+    for name in sorted(tested):
+        ds = decls.get(name, [])
+        if name in params or name in bad or len(ds) != 1 or ds[0].kind != 'decl' or not ds[0].mut:
+            continue
+        home = blocks[name]
+        if home is None or any(b is not home for _, b in assigned.get(name, [])):
+            fn.unversioned.add(name)
+            continue
+        ds[0].mut = False
+        now = name
+        after = False
+        for i, st in enumerate(home.stmts):
+            if st is ds[0]:
+                after = True
+                continue
+            if not after:
+                continue
+            change = st.kind == 'assign' and st.target.kind == 'name' and st.target.name == name
+            for x in walk_nodes(st.value if change else st):
+                if x.kind == 'name' and x.name == name:
+                    x.name = now
+            if change:
+                value = st.value if st.op == '=' else Node('bin', st.line, op=st.op[0], right=st.value,
+                                                           left=Node('name', st.line, name=now))
+                now = f'{name}#{i}'
+                home.stmts[i] = Node('decl', st.line, mut=False, name=now, type=ds[0].type, init=value)
+
+
 def names_in(node, out=None):
     """The names an expression or statement mentions."""
     if out is None:
@@ -881,6 +968,21 @@ def expr_text(e):
     return f'<{e.kind}>'
 
 
+def atom(c):
+    """(text, negated) of a condition: two ways to write one question give
+    one text (the generated programs compare integers). `a != b` is not
+    `a == b`, in either order, `a > b` is `b < a`, `a >= b` is not `a < b`."""
+    if c.kind != 'bin' or c.op not in ('==', '!=', '<', '>', '<=', '>='):
+        return expr_text(c), False
+    left, right = expr_text(c.left), expr_text(c.right)
+    if c.op in ('==', '!='):
+        left, right = sorted((left, right))
+        return f'({left}=={right})', c.op == '!='
+    if c.op in ('>', '<='):
+        left, right = right, left
+    return f'({left}<{right})', c.op in ('>=', '<=')
+
+
 # ---------------------------------------------------------------- analysis
 
 class Analysis:
@@ -892,6 +994,9 @@ class Analysis:
         self.name = name
         self.node = node
         self.entry_truth = None
+        # the conditions of the path being run: atom -> its value (paths)
+        self.truth = {}
+        self.turn_atoms = {}     # loop -> the atoms each of its turns decides
         self.violations = {}     # (line, code) -> message
         self.pins = []           # (place, line, what): lists that may not change now
         self.after = []          # what runs after the current point (then_uses)
@@ -919,6 +1024,83 @@ class Analysis:
                                          node.line, param=True, mut=mut))
         self.summary = Summary(params)
         self.init = node.name == 'init'
+
+    # -- the conditions of a path
+    def path_atoms(self):
+        """{loop or None: atoms}: the conditions tested by an `if` of the
+        body (not of a closure's) whose value cannot change while their
+        names are in scope, by the innermost loop that declares one of the
+        names: a turn of it asks a new question. `not`, `and` and `or` are
+        taken apart."""
+        fixed, declared, atoms = {}, {}, {}
+
+        def declare(name, loops, mut):
+            declared[name] = declared.get(name, 0) + 1
+            if not mut:
+                fixed[name] = loops
+
+        def split(c):
+            while c.kind == 'not':
+                c = c.value
+            if c.kind == 'bin' and c.op in ('and', 'or'):
+                return split(c.left) + split(c.right)
+            return [c]
+
+        def plain(e):
+            return e.kind == 'int' or (e.kind == 'name' and e.name in fixed) or \
+                (e.kind == 'bin' and plain(e.left) and plain(e.right))
+
+        def walk(n, loops, closure):
+            if isinstance(n, (list, tuple)):
+                for v in n:
+                    walk(v, loops, closure)
+                return
+            if not isinstance(n, Node):
+                return
+            if n.kind == 'decl':
+                walk(n.init, loops, closure)
+                declare(n.name, loops, n.mut)
+                return
+            if n.kind == 'for':
+                walk(n.iter, loops, closure)
+                loops = loops + (n,)
+                declare(n.var, loops, False)
+                walk(n.body, loops, closure)
+                return
+            if n.kind == 'while':
+                loops = loops + (n,)
+            if n.kind == 'if' and not closure:
+                for c in split(n.cond):
+                    if names_in(c) and plain(c):
+                        atoms.setdefault(atom(c)[0], names_in(c))
+            closure = closure or n.kind in ('lambda', 'spawn')
+            for k, v in n.__dict__.items():
+                if k not in ('kind', 'line'):
+                    walk(v, loops, closure)
+
+        for name, _, mut in self.node.params:
+            declare(name, (), mut)
+        walk(self.node.body, (), False)
+        out = {}
+        for text, names in sorted(atoms.items()):
+            if any(declared[n] != 1 for n in names):
+                continue
+            loops = max((fixed[n] for n in names), key=len)
+            out.setdefault(id(loops[-1]) if loops else None, []).append(text)
+        return {k: v for k, v in out.items() if len(v) <= 4}
+
+    def decide(self, c):
+        """The value of a condition on this path, None when it is not known."""
+        if c.kind == 'not':
+            v = self.decide(c.value)
+            return None if v is None else not v
+        if c.kind == 'bin' and c.op in ('and', 'or'):
+            sides = (self.decide(c.left), self.decide(c.right))
+            stop = c.op == 'or'
+            return stop if stop in sides else None if None in sides else not stop
+        text, negated = atom(c)
+        v = self.truth.get(text)
+        return None if v is None else v != negated
 
     # -- reporting
     def violate(self, line, code, msg, known=None):
@@ -1149,9 +1331,11 @@ class Analysis:
                 a = self.bind_of(e.arena, scope)
                 o = ('arena', a.uid, line)
                 st.allocs[a.uid] = st.allocs.get(a.uid, frozenset()) | {o}
-                st.ended = st.ended - {o}
+                self.renew(o, st)
                 return frozenset({o})
-            return frozenset({('heap', line)})
+            o = ('heap', line)
+            self.renew(o, st)
+            return frozenset({o})
         if k == 'shared':
             self.ev(e.value, st, scope)
             return frozenset()
@@ -1779,14 +1963,19 @@ class Analysis:
             elif b.kind == 'shared':
                 self.release(b, st, None)
 
+    def renew(self, o, st):
+        """Storage made again at the same place of the program (a loop): the
+        one that ended is renamed, what borrowed from it stays stale, and
+        the new one has not ended."""
+        if o in st.ended:
+            prev = o + ('prev',)
+            st.loans = {k: (v - {o}) | {prev} if o in v else v for k, v in st.loans.items()}
+            st.ended = (st.ended - {o}) | {prev}
+
     def fresh(self, uid, st):
         """A declaration run again (a loop): what the previous binding was
         is renamed, and the new one starts clean."""
-        o = ('local', uid)
-        if o in st.ended:
-            prev = ('local', uid, 'prev')
-            st.loans = {k: (v - {o}) | {prev} if o in v else v for k, v in st.loans.items()}
-            st.ended = (st.ended - {o}) | {prev}
+        self.renew(('local', uid), st)
         st.freed = st.freed - {uid}
         st.loans.pop(uid, None)
         st.holds.pop(uid, None)
@@ -1971,6 +2160,9 @@ class Analysis:
                 if b.param:
                     self.summary.param(b.name).writes = True
                 self.store((b.uid,), c, True, st, line, b)
+            # the binding holds something new: what was freed or consumed is
+            # not reached through it any more (B2)
+            st.freed = st.freed - {b.uid}
             self.forget_index(b.name, st)
             return
         if t.kind == 'field':
@@ -2018,6 +2210,13 @@ class Analysis:
                 self.exec_branch(s.other, st, scope)
             return
         self.ev(c, st, scope)
+        val = self.decide(c)
+        if val is not None:
+            if val:
+                self.exec_block(s.then, st, scope)
+            elif s.other is not None:
+                self.exec_branch(s.other, st, scope)
+            return
         a = st.copy()
         b = st.copy()
         # a test of a binding decides the elements a call ended under it
@@ -2077,7 +2276,7 @@ class Analysis:
                 self.exec_block(s.body, state, sc, new=False)
                 self.exit_scope(sc, state)
                 return state
-            self.loop(body, st, count)
+            self.loop(self.each_turn(s, body), st, count)
         finally:
             self.after.pop()
             del self.pins[len(self.pins) - len(pins):]
@@ -2092,9 +2291,27 @@ class Analysis:
                 self.exec_block(s.body, state, scope)
                 return state
             self.ev(s.cond, st, scope)
-            self.loop(body, st, None)
+            self.loop(self.each_turn(s, body), st, None)
         finally:
             self.after.pop()
+
+    def each_turn(self, s, body):
+        """`body` for each value of the conditions a turn of loop `s`
+        decides, the ends joined."""
+        atoms = self.turn_atoms.get(id(s))
+        if not atoms:
+            return body
+
+        def turn(state):
+            out = None
+            for values in assignments(atoms):
+                self.truth.update(values)
+                end = body(state.copy())
+                out = end if out is None else State.join(out, end)
+            for a in atoms:
+                del self.truth[a]
+            return out
+        return turn
 
     def loop(self, body, st, count):
         """Runs a loop body to a fixed point. A literal count of 0 runs it
@@ -2167,6 +2384,11 @@ class Analysis:
         return self
 
 
+def assignments(atoms):
+    """Every way to give the atoms a truth value."""
+    return [dict(zip(atoms, v)) for v in itertools.product((True, False), repeat=len(atoms))]
+
+
 def direct_store(fn):
     """(destination parameter, source parameter, field) when the whole body
     of fn is `dst.field = src` with both parameters."""
@@ -2211,9 +2433,15 @@ def decl_names(body):
 class Model:
     def __init__(self, src):
         self.prog = Program(parse(src))
+        for f in self.prog.funcs.values():
+            if f.body is not None:
+                version_vars(f)
         self.analyses = {}
         self.busy = set()
         self.global_binds = {}
+        # what only joining the paths of a function with several conditions
+        # makes a violation (KNOWN `paths`)
+        self.merged = {}
 
     def global_bind(self, name):
         b = self.global_binds.get(name)
@@ -2243,6 +2471,27 @@ class Model:
     def summary(self, name):
         return self.analysis(name).summary
 
+    def paths(self, name):
+        """The violations of a function met on some path along which its
+        conditions keep their value (6.9.5): the body is run once for each
+        way the conditions can come out. None when it tests none."""
+        merged = self.analysis(name)
+        atoms = merged.path_atoms()
+        if merged.node.unversioned and merged.violations:
+            raise Outside('a tested `var` that another block assigns')
+        if not atoms:
+            return None
+        found = {}
+        for values in assignments(atoms.get(None, [])):
+            a = Analysis(self, name, merged.node)
+            a.truth, a.turn_atoms = dict(values), atoms
+            for at, why in a.run().violations.items():
+                if at not in found or found[at][1] is not None:
+                    found[at] = why
+        if sum(len(v) for v in atoms.values()) > 1:
+            self.merged[name] = sorted(set(merged.violations) - set(found))
+        return found
+
     def results(self):
         """{report name: (stamp, summary text, sorted [(line, code)])}"""
         out = {}
@@ -2256,8 +2505,11 @@ class Model:
                          if n.kind == 'call' and n.fn.kind == 'field' and n.fn.name == 'unwrap']
                 out[name] = ('vouched', a.summary.text(), [(min(lines), B5)] if lines else [], None)
                 continue
-            v = sorted(a.violations)
-            known = sorted({k for _, k in a.violations.values()})
+            violations = self.paths(name)
+            if violations is None:
+                violations = a.violations
+            v = sorted(violations)
+            known = sorted({k for _, k in violations.values()})
             out[name] = ('unverified' if v else 'verified', a.summary.text(), v,
                          known[0] if known and None not in known else None)
         return out
@@ -2274,11 +2526,17 @@ def walk_nodes(n):
             yield from walk_nodes(v)
 
 
-def model(src):
+def model(src, merged=None):
     """The model's verdict on a program: {function: (stamp, summary,
-    [(line, code)])}. Raises Outside for what it states no rule for."""
+    [(line, code)])}. Raises Outside for what it states no rule for.
+    `merged` receives, per function, the violations that only joining its
+    paths makes (Model.merged)."""
+    merged = {} if merged is None else merged
     try:
-        return Model(src).results()
+        m = Model(src)
+        out = m.results()
+        merged.update(m.merged)
+        return out
     except Outside:
         raise
     except (SyntaxError, KeyError, AttributeError, IndexError, TypeError) as e:
@@ -2289,12 +2547,15 @@ def model(src):
 # name -> what it is. Each is a checker behaviour the rules as written in
 # the manual do not describe; docs/dev/BORROW-CHECK.md, "The reference
 # model", lists them with their issues.
-# Nothing is set aside today: every difference is a checker bug or a rule
-# the model states wrongly. A new entry is `name: what the checker does`.
-KNOWN = {}
+# An entry is `name: what the checker does`.
+KNOWN = {
+    'paths': 'refuses a read on a path none of whose ends reached it, in a function that '
+             'tests several conditions: the checker keeps for a borrow the conditions that '
+             'hold on every path that made it, the model runs each combination (#3387)',
+}
 
 
-def compare(result, report):
+def compare(result, report, merged=None):
     """Compares the model's result with the checker's `--report-borrow=json`
     report. Returns (differences, known): the differences as strings, and
     the names of the KNOWN differences that were found and set aside."""
@@ -2311,6 +2572,12 @@ def compare(result, report):
             continue
         stamp, summary, violations, why_known = m
         why = f.get('reason') or {}
+        if f['stamp'] == 'unverified' and \
+                (why.get('line'), why.get('code')) in (merged or {}).get(name, ()):
+            known.add('paths')
+            if f.get('summary') != summary:
+                diffs.append(f'{name}: summary `{f.get("summary")}`, model `{summary}`')
+            continue
         if f['stamp'] != stamp:
             if f['stamp'] == 'verified' and why_known:
                 known.add(why_known)
@@ -2337,10 +2604,11 @@ def check(src, report_text):
     except ValueError:
         return 'outside', 'no report'
     try:
-        result = model(src)
+        merged = {}
+        result = model(src, merged)
     except Outside as e:
         return 'outside', str(e)
-    diffs, known = compare(result, report)
+    diffs, known = compare(result, report, merged)
     if diffs:
         return 'disagree', '\n'.join(diffs)
     if known:

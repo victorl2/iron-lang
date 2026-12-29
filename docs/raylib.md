@@ -198,7 +198,7 @@ Audio.init()
 val bounce: Sound = Sound.load("tests/assets/bounce.wav")
 
 if Sound.is_valid(bounce) {
-    val played = Sound.play(bounce)
+    val _ = Sound.play(bounce)
 }
 
 Sound.unload(bounce)
@@ -410,7 +410,7 @@ iron: Draw.rectangle needs a window, and none is open
 
 That covers everything under `Draw`, drawing a texture, a font or a model,
 `Text.measure` (it uses the built-in font), generating a mesh, loading a
-model or a material, reading and writing shader uniforms, reading the
+model or a material,<!-- unreleased --> loading a texture, a render texture or a shader,<!-- /unreleased --> reading and writing shader uniforms, reading the
 screen back, and the calls that change the window or the pointer
 (`Window.set_title`, `Window.set_size`, `Mouse.set_position`,
 `Window.wait_time`, ...).
@@ -422,13 +422,41 @@ are left to raylib, which answers without touching what is gone:
 
 - queries: `Window.is_ready()` is false, `Window.should_close()` is true
   (so the usual main loop does not run), sizes, monitors, keys and the
-  pointer read as zero;
-- loading a texture, a render texture, a shader or a font: the handle is
-  invalid, as it is for a missing file (`is_valid()`);
+  pointer read as zero<!-- unreleased -->, `Window.is_focused()` is false<!-- /unreleased -->;
+- loading a <!-- unreleased -->font: its glyphs are there (`is_valid()`), so it can draw
+  text into an `Image` (`Image.text_ex`, `Image.draw_text_ex`), but it has
+  no texture: drawn to the screen once a window is open, the text comes in
+  the built-in font. Load a font that is drawn after `Window.init`<!-- /unreleased --><!-- released: texture, a render texture, a shader or a font: the handle is
+  invalid, as it is for a missing file (`is_valid()`) -->;
 - `unload()`, and `Window.close()` itself: unloading after the window
   closed releases what is left, and closing twice does nothing.
 
 A window can be opened again after it was closed.
+
+<!-- unreleased -->
+## Files that are not what they say
+
+A font, a picture or a sound that is short, damaged or something else
+altogether loads as a missing file does: the value is not valid
+(`is_valid()`), and `Font.load_data` gives no glyphs. That holds for a file
+and for a list given to a `load_from_memory`, and nothing outside the bytes
+of the file is read, whatever its header says.
+
+- A font with an offset that leaves the file, a glyph made of itself, no
+  height, or none of the characters asked for is not loaded. A font size is
+  1 to 32767.
+- A `.dds` file holds every mipmap level its header counts, in one of the
+  formats raylib reads: 16, 24 and 32 bits a pixel, DXT1, DXT3 and DXT5.
+- A wave has the frames that could be decoded, when a file that was cut
+  promises more. A music plays silence where nothing can be decoded.
+  A music of more than 768000 frames a second is not loaded.
+- A module (`.mod`, `.xm`) whose song names a pattern the file does not have,
+  or patterns without rows, is not loaded. A sample that was cut plays as far
+  as it goes, and a loop that leaves its sample ends with it.
+
+The loaders of 3D models are not checked in this way: load those from files
+you trust.
+<!-- /unreleased -->
 
 ## Numbers outside a range
 
@@ -530,6 +558,13 @@ Mesa's software OpenGL is a complete display:
 iron build examples/pong/pong.iron
 IRON_RAYLIB_SCREENSHOT=pong.png xvfb-run -a -s "-screen 0 1280x800x24 -noreset" ./pong
 ```
+
+<!-- unreleased -->
+`IRON_RAYLIB_AUDIO=null`, read by `Audio.init`, plays to a device that
+discards the sound, on a machine with a sound card or without one. It takes
+the sound at the speed of a real device, so plays end, streams ask for more
+and audio callbacks run as they do for a person who listens.
+<!-- /unreleased -->
 
 This is how the binding itself is tested (`tests/raylib/run.sh`): every
 example below is run this way and its first frame compared with the

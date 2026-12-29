@@ -76,7 +76,7 @@ if not Window.is_fullscreen() { Window.toggle_fullscreen() }
 
 Category: [State](#state) · raylib: `IsWindowHidden / Minimized / Maximized / Focused / Resized`
 
-Per-state predicates. `is_resized()` is true for exactly one frame after a resize.
+Per-state predicates. `is_resized()` is true for exactly one frame after a resize.<!-- unreleased --> `is_focused()` is false when no window is open.<!-- /unreleased -->
 
 ```iron
 if Window.is_resized() {
@@ -136,6 +136,10 @@ Set the window title bar icon. Image format must be `UNCOMPRESSED_R8G8B8A8`.
 val icon = Image.load("icon.png")
 Window.set_icon(icon)
 ```
+
+<!-- unreleased -->
+`Window.set_icons(images: [Image])` (`SetWindowIcons`) gives the same icon in several sizes, 16 to 256 pixels wide, and the system takes the one that fits the title bar, the task bar or the window switcher. Images of another format, or that did not load, are left out; with none left the window has its default icon.
+<!-- /unreleased -->
 
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L1963) · [Test usage](https://github.com/victorl2/iron-lang/blob/main/tests/integration/raylib/win/win_test.iron)
 

@@ -313,7 +313,7 @@ def main():
             open(os.path.join(d, "iron.toml"), "w").write(
                 '[package]\nname = "wares"\nversion = "0.1.0"\nentry = "src/lib.iron"\ntype = "lib"\n')
             open(os.path.join(d, "src", "lib.iron"), "w").write(lib)
-            r = run([iron, "build"], d)
+            r = run([iron, "build", "--borrow-check=off"], d)
             stub = os.path.join(d, "target", "wares.iron-stub")
             if r.returncode or not os.path.exists(stub):
                 sys.exit("FAIL: the library does not build (%s)\n%s%s" % (layout, r.stdout, r.stderr))
@@ -332,7 +332,7 @@ def main():
                 open(src, "w").write('-- @file: "wares.iron-stub" @line: 1 @lines: %d\n%s-- @file: "%s.iron" @line: 1\n%s'
                                      % (stub.count("\n"), stub, name, body))
                 args = ["--packed-source"] + args + ["-L" + target, "-lwares"]
-            r = run([ironc, "build"] + args, work)
+            r = run([ironc, "build", "--borrow-check=off"] + args, work)
             if r.returncode:
                 return "%s: does not build\n%s%s" % (name, r.stdout[:1500], r.stderr[:1500])
             r = run(vg + [args[args.index("-o") + 1]], work)

@@ -26,9 +26,9 @@
 #                            while the program runs (keyboard, mouse)
 #   -- exit: N               the exit status the program must end with
 #   -- stderr: TEXT          text the program's standard error must contain
-#   -- audio: null           give ALSA its null device, so that sounds play
-#                            on a machine without a sound card; skip the
-#                            test when ALSA's library is not installed
+#   -- audio: null           play to a device that discards the sound
+#                            (IRON_RAYLIB_AUDIO=null), so that the test runs
+#                            on a machine without a sound card
 #   -- cases: A B C ...      run the program once per word, with
 #                            IRON_RAYLIB_CASE set to it; the expected file is
 #                            then the transcript of all runs: `== A`, the
@@ -47,6 +47,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
 IRONC="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
 MODE="${2:?mode: nowindow, window or examples}"
 FILTER="${3:-}"
 SHOTS="${ROOT}/docs/site/public/raylib/examples/screenshots"
@@ -88,15 +90,16 @@ directive() {  # directive FILE KEY -> value(s), one per line
 }
 
 build() {  # build SOURCE NAME [FLAG] -> ${WORK}/NAME/NAME, prototypes checked
-    local src="$1" name="$2" dir="${WORK}/$2" flag="${3:-}"
+    local src="$1" name="$2" dir="${WORK}/$2" flag="${3:-}" borrow
+    borrow="$(borrow_flag "${src}")"
     mkdir -p "${dir}"
     cp "${src}" "${dir}/${name}.iron"
-    if ! (cd "${dir}" && "${IRONC}" build ${flag} "${name}.iron" >build.log 2>&1); then
+    if ! (cd "${dir}" && "${IRONC}" build ${borrow} ${flag} "${name}.iron" >build.log 2>&1); then
         echo "FAIL ${name}: does not build"
         sed 's/^/    /' "${dir}/build.log" | head -40
         return 1
     fi
-    if ! (cd "${dir}" && "${IRONC}" build --emit-c "${name}.iron" >emit.log 2>&1 &&
+    if ! (cd "${dir}" && "${IRONC}" build ${borrow} --emit-c "${name}.iron" >emit.log 2>&1 &&
           python3 "${HERE}/check_shim_abi.py" "${ROOT}" --emitted ".iron-build/${name}.c" >abi.log 2>&1); then
         echo "FAIL ${name}: the compiler and iron_raylib.h disagree on a shim"
         sed 's/^/    /' "${dir}/abi.log" "${dir}/emit.log" | head -20
@@ -128,14 +131,9 @@ run_program() {  # run_program MODE SRC
         echo "SKIP ${name}: ${need} is not on this machine"
         SKIP=$((SKIP + 1)); return
     fi
-    unset ALSA_CONFIG_PATH
+    unset IRON_RAYLIB_AUDIO
     if [ "$(directive "${src}" audio)" = "null" ]; then
-        if ! python3 -c 'import ctypes; ctypes.CDLL("libasound.so.2")' 2>/dev/null; then
-            echo "SKIP ${name}: libasound.so.2 is not on this machine"
-            SKIP=$((SKIP + 1)); return
-        fi
-        printf 'pcm.!default { type null }\nctl.!default { type null }\n' > "${WORK}/alsa.conf"
-        export ALSA_CONFIG_PATH="${WORK}/alsa.conf"
+        export IRON_RAYLIB_AUDIO=null
     fi
     if ! build "${src}" "${name}"; then FAIL=$((FAIL + 1)); return; fi
     local bin="${WORK}/${name}/${name}" out="${WORK}/${name}/stdout" err="${WORK}/${name}/stderr"

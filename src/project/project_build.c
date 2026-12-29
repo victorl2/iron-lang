@@ -31,6 +31,7 @@
 extern char **environ;
 #endif
 
+#include "cli/json_summary.h"
 #include "cli/toml.h"
 #include "cli/semver.h"
 #include "cli/version.h"
@@ -627,6 +628,7 @@ static bool is_borrow_flag(const char *arg) {
     return strcmp(arg, "--borrow-check") == 0 || strcmp(arg, "--no-borrow-check") == 0 ||
            strncmp(arg, "--borrow-check=", 15) == 0 ||
            strcmp(arg, "--report-borrow") == 0 || strncmp(arg, "--report-borrow=", 16) == 0 ||
+           strncmp(arg, "--borrow-entry=", 15) == 0 ||
            strcmp(arg, "--format") == 0 || strncmp(arg, "--format=", 9) == 0 ||
            strncmp(arg, "--why=", 6) == 0 || strncmp(arg, "--why-summary=", 14) == 0 ||
            strcmp(arg, "--emit-witness") == 0 || strncmp(arg, "--emit-witness=", 15) == 0 ||
@@ -811,6 +813,42 @@ static bool vendor_borrow_rules(const char *dir, size_t proj_prefix, bool contra
     return ok;
 }
 
+/* The program's limits on vendored libraries (manual 5.11): one
+ * `--caps-limit=vendor/<name>/=<list>` for each [vendor.NAME] table. A name
+ * is looked up among the entries of vendor/ and not opened as a path: on a
+ * file system that ignores case, `[vendor.CSV]` would otherwise be accepted
+ * and limit nothing, since the files are called vendor/csv/. */
+static bool vendor_limits(const IronProject *proj, const char *vendor_dir, PathList *args,
+                          bool colors) {
+    PathList names = {0};
+    if (proj->vendor_count > 0 && is_dir(vendor_dir)) list_dir_sorted(vendor_dir, &names);
+    bool ok = true;
+    for (int i = 0; i < proj->vendor_count; i++) {
+        const char *name = proj->vendor[i].name;
+        bool found = false;
+        for (int k = 0; !found && k < names.count; k++) {
+            if (strcmp(names.items[k], name) != 0 || vendor_skip_dir(name)) continue;
+            char path[4400];
+            snprintf(path, sizeof(path), "%s/%s", vendor_dir, name);
+            found = is_dir(path);
+        }
+        if (!found) {
+            char msg[1200];
+            snprintf(msg, sizeof(msg), "invalid iron.toml: line %d: [vendor.%.200s] limits a library "
+                     "that is not there: no directory vendor/%.200s is compiled with the package",
+                     proj->vendor[i].line, name, name);
+            iron_print_error(colors, msg);
+            ok = false;
+            continue;
+        }
+        char arg[4400];
+        snprintf(arg, sizeof(arg), "--caps-limit=vendor/%s/=%s", name, proj->vendor[i].caps);
+        path_list_add(args, arg);
+    }
+    path_list_free(&names);
+    return ok;
+}
+
 /* The borrow-check arguments of an ironc invocation on a package. The
  * package default is the manifest's borrow_check, replaced by a flag given
  * on the command line (the last one wins, as in ironc). Vendored code never
@@ -906,6 +944,7 @@ static bool add_borrow_args(const IronProject *proj, const char *proj_dir,
         if (is_borrow_flag(argv[i])) path_list_add(args, argv[i]);
     char vendor_dir[4096];
     snprintf(vendor_dir, sizeof(vendor_dir), "%s/vendor", proj_dir);
+    if (!vendor_limits(proj, vendor_dir, args, colors)) return false;
     if (!is_dir(vendor_dir)) return true;
     path_list_add(args, "--borrow-check-path=vendor/=off");
     if (proj->caps) path_list_add(args, "--caps-path=vendor/=all");
@@ -922,6 +961,13 @@ static bool option_takes_value(const char *arg) {
 
 static bool is_link_flag(const char *arg) {
     return arg[0] == '-' && (arg[1] == 'L' || arg[1] == 'l') && arg[2] != '\0';
+}
+
+/* --build-manifest[=FILE], --build-manifest-value=, --check-build-manifest=
+ * (cli/build_manifest.h). */
+static bool is_manifest_flag(const char *arg) {
+    return strncmp(arg, "--build-manifest", 16) == 0 ||
+           strncmp(arg, "--check-build-manifest", 22) == 0;
 }
 
 /* Reject any flag in argv[2..] (up to a `--` separator) that is not in
@@ -1530,7 +1576,8 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--report-elided",
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--borrow-base=",
         "--borrow-base", "--no-c-cache", "--offline", "--ml-backend=", "--ml-backend",
-        "--borrow-audit", NULL };
+        "--borrow-audit", "--format", "--format=", "--build-manifest", "--build-manifest=", "--build-manifest-value=",
+        "--build-manifest-value", "--check-build-manifest=", "--check-build-manifest", NULL };
     static const char *const allowed_run[] = {
         "--verbose", "--release", "--debug", "--target-cpu=", "--target-cpu", "--simd=", "--simd", "--target=", "--target", "-o", "--output",
         "--debug-build", "--no-optimize", "--strict-v3", "--no-strict-v3",
@@ -1553,6 +1600,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     const char *output_override = NULL;   /* -o / --output */
     const char *passthrough[16];
     int passthrough_count = 0;
+    bool manifest_check = false;   /* --check-build-manifest: nothing is built */
     char **run_args = NULL;
     int run_arg_count = 0;
     for (int i = 2; i < argc; i++) {
@@ -1570,6 +1618,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         } else if (strcmp(argv[i], "--ml-backend") == 0 || strncmp(argv[i], "--ml-backend=", 13) == 0) {
             /* cmd_project put it in IRON_ML_BACKEND for ironc */
             if (argv[i][12] == '\0') i++;
+        } else if (is_manifest_flag(argv[i])) {
+            /* any number of them: forwarded below, not in passthrough */
+            if (strcmp(argv[i], "--build-manifest-value") == 0 ||
+                strcmp(argv[i], "--check-build-manifest") == 0) {
+                fprintf(stderr, "error: %s takes a value: %s=%s\n", argv[i], argv[i],
+                        argv[i][2] == 'b' ? "NAME=VALUE" : "FILE");
+                return 1;
+            }
+            if (strncmp(argv[i], "--check-", 8) == 0) manifest_check = true;
         } else if (argv[i][0] == '-' && argv[i][1] == '-' && strcmp(argv[i], "--") != 0 &&
                    strcmp(argv[i], "--verbose") != 0 && strcmp(argv[i], "--release") != 0 &&
                    strcmp(argv[i], "--debug") != 0 && strcmp(argv[i], "--gdb") != 0 &&
@@ -1735,6 +1792,15 @@ static int cmd_build(bool run_after, int argc, char **argv) {
         free(proj_dir); free(toml_path); iron_toml_free(proj);
         return 1;
     }
+#ifdef _WIN32
+    /* ironc has no archive path on Windows (invoke_clang_compile_only): it
+     * would link the library as a program, which has no main. */
+    if (is_lib) {
+        iron_print_error(colors, "library packages cannot be built on Windows yet");
+        free(proj_dir); free(toml_path); iron_toml_free(proj);
+        return 1;
+    }
+#endif
     if (cross) {
         char target_sub[4096];
         snprintf(target_sub, sizeof(target_sub), "%s/target/%s", proj_dir, target);
@@ -1845,7 +1911,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* Keep link arguments in user order and let ironc enforce its limit. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
         if (option_takes_value(argv[i])) i++;
-        else if (is_link_flag(argv[i])) path_list_add(&args, argv[i]);
+        else if (is_link_flag(argv[i]) || is_manifest_flag(argv[i])) path_list_add(&args, argv[i]);
     }
     if (target) {
         char tflag[160];
@@ -1873,7 +1939,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 8. Print compiling status */
     char detail[512];
     snprintf(detail, sizeof(detail), "%s v%s", proj->name, proj->version);
-    iron_print_status(colors, "Compiling", detail);
+    iron_print_status(colors, manifest_check ? "Checking" : "Compiling", detail);
 
     /* 9. Time the build and invoke ironc */
     double t_start = get_time_sec();
@@ -1891,7 +1957,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
     /* 10. Report result.
      * Phase 94 LIB-04: status line differentiates "release [optimized]" from
      * "dev [unoptimized]" based on whether --release was passed to iron build. */
-    if (ret == 0) {
+    if (ret == 0 && !manifest_check) {
         snprintf(detail, sizeof(detail), "%s [%s] in %.2fs",
                  release ? "release" : "dev",
                  release ? "optimized" : "unoptimized",
@@ -1936,7 +2002,7 @@ static int cmd_build(bool run_after, int argc, char **argv) {
 static int cmd_check(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache",
-        "--report-borrow", "--report-borrow=", "--format", "--format=", "--why", "--why=",
+        "--report-borrow", "--report-borrow=", "--borrow-entry", "--borrow-entry=", "--format", "--format=", "--why", "--why=",
         "--why-summary", "--why-summary=", "--emit-witness", "--emit-witness=", "--update-contracts",
         "--report-caps", "--report-caps=", "--extern-header", "--extern-header=", "--update-ratchet", "--borrow-base=", "--borrow-base",
         "--warnings-as-errors", "--no-warnings-as-errors", NULL };
@@ -1944,6 +2010,11 @@ static int cmd_check(int argc, char **argv) {
     for (int i = 2; i < argc; i++)
         if (strcmp(argv[i], "--extern-header") == 0 || strcmp(argv[i], "--extern-header=") == 0) {
             fprintf(stderr, "error: --extern-header takes a file: --extern-header=FILE\n");
+            return 1;
+        }
+    for (int i = 2; i < argc; i++)
+        if (strcmp(argv[i], "--borrow-entry") == 0) {
+            fprintf(stderr, "error: --borrow-entry takes a function: --borrow-entry=main\n");
             return 1;
         }
     for (int i = 2; i < argc; i++)
@@ -2073,12 +2144,12 @@ static int cmd_test(int argc, char **argv) {
     static const char *const allowed[] = {
         "--borrow-check", "--borrow-check=", "--no-borrow-check", "--no-borrow-cache", "--no-c-cache",
         "--elide-checks", "--no-elide-checks", "--warnings-as-errors", "--no-warnings-as-errors", "--borrow-base=", "--offline", "--ml-backend=", "--ml-backend",
-        "--fuzz", "--fuzz=", "--replay", "--replay=", NULL };
+        "--fuzz", "--fuzz=", "--replay", "--replay=", "--format", "--format=", "--allocations", "--allocations=", NULL };
     if (reject_unknown_args("test", argc, argv, allowed, 1) != 0) return 1;
     bool colors = iron_color_init();
     /* `iron test [filter]`, or `iron test -- <filter>` for a filter that
      * starts with '-'. */
-    const char *filter = NULL, *fuzz = NULL, *replay = NULL;
+    const char *filter = NULL, *fuzz = NULL, *replay = NULL, *allocations = NULL;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--") == 0) {
             if (i + 1 < argc && !filter) filter = argv[i + 1];
@@ -2093,6 +2164,7 @@ static int cmd_test(int argc, char **argv) {
         if (strcmp(argv[i], "--replay") == 0) { replay = argv[++i]; continue; }
         if (strncmp(argv[i], "--fuzz=", 7) == 0) fuzz = argv[i] + 7;
         if (strncmp(argv[i], "--replay=", 9) == 0) replay = argv[i] + 9;
+        if (strcmp(argv[i], "--allocations") == 0 || strncmp(argv[i], "--allocations=", 14) == 0) allocations = argv[i];
         if ((argv[i][0] != '-' || argv[i][1] == '\0') && !filter) filter = argv[i];
     }
 
@@ -2194,7 +2266,7 @@ static int cmd_test(int argc, char **argv) {
         } else {
             /* Both test runners get the package policy, including every
              * vendor override. Only the combined input has file markers. */
-            char **args = calloc((size_t)borrow_args.count + 13, sizeof(*args));
+            char **args = calloc((size_t)borrow_args.count + 14, sizeof(*args));
             if (!args) {
                 iron_print_error(colors, "out of memory preparing test arguments");
                 ret = 1;
@@ -2210,10 +2282,12 @@ static int cmd_test(int argc, char **argv) {
                 args[n++] = "--packed-source";
                 if (fuzz) { args[n++] = "--fuzz"; args[n++] = (char *)fuzz; }
                 if (replay) { args[n++] = "--replay"; args[n++] = (char *)replay; }
+                if (allocations) args[n++] = (char *)allocations;
                 if (filter) { args[n++] = "--"; args[n++] = (char *)filter; }
                 ret = spawn_and_wait(ironc, args);
-                /* A program with its own main takes no generated input. */
-                if (has_standalone && !replay) {
+                /* A program with its own main takes no generated input and
+                 * marks no region. */
+                if (has_standalone && !replay && !allocations) {
                     args[2] = dir;
                     args[common] = NULL;
                     int standalone = spawn_and_wait(ironc, args);
@@ -2259,7 +2333,7 @@ void iron_project_ml_env(void) {
 
 /* ── cmd_project dispatcher ─────────────────────────────────────────────── */
 
-int cmd_project(const char *cmd, int argc, char **argv) {
+static int run_project(const char *cmd, int argc, char **argv) {
     /* --no-c-cache reaches every ironc this command starts through the
      * environment (cc_cache.h); build and run also forward the flag. */
     for (int i = 2; i < argc && strcmp(argv[i], "--") != 0; i++) {
@@ -2299,4 +2373,41 @@ int cmd_project(const char *cmd, int argc, char **argv) {
         return 1;
     }
     return 1;
+}
+
+/* `--format=json` in a package: ironc writes the lines of the diagnostics to
+ * standard output, `iron` the last one. */
+static int json_project(const char *cmd, int argc, char **argv) {
+    const char *tmpdir = getenv("TMPDIR");
+#ifdef _WIN32
+    if (!tmpdir || !*tmpdir) tmpdir = getenv("TEMP");
+    if (!tmpdir || !*tmpdir) tmpdir = ".";
+#else
+    if (!tmpdir || !*tmpdir) tmpdir = "/tmp";
+#endif
+    char path[4200];
+    snprintf(path, sizeof(path), "%s/iron_totals_XXXXXX", tmpdir);
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        fprintf(stderr, "error: --format=json: cannot create a file in %s: %s\n", tmpdir,
+                strerror(errno));
+        return 1;
+    }
+    close(fd);
+#ifdef _WIN32
+    _putenv_s(IRON_JSON_TOTALS_ENV, path);
+#else
+    setenv(IRON_JSON_TOTALS_ENV, path, 1);
+#endif
+    int ret = run_project(cmd, argc, argv);
+    IronJsonTotals totals = { 0 };
+    iron_json_totals_read(path, &totals);
+    unlink(path);
+    iron_json_summary_print(stdout, &totals, ret == 0);
+    return ret;
+}
+
+int cmd_project(const char *cmd, int argc, char **argv) {
+    return iron_json_stream_asked(argc, argv) ? json_project(cmd, argc, argv)
+                                              : run_project(cmd, argc, argv);
 }

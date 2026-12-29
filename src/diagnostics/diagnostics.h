@@ -43,8 +43,8 @@ typedef enum {
 /* One step of the path a diagnostic explains, for the borrow checker: where
  * the loan was created (`creation`), the storage it borrows from
  * (`origin`), the event that ended that storage (`end`), the later use
- * (`use`), or another place the message refers to (`related`). Shown in
- * `iron check --format=json` and by the language server. */
+ * (`use`), or another place the message refers to (`related`). Shown by
+ * `--format=json` and by the language server. */
 typedef struct {
     const char *role;    /* one of the names above, a static string */
     Iron_Span   span;
@@ -145,6 +145,17 @@ void iron_diag_print(const Iron_Diagnostic *d, const char *source_text);
 void iron_diaglist_truncate(Iron_DiagList *list, int count);
 
 void iron_diag_print_all(const Iron_DiagList *list, const char *source_text);
+
+/* The lines of the compiled source, as the excerpts look them up: a span
+ * names a line of its own file, and the source may hold several files, each
+ * under a file marker. `source_text` must outlive the index. */
+typedef struct Iron_DiagSource Iron_DiagSource;
+Iron_DiagSource *iron_diag_source_open(const char *source_text);
+void iron_diag_source_close(Iron_DiagSource *src);
+/* A line of `filename` without its line break; NULL when the source does not
+ * hold it. */
+const char *iron_diag_source_line(Iron_DiagSource *src, const char *filename, uint32_t line,
+                                  size_t *len);
 
 void iron_diaglist_free(Iron_DiagList *list);
 
@@ -760,6 +771,11 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_ERR_BORROW_GLOBAL_RACE       380   /* B7: a task writes a mutable global, or reads one a function writes, without a lock */
 #define IRON_ERR_BORROW_STRICT_CALL       381   /* strict: a call can reach a function that is not verified and not enforced */
 #define IRON_ERR_BORROW_SUMMARY           382   /* `//iron:summary` outside the standard library and library stubs; a malformed one, or one on a declaration that is not a function without an Iron body; a malformed `//iron:stamp`, or one outside a library stub; `//iron:changes` or `//iron:clashes` outside a library stub, or a `//iron:clashes` line that cannot be read */
+/* A value the library wants ended by a call: a JsonStream by finish()
+ * (analyzer/must_end.h, #3332). */
+#define IRON_ERR_MUST_END_OPEN            315   /* its life can end without the call */
+#define IRON_ERR_MUST_END_RESULT          316   /* what the call returns is not used */
+#define IRON_ERR_MUST_END_AFTER           317   /* it is used after the call, or ended by code that does not own it */
 #define IRON_ERR_BORROW_CONTRACT          390   /* a public function's body does more with its arguments, or has a lower stamp, than its contract in `iron.borrow` states */
 #define IRON_ERR_BORROW_CONTRACT_FILE     391   /* `iron.borrow` is malformed, unreadable, or (under `check`) out of date */
 /* Checked capabilities (analyzer/caps.h, manual 5.11). */
@@ -857,7 +873,7 @@ void iron_diag_set_user_start_line(uint32_t line);
 #define IRON_WARN_UNKNOWN_IRON_HINT  617  /* `//iron:<hint>` names no compiler hint, or one that does not apply there */
 #define IRON_WARN_FUSIBLE_HINT_UNMET 618  /* `//iron:fusible` on a function that cannot run inside a fused loop */
 #define IRON_WARN_BORROW_EMPTY_LIST  619  /* element read after take() or clear() on every path */
-#define IRON_WARN_RESULT_DISCARDED  620  /* a Result used as a statement: its Err is dropped (#2078) */
+#define IRON_WARN_RESULT_DISCARDED  620  /* a Result, or a task that returns one, that nothing reads: its Err is dropped (#2078, #3274) */
 #define IRON_WARN_BORROW_CONTRACT_STALE 625  /* `iron.borrow` is out of date (an error under `check`, E0391) */
 #define IRON_WARN_SIMD_EMULATED         630   /* lookup has only a scalar implementation for this target */
 #define IRON_WARN_INLINE_NOT_HONORED   631   /* `//iron:inline` on a function that calls itself: clang cannot inline it everywhere */

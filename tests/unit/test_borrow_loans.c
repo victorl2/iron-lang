@@ -21,6 +21,7 @@ void setUp(void) {
     arena = iron_arena_create(131072);
     diags = iron_diaglist_create();
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
     iron_stdlib_origin_reset();
 }
 
@@ -1792,8 +1793,130 @@ void test_setter_replaces_a_local_loan_with_a_global(void) {
         " println(\"{s.p != null}\")\n}\n");
 }
 
+/* ── Conditions of a path (#3339) ────────────────────────────────────────── */
+
+/* A borrow made under `cond`, ended, and read under `test`. */
+static void path_program(char *out, size_t size, const char *params, const char *before,
+                         const char *cond, const char *between, const char *test) {
+    snprintf(out, size,
+             "enum Way { Up, Down }\n"
+             "func turn() -> Bool { return true }\n"
+             "func flip(var x: Bool) { x = not x }\n"
+             "func see(x: Bool) { }\n"
+             "func f(%s) {\n %s\n val b = P(2)\n var v = Holder(b)\n"
+             " { val a = P(1)\n if %s { v = Holder(a) }\n }\n"
+             " %s\n if %s { println(\"{v.p.hp}\") }\n}\n",
+             params, before, cond, between, test);
+}
+
+void test_read_under_the_complement_of_the_condition_of_a_borrow(void) {
+    static const struct { const char *params, *before, *cond, *between, *test; bool ok; } cases[] = {
+        { "c: Bool", "", "c", "", "not c", true },
+        { "c: Bool", "", "c", "", "c", false },
+        { "c: Bool", "", "not c", "", "c", true },
+        { "c: Bool", "", "not c", "", "not c", false },
+        { "c: Bool", "", "c", "", "not not c", false },
+        { "n: Int, m: Int", "", "n < m", "", "not (n < m)", true },
+        { "n: Int, m: Int", "", "n < m", "", "not (m < n)", false },
+        { "n: Int", "val c = n > 2", "c", "", "not c", true },
+        /* another condition, also under an equal name */
+        { "c: Bool, d: Bool", "", "c", "", "not d", false },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c", false },
+        { "c: Bool, d: Bool", "", "c", "", "not (c and d)", false },
+        { "c: Bool, d: Bool", "", "c", "", "not (c or d)", true },
+        /* the same question in another form (#3387) */
+        { "n: Int, m: Int", "", "n == m", "", "n != m", true },
+        { "n: Int, m: Int", "", "n == m", "", "m != n", true },
+        { "n: Int, m: Int", "", "n < m", "", "n >= m", true },
+        { "n: Int, m: Int", "", "n < m", "", "m <= n", true },
+        { "n: Int, m: Int", "", "n > m", "", "n <= m", true },
+        { "n: Int, m: Int", "", "n < m", "", "n <= m", false },
+        { "n: Int, m: Int", "", "n < m", "", "n > m", false },
+        { "n: Int, m: Int", "", "n < m", "", "m > n", false },
+        { "n: Int, m: Int", "", "n - 1 < m", "", "n - 1 >= m", true },
+        { "n: Int, m: Int", "", "n - 1 < m", "", "1 - n >= m", false },
+        { "x: Float, y: Float", "", "x == y", "", "x != y", true },
+        { "x: Float, y: Float", "", "x < y", "", "x >= y", false },
+        { "x: Float, y: Float", "", "x < y", "", "not (y > x)", true },
+        { "x: Float, y: Float", "", "x <= y", "", "not (y >= x)", true },
+        { "x: Float, y: Float", "", "not (x <= y)", "", "x > y", false },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c or not d", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not d and not c", false },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c and not d", true },
+        { "c: Bool, d: Bool", "", "c and d", "", "not c and not d", true },
+        { "c: Bool, d: Bool", "", "c or d", "", "not c or not d", false },
+        { "e: Way", "", "e == Way.Up", "", "e != Way.Up", true },
+        { "e: Way", "", "e == Way.Up", "", "e != Way.Down", false },
+        { "q: Int?", "", "q == null", "", "q != null", true },
+        { "q: Int?", "", "q == null", "", "null == q", false },
+        { "", "var q: Int? = 1", "q == null", "q = null", "q != null", false },
+        { "var q: Int?", "", "q == null", "", "q != null", false },
+        { "s: [Int?]", "", "s[0] == null", "", "s[0] != null", false },
+        { "s: String?", "val q = s", "q == null", "", "q != null", true },
+        /* what can change between the tests */
+        { "", "var c = turn()", "c", "c = not c", "not c", false },
+        { "", "var c = turn()", "c", "flip(c)", "not c", false },
+        { "var c: Bool", "", "c", "c = not c", "not c", false },
+        { "", "var c = turn()", "c", "c = turn()", "not c", false },
+        { "", "var c = turn()", "c", "if turn() { c = false }", "not c", false },
+        { "", "var c = turn()", "c", "for i in range(2) { c = not c }", "not c", false },
+        { "", "var c = turn()\n val g = func() { c = false }", "c", "g()", "not c", false },
+        { "", "var c = turn()\n val g = func() { println(\"{c}\") }", "c", "g()", "not c", false },
+        { "", "var c = turn()", "c", "see(c)", "not c", false },
+        { "", "var n = 1", "n < 3", "n += 4", "n >= 3", false },
+        { "", "var n = 1\n val p: *Int = n", "n < 3", "", "n >= 3", false },
+        { "m: Int", "var n = 1", "n < m", "n = m", "n >= m", false },
+        /* a `var` that nothing changes between them (#3387) */
+        { "", "var c = turn()", "c", "", "not c", true },
+        { "", "var c = turn()", "c", "", "c", false },
+        { "", "var c = turn()\n c = turn()", "c", "println(\"{c}\")", "not c", true },
+        { "", "var c = turn()\n var d = turn()", "c", "d = c and turn()", "not c", true },
+        { "", "var n = 1\n while n < 9 { n += 2 }", "n < 3", "", "n >= 3", true },
+        { "", "var q: Int? = 1", "q == null", "", "q != null", true },
+        { "", "", "turn()", "", "not turn()", false },
+        { "xs: [Bool]", "", "xs[0]", "", "not xs[0]", false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char body[2048], src[4096];
+        path_program(body, sizeof(body), cases[i].params, cases[i].before, cases[i].cond,
+                     cases[i].between, cases[i].test);
+        snprintf(src, sizeof(src), "%s%s", TYPES, body);
+        Iron_BorrowFunc *f = find(analyze(src), "f");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, diags.error_count, body);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].ok ? IRON_BORROW_STAMP_VERIFIED
+                                                  : IRON_BORROW_STAMP_UNVERIFIED, f->stamp, body);
+        tearDown();
+        setUp();
+    }
+}
+
+/* What the state may hold of the conditions is bounded; past the bound the
+ * answer is the one of a plain join. */
+void test_path_conditions_past_their_bound_are_not_followed(void) {
+    for (int vars = 4; vars <= 1200; vars += 1196) {
+        char *src = malloc(160 * 1024);
+        TEST_ASSERT_NOT_NULL(src);
+        int at = snprintf(src, 4096, "%sfunc f(c: Bool) {\n val b = P(2)\n var v = Holder(b)\n",
+                          TYPES);
+        for (int i = 0; i < vars; i++)
+            at += snprintf(src + at, 128, " var v%d = Holder(b)\n", i);
+        snprintf(src + at, 512,
+                 " { val a = P(1)\n if c { v = Holder(a) }\n }\n"
+                 " if not c { println(\"{v.p.hp}\") }\n}\n");
+        Iron_BorrowFunc *f = find(analyze(src), "f");
+        TEST_ASSERT_EQUAL_INT(vars == 4 ? IRON_BORROW_STAMP_VERIFIED
+                                        : IRON_BORROW_STAMP_UNVERIFIED, f->stamp);
+        free(src);
+        tearDown();
+        setUp();
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_read_under_the_complement_of_the_condition_of_a_borrow);
+    RUN_TEST(test_path_conditions_past_their_bound_are_not_followed);
     RUN_TEST(test_setter_replaces_a_local_loan_with_a_global);
     RUN_TEST(test_list_member_result_keeps_its_loan);
     RUN_TEST(test_field_replacement_and_projection);

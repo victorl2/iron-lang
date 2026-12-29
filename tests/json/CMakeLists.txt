@@ -16,6 +16,21 @@ if(NOT WIN32)
                 ${CMAKE_CURRENT_SOURCE_DIR}/rounding.iron
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rounding)
     set_tests_properties(test_json_rounding PROPERTIES LABELS "stdlib")
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/reader)
+    add_test(NAME test_json_reader
+        COMMAND $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/reader.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/reader)
+    set_tests_properties(test_json_reader PROPERTIES LABELS "stdlib")
+    # JsonStream (#3332): against JsonReader, step by step; and the ends of
+    # its life that only the program itself can see.
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream)
+    add_test(NAME test_json_stream
+        COMMAND $<TARGET_FILE:ironc> run --release ${CMAKE_CURRENT_SOURCE_DIR}/stream.iron
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/stream)
+    set_tests_properties(test_json_stream PROPERTIES LABELS "stdlib")
+    add_test(NAME test_json_stream_unfinished
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/unfinished.sh $<TARGET_FILE:ironc>)
+    set_tests_properties(test_json_stream_unfinished PROPERTIES LABELS "stdlib")
     # ironc links the fixture and generated program outside CMake. Use the
     # same sanitizer runtime for both. The pinned clang has no profile runtime.
     if(IRON_ENABLE_COVERAGE)
@@ -45,6 +60,16 @@ if(NOT WIN32)
 endif()
 add_test(NAME test_json_float_format COMMAND json_float_check 400000)
 set_tests_properties(test_json_float_format PROPERTIES LABELS "stdlib")
+
+# The vector UTF-8 check of JsonStream against the runtime's.
+add_executable(json_stream_check stream_check.c)
+target_include_directories(json_stream_check PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/vendor)
+target_link_libraries(json_stream_check iron_runtime)
+if(NOT WIN32)
+    target_link_libraries(json_stream_check m)
+endif()
+add_test(NAME test_json_stream_utf8 COMMAND json_stream_check)
+set_tests_properties(test_json_stream_utf8 PROPERTIES LABELS "stdlib")
 
 # The benchmark's documented markdown formatter must be directly runnable.
 if(NOT WIN32)
