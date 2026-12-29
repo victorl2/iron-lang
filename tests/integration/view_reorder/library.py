@@ -5,7 +5,8 @@ The program holds the view and pins it; the library, compiled by itself, knows
 of no view and makes the change. Each source is a global of one library, and
 the program is built against its archive and its stub: it calls the function
 that makes the change by its name (`named`: an error of a default check when
-the change ends the view) and through a function value (`value`: it stops).
+the change ends the view) and through a function value (`value`: built with
+--borrow-check=off, it stops).
 
 Usage: library.py BUILD_DIR [-j N]
 """
@@ -94,7 +95,7 @@ def main():
                 if codes != ({'E0377'} if ends else set()):
                     return f'{name}: expected {"E0377" if ends else "no error"}, got {sorted(codes)}\n{c.stdout[-900:]}'
                 return None
-            b = run([ironc, 'build', '--packed-source', packed, '-L' + os.path.join(books, 'target'),
+            b = run([ironc, 'build', '--borrow-check=off', '--packed-source', packed, '-L' + os.path.join(books, 'target'),
                      '-lbooks', '-o', exe], cwd=work, env=env)
             if b.returncode:
                 return f'{name}: does not build\n{b.stdout[-900:]}'

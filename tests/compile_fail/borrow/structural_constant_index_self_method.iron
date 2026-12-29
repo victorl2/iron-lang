@@ -1,0 +1,18 @@
+-- B3 (#3283): two constant indices that differ are two elements only while
+-- nothing moves the elements. A method of the receiver turns the list.
+object B {
+    var bs: [[Int]]
+    init() { self.bs = [[1, 2], [3, 4]] }
+    func turn() { self.bs.reverse() }
+    //iron:borrow
+    func go() {
+        for x in self.bs[0] {
+            self.turn()
+            self.bs[1].push(x)
+        }
+    }
+}
+func main() {
+    var b = B()
+    b.go()
+}

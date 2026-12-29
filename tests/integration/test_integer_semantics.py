@@ -106,7 +106,7 @@ def main():
             shim.chmod(0o755)
             env["PATH"] = str(shim_dir) + os.pathsep + env["PATH"]
             env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
-        command = [compiler, "build", "boundary.iron", "-o", "boundary"]
+        command = [compiler, "build", "--borrow-check=off", "boundary.iron", "-o", "boundary"]
         if args.mode != "optimized":
             command.append("--no-optimize" if args.mode == "noopt" else "--release")
         build = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=900)

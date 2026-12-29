@@ -1,0 +1,25 @@
+// A function the `var` is lent to changes it between the tests (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+func clear(var x: Bool) {
+    x = false
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    clear(first)
+    if not (first) {
+        println("{a.hp}")
+    }
+}
+func main() {
+    read(true)
+}

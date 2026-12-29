@@ -310,8 +310,8 @@ fault_checks() {
         echo "ok faults (skipped: needs Linux and a C compiler)"
         return
     fi
-    for f in ABI OPS GUARD ADOPT; do
-        if ! "${CC:-cc}" -shared -fPIC -O1 -DFAULT_$f -o "$WORK/fault_$f.so" \
+    for f in ABI OPS GUARD GRAD SEED REPORT ADOPT; do
+        if ! "${CC:-cc}" -shared -fPIC -fexceptions -O1 -DFAULT_$f -o "$WORK/fault_$f.so" \
             "$HERE/faults/fault_inject.c" -ldl 2>"$WORK/fault_$f.log"; then
             echo "FAIL faults: building fault_$f.so"
             cat "$WORK/fault_$f.log"
@@ -325,8 +325,11 @@ fault_checks() {
     fault NONE guard 0 "gradients under the guard: false"
     fault NONE hook 0 "hook ran" "backward: no error" "gradient of x: 6 6"
     fault NONE function 0 "backward: no error"
+    fault NONE seed 0 "seed: no error"
+    fault NONE determinism 0 "determinism: no error" "deterministic algorithms: true"
+    fault NONE grad 0 "a gradient before backward: false" "a gradient after backward: true"
     needs="this program needs $ABI (operators"
-    for first in zeros arange linear synchronize seed_then_zeros; do
+    for first in zeros arange linear synchronize seed seed_then_zeros; do
         fault ABI $first 0 "the ml backend implements bridge ABI 999" "$needs" "NOT made a" "NOT no error"
     done
     fault ABI archive 134 "MlOutputArchive.new: the ml backend implements bridge ABI 999" "NOT made an archive"
@@ -336,6 +339,10 @@ fault_checks() {
     fault OPS linear 0 "(operators another-table)" "NOT made a"
     fault GUARD guard 134 "gradients before the guard: true" \
         "the mode guard could not be made: the ml backend is out of memory" "NOT gradients under the guard"
+    fault GRAD grad 134 "Tensor.grad: out of memory" "NOT a gradient before backward"
+    fault SEED seed 0 "seed: Ml.manual_seed: the generator cannot be seeded"
+    fault SEED determinism 0 "not applied: the generator cannot be seeded" "deterministic algorithms: true"
+    fault REPORT hook 0 "backward: Tensor.backward: the hook reported a failure" "NOT backward: no error"
     fault ADOPT hook 0 "backward: Tensor.backward: could not register callback thread cleanup" \
         "NOT hook ran" "NOT backward: no error"
     fault ADOPT function 0 "apply: Ml.apply: could not register callback thread cleanup"

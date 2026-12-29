@@ -19,7 +19,7 @@
 #   pub_var_store/rejected_keeper.iron  calls of the accessors of the
 #       library's nocopy field: E0286 on each marked line and nothing else
 #
-# Each one-file program is accepted in the default mode, and in the default
+# Each one-file program is accepted without the checker, and in the default
 # and --release builds prints its expected output and runs without a memory
 # error or a leak. With `pub` taken off every field it prints the same (the
 # accessor_* programs have no such twin: without `pub` there is no
@@ -38,6 +38,9 @@ fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "pub_var_store_memcheck SKIPPED (no valgrind)"; exit 0; }
 IRON="$(dirname "${IRONC}")/iron"
 [ -x "${IRON}" ] || fail "no iron next to ${IRONC}"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 src="${TESTS}/integration/pub_var_store"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -65,7 +68,7 @@ for f in "${src}"/*.iron; do
     cp "${f%.iron}.expected" "${work}/${name}.want"
     cp "${f%.iron}.expected" "${work}/${name}_private.want"
     out="$(cd "${work}" && "${IRONC}" check "${name}.iron" 2>&1)" ||
-        { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+        { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release"; do
         for v in ${variants}; do
             (cd "${work}" && "${IRONC}" build ${flavor} "${v}.iron" -o "${v}.bin" > "${v}.log" 2>&1) ||
@@ -79,7 +82,7 @@ done
 
 mkdir -p "${work}/keeper"
 cp -r "${src}/keeper/iron.toml" "${src}/keeper/src" "${work}/keeper/"
-(cd "${work}/keeper" && PATH="$(dirname "${IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
+(cd "${work}/keeper" && PATH="$(dirname "${UNCHECKED_IRONC}"):${PATH}" "${IRON}" build > build.log 2>&1) ||
     { cat "${work}/keeper/build.log"; fail "the library does not build"; }
 stub="${work}/keeper/target/keeper.iron-stub"
 [ -f "${stub}" ] || fail "the library wrote no stub"
@@ -100,7 +103,7 @@ for f in "${src}"/keeper_*.iron; do
         cat "${f}"
     } > "${work}/${name}_package.iron"
     out="$(cd "${work}" && "${IRONC}" check --packed-source "${name}_package.iron" 2>&1)" ||
-        { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+        { echo "${out}"; fail "rejected without the checker: ${f}"; }
     for flavor in "" "--release"; do
         (cd "${work}" && "${IRONC}" build ${flavor} --packed-source "${name}_package.iron" \
             -Lkeeper/target -lkeeper -o "${name}.bin" > "${name}.log" 2>&1) ||
@@ -121,7 +124,7 @@ f="${src}/rejected_keeper.iron"
 } > "${work}/rejected_keeper_package.iron"
 want="$(grep -n '// E0286' "${f}" | cut -d: -f1 | paste -sd' ' -)"
 [ -n "${want}" ] || fail "no marked line was read: ${f}"
-for mode in "" --borrow-check=on --borrow-check=strict; do
+for mode in "--borrow-check=off" --borrow-check=on --borrow-check=strict; do
     out="$(cd "${work}" && "${IRONC}" check ${mode} --packed-source rejected_keeper_package.iron 2>&1)"
     rc=$?
     [ "${rc}" -eq 1 ] || { echo "${out}"; fail "rejected_keeper ${mode:-default}: exit ${rc}, want 1"; }

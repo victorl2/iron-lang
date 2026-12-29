@@ -10,13 +10,16 @@
 #       `T?`, a `[T]` and a field of type T, instantiated with a list, a
 #       String, an object with a `drop` block, another instance of a
 #       generic object and an interface value. Every mode accepts each.
-#       Built in the default mode and with --release, each prints its
+#       Built without the checker and with --release, each prints its
 #       expected output (one drop per value) and runs without a memory
 #       error or a leak.
 # Usage: generic_owner_memcheck.sh IRONC_BIN TESTS_DIR
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "generic_owner_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -25,7 +28,7 @@ trap 'rm -rf "${work}"' EXIT
 count=0
 for f in "${TESTS}"/integration/generic_owner/*.iron; do
     name="$(basename "${f}" .iron)"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" ||
             { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
