@@ -101,7 +101,7 @@ func main() {
 }
 IRON
     if IRON_CFLAGS="-fsanitize=thread -g -O1" "${OLD}" build probe.iron -o probe > probe.build 2>&1 &&
-        TSAN_OPTIONS="halt_on_error=0 exitcode=0" ./probe 2>&1 | grep -q 'WARNING: ThreadSanitizer: data race'; then
+        TSAN_OPTIONS="halt_on_error=0 exitcode=0" ./probe 2>&1 | grep 'WARNING: ThreadSanitizer: data race' > /dev/null; then
         TSAN=yes
     else
         echo "no thread-sanitized build here: the programs are not run"

@@ -1,0 +1,85 @@
+// What an `init` may do with `self` (#3241): the object as a whole once every
+// field is assigned, and in a lambda or a task the fields assigned before it.
+// A `val` field may be stored once in each arm of a `match`, and a `defer`
+// may be the store of a field.
+object R {
+    val n: Int
+    val tag: String
+    init(n: Int) {
+        self.n = n
+        self.tag = "a tag that is long enough for the heap {n}"
+    }
+    drop { println("drop {self.n}") }
+}
+
+func refill(var c: C) {
+    c.r = R(c.n + 10)
+}
+
+func show(c: C) {
+    println("show {c.n} {c.r.n}")
+}
+
+object C {
+    var n: Int
+    var r: R
+    init whole(n: Int) {
+        self.n = n
+        self.r = R(n)
+        refill(self)
+        show(self)
+        self.bump()
+        val again = func() { refill(self) }
+        again()
+    }
+    init parts(n: Int) {
+        self.n = n
+        val twice = func() -> Int { return self.n * 2 }
+        val more = func() { self.n = self.n + 1 }
+        more()
+        val t = spawn("t") { return self.n + 1 }
+        val got = await t
+        self.r = R(twice() + got)
+        show(self)
+    }
+    func bump() {
+        self.n += 1
+    }
+}
+
+object Choice {
+    val r: R
+    var last: Int
+    init(n: Int) {
+        defer { self.last = n * 100 }
+        match n {
+            1 -> { self.r = R(21) }
+            2 -> {
+                val low = self_free(n)
+                self.r = R(low)
+            }
+            else -> {
+                if n > 5 { self.r = R(23) } else { self.r = R(24) }
+            }
+        }
+    }
+}
+
+func self_free(n: Int) -> Int {
+    return n + 20
+}
+
+func main() {
+    {
+        val c = C.whole(1)
+        println("whole {c.n} {c.r.n} {c.r.tag}")
+    }
+    {
+        val c = C.parts(3)
+        println("parts {c.n} {c.r.n}")
+    }
+    for i in range(6) {
+        val c = Choice(i + 1)
+        println("choice {c.r.n} {c.last}")
+    }
+}
