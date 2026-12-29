@@ -47,7 +47,9 @@ build/tests/unit/test_compress_fuzz zstd 2000000 7 tests/integration/compress/fi
 
 The regex target is built the same way: `regex_fuzz` runs
 `build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
-made from pieces of the syntax with a fixed seed.
+made from pieces of the syntax with a fixed seed. Every search is made by the
+automaton and by the simulation, which must agree; `regex_fuzz_small` does it
+with an automaton that has almost no memory.
 
 ## The fuzz workflow
 

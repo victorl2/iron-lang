@@ -9,7 +9,7 @@ that holds a `nocopy` part by value, or keeps one in a list, a map or a
 set it owns, has no copy: the copy and the original would both own the
 part and drop it. `get()` of a lock guard, `copy()`, a binding, an
 assignment, an insertion and every other way below must be an error
-(E0286, or E0328 where the list rule answers first), in the default mode,
+(E0286, or E0328 where the list rule answers first), without the checker,
 with --borrow-check=on and with --borrow-check=strict.
 
   kind    holder   an object with a `nocopy` field
@@ -71,7 +71,7 @@ import subprocess
 import sys
 import tempfile
 
-MODES = (('default', []), ('on', ['--borrow-check=on']), ('strict', ['--borrow-check=strict']))
+MODES = (('off', ['--borrow-check=off']), ('on', ['--borrow-check=on']), ('strict', ['--borrow-check=strict']))
 CODE_RE = re.compile(r'error\[(E\d+)\]')
 REJECTED = {'E0286', 'E0328'}
 
@@ -495,7 +495,7 @@ def verdicts(ironc, path):
     """Per mode: 'accepted', or the set of error codes."""
     res = []
     for _mode, flags in MODES:
-        rc, out, err = run([ironc, 'check', path] + flags)
+        rc, out, err = run([ironc, 'check', '--borrow-check=off', path] + flags)
         if rc == 124:
             res.append({'timeout'})
         elif rc == 0:
@@ -528,7 +528,7 @@ def control_cell(ironc, work, kinds, kind, way, valgrind):
         if v != 'accepted':
             return 'rejected', f'{mode}: {",".join(sorted(v))}'
     binary = path[:-5]
-    rc, out, err = run([ironc, 'build', path, '-o', binary])
+    rc, out, err = run([ironc, 'build', '--borrow-check=off', path, '-o', binary])
     if rc != 0:
         return 'build', (out + err)[-400:]
     cmd = [binary]

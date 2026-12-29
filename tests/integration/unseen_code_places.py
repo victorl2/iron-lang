@@ -11,9 +11,9 @@ and the read. Each is tried in every form of the rule (a `var` parameter,
 a field path through a shared handle, a field of a `var` parameter and a
 field of a `var` local, #1838) and must be
 
-  - rejected in the default mode, with --borrow-check=on and with
+  - rejected without the checker, with --borrow-check=on and with
     --borrow-check=strict, with the code named (E0204, or E0377 for an
-    operand used in place), and with one error only in the default mode;
+    operand used in place), and with one error only without the checker;
   - accepted in the three modes once the place is taken out and the rest
     is left as it was, so that the place is what ends the check.
 
@@ -32,7 +32,7 @@ import tempfile
 
 RUNNING = {'IRON_UNSEEN_ALWAYS', 'IRON_UNSEEN_BY_VALUE', 'IRON_UNSEEN_LATER',
            'IRON_UNSEEN_AGAIN'}
-MODES = ['', '--borrow-check=on', '--borrow-check=strict']
+MODES = ['--borrow-check=off', '--borrow-check=on', '--borrow-check=strict']
 
 # What every program declares. `reset()` is the code the function cannot
 # see into: it assigns null to the caller's variable (the global `gp`) and
@@ -221,7 +221,7 @@ def run_case(args):
             fails.append(f'accepted: {where}: {with_path}')
         elif code not in errors:
             fails.append(f'no {code}: {where}: {with_path}\n{out}')
-        elif not mode and len(errors) != 1:
+        elif '--borrow-check=off' in mode and len(errors) != 1:
             fails.append(f'{len(errors)} errors: {where}: {with_path}\n{out}')
     ctl_path = os.path.join(work, name + '_without.iron')
     open(ctl_path, 'w').write(program(form, before, without(place)))
@@ -250,7 +250,7 @@ def main():
             fails.append(f'NO_PROGRAM lists {kind}, which has a program or no class that runs code')
         path = os.path.join(work, kind.lower() + '_no_program.iron')
         open(path, 'w').write(program(FORMS[0], before, place))
-        rc, out = check(ironc, path, '')
+        rc, out = check(ironc, path, '--borrow-check=off')
         if rc == 0 or code not in re.findall(r'^error\[(E\d+)\]', out or '', re.M):
             fails.append(f'{kind}: "{reason}" no longer holds, the place is not {code}: '
                          f'write its program in PLACES: {path}\n{out}')

@@ -61,12 +61,15 @@ static unsigned methods_written(const char *text, size_t len) {
     return used;
 }
 
+/* The tests of the library itself ask for all of it. */
+static bool whole_library(void) {
+    const char *whole = getenv("IRON_STDLIB_WHOLE");
+    return whole && whole[0] && strcmp(whole, "0") != 0;
+}
+
 size_t iron_int_convert_prune(char *text, size_t len,
                               const char *const *roots, const size_t *root_lens, int nroots) {
-    if (!text) return len;
-    /* The tests of the library itself ask for all of it. */
-    const char *whole = getenv("IRON_STDLIB_WHOLE");
-    if (whole && whole[0] && strcmp(whole, "0") != 0) return len;
+    if (!text || whole_library()) return len;
     unsigned used = 0;
     for (int i = 0; i < nroots; i++)
         if (roots[i]) used |= methods_written(roots[i], root_lens[i]);
@@ -114,6 +117,59 @@ size_t iron_int_convert_prune(char *text, size_t len,
         }
         if (!removed) {
             size_t n = (size_t)(next - line);
+            if (out != line) memmove(out, line, n);
+            out += n;
+        }
+        line = next;
+    }
+    return (size_t)(out - text);
+}
+
+/* Is the word `to_float` or `to_float_or` written in text[0..len), other than
+ * as the name a `func` declares? */
+static bool reads_float(const char *text, size_t len) {
+    static const char word[] = "to_float";
+    const size_t n = sizeof word - 1;
+    const char *end = text + len;
+    for (const char *p = text; (size_t)(end - p) >= n; p++) {
+        p = memchr(p, 't', (size_t)(end - p) - n + 1);
+        if (!p) return false;
+        if (memcmp(p, word, n) != 0 || (p > text && ident_char(p[-1]))) continue;
+        const char *e = p + n;
+        if (end - e >= 3 && memcmp(e, "_or", 3) == 0) e += 3;
+        if (e < end && ident_char(*e)) continue;
+        const char *b = p;
+        while (b > text && b[-1] == ' ') b--;
+        if (b - text >= 5 && b < p && memcmp(b - 4, "func", 4) == 0 && !ident_char(b[-5])) continue;
+        return true;
+    }
+    return false;
+}
+
+size_t iron_float_text_prune(char *text, size_t len,
+                             const char *const *roots, const size_t *root_lens, int nroots) {
+    if (!text || whole_library()) return len;
+    for (int i = 0; i < nroots; i++)
+        if (roots[i] && reads_float(roots[i], root_lens[i])) return len;
+    /* The methods are the one `patch object` at the start of the file: it
+     * ends with the first line that starts with `}`, and a body is the
+     * lines between a `    readonly func ... {` and a `    }`. Everything
+     * outside the methods is comments, helpers and tables. */
+    static const char head[] = "    readonly func ", tail[] = "    }";
+    const size_t head_len = sizeof head - 1, tail_len = sizeof tail - 1;
+    char *line = text, *end = text + len, *out = text;
+    bool in_body = false, done = false;
+    while (line < end) {
+        char *eol = memchr(line, '\n', (size_t)(end - line));
+        char *next = eol ? eol + 1 : end;
+        size_t n = (size_t)(next - line);
+        if (in_body && n > tail_len && memcmp(line, tail, tail_len) == 0) in_body = false;
+        if (in_body || done) {
+            if (eol) *out++ = '\n';
+        } else {
+            if (n > head_len + 1 && memcmp(line, head, head_len) == 0 && next[-1] == '\n' && next[-2] == '{')
+                in_body = true;
+            done = *line == '}';
             if (out != line) memmove(out, line, n);
             out += n;
         }
