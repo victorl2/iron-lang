@@ -10282,6 +10282,11 @@ the program makes of a generic object of the library (`Wrap[String]`) is such
 a type too: it has the methods and satisfies a bound `[T: I]`, and it does
 not convert to `I`.
 
+The stub includes the public methods, static functions and initializers a
+patch adds to an object the library declares. A private initializer stays
+private, so a program cannot bypass it by setting the fields itself. A
+patch of a type the library imports adds no members to the stub.
+
 An object of the stub declares every method of the interfaces in its `impl`
 list: the ones the object writes, the ones a `patch object` of the library
 gives it, and its copies of the default methods. The archive defines them. An

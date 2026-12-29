@@ -170,6 +170,27 @@ patch object Late {
     drop { println("drop Late {self.n}") }
 }
 
+-- A patch of the library's own type contributes members to its stub.
+pub object B { pub val n: Int }
+pub patch object B {
+    pub init(n: Int) { self.n = n + 10 }
+    pub init twice(n: Int) { self.n = n * 2 }
+    pub func double() -> Int { return self.n * 2 }
+    pub static func seven() -> Int { return 7 }
+    readonly func secret() -> Int { return self.n + 1 }
+    pub readonly func add[T](x: T) -> Int { return self.secret() }
+}
+
+pub object Parcel[T] { pub val v: T }
+pub patch object Parcel {
+    pub readonly func answer() -> Int { return 42 }
+}
+
+pub object Guarded { pub val n: Int }
+patch object Guarded {
+    init(n: Int) { self.n = n + 2 }
+}
+
 pub func make_q(n: Int) -> Q { return Q(n) }
 pub func take_q(q: Q) -> Int { return q.hp }
 pub func live_count() -> Int { return live }
@@ -225,6 +246,16 @@ for mode in dev release; do
             fail "${mode} ${name}: the stub build (>) and the source build (<) print different things"
         }
     }
+
+    run_case patch <<'IRON'
+func main() {
+    var b = B.twice(2)
+    val a = B(3)
+    val p = Parcel[Int](1)
+    println("{b.n} {b.double()} {a.n} {B.seven()} {b.add(1)} {p.answer()}")
+}
+IRON
+    [ "${got}" = "4 8 13 7 5 42" ] || fail "${mode}: patch gave ${got}"
 
     # The program of the issue.
     run_case issue <<'IRON'
@@ -346,6 +377,12 @@ IRON
             [ "$(grep -c '^error' check.log)" = 1 ] || { cat check.log; fail "${mode} $1: more than one error"; }
         fi
     }
+    check_case private_patch_init E0320 <<'IRON'
+func main() { val g = Guarded(1) }
+IRON
+    check_case private_patch_method E0320 <<'IRON'
+func main() { val b = B(1) println("{b.secret()}") }
+IRON
     check_case private_init E0320 <<'IRON'
 func main() {
     val p = Priv(3)
