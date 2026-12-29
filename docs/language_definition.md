@@ -9450,7 +9450,11 @@ the program has ("Values that hide state" below).
   different literal indexes, `len()` and an element, and two locals are
   apart. A write is what it is for a captured `var`, below; a method that
   is not `readonly` or `pure` writes all of its receiver, and a call all
-  of a `var` argument and all of each global the function writes. A part
+  of a `var` argument and all of each global the function writes. A
+  function writes a global too when it writes the object the global shares
+  under another name: through a local (`val n = g`, then `n.v = 3`), a
+  field, an element or a result that holds the handle, or by a function it
+  gives the handle to (`poke(g)`). A part
   of a `shared` object may be that part of any object of the type, unless
   both are new objects held by locals. Uses under one lock (`val g =
   m.lock()` before each, on the same `m`) are ordered.
@@ -10050,6 +10054,12 @@ given, and the caller is checked against that:
 | `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
+<!-- unreleased -->
+| `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |
+| `hands(a>result)`, `hands(a.part>result)` | the handle it returns may be `a`, or one found in `a` |
+| `hands-part(a>result)`, `hands-part(a>b)`, `hands-part(a>self.f)` | a handle that is `a`, or is found in `a`, may be found in what it returns, in `b`, or under the field `f` of the receiver, when it is done |
+| `globals(c: g)`, `globals(o: g)`, `globals(h: g)` | it may write what the global `g` holds or shares without assigning `g` by name; the handle it returns may be the one of `g`; a handle of `g` may be found in what it returns or in a parameter |
+<!-- /unreleased -->
 | `result>a` | the result stands for `a`: what is later stored in the result is stored in `a` too. A lock guard and its lock: `Mutex.lock()` is `self>result, result>self` |
 | `replaces(a>b)` | beside `a>b`: what `b` held before the call is gone when it returns, without having been read, and `b` holds what `a` carries. A setter of the only field that can hold a pointer, which the compiler finds for itself when the assignment is the last thing the method does on every path; `MutexGuard.set` is `value>self, replaces(value>self)`. A local it is called on stops borrowing from what it was given before |
 | `calls(f)`, `calls(f: a b)` | it may call `f` in any parameter position and use `a` and `b` afterwards. These later uses are recorded for the first 64 slots, counting the receiver. |

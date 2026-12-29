@@ -346,6 +346,7 @@ add_library(iron_compiler STATIC
     src/analyzer/borrow_ratchet.c
     src/analyzer/borrow_infer.c
     src/analyzer/borrow_callorder.c
+    src/analyzer/borrow_handles.c
     src/analyzer/borrow_takes.c
     src/analyzer/borrow_builtins.c
     src/analyzer/borrow_cache.c
@@ -7468,6 +7469,14 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_names_fuzz.py
             run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_names_fuzz 1 600 -j2)
     set_tests_properties(lent_names_fuzz PROPERTIES
+        LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
+        PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
+    # Functions that write the object of a global through handles read from
+    # it, under any name (#3664).
+    add_test(NAME lent_names_fuzz_renamed
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/lent_names_fuzz.py
+            run $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/lent_names_fuzz_renamed 1 3000 -j2 --renamed)
+    set_tests_properties(lent_names_fuzz_renamed PROPERTIES
         LABELS "integration;borrow" PROCESSORS 2 TIMEOUT 900
         PASS_REGULAR_EXPRESSION "lent_names_fuzz OK")
     add_test(NAME stub_thread_fuzz
