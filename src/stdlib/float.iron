@@ -3,14 +3,14 @@ patch object Float {
 
     -- The shortest decimal that reads back as the same value, with no ".0"
     -- on a whole value: 100, 0.1, 1e+21. NaN is "NaN", the infinities are
-    -- "inf" and "-inf", negative zero is "-0". String.to_float() reads
+    -- "inf" and "-inf", negative zero is "-0". float_text.iron reads
     -- every one of these texts back to the value it was made from.
     //iron:caps none
     readonly func to_string() -> String {}
 
     -- Whether the value is NaN, and whether it is a number that is neither
-    -- NaN nor an infinity. A text can say "NaN" or "inf" and to_float()
-    -- reads them, and every comparison with NaN is false, so `x <= 0.0`
+    -- NaN nor an infinity. A text can say "NaN" or "inf" and is read
+    -- as such, and every comparison with NaN is false, so `x <= 0.0`
     -- alone does not refuse a NaN: test is_finite() first.
     //iron:caps none
     readonly func is_nan() -> Bool {}
