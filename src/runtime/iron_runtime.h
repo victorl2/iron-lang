@@ -2556,6 +2556,14 @@ IRON_CHECK_FN int64_t iron_bounds_idx(int64_t i, int64_t n,
     return i;
 }
 
+/* The check of a round in a loop that asked before it started whether all its
+ * indices are in range (#3479): with `ok` there is nothing to check. */
+IRON_CHECK_FN int64_t iron_bounds_idx_unless(bool ok, int64_t i, int64_t n,
+                                             const char *site_file, int site_line) {
+    if (!ok && (uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
+    return i;
+}
+
 /* 2026-07 UNCHK-IDX: per-site unchecked indexing (`xs.get_unchecked(i)` /
  * `xs.set_unchecked(i, v)`). The emitter wraps the index of an author-declared
  * unchecked access in IRON_UNCHECKED_IDX instead of iron_bounds_idx:
