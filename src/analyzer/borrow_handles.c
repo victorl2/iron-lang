@@ -119,8 +119,10 @@ typedef struct {
     bool                        changed;
 } Handles;
 
+/* A task (`val t = spawn ...`) stands among the values but is a statement:
+ * it has no type. */
 static const Iron_Type *type_of(const Iron_Node *e) {
-    return e ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
+    return e && e->kind != IRON_NODE_SPAWN ? ((const Iron_ExprNode *)e)->resolved_type : NULL;
 }
 
 static const Iron_Type *bare(const Iron_Type *t) {
@@ -658,7 +660,7 @@ static void spread(Handles *h) {
             const Value *from = &h->values[at].value[k];
             if (!from->expr || from->expr == it.v.expr ||
                 (from->name && it.v.name && strcmp(from->name, it.v.name) != 0) ||
-                !carries(h, type_of(from->expr)))
+                (from->expr->kind != IRON_NODE_SPAWN && !carries(h, type_of(from->expr))))
                 continue;
             bool same = from->how == VALUE_WHOLE && from->expr->kind == IRON_NODE_IDENT;
             Iron_Visitor v = { &s, named_visit, NULL };
