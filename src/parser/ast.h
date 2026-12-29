@@ -855,6 +855,18 @@ typedef struct {
     bool               match_arm_leaves_loop;
 } Iron_VarDecl;
 
+/* What the type checker proved about the operand that can make an operation
+ * stop the program: a divisor that is not zero, a shift count that is not
+ * negative, an index inside an array of fixed size. A node checked more
+ * than once is SAFE only when every check proved it. Read by
+ * `--report-panics` (analyzer/may.h); the code generated does not depend
+ * on it. */
+typedef enum {
+    IRON_OPERAND_UNCHECKED = 0,  /* no such operand, or never looked at */
+    IRON_OPERAND_SAFE,
+    IRON_OPERAND_MAY_STOP,
+} Iron_OperandProof;
+
 typedef struct {
     Iron_Span     span;
     Iron_NodeKind kind;  /* IRON_NODE_ASSIGN */
@@ -865,6 +877,7 @@ typedef struct {
      * receives it (Iron_VarDecl.match_result): an initialization, not a
      * reassignment. */
     bool          match_arm_value;
+    unsigned char operand_proof;  /* `x /= n`, `x <<= n`: see Iron_OperandProof */
 } Iron_AssignStmt;
 
 typedef struct {
@@ -1097,6 +1110,7 @@ typedef struct {
      * assignment mirrors the Phase 93 is_pub explicit-assignment audit
      * convention so future maintainers can grep all init sites at once. */
     bool               is_string_concat;
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_BinaryExpr;
 
 typedef struct {
@@ -1254,6 +1268,7 @@ typedef struct {
     Iron_Node        **type_args;
     int                type_arg_count;
     bool               is_var_arg; /* given to a `var` parameter (see Iron_Ident) */
+    unsigned char      operand_proof;  /* see Iron_OperandProof */
 } Iron_IndexExpr;
 
 typedef struct {

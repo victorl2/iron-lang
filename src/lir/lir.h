@@ -248,6 +248,18 @@ struct IronLIR_Instr {
      * IRON_LIR_RC_RETAIN that starts it and negative on every
      * IRON_LIR_RC_RELEASE that ends it. 0 on every other instruction. */
     int                view_handle;
+    /* On an IRON_LIR_ADD, SUB, MUL, DIV or NEG of integers in a build with
+     * --check-overflow (#3613): a result that does not fit in the type
+     * stops the program. Set on the operators written in the source only;
+     * arithmetic the compiler adds, and wrapping_add and the like, leave it
+     * false. */
+    bool               overflow_checked;
+    /* On an ADD the compiler wrote for the counter of a loop, which is below
+     * the loop's end when 1 is added to it: the sum fits. */
+    bool               never_wraps;
+    /* On a comparison: 1 when the left operand is never negative, 2 when
+     * the right one is (overflow_ranges.c). 0 where nothing is known. */
+    uint8_t            never_negative;
 
     union {
         /* IRON_LIR_CONST_INT */
@@ -942,6 +954,8 @@ typedef struct {
 #define IRON_LIR_PARAM_HOLD_NONE 0
 #define IRON_LIR_PARAM_HOLD_RC   1   /* a `shared` / `weak` handle: a retain */
 #define IRON_LIR_PARAM_HOLD_COPY 2   /* the copy of a `val` binding into a slot */
+#define IRON_LIR_PARAM_HOLD_GIVEN 3  /* none: every caller holds the value, or, given by address, keeps the
+                                      * object where it is, and none of its type is written whole (#3526) */
 
 /* ── Function ─────────────────────────────────────────────────────────────── */
 
@@ -1122,6 +1136,9 @@ typedef struct { const void *key; bool value; } IronLIR_IfaceSet;
 
 struct IronLIR_Module {
     const char        *name;
+    /* A build with --check-overflow (#3613): sum() of integers stops on
+     * overflow, as the operators marked overflow_checked do. */
+    bool               check_overflow;
 
     IronLIR_TypeDecl  **type_decls;    /* stb_ds array */
     int                type_decl_count;

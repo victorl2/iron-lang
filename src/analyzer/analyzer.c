@@ -419,8 +419,7 @@ static Iron_AnalyzeResult analyze_late_passes(Iron_Program *program,
      * and checked capabilities (`//iron:caps`), on the borrow pass's call
      * resolution. */
     result.caps = iron_effects_check(program, result.global_scope,
-                                     result.borrow ? result.borrow->summaries : NULL,
-                                     arena, diags, cancel_flag);
+                                     result.borrow, arena, diags, cancel_flag, &result.may);
 
     if (iron_cancel_requested(cancel_flag)) { result.has_errors = (diags->error_count > 0); return result; }
 
