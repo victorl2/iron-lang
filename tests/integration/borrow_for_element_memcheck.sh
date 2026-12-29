@@ -452,7 +452,7 @@ done
 [ "${stopped}" -eq 17 ] || fail "${stopped} fixtures stopped at the pin, expected 17"
 [ "${unkept}" -eq 1 ] || fail "${unkept} fixtures not kept, expected 1"
 [ "${left}" -eq 2 ] || fail "${left} fixtures stopped at the pin of a view whose element left, expected 2"
-[ "${builder}" -eq 20 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 20"
+[ "${builder}" -eq 21 ] || fail "${builder} fixtures stopped at the pin of a builder, expected 21"
 [ "${guarded}" -eq 3 ] || fail "${guarded} fixtures stopped by the guard of a round, expected 3"
 
 for near in for_element_near_misses for_view_near_misses for_route_near_misses \

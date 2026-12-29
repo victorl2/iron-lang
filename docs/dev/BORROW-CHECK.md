@@ -4485,7 +4485,7 @@ call of mine holds the place `base` + steps, by value or by address".
   becomes "any place", which rejected a plain walk of a tree with a
   collecting closure. So an entry never grows, and the passes of
   `borrow_structural.c` end; more than 16 entries, a path deeper than the
-  8 steps kept, a step whose type is not known, and a lambda too deep to
+  16 steps kept, a step whose type is not known, and a lambda too deep to
   read become "any place" (`base` `IRON_OPW_ALL`), which meets every
   change made through a reference.
 - *The passes end.* `writes_stable` and `effects_stable` compared two
@@ -7982,7 +7982,7 @@ The parts:
 
 | Part | Where | What it keeps |
 |---|---|---|
-| What a function changes | `Iron_OperandWrite` in the effect slot of `borrow_structural.c` (`EffectSlot.writes`), filled by `iron_borrow_operand_write_visit` in the same walk and closed over calls in the same fixpoint | a list of at most 64 places (a parameter, `self`, a named global, what a handle of a given type refers to, with up to 8 steps and the type at each step); more than that, or a path too deep, becomes "everything" |
+| What a function changes | `Iron_OperandWrite` in the effect slot of `borrow_structural.c` (`EffectSlot.writes`), filled by `iron_borrow_operand_write_visit` in the same walk and closed over calls in the same fixpoint | a list of at most 64 places (a parameter, `self`, a named global, what a handle of a given type refers to, with up to 16 steps and the type at each step); more than that, or a path too deep, becomes "everything" |
 | A function without a body | `iron_borrow_operand_write_summary` | what its declared summary says it writes; for an interface method, the union over the methods that implement it; for a declaration of a library stub, the list its `//iron:changes` line states (`stub_changes`), and "everything" without one |
 | What a library stub states | `iron_borrow_operand_changes_text`, written by `borrow_stub.c` above each function, method, `init`, block and interface method (format 7; the `lends` items format 8) | the list as the library's build inferred it, item for item, with the type at each step spelled as in source, and the two markers `calls(I.m)` and `blocks` for what only the consumer's program knows |
 | The cache | `iron_borrow_structural_effects_hash` mixes `iron_borrow_operand_writes_hash` | a callee whose list of changes differs gives its callers another key |
@@ -8257,7 +8257,7 @@ Found by a fourth probe (11 more):
   (`operand_shared_map_remove_runs_drop`,
   `operand_shared_set_remove_runs_drop`): the receiver that is compared is
   what the handle refers to, also when the handle is the result of a call.
-- A path cut past eight steps against a change through another root
+- A path cut past the steps that are kept (16; eight then) against a change through another root
   (`operand_deep_handle_by_value`, `operand_deep_var_argument_alias`): what
   lies past the cut may be behind a handle, so a cut path meets every
   change made through a reference or to a variable others can reach, and a
@@ -11487,8 +11487,7 @@ receiver and the hash of the global loops. The rules version is raised.
 **Not followed**, as before, each accepted in strict mode: a receiver or an
 argument that is a handle (`h.walk(f)` with `h` a `shared H`: the handle
 may be pointed elsewhere under the call, #1731), a `shared` list kept in a
-field, a path of more than `PLACE_MAX` names (the hold is not made), a
-value that reaches the callee through a `var`, a field, a list or the
+field, a value that reaches the callee through a `var`, a field, a list or the
 result of a call (#1522), and a callee whose target the call does not show
 (a function value that is called with the value: `k(f)`). The routes of
 the function value itself (a lambda bound to a `var` or called where it is
@@ -12463,8 +12462,6 @@ or handed on by a bound closure, are closed by #2376, below):
 - a view of a list or a String reached through a view kept in a `var`
   that is assigned (`rows[i].items.view()` with `rows` such a `var`):
   `place_of` names a view by one source;
-- a source more than `PLACE_MAX` steps deep (`a.b.c.d.e.f.g.h.items`): the
-  place is cut, as for every hold (`deep_path`);
 - a default build: the rule is the checker's, and nothing stops the
   program at run time (for a view of a global, of a part of one and of a
   local that a closure shares, an error of every build since #2840:
@@ -12928,7 +12925,7 @@ flow has settled, and its last pass, the only one that tells `live` and
 `loop_variable_place` could not place). `named_places` walks the
 expression the view is taken of as `place_of` does, with the same steps
 and the same refusals (a field of an object stored in place, an element
-of a list or an array, at most `PLACE_MAX` steps), and where `place_of`
+of a list or an array), and where `place_of`
 asks `view_origin` it takes `element_places`: an element of the place of
 every hold of every origin the flow named, which are asked for in the
 same way (`view_holds_of`), so a view of a list inside an element of a
@@ -12942,11 +12939,9 @@ A `var` that is assigned a view of a part of its own element
 (`r = r[0].subs.view()` in a loop, a cursor that goes down a tree) has
 origins that name themselves. The places of the elements are a table of
 the function (`Structural.element_places`), filled until nothing is
-added; a round adds a step to a place, which has at most `PLACE_MAX`. So
-the view is held at every depth a place can have
-(`view_read_by_var_view_cursor`), and deeper it is the known gap of
-`borrow_view_read_gaps/deep_path.iron`, as for a path that is written
-out.
+added; a round adds a step to a place, which is cut when it has grown past
+eight ("A place that is too deep"). So the view is held at every depth
+(`view_read_by_var_view_cursor`).
 
 **Cost.** Such a cursor over an object with `k` lists of its own type
 stands for about `k * k * k` places, and the flow asks about every view
@@ -13063,8 +13058,8 @@ reader:
   write.
 
 Not followed, on any route, the named one included: a view the function
-cannot name (the result of a lambda bound to a `val`; a place of more than
-`PLACE_MAX` steps or behind a `shared` handle kept in a field), and a
+cannot name (the result of a lambda bound to a `val`; a place behind a
+`shared` handle kept in a field), and a
 lambda bound to a `val` that is given the view as its parameter (#2696).
 The matrix is `tests/integration/view_mut_given/matrix.py`
 (`test_view_mut_given_matrix`): 521 cells, 441 of them rejected, of
@@ -16658,8 +16653,7 @@ the view is of.
 - A cursor past its first turn under a loop or a pointer: one name stands
   for one view in a reading. The view rule (#2721) rejects a view of a
   part read after the change.
-- A place of more than `PLACE_MAX` steps, or a list behind a `shared`
-  handle kept in a field: no place, as for a `val` view.
+- A list behind a `shared` handle kept in a field: no place, as for a `val` view.
 - After a call that always assigns its `var` view parameter the variable
   is still read as the view it was as well (the flow adds what the callee
   leaves and removes nothing): a correct program is rejected.
@@ -19467,6 +19461,105 @@ behaviour. `tests/integration/borrow_fix_behaviour.py`
 trap with a `keeps-behaviour` fix before and after the fix with the check
 off, runs both, and requires the same output (the output up to the stop,
 when the program before the fix stops at the check the error is about).
+
+## A place that is too deep (#1738)
+
+B3 names what it holds and what changes by a binding and a path of steps
+(`Place` in `borrow_structural.c`). The path had room for eight. A longer
+one had no name at all: a loop over the list held nothing, a change of it
+was no effect of the function that made it, and both were accepted in
+every mode. A loop stopped at the pin of its list; a view pins nothing and
+read freed memory. The same went for a path that became longer than eight
+where the place of an argument and what the callee does under it are put
+together (#3187).
+
+**What a path says now.** A path that the source writes is kept whole up to
+`PLACE_WRITTEN` (15) steps. One that is longer is cut: its last step is
+`CUT_STEP`, which stands for one step or more that are not known. The place
+is somewhere under the steps before it and is never the place they name. In
+a message it reads `a.b.c...`, in a stub `..`.
+
+**Paths that grow.** A function that calls itself on a part of what it was
+given makes the path of its effect longer on every pass, and a type with k
+parts of its own type has k * k * ... such paths. So a path that grew on its
+way through calls is cut when it has more than `PLACE_GROWN` (8) steps, to
+`PLACE_KEPT` (6), if the type it starts at can hold a value of its own type
+(`holds_itself`, by the declarations alone: the answer does not depend on
+what else is in the program). For any other type the paths end by
+themselves, and stay whole. Cutting to eight and not to six made a type with
+16 lists of itself 29 times as expensive as one with 8
+(`test_borrow_loop_paths_scaling`, limit 9): the paths that were cut were
+one level more than those that were not. `CutAgain` passes over an entry of
+a callee that says what an earlier one said, once both are cut under the
+argument; it changes no result.
+
+**Comparing.** A cut place may be many places, so each comparison says which
+way it errs. `may_be_prefix`, `may_be_same`, `may_be_under` and
+`may_hold_element_to` hold when some place the path stands for fits, and are
+what a hit is decided by. `is_prefix_known` and `same_place_known` hold only
+when every one does, and are what an exemption needs (a handle pointed
+elsewhere, `repoint_visit`; a change that misses by its type,
+`part_change_misses`). `equal_place` compares two paths as written, to list
+one once. `stored` keeps its exact count up to the first step that was left
+out, since the list is then the place the kept steps name, and is
+`STORED_FAR` past that; `lent` is the first step it may be. A payload past
+the cut has no arm of its own, a handle past the cut is some object of its
+type, and a `val` that copies such a handle keeps nothing alive.
+
+**The operand rule.** `borrow_operands.c` names places by itself (`Path`),
+and cut them at eight steps too. Its cut places meet more than they are,
+so that nearly every reader was safe, but for two: a `match` whose arm reads
+the payload in place is an error of every build only where the change is
+surely of the subject, and a cut place was not sure, so the default build
+read a freed payload nine steps down; and a loop over an array of fixed
+size, a bounded vector or a `shared` list took no hold when its place was
+cut. A path is now kept for `IRON_OPERAND_STEPS` (16) steps, and for
+`IRON_OPERAND_GROWN` (8) when it grew through calls from a type that holds
+itself. `Path.past` counts the steps that are left out of a place that was
+cut for its length alone, whose kept steps are its own: such a subject is
+taken to be changed by a change with the same kept steps, and the pinned
+list it is an element of is still found. A cut place in the list of changes
+of a function is "somewhere under it" (`Iron_OperandWrite.opaque`).
+
+**A view that came out of a call.** `Place.part` (#2906) says that the steps
+between two positions of a path are not known. `place_part_cut` keeps the two
+in the path when it is cut: when they come after the cut, `..` says as much
+and the place has no part; when what follows the view starts past the cut,
+none of it is known, and `part_place` compares the place the call was given
+and any place under it.
+
+**An optional value past the cut.** `Place.within` (#3021) counts as
+`stored` does: a value that lies in the steps that are kept is where it was,
+and one past them is `STORED_FAR`, so any assignment that may be of the
+place, or of what it is in, ends the view, also one that leaves a value
+there (`Effect.filled`).
+
+**Passes.** Two parameters of a type with k parts of its own type have
+k * k pairs of paths for each level, and each of ten passes placed all of
+them. From the third pass on `clashes_of` starts from what the last pass
+found, and a call places only the clashes its callee did not have then
+(`ClashSlot.settled`); the last pass is a whole one, so that the order of
+the list, and with it the clash a report names, is that of a pass from the
+start.
+
+**The price.** Past a cut two lists beside each other are one: a loop over
+one whose body changes the other is refused. That takes a path of more than
+15 steps, or a recursive type and a change more than eight steps down it
+under the same six steps.
+
+**Tests.** `tests/integration/borrow_deep_places_matrix.py`
+(`test_borrow_deep_places_matrix`): ten holds by fifteen routes of the
+change, the path through fields or through lists, at six depths from 7 to 24
+objects. The oracle is the same program with a short path. Every change has
+the verdict of the short one, and no near miss with a path of at most 15
+steps is refused by B3. Fixtures: `structural_loop_deep_path*`,
+`view_read_by_callee_deep_path`, `view_read_by_view_param_deep_path`,
+`view_read_by_callee_deep_recursion`, `match_payload_deep_path*`,
+`for_element_by_interface_fixed_deep_path`, `for_element_builder_deep_path`; accepted:
+`tests/conventional/accept/deep_places/`.
+
+Not touched: the view check of every build (E0370) cuts at
+`IRON_FLOW_PLACE_MAX` (8) and refuses near misses past it (#2085).
 
 ## Why a loan is live: `--why`, `--why-summary`
 

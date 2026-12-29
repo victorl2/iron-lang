@@ -4565,6 +4565,17 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
         PASS_REGULAR_EXPRESSION "view_change_matrix (OK|SKIPPED)")
 
+    # A place is compared the same however deep it lies (#1738): each hold by
+    # each route of a change at depths up to 24, with the verdict of the
+    # same program with a short path as the oracle. Only `check` runs.
+    add_test(NAME test_borrow_deep_places_matrix
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/integration/borrow_deep_places_matrix.py
+            $<TARGET_FILE:ironc>)
+    set_tests_properties(test_borrow_deep_places_matrix PROPERTIES
+        LABELS "integration;borrow" TIMEOUT 600 PROCESSORS 4
+        PASS_REGULAR_EXPRESSION "borrow_deep_places_matrix OK")
+
     # The matrix of #2436: a writable view given to a function is a write
     # of an element whatever the function does. How the view is held by
     # what it is given to (a function, a generic one, a lambda, a function

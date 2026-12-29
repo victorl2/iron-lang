@@ -19,6 +19,7 @@ tests/integration/borrow_for_element_drops/loop_fixed_in_got_element.iron | E037
 tests/integration/borrow_for_element_drops/loop_fixed_in_grown_list.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_fixed_interface_drop_part.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_fixed_interface_part.iron | E0377 | correct-rejection
+tests/integration/borrow_for_element_drops/loop_fixed_nine_lists.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_drops/loop_fixed_task_borrows_variable.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/builder_method_on_subscript.iron | E0377 | correct-rejection
 tests/integration/borrow_for_element_stops/pointer_behind_handle.iron | E0378 | correct-rejection
