@@ -15,7 +15,7 @@ bench/blood/run.sh --only log- --runs 31                             # some case
 `run.sh` downloads the inputs and the sources of Blood's benchmarks into
 `$BLOOD_BENCH_DIR` (default `~/.cache/iron-blood-bench`), checks them against
 `SHA256SUMS`, builds every program, and measures. It runs on macOS arm64 and
-Linux x86-64 and needs Iron's toolchain, Python 3, git, curl and unzip. It is
+Linux x86-64 and needs Iron's toolchain, Python 3, git, curl, unzip, make, cmake and, on x86-64, nasm. It is
 run by hand and is not a test.
 
 The Blood compiler is not downloaded. The figures are of version 0.0.25; its
@@ -36,6 +36,7 @@ for Linux x86-64
 | floats | `benches/float-url/float`: the 111126 numbers of canada.txt, 20 passes | `floats.iron`, `String.to_float` |
 | inflate, deflate | `benches/zlib`: the twelve files of the Silesia corpus in memory | `zlib_files.iron`, `Zlib.compress_into` and `Zlib.decompress_into` |
 | lz4 | `benches/lz4`: the same files as blocks and as frames, 2 to 10 passes, against liblz4 1.10.0 | `lz4_files.iron`, `Lz4.compress_block` and its companions |
+| png | `benches/image`: a photo and a screenshot of 3840 x 2160, read into RGBA 5 times and written once, against libpng 1.6.43 with zlib 1.3 | `image_files.iron`, `Png.decode_into` and `Png.encode` |
 
 Blood's programs are built from its sources, unchanged, with the flags of its
 own runs. Iron's are built with `ironc build --release` and written the plain
@@ -64,14 +65,19 @@ way, with the standard library where it has the piece.
   `LZ4F_compressFrame` with blocks of 4 MiB; `build.sh` compares them. The
   blocks of the C program, which goes through `LZ4_compress_fast_continue`,
   and of Blood are 176 bytes longer in all.
+- **png.** Reading, the three programs write the same pixels into one buffer
+  that they keep. Writing, each starts from RGBA that is opaque and writes RGB
+  at its default (level 6); `build.sh` reads the three files with libpng and
+  compares the pixels, and the sizes are in the receipt. Blood has the
+  screenshot as PNG only in its table of sizes, not of times.
 - **Floats.** `to_float` works on a String, so Iron's program splits the file
   into Strings once and parses those in every pass. Blood's keeps one buffer
   and views of it. The time of both includes reading the file once.
 - **json stream** is mostly the hash of the strings on gsoc-2018, for every
   program, so the ratio there says little about JSON.
 
-Blood's JPEG decoder and the size of its WebAssembly output, two other
-published figures, are left out: Iron's standard library has no JPEG decoder,
+Blood's JPEG and WebP rows and the size of its WebAssembly output, two other
+published figures, are left out: Iron's standard library reads neither format yet,
 and the two web targets do not produce the same kind of module.
 
 ## Files
