@@ -58,6 +58,11 @@ build/ironc build tests/integration/compress/lz4_buffers.iron -o lz4_buffers
 ./lz4_buffers fuzz 1000000 7 tests/integration/compress/fixtures
 ```
 
+`Zlib.compress_into` and `decompress_into` have the same kind of fuzzer in
+`tests/integration/compress/zlib_buffers.iron`, which needs no fixtures
+(`./zlib_buffers fuzz 1000000 7`). It compares with `Zlib.decompress`, so
+with zlib.
+
 The engine of the `regex` module (`src/stdlib/regex_engine.iron`, #3396) is
 written in Iron, and `test_regex_engines` runs it over 20,000 patterns and
 texts made from pieces of the syntax with a fixed seed. One pattern in four is

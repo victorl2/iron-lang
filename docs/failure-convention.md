@@ -852,8 +852,10 @@ The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same me
 | `readonly func finish() -> Result[Void, CompressError]` | As `write`. | fine: Result | unchanged |
 | `static func compress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `compress_frame`, on `Lz4` (2, #3372) | `Err(TooLarge(out.len()))` when the result does not fit `out`. | fine: Result | unchanged |
 | `static func decompress_block(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` and `decompress_frame`, on `Lz4` (2, #3372) | `Err`: `Truncated` (an empty input too), `Corrupt`, `TooLarge(out.len())`; for a frame also `BadChecksum`, `NotThisFormat` and `Unsupported(what)`. | fine: Result | unchanged |
+| `static func compress_into(data: Bytes, level: Int, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err(TooLarge(out.len()))` when the result does not fit `out`. A level outside 1 to 9 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func decompress_into(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError]` on `Zlib` (#3279) | `Err`: `Truncated` (an empty input too), `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(what)`, `TooLarge(out.len())`. | fine: Result | unchanged |
 
-`Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)`, `Zlib.reader(file)` and `Lz4.reader(file)` cannot fail: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
+`Lz4.block_bound(length)`, `Lz4.frame_bound(length)` and `Zlib.bound(length)` are arithmetic and are not counted. `Zstd.reader(file)`, `Gzip.reader(file)`, `Zlib.reader(file)` and `Lz4.reader(file)` cannot fail: a reader the runtime has no memory for reports `OutOfMemory` from its first read.
 
 ### Testing (`src/stdlib/testing.iron`, `src/stdlib/iron_testing.c`)
 

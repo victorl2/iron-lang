@@ -28,7 +28,9 @@
 -- Lz4 also works on the bytes of the program's own buffers: single blocks
 -- (compress_block, decompress_block) and frames (compress_frame,
 -- decompress_frame). Those four are written in Iron, at the end of this
--- file, and write the bytes that liblz4 writes.
+-- file, and write the bytes that liblz4 writes. Zlib does so for whole
+-- streams (compress_into, decompress_into), with a deflate of its own, in
+-- Iron too.
 --
 -- Implemented in src/stdlib/iron_compress.c over zstd, lz4 and zlib
 -- (src/vendor), which are compiled into a program that imports compress;
@@ -109,6 +111,8 @@ patch object CompressNative {
     //iron:caps io
     static func close(handle: Int) {}
     static func free(handle: Int) {}
+    -- Stops the program when the format has no such level.
+    static func check_level(format: Int, level: Int) {}
 
     -- The CompressError of the status the runtime just recorded, for an
     -- operation on the file (fd, stamp); a whole-buffer operation has no
@@ -414,6 +418,46 @@ patch object Zlib {
     //iron:caps io
     static func writer(file: shared FileHandle, level: Int) -> shared CompressWriter {
         return CompressNative.writer_of(3, file, level)
+    }
+
+    -- The most bytes that the zlib stream of `length` bytes takes.
+    static func bound(length: Int) -> Int {
+        return __flate_zlib_bound(length)
+    }
+
+    -- Compresses `data` into `out` as one zlib stream and gives the number
+    -- of bytes written. `out` of `bound` bytes is always enough; when the
+    -- stream does not fit, the result is CompressError.TooLarge with the
+    -- length of `out`. The bytes of `out` after the stream are not kept.
+    static func compress_into(data: Bytes, level: Int, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        CompressNative.check_level(3, level)
+        val most = __flate_zlib_bound(data.len())
+        var state = __FlateDeflater()
+        if out.len() >= most { return Result.Ok(__flate_write_zlib(state, data, level, out)) }
+        -- The encoder writes ahead: a stream that only just fits is made
+        -- beside `out`.
+        var made = fill(most, UInt8(0))
+        val size = __flate_write_zlib(state, data, level, made.view_mut())
+        if size > out.len() { return Result.Err(CompressError.TooLarge(out.len())) }
+        out.slice(0, size).copy_from(made.view().slice(0, size))
+        return Result.Ok(size)
+    }
+
+    -- Decompresses the zlib stream `data`, all of it, into `out`, compares
+    -- the checksum and gives the number of bytes written. The bytes of
+    -- `out` after them are not kept.
+    static func decompress_into(data: Bytes, out: ViewMut[UInt8]) -> Result[Int, CompressError] {
+        var state = __FlateInflater()
+        val size = __flate_read_zlib(state, data, out)
+        if size >= 0 { return Result.Ok(size) }
+        if size == -__FLATE_INFLATE_NO_ROOM { return Result.Err(CompressError.TooLarge(out.len())) }
+        if size == -__FLATE_INFLATE_TRUNCATED { return Result.Err(CompressError.Truncated) }
+        if size == -__FLATE_INFLATE_BAD_SUM { return Result.Err(CompressError.BadChecksum) }
+        if size == -__FLATE_INFLATE_NOT_ZLIB { return Result.Err(CompressError.NotThisFormat) }
+        if size == -__FLATE_INFLATE_DICTIONARY {
+            return Result.Err(CompressError.Unsupported("a zlib stream that needs a dictionary"))
+        }
+        return Result.Err(CompressError.Corrupt)
     }
 }
 
@@ -1213,3 +1257,2365 @@ func __lz4_read_frames(data: Bytes, out: ViewMut[UInt8]) -> Int {
     }
     return op
 }
+
+-- ---- deflate on the program's buffers --------------------------------------
+--
+-- Inflate in Iron. The input and the output are views in memory.
+--
+-- One entry of the main table is one step: a literal, two literals, or a
+-- whole match whose codes fit in the 12 bits the table is indexed by. All
+-- three do the same work without a branch: store two bytes, then copy 32
+-- bytes from `distance` back. For literals nobody looks at that copy.
+--
+--   byte 7      the step: in bits 0-5 the input bits it takes, extra bits
+--               included; bit 6, not a whole step: a length, whose distance
+--               follows; bit 7, none: end of block, longer code, no code
+--               (bit 6 is set too)
+--   byte 6      bytes the copy adds, 0 for literals
+--   byte 5      literals, 0 for a match
+--   byte 4      where the extra bits start
+--   bytes 2-3   distance, or the length, without its extra bits
+--   bytes 0-1   mask of the extra bits; for literals, the bytes
+--
+-- The table is bytes, so that each field is a load of its own. Byte 7 is
+-- also in a table of its own: a step's place is known only when the one
+-- before is read, and that chain, which decides the speed, goes through
+-- nothing else. The entries of the distances have the same fields. The three
+-- tables are one array, so that the loop holds one address.
+
+-- The steps are first: an address and an index are then all it takes.
+val __FLATE_ENTRIES_AT = 4096
+val __FLATE_DISTS_AT = 36864         -- after 4096 entries: 1024 entries of distances
+val __FLATE_TABLES_LEN = 45056
+val __FLATE_INFLATE_ROOM = 1056     -- two steps, by what their bytes can say, and a copy
+val __FLATE_INFLATE_FAR = 131072    -- more than any distance, by what its bytes can say
+val __FLATE_INFLATE_WINDOW = 132128 -- both
+val __FLATE_INFLATE_AWAY = 128      -- where the idle copy of a literal reads
+
+val __FLATE_INFLATE_NONE: UInt64 = 0xc0 << 56
+val __FLATE_INFLATE_LENGTH: UInt64 = 0x40 << 56
+
+val __FLATE_INFLATE_DONE = 0
+val __FLATE_INFLATE_NO_ROOM = 1
+val __FLATE_INFLATE_CORRUPT = 2
+val __FLATE_INFLATE_TRUNCATED = 3
+val __FLATE_INFLATE_BAD_SUM = 4
+val __FLATE_INFLATE_NOT_ZLIB = 5
+val __FLATE_INFLATE_DICTIONARY = 6
+
+val __FLATE_LEN_BASE: [Int; 32] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59,
+                           67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0, 0]
+val __FLATE_LEN_EXTRA: [Int; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4,
+                            5, 5, 5, 5, 0, 0, 0, 0]
+val __FLATE_DIST_BASE: [Int; 32] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513,
+                            769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 0, 0]
+val __FLATE_DIST_EXTRA: [Int; 32] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10,
+                             11, 11, 12, 12, 13, 13, 0, 0]
+val __FLATE_CODE_ORDER: [Int; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+func __flate_inflate_entry(total: Int, before: Int, run: Int, lits: Int, base: Int, low: Int) -> UInt64 {
+    return UInt64(low | base << 16 | before << 32 | lits << 40 | run << 48) | UInt64(total) << 56
+}
+
+func __flate_inflate_literal(total: Int, lits: Int, bytes: Int) -> UInt64 {
+    return __flate_inflate_entry(total, 63, 0, lits, __FLATE_INFLATE_AWAY, bytes)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_inflate_reach(e: UInt64, bits: UInt64) -> Int {
+    return Int(((e >> 16) & 65535) + ((bits >> ((e >> 32) & 63)) & (e & 65535)))
+}
+
+-- An entry as one number, and what its first five bytes reach.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_inflate_low(t: View[UInt8], at: Int) -> UInt64 {
+    return Simd[UInt8, 8].load(t, at).bitcast[Simd[UInt64, 1]]()[0]
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_inflate_reach_of(low: UInt64, before: UInt8, bits: UInt64) -> Int {
+    return Int(((low >> 16) & 65535) + ((bits >> (UInt64(before) & 63)) & (low & 65535)))
+}
+
+//iron:inline
+func __flate_inflate_put_dist(t: ViewMut[UInt8], i: Int, e: UInt64) {
+    Simd[UInt64, 1].splat(e).bitcast[Simd[UInt8, 8]]().store(t, i * 8)
+}
+
+//iron:inline
+func __flate_inflate_put(t: ViewMut[UInt8], i: Int, e: UInt64) {
+    Simd[UInt64, 1].splat(e).bitcast[Simd[UInt8, 8]]().store(t, __FLATE_ENTRIES_AT + i * 8)
+    t[i] = UInt8(e >> 56)
+}
+
+-- The 15 bits of a code from last to first.
+//iron:inline
+func __flate_reverse15(code: UInt32) -> UInt32 {
+    var v = code
+    v = (v & 0x5555) << 1 | ((v >> 1) & 0x5555)
+    v = (v & 0x3333) << 2 | ((v >> 2) & 0x3333)
+    v = (v & 0x0f0f) << 4 | ((v >> 4) & 0x0f0f)
+    v = (v & 0x00ff) << 8 | ((v >> 8) & 0x00ff)
+    return v >> 1
+}
+
+-- A prefix code: its symbols by length, and in each length by value.
+object __FlateInflateCode {
+    var first: [Int]       -- where the symbols of a length start
+    var sorted: [UInt16]
+    var reversed: [UInt16]  -- the code of each, as it lies in the input
+    var limit: [Int]       -- 15-bit code space used by lengths up to this
+    var longest: Int
+
+    init() {
+        self.first = fill(17, 0)
+        self.sorted = fill(512, UInt16(0))
+        self.reversed = fill(512, UInt16(0))
+        self.limit = fill(17, 0)
+        self.longest = 0
+    }
+
+    -- False when the lengths are no complete code, except for the two forms
+    -- encoders write for distances: none at all, and one code of one bit.
+    func make(lens: Bytes, distances: Bool) -> Bool {
+        var count: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        var at: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        -- A counter that goes up twice in a row waits for itself. The long
+        -- alphabet is counted, and below sorted, in four quarters with
+        -- counters of their own, side by side.
+        val long = lens.len() == 288
+        var part: [Int; 64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        if long {
+            val all = lens.slice(0, 288)
+            for i in range(72) {
+                part[Int(all[i] & 15)] += 1
+                part[Int(all[72 + i] & 15) + 16] += 1
+                part[Int(all[144 + i] & 15) + 32] += 1
+                part[Int(all[216 + i] & 15) + 48] += 1
+            }
+            for l in range(16) { count[l] = part[l] + part[16 + l] + part[32 + l] + part[48 + l] }
+        } else {
+            for l in lens { count[Int(l & 15)] += 1 }
+        }
+        var used = 0
+        var sum = 0
+        self.first[0] = 0
+        self.first[1] = 0
+        self.limit[0] = 0
+        self.longest = 0
+        for len_ in range(15) {
+            val len = 1 + len_
+            at[len] = sum
+            sum += count[len]
+            self.first[len + 1] = sum
+            used += count[len] << (15 - len)
+            if used > 32768 { return false }
+            self.limit[len] = used
+            if count[len] > 0 { self.longest = len }
+        }
+        if used != 32768 and not (distances and (sum == 0 or (sum == 1 and count[1] == 1))) { return false }
+        val sorted = self.sorted.view_mut()
+        val reversed = self.reversed.view_mut()
+        if sorted.len() != 512 or reversed.len() != 512 { return false }
+        -- The symbols without a code go to the end, which nobody reads.
+        at[0] = 384
+        if long {
+            for l in range(16) {
+                var to = at[l]
+                for q in range(4) {
+                    val n = part[16 * q + l]
+                    part[16 * q + l] = to
+                    if l > 0 { to += n }
+                }
+            }
+            val all = lens.slice(0, 288)
+            for i in range(72) {
+                for q in range(4) {
+                    val l = Int(all[72 * q + i] & 15)
+                    val to = part[16 * q + l]
+                    sorted[to & 511] = UInt16((72 * q + i) & 511)
+                    part[16 * q + l] = to + ((l + 15) >> 4)
+                }
+            }
+        } else {
+            for i in range(lens.len()) {
+                val l = Int(lens[i] & 15)
+                val to = at[l]
+                sorted[to & 511] = UInt16(i & 511)
+                at[l] = to + ((l + 15) >> 4)
+            }
+        }
+        for len_ in range(self.longest) {
+            val len = 1 + len_
+            val base = UInt32(self.limit[len_] & 65535)
+            val by = UInt32((32768 >> len) & 65535)
+            val into = reversed.slice(self.first[len], self.first[len + 1])
+            var code = base
+            for k in range(into.len()) {
+                into[k] = UInt16(__flate_reverse15(code) & 32767)
+                code = code + by
+            }
+        }
+        return true
+    }
+
+    -- The symbol of any code: symbol << 4 | length, or 0 when no code
+    -- starts with these bits.
+    //iron:noinline
+    readonly func find(bits: UInt64) -> Int {
+        val code = Int(__flate_reverse15(UInt32(bits & 0x7fff)))
+        for len_ in range(self.longest) {
+            val len = 1 + len_
+            if code < self.limit[len] {
+                return Int(self.sorted[self.first[len] + ((code - self.limit[len - 1]) >> (15 - len))]) << 4 | len
+            }
+        }
+        return 0
+    }
+}
+
+object __FlateInflater {
+    var tables: [UInt8]   -- steps, entries, entries of the distances
+    var lit_code: __FlateInflateCode
+    var dist_code: __FlateInflateCode
+    var lens: [UInt8]
+    var pos: Int          -- next input byte; past the end it counts zeros
+    var buf: UInt64
+    var cnt: Int          -- valid bits of buf
+    var at: Int           -- next output byte
+    var last: Bool        -- the block being decoded is the last one
+    var state: Int        -- 0 at a header, 1 in a stored block, 2 in codes
+    var stored: Int
+    var summed: Int       -- the output before it is in the checksum
+    var sum: Int
+
+    init() {
+        self.tables = fill(__FLATE_TABLES_LEN, UInt8(0))
+        self.lit_code = __FlateInflateCode()
+        self.dist_code = __FlateInflateCode()
+        self.lens = fill(480, UInt8(0))
+        self.pos = 0
+        self.buf = 0
+        self.cnt = 0
+        self.at = 0
+        self.last = false
+        self.state = 0
+        self.stored = 0
+        self.summed = 0
+        self.sum = 1
+    }
+
+    func start(pos: Int) {
+        self.pos = pos
+        self.buf = 0
+        self.cnt = 0
+        self.at = 0
+        self.last = false
+        self.state = 0
+        self.stored = 0
+        self.summed = 0
+        self.sum = 1
+    }
+
+    -- At least 56 bits. Past the end of the input they are zeros.
+    //iron:inline
+    func refill(input: Bytes) {
+        var word: UInt64 = 0
+        if self.pos >= 0 and self.pos < input.len() { word = input.load_u64_le_or(self.pos, 0) }
+        self.buf |= word << (UInt64(self.cnt) & 63)
+        self.pos += (63 - self.cnt) >> 3
+        self.cnt |= 56
+    }
+
+    -- More bits were taken than the input has.
+    readonly func overrun(input: Bytes) -> Bool {
+        return self.pos * 8 - self.cnt > input.len() * 8
+    }
+
+    -- At most 16 bits.
+    //iron:inline
+    func take(input: Bytes, n: Int) -> Int {
+        if self.cnt < n { self.refill(input) }
+        val v = Int(self.buf & ((UInt64(1) << (UInt64(n) & 63)) - 1))
+        self.buf >>= UInt64(n) & 63
+        self.cnt -= n
+        return v
+    }
+
+    func make_dist() {
+        val t = self.tables.view_mut().slice(__FLATE_DISTS_AT, __FLATE_TABLES_LEN)
+        val first = self.dist_code.first.view()
+        val sorted = self.dist_code.sorted.view()
+        val reversed = self.dist_code.reversed.view()
+        if t.len() != 8192 or first.len() != 17 or sorted.len() != 512 or reversed.len() != 512 { return }
+        __flate_inflate_put_dist(t, 0, __FLATE_INFLATE_NONE)
+        for len_ in range(10) {
+            val len = 1 + len_
+            val half = 1 << (len - 1)
+            t.slice(half * 8, half * 16).copy_from(t.slice(0, half * 8).as_view())
+            var k = first[len]
+            while k < first[len + 1] {
+                val s = Int(sorted[k & 511] & 31)
+                var e: UInt64 = __FLATE_INFLATE_NONE
+                if s < 30 {
+                    val extra = __FLATE_DIST_EXTRA[s]
+                    e = __flate_inflate_entry(len + extra, len, 0, 0, __FLATE_DIST_BASE[s], (1 << extra) - 1)
+                }
+                __flate_inflate_put_dist(t, Int(reversed[k & 511] & 1023), e)
+                k += 1
+            }
+        }
+    }
+
+    -- By doubling: the table for n bits is two copies of the one for n - 1,
+    -- with the steps that take exactly n bits of index written over them. A
+    -- longer step replaces the start of itself: two literals the first of
+    -- them, a whole match its length.
+    func make_main() {
+        val t = self.tables.view_mut()
+        val first = self.lit_code.first.view()
+        val sorted = self.lit_code.sorted.view()
+        val reversed = self.lit_code.reversed.view()
+        val dist_first = self.dist_code.first.view()
+        val dist_sorted = self.dist_code.sorted.view()
+        val dist_reversed = self.dist_code.reversed.view()
+        if t.len() != __FLATE_TABLES_LEN or first.len() != 17 or sorted.len() != 512 or reversed.len() != 512 or
+           dist_first.len() != 17 or dist_sorted.len() != 512 or dist_reversed.len() != 512 { return }
+        -- In each length of code the literals come before the lengths.
+        var lits_end: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        var shortest = 16
+        for len_ in range(15) {
+            val len = 1 + len_
+            var k = first[len + 1]
+            while k > first[len] and sorted[(k - 1) & 511] >= 256 { k -= 1 }
+            lits_end[len] = k
+            if k > first[len] and shortest == 16 { shortest = len }
+        }
+        -- Length symbols with room for a distance code behind them: the
+        -- symbol less 257, the length of the code and the code.
+        var matches: [Int; <=32] = []
+        var nearest = 1           -- the shortest code of a distance
+        while nearest < 13 and dist_first[nearest + 1] == 0 { nearest += 1 }
+        var least = 1
+        while least < 12 and first[least + 1] == 0 { least += 1 }
+        for i in range(1 << (least - 1)) { __flate_inflate_put(t, i & 4095, __FLATE_INFLATE_NONE) }
+        for len_ in range(13 - least) {
+            val len = least + len_
+            val half = 1 << (len - 1)
+            t.slice(__FLATE_ENTRIES_AT + half * 8, __FLATE_ENTRIES_AT + half * 16).copy_from(t.slice(__FLATE_ENTRIES_AT, __FLATE_ENTRIES_AT + half * 8).as_view())
+            t.slice(half, half * 2).copy_from(t.slice(0, half).as_view())
+            val from = first[len]
+            val middle = lits_end[len]
+            val to = first[len + 1]
+            var k = from
+            while k < middle {
+                __flate_inflate_put(t, Int(reversed[k & 511] & 4095), __flate_inflate_literal(len, 1, Int(sorted[k & 511] & 255)))
+                k += 1
+            }
+            while k < to {
+                val s = Int(sorted[k & 511]) - 257
+                val code = Int(reversed[k & 511] & 4095)
+                k += 1
+                if s < 0 or s > 28 {
+                    __flate_inflate_put(t, code, __FLATE_INFLATE_NONE)
+                    continue
+                }
+                val extra = __FLATE_LEN_EXTRA[s]
+                __flate_inflate_put(t, code, __flate_inflate_entry(len + extra, len, 0, 0, __FLATE_LEN_BASE[s], (1 << extra) - 1) | __FLATE_INFLATE_LENGTH)
+                if len + extra + nearest <= 12 and __FLATE_LEN_BASE[s] <= 32 {
+                    matches.push(s | len << 8 | code << 16)
+                }
+            }
+            -- Two literals that take `len` bits together.
+            var a = shortest
+            while a + shortest <= len {
+                val b = len - a
+                val b0 = first[b]
+                val b1 = lits_end[b]
+                if b0 < b1 {
+                    val second = sorted.slice(b0, b1)
+                    val code = reversed.slice(b0, b1)
+                    var i = first[a]
+                    while i < lits_end[a] {
+                        val e = __flate_inflate_literal(len, 2, Int(sorted[i & 511] & 255))
+                        val low = Int(reversed[i & 511])
+                        for j in range(b1 - b0) {
+                            __flate_inflate_put(t, (low | Int(code[j]) << a) & 4095, e | UInt64(second[j]) << 8)
+                        }
+                        i += 1
+                    }
+                }
+                a += 1
+            }
+            -- Whole matches that take `len` bits of index: what is left for
+            -- the distance's code picks its length.
+            for m in matches {
+                val s = m & 31
+                val code_len = (m >> 8) & 15
+                val extra = __FLATE_LEN_EXTRA[s]
+                val head = code_len + extra
+                if head + nearest > len { continue }
+                var q = dist_first[(len - head) & 15]
+                val q_end = dist_first[(len - head + 1) & 15]
+                while q < q_end {
+                    val ds = Int(dist_sorted[q & 511] & 31)
+                    val low = m >> 16 | Int(dist_reversed[q & 511]) << head
+                    q += 1
+                    if ds >= 30 { continue }
+                    val d_extra = __FLATE_DIST_EXTRA[ds]
+                    for x in range(1 << extra) {
+                        val run = __FLATE_LEN_BASE[s] + x
+                        -- 32 bytes are read before any is written, so a copy
+                        -- must not reach into itself.
+                        if run > 32 or run > __FLATE_DIST_BASE[ds] { break }
+                        __flate_inflate_put(t, (low | x << code_len) & 4095, __flate_inflate_entry(len + d_extra, len, run, 0, __FLATE_DIST_BASE[ds], (1 << d_extra) - 1))
+                    }
+                }
+            }
+        }
+    }
+
+    func fixed_codes() {
+        for i in range(288) {
+            var l: UInt8 = 8
+            if i >= 144 and i < 256 { l = 9 }
+            if i >= 256 and i < 280 { l = 7 }
+            self.lens[i] = l
+        }
+        self.lit_code.make(self.lens.view().slice(0, 288), false)
+        for i in range(32) { self.lens[i] = 5 }
+        self.dist_code.make(self.lens.view().slice(0, 32), false)
+    }
+
+    -- The code lengths of a dynamic block.
+    func read_codes(input: Bytes) -> Bool {
+        val nlit = self.take(input, 5) + 257
+        val ndist = self.take(input, 5) + 1
+        val nlen = self.take(input, 4) + 4
+        if nlit > 286 or ndist > 30 { return false }
+        for i in range(19) { self.lens[i] = 0 }
+        for i in range(nlen) { self.lens[__FLATE_CODE_ORDER[i]] = UInt8(self.take(input, 3) & 7) }
+        if not self.lit_code.make(self.lens.view().slice(0, 19), false) {
+            -- Without any code zlib still reads a bit for each length, so an
+            -- input that ends among them is cut short.
+            var any: UInt8 = 0
+            for l in self.lens.view().slice(0, 19) { any = any | l }
+            if any == 0 and input.len() * 8 - (self.pos * 8 - self.cnt) < nlit + ndist { self.pos = input.len() + 64 }
+            return false
+        }
+        -- symbol << 4 | length of each code of at most 7 bits
+        var small = fill(128, 0)
+        for len_ in range(self.lit_code.longest) {
+            val len = 1 + len_
+            for k_ in range(self.lit_code.first[len + 1] - self.lit_code.first[len]) {
+                val k = self.lit_code.first[len] + k_
+                var i = Int(self.lit_code.reversed[k])
+                while i < 128 {
+                    small[i] = Int(self.lit_code.sorted[k]) << 4 | len
+                    i += 1 << len
+                }
+            }
+        }
+        -- What a symbol does: the bits it takes with its extra bits (0-5), the
+        -- bits of its code (8-13), how many lengths it gives (16-23) and a
+        -- mask for what the extra bits add (24-31), the length (32-39) and
+        -- from bit 40 on whether it gives the one before.
+        for i in range(128) {
+            val e = small[i]
+            val sym = e >> 4
+            val len = e & 15
+            var act = 1 << 16 | sym << 32
+            var extra = 0
+            if sym == 16 {
+                extra = 2
+                act = 3 << 16 | 3 << 24 | 0xff << 40
+            }
+            if sym == 17 {
+                extra = 3
+                act = 3 << 16 | 7 << 24
+            }
+            if sym == 18 {
+                extra = 7
+                act = 11 << 16 | 127 << 24
+            }
+            small[i] = act | len << 8 | len + extra
+        }
+        val total = nlit + ndist
+        val table = small.view()
+        val lens = self.lens.view_mut()
+        if table.len() != 128 or lens.len() != 480 { return false }
+        var n = 0
+        var before: UInt8 = 0
+        while n < total {
+            -- Four symbols of at most 14 bits.
+            var word: UInt64 = 0
+            if self.pos >= 0 and self.pos < input.len() { word = input.load_u64_le_or(self.pos, 0) }
+            var buf = self.buf | word << (UInt64(self.cnt) & 63)
+            self.pos += (63 - self.cnt) >> 3
+            var cnt = self.cnt | 56
+            for k in range(4) {
+                if n >= total { break }
+                val act = UInt64(table[Int(buf & 127)])
+                val again = Int((act >> 16) & 255) + Int((buf >> ((act >> 8) & 63)) & ((act >> 24) & 255))
+                if Hint.unlikely(n == 0 and (act >> 40) != 0) {
+                    self.buf = buf >> (act & 63)
+                    self.cnt = cnt - Int(act & 63)
+                    return false
+                }
+                buf >>= act & 63
+                cnt -= Int(act & 63)
+                before = (before & UInt8((act >> 40) & 255)) | UInt8((act >> 32) & 15)
+                -- More at once than most give: what is too many is written
+                -- over.
+                val to = lens.slice(n, n + 160)
+                val block = Simd[UInt8, 32].splat(before)
+                block.store(to, 0)
+                if Hint.unlikely(again > 32) {
+                    for j in range(4) { block.store(to, 32 * j + 32) }
+                }
+                n += again
+            }
+            self.buf = buf
+            self.cnt = cnt
+        }
+        if n > total { return false }
+        if self.lens[256] == 0 { return false }
+        if not self.dist_code.make(self.lens.view().slice(nlit, total), true) { return false }
+        -- (what follows the last literal is no code of this alphabet)
+        self.lens.view_mut().slice(nlit, nlit + 32).fill(0)
+        return self.lit_code.make(self.lens.view().slice(0, 288), false)
+    }
+
+    -- Goes on in the output, up to its end. Returns when the stream ended,
+    -- when the output is full (call again with a longer one that starts
+    -- with the same bytes) and at the first thing that is wrong.
+    func run(input: Bytes, out: ViewMut[UInt8]) -> Int {
+        while true {
+            if self.state == 0 {
+                self.sum = __flate_adler32(self.sum, out.as_view().slice(self.summed, self.at))
+                self.summed = self.at
+                if self.last {
+                    if self.overrun(input) { return __FLATE_INFLATE_TRUNCATED }
+                    return __FLATE_INFLATE_DONE
+                }
+                val head = self.take(input, 3)
+                self.last = (head & 1) == 1
+                val kind = head >> 1
+                if kind == 0 {
+                    val odd = self.cnt & 7
+                    self.buf >>= UInt64(odd)
+                    self.cnt -= odd
+                    val n = self.take(input, 16)
+                    val inverse = self.take(input, 16)
+                    if self.overrun(input) { return __FLATE_INFLATE_TRUNCATED }
+                    if (n ^ inverse) != 0xffff { return __FLATE_INFLATE_CORRUPT }
+                    -- Whole bytes that were read ahead go back.
+                    self.pos -= self.cnt >> 3
+                    self.buf = 0
+                    self.cnt = 0
+                    self.stored = n
+                    self.state = 1
+                } elif kind == 3 {
+                    if self.overrun(input) { return __FLATE_INFLATE_TRUNCATED }
+                    return __FLATE_INFLATE_CORRUPT
+                } else {
+                    if kind == 1 { self.fixed_codes() } elif not self.read_codes(input) {
+                        if self.overrun(input) { return __FLATE_INFLATE_TRUNCATED }
+                        return __FLATE_INFLATE_CORRUPT
+                    }
+                    if self.overrun(input) { return __FLATE_INFLATE_TRUNCATED }
+                    self.make_dist()
+                    self.make_main()
+                    self.state = 2
+                }
+            } elif self.state == 1 {
+                val n = self.stored
+                if input.len() - self.pos < n { return __FLATE_INFLATE_TRUNCATED }
+                if out.len() - self.at < n { return __FLATE_INFLATE_NO_ROOM }
+                out.slice(self.at, self.at + n).copy_from(input.slice(self.pos, self.pos + n))
+                self.at += n
+                self.pos += n
+                self.state = 0
+            } else {
+                if self.at > __FLATE_INFLATE_AWAY {
+                    -- Added up while it is in the first cache.
+                    val stop = self.at + 32768
+                    if self.at < __FLATE_INFLATE_FAR { __flate_inflate_near(self, input, out) }
+                    __flate_inflate_far(self, input, out, stop)
+                    if self.at >= stop {
+                        val whole = self.summed + ((self.at - self.summed) & -1024)
+                        self.sum = __flate_adler32(self.sum, out.as_view().slice(self.summed, whole))
+                        self.summed = whole
+                        continue
+                    }
+                }
+                val result = self.careful(input, out)
+                if result != __FLATE_INFLATE_DONE { return result }
+            }
+        }
+        return __FLATE_INFLATE_CORRUPT
+    }
+
+    -- One step at a time, to the end of the block or until the fast loop
+    -- can go on.
+    func careful(input: Bytes, out: ViewMut[UInt8]) -> Int {
+        var steps = 0
+        while true {
+            if steps > 0 and out.len() - self.at > __FLATE_INFLATE_ROOM and self.at > __FLATE_INFLATE_AWAY and input.len() - self.pos >= 8 {
+                return __FLATE_INFLATE_DONE
+            }
+            steps += 1
+            self.refill(input)
+            var bits = self.buf
+            val e = __flate_inflate_low(self.tables.view(), __FLATE_ENTRIES_AT + Int(bits & 4095) * 8)
+            val step = Int(e >> 56)
+            var took = 0
+            var len = 0
+            var distance = 0
+            if (step & 0x40) == 0 {
+                took = step & 63
+                val lits = Int((e >> 40) & 3)
+                if lits > 0 {
+                    if self.pos * 8 - self.cnt + took > input.len() * 8 { return __FLATE_INFLATE_TRUNCATED }
+                    if out.len() - self.at < lits { return __FLATE_INFLATE_NO_ROOM }
+                    out[self.at] = UInt8(e & 255)
+                    if lits == 2 { out[self.at + 1] = UInt8((e >> 8) & 255) }
+                    self.at += lits
+                    self.buf >>= UInt64(took)
+                    self.cnt -= took
+                    continue
+                }
+                len = Int((e >> 48) & 63)
+                distance = __flate_inflate_reach(e, bits)
+            } else {
+                if (step & 0x80) != 0 {
+                    val found = self.lit_code.find(bits)
+                    val s = found >> 4
+                    took = found & 15
+                    if self.pos * 8 - self.cnt + took > input.len() * 8 { return __FLATE_INFLATE_TRUNCATED }
+                    if found == 0 or s > 285 { return __FLATE_INFLATE_CORRUPT }
+                    if s <= 256 {
+                        if s < 256 and self.at == out.len() { return __FLATE_INFLATE_NO_ROOM }
+                        self.buf >>= UInt64(took)
+                        self.cnt -= took
+                        if s == 256 {
+                            self.state = 0
+                            return __FLATE_INFLATE_DONE
+                        }
+                        out[self.at] = UInt8(s & 255)
+                        self.at += 1
+                        continue
+                    }
+                    bits >>= UInt64(took)
+                    val extra = __FLATE_LEN_EXTRA[s - 257]
+                    len = __FLATE_LEN_BASE[s - 257] + Int(bits & ((UInt64(1) << extra) - 1))
+                    bits >>= UInt64(extra)
+                    took += extra
+                } else {
+                    len = __flate_inflate_reach(e, bits)
+                    took = step & 63
+                    bits >>= UInt64(took)
+                }
+                val d = __flate_inflate_low(self.tables.view(), __FLATE_DISTS_AT + Int(bits & 1023) * 8)
+                if ((d >> 56) & 0x40) != 0 {
+                    val found = self.dist_code.find(bits)
+                    val s = found >> 4
+                    if found == 0 or s >= 30 {
+                        var code = found & 15
+                        if code == 0 { code = 1 }
+                        if self.pos * 8 - self.cnt + took + code > input.len() * 8 { return __FLATE_INFLATE_TRUNCATED }
+                        return __FLATE_INFLATE_CORRUPT
+                    }
+                    bits >>= UInt64(found & 15)
+                    val extra = __FLATE_DIST_EXTRA[s]
+                    distance = __FLATE_DIST_BASE[s] + Int(bits & ((UInt64(1) << extra) - 1))
+                    took += (found & 15) + extra
+                } else {
+                    distance = __flate_inflate_reach(d, bits)
+                    took += Int((d >> 56) & 63)
+                }
+            }
+            if self.pos * 8 - self.cnt + took > input.len() * 8 { return __FLATE_INFLATE_TRUNCATED }
+            if distance > self.at { return __FLATE_INFLATE_CORRUPT }
+            if out.len() - self.at < len { return __FLATE_INFLATE_NO_ROOM }
+            self.buf >>= UInt64(took)
+            self.cnt -= took
+            for i_ in range(len) {
+                val i = self.at + i_
+                out[i] = out[i - distance]
+            }
+            self.at += len
+        }
+        return __FLATE_INFLATE_CORRUPT
+    }
+}
+
+-- A match of any length up to 258 and any distance up to `at`, with at least
+-- __FLATE_INFLATE_ROOM bytes of output from `at` on.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_inflate_copy(out: ViewMut[UInt8], at: Int, distance: Int, len: Int) {
+    val from = at - distance
+    val dst = out.slice(at, at + 384)
+    val src = out.as_view().slice(from, from + 384)
+    if distance >= 32 {
+        var k = 0
+        while true {
+            Simd[UInt8, 32].load(src, k).store(dst, k)
+            Simd[UInt8, 32].load(src, k + 32).store(dst, k + 32)
+            k += 64
+            if k >= len or k > 256 { break }
+        }
+    } elif distance == 1 {
+        val block = Simd[UInt8, 32].splat(src[0])
+        var k = 0
+        while true {
+            block.store(dst, k)
+            k += 32
+            if k >= len or k > 256 { break }
+        }
+    } else {
+        -- The bytes from `from` to `at` repeat. Copying them behind
+        -- themselves doubles the period until a block of 16 does not reach
+        -- into itself; what a block writes past it is written again.
+        var period = distance
+        var to = 0
+        while period < 16 and to < 16 {
+            Simd[UInt8, 16].load(src, 0).store(dst, to)
+            to += period
+            period *= 2
+        }
+        val again = out.as_view().slice(at + to - period, at + to - period + 288)
+        val rest = out.slice(at + to, at + to + 288)
+        var k = 0
+        while to + k < len and k <= 256 {
+            Simd[UInt8, 16].load(again, k).store(rest, k)
+            k += 16
+        }
+    }
+}
+
+-- Decodes while eight bytes of input and __FLATE_INFLATE_ROOM bytes of output are
+-- left, and about up to `stop`, once there are __FLATE_INFLATE_FAR bytes of output.
+-- Stops before a step it does not do: the end of the block, a code longer
+-- than the index.
+--
+-- One slice a turn holds every place a turn reads or writes, whatever the
+-- bytes of the table say, so its check, which is the condition of the loop,
+-- is the only one for the output.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_inflate_far(var z: __FlateInflater, input: Bytes, all: ViewMut[UInt8], stop: Int) {
+    var end = stop + __FLATE_INFLATE_ROOM
+    if end > all.len() { end = all.len() }
+    val out = all.slice(0, end)
+    val table = z.tables.view()
+    if table.len() != __FLATE_TABLES_LEN or out.len() < __FLATE_INFLATE_WINDOW or input.len() < 8 { return }
+    val last = UInt64(out.len() - __FLATE_INFLATE_WINDOW)
+    val in_last = UInt64(input.len() - 8)
+    var start = z.at - __FLATE_INFLATE_FAR
+    var pos = z.pos
+    var buf = z.buf
+    -- Only the low six bits of cnt count: a whole step is subtracted.
+    var cnt = UInt64(z.cnt)
+    var i = Int(buf & 4095)
+    var step = UInt64(table[i])
+    while UInt64(start) <= last and UInt64(pos) <= in_last {
+        val had = cnt & 63
+        val word = buf | Simd[UInt8, 8].load(input, pos).bitcast[Simd[UInt64, 1]]()[0] << had
+        pos += Int((63 - had) >> 3)
+        cnt |= 56
+        -- The step was looked up with the bits there were before.
+        if Hint.unlikely(had < 12) {
+            i = Int(word & 4095)
+            step = UInt64(table[i])
+        }
+        val win = out.slice(start, start + __FLATE_INFLATE_WINDOW)
+        if Hint.likely((step & 0x40) == 0) {
+            buf = word >> (step & 63)
+            cnt -= step
+            var e = __FLATE_ENTRIES_AT + i * 8
+            i = Int(buf & 4095)
+            step = UInt64(table[i])
+            var low = __flate_inflate_low(table, e)
+            -- (eight bytes: the copy and the steps after it write over the rest)
+            Simd[UInt64, 1].splat(low).bitcast[Simd[UInt8, 8]]().store(win, __FLATE_INFLATE_FAR)
+            -- Where the turn writes, counted from its start. (Read after the
+            -- store, so that the compiler loads each field and does not take
+            -- it out of `low`, which costs two instructions on x86-64.)
+            var to = Int(table[e + 5])
+            var from = __FLATE_INFLATE_FAR + to - __flate_inflate_reach_of(low, table[e + 4], word)
+            Simd[UInt8, 32].load(win.as_view(), from).store(win, __FLATE_INFLATE_FAR + to)
+            to += Int(table[e + 6])
+            if (step & 0x40) == 0 {
+                val bits = buf
+                buf = bits >> (step & 63)
+                cnt -= step
+                e = __FLATE_ENTRIES_AT + i * 8
+                i = Int(buf & 4095)
+                step = UInt64(table[i])
+                low = __flate_inflate_low(table, e)
+                Simd[UInt64, 1].splat(low).bitcast[Simd[UInt8, 8]]().store(win, __FLATE_INFLATE_FAR + to)
+                to += Int(table[e + 5])
+                from = __FLATE_INFLATE_FAR + to - __flate_inflate_reach_of(low, table[e + 4], bits)
+                Simd[UInt8, 32].load(win.as_view(), from).store(win, __FLATE_INFLATE_FAR + to)
+                to += Int(table[e + 6])
+            }
+            start += to
+            continue
+        }
+        buf = word
+        if Hint.unlikely((step & 0x80) != 0) { break }
+        val rest = word >> (step & 63)
+        val d = __flate_inflate_low(table, __FLATE_DISTS_AT + Int(rest & 1023) * 8)
+        if Hint.unlikely(((d >> 56) & 0x40) != 0) { break }
+        val len = __flate_inflate_reach(__flate_inflate_low(table, __FLATE_ENTRIES_AT + i * 8), word)
+        buf = rest >> ((d >> 56) & 63)
+        cnt -= (step & 63) + (d >> 56)
+        i = Int(buf & 4095)
+        step = UInt64(table[i])
+        __flate_inflate_copy(win, __FLATE_INFLATE_FAR, __flate_inflate_reach(d, rest), len)
+        start += len
+    }
+    z.at = start + __FLATE_INFLATE_FAR
+    z.pos = pos
+    z.cnt = Int(cnt & 63)
+    z.buf = buf & ((UInt64(1) << (cnt & 63)) - 1)
+}
+
+-- The same for the start of the output, one step a turn, with a check of
+-- every distance.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_inflate_near(var z: __FlateInflater, input: Bytes, out: ViewMut[UInt8]) {
+    val table = z.tables.view()
+    if table.len() != __FLATE_TABLES_LEN or out.len() < __FLATE_INFLATE_ROOM or input.len() < 8 { return }
+    val dst_last = out.len() - __FLATE_INFLATE_ROOM
+    var dst = z.at
+    var pos = z.pos
+    var buf = z.buf
+    var cnt = UInt64(z.cnt)
+    while dst < __FLATE_INFLATE_FAR and dst <= dst_last and pos <= input.len() - 8 {
+        val had = cnt & 63
+        val word = buf | Simd[UInt8, 8].load(input, pos).bitcast[Simd[UInt64, 1]]()[0] << had
+        pos += Int((63 - had) >> 3)
+        cnt |= 56
+        buf = word
+        val e = __flate_inflate_low(table, __FLATE_ENTRIES_AT + Int(word & 4095) * 8)
+        val step = e >> 56
+        if (step & 0x40) == 0 {
+            val near = out.slice(dst, dst + __FLATE_INFLATE_ROOM)
+            val lits = Int((e >> 40) & 255)
+            val from = dst + lits - __flate_inflate_reach(e, word)
+            if from < 0 { break }
+            Simd[UInt64, 1].splat(e).bitcast[Simd[UInt8, 8]]().store(near, 0)
+            Simd[UInt8, 32].load(out.as_view(), from).store(near, lits)
+            buf = word >> (step & 63)
+            cnt -= step
+            dst += lits + Int((e >> 48) & 255)
+            continue
+        }
+        if (step & 0x80) != 0 { break }
+        val rest = word >> (step & 63)
+        val d = __flate_inflate_low(table, __FLATE_DISTS_AT + Int(rest & 1023) * 8)
+        if ((d >> 56) & 0x40) != 0 { break }
+        val distance = __flate_inflate_reach(d, rest)
+        if distance > dst { break }
+        val len = __flate_inflate_reach(e, word)
+        buf = rest >> ((d >> 56) & 63)
+        cnt -= step + (d >> 56)
+        __flate_inflate_copy(out, dst, distance, len)
+        dst += len
+    }
+    z.at = dst
+    z.pos = pos
+    z.cnt = Int(cnt & 63)
+    z.buf = buf & ((UInt64(1) << (cnt & 63)) - 1)
+}
+
+-- ---- the zlib container ----------------------------------------------------
+
+-- Adler-32 of `data` after `sum`.
+--
+-- A run is 16 blocks of 64 bytes, taken as 32 pairs of bytes. Each pair's
+-- sum over the run, and the sum of what that sum was before each block, fit
+-- in 16 bits. The second half of the checksum counts a byte once for every
+-- byte from it to the end: 64 times for each block after its own, and by
+-- its place in the block.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_adler32(sum: Int, data: Bytes) -> Int {
+    var a = UInt64(sum & 65535)
+    var b = UInt64((sum >> 16) & 65535)
+    var i = 0
+    val n = data.len()
+    val places = Simd[UInt32, 16].iota() * 2
+    while n - i >= 1024 {
+        val run = data.slice(i, i + 1024)
+        -- The pairs are added as the numbers of 16 bits they are: first +
+        -- 256 * second. The sum of the seconds taken off that leaves the
+        -- sum of the firsts, right to 16 bits, which it fits in.
+        var words = Simd[UInt16, 32].splat(0)
+        var seconds = Simd[UInt16, 32].splat(0)
+        var words_before = Simd[UInt16, 32].splat(0)
+        var seconds_before = Simd[UInt16, 32].splat(0)
+        for k in range(16) {
+            val block = Simd[UInt8, 64].load(run, k * 64).bitcast[Simd[UInt16, 32]]()
+            words_before = words_before + words
+            seconds_before = seconds_before + seconds
+            words = words + block
+            seconds = seconds + (block >> 8)
+        }
+        val pairs = words - (seconds << 8) + seconds
+        val before = words_before - (seconds_before << 8) + seconds_before
+        -- Two halves of 16 lanes, each lane 32 bits.
+        val low = Simd[UInt32, 16].splat(65535)
+        val p = pairs.bitcast[Simd[UInt32, 16]]()
+        val p_even = p & low
+        val p_odd = p >> 16
+        val f = before.bitcast[Simd[UInt32, 16]]()
+        val w = seconds.bitcast[Simd[UInt32, 16]]()
+        val total = UInt64((p_even + p_odd).reduce_add())
+        val blocks = UInt64(((f & low) + (f >> 16)).reduce_add())
+        val placed = UInt64((p_even * (Simd[UInt32, 16].splat(64) - places * 2) + p_odd * (Simd[UInt32, 16].splat(62) - places * 2)).reduce_add())
+        val less = UInt64(((w & low) + (w >> 16)).reduce_add())
+        b = (b + a * 1024 + blocks * 64 + placed - less) % 65521
+        a = (a + total) % 65521
+        i += 1024
+    }
+    while i < n {
+        a += UInt64(data[i])
+        b += a
+        i += 1
+    }
+    return Int((b % 65521) << 16 | (a % 65521))
+}
+
+-- Decodes the zlib stream `input` into `out` from its start. The result is
+-- the length, or minus one of the INFLATE_ values.
+func __flate_read_zlib(var z: __FlateInflater, input: Bytes, out: ViewMut[UInt8]) -> Int {
+    if input.len() < 2 {
+        if input.len() == 1 and ((input[0] & 15) != 8 or input[0] > 0x7f) { return -__FLATE_INFLATE_NOT_ZLIB }
+        return -__FLATE_INFLATE_TRUNCATED
+    }
+    val head = Int(input[0]) << 8 | Int(input[1])
+    if (head & 0x0f00) != 0x0800 or head > 0x7fff or head % 31 != 0 { return -__FLATE_INFLATE_NOT_ZLIB }
+    if (head & 0x20) != 0 {
+        -- The dictionary's checksum follows.
+        if input.len() < 6 { return -__FLATE_INFLATE_TRUNCATED }
+        return -__FLATE_INFLATE_DICTIONARY
+    }
+    z.start(2)
+    val result = z.run(input, out)
+    if result != __FLATE_INFLATE_DONE { return -result }
+    val end = z.pos - (z.cnt >> 3)
+    if input.len() - end < 4 { return -__FLATE_INFLATE_TRUNCATED }
+    val want = Int(input[end]) << 24 | Int(input[end + 1]) << 16 | Int(input[end + 2]) << 8 | Int(input[end + 3])
+    if want != z.sum { return -__FLATE_INFLATE_BAD_SUM }
+    if input.len() - end > 4 { return -__FLATE_INFLATE_CORRUPT }
+    return z.at
+}
+
+-- Deflate in Iron. The input is planned in parts of 4 KiB:
+--
+--   1. Links. Each position gets one candidate: the last position whose next
+--      bytes hash alike, or the byte before it, which finds the runs.
+--   2. Prices. What each literal, length and distance costs in bits, from
+--      what the parts before used.
+--   3. The plan, from the end of the part to its start: the cheapest way from
+--      each position to the end is a literal, or a match and the way from
+--      where it ends. A match found at a position is carried to the positions
+--      before it for as long as the bytes there agree too, so one comparison
+--      of eight bytes a position finds nearly all of them.
+--   4. The steps of the plan become tokens, counted as they are written.
+--
+-- Neighbouring pieces of 1024 tokens are joined, the pair that saves most
+-- first, for as long as one code for both is cheaper than two. What is left
+-- are the blocks.
+--
+-- A token is 32 bits: how many bytes it stands for (9 bits), the literal or
+-- distance - 1 (15), and 0 or the symbol of the distance + 1 (5).
+--
+-- A price is 64 bits: bits times 256 from bit 32 on, and below them the
+-- token's fields that go with it. So the sum of the prices of a step ends in
+-- its token, and the least of two sums brings its own.
+
+val __FLATE_DEFLATE_PART = 4096
+val __FLATE_DEFLATE_COVER = 8            -- the most literals a step holds before its match
+val __FLATE_DEFLATE_WINDOW = 32768
+val __FLATE_DEFLATE_PIECE = 1024         -- tokens between two marks
+val __FLATE_DEFLATE_MARKS = 64
+val __FLATE_DEFLATE_TOKENS = 73728       -- the pieces and two parts
+-- Symbols of both alphabets in one array: 0-285 literals, end and lengths,
+-- 288-317 distances. Slot 319 takes what a literal has no distance for.
+val __FLATE_DEFLATE_SYMBOLS = 320
+val __FLATE_DEFLATE_DIST_AT = 288
+-- Where things are in `__FlateDeflater.costs`.
+val __FLATE_COST_AT = 0                  -- the way from a position to the end, at the position + 1
+val __FLATE_LIT_PRICE_AT = 4672
+val __FLATE_LEN_PRICE_AT = 4928          -- of a length, at the length + 1
+val __FLATE_DIST_PRICE_AT = 5448         -- by __flate_dist_slot
+val __FLATE_COSTS_LEN = 5960
+val __FLATE_PLAN_BEFORE = 32776          -- how far before a part the planning reads
+val __FLATE_COST_ONLY: UInt64 = 0xffffffff00000000
+val __FLATE_TOKEN_ONLY: UInt64 = 0xffffffff
+
+-- 256 * log2(v), by the exponent of a float and a parabola through its
+-- mantissa; 0 for 0.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_log256(v: UInt32) -> UInt32 {
+    val bits = Float32(Int32(v | 1)).to_bits()
+    val line = (bits >> 15) - 32512
+    val part = line & 255
+    return line + ((part * (256 - part) * 88) >> 16)
+}
+
+func __flate_sum32(v: View[UInt32]) -> UInt32 {
+    var sum: UInt32 = 0
+    for x in v { sum = sum + x }
+    return sum
+}
+
+object __FlateDeflater {
+    -- The output.
+    var at: Int
+    var acc: UInt64
+    var cnt: Int                 -- bits of acc that wait, below 8
+
+    var depth: Int               -- older candidates tried for a long match
+    var head_mask: Int           -- of the hashes in use, fewer for short data
+    var linked: Int              -- positions before this are in the links
+    var dear: Bool               -- the literals take many bits
+
+    var tokens: Int              -- waiting
+    var marks: Int
+    var mark_token: [Int]
+    var mark_from: [Int]
+    var mark_seen: [UInt32]      -- `seen` at each mark
+    var seen: [UInt32]           -- counts since the start
+    var learned: [UInt32]        -- `seen` at the last part
+    var lately: [UInt32]         -- weighted: the prices' source
+
+    -- Prices, and the cost of the way from each position of the part with the
+    -- step it begins with. In one list, so that the planning loop has one
+    -- place to count from. The costs and the lengths begin one before 0: a
+    -- length of 0 is priced like the others, and with it the length that is
+    -- one less.
+    var costs: [UInt64]
+    var step: [UInt32]
+    var back: [UInt16]
+    var sym: [UInt8]
+    var token: [UInt32]
+    var link: [UInt16]           -- by position: the one before that hashes alike
+    var head: [UInt16]           -- by hash: the last position
+
+    var symbol: [UInt16]         -- of a literal, and of a length + 256
+    var dist_part: [UInt32]      -- by __flate_dist_slot: the symbol, and from bit 16 on the bits of the distance after it
+    var quick: Bool              -- level 1: its __flate_search and its tokens
+    var recent: [UInt32]         -- by hash: the last position, added to what it hashes
+    var near_sym: [UInt8]        -- by __flate_near_slot
+
+    -- For a block's codes.
+    var lens: [UInt8]            -- of both alphabets, as in the counts
+    var small_lens: [UInt8]
+    var small_codes: [UInt32]
+    var codes: [UInt32]
+    var run: [Int]               -- the lengths, run-length coded: symbol | extra << 5
+    var runs: Int
+    var lits: Int
+    var dists: Int
+    var smalls: Int
+    var count: [UInt32]
+    var sorted: [UInt64]
+    var other: [UInt64]
+    var low: [UInt32]
+
+    init() {
+        self.at = 0
+        self.acc = 0
+        self.cnt = 0
+        self.depth = 0
+        self.head_mask = 131071
+        self.linked = 0
+        self.dear = true
+        self.tokens = 0
+        self.marks = 0
+        self.mark_token = fill(__FLATE_DEFLATE_MARKS + 1, 0)
+        self.mark_from = fill(__FLATE_DEFLATE_MARKS + 1, 0)
+        self.mark_seen = fill((__FLATE_DEFLATE_MARKS + 1) * __FLATE_DEFLATE_SYMBOLS, UInt32(0))
+        self.seen = fill(512, UInt32(0))
+        self.learned = fill(__FLATE_DEFLATE_SYMBOLS, UInt32(0))
+        self.lately = fill(__FLATE_DEFLATE_SYMBOLS, UInt32(0))
+        self.costs = fill(__FLATE_COSTS_LEN, UInt64(0))
+        self.step = fill(__FLATE_DEFLATE_PART, UInt32(0))
+        self.back = fill(__FLATE_DEFLATE_PART, UInt16(0))
+        self.sym = fill(__FLATE_DEFLATE_PART, UInt8(0))
+        self.token = fill(__FLATE_DEFLATE_TOKENS, UInt32(0))
+        self.link = fill(65536, UInt16(0))
+        self.head = fill(131072, UInt16(0))
+        self.symbol = fill(1024, UInt16(0))
+        for i in range(256) { self.symbol[i] = UInt16(i) }
+        self.dist_part = fill(512, UInt32(0))
+        self.quick = false
+        self.recent = fill(65536, UInt32(0))
+        self.near_sym = fill(256, UInt8(0))
+        self.lens = fill(__FLATE_DEFLATE_SYMBOLS, UInt8(0))
+        self.small_lens = fill(19, UInt8(0))
+        self.small_codes = fill(19, UInt32(0))
+        self.codes = fill(__FLATE_DEFLATE_SYMBOLS, UInt32(0))
+        self.run = fill(320, 0)
+        self.runs = 0
+        self.lits = 0
+        self.dists = 0
+        self.smalls = 0
+        self.count = fill(__FLATE_DEFLATE_SYMBOLS, UInt32(0))
+        self.sorted = fill(288, UInt64(0))
+        self.other = fill(288, UInt64(0))
+        self.low = fill(1024, UInt32(0))
+        for s in range(29) {
+            for x in range(1 << __FLATE_LEN_EXTRA[s]) {
+                if __FLATE_LEN_BASE[s] + x <= 258 { self.symbol[256 + __FLATE_LEN_BASE[s] + x] = UInt16(257 + s) }
+            }
+        }
+        for s in range(30) {
+            val first = __FLATE_DIST_BASE[s] - 1
+            for x in range(1 << __FLATE_DIST_EXTRA[s]) {
+                self.dist_part[__flate_dist_slot(first + x)] = UInt32((s | ((1 << __FLATE_DIST_EXTRA[s]) - 1) << 16) & 0xffffffff)
+                self.near_sym[Int(__flate_near_slot(first + x))] = UInt8(s)
+            }
+        }
+    }
+
+    func start(level: Int, len: Int) {
+        self.at = 0
+        self.acc = 0
+        self.cnt = 0
+        self.depth = 0
+        self.quick = level < 2
+        if level == 7 { self.depth = 4 }
+        if level == 8 { self.depth = 16 }
+        if level >= 9 { self.depth = 64 }
+        var bits = 10
+        while bits < 17 and (1 << bits) < len { bits += 1 }
+        self.head_mask = (1 << bits) - 1
+        self.linked = 0
+        self.dear = true
+        self.tokens = 0
+        self.marks = 0
+        self.seen.view_mut().fill(0)
+        self.learned.view_mut().fill(0)
+        self.lately.view_mut().fill(0)
+        self.costs.view_mut().fill(0)
+        self.head.view_mut().slice(0, 1 << bits).fill(0)
+    }
+
+    -- ---- output --------------------------------------------------------
+
+    -- At most 56 bits.
+    //iron:inline
+    func put(out: ViewMut[UInt8], value: UInt64, n: Int) {
+        self.acc |= value << (UInt64(self.cnt) & 63)
+        self.cnt += n
+        __flate_store_u64(out, self.at, self.acc)
+        self.at += self.cnt >> 3
+        self.acc >>= UInt64(self.cnt) & 56
+        self.cnt &= 7
+    }
+
+    -- Bytes as stored blocks.
+    func put_stored(out: ViewMut[UInt8], data: Bytes, last: Bool) {
+        var from = 0
+        while true {
+            var n = data.len() - from
+            if n > 65535 { n = 65535 }
+            var end: UInt64 = 0
+            if last and from + n == data.len() { end = 1 }
+            self.put(out, end, 3)
+            if self.cnt > 0 { self.put(out, 0, 8 - self.cnt) }
+            self.put(out, UInt64(n | (n ^ 0xffff) << 16), 32)
+            out.slice(self.at, self.at + n).copy_from(data.slice(from, from + n))
+            self.at += n
+            from += n
+            if from >= data.len() { break }
+        }
+    }
+
+    -- ---- codes ---------------------------------------------------------
+
+    -- The lengths of both codes as symbols and repeat counts.
+    func run_lengths(all: Bytes, small: ViewMut[UInt32]) {
+        var runs = 0
+        var i = 0
+        while i < all.len() {
+            val v = Int(all[i] & 15)
+            var same = 1
+            while i + same < all.len() and all[i + same] == all[i] { same += 1 }
+            i += same
+            if v > 0 {
+                self.run[runs] = v
+                runs += 1
+                small[v] += 1
+                same -= 1
+            }
+            while same >= 3 {
+                var most = 6
+                var s = 16
+                if v == 0 {
+                    most = 10
+                    s = 17
+                    if same > 10 {
+                        most = 138
+                        s = 18
+                    }
+                }
+                var take = same
+                if take > most { take = most }
+                var base = 3
+                if s == 18 { base = 11 }
+                self.run[runs] = s | (take - base) << 5
+                runs += 1
+                small[s] += 1
+                same -= take
+            }
+            while same > 0 {
+                self.run[runs] = v
+                runs += 1
+                small[v] += 1
+                same -= 1
+            }
+        }
+        self.runs = runs
+    }
+
+    -- The codes of a block with `count`; the bits of its header.
+    func make_book() -> Int {
+        self.lens.view_mut().fill(0)
+        __flate_huffman(self.sorted, self.other, self.count.view().slice(0, 286), 15, self.lens.view_mut().slice(0, 286))
+        __flate_huffman(self.sorted, self.other, self.count.view().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + 30), 15,
+                self.lens.view_mut().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + 30))
+        self.lits = 286
+        while self.lits > 257 and self.lens[self.lits - 1] == 0 { self.lits -= 1 }
+        self.dists = 30
+        while self.dists > 1 and self.lens[__FLATE_DEFLATE_DIST_AT + self.dists - 1] == 0 { self.dists -= 1 }
+        var all = fill(self.lits + self.dists, UInt8(0))
+        all.view_mut().slice(0, self.lits).copy_from(self.lens.view().slice(0, self.lits))
+        all.view_mut().slice(self.lits, self.lits + self.dists).copy_from(self.lens.view().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + self.dists))
+        var small = fill(19, UInt32(0))
+        self.run_lengths(all, small.view_mut())
+        __flate_huffman(self.sorted, self.other, small, 7, self.small_lens.view_mut())
+        __flate_make_codes(self.small_lens, self.small_codes.view_mut())
+        self.smalls = 19
+        while self.smalls > 4 and self.small_lens[__FLATE_CODE_ORDER[self.smalls - 1]] == 0 { self.smalls -= 1 }
+        var bits = 17 + 3 * self.smalls + 2 * Int(small[16]) + 3 * Int(small[17]) + 7 * Int(small[18])
+        for i in range(19) { bits += Int(small[i]) * Int(self.small_lens[i]) }
+        return bits
+    }
+
+    -- Writes the tokens with the codes of `lens`, and the end of the block.
+    func put_tokens(out: ViewMut[UInt8], from: Int, n: Int) {
+        __flate_make_codes(self.lens.view().slice(0, 288), self.codes.view_mut().slice(0, 288))
+        __flate_make_codes(self.lens.view().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + 30), self.codes.view_mut().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + 30))
+        -- A literal, or a length with its extra bits: the bits, and from
+        -- bit 24 on how many. The distance likewise; it also has the bits of
+        -- the code alone (16), the first distance less one (32) and a mask
+        -- for the distance (48).
+        for i in range(256) { self.low[i] = self.codes[i] | UInt32(self.lens[i]) << 24 }
+        for k in range(256) {
+            val len = 3 + k
+            val s = Int(self.symbol[256 + len])
+            val extra = __FLATE_LEN_EXTRA[s - 257]
+            val code_len = UInt32(self.lens[s])
+            self.low[256 + len] = self.codes[s] | UInt32((len - __FLATE_LEN_BASE[s - 257]) & 255) << code_len | (code_len + UInt32(extra & 15)) << 24
+        }
+        var far: [UInt64; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for s in range(30) {
+            val code_len = UInt64(self.lens[__FLATE_DEFLATE_DIST_AT + s])
+            far[s + 1] = UInt64(self.codes[__FLATE_DEFLATE_DIST_AT + s]) | code_len << 16 |
+                         (code_len + UInt64(__FLATE_DIST_EXTRA[s])) << 24 | UInt64(__FLATE_DIST_BASE[s] - 1) << 32 | (UInt64(32767) << 48)
+        }
+        var acc = self.acc
+        var cnt = UInt64(self.cnt)
+        var at = self.at
+        if self.quick {
+            -- By the fields of its tokens: the lengths from 3 on, and a
+            -- distance or a second literal.
+            for k in range(256) { self.low[256 + k] = self.low[259 + k] }
+            var second = fill(512, UInt32(0))
+            for s in range(30) { second[s] = UInt32(far[s + 1] & 0xffffffff) }
+            for k in range(256) { second[256 + k] = (self.low[k] & 0xffff) | (self.low[k] >> 24) << 16 | (self.low[k] >> 24) << 24 }
+            __flate_spell_quick(self.low, second, self.token.view().slice(from, from + n), out, acc, cnt, at)
+        } else {
+            __flate_spell_tokens(self.low, far, self.token.view().slice(from, from + n), out, acc, cnt, at)
+        }
+        self.acc = acc
+        self.cnt = Int(cnt)
+        self.at = at
+        self.put(out, UInt64(self.codes[256]), Int(self.lens[256]))
+    }
+
+    -- One block: the tokens in the codes that suit them or the fixed codes,
+    -- or the bytes themselves, whichever is shortest.
+    func put_block(out: ViewMut[UInt8], bytes: Bytes, from: Int, n: Int, last: Bool) {
+        self.count[256] = 1
+        val bits = self.make_book() + __flate_body_bits(self.lens, self.count)
+        var fixed = fill(__FLATE_DEFLATE_SYMBOLS, UInt8(8))
+        fixed.view_mut().slice(144, 256).fill(9)
+        fixed.view_mut().slice(256, 280).fill(7)
+        fixed.view_mut().slice(288, 320).fill(5)
+        val fixed_bits = 3 + __flate_body_bits(fixed, self.count)
+        val stored = 8 * bytes.len() + 40 * (bytes.len() / 65535 + 1)
+        var end: UInt64 = 0
+        if last { end = 1 }
+        if stored <= bits and stored <= fixed_bits {
+            self.put_stored(out, bytes, last)
+            return
+        }
+        if fixed_bits <= bits {
+            self.put(out, end | 2, 3)
+            self.lens.view_mut().copy_from(fixed)
+            self.put_tokens(out, from, n)
+            return
+        }
+        self.put(out, end | UInt64(4 | (self.lits - 257) << 3 | (self.dists - 1) << 8 | (self.smalls - 4) << 13), 17)
+        for i in range(self.smalls) { self.put(out, UInt64(self.small_lens[__FLATE_CODE_ORDER[i]]), 3) }
+        for i in range(self.runs) {
+            val s = self.run[i] & 31
+            val len = Int(self.small_lens[s])
+            var extra = 0
+            if s == 16 { extra = 2 }
+            if s == 17 { extra = 3 }
+            if s == 18 { extra = 7 }
+            self.put(out, UInt64(self.small_codes[s]) | UInt64(self.run[i] >> 5) << UInt64(len & 63), len + extra)
+        }
+        self.put_tokens(out, from, n)
+    }
+
+    -- ---- where blocks end ----------------------------------------------
+
+    func mark(at: Int) {
+        val m = self.marks
+        self.marks += 1
+        self.mark_token[m] = self.tokens
+        self.mark_from[m] = at
+        self.mark_seen.view_mut().slice(m * __FLATE_DEFLATE_SYMBOLS, (m + 1) * __FLATE_DEFLATE_SYMBOLS).copy_from(self.seen.view().slice(0, __FLATE_DEFLATE_SYMBOLS))
+        -- What the literals counted there means nothing.
+        self.mark_seen[(m + 1) * __FLATE_DEFLATE_SYMBOLS - 1] = 0
+    }
+
+    -- Writes the blocks of the tokens that wait, which reach the input up to
+    -- `at`. The last block of them stays, to be joined with what follows,
+    -- unless the input ends here.
+    func put_blocks(out: ViewMut[UInt8], data: Bytes, at: Int, last: Bool) {
+        if self.tokens > self.mark_token[self.marks - 1] or self.marks == 1 {
+            if self.marks > __FLATE_DEFLATE_MARKS { self.marks -= 1 }   -- the last piece is a longer one
+            self.mark(at)
+        }
+        val end = self.marks - 1
+        var next = fill(end + 1, 0)
+        var alone = fill(end + 1, 0)
+        var joined = fill(end + 1, 0)
+        for m in range(end) {
+            next[m] = m + 1
+            alone[m] = __flate_mark_price(self.mark_seen, m, m + 1)
+            if m + 2 <= end { joined[m] = __flate_mark_price(self.mark_seen, m, m + 2) }
+        }
+        while true {
+            var best = end
+            var before_best = end
+            var before = end
+            var gain = -1
+            var m = 0
+            while next[m] < end {
+                val g = alone[m] + alone[next[m]] - joined[m]
+                if g > gain {
+                    gain = g
+                    best = m
+                    before_best = before
+                }
+                before = m
+                m = next[m]
+            }
+            if best == end { break }
+            next[best] = next[next[best]]
+            alone[best] = joined[best]
+            if next[best] < end { joined[best] = __flate_mark_price(self.mark_seen, best, next[next[best]]) }
+            if before_best < end { joined[before_best] = __flate_mark_price(self.mark_seen, before_best, next[best]) }
+        }
+        var m = 0
+        -- The last block goes out too where the tokens need the room.
+        while m < end and (last or next[m] < end or m == 0 or self.tokens - self.mark_token[m] > __FLATE_DEFLATE_TOKENS - 2 * __FLATE_DEFLATE_PART) {
+            val to = next[m]
+            for i in range(__FLATE_DEFLATE_SYMBOLS) {
+                self.count[i] = self.mark_seen[to * __FLATE_DEFLATE_SYMBOLS + i] - self.mark_seen[m * __FLATE_DEFLATE_SYMBOLS + i]
+            }
+            self.put_block(out, data.slice(self.mark_from[m], self.mark_from[to]), self.mark_token[m],
+                           self.mark_token[to] - self.mark_token[m], last and to == end)
+            m = to
+        }
+        if last { return }
+        val done = self.mark_token[m]
+        self.token.view_mut().slice(0, self.tokens - done).copy_from(self.token.view().slice(done, self.tokens))
+        self.tokens -= done
+        for k in range(end - m + 1) {
+            self.mark_token[k] = self.mark_token[m + k] - done
+            self.mark_from[k] = self.mark_from[m + k]
+            if m > 0 {
+                self.mark_seen.view_mut().slice(k * __FLATE_DEFLATE_SYMBOLS, (k + 1) * __FLATE_DEFLATE_SYMBOLS).copy_from(
+                    self.mark_seen.view().slice((m + k) * __FLATE_DEFLATE_SYMBOLS, (m + k + 1) * __FLATE_DEFLATE_SYMBOLS))
+            }
+        }
+        self.marks = end - m + 1
+    }
+
+    -- ---- prices --------------------------------------------------------
+
+    -- First prices: the literals as the first part has them, lengths and
+    -- distances as they usually are.
+    func learn_first(data: Bytes) {
+        for b in data { self.lately[Int(b)] += 2 }
+        for i in range(29) { self.lately[257 + i] = UInt32(((data.len() + 1024) / (3 * i + 3)) & 0xffff) }
+        for i in range(30) { self.lately[__FLATE_DEFLATE_DIST_AT + i] = UInt32(i + 10) }
+    }
+
+    func make_prices() {
+        __flate_price_literals(self.lately.view().slice(0, 256), __flate_log256(__flate_sum32(self.lately.view().slice(0, 286))), self.costs.view_mut().slice(__FLATE_LIT_PRICE_AT, __FLATE_LIT_PRICE_AT + 256))
+        var all = __flate_log256(__flate_sum32(self.lately.view().slice(0, 286)))
+        for s in range(29) {
+            val base = __FLATE_LEN_BASE[s]
+            val price = __flate_bits_price(all, self.lately[257 + s]) + (UInt64(__FLATE_LEN_EXTRA[s]) << 40)
+            for x in range(1 << __FLATE_LEN_EXTRA[s]) {
+                if base + x <= 258 { self.costs[__FLATE_LEN_PRICE_AT + 1 + base + x] = price | UInt64(base + x) }
+            }
+        }
+        -- No match is this short.
+        for i in range(4) { self.costs[__FLATE_LEN_PRICE_AT + i] = 0x1000000000000000 }
+        all = __flate_log256(__flate_sum32(self.lately.view().slice(__FLATE_DEFLATE_DIST_AT, __FLATE_DEFLATE_DIST_AT + 30)))
+        var dist: [UInt64; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for s in range(30) {
+            dist[s] = (__flate_bits_price(all, self.lately[__FLATE_DEFLATE_DIST_AT + s]) + (UInt64(__FLATE_DIST_EXTRA[s]) << 40)) | UInt64(s + 1) << 24
+        }
+        -- A step holds 32767 less the distance: what adding it makes too much
+        -- is taken off here.
+        for i in range(256) { self.costs[__FLATE_DIST_PRICE_AT + i] = dist[Int(self.near_sym[i] & 31)] + (UInt64(32767) << 9) }
+    }
+
+    -- ---- links ---------------------------------------------------------
+
+    -- Links the positions up to `to`; eight bytes are read at each.
+    func link_to(data: Bytes, to: Int) {
+        if self.linked < to {
+            __flate_link_all(data, self.linked, to, __flate_link_factor(self.dear), UInt64(self.head_mask), self.head.view_mut(), self.link.view_mut())
+            self.linked = to
+        }
+    }
+}
+
+-- Whether a literal takes more than about six and a half bits. Then a match
+-- of three bytes pays, and the links are made by three bytes.
+func __flate_literals_dear(lately: View[UInt32], dear: Bool) -> Bool {
+    val all = __flate_sum32(lately)
+    if all <= 8192 { return false }
+    var less: UInt32 = 0
+    for c in lately { less = less + c * __flate_log256(c) }
+    var limit: UInt32 = 1664
+    if dear { limit = 1600 }
+    return all * __flate_log256(all) - less > all * limit
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_link_factor(dear: Bool) -> UInt64 {
+    val golden: UInt64 = 0x9E3779B185EBCA87
+    if dear { return golden << 40 }
+    return golden << 24
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_dist_slot(back: Int) -> Int {
+    if back < 256 { return back }
+    return 256 + (back >> 7)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_store_u64(out: ViewMut[UInt8], at: Int, v: UInt64) {
+    Simd[UInt64, 1].splat(v).bitcast[Simd[UInt8, 8]]().store(out, at)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_load_u64(data: Bytes, at: Int) -> UInt64 {
+    return Simd[UInt8, 8].load(data, at).bitcast[Simd[UInt64, 1]]()[0]
+}
+
+-- Code lengths of at most `limit` bits for the counts. A lone symbol gets a
+-- second one beside it: some decoders refuse a code of one symbol.
+func __flate_huffman(var sorted: [UInt64], var other: [UInt64], count: View[UInt32], limit: Int, lens: ViewMut[UInt8]) {
+    var used = 0
+    var most: UInt32 = 0
+    lens.fill(0)
+    for i in range(count.len()) {
+        if count[i] > 0 {
+            sorted[used] = UInt64(count[i]) << 16 | UInt64(i)
+            used += 1
+            if count[i] > most { most = count[i] }
+        }
+    }
+    if used < 2 {
+        var only = 0
+        if used == 1 { only = Int(sorted[0] & 0xffff) }
+        lens[only] = 1
+        if only > 0 { lens[0] = 1 } else { lens[1] = 1 }
+        return
+    }
+    if used < 24 {
+        for k in range(used - 1) {
+            val v = sorted[k + 1]
+            var j = k + 1
+            while j > 0 and sorted[j - 1] > v {
+                sorted[j] = sorted[j - 1]
+                j -= 1
+            }
+            sorted[j] = v
+        }
+    } else {
+        var shift: UInt64 = 16
+        while shift < 48 and (UInt64(most) << 16) >> shift != 0 {
+            __flate_radix_pass(sorted.view().slice(0, used), other.view_mut().slice(0, used), shift)
+            __flate_radix_pass(other.view().slice(0, used), sorted.view_mut().slice(0, used), shift + 8)
+            shift += 16
+        }
+    }
+    __flate_huffman_lens(sorted.view().slice(0, used), limit, lens)
+}
+
+func __flate_radix_pass(a: View[UInt64], b: ViewMut[UInt64], shift: UInt64) {
+    var at = fill(256, 0)
+    for v in a { at[Int((v >> (shift & 63)) & 255)] += 1 }
+    var sum = 0
+    for i in range(256) {
+        val c = at[i]
+        at[i] = sum
+        sum += c
+    }
+    for v in a {
+        val k = Int((v >> (shift & 63)) & 255)
+        b[at[k]] = v
+        at[k] += 1
+    }
+}
+
+-- Lengths from the sorted `count << 16 | symbol`, two or more.
+func __flate_huffman_lens(sorted: View[UInt64], limit: Int, lens: ViewMut[UInt8]) {
+    val used = sorted.len()
+    -- Two queues, both in order: the leaves and the nodes made of them.
+    var node = fill(288, UInt64(0))
+    var leaf_up = fill(288, 0)
+    var node_up = fill(288, 0)
+    var leaf = 0
+    var first = 0
+    for made in range(used - 1) {
+        var sum: UInt64 = 0
+        for pick in range(2) {
+            if leaf < used and (first == made or sorted[leaf] >> 16 <= node[first]) {
+                sum += sorted[leaf] >> 16
+                leaf_up[leaf] = made
+                leaf += 1
+            } else {
+                sum += node[first]
+                node_up[first] = made
+                first += 1
+            }
+        }
+        node[made] = sum
+    }
+    -- Depths, from the root down; then how many leaves lie at each.
+    var at_depth = fill(17, 0)
+    var depth = fill(288, 0)
+    var i = used - 2
+    while i > 0 {
+        i -= 1
+        depth[i] = depth[node_up[i]] + 1
+    }
+    for k in range(used) {
+        var d = depth[leaf_up[k]] + 1
+        if d > limit { d = limit }
+        at_depth[d] += 1
+    }
+    -- Leaves moved up to the limit take more code space than there is: pairs
+    -- of the longest codes go below a shorter one until it fits.
+    var space = 0
+    for k in range(limit) { space += at_depth[k + 1] << (limit - k - 1) }
+    while space > 1 << limit {
+        var d = limit - 1
+        while at_depth[d] == 0 { d -= 1 }
+        at_depth[d] -= 1
+        at_depth[d + 1] += 2
+        at_depth[limit] -= 1
+        space -= 1
+    }
+    -- The rarest symbols get the longest codes.
+    var at = 0
+    var d = limit
+    while d > 0 {
+        for k in range(at_depth[d]) {
+            lens[Int(sorted[at] & 0xffff)] = UInt8(d & 15)
+            at += 1
+        }
+        d -= 1
+    }
+}
+
+-- The canonical codes, as they lie in the output.
+func __flate_make_codes(lens: Bytes, codes: ViewMut[UInt32]) {
+    var count: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    var next: [Int; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for l in lens { count[Int(l & 15)] += 1 }
+    var code = 0
+    count[0] = 0
+    for k in range(15) {
+        code = (code + count[k]) << 1
+        next[k + 1] = code
+    }
+    for i in range(lens.len()) {
+        val l = Int(lens[i] & 15)
+        codes[i] = 0
+        if l > 0 {
+            codes[i] = (__flate_reverse15(UInt32(next[l] & 32767)) >> UInt32(15 - l & 15)) & 32767
+            next[l] += 1
+        }
+    }
+}
+
+-- Bits of the symbols, with their extra bits.
+func __flate_body_bits(lens: Bytes, count: View[UInt32]) -> Int {
+    var bits = 0
+    for i in range(257) { bits += Int(count[i]) * Int(lens[i]) }
+    for i in range(29) { bits += Int(count[257 + i]) * (Int(lens[257 + i]) + __FLATE_LEN_EXTRA[i]) }
+    for i in range(30) { bits += Int(count[__FLATE_DEFLATE_DIST_AT + i]) * (Int(lens[__FLATE_DEFLATE_DIST_AT + i]) + __FLATE_DIST_EXTRA[i]) }
+    return bits
+}
+
+-- About what the symbols between two marks take as one block, in bits times
+-- 256: their __flate_entropy, and the code itself.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_piece_price(a: View[UInt32], b: View[UInt32]) -> Int {
+    return __flate_entropy(a.slice(0, 288), b.slice(0, 288)) + __flate_entropy(a.slice(288, 320), b.slice(288, 320)) + 38400
+}
+
+//iron:inline
+func __flate_mark_price(seen: View[UInt32], from: Int, to: Int) -> Int {
+    return __flate_piece_price(seen.slice(from * __FLATE_DEFLATE_SYMBOLS, (from + 1) * __FLATE_DEFLATE_SYMBOLS), seen.slice(to * __FLATE_DEFLATE_SYMBOLS, (to + 1) * __FLATE_DEFLATE_SYMBOLS))
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_entropy(a: View[UInt32], b: View[UInt32]) -> Int {
+    var all = Simd[UInt32, 16].splat(0)
+    var less = Simd[UInt32, 16].splat(0)
+    var kinds = Simd[UInt32, 16].splat(0)
+    val one = Simd[UInt32, 16].splat(1)
+    var i = 0
+    while i + 16 <= a.len() and i + 16 <= b.len() {
+        val c = Simd[UInt32, 16].load(b, i) - Simd[UInt32, 16].load(a, i)
+        all = all + c
+        -- __flate_log256 of each count.
+        val bits = (c | 1).bitcast[Simd[Int32, 16]]().convert[Simd[Float32, 16]]().bitcast[Simd[UInt32, 16]]()
+        val line = (bits >> 15) - 32512
+        val part = line & 255
+        less = less + c * (line + ((part * (Simd[UInt32, 16].splat(256) - part) * 88) >> 16))
+        kinds = kinds + c.min(one)
+        i += 16
+    }
+    val total = all.reduce_add()
+    -- A symbol in the code takes about three and a half bits there.
+    return Int(total * __flate_log256(total) - less.reduce_add() + kinds.reduce_add() * 870)
+}
+
+//iron:inline
+func __flate_bits_price(all: UInt32, count: UInt32) -> UInt64 {
+    var bits = Int(all) - Int(__flate_log256(count))
+    if bits < 256 { bits = 256 }
+    if bits > 3328 { bits = 3328 }
+    return UInt64(bits) << 32
+}
+
+//iron:noinline
+func __flate_price_literals(lately: View[UInt32], all: UInt32, price: ViewMut[UInt64]) {
+    if lately.len() != 256 or price.len() != 256 { return }
+    for i in range(256) { price[i] = __flate_bits_price(all, lately[i]) | UInt64(1 | i << 9) }
+}
+
+//iron:noinline
+func __flate_learn(seen: View[UInt32], learned: ViewMut[UInt32], lately: ViewMut[UInt32]) {
+    if seen.len() != 320 or learned.len() != 320 or lately.len() != 320 { return }
+    for i in range(320) {
+        val fresh = seen[i] - learned[i]
+        learned[i] = seen[i]
+        lately[i] = (((lately[i] * 3) >> 2) + (fresh << 3)) | 1
+    }
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_link_all(data: Bytes, from: Int, to: Int, factor: UInt64, mask: UInt64, head: ViewMut[UInt16], link: ViewMut[UInt16]) {
+    if link.len() != 65536 or head.len() != 131072 or from < 0 or data.len() < 8 { return }
+    var i = from
+    while i < to {
+        val h = Int(((__flate_load_u64(data, i) * factor) >> 47) & mask)
+        link[i & 65535] = head[h]
+        head[h] = UInt16(i & 65535)
+        i += 1
+    }
+}
+
+-- The candidates of the part. One that is no distance (none, or older than
+-- the window) becomes the byte before.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_lay_out(link: View[UInt16], before: UInt16, ahead: ViewMut[UInt16], sym: ViewMut[UInt8]) {
+    val n = link.len()
+    if ahead.len() != n or sym.len() != n { return }
+    var i = 0
+    var at = Simd[UInt16, 16].iota() + Simd[UInt16, 16].splat(before)
+    while i + 16 <= n {
+        var b = at - Simd[UInt16, 16].load(link, i)
+        b = (b < 32768).select(b, Simd[UInt16, 16].splat(0))
+        val far = Simd[UInt16, 16].splat(32767) - b
+        far.store(ahead, i)
+        val near = b < 64
+        val middle = b < 2048
+        near.select(b, middle.select((b >> 5) + 64, (b >> 8) + 128)).convert[Simd[UInt8, 16]]().store(sym, i)
+        at = at + 16
+        i += 16
+    }
+    while i < n {
+        var b = before + UInt16(i & 65535) - link[i]
+        if b >= 32768 { b = 0 }
+        ahead[i] = 32767 - b
+        sym[i] = __flate_near_slot(Int(b))
+        i += 1
+    }
+}
+
+-- All distances of a slot have the same code, and a slot fits in a byte.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_near_slot(back: Int) -> UInt8 {
+    if back < 64 { return UInt8(back & 63) }
+    if back < 2048 { return UInt8((back >> 5) + 64 & 127) }
+    return UInt8((back >> 8) + 128 & 255)
+}
+
+-- How many bytes at a and b agree, from `n` on, up to `most`. b < a.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_match_len(data: Bytes, a: Int, b: Int, start: Int, most: Int) -> Int {
+    var n = start
+    while n + 8 <= most {
+        val diff = __flate_load_u64(data, a + n) ^ __flate_load_u64(data, b + n)
+        if diff != 0 { return n + (diff.trailing_zeros() >> 3) }
+        n += 8
+    }
+    while n < most and data[a + n] == data[b + n] { n += 1 }
+    return n
+}
+
+-- A match of eight bytes or more at `pos`, `back` + 1 away: its real length,
+-- how far it goes on before `pos` (at most `reach`), and the best distance
+-- less one, as length | before << 16 | back << 32.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_measure(data: Bytes, link: View[UInt16], depth: Int, pos: Int, most: Int, reach: Int, back: Int) -> Int {
+    var best = back
+    var len = __flate_match_len(data, pos, pos - best - 1, 8, most)
+    var at = pos
+    var last = 0
+    var left = depth
+    while left > 0 and len < most {
+        at = Int(link[at & 65535])
+        val b = (pos - 1 - at) & 65535
+        if b < last or b >= __FLATE_DEFLATE_WINDOW or b >= pos { break }
+        last = b + 1
+        val there = pos - b - 1
+        if data[there + len] == data[pos + len] and __flate_load_u64(data, there + len - 7) == __flate_load_u64(data, pos + len - 7) {
+            val n = __flate_match_len(data, pos, there, 0, most)
+            if n > len {
+                len = n
+                best = b
+            }
+        }
+        left -= 1
+    }
+    val there = pos - best - 1
+    var limit = reach
+    if limit > there { limit = there }
+    var n = 0
+    while n + 8 <= limit {
+        val diff = __flate_load_u64(data, pos - n - 8) ^ __flate_load_u64(data, there - n - 8)
+        if diff != 0 { return len | (n + (diff.leading_zeros() >> 3)) << 16 | best << 32 }
+        n += 8
+    }
+    while n < limit and data[pos - n - 1] == data[there - n - 1] { n += 1 }
+    return len | n << 16 | best << 32
+}
+
+-- The distance less one in the price of a match.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_back_in(price: UInt64) -> Int { return Int((price >> 9) & 32767) }
+
+-- The steps of the part [from, from + n), of which the first `linked`
+-- positions have a candidate. `near` is the data from `base` bytes before the
+-- part to 8 bytes after the last such position.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_plan_steps(costs: ViewMut[UInt64], step: ViewMut[UInt32], ahead_of: View[UInt16], sym_of: View[UInt8], link: View[UInt16], depth: Int, data: Bytes,
+                from: Int, n: Int, linked: Int, near: Bytes, base: Int, edge: Bool) {
+    if costs.len() != __FLATE_COSTS_LEN or ahead_of.len() != __FLATE_DEFLATE_PART or sym_of.len() != __FLATE_DEFLATE_PART or step.len() != __FLATE_DEFLATE_PART or near.len() < 16 { return }
+    if n < 0 or n > 4096 or linked < 0 or linked > n or base < 0 { return }
+    costs.slice(n + 1, n + 260).fill(0)
+    val part = data.slice(from, from + n)
+    val old = near.slice(8, near.len())
+    val old_before = near.slice(0, near.len() - 8)
+    val cost = costs.slice(1, 1 + 4608)
+    val cost_less = costs.slice(0, 4608)
+    val lit_price = costs.slice(__FLATE_LIT_PRICE_AT, __FLATE_LIT_PRICE_AT + 256)
+    val len_price = costs.slice(__FLATE_LEN_PRICE_AT + 1, __FLATE_LEN_PRICE_AT + 520)
+    val len_price_less = costs.slice(__FLATE_LEN_PRICE_AT, __FLATE_LEN_PRICE_AT + 519)
+    val dist_price = costs.slice(__FLATE_DIST_PRICE_AT, __FLATE_DIST_PRICE_AT + 256)
+    var rest: UInt64 = 0
+    var i = n
+    while i > linked {
+        i -= 1
+        val best = rest + lit_price[Int(part[i])]
+        step[i] = UInt32(best & __FLATE_TOKEN_ONLY)
+        rest = best & __FLATE_COST_ONLY
+        cost[i] = rest
+    }
+    -- The match at hand: bits ahead that agree << 8 | bits behind, and its
+    -- candidate. The price is looked up after the choice, which so is one
+    -- between registers and no branch.
+    var held: UInt64 = 0
+    var price: UInt64 = 0
+    var top = i
+    while top > 0 {
+        var j0 = top
+        top = 0
+        while j0 > 0 {
+            j0 -= 1
+            val i = j0
+            val ahead = UInt64(ahead_of[i])
+            val own = dist_price[Int(sym_of[i])] - (ahead << 9)
+            val here = __flate_load_u64(near, base + i)
+            var found: UInt64 = 0
+            if edge {
+                -- The bytes before the candidate, or all of it, may not exist.
+                val there = base - 32768 + i + Int(ahead)
+                if there >= 8 {
+                    found = UInt64((here ^ __flate_load_u64(near, there)).trailing_zeros()) << 8 |
+                            UInt64((__flate_load_u64(near, base + i - 8) ^ __flate_load_u64(near, there - 8)).leading_zeros())
+                } elif there >= 0 {
+                    found = UInt64((here ^ __flate_load_u64(near, there)).trailing_zeros()) << 8
+                }
+            } else {
+                val there = i + Int(ahead)
+                if Hint.likely(there <= 36864) {
+                    found = UInt64((here ^ __flate_load_u64(old, there)).trailing_zeros()) << 8 |
+                            UInt64((__flate_load_u64(near, base + i - 8) ^ __flate_load_u64(old_before, there)).leading_zeros())
+                }
+            }
+            -- One byte more ahead, one less behind.
+            if (held & 0xf8) != 0 { held += 2040 } else { held = 0 }
+            if held < found { price = own }
+            if held < found { held = found }
+            var ml = Int((held >> 11) & 511)
+            if Hint.unlikely(ml == 8) {
+                val pos = from + i
+                var most = data.len() - pos
+                if most > 258 { most = 258 }
+                val m = __flate_measure(data, link, depth, pos, most, i, __flate_back_in(price))
+                ml = m & 511
+                val before = (m >> 16) & 0xffff
+                val b = m >> 32
+                price = dist_price[Int(__flate_near_slot(b))] - (UInt64(32767 - b) << 9)
+                if before > __FLATE_DEFLATE_COVER or ml + before > 258 {
+                    -- One match for all of it, however far from its end a
+                    -- position is.
+                    val end = i + ml
+                    val first = i - before
+                    var close = first
+                    if end > first + 258 { close = end - 258 }
+                    val to_end = cost[end] + price
+                    var j = close
+                    while j <= i {
+                        val best = to_end + len_price[end - j]
+                        step[j] = UInt32(best & __FLATE_TOKEN_ONLY)
+                        cost[j] = best & __FLATE_COST_ONLY
+                        j += 1
+                    }
+                    val longest = price + len_price[258]
+                    j = close
+                    while j > first {
+                        j -= 1
+                        step[j] = UInt32(longest & __FLATE_TOKEN_ONLY)
+                        cost[j] = cost[j + 258] + (longest & __FLATE_COST_ONLY)
+                    }
+                    top = first & 4095
+                    held = 0
+                    rest = cost[top]
+                    break
+                }
+                held = UInt64(ml << 11 | before << 3)
+            }
+            val whole = cost[i + ml] + len_price[ml]
+            val less = cost_less[i + ml] + len_price_less[ml]
+            var match_cost = less
+            if whole < less { match_cost = whole }
+            match_cost += price
+            var best = rest + lit_price[Int(here & 255)]
+            if match_cost < best { best = match_cost }
+            step[i] = UInt32(best & __FLATE_TOKEN_ONLY)
+            rest = best & __FLATE_COST_ONLY
+            cost[i] = rest
+        }
+    }
+}
+
+-- A part near the start or the end of the data.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_plan_edge(costs: ViewMut[UInt64], step: ViewMut[UInt32], ahead_of: View[UInt16], sym_of: View[UInt8], link: View[UInt16], depth: Int, data: Bytes,
+               from: Int, n: Int, linked: Int) {
+    var base = __FLATE_PLAN_BEFORE
+    if from < base { base = from }
+    var end = from + linked + 8
+    if end > data.len() { end = data.len() }
+    if end < from - base + 16 {
+        -- Too short for a match.
+        val nothing: [UInt8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        __flate_plan_steps(costs, step, ahead_of, sym_of, link, depth, data, from, n, 0, nothing, 0, true)
+        return
+    }
+    __flate_plan_steps(costs, step, ahead_of, sym_of, link, depth, data, from, n, linked, data.slice(from - base, end), base, true)
+}
+
+-- A part with the whole window before it and eight bytes after it. The sizes
+-- are constants, so that no access in the loop needs a check.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_plan_inner(costs: ViewMut[UInt64], step: ViewMut[UInt32], ahead_of: View[UInt16], sym_of: View[UInt8], link: View[UInt16], depth: Int, data: Bytes, from: Int) {
+    val near = data.slice(from - __FLATE_PLAN_BEFORE, from - __FLATE_PLAN_BEFORE + 36880)
+    __flate_plan_steps(costs, step, ahead_of, sym_of, link, depth, data, from, __FLATE_DEFLATE_PART, __FLATE_DEFLATE_PART, near, __FLATE_PLAN_BEFORE, false)
+}
+
+-- The steps from `at` on become tokens. Returns where the last one ends,
+-- which may be past the part.
+--
+-- Each step says where the next one is, so the processor mostly waits for the
+-- step it reads. The links of the next part, up to `link_to`, are made in
+-- that time.
+//iron:noinline
+func __flate_follow(var z: __FlateDeflater, data: Bytes, start: Int, from: Int, end: Int, link_to: Int) -> Int {
+    var at = start
+    while at < end {
+        if z.tokens - z.mark_token[z.marks - 1] >= __FLATE_DEFLATE_PIECE and z.marks <= __FLATE_DEFLATE_MARKS { z.mark(at) }
+        var stop = end
+        if end - at > __FLATE_DEFLATE_PIECE { stop = at + __FLATE_DEFLATE_PIECE }
+        at = __flate_follow_piece(z, data, at - from, stop - from, link_to) + from
+    }
+    return at
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_follow_piece(var z: __FlateDeflater, data: Bytes, start: Int, stop: Int, link_to: Int) -> Int {
+    val factor = __flate_link_factor(z.dear)
+    val mask = UInt64(z.head_mask)
+    val seen = z.seen.view_mut()
+    val step = z.step.view()
+    val token = z.token.view_mut()
+    val symbol = z.symbol.view()
+    val head = z.head.view_mut()
+    val link = z.link.view_mut()
+    if seen.len() != 512 or step.len() != 4096 or symbol.len() != 1024 or link.len() != 65536 or head.len() != 131072 { return stop }
+    if start < 0 or stop > 4096 { return stop }
+    var at = start
+    var tokens = z.tokens
+    var linked = z.linked
+    while at < stop {
+        val t = Int(step[at] & 0xffffffff)
+        val len = t & 511
+        val dist = t >> 24
+        var k = (t >> 9) & 255
+        if dist != 0 { k = 256 + len }
+        token[tokens] = UInt32(t)
+        tokens += 1
+        seen[Int(symbol[k] & 511)] += 1
+        seen[288 + ((dist - 1) & 31)] += 1
+        at += len
+        if linked + 3 <= link_to {
+            val next = data.slice(linked, linked + 10)
+            for k in range(3) {
+                val h = Int(((__flate_load_u64(next, k) * factor) >> 47) & mask)
+                link[(linked + k) & 65535] = head[h]
+                head[h] = UInt16((linked + k) & 65535)
+            }
+            linked += 3
+        }
+    }
+    z.tokens = tokens
+    z.linked = linked
+    return at
+}
+
+-- Writes tokens in the codes that `low` and `far` hold.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_spell_tokens(low: View[UInt32], far: View[UInt64], token: View[UInt32], out: ViewMut[UInt8],
+                  var acc_: UInt64, var cnt_: UInt64, var at_: Int) {
+    if low.len() != 1024 or far.len() != 32 { return }
+    var acc = acc_
+    var cnt = cnt_
+    var at = at_
+    var i = 0
+    val n = token.len()
+    while i < n {
+        val t = UInt64(token[i])
+        var k = (t >> 9) & 255
+        if (t >> 24) != 0 { k = 256 + (t & 511) }
+        val l = UInt64(low[Int(k)])
+        val f = far[Int((t >> 24) & 31)]
+        -- (the mask is 0 for a literal, whose byte is no distance)
+        val more = ((t >> 9) & (f >> 48)) - ((f >> 32) & 0xffff)
+        val ln = l >> 24
+        val a = (l & 0xffffff) | ((f & 0xffff) | more << ((f >> 16) & 63)) << (ln & 63)
+        val bits = ln + ((f >> 24) & 255)
+        acc |= a << (cnt & 63)
+        cnt += bits
+        i += 1
+        __flate_store_u64(out, at, acc)
+        at += Int(cnt >> 3)
+        acc >>= cnt & 56
+        cnt &= 7
+    }
+    acc_ = acc
+    cnt_ = cnt
+    at_ = at
+}
+
+-- ---- level 1 ------------------------------------------------------------
+
+-- The __flate_search of level 1 takes the first match it finds, at the position at
+-- hand or the next one. Its tokens are 32 bits too: a literal or 253 + the
+-- length (9 bits), the bits of a distance after its symbol (13), and the
+-- symbol of the distance or 256 + a second literal (9); 255 is neither.
+--
+-- The table holds, by a hash of five bytes, the product that the hash is part
+-- of plus the position, both to 32 bits. The product tells its first four
+-- bytes exactly, so the difference of two entries is a distance when those
+-- bytes agree, and rarely in the window when they do not: the data is read
+-- only where there is a match.
+val __FLATE_QUICK_FACTOR: UInt64 = 0x9E3779B185EBCA87
+val __FLATE_QUICK_PIECE = 2048           -- tokens between two marks
+
+-- The distance to what the table holds for the bytes `next`, which are at
+-- `at`; from now on it holds these.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_note(recent: ViewMut[UInt32], next: UInt64, at: Int) -> UInt32 {
+    val product = next * __FLATE_QUICK_FACTOR
+    val slot = Int((product >> 24) & 65535)
+    val now = UInt32((product + UInt64(at)) & 0xffffffff)
+    val before = recent[slot]
+    recent[slot] = now
+    return now - before
+}
+
+-- Tokens for the data from `start` to `stop`, and past it where a match goes
+-- on. Without a match it goes on by `stride` bytes. Returns where it ends.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:inline
+func __flate_search(recent: ViewMut[UInt32], data: Bytes, start: Int, stop: Int, stride: Int, token: ViewMut[UInt32],
+            seen: ViewMut[UInt32], symbol: View[UInt16], dist_part: View[UInt32], var made: Int) -> Int {
+    if recent.len() != 65536 or token.len() != 2048 or seen.len() != 512 or symbol.len() != 1024 or dist_part.len() != 512 { return start }
+    if data.len() < 64 or data.len() > 1 << 48 or start < 0 or stop > data.len() - 32 or start >= stop { return start }
+    var at = start
+    var n = 0
+    var cur = __flate_load_u64(data, at)
+    var one = __flate_note(recent, cur, at)
+    var two = __flate_note(recent, cur >> 8, at + 1)
+    while UInt64(at) < UInt64(stop) {
+        val here = one - 1 < 32768
+        var far = two
+        val later = two
+        if here { far = one }
+        val next = __flate_load_u64(data, at + stride)
+        one = __flate_note(recent, next, at + stride)
+        two = __flate_note(recent, next >> 8, at + stride + 1)
+        if far - 1 < 32768 {
+            var more = 1
+            if here { more = 0 }
+            var place = at + more
+            var from = place - Int(far)
+            if from >= 0 {
+                val a = __flate_load_u64(data, place) ^ __flate_load_u64(data, from)
+                val b = __flate_load_u64(data, place + 8) ^ __flate_load_u64(data, from + 8)
+                var len = a.trailing_zeros() >> 3
+                var on = 0
+                if a == 0 { on = b.trailing_zeros() >> 3 }
+                len += on
+                if more == 0 and len < 16 and later - 1 < 32768 and at + 1 >= Int(later) {
+                    val c = __flate_load_u64(data, at + 1) ^ __flate_load_u64(data, at + 1 - Int(later))
+                    val d = __flate_load_u64(data, at + 9) ^ __flate_load_u64(data, at + 9 - Int(later))
+                    var len2 = c.trailing_zeros() >> 3
+                    if c == 0 { len2 += d.trailing_zeros() >> 3 }
+                    if len2 > len + 1 {
+                        len = len2
+                        more = 1
+                        far = later
+                        place = at + 1
+                        from = place - Int(far)
+                    }
+                }
+                if len == 16 {
+                    var most = data.len() - place
+                    if most > 258 { most = 258 }
+                    len = __flate_match_len(data, place, from, 16, most)
+                }
+                if len >= 4 {
+                    val back = Int(far) - 1
+                    val part = dist_part[__flate_dist_slot(back & 32767)]
+                    val first = UInt32(cur & 255)
+                    token[n & 2047] = first | 255 << 22
+                    seen[Int(first)] = seen[Int(first)] + UInt32(more & 1)
+                    n += more
+                    token[n & 2047] = UInt32((len + 253) & 511) | (UInt32(back & 32767) & (part >> 16)) << 9 | (part & 31) << 22
+                    n += 1
+                    seen[Int(symbol[(256 + len) & 1023] & 511)] += 1
+                    seen[288 + Int(part & 31)] += 1
+                    at = place + len
+                    if UInt64(at) >= UInt64(stop) { break }
+                    __flate_note(recent, next >> 16, place - more + 4)
+                    val tail = __flate_load_u64(data, at - 3)
+                    __flate_note(recent, tail, at - 3)
+                    __flate_note(recent, tail >> 8, at - 2)
+                    __flate_note(recent, tail >> 16, at - 1)
+                    cur = __flate_load_u64(data, at)
+                    one = __flate_note(recent, cur, at)
+                    two = __flate_note(recent, cur >> 8, at + 1)
+                    continue
+                }
+            }
+        }
+        var left = cur
+        for k in range(stride / 2) {
+            val b0 = UInt32(left & 255)
+            val b1 = UInt32((left >> 8) & 255)
+            token[n & 2047] = b0 | (256 + b1) << 22
+            n += 1
+            seen[Int(b0)] += 1
+            seen[Int(b1)] += 1
+            left >>= 16
+        }
+        cur = next
+        at += stride
+    }
+    made = n
+    return at
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_search_all(recent: ViewMut[UInt32], data: Bytes, start: Int, stop: Int, token: ViewMut[UInt32],
+                seen: ViewMut[UInt32], symbol: View[UInt16], dist_part: View[UInt32], var made: Int) -> Int {
+    return __flate_search(recent, data, start, stop, 2, token, seen, symbol, dist_part, made)
+}
+
+-- For data where matches are rare.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_search_some(recent: ViewMut[UInt32], data: Bytes, start: Int, stop: Int, token: ViewMut[UInt32],
+                 seen: ViewMut[UInt32], symbol: View[UInt16], dist_part: View[UInt32], var made: Int) -> Int {
+    return __flate_search(recent, data, start, stop, 8, token, seen, symbol, dist_part, made)
+}
+
+-- Writes the tokens of `__flate_search`, two at a time.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __flate_spell_quick(low: View[UInt32], second: View[UInt32], token: View[UInt32], out: ViewMut[UInt8],
+                 var acc_: UInt64, var cnt_: UInt64, var at_: Int) {
+    if low.len() != 1024 or second.len() != 512 { return }
+    var acc = acc_
+    var cnt = cnt_
+    var at = at_
+    var i = 0
+    val n = token.len()
+    while i < n {
+        var held: UInt64 = 0
+        var bits: UInt64 = 0
+        for k in range(2) {
+            if i < n {
+                val t = token[i]
+                i += 1
+                val l = UInt64(low[Int(t & 511)])
+                val s = UInt64(second[Int((t >> 22) & 511)])
+                val a = (l & 0xffffff) | ((s & 0xffff) | UInt64((t >> 9) & 8191) << ((s >> 16) & 31)) << ((l >> 24) & 63)
+                val size = (l >> 24) + (s >> 24)
+                if Hint.unlikely(bits + size > 56) {
+                    acc |= held << (cnt & 63)
+                    cnt += bits
+                    __flate_store_u64(out, at, acc)
+                    at += Int(cnt >> 3)
+                    acc >>= cnt & 56
+                    cnt &= 7
+                    held = 0
+                    bits = 0
+                }
+                held |= a << (bits & 63)
+                bits += size
+            }
+        }
+        acc |= held << (cnt & 63)
+        cnt += bits
+        __flate_store_u64(out, at, acc)
+        at += Int(cnt >> 3)
+        acc >>= cnt & 56
+        cnt &= 7
+    }
+    acc_ = acc
+    cnt_ = cnt
+    at_ = at
+}
+
+func __flate_deflate_quick(var z: __FlateDeflater, data: Bytes, out: ViewMut[UInt8]) {
+    val len = data.len()
+    z.recent.view_mut().fill(0)
+    var at = 0
+    var sparse = false
+    while at < len - 64 {
+        if z.tokens > __FLATE_DEFLATE_TOKENS - 2048 { z.put_blocks(out, data, at, false) }
+        if z.tokens - z.mark_token[z.marks - 1] >= __FLATE_QUICK_PIECE and z.marks <= __FLATE_DEFLATE_MARKS { z.mark(at) }
+        var stop = at + 1024
+        if stop > len - 32 { stop = len - 32 }
+        val token = z.token.view_mut().slice(z.tokens, z.tokens + 2048)
+        val start = at
+        var made = 0
+        if sparse {
+            at = __flate_search_some(z.recent.view_mut(), data, start, stop, token, z.seen.view_mut(), z.symbol, z.dist_part, made)
+        } else {
+            at = __flate_search_all(z.recent.view_mut(), data, start, stop, token, z.seen.view_mut(), z.symbol, z.dist_part, made)
+        }
+        z.tokens += made
+        sparse = 2 * made >= at - start - 16
+    }
+    if z.tokens > __FLATE_DEFLATE_TOKENS - 2048 { z.put_blocks(out, data, at, false) }
+    while at < len {
+        val b0 = Int(data[at])
+        z.seen[b0] += 1
+        var t = b0 | 255 << 22
+        at += 1
+        if at < len {
+            val b1 = Int(data[at])
+            z.seen[b1] += 1
+            t = b0 | (256 + b1) << 22
+            at += 1
+        }
+        z.token[z.tokens] = UInt32(t & 0xffffffff)
+        z.tokens += 1
+    }
+    z.put_blocks(out, data, at, true)
+}
+
+-- The most bytes a stream of `len` bytes takes, with room for the eight
+-- bytes a store may write ahead.
+func __flate_deflate_bound(len: Int) -> Int {
+    return len + 5 * (len / (__FLATE_DEFLATE_PIECE / 2) + len / 65535 + 3) + 32
+}
+
+-- The deflate stream of `data` into `out` from `at` on, which has room for
+-- __flate_deflate_bound(data.len()) bytes there. Returns its end.
+func __flate_deflate_run(var z: __FlateDeflater, data: Bytes, level: Int, out: ViewMut[UInt8], start: Int) -> Int {
+    val len = data.len()
+    z.start(level, len)
+    z.at = start
+    z.mark(0)
+    if z.quick {
+        __flate_deflate_quick(z, data, out)
+        if z.cnt > 0 { z.put(out, 0, 8 - z.cnt) }
+        return z.at
+    }
+    var first = len
+    if first > __FLATE_DEFLATE_PART { first = __FLATE_DEFLATE_PART }
+    z.learn_first(data.slice(0, first))
+    -- A link reads eight bytes: none starts later than this.
+    var links_end = len - 8
+    if links_end < 0 { links_end = 0 }
+    var at = 0
+    var from = 0
+    while from < len {
+        var n = len - from
+        if n > __FLATE_DEFLATE_PART { n = __FLATE_DEFLATE_PART }
+        if from > 0 and from % 16384 == 8192 {
+            val dear = __flate_literals_dear(z.lately.view().slice(0, 256), z.dear)
+            if dear != z.dear {
+                -- The links go by another number of bytes: again for the
+                -- window.
+                z.dear = dear
+                z.linked = 0
+                if from > __FLATE_DEFLATE_WINDOW { z.linked = from - __FLATE_DEFLATE_WINDOW }
+            }
+        }
+        if at < from + n {
+            var linked = links_end - from
+            if linked < 0 { linked = 0 }
+            if linked > n { linked = n }
+            -- (a last part of less than eight bytes begins after links_end)
+            if from <= links_end { z.link_to(data, from + linked) }
+            z.make_prices()
+            if linked > 0 {
+                val place = from & 65535
+                __flate_lay_out(z.link.view().slice(place, place + linked), UInt16((from - 1) & 65535),
+                        z.back.view_mut().slice(0, linked), z.sym.view_mut().slice(0, linked))
+            }
+            if from >= __FLATE_PLAN_BEFORE and linked == __FLATE_DEFLATE_PART {
+                __flate_plan_inner(z.costs.view_mut(), z.step.view_mut(), z.back, z.sym, z.link, z.depth, data, from)
+            } else {
+                __flate_plan_edge(z.costs.view_mut(), z.step.view_mut(), z.back, z.sym, z.link, z.depth, data, from, n, linked)
+            }
+            if __FLATE_DEFLATE_TOKENS - z.tokens < 2 * __FLATE_DEFLATE_PART { z.put_blocks(out, data, at, false) }
+            var next = from + n + __FLATE_DEFLATE_PART
+            if next > links_end { next = links_end }
+            at = __flate_follow(z, data, at, from, from + n, next)
+            __flate_learn(z.seen.view().slice(0, 320), z.learned.view_mut(), z.lately.view_mut())
+        }
+        from += __FLATE_DEFLATE_PART
+    }
+    z.put_blocks(out, data, at, true)
+    if z.cnt > 0 { z.put(out, 0, 8 - z.cnt) }
+    return z.at
+}
+
+-- The zlib stream of `data` into `out`; its length, or -1 when `out` is
+-- shorter than __flate_zlib_bound(data.len()).
+func __flate_write_zlib(var z: __FlateDeflater, data: Bytes, level: Int, out: ViewMut[UInt8]) -> Int {
+    if out.len() < __flate_zlib_bound(data.len()) { return -1 }
+    out[0] = 0x78
+    if level < 2 { out[1] = 0x01 } elif level < 6 { out[1] = 0x5e } elif level == 6 { out[1] = 0x9c } else { out[1] = 0xda }
+    val end = __flate_deflate_run(z, data, level, out, 2)
+    val sum = __flate_adler32(1, data)
+    out[end] = UInt8((sum >> 24) & 255)
+    out[end + 1] = UInt8((sum >> 16) & 255)
+    out[end + 2] = UInt8((sum >> 8) & 255)
+    out[end + 3] = UInt8(sum & 255)
+    return end + 4
+}
+
+func __flate_zlib_bound(len: Int) -> Int { return __flate_deflate_bound(len) + 6 }
