@@ -16302,6 +16302,19 @@ as an expression that names itself (a cursor, `r = r[0].subs.view()` in a
 loop) names no list and is not read (`picks_circular()`); the view rule
 of #2721 answers for the cursor as before.
 
+**A `var` view parameter that the function assigns (#3198)** is read as
+the caller's view by a name of the parameter, and that can be the very
+name that is read: the first one the function writes. `picks_circular()`
+took this for a name that stands in what it is read as, and the reading
+was left out. So in `m[0].label = x; m = m.slice(0, 1)` the write had no
+place, the function had no effect for its callers, and a view the write
+ends was read after it, in every mode. The same reading was missing after
+`m = m[0].subs.view_mut()`, whose own `m` is that name. A name read as
+the parameter ends there (`pick_is_parameter()`), as `view_origin_of()`
+reads it. `tests/integration/view_param_assigned_matrix.py` writes the
+shapes: how the parameter is assigned, before or after which write, and
+in which function.
+
 The walks that read a site this way: the walk of the holds
 (`walk_site()`), the effects of a function (`effect_site()`), the loops
 of a function (`loop_for_site()`), the question of the view flow

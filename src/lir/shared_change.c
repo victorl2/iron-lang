@@ -299,11 +299,7 @@ static const char *callee_name(IronLIR_Func *fn, IronLIR_Instr *in) {
 }
 
 static IronLIR_Func *find_func(IronLIR_Module *module, const char *name) {
-    if (!name) return NULL;
-    for (int i = 0; i < module->func_count; i++)
-        if (module->funcs[i]->name && strcmp(module->funcs[i]->name, name) == 0)
-            return module->funcs[i];
-    return NULL;
+    return iron_lir_module_find_func(module, name);
 }
 
 static bool has_suffix(const char *s, const char *suffix) {
