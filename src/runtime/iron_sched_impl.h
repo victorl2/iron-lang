@@ -473,10 +473,13 @@ static bool sched_rwlock_unlock(pthread_rwlock_t *l, int *rc) {
 
 /* ── Conditions and time ─────────────────────────────────────────────────── */
 
+static uint64_t sched_deadline_ns(int64_t ns) {
+    if (ns <= 0) return s_sched_now;
+    if ((uint64_t)ns > UINT64_MAX / 2 - s_sched_now) return UINT64_MAX / 2;
+    return s_sched_now + (uint64_t)ns;
+}
 static uint64_t sched_deadline(int64_t ms) {
-    if (ms <= 0) return s_sched_now;
-    if ((uint64_t)ms > (UINT64_MAX / 2 - s_sched_now) / 1000000u) return UINT64_MAX / 2;
-    return s_sched_now + (uint64_t)ms * 1000000u;
+    return sched_deadline_ns(ms > INT64_MAX / 1000000 ? INT64_MAX : ms * 1000000);
 }
 
 /* timeout_ms < 0: no limit. *expired when the limit ended the wait. */
@@ -499,11 +502,11 @@ static void sched_cond_signal(pthread_cond_t *c, bool all) {
     if (iron_sched_on && t_sched) sched_wake(SCHED_ON_COND, c, all);
 }
 
-bool iron_sched_sleep_ms(int64_t ms) {
+bool iron_sched_sleep_ns(int64_t ns) {
     SchedThread *self = iron_sched_on ? t_sched : NULL;
     if (!self) return false;
-    if (ms <= 0) { sched_point(false); return true; }
-    sched_waits(self, SCHED_ON_TIME, NULL, sched_deadline(ms));
+    if (ns <= 0) { sched_point(false); return true; }
+    sched_waits(self, SCHED_ON_TIME, NULL, sched_deadline_ns(ns));
     sched_wait(self);
     return true;
 }

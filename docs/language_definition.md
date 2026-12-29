@@ -13234,7 +13234,8 @@ cannot be found out.
 (milliseconds since the Unix epoch), `Time.now_ms() -> Int`
 and `Time.now_ns() -> Int` (milliseconds and nanoseconds of a monotonic clock
 with an arbitrary origin, for measuring durations), `Time.sleep(ms:
-Int)`, `Time.since(start: Float) -> Float` (seconds elapsed since a
+Int)`<!-- unreleased -->, `Time.sleep_ns(ns: Int)` (the same sleep for a time in
+nanoseconds: `Time.sleep_ns(due - Time.now_ns())` sleeps until a deadline)<!-- /unreleased -->, `Time.since(start: Float) -> Float` (seconds elapsed since a
 `Time.now()` value), and `Time.Timer(seconds: Float) -> Timer` with the
 fields `elapsed_ms` and `duration_ms` and the methods `done() -> Bool`,
 `update(dt: Float)` and `reset()` (the last two need a `var` timer).
@@ -13271,6 +13272,10 @@ depends on the system and on its load: on an idle machine `Time.sleep(1)`
 takes between one and two milliseconds on Linux and on Windows 10 (version
 1803) and later. On an older Windows a sleep ends on a tick of the system
 timer, up to 15.6 ms after its time.
+
+What is said of `Time.sleep` holds for `Time.sleep_ns` too. Linux adds up to
+50 microseconds to a sleep by itself, and Windows counts in steps of 100
+nanoseconds, so a very short sleep is mostly the system's part.
 
 <!-- /unreleased -->
 `Duration` is a length of time in nanoseconds, negative for a step toward
