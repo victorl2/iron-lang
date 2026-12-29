@@ -61,12 +61,14 @@ IRON
 
 lib_source a-b <<'IRON'
 var mark: Int = 11
-pub func dash() -> Int { return mark }
+func deep(n: Int) -> Int { return n + 1 }
+pub func dash() -> Int { return deep(mark) }
 IRON
 
 lib_source a_b <<'IRON'
 var mark: Int = 22
-pub func under() -> Int { return mark }
+func deep(n: Int) -> Int { return n + 2 }
+pub func under() -> Int { return deep(mark) }
 IRON
 
 lib_source low <<'IRON'
@@ -158,15 +160,18 @@ IRON
         fail "${mode}: the initialization of a-b is not named a_2db"
     grep -qxF 'func __iron_library_init_a__b() {' a_b/target/a_b.iron-stub ||
         fail "${mode}: the initialization of a_b is not named a__b"
-    # Private globals of the same name: renamed for the source build.
-    sed 's/mark/mark_dash/g' a-b/src/lib.iron > dash.src.iron
-    run_case names "dash.src.iron a_b/src/lib.iron" "a-b/target/a-b.iron-stub a_b/target/a_b.iron-stub" \
+    # Two private functions and the consumer's own with the same name
+    # (#1719). Give each a distinct spelling in the single source file.
+    sed 's/mark/mark_dash/g;s/deep/deep_dash/g' a-b/src/lib.iron > dash.src.iron
+    sed 's/deep/deep_under/g' a_b/src/lib.iron > under.src.iron
+    run_case names "dash.src.iron under.src.iron" "a-b/target/a-b.iron-stub a_b/target/a_b.iron-stub" \
         "-La-b/target -la-b -La_b/target -la_b" <<'IRON'
+func deep(n: Int) -> Int { return 100 }
 func main() {
-    println("{dash()} {under()}")
+    println("{dash()} {under()} {deep(1)}")
 }
 IRON
-    [ "${got}" = "11 22" ] || fail "${mode} names: prints ${got}, not 11 22"
+    [ "${got}" = "12 24 100" ] || fail "${mode} names: prints ${got}, not 12 24 100"
 
     # A library over another library's stub. The upper library's stub
     # repeats the lower one's declarations, with their directive lines

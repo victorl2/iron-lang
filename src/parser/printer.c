@@ -1537,11 +1537,14 @@ static void stub_emit_generic_params(FILE *out, Iron_Node **gps, int count) {
     fprintf(out, "]");
 }
 
-/* Emit a top-level pub func: signature + empty body. */
+/* The borrow hints of the stub being written, or NULL (single-threaded:
+ * a stub is written by the build of its library). */
+static const Iron_StubBorrow *g_stub_borrow;
+
 /* Documentation and directives in a stub, so the package's users see them
  * on hover too. `indent` prefixes each comment line. */
-static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
-                              const Iron_Directive *dirs, int count) {
+static void stub_emit_comments(FILE *out, const char *indent, const char *doc,
+                               const Iron_Directive *dirs, int count, bool inferred_caps) {
     if (doc) {
         const char *line = doc;
         for (;;) {
@@ -1553,19 +1556,30 @@ static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
             line = nl + 1;
         }
     }
-    for (int i = 0; i < count; i++)
-        if (!dirs[i].trailing)
-            fprintf(out, "%s//%s:%s\n", indent, dirs[i].key, dirs[i].value);
+    for (int i = 0; i < count; i++) {
+        if (dirs[i].trailing) continue;
+        /* A source bound is checked in the library. Where the stub writer
+         * states the inferred capabilities, keeping that bound as well
+         * gives the reader two declarations (#1636). A template still
+         * needs its bound when the consumer checks its body. */
+        const char *value = dirs[i].value;
+        if (inferred_caps && g_stub_borrow && g_stub_borrow->emit &&
+            strcmp(dirs[i].key, "iron") == 0 && strncmp(value, "caps", 4) == 0 &&
+            (value[4] == '\0' || value[4] == ' ' || value[4] == '\t'))
+            continue;
+        fprintf(out, "%s//%s:%s\n", indent, dirs[i].key, value);
+    }
+}
+
+static void stub_emit_leading(FILE *out, const char *indent, const char *doc,
+                              const Iron_Directive *dirs, int count) {
+    stub_emit_comments(out, indent, doc, dirs, count, false);
 }
 
 static void stub_emit_trailing(FILE *out, const Iron_Directive *dirs, int count) {
     for (int i = 0; i < count; i++)
         if (dirs[i].trailing) fprintf(out, "  //%s:%s", dirs[i].key, dirs[i].value);
 }
-
-/* The borrow hints of the stub being written, or NULL (single-threaded:
- * a stub is written by the build of its library). */
-static const Iron_StubBorrow *g_stub_borrow;
 
 static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *decl) {
     if (g_stub_borrow && g_stub_borrow->emit)
@@ -1576,7 +1590,7 @@ static void stub_emit_borrow(FILE *out, const char *indent, const Iron_Node *dec
  * empty body. A private one (one a generic body the stub prints names) is
  * written without `pub`. */
 static void stub_emit_func(FILE *out, Iron_FuncDecl *fd) {
-    stub_emit_leading(out, "", fd->doc_comment, fd->directives, fd->directive_count);
+    stub_emit_comments(out, "", fd->doc_comment, fd->directives, fd->directive_count, fd->caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)fd);
     fprintf(out, "%sfunc %s", fd->is_pub ? "pub " : "", fd->name ? fd->name : "?");
     stub_emit_generic_params(out, fd->generic_params, fd->generic_param_count);
@@ -1662,7 +1676,7 @@ static void stub_emit_method(FILE *out, Iron_MethodDecl *md) {
         fprintf(out, "    %s {\n    }\n", md->is_drop ? "drop" : "copy");
         return;
     }
-    stub_emit_leading(out, "    ", md->doc_comment, md->directives, md->directive_count);
+    stub_emit_comments(out, "    ", md->doc_comment, md->directives, md->directive_count, md->caps_known);
     stub_emit_borrow(out, "    ", (const Iron_Node *)md);
     fprintf(out, "    %s", md->is_pub ? "pub " : "");
     if (md->is_init) {
@@ -1793,7 +1807,7 @@ static void stub_emit_object_method(FILE *out, Iron_ObjectDecl *od, Iron_MethodD
  * A private object (one a public declaration names) is written without
  * `pub`. */
 static void stub_emit_object(FILE *out, Iron_ObjectDecl *od, Iron_Program *prog) {
-    stub_emit_leading(out, "", od->doc_comment, od->directives, od->directive_count);
+    stub_emit_comments(out, "", od->doc_comment, od->directives, od->directive_count, od->block_caps_known);
     stub_emit_borrow(out, "", (const Iron_Node *)od);
     fprintf(out, "%s%s%sobject %s", od->is_pub ? "pub " : "", od->is_threadsafe ? "threadsafe " : "",
             od->is_nocopy ? "nocopy " : "", od->name ? od->name : "?");

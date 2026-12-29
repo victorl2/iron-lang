@@ -1,0 +1,26 @@
+-- The same for a pointer into the value of an optional (#2995).
+object Part {
+    var n: Int
+
+    init(n: Int) { self.n = n }
+}
+
+object Holder {
+    var part: Part?
+
+    init(part: Part?) { self.part = part }
+
+    func change() {
+        if self.part != null {
+            val p: *Part = self.part
+            self.part = Part(7)
+            println("{p.n}")
+        }
+    }
+}
+
+var holder = Holder(Part(1))
+
+func main() {
+    holder.change()
+}

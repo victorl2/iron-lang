@@ -1,6 +1,6 @@
 -- A font, a picture or a sound that is short, damaged or not one at all
 -- gives an invalid value, from a file and from a list, as a missing file
--- does (#1972). The decoders themselves are run over every file of
+-- does (#1972, #3495). The decoders themselves are run over every file of
 -- tests/raylib/assets by tests/unit/test_raylib_assets.c.
 -- audio: null
 
@@ -34,6 +34,16 @@ func sound(name: String) {
     music.unload()
 }
 
+func module(name: String) {
+    val bytes = Files.load_data("tests/raylib/assets/{name}")
+    val parts = name.split(".")
+    val listed = Music.load_from_memory(".{parts[1]}", bytes, Int32(bytes.len()))
+    val read = Music.load("tests/raylib/assets/{name}")
+    println("{name}: {listed.is_valid()} {listed.frameCount} {read.is_valid()} {read.frameCount}")
+    listed.unload()
+    read.unload()
+}
+
 func main() -> Int32 {
     -- The three programs of the issue.
     val four: [UInt8] = [UInt8(0), UInt8(1), UInt8(0), UInt8(0)]
@@ -55,8 +65,15 @@ func main() -> Int32 {
     }
     Audio.init()
     for name in ["good/sixteen_bits.wav", "good/sixty_four_bits.wav", "good/tone.qoa", "bad/no_frames.wav",
-                 "bad/claims_more.wav", "bad/nine_channels.qoa", "bad/long_frame.qoa", "bad/no_frame.qoa"] {
+                 "bad/claims_more.wav", "bad/nine_channels.qoa", "bad/long_frame.qoa", "bad/no_frame.qoa",
+                 "good/tone.ogg", "bad/comments_missing.ogg", "bad/many_comments.ogg", "good/adpcm.wav",
+                 "bad/rate_of_4_ghz.ogg", "bad/rate_of_4_ghz.wav"] {
         sound(name)
+    }
+    for name in ["good/song.mod", "good/starts_again.mod", "bad/one_byte.mod", "bad/pattern_200.mod",
+                 "good/linear.xm", "good/amiga.xm", "bad/sixty_bytes.xm", "bad/no_channels.xm",
+                 "bad/pattern_missing.xm", "bad/many_positions.xm"] {
+        module(name)
     }
     Audio.close()
     return Int32(0)
