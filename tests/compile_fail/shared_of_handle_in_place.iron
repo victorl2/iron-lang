@@ -1,0 +1,12 @@
+-- A handle made in place under another `shared` was never released: its
+-- `drop` block did not run (#2684).
+object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { println("drop {self.n}") }
+}
+
+func main() {
+    val a = shared shared Res(1)
+    println("end")
+}

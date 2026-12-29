@@ -1,0 +1,10 @@
+-- #3284: a function a turn runs adds to the list, which may move it.
+var G: [Int] = [0, 0, 0, 0]
+func grow() { G.push(1) }
+//iron:borrow
+func main() {
+    for i in range(4) parallel {
+        G[i] = i
+        grow()
+    }
+}
