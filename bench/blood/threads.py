@@ -44,15 +44,14 @@ def _open_counter(event, unit, pid):
 
 
 def _read_counters(fds):
-    """The sum over the kinds of cores. A counter of one kind is off while a
-    thread runs on the other: that is no time it missed, so its count is not
-    scaled up to the whole run, as it is on a processor with one kind."""
-    total = 0
+    """The count of one event over all the units. A thread is on one kind of
+    core at a time, so the units share the time it was wanted; scaling each
+    of them to all of that time would count the work once for every unit."""
+    read = [struct.unpack("QQQ", os.read(fd, 24)) for fd in fds]
     for fd in fds:
-        count, wanted, on = struct.unpack("QQQ", os.read(fd, 24))
         os.close(fd)
-        total += count * wanted / on if on and len(fds) == 1 else count
-    return int(total)
+    on = sum(r[2] for r in read)
+    return int(sum(r[0] for r in read) * max(r[1] for r in read) / on) if on else 0
 
 
 def _cpu_list(path):

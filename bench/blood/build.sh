@@ -8,7 +8,7 @@
 #           out when there is none, and then no receipt can be written
 #   CC CXX  for the C and C++ references (default: the clang of Iron's
 #           toolchain, which is the one that compiles the Iron programs)
-#   GO CARGO  for the Go and Rust programs of the scheduler suite (default: go
+#   GO CARGO  for the Go and Rust programs of the scheduler and connection suites (default: go
 #           and cargo on PATH); each is left out when there is none
 #   ONE_BILLION=1  also writes the one billion rows of the challenge, 13.8 GB
 #   CPU     the processor every compiler is told to build for (default:
@@ -139,6 +139,26 @@ if [ "$(uname -s)" = Linux ]; then
     if [ "${ONE_BILLION:-0}" = 1 ]; then
         rows 1000000000 1brc-1b.txt ""
         "$bin/1brc-c" "$dir/data/1brc-1b.txt" | cmp - "$brc/expected_1b.out"
+    fi
+fi
+
+# The connection suite, with the flags of its BUILD.md.
+if [ "$(uname -s)" = Linux ]; then
+    conns=$tests/http-c10k
+    "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/connections.iron" -o "$bin/conn-iron"
+    "$CC" -std=c11 -O3 $march -flto=thin -pthread "$conns/c-epoll/main.c" -o "$bin/conn-c"
+    if command -v "$BLOOD" >/dev/null; then
+        (cd "$src/bench/concurrency-arena" && BLOOD=$BLOOD sh build.sh "$bin/conn-blood")
+    fi
+    if command -v "$GO" >/dev/null; then
+        (cd "$conns/go" && GOAMD64=${CPU#x86-64-} "$GO" build -trimpath -ldflags="-s -w" -o "$bin/conn-go" .)
+    fi
+    if command -v "$CARGO" >/dev/null; then
+        for m in mio tokio; do
+            (cd "$conns/rust-$m" && CARGO_TARGET_DIR="$ws/conn-$m" CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+                RUSTFLAGS="-C target-cpu=$CPU -C linker=$CC" "$CARGO" build --release --locked)
+            cp "$(find "$ws/conn-$m/release" -maxdepth 1 -type f -perm -u+x | head -1)" "$bin/conn-$m"
+        done
     fi
 fi
 
