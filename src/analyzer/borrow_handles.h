@@ -19,9 +19,10 @@ bool iron_borrow_handles_infer(const Iron_Node *decl, const Iron_BorrowSummaries
 
 /* Every write in the body of `decl` of an object a global holds or shares
  * whose place does not name the global: `at` is the assignment or the call
- * that makes it, `name` the global as the program names it. */
+ * that makes it, `name` the global as the program names it, `fixed` that
+ * the way there is by fields alone: one place, whoever writes it (#3788). */
 typedef void (*Iron_BorrowHandleWrite)(void *ctx, const Iron_Node *at, const Iron_Node *global,
-                                       const char *name);
+                                       const char *name, bool fixed);
 void iron_borrow_handle_writes(const Iron_Node *decl, const Iron_BorrowSummaries *table,
                                Iron_BorrowHandleWrite write, void *ctx);
 

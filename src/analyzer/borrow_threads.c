@@ -108,8 +108,9 @@ typedef struct {
 
 typedef struct { const Iron_Node *key; Iron_Span value; } SpanMap;
 
-/* A write of the object of a global under another name. */
-typedef struct { const Iron_Node *global; const char *name; } RenamedWrite;
+/* A write of the object of a global under another name; `fixed`: of one
+ * place on every call (borrow_handles.h). */
+typedef struct { const Iron_Node *global; const char *name; bool fixed; } RenamedWrite;
 
 typedef struct TurnPass {
     const Iron_Node *loop;
@@ -1118,14 +1119,15 @@ static void report_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Spa
 
 /* The writes at a node of the function of what a global shares, by another
  * name: `poke(g)`, `val n = g` and then `n.v = 3` (#3664). */
-static void add_renamed(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name) {
+static void add_renamed(void *ctx, const Iron_Node *at, const Iron_Node *global, const char *name,
+                        bool fixed) {
     Ctx *c = ctx;
     ptrdiff_t i = hmgeti(c->renamed, at);
     if (i < 0) {
         hmput(c->renamed, at, NULL);
         i = hmgeti(c->renamed, at);
     }
-    arrput(c->renamed[i].value, ((RenamedWrite){ global, name }));
+    arrput(c->renamed[i].value, ((RenamedWrite){ global, name, fixed }));
 }
 
 static const RenamedWrite *renamed_writes(Ctx *c, const Iron_Node *node) {
@@ -5838,10 +5840,11 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
         report_global(c, g, root->name, node->span, true);
     }
     /* One under another name is the task's as `g.v = 3` is. Each turn of a
-     * loop may write an object of its own that way. */
-    const RenamedWrite *renamed = c->turn ? NULL : renamed_writes(c, node);
+     * loop may write an object of its own that way, unless the way to it is
+     * the same for all (#3788). */
+    const RenamedWrite *renamed = renamed_writes(c, node);
     for (ptrdiff_t i = 0; i < arrlen(renamed); i++)
-        report_global(c, renamed[i].global, renamed[i].name, node->span, true);
+        if (!c->turn || renamed[i].fixed) report_global(c, renamed[i].global, renamed[i].name, node->span, true);
 }
 
 /* The body of a lambda bound to a `val` outside the task that names it. */
@@ -6091,7 +6094,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         const Iron_BorrowGlobal *set = summary_globals(s, pass);
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++)
-            if (!set[i].renamed && (!set[i].decl || !type_lock_free(c, global_type(set[i].decl, set[i].name)))) {
+            if ((!set[i].renamed || set[i].fixed) && (!set[i].decl || !type_lock_free(c, global_type(set[i].decl, set[i].name)))) {
                 t->ordered = true;
                 return;
             }
@@ -6104,7 +6107,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_Node *callee,
         int count = summary_global_count(s, pass);
         for (int i = 0; i < count; i++) {
             const Iron_BorrowGlobal *g = &set[i];
-            if (!g->decl || (pass == 2 && (g->renamed || summary_writes_too(s, g)))) continue;
+            if (!g->decl || (pass == 2 && ((g->renamed && !g->fixed) || summary_writes_too(s, g)))) continue;
             const Iron_Node *key = global_key(g->decl, g->name);
             in[0] = '\0';
             if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);

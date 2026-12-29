@@ -905,6 +905,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->shared_writes);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
+        h = mix(h, p->fixed);
+        if (p->fixed_field) h = mix_str(h, p->fixed_field);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -931,13 +933,16 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->changed_global_count; i++) {
         h = mix_str(h, s->changed_globals[i].name);
         h = mix_str(h, s->changed_globals[i].in);
-        h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u));
+        h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u) |
+                       (s->changed_globals[i].fixed ? 4u : 0u));
     }
     h = mix(h, (uint64_t)s->handed_global_count);
     for (int i = 0; i < s->handed_global_count; i++) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
+        h = mix(h, s->handed_globals[i].fixed);
+        if (s->handed_globals[i].field) h = mix_str(h, s->handed_globals[i].field);
     }
     return h;
 }

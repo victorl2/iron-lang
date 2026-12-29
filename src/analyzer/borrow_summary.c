@@ -217,6 +217,13 @@ bool iron_borrow_summary_add_shared(Iron_BorrowSummary *s, const char *type, Iro
     return add_shared_type(s, summary_string(arena, type, strlen(type)), arena);
 }
 
+bool iron_borrow_summary_join_field(const char **have, const char *field) {
+    if (!field) field = IRON_BORROW_ANY_FIELD;
+    if (*have && (strcmp(*have, field) == 0 || strcmp(*have, IRON_BORROW_ANY_FIELD) == 0)) return false;
+    *have = *have ? IRON_BORROW_ANY_FIELD : field;
+    return true;
+}
+
 /* Adds a global to a sorted set. True when it was not there. */
 static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlobal g,
                        Iron_Arena *arena) {
@@ -231,7 +238,9 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
              * where else a handle goes. */
             Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
             bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
-                        (have->renamed && !g.renamed);
+                        (have->renamed && !g.renamed) || (g.fixed & ~have->fixed);
+            if (g.field) grew |= iron_borrow_summary_join_field(&have->field, g.field);
+            have->fixed |= g.fixed;
             have->assigned |= g.assigned;
             have->hands |= g.hands;
             have->renamed &= g.renamed;
@@ -341,11 +350,13 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
 }
 
 bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                           const Iron_Node *writer, Iron_Arena *arena) {
+                                           bool fixed, const Iron_Node *writer, Iron_Arena *arena) {
     if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
     Iron_BorrowGlobal far = *g;
     far.hands = 0;
     far.renamed = true;
+    far.fixed = fixed ? IRON_BORROW_FIXED_STORAGE : 0;
+    far.field = NULL;
     DeclShape shape;
     if (!far.in && writer && decl_shape(writer, &shape) && shape.name) {
         char label[256];
@@ -387,11 +398,7 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
 }
 
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field) {
-    if (!field) field = IRON_BORROW_ANY_FIELD;
-    if (p->hands_field && (strcmp(p->hands_field, field) == 0 || strcmp(p->hands_field, IRON_BORROW_ANY_FIELD) == 0))
-        return false;
-    p->hands_field = p->hands_field ? IRON_BORROW_ANY_FIELD : field;
-    return true;
+    return iron_borrow_summary_join_field(&p->hands_field, field);
 }
 
 static bool set_fact(bool *flag, Iron_Span *cause, Iron_Span from) {
@@ -433,6 +440,8 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
+        if (p->fixed & ~d->fixed) { d->fixed |= p->fixed; changed = true; }
+        if (p->fixed_field) changed |= iron_borrow_summary_join_field(&d->fixed_field, p->fixed_field);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }

@@ -47,6 +47,18 @@ typedef enum {
 #define IRON_BORROW_HANDS_IN_RESULT ((uint64_t)1 << 62)
 #define IRON_BORROW_HANDS_OUT_OF    ((uint64_t)1 << 61)   /* the result is a handle found in it */
 #define IRON_BORROW_ANY_FIELD "*"
+
+/* The same place on every call (#3788): the way from the parameter, or from
+ * the global, goes by fields alone, with no index and no new value on it.
+ * What two turns of a parallel `for` write that way is one place, whatever
+ * the turns do. Each is said beside the fact it narrows: a write of the
+ * parameter's own storage, of the object it is a handle to, of one reached
+ * from it; the result; what is left in a field of `self`. */
+#define IRON_BORROW_FIXED_STORAGE 1u
+#define IRON_BORROW_FIXED_OWN     2u
+#define IRON_BORROW_FIXED_WITHIN  4u
+#define IRON_BORROW_FIXED_RESULT  8u
+#define IRON_BORROW_FIXED_SELF    16u
 #define IRON_BORROW_HANDS_SLOTS     61
 
 typedef struct Iron_BorrowParamSummary {
@@ -104,6 +116,13 @@ typedef struct Iron_BorrowParamSummary {
     /* Of what goes to `self`: the one field it is stored under, NULL when
      * nothing was, or IRON_BORROW_ANY_FIELD. */
     const char *hands_field;
+    /* Which of these are of one place on every call (IRON_BORROW_FIXED_*),
+     * and for FIXED_WITHIN the first field on the way to the object
+     * written, or IRON_BORROW_ANY_FIELD. Inferred only: no stub says it,
+     * since a function of a library is not in view of the one rule that
+     * asks (turn_callee). */
+    uint8_t     fixed;
+    const char *fixed_field;
     /* The result stands for it: what is later stored in the result is
      * stored in the parameter too (a lock guard and its lock). In the hint
      * syntax `result>a`. */
@@ -136,9 +155,14 @@ typedef struct Iron_BorrowGlobal {
     bool             assigned;
     /* In `changed_globals`: the writes known are of an object the global
      * shares, all under another name (#3664). What every build says of the
-     * turns of a parallel `for` leaves them out: each turn may write an
-     * object of its own. Inferred only. */
+     * turns of a parallel `for` leaves them out unless one is `fixed`: each
+     * turn may write an object of its own. Inferred only. */
     bool             renamed;
+    /* Such a write is of one place on every call (#3788); in
+     * `handed_globals`, what is handed on is (IRON_BORROW_FIXED_RESULT,
+     * IRON_BORROW_FIXED_SELF), with the field of `self` it is left in. */
+    uint8_t          fixed;
+    const char      *field;
     /* In `handed_globals`: where the handle goes (IRON_BORROW_HANDS_*). */
     uint64_t         hands;
 } Iron_BorrowGlobal;
@@ -365,11 +389,15 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
                                             const char *name, const Iron_Node *toucher,
                                             Iron_Arena *arena);
 /* `writer` changes an object the global `g` shares under another name. The
- * global may be a library's, which has no declaration here. */
+ * global may be a library's, which has no declaration here. `fixed`: the
+ * write is of one place on every call. */
 bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                           const Iron_Node *writer, Iron_Arena *arena);
+                                           bool fixed, const Iron_Node *writer, Iron_Arena *arena);
 /* What the parameter leaves in `self` goes under `field` (NULL: any). */
 bool iron_borrow_summary_hand_field(Iron_BorrowParamSummary *p, const char *field);
+/* One more field in a fact that has room for one: `*have` becomes `field`,
+ * or IRON_BORROW_ANY_FIELD when it was another. */
+bool iron_borrow_summary_join_field(const char **have, const char *field);
 /* A handle of the global `g` goes where `g->hands` says. */
 bool iron_borrow_summary_hand_global(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
                                      Iron_Arena *arena);
