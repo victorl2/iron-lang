@@ -4936,6 +4936,20 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
+        # The image module: PngSuite, generated pictures of every kind and
+        # changed files, against a reader in Python (#3374).
+        add_test(NAME test_image_ops
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                $<TARGET_FILE:ironc>)
+        set_tests_properties(test_image_ops PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        if(NOT WIN32)
+            add_test(NAME test_image_ops_sanitized
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/image/image_ops.py
+                    $<TARGET_FILE:ironc> --sanitize --count=1500)
+            set_tests_properties(test_image_ops_sanitized PROPERTIES
+                LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "image_ops OK")
+        endif()
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once
         # (#2209, #2299).

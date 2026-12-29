@@ -1,0 +1,405 @@
+-- image.iron -- pictures in memory, and PNG files.
+--
+-- A Bitmap holds the pixels of a picture; Png reads and writes the format.
+-- A program names the format it expects, as with the formats of `compress`:
+-- nothing here looks at a file's name. Everything works on whole buffers.
+--
+-- All of it is written in Iron, with the checks of an ordinary build. Bad
+-- data is never a panic: a file that is cut short, changed or of another
+-- format is an ImageError, and no part of its picture is given. A size, a
+-- level or a region that makes no sense is a panic: it is a mistake of the
+-- program and not of the data.
+--
+-- The files are image.iron (what every format uses) and image_png.iron.
+-- The deflate data of a PNG is read and written by the codec of `Zlib` in
+-- compress.iron.
+
+import compress
+
+-- What a pixel is made of: the channels in this order, without padding.
+-- A channel is one byte, or in the layouts that end in 16 two bytes, the
+-- low one first on every machine. Alpha is not multiplied into the colour.
+enum PixelLayout {
+    Gray8,
+    GrayAlpha8,
+    Rgb8,
+    Rgba8,
+    Gray16,
+    GrayAlpha16,
+    Rgb16,
+    Rgba16,
+}
+
+-- Why a picture could not be read or written.
+enum ImageError {
+    -- The data does not start as this format does.
+    NotThisFormat,
+    -- The data ends too early. Empty data is Truncated.
+    Truncated,
+    -- The data is not what the format allows; the text says what.
+    Corrupt(String),
+    -- A checksum of the file does not match.
+    BadChecksum,
+    -- A valid file of a kind that this library does not read; the text says
+    -- which.
+    Unsupported(String),
+    -- The width and the height of a picture that is over the limits, or
+    -- larger than the format can hold.
+    TooLarge(Int, Int),
+    -- The buffer of the program is too short. The value is the number of
+    -- bytes the picture needs.
+    NoRoom(Int),
+}
+
+-- The formats this library reads and writes.
+enum ImageFormat {
+    Png,
+}
+
+-- What the header of a file says. `layout` is the one that keeps every
+-- value of the file.
+object ImageInfo {
+    val format: ImageFormat
+    val width: Int
+    val height: Int
+    val layout: PixelLayout
+}
+
+-- The largest picture a program is ready to read. They are compared with the
+-- header of the file, before memory is taken for the pixels.
+object ImageLimits {
+    val max_width: Int
+    val max_height: Int
+    val max_pixels: Int
+}
+
+patch object ImageLimits {
+    -- 65,535 pixels on each side and 100 million in all.
+    static func standard() -> ImageLimits {
+        return ImageLimits(65535, 65535, 100000000)
+    }
+}
+
+-- A picture. The rows of `pixels` follow each other from the top to the
+-- bottom, each from left to right, without padding.
+object Bitmap {
+    val width: Int
+    val height: Int
+    val layout: PixelLayout
+    var pixels: [UInt8]
+
+    -- A picture whose bytes are all 0: black, and transparent where the
+    -- layout has alpha.
+    init(width: Int, height: Int, layout: PixelLayout) {
+        __image_check_size(width, height)
+        self.width = width
+        self.height = height
+        self.layout = layout
+        self.pixels = fill(width * height * __image_pixel_bytes(layout), UInt8(0))
+    }
+
+    -- A picture made of the pixels of the program, as many bytes as the
+    -- size and the layout ask for.
+    init of(width: Int, height: Int, layout: PixelLayout, pixels: [UInt8]) {
+        __image_check_size(width, height)
+        assert(pixels.len() == width * height * __image_pixel_bytes(layout), "Bitmap.of: the number of bytes is not that of the size and the layout")
+        self.width = width
+        self.height = height
+        self.layout = layout
+        self.pixels = pixels.copy()
+    }
+
+    -- The number of bytes in a row.
+    readonly func stride() -> Int {
+        return self.width * __image_pixel_bytes(self.layout)
+    }
+
+    -- Where row `y` starts in `pixels`. The row is
+    -- `pixels.view().slice(row_start(y), row_start(y + 1))`.
+    readonly func row_start(y: Int) -> Int {
+        assert(y >= 0 and y <= self.height, "Bitmap.row_start: there is no such row")
+        return y * self.stride()
+    }
+
+    -- The same picture in another layout. Gray gives the three colours its
+    -- value, a missing alpha is opaque, and an alpha that is dropped is not
+    -- blended. 8 bits become 16 by repeating the byte, 16 become 8 by keeping
+    -- the high byte, and colours become gray with the weights 0.299, 0.587
+    -- and 0.114.
+    readonly func convert(layout: PixelLayout) -> Bitmap {
+        self._check()
+        var made = Bitmap(self.width, self.height, layout)
+        __image_convert(self.pixels.view(), self.layout, made.pixels.view_mut(), layout, self.width * self.height)
+        return made.take()
+    }
+
+    -- A copy of the part `width` pixels wide and `height` pixels high whose
+    -- top left corner is at `x`, `y`. The part lies inside the picture.
+    readonly func crop(x: Int, y: Int, width: Int, height: Int) -> Bitmap {
+        self._check()
+        assert(x >= 0 and y >= 0 and width >= 1 and height >= 1 and width <= self.width - x and height <= self.height - y, "Bitmap.crop: the part is not inside the picture")
+        var made = Bitmap(width, height, self.layout)
+        val bytes = made.stride()
+        val from = self.pixels.view()
+        val to = made.pixels.view_mut()
+        for row in range(height) {
+            val at = self.row_start(y + row) + x * __image_pixel_bytes(self.layout)
+            to.slice(row * bytes, (row + 1) * bytes).copy_from(from.slice(at, at + bytes))
+        }
+        return made.take()
+    }
+
+    -- `pixels` may be changed by the program.
+    readonly func _check() {
+        assert(self.pixels.len() == self.height * self.stride(), "Bitmap: the length of pixels is not that of the size and the layout")
+    }
+}
+
+patch object Bitmap {
+    -- The number of bytes of a pixel.
+    static func pixel_bytes(layout: PixelLayout) -> Int {
+        return __image_pixel_bytes(layout)
+    }
+
+    -- The error as one line of text.
+    static func describe(error: ImageError) -> String {
+        match error {
+            ImageError.NotThisFormat -> return "the data is not in this format"
+            ImageError.Truncated -> return "the data ends too early"
+            ImageError.Corrupt(what) -> return "the data is damaged: {what}"
+            ImageError.BadChecksum -> return "a checksum does not match"
+            ImageError.Unsupported(what) -> return "not supported: {what}"
+            ImageError.TooLarge(width, height) -> return "a picture of {width} x {height} pixels is too large"
+            ImageError.NoRoom(bytes) -> return "the buffer is too short: the picture needs {bytes} bytes"
+        }
+        return ""
+    }
+}
+
+func __image_check_size(width: Int, height: Int) {
+    assert(width >= 1 and height >= 1 and width <= 2147483647 and height <= 2147483647, "Bitmap: a side must be 1 to 2147483647 pixels")
+    assert(width * height <= 1099511627776, "Bitmap: more than 2^40 pixels")
+}
+
+func __image_channels(layout: PixelLayout) -> Int {
+    match layout {
+        PixelLayout.Gray8 -> return 1
+        PixelLayout.GrayAlpha8 -> return 2
+        PixelLayout.Rgb8 -> return 3
+        PixelLayout.Rgba8 -> return 4
+        PixelLayout.Gray16 -> return 1
+        PixelLayout.GrayAlpha16 -> return 2
+        PixelLayout.Rgb16 -> return 3
+        PixelLayout.Rgba16 -> return 4
+    }
+    return 1
+}
+
+func __image_is_wide(layout: PixelLayout) -> Bool {
+    return layout == PixelLayout.Gray16 or layout == PixelLayout.GrayAlpha16 or layout == PixelLayout.Rgb16 or layout == PixelLayout.Rgba16
+}
+
+func __image_pixel_bytes(layout: PixelLayout) -> Int {
+    if __image_is_wide(layout) { return 2 * __image_channels(layout) }
+    return __image_channels(layout)
+}
+
+func __image_layout(channels: Int, wide: Bool) -> PixelLayout {
+    if wide {
+        if channels == 1 { return PixelLayout.Gray16 }
+        if channels == 2 { return PixelLayout.GrayAlpha16 }
+        if channels == 3 { return PixelLayout.Rgb16 }
+        return PixelLayout.Rgba16
+    }
+    if channels == 1 { return PixelLayout.Gray8 }
+    if channels == 2 { return PixelLayout.GrayAlpha8 }
+    if channels == 3 { return PixelLayout.Rgb8 }
+    return PixelLayout.Rgba8
+}
+
+-- A picture of this size may be read with these limits.
+func __image_allowed(width: Int, height: Int, limits: ImageLimits) -> Bool {
+    return width <= limits.max_width and height <= limits.max_height and width * height <= limits.max_pixels and width * height <= 1099511627776
+}
+
+-- Writes `count` pixels of `src` in the layout `to`, by the rules of
+-- Bitmap.convert.
+func __image_convert(src: Bytes, from: PixelLayout, dst: ViewMut[UInt8], to: PixelLayout, count: Int) {
+    if from == to {
+        val bytes = count * __image_pixel_bytes(from)
+        dst.slice(0, bytes).copy_from(src.slice(0, bytes))
+        return
+    }
+    if from == PixelLayout.Rgb8 and to == PixelLayout.Rgba8 {
+        __image_add_alpha(src, dst, count)
+        return
+    }
+    val have = __image_channels(from)
+    val want = __image_channels(to)
+    val wide = __image_is_wide(from)
+    val wide_out = __image_is_wide(to)
+    val step = __image_pixel_bytes(from)
+    val step_out = __image_pixel_bytes(to)
+    for i in range(count) {
+        val p = src.slice(i * step, (i + 1) * step)
+        val q = dst.slice(i * step_out, (i + 1) * step_out)
+        -- 16 bits a channel from here on.
+        val first = __image_channel(p, 0, wide)
+        var red = first
+        var green = first
+        var blue = first
+        if have >= 3 {
+            green = __image_channel(p, 1, wide)
+            blue = __image_channel(p, 2, wide)
+        }
+        if want >= 3 {
+            __image_put_channel(q, 0, wide_out, red)
+            __image_put_channel(q, 1, wide_out, green)
+            __image_put_channel(q, 2, wide_out, blue)
+        } else {
+            if have >= 3 {
+                if wide {
+                    red = (red * 19595 + green * 38470 + blue * 7471 + 32768) >> 16
+                } else {
+                    -- Rounded to the 8 bits there are.
+                    red = (((red >> 8) * 19595 + (green >> 8) * 38470 + (blue >> 8) * 7471 + 32768) >> 16) * 257
+                }
+            }
+            __image_put_channel(q, 0, wide_out, red)
+        }
+        if (want & 1) == 0 {
+            var alpha = 65535
+            if (have & 1) == 0 { alpha = __image_channel(p, have - 1, wide) }
+            __image_put_channel(q, want - 1, wide_out, alpha)
+        }
+    }
+}
+
+//iron:inline
+func __image_channel(pixel: Bytes, i: Int, wide: Bool) -> Int {
+    if wide { return Int(pixel[2 * i]) | Int(pixel[2 * i + 1]) << 8 }
+    return Int(pixel[i]) * 257
+}
+
+//iron:inline
+func __image_put_channel(pixel: ViewMut[UInt8], i: Int, wide: Bool, value: Int) {
+    if wide {
+        pixel[2 * i] = UInt8(value & 255)
+        pixel[2 * i + 1] = UInt8((value >> 8) & 255)
+    } else {
+        pixel[i] = UInt8((value >> 8) & 255)
+    }
+}
+
+-- RGB to opaque RGBA.
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __image_add_alpha(src: Bytes, dst: ViewMut[UInt8], count: Int) {
+    val spread = Simd[UInt8, 16](0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0)
+    val opaque = Simd[UInt32, 4].splat(0xff000000).bitcast[Simd[UInt8, 16]]()
+    val rest = Simd[UInt32, 4].splat(0x00ffffff).bitcast[Simd[UInt8, 16]]()
+    var i = 0
+    while i <= count - 6 {
+        ((Simd[UInt8, 16].load(src, i * 3).lookup(spread) & rest) | opaque).store(dst, i * 4)
+        i += 4
+    }
+    while i < count {
+        dst[i * 4] = src[i * 3]
+        dst[i * 4 + 1] = src[i * 3 + 1]
+        dst[i * 4 + 2] = src[i * 3 + 2]
+        dst[i * 4 + 3] = 255
+        i += 1
+    }
+}
+
+-- CRC-32 (that of PNG and gzip) of `data` after `crc`, which is 0 at the
+-- start.
+func __image_crc32(crc: UInt32, data: Bytes) -> UInt32 {
+    if data.len() < 64 { return ~__image_crc_bytes(~crc, data) }
+    return ~__image_crc_blocks(~crc, data)
+}
+
+func __image_crc_bytes(start: UInt32, data: Bytes) -> UInt32 {
+    var crc = start
+    for b in data { crc = __IMAGE_CRC_TABLE[Int((crc ^ UInt32(b)) & 255)] ^ (crc >> 8) }
+    return crc
+}
+
+-- Where the processor multiplies without carries, 64 bytes are taken at a
+-- time: the remainder of what was read so far, 512 bits of it, is moved 512
+-- bits on by two products for each 128 bits and added to the next 64 bytes.
+-- (Gopal and others, "Fast CRC Computation for Generic Polynomials Using
+-- PCLMULQDQ Instruction", 2009. The constants are x^(n) mod P, reflected,
+-- for n = 512 + 32, 512 - 32, 128 + 32 and 128 - 32.)
+//iron:multiversion=x86-64-v3+pclmul,arm64+aes
+func __image_crc_blocks(start: UInt32, data: Bytes) -> UInt32 {
+    if not (Target.has(CpuFeature.Pclmul) or Target.has(CpuFeature.Pmull)) { return __image_crc_bytes(start, data) }
+    val n = data.len()
+    if n < 64 { return __image_crc_bytes(start, data) }
+    var a = Simd[UInt8, 16].load(data, 0).bitcast[Simd[UInt64, 2]]() ^ Simd[UInt64, 2](UInt64(start), 0)
+    var b = Simd[UInt8, 16].load(data, 16).bitcast[Simd[UInt64, 2]]()
+    var c = Simd[UInt8, 16].load(data, 32).bitcast[Simd[UInt64, 2]]()
+    var d = Simd[UInt8, 16].load(data, 48).bitcast[Simd[UInt64, 2]]()
+    var i = 64
+    while i <= n - 64 {
+        val block = data.slice(i, i + 64)
+        a = __image_crc_fold(a, 0x154442bd4, 0x1c6e41596) ^ Simd[UInt8, 16].load(block, 0).bitcast[Simd[UInt64, 2]]()
+        b = __image_crc_fold(b, 0x154442bd4, 0x1c6e41596) ^ Simd[UInt8, 16].load(block, 16).bitcast[Simd[UInt64, 2]]()
+        c = __image_crc_fold(c, 0x154442bd4, 0x1c6e41596) ^ Simd[UInt8, 16].load(block, 32).bitcast[Simd[UInt64, 2]]()
+        d = __image_crc_fold(d, 0x154442bd4, 0x1c6e41596) ^ Simd[UInt8, 16].load(block, 48).bitcast[Simd[UInt64, 2]]()
+        i += 64
+    }
+    a = __image_crc_fold(a, 0x1751997d0, 0x0ccaa009e) ^ b
+    a = __image_crc_fold(a, 0x1751997d0, 0x0ccaa009e) ^ c
+    a = __image_crc_fold(a, 0x1751997d0, 0x0ccaa009e) ^ d
+    while i <= n - 16 {
+        a = __image_crc_fold(a, 0x1751997d0, 0x0ccaa009e) ^ Simd[UInt8, 16].load(data, i).bitcast[Simd[UInt64, 2]]()
+        i += 16
+    }
+    -- What is left has the remainder of everything read.
+    var last = fill(16, UInt8(0))
+    a.bitcast[Simd[UInt8, 16]]().store(last.view_mut(), 0)
+    return __image_crc_bytes(__image_crc_bytes(0, last), data.slice(i, n))
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3+pclmul,arm64+aes
+func __image_crc_fold(a: Simd[UInt64, 2], low: UInt64, high: UInt64) -> Simd[UInt64, 2] {
+    val (p1, p0) = Simd.carryless_mul(a[0], low)
+    val (q1, q0) = Simd.carryless_mul(a[1], high)
+    return Simd[UInt64, 2](p0 ^ q0, p1 ^ q1)
+}
+
+val __IMAGE_CRC_TABLE: [UInt32; 256] = [
+    0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419, 0x706af48f, 0xe963a535, 0x9e6495a3,
+    0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988, 0x09b64c2b, 0x7eb17cbd, 0xe7b82d07, 0x90bf1d91,
+    0x1db71064, 0x6ab020f2, 0xf3b97148, 0x84be41de, 0x1adad47d, 0x6ddde4eb, 0xf4d4b551, 0x83d385c7,
+    0x136c9856, 0x646ba8c0, 0xfd62f97a, 0x8a65c9ec, 0x14015c4f, 0x63066cd9, 0xfa0f3d63, 0x8d080df5,
+    0x3b6e20c8, 0x4c69105e, 0xd56041e4, 0xa2677172, 0x3c03e4d1, 0x4b04d447, 0xd20d85fd, 0xa50ab56b,
+    0x35b5a8fa, 0x42b2986c, 0xdbbbc9d6, 0xacbcf940, 0x32d86ce3, 0x45df5c75, 0xdcd60dcf, 0xabd13d59,
+    0x26d930ac, 0x51de003a, 0xc8d75180, 0xbfd06116, 0x21b4f4b5, 0x56b3c423, 0xcfba9599, 0xb8bda50f,
+    0x2802b89e, 0x5f058808, 0xc60cd9b2, 0xb10be924, 0x2f6f7c87, 0x58684c11, 0xc1611dab, 0xb6662d3d,
+    0x76dc4190, 0x01db7106, 0x98d220bc, 0xefd5102a, 0x71b18589, 0x06b6b51f, 0x9fbfe4a5, 0xe8b8d433,
+    0x7807c9a2, 0x0f00f934, 0x9609a88e, 0xe10e9818, 0x7f6a0dbb, 0x086d3d2d, 0x91646c97, 0xe6635c01,
+    0x6b6b51f4, 0x1c6c6162, 0x856530d8, 0xf262004e, 0x6c0695ed, 0x1b01a57b, 0x8208f4c1, 0xf50fc457,
+    0x65b0d9c6, 0x12b7e950, 0x8bbeb8ea, 0xfcb9887c, 0x62dd1ddf, 0x15da2d49, 0x8cd37cf3, 0xfbd44c65,
+    0x4db26158, 0x3ab551ce, 0xa3bc0074, 0xd4bb30e2, 0x4adfa541, 0x3dd895d7, 0xa4d1c46d, 0xd3d6f4fb,
+    0x4369e96a, 0x346ed9fc, 0xad678846, 0xda60b8d0, 0x44042d73, 0x33031de5, 0xaa0a4c5f, 0xdd0d7cc9,
+    0x5005713c, 0x270241aa, 0xbe0b1010, 0xc90c2086, 0x5768b525, 0x206f85b3, 0xb966d409, 0xce61e49f,
+    0x5edef90e, 0x29d9c998, 0xb0d09822, 0xc7d7a8b4, 0x59b33d17, 0x2eb40d81, 0xb7bd5c3b, 0xc0ba6cad,
+    0xedb88320, 0x9abfb3b6, 0x03b6e20c, 0x74b1d29a, 0xead54739, 0x9dd277af, 0x04db2615, 0x73dc1683,
+    0xe3630b12, 0x94643b84, 0x0d6d6a3e, 0x7a6a5aa8, 0xe40ecf0b, 0x9309ff9d, 0x0a00ae27, 0x7d079eb1,
+    0xf00f9344, 0x8708a3d2, 0x1e01f268, 0x6906c2fe, 0xf762575d, 0x806567cb, 0x196c3671, 0x6e6b06e7,
+    0xfed41b76, 0x89d32be0, 0x10da7a5a, 0x67dd4acc, 0xf9b9df6f, 0x8ebeeff9, 0x17b7be43, 0x60b08ed5,
+    0xd6d6a3e8, 0xa1d1937e, 0x38d8c2c4, 0x4fdff252, 0xd1bb67f1, 0xa6bc5767, 0x3fb506dd, 0x48b2364b,
+    0xd80d2bda, 0xaf0a1b4c, 0x36034af6, 0x41047a60, 0xdf60efc3, 0xa867df55, 0x316e8eef, 0x4669be79,
+    0xcb61b38c, 0xbc66831a, 0x256fd2a0, 0x5268e236, 0xcc0c7795, 0xbb0b4703, 0x220216b9, 0x5505262f,
+    0xc5ba3bbe, 0xb2bd0b28, 0x2bb45a92, 0x5cb36a04, 0xc2d7ffa7, 0xb5d0cf31, 0x2cd99e8b, 0x5bdeae1d,
+    0x9b64c2b0, 0xec63f226, 0x756aa39c, 0x026d930a, 0x9c0906a9, 0xeb0e363f, 0x72076785, 0x05005713,
+    0x95bf4a82, 0xe2b87a14, 0x7bb12bae, 0x0cb61b38, 0x92d28e9b, 0xe5d5be0d, 0x7cdcefb7, 0x0bdbdf21,
+    0x86d3d2d4, 0xf1d4e242, 0x68ddb3f8, 0x1fda836e, 0x81be16cd, 0xf6b9265b, 0x6fb077e1, 0x18b74777,
+    0x88085ae6, 0xff0f6a70, 0x66063bca, 0x11010b5c, 0x8f659eff, 0xf862ae69, 0x616bffd3, 0x166ccf45,
+    0xa00ae278, 0xd70dd2ee, 0x4e048354, 0x3903b3c2, 0xa7672661, 0xd06016f7, 0x4969474d, 0x3e6e77db,
+    0xaed16a4a, 0xd9d65adc, 0x40df0b66, 0x37d83bf0, 0xa9bcae53, 0xdebb9ec5, 0x47b2cf7f, 0x30b5ffe9,
+    0xbdbdf21c, 0xcabac28a, 0x53b39330, 0x24b4a3a6, 0xbad03605, 0xcdd70693, 0x54de5729, 0x23d967bf,
+    0xb3667a2e, 0xc4614ab8, 0x5d681b02, 0x2a6f2b94, 0xb40bbe37, 0xc30c8ea1, 0x5a05df1b, 0x2d02ef8d,
+]

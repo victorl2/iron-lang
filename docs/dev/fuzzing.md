@@ -68,6 +68,17 @@ The regex target is built the same way: `regex_fuzz` runs
 `build/tests/unit/test_regex_fuzz ITERATIONS SEED` over patterns and texts
 made from pieces of the syntax with a fixed seed.
 
+The image module is written in Iron as well. Its fuzzer is the last part of
+`tests/integration/image/image_ops.py`: small PNG files of every kind,
+changed at random, with their checksums put right again. A reader in Python
+that shares nothing with the library says what each has to give.
+`test_image_ops` runs it with a fixed seed, and `test_image_ops_sanitized`
+with AddressSanitizer and UBSan. For a longer run by hand:
+
+```sh
+tests/integration/image/image_ops.py build/ironc --count=100000 --seed=7
+```
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no

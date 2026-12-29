@@ -17,6 +17,7 @@ import decimal
 import compress
 import binary
 import regex
+import image
 import json
 import crypto
 import encoding
