@@ -2572,6 +2572,13 @@ if(NOT WIN32)
             LABELS "integration;borrow" TIMEOUT 900
             PASS_REGULAR_EXPRESSION "bounded_moved_sweep (OK|SKIPPED)")
     endif()
+    # The String of an assertion's text is made where it fails (#3520).
+    if(NOT WIN32)
+        add_test(NAME test_assert_text
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/assert_text.sh $<TARGET_FILE:ironc>)
+        set_tests_properties(test_assert_text PROPERTIES
+            LABELS "integration;codegen" TIMEOUT 300 PASS_REGULAR_EXPRESSION "assert_text OK")
+    endif()
     # min, max, clamp and abs of Ints are no calls (#3521).
     if(NOT WIN32)
         add_test(NAME test_int_builtins_inline

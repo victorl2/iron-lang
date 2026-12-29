@@ -3350,6 +3350,17 @@ static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
 static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
+/* `assert(cond, "text")`: a test where the call stands. The String is made
+ * only for the message of a program that stops. */
+#define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
+    } while (0)
+#ifdef IRON_DEBUG_TRAPS_ON
+#define iron_assert_text_failed(text, len) Iron_assert(false, iron_string_from_literal((text), (len)))
+#else
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
     if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
