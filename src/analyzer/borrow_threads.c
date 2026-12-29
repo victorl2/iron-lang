@@ -107,6 +107,7 @@ typedef struct {
     const Iron_Node *key;         /* the global (global_key) */
     Iron_Span        span, related;
     const char      *msg, *label, *related_label, *help;
+    bool             is_read;     /* of the global whose own element the turn writes */
 } TurnFinding;
 
 typedef struct { const Iron_Node *key; Iron_Span value; } SpanMap;
@@ -124,6 +125,7 @@ typedef struct TurnPass {
      * `unseen` says that some of the code is not in view. */
     const Iron_LockPlaces *places;
     bool             unseen;
+    bool             by_iface;    /* a method is called through an interface */
     SpanMap         *own;         /* global -> where a turn writes its own element of it */
     TurnFinding     *found;       /* stb_ds */
 } TurnPass;
@@ -5262,7 +5264,10 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
          * for a parallel `for`: its turns run beside each other, a turn may
          * write its own element of a list, and the pointer is a second name
          * of the list or of one element that another turn writes (#2329). */
-        bool bad = iron_thread_unsafe_type(cap->type, waited && task->kind == IRON_NODE_SPAWN, false, &part);
+        const bool pointer = task->kind == IRON_NODE_FOR && iron_thread_holds_pointer(cap->type, &part);
+        bool bad = pointer;
+        if (!bad)
+            bad = iron_thread_unsafe_type(cap->type, waited && task->kind == IRON_NODE_SPAWN, false, &part);
         /* A function value itself: the closure it was made from says more
          * than its type does, when it is in view. */
         bool own_func = bad && hidden_func_itself(cap->type, &part);
@@ -5302,7 +5307,11 @@ static void check_captures(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap
                                         "while the task may run"),
                         part_hint(&part));
                 else
-                    iron_borrow_violation_labeled(
+                    /* A pointer the turns hold is a second name of what
+                     * one of them may be writing: an error of every build
+                     * (#2429). */
+                    (pointer
+                         ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
                         c->fn, c->arena, c->diags, IRON_ERR_BORROW_NOT_SENDABLE, at, msg,
                         "used by the task here", cap->sym ? cap->sym->span : task->span,
                         cap->sym ? "declared here" : NULL, part_hint(&part));
@@ -5874,6 +5883,11 @@ static void task_node_globals(Ctx *c, Iron_Node *node) {
                 if (!rt || rt->kind == IRON_TYPE_INTERFACE || rt->kind == IRON_TYPE_GENERIC_PARAM)
                     c->turn->unseen = true;
             }
+            if (c->turn) {
+                const Iron_Node *o = ((const Iron_MethodCallExpr *)node)->object;
+                const Iron_Type *ot = o ? iron_receiver_type(((const Iron_ExprNode *)o)->resolved_type) : NULL;
+                if (ot && ot->kind == IRON_TYPE_INTERFACE) c->turn->by_iface = true;
+            }
             check_call_globals(c, node);
             check_unfollowed_call(c, node);
             break;
@@ -5936,7 +5950,8 @@ static bool bound_globals_visit(Iron_Visitor *v, Iron_Node *node) {
  *     another turn is writing.
  *
  * Unless a lock could order the turns at that place of the body:
- * borrow_turn_locks.c says where one may be held.
+ * borrow_turn_locks.c says where one may be held. A read is reported only
+ * where the loop has no lock at all: E0208 knows more of it (turn_globals).
  *
  * The body is read as the task's is read, with the reports kept until its
  * end. */
@@ -5956,14 +5971,15 @@ uint64_t iron_borrow_interface_locks_hash(Iron_Program *program) {
 
 static void turn_found(Ctx *c, const Iron_Node *key, Iron_Span span, const char *msg,
                        const char *label, Iron_Span related, const char *related_label,
-                       const char *help) {
+                       const char *help, bool is_read) {
+    /* (a read may be left out at the end: it hides no write) */
     for (ptrdiff_t i = 0; i < arrlen(c->turn->found); i++)
-        if (c->turn->found[i].key == key) return;
+        if (c->turn->found[i].key == key && c->turn->found[i].is_read == is_read) return;
     TurnFinding f = { key, span, related, iron_arena_strdup(c->arena, msg, strlen(msg)), label,
                       related_label ? iron_arena_strdup(c->arena, related_label,
                                                         strlen(related_label))
                                     : NULL,
-                      help };
+                      help, is_read };
     arrput(c->turn->found, f);
 }
 
@@ -6008,7 +6024,7 @@ static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span 
     if (is_write) {
         snprintf(msg, sizeof(msg), "%s writes the global `%s` without a lock", who, name);
         turn_found(c, key, span, msg, "written here", none, NULL,
-                   "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+                   "keep it in a `Mutex` or an atomic, or send the value on a `Channel`", false);
         return;
     }
     ptrdiff_t own = hmgeti(t->own, key);
@@ -6018,7 +6034,7 @@ static void turn_global(Ctx *c, const Iron_Node *g, const char *name, Iron_Span 
              "element of `%s`: the element read may be the one another turn is writing",
              who, name, name);
     turn_found(c, key, span, msg, "read here", t->own[own].value,
-               "a turn writes its own element here", TURN_OWN_HELP);
+               "a turn writes its own element here", TURN_OWN_HELP, true);
 }
 
 /* The globals a function a turn runs writes under another name, where every
@@ -6041,7 +6057,7 @@ static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_Borrow
         if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
         snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s`%s without a lock", who, act, g->name, in);
         turn_found(c, global_key(g->decl, g->name), call->span, msg, here, none, NULL,
-                   "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+                   "keep it in a `Mutex` or an atomic, or send the value on a `Channel`", false);
     }
 }
 
@@ -6077,7 +6093,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary 
                              w->writer ? ", in `" : "", w->writer ? w->writer : "",
                              w->writer ? "`" : "");
                 turn_found(c, key, call->span, msg, here, w ? w->span : none, w ? related : NULL,
-                           "keep it in a `Mutex` or an atomic, or send the value on a `Channel`");
+                           "keep it in a `Mutex` or an atomic, or send the value on a `Channel`", false);
                 continue;
             }
             ptrdiff_t own = hmgeti(t->own, key);
@@ -6087,7 +6103,7 @@ static void turn_callee(Ctx *c, const Iron_Node *call, const Iron_BorrowSummary 
                      "element of `%s`: the element read may be the one another turn is writing",
                      who, act, g->name, in, g->name);
             turn_found(c, key, call->span, msg, here, t->own[own].value,
-                       "a turn writes its own element here", TURN_OWN_HELP);
+                       "a turn writes its own element here", TURN_OWN_HELP, true);
         }
     }
     turn_callee_renamed(c, call, s, block, who, act, name, here);
@@ -6230,8 +6246,14 @@ static void turn_globals(Ctx *c, Iron_Node *loop) {
     if (!places) return;
     TurnPass tp = { .loop = loop, .places = places };
     turn_read(c, loop, &tp);
+    /* That a function reads the global says nothing of which part it reads.
+     * E0208 compares the part, in every build and beside a lock too (#2429),
+     * so in a loop with a lock, an interface call or code that is not in
+     * view the read is left to it: `G.xs[i] = f()` is right when `f` reads `G.ys`. */
+    bool quiet = tp.unseen || tp.by_iface || iron_lock_places_any(places);
     for (ptrdiff_t i = 0; i < arrlen(tp.found); i++) {
         const TurnFinding *x = &tp.found[i];
+        if (x->is_read && quiet) continue;
         if (hmgeti(c->turn_reported, x->key) >= 0) continue;
         hmput(c->turn_reported, x->key, 1);
         /* The one report of this global: the task's reading makes none. */

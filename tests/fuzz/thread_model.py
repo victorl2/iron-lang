@@ -1241,6 +1241,28 @@ def twins():
     return os.environ.get('THREAD_FUZZ_TWINS') == '1'
 
 
+def second():
+    """`--second` (#2429), with `--twins`: see SECOND_NAMES."""
+    return twins() and os.environ.get('THREAD_FUZZ_SECOND') == '1'
+
+
+# `--second` (#2429): the object that holds a list is made behind a `shared`
+# handle, and the function is given another handle to it, made in one of
+# these ways before the call. The loop, and so its races, are the same.
+#   way: (the lines before the call, the handle given)
+SECOND_NAMES = {
+    'one': ([], '{a}'),
+    'bound': (['val {n} = {a}'], '{n}'),
+    'bound_twice': (['val {n}a = {a}', 'val {n} = {n}a'], '{n}'),
+    'copy': ([], '{a}.copy()'),
+    'assigned': (['var {n} = shared Slots()', '{n} = {a}'], '{n}'),
+    'element': (['val {n} = [{a}]'], '{n}[0]'),
+    'closure': (['val {n} = func(k: shared Slots) { {call} }'], '{a}'),
+}
+# The shapes whose places are both reached through a handle.
+SECOND_SHAPES = ('method', 'one_name', 'wrap')
+
+
 # `--twins` (#2305): a parallel `for` over a range whose body only uses the
 # plain lists is written in a function, and the list its turns write is
 # given to the function under two names. The ways are those a caller has:
@@ -2156,12 +2178,15 @@ def _render(prog):
         uid[0] += 1
         f = f'turns{uid[0]}'
         tr = random.Random(f'{len(twin_funcs)}:{body!r}')
-        shape = tr.choice(sorted(TWIN_SHAPES))
+        shape = tr.choice(sorted(SECOND_SHAPES if second() else TWIN_SHAPES))
         sig, wpath, rpath, call = TWIN_SHAPES[shape]
         ps = bs = ''
         if rest:
             ps = (', var p: Slots' if rest[0] in written else ', p: Slots')
             bs = ', ' + rest[0]
+        if second():
+            sig = sig.replace('o: Slots', 'o: shared Slots')
+            ps = ', p: shared Slots' if rest else ''
         text = [sig.format(f=f, ps=ps) + ' {', '    for q in range(2) parallel {']
         for e in body:
             if e[1] != a:
@@ -2174,12 +2199,20 @@ def _render(prog):
             lines[id(e)] = len(out) + 1
         text += ['    }', '}']
         if shape == 'wrap':
-            text += [f'func wrap_{f}(o: Slots{ps}) {{',
+            text += [f'func wrap_{f}(o: {"shared " if second() else ""}Slots{ps}) {{',
                      f'    self.{f}(o{", p" if rest else ""})', '}']
         if wpath.startswith('self'):
             twin_methods.extend('    ' + ln for ln in text)
         else:
             twin_funcs.extend(text)
+        if second():
+            way = tr.choice(sorted(SECOND_NAMES))
+            before, given = SECOND_NAMES[way]
+            n = f'named{uid[0]}'
+            made = call.replace('({a}{bs})', '(' + ('k' if way == 'closure' else given) + '{bs})')
+            made = made.format(f=f, a=a, bs=bs, n=n)
+            made_lines = [ln.replace('{call}', made).replace('{n}', n).replace('{a}', a) for ln in before]
+            return '\n'.join(pad + ln for ln in made_lines + [f'{n}({a})' if way == 'closure' else made])
         return pad + call.format(f=f, a=a, bs=bs)
 
     def block(stmts, ind, depth, task):
@@ -2245,7 +2278,7 @@ def _render(prog):
                 out.append(pad + f'val {s[2]} = await {s[1]}')
             elif k == 'pfor' and twins() and not task and len(s) == 2 and twin_fits(s):
                 # (the lines of its statements are set to this one)
-                out.append(twin(s, pad))
+                out.extend(twin(s, pad).split('\n'))
             elif k == 'pfor':
                 # `--wrapped` (#2301): the loop is written in a lambda that
                 # is called at once, or in a task that is awaited at once.
@@ -2308,7 +2341,7 @@ def _render(prog):
                 for key in range(2 if s[2] == 'grid' else 1):
                     out.append(pad + f'{s[1]}.put({key}, [Tally(), Tally()])')
             elif k == 'slots':
-                out.append(pad + {'list': f'var {s[1]} = Slots()' if twins()
+                out.append(pad + {'list': f'val {s[1]} = shared Slots()' if second() else f'var {s[1]} = Slots()' if twins()
                                   else f'var {s[1]}: [Tally] = [Tally(), Tally()]' if lent_elements()
                                   else f'var {s[1]}: [Int] = [0, 0]',
                                   'board': f'val {s[1]} = shared Board()',
