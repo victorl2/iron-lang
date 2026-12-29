@@ -203,13 +203,16 @@ import atomic
 
 extern func usleep(us: Int32) -> Int32
 
+//iron:noborrow: it takes a number and keeps nothing
+func block(us: Int32) { usleep(us) }
+
 func main() {
     var tasks: [Task[Int]] = []
     val quick = AtomicInt.new(0)
     for i in range(24) {
         val t = spawn("sleeps") {
             for k in range(20) {
-                usleep(Int32(2000))
+                block(2000)
                 val other = spawn("quick") { quick.add(1) }
                 await other
             }
