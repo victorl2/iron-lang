@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 #ifndef IRON_RT_URL
 /* Base URL of the release assets; the archive name is appended. */

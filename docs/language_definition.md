@@ -4041,8 +4041,11 @@ with `//iron:caps` above it or above its object (there, the bound of the
 object is the declaration of its runtime functions; its Iron methods are
 inferred). A library is used through its stub, which states the
 capabilities of each public function (section 6.9.11); a stub that states
-none has every capability.<!-- unreleased --> It does not state what the
-initializers of the library's globals do.<!-- /unreleased -->
+none has every capability.<!-- unreleased --> The program runs the
+library's initialization before `main`, even if it calls no function of
+the library. The program's package bound applies to that initialization.
+If the stub gives no capabilities for it, it counts as having them
+all.<!-- /unreleased -->
 
 **The report.** `iron check --report-caps` (or `ironc check FILE
 --report-caps`) lists each function of the program with its capabilities,
@@ -4058,7 +4061,8 @@ capabilities: io 2, time 1
 ```
 <!-- unreleased -->
 A global whose initializer has a capability has a line too, marked
-`(initializer)`; the others are not listed.
+`(initializer)`; the others are not listed. The same holds for the
+initialization of each library used through a stub.
 <!-- /unreleased -->
 
 `--report-caps=json` prints the same as one JSON object: `functions`, each
@@ -10430,7 +10434,11 @@ Each public function and method also has the `//iron:caps` of what it
 may use (section 5.11), `none` included, and a public object whose blocks
 use a capability has `//iron:caps blocks LIST`; `blocks` is accepted only in
 a stub. A stub of an earlier format states no capabilities: each of its
-functions and types has them all.
+functions and types has them all.<!-- unreleased --> Above
+`__iron_library_init_NAME`, `//iron:caps` lists what the initializers of
+the library's globals may use, including the initialization of libraries
+it uses in turn. A library whose initialization needs no capability
+states `//iron:caps none`.<!-- /unreleased -->
 
 The compiler writes `//iron:stamp` and `//iron:changes`; `//iron:stamp`
 anywhere but above a function, a method or an object of a stub, or with
@@ -11604,7 +11612,15 @@ write any element of `xs`, and the place written through it names the
 view, not the list (`xs.view_mut()[0] = i`, `val v = xs.view_mut()`, a
 function given the view). So are `spare(n)`, `commit(n)` and `free()` of
 a list, every operation of a `StringBuilder` but `len()` and `bytes()`,
-and `take()` of a map or a set. Read an outer list through `view()`. A method
+and `take()` of a map or a set. Read an outer list through `view()`.<!-- unreleased -->
+A closure made outside the body is one closure for every iteration, and
+what it changes is held to the same: when it, a closure in it or one it runs
+changes a captured `var` in one of these ways, the body may not call it or
+give it to a call, whatever name it has there: a second name, a `var` it was
+assigned to, an element of a list or a map, the result of a function. A
+function whose parallel `for` runs a parameter may not be given one
+(`each(func(k: Int) { total += k })`), and the error is at that call. State
+the closure or the iteration declares itself is its own.<!-- /unreleased --> A method
 that may change it is one that is not `readonly` or `pure`, called on
 the binding or on a part of it: on the object a `shared` handle shares
 (`ledger.add(i)` with `val ledger = shared Ledger()` changes the one
@@ -11658,7 +11674,11 @@ that holds it given to a call may all reach an element that another
 iteration is writing. What is apart from the list may be used: another
 list, another field of the object that holds it (`b.ys[0]` beside
 `b.xs[i] = ...`), and another row named by a literal (`g[1][i]` and
-`g[2][0]` beside `g[0][i] = ...`). The rule reads the body alone, so it
+`g[2][0]` beside `g[0][i] = ...`).<!-- unreleased -->
+A list that a map holds is a list like any other: a body that changes
+`m.get(k)[i]` may not read `m.get(k)[0]`, and may use the value of
+another key when both keys are literals (`m.get(1)[0]` beside
+`m.get(0)[i]`), `m.len()`, `m.has(k)` and `m.keys()`.<!-- /unreleased --> The rule reads the body alone, so it
 also rejects a read of an element that no iteration happens to write.
 The loop variable is the loop's: a binding of the same name declared in
 the body is another binding, and a body that assigns the loop variable
@@ -15786,7 +15806,11 @@ the capabilities the library may use (sections 5.11 and 10.2).<!-- /unreleased -
 ### 10.4 Build flags
 
 `iron build` and `iron run` accept `-o path` / `--output path`,
-`--release` (optimized C compilation), `--no-optimize` (skip Iron's own
+`--release` (optimized C compilation), <!-- unreleased -->`--dev` (also accepted
+by `iron test`: compile the C without optimization, for quick rebuilds; the
+program has the same checks and does the same, slower, and `dev = "on"` in
+`[build]` of `iron.toml` makes it the default of builds without `--release`
+or `--debug`, which `--no-dev` undoes for one invocation),<!-- /unreleased --> `--no-optimize` (skip Iron's own
 IR optimizations), `--debug` (debug information on the `.iron` lines,
 without optimization or inlining, for gdb, lldb or the Visual Studio
 debugger), `--debug-build` (keep the generated C under
@@ -15838,6 +15862,11 @@ compiler flags (separated by spaces, at most 16) to the compilation of the
 program and of the runtime built into it, for example
 `IRON_CFLAGS="-g -fsanitize=address,undefined" iron build` for a sanitizer
 build.
+<!-- unreleased -->
+A library build passes the same flags to the C compiler for the objects
+in its archive. To instrument a library and its caller, set `IRON_CFLAGS`
+when building each of them.
+<!-- /unreleased -->
 
 `iron debug` builds the program with `--debug` and starts gdb on it (lldb
 on macOS; `--gdb` and `--lldb` choose), `iron dap` is the debug adapter
@@ -15860,6 +15889,26 @@ build output is the same with and without the cache; `--no-c-cache`,
 accepted by `iron build`, `run` and `test`, or `IRON_NO_C_CACHE=1`
 compiles everything from source and leaves the cache alone. When the
 cache directory cannot be written, the build compiles from source.
+
+<!-- unreleased -->
+In a package, on Linux and macOS, the result of a whole command is kept as
+well, in `target/.iron-cache/results/`. When nothing a command was made
+from has changed, `iron check` prints its diagnostics again, `iron build`
+and `iron run` find their program in place, and `iron test` runs the test
+program it has (the tests themselves always run). A result belongs to one
+compiler, one command line, one directory and one environment: another
+value of any environment variable is another result. It names every file
+the compiler, clang and the linker read, by content, and every place they
+looked at and found nothing, and all of it is checked before the result is
+used, as is the program itself. What cannot be checked, a command that
+failed, and the commands whose purpose is a report or a file
+(`--report-borrow`, `--why`, `--update-contracts`, `--verbose`, `--debug`,
+`--target`, a library package) run in full. On macOS only the result of
+`iron check` is kept. `--no-cache`, accepted by `iron check`, `build`,
+`run` and `test`, or `IRON_NO_CACHE=1` uses and writes no stored result of
+any kind: not these, not the borrow checker's, not the C objects.
+`--no-borrow-cache` and `--no-c-cache` turn this one off with their own.
+<!-- /unreleased -->
 
 `--report-bounds-checks` prints the source line, function and access kind
 for each checked list, array or view access left after Iron optimization,

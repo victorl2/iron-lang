@@ -6880,7 +6880,8 @@ void emit_expr_to_buf(Iron_StrBuf *sb, IronLIR_ValueId vid,
         /* `ps[i].field` of a list that may hold columns reads the field's
          * column; the element is not gathered for one field. (An element
          * already held in a temporary is read from the temporary.) */
-        if (ctx->soa_object_types && (hmgeti(ctx->inline_eligible, instr->field.object) >= 0 ||
+        if (ctx->soa_object_types &&
+            ((ctx->inline_eligible && hmgeti(ctx->inline_eligible, instr->field.object) >= 0) ||
             !emit_def_instr(fn, instr->field.object) ||
             emit_def_instr(fn, instr->field.object)->kind != IRON_LIR_GET_INDEX)) {
             Iron_StrBuf col = iron_strbuf_create(128);
@@ -8061,6 +8062,22 @@ static bool emit_cell_is_argument(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueI
 static unsigned emit_cell_args(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call);
 static const char *emit_note_entry(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call,
                                    bool cell_result, unsigned cell_args);
+static unsigned emit_text_args(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call);
+static bool emit_text_is_place(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v);
+static void emit_find_texts_in_place(EmitCtx *ctx, IronLIR_Func *fn);
+static unsigned emit_text_entry(EmitCtx *ctx, IronLIR_Func *fn);
+
+/* The start of the statement that reads an element: `T _v =`, or the name
+ * of its place (emit_find_texts_in_place). */
+static void emit_element_target(Iron_StrBuf *sb, EmitCtx *ctx, IronLIR_Instr *instr, bool is_hoisted) {
+    if (hmgeti(ctx->texts_in_place, instr->id) >= 0) {
+        iron_strbuf_appendf(sb, "__at_%u = &", (unsigned)instr->id);
+        return;
+    }
+    if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
+    emit_val(sb, instr->id);
+    iron_strbuf_appendf(sb, " = ");
+}
 
 /* The type of the place `instr` writes, when it is the type of the value it
  * writes there; NULL when that is not known. */
@@ -8597,6 +8614,18 @@ static const Iron_Type *emit_lent_place_type(IronLIR_Func *fn, IronLIR_ValueId v
     if (d && d->kind == IRON_LIR_ALLOCA) return d->alloca.alloc_type;
     const Iron_Type *t = emit_value_type(fn, v);
     return t ? t : emit_get_value_type(fn, v);
+}
+
+/* The list of lanes of a Simd.shuffle when each of them is a number here,
+ * NULL otherwise. */
+static const IronLIR_Instr *emit_shuffle_constants(IronLIR_Func *fn, IronLIR_ValueId list) {
+    const IronLIR_Instr *d = emit_def_instr(fn, list);
+    if (!d || d->kind != IRON_LIR_ARRAY_LIT || d->array_lit.element_count <= 0) return NULL;
+    for (int i = 0; i < d->array_lit.element_count; i++) {
+        const IronLIR_Instr *lane = emit_def_instr(fn, d->array_lit.elements[i]);
+        if (!lane || lane->kind != IRON_LIR_CONST_INT) return NULL;
+    }
+    return d;
 }
 
 /* The elements of the list `lv` are written: the one at `index`, or any
@@ -10211,7 +10240,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             iron_strbuf_appendf(sb, "%s;\n", emit_enum_tag_close(ctx, et));
             break;
         }
-        if (ctx->soa_object_types && (hmgeti(ctx->inline_eligible, instr->field.object) >= 0 ||
+        if (ctx->soa_object_types &&
+            ((ctx->inline_eligible && hmgeti(ctx->inline_eligible, instr->field.object) >= 0) ||
             !emit_def_instr(fn, instr->field.object) ||
             emit_def_instr(fn, instr->field.object)->kind != IRON_LIR_GET_INDEX)) {
             Iron_StrBuf col = iron_strbuf_create(128);
@@ -10732,9 +10762,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
              * bounds_elide: run_bounds_check_elimination proved a dominating
              * equivalent check with no barrier between → raw indexing. */
             emit_indent(sb, ind);
-            if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
-            emit_val(sb, instr->id);
-            iron_strbuf_appendf(sb, " = ");
+            emit_element_target(sb, ctx, instr, is_hoisted);
             emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
             if (instr->index.bounds_unchecked) {
                 /* UNCHK-IDX: raw in normal builds, guarded in debug. */
@@ -10836,9 +10864,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                 }
                 /* Direct field access: result = array.items[index]; */
                 emit_indent(sb, ind);
-                if (!is_hoisted) iron_strbuf_appendf(sb, "%s ", emit_type_to_c(instr->type, ctx));
-                emit_val(sb, instr->id);
-                iron_strbuf_appendf(sb, " = ");
+                emit_element_target(sb, ctx, instr, is_hoisted);
                 emit_expr_to_buf(sb, instr->index.array, fn, ctx, ctx->current_block_id, 0);
                 if (instr->index.bounds_unchecked) {
                     iron_strbuf_appendf(sb, ".items[IRON_UNCHECKED_IDX(");
@@ -11109,6 +11135,8 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* Arguments given as the address of the cell they were read from. */
         unsigned cell_args = emit_cell_args(ctx, fn, instr);
         const char *entry = emit_note_entry(ctx, fn, instr, cell_result != NULL, cell_args);
+        unsigned text_args = *entry ? 0 : emit_text_args(ctx, fn, instr);
+        if (text_args) entry = "__text";
         /* Phase 49: Fusion chain dispatch — skip interior nodes, emit fused loop at terminal */
         if (ctx->fusion_chain_member) {
             ptrdiff_t fc_idx = hmgeti(ctx->fusion_chain_member, instr->id);
@@ -15144,6 +15172,7 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         }
 
         bool has_env_arg = false;  /* set true when closure .env is emitted as first arg */
+        const IronLIR_Instr *shuffle_lanes = NULL;  /* the list, when the lanes are written in the call */
         EmitDebugListCall dbg_list = { 0 };
         if (g_emit_line_directives && instr->call.self_by_addr && !instr->call.func_decl)
             dbg_list.method = emit_debug_list_method(fn, ctx, instr, &dbg_list.split);
@@ -15178,6 +15207,10 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
                     while (lt && (lt->kind == IRON_TYPE_PTR || lt->kind == IRON_TYPE_RC))
                         lt = lt->kind == IRON_TYPE_PTR ? lt->ptr.pointee : lt->rc.inner;
                     if (emit_list_has_columns(ctx, lt)) c_name = "iron_t_list_rows_view";
+                }
+                if (strcmp(c_name, "iron_t_simd_shuffle") == 0 && instr->call.arg_count == 3) {
+                    shuffle_lanes = emit_shuffle_constants(fn, instr->call.args[2]);
+                    if (shuffle_lanes) c_name = "iron_t_simd_shuffle_lanes";
                 }
                 iron_strbuf_appendf(sb, "%s%s(", c_name, entry);
                 emitted_direct = true;
@@ -15372,6 +15405,12 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             first_arg = false;
         }
         for (int i = 0; i < instr->call.arg_count; i++) {
+            if (i == 2 && shuffle_lanes) {
+                for (int k = 0; k < shuffle_lanes->array_lit.element_count; k++)
+                    iron_strbuf_appendf(sb, ", %lld", (long long)emit_def_instr(
+                        fn, shuffle_lanes->array_lit.elements[k])->const_int.value);
+                continue;
+            }
             if (i > 0 && i <= 2) dbg_list.arg_end[i - 1] = sb->len;
             if (!first_arg) iron_strbuf_appendf(sb, ", ");
             first_arg = false;
@@ -15379,6 +15418,14 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             IronLIR_ValueId arg_id = instr->call.args[i];
             if (i < 32 && (cell_args >> i) & 1) {
                 iron_strbuf_appendf(sb, "__at_%u", (unsigned)arg_id);
+                continue;
+            }
+            if (i < 32 && (text_args >> i) & 1) {
+                /* A place, or a value made here for the call. */
+                bool place = emit_text_is_place(ctx, fn, arg_id);
+                iron_strbuf_appendf(sb, place ? "&" : "&(struct { Iron_String v; }){ ");
+                emit_expr_to_buf(sb, arg_id, fn, ctx, ctx->current_block_id, 0);
+                if (!place) iron_strbuf_appendf(sb, " }.v");
                 continue;
             }
 
@@ -18897,7 +18944,7 @@ static bool debug_parameter_home(EmitCtx *ctx, IronLIR_Func *fn, int i) {
     return pt->kind == IRON_TYPE_ARRAY && emit_get_array_param_mode(ctx, fn->name, i) == ARRAY_PARAM_LIST;
 }
 
-static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
+static void emit_signature_named(Iron_StrBuf *sb, IronLIR_Func *fn,
                          EmitCtx *ctx, bool with_newline, bool windows_homes) {
     const char *c_name = fn->is_extern && fn->extern_c_name
                         ? fn->extern_c_name
@@ -19070,6 +19117,15 @@ static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
     if (with_newline) {
         iron_strbuf_appendf(sb, ";\n");
     }
+}
+
+/* (Written in the middle of a body too, whose places are not this
+ * function's.) */
+static void emit_signature(Iron_StrBuf *sb, IronLIR_Func *fn,
+                         EmitCtx *ctx, bool with_newline, bool windows_homes) {
+    EmitValueName *places = emit_set_place_names(NULL);
+    emit_signature_named(sb, fn, ctx, with_newline, windows_homes);
+    emit_set_place_names(places);
 }
 
 void emit_defined_func_prototypes(EmitCtx *ctx) {
@@ -19567,6 +19623,290 @@ static void emit_entry(EmitCtx *ctx, const EmitEntry *e) {
             iron_strbuf_appendf(out, ", %s_len", arg);
     }
     iron_strbuf_appendf(out, "%s);\n}\n", e->cell_result ? ")" : "");
+}
+
+/* ── Texts read where they lie ─────────────────────────────────────────────
+ *
+ * `for line in lines { total += line.to_int() }` copied the 32 bytes of the
+ * element to a variable of the round, and again for the call. A short text
+ * lies in those bytes, so the callee then reads, in wide loads, what was
+ * just written in parts, and waits for it.
+ *
+ * A function that changes no place but its own locals, itself or through
+ * what it calls (shared_change.h), can read a String it is given where the
+ * caller keeps it: `<name>__text` takes the address, and `<name>` is a call
+ * of it. A caller names the element instead of copying it when nothing
+ * between the read of the element and the last use of it changes a place. */
+
+/* Does `in` use the text `v` in a way that only reads it: 0 when it does
+ * not use it, 1 when it reads it, -1 for any other use. */
+static int emit_text_use(IronLIR_Func *fn, const IronLIR_Instr *in, IronLIR_ValueId v) {
+    IronLIR_Operands operands = iron_lir_operands(in);
+    IronLIR_ValueId op;
+    bool used = false;
+    while (iron_lir_next_operand(&operands, &op))
+        if (op == v) used = true;
+    if (!used) return 0;
+    if (in->kind == IRON_LIR_EQ || in->kind == IRON_LIR_NEQ || in->kind == IRON_LIR_INTERP_STRING) return 1;
+    if (in->kind != IRON_LIR_CALL || in->call.self_by_addr || in->call.args_by_addr) return -1;
+    const char *name = emit_direct_callee_name(fn, in);
+    /* (`iron_string_concat_append` may take over the text it is given) */
+    return name && name[0] != '$' && strcmp(name, "iron_string_concat_append") != 0 ? 1 : -1;
+}
+
+/* `text.bytes()`: a view of the text where it lies. */
+static bool emit_is_text_bytes(IronLIR_Func *fn, const IronLIR_Instr *in) {
+    const char *name = in->kind == IRON_LIR_CALL ? emit_direct_callee_name(fn, in) : NULL;
+    return name && strcmp(name, "iron_string_bytes") == 0 && in->call.arg_count == 1;
+}
+
+/* Is parameter `i` only read? A body that ends the life of its text, takes
+ * its address or gives its slot to glue code writes to it, and is then
+ * given a copy. Its bytes may be viewed, since nothing changes the place while
+ * the function runs, but not by a function that returns a view: that one
+ * would have to be followed in the caller. */
+static bool emit_text_param_is_read(IronLIR_Func *fn, int i) {
+    bool gives_view = fn->return_type && fn->return_type->kind == IRON_TYPE_VIEW;
+    IronLIR_ValueId param = (IronLIR_ValueId)(i + 1), slot = (IronLIR_ValueId)(fn->param_count + i + 1);
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            const IronLIR_Instr *in = fn->blocks[bi]->instrs[ii];
+            IronLIR_Operands operands = iron_lir_operands(in);
+            IronLIR_ValueId op;
+            while (iron_lir_next_operand(&operands, &op)) {
+                if (op == slot && in->kind != IRON_LIR_LOAD && !(in->kind == IRON_LIR_STORE && in->store.value != slot))
+                    return false;
+                if (op != param || in->kind == IRON_LIR_STORE || in->kind == IRON_LIR_RETURN) continue;
+                if (emit_text_use(fn, in, param) < 0 && (gives_view || !emit_is_text_bytes(fn, in))) return false;
+            }
+        }
+    return true;
+}
+
+/* The String parameters `fn` can be given by address: bit i is parameter i.
+ * One the function holds for as long as it runs is not among them: it
+ * holds it since what it does may change the place. */
+static unsigned emit_text_params(EmitCtx *ctx, IronLIR_Func *fn) {
+    if (g_emit_line_directives || !fn || !fn->name || fn->is_extern || fn->is_library_decl ||
+        fn->public_api || fn->block_count == 0 || fn->multiversion || fn->target_features ||
+        fn->param_lends_source || fn->param_is_lent || fn->is_init || fn->dispatch_of ||
+        fn->is_mut_receiver_method || fn->has_type_view || is_lifted_func(fn->name) ||
+        emit_func_use_sret(fn) || emit_has_entries(ctx, fn))
+        return 0;
+    unsigned mask = 0;
+    for (int i = 0; i < fn->param_count && i < 32; i++)
+        if (fn->params[i].type && fn->params[i].type->kind == IRON_TYPE_STRING &&
+            !(fn->param_is_var && fn->param_is_var[i]) &&
+            !(fn->param_hold && fn->param_hold[i] != IRON_LIR_PARAM_HOLD_NONE) && emit_text_param_is_read(fn, i))
+            mask |= 1u << i;
+    if (!mask) return 0;
+    if (!ctx->text_changes) ctx->text_changes = iron_lir_shared_change_compute(ctx->module);
+    return iron_lir_shared_change_lookup(ctx->text_changes, fn->name) ? 0 : mask;
+}
+
+/* The function a call names, when it can take texts by address. */
+static IronLIR_Func *emit_text_callee(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call, unsigned *mask) {
+    if (call->kind != IRON_LIR_CALL || call->call.self_by_addr || call->call.self_through_handle ||
+        call->call.args_by_addr)
+        return NULL;
+    IronLIR_Func *callee = emit_find_lir_func_by_name(ctx, emit_direct_callee_name(fn, call));
+    if (!callee || callee->param_count != call->call.arg_count) return NULL;
+    *mask = emit_text_params(ctx, callee);
+    for (int i = 0; i < call->call.arg_count && i < 32; i++) {
+        const Iron_Type *t = emit_get_value_type(fn, call->call.args[i]);
+        if (((*mask >> i) & 1) && (!t || t->kind != IRON_TYPE_STRING)) return NULL;
+    }
+    return *mask ? callee : NULL;
+}
+
+/* A read of an element of a list of texts, the list being a variable or a
+ * parameter of the function. */
+static bool emit_is_text_element(IronLIR_Func *fn, const IronLIR_Instr *in) {
+    if (in->kind != IRON_LIR_GET_INDEX || !in->type || in->type->kind != IRON_TYPE_STRING) return false;
+    IronLIR_ValueId list = in->index.array;
+    const Iron_Type *t = emit_get_value_type(fn, list);
+    if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 || t->array.is_bounded ||
+        !t->array.elem || t->array.elem->kind != IRON_TYPE_STRING)
+        return false;
+    if (list >= 1 && list <= (IronLIR_ValueId)fn->param_count)
+        return !(fn->param_is_var && fn->param_is_var[list - 1]) && !(fn->is_mut_receiver_method && list == 1);
+    IronLIR_Instr *d = list < (IronLIR_ValueId)arrlen(fn->value_table) ? fn->value_table[list] : NULL;
+    if (!d || d->kind != IRON_LIR_LOAD || d->load.ptr >= (IronLIR_ValueId)arrlen(fn->value_table)) return false;
+    IronLIR_Instr *slot = fn->value_table[d->load.ptr];
+    return slot && slot->kind == IRON_LIR_ALLOCA && !slot->alloca.global_name && !slot->alloca.reference_param &&
+           !slot->alloca.is_boxed;
+}
+
+/* Is the element `el` as it was read at each use of it? Every way from the
+ * read is followed, until the read is made again. */
+static bool emit_text_stays(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Block *home, int at) {
+    IronLIR_Instr *el = home->instrs[at];
+    if (!ctx->text_changes) ctx->text_changes = iron_lir_shared_change_compute(ctx->module);
+    /* per block: 1 entered with the place unchanged, 2 with it changed */
+    struct { IronLIR_BlockId key; int value; } *seen = NULL;
+    typedef struct { IronLIR_Block *block; int from; bool changed; } Way;
+    Way *ways = NULL;
+    Way first = { home, at + 1, false };
+    arrput(ways, first);
+    bool stays = true;
+    while (stays && arrlen(ways) > 0) {
+        Way w = arrpop(ways);
+        bool again = false;
+        for (int ii = w.from; stays && ii < w.block->instr_count; ii++) {
+            IronLIR_Instr *in = w.block->instrs[ii];
+            if (in == el) { again = true; break; }
+            int use = emit_text_use(fn, in, el->id);
+            bool changes = iron_lir_instr_changes_shared(ctx->module, fn, in, ctx->text_changes, false);
+            if (use < 0 || (use > 0 && (w.changed || changes))) stays = false;
+            w.changed = w.changed || changes;
+        }
+        if (again || !stays || w.block->instr_count == 0) continue;
+        IronLIR_Instr *last = w.block->instrs[w.block->instr_count - 1];
+        IronLIR_BlockId next[2];
+        int n = 0;
+        const IronLIR_BlockId *many = NULL;
+        if (last->kind == IRON_LIR_JUMP) next[n++] = last->jump.target;
+        else if (last->kind == IRON_LIR_BRANCH) {
+            next[n++] = last->branch.then_block;
+            next[n++] = last->branch.else_block;
+        } else if (last->kind == IRON_LIR_SWITCH) {
+            next[n++] = last->sw.default_block;
+            many = last->sw.case_blocks;
+        }
+        for (int k = 0; k < n + (many ? last->sw.case_count : 0); k++) {
+            IronLIR_BlockId id = k < n ? next[k] : many[k - n];
+            int bit = w.changed ? 2 : 1;
+            int had = hmget(seen, id);
+            if (had & bit) continue;
+            hmput(seen, id, had | bit);
+            for (int bi = 0; bi < fn->block_count; bi++)
+                if (fn->blocks[bi]->id == id) {
+                    Way next_way = { fn->blocks[bi], 0, w.changed };
+                    arrput(ways, next_way);
+                }
+        }
+    }
+    arrfree(ways);
+    hmfree(seen);
+    return stays;
+}
+
+/* The elements of `fn` that a call can be given by address, and that are
+ * then named where they lie. The caller frees the table. */
+static void emit_find_texts_in_place(EmitCtx *ctx, IronLIR_Func *fn) {
+    hmfree(ctx->texts_in_place);
+    ctx->texts_in_place = NULL;
+    if (g_emit_line_directives || fn->is_extern || is_lifted_func(fn->name)) return;
+    for (int bi = 0; bi < fn->block_count; bi++)
+        for (int ii = 0; ii < fn->blocks[bi]->instr_count; ii++) {
+            IronLIR_Instr *call = fn->blocks[bi]->instrs[ii];
+            unsigned mask;
+            if (call->kind != IRON_LIR_CALL || !emit_text_callee(ctx, fn, call, &mask)) continue;
+            for (int i = 0; i < call->call.arg_count && i < 32; i++) {
+                IronLIR_ValueId v = call->call.args[i];
+                if (!((mask >> i) & 1) || v >= (IronLIR_ValueId)arrlen(fn->value_table) || !fn->value_table[v] ||
+                    !emit_is_text_element(fn, fn->value_table[v]) || hmgeti(ctx->texts_in_place, v) >= 0)
+                    continue;
+                for (int hb = 0; hb < fn->block_count; hb++)
+                    for (int hi = 0; hi < fn->blocks[hb]->instr_count; hi++)
+                        if (fn->blocks[hb]->instrs[hi] == fn->value_table[v] &&
+                            emit_text_stays(ctx, fn, fn->blocks[hb], hi))
+                            hmput(ctx->texts_in_place, v, true);
+            }
+        }
+}
+
+/* The parameters `fn` is written to take by address (as emit_text_params):
+ * 0 unless a call gives it an element, or a text the caller was itself
+ * given by address. */
+static unsigned emit_text_entry(EmitCtx *ctx, IronLIR_Func *fn) {
+    if (!fn || !fn->name) return 0;
+    if (!ctx->texts_known) {
+        ctx->texts_known = true;
+        void *kept = ctx->texts_in_place;
+        ctx->texts_in_place = NULL;
+        bool more = true;
+        for (int round = 0; more; round++) {
+            more = false;
+            for (int fi = 0; fi < ctx->module->func_count; fi++) {
+                IronLIR_Func *caller = ctx->module->funcs[fi];
+                if (!caller || caller->is_extern || !caller->name) continue;
+                unsigned given = shgeti(ctx->text_funcs, caller->name) >= 0
+                               ? shget(ctx->text_funcs, caller->name) : 0;
+                if (round == 0) emit_find_texts_in_place(ctx, caller);
+                else if (!given) continue;
+                for (int bi = 0; bi < caller->block_count; bi++)
+                    for (int ii = 0; ii < caller->blocks[bi]->instr_count; ii++) {
+                        IronLIR_Instr *call = caller->blocks[bi]->instrs[ii];
+                        unsigned mask;
+                        IronLIR_Func *callee = call->kind == IRON_LIR_CALL
+                                             ? emit_text_callee(ctx, caller, call, &mask) : NULL;
+                        if (!callee || shgeti(ctx->text_funcs, callee->name) >= 0) continue;
+                        bool wanted = false;
+                        for (int i = 0; i < call->call.arg_count && i < 32; i++) {
+                            IronLIR_ValueId v = call->call.args[i];
+                            if (!((mask >> i) & 1)) continue;
+                            if (v >= 1 && v <= (IronLIR_ValueId)caller->param_count && v <= 32)
+                                wanted = wanted || ((given >> (v - 1)) & 1);
+                            else if (round == 0)
+                                wanted = wanted || hmgeti(ctx->texts_in_place, v) >= 0;
+                        }
+                        if (!wanted) continue;
+                        shput(ctx->text_funcs, callee->name, mask);
+                        more = true;
+                    }
+            }
+        }
+        hmfree(ctx->texts_in_place);
+        ctx->texts_in_place = kept;
+    }
+    ptrdiff_t at = shgeti(ctx->text_funcs, fn->name);
+    return at >= 0 ? ctx->text_funcs[at].value : 0;
+}
+
+/* Is the C of `v` a place: an element read where it lies, or a text this
+ * function was given by address? */
+static bool emit_text_is_place(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_ValueId v) {
+    if (v >= 1 && v <= (IronLIR_ValueId)fn->param_count)
+        return v <= 32 && ((emit_text_entry(ctx, fn) >> (v - 1)) & 1);
+    return hmgeti(ctx->texts_in_place, v) >= 0;
+}
+
+/* The arguments `call` gives by address: those of the callee's `__text`
+ * entry, when one of them is a place. */
+static unsigned emit_text_args(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *call) {
+    unsigned mask;
+    IronLIR_Func *callee = emit_text_callee(ctx, fn, call, &mask);
+    if (!callee || emit_text_entry(ctx, callee) != mask) return 0;
+    for (int i = 0; i < call->call.arg_count && i < 32; i++)
+        if (((mask >> i) & 1) && emit_text_is_place(ctx, fn, call->call.args[i])) return mask;
+    return 0;
+}
+
+/* The function of the program's name, beside `<name>__text`. */
+static void emit_text_wrapper(EmitCtx *ctx, IronLIR_Func *fn, unsigned mask) {
+    Iron_StrBuf *out = &ctx->implementations;
+    ctx->signature_suffix = "__text";
+    ctx->signature_cell_args = mask;
+    iron_strbuf_appendf(&ctx->prototypes, "static ");
+    emit_func_signature(&ctx->prototypes, fn, ctx, true);
+    ctx->signature_suffix = NULL;
+    ctx->signature_cell_args = 0;
+    emit_func_signature(out, fn, ctx, false);
+    iron_strbuf_appendf(out, " {\n    %s%s__text(",
+                        fn->return_type && fn->return_type->kind != IRON_TYPE_VOID ? "return " : "",
+                        emit_mangle_func_name(fn->name, ctx->arena));
+    for (int i = 0; i < fn->param_count; i++) {
+        const char *arg = emit_vname(i + 1);
+        iron_strbuf_appendf(out, "%s%s%s", i ? ", " : "", i < 32 && (mask >> i) & 1 ? "&" : "", arg);
+        if ((fn->param_is_var && fn->param_is_var[i]) || !fn->params[i].type ||
+            fn->params[i].type->kind != IRON_TYPE_ARRAY)
+            continue;
+        ArrayParamMode mode = emit_get_array_param_mode(ctx, fn->name, i);
+        if (mode == ARRAY_PARAM_CONST_PTR || mode == ARRAY_PARAM_MUT_PTR)
+            iron_strbuf_appendf(out, ", %s_len", arg);
+    }
+    iron_strbuf_appendf(out, ");\n}\n");
 }
 
 /* The entries the calls of the program ask for (emit_note_entry). */
@@ -20387,6 +20727,7 @@ static void emit_func_body_named(EmitCtx *ctx, IronLIR_Func *fn) {
         } else {
             emit_func_body_into(ctx, fn, &ctx->implementations);
             if (emit_has_entries(ctx, fn)) emit_entry(ctx, &(EmitEntry){ fn, "", false, 0 });
+            else if (emit_text_entry(ctx, fn)) emit_text_wrapper(ctx, fn, emit_text_entry(ctx, fn));
         }
         if (fn->target_features)
             iron_strbuf_appendf(&ctx->implementations, "\n#undef IRON_SIMD_LOCAL_FEATURES\n#define IRON_SIMD_LOCAL_FEATURES 0u\n");
@@ -20630,6 +20971,12 @@ static bool fusion_link_is_sound(EmitCtx *ctx, IronLIR_UseCountEntry *use_counts
     return ok;
 }
 
+static char *emit_place_name(EmitCtx *ctx, const char *format, unsigned id) {
+    char text[32];
+    snprintf(text, sizeof(text), format, id);
+    return iron_arena_strdup(ctx->arena, text, strlen(text));
+}
+
 static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb) {
     emit_build_def_instrs(fn);
 
@@ -20666,13 +21013,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     ctx->split_collection_ids = NULL;
 
     /* Reset per-function fusion chain tracking */
-    if (ctx->fusion_chains) {
-        for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {
-            arrfree(ctx->fusion_chains[fci].nodes);
-        }
-        arrfree(ctx->fusion_chains);
-        ctx->fusion_chains = NULL;
-    }
+    emit_fusion_chains_free(ctx);
     hmfree(ctx->fusion_chain_member);
     ctx->fusion_chain_member = NULL;
     hmfree(ctx->fusion_dead);
@@ -21022,6 +21363,12 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
 
             /* Copy maps to ctx for emit_instr/emit_expr_to_buf access */
             ctx->inline_eligible = ctx->opt_info->inline_eligible;
+        }
+        emit_find_texts_in_place(ctx, fn);
+        /* (named where it is read, not written out where it is used) */
+        for (ptrdiff_t i = 0; ctx->inline_eligible && i < hmlen(ctx->texts_in_place); i++) {
+            (void)hmdel(ctx->inline_eligible, ctx->texts_in_place[i].key);
+            ctx->opt_info->inline_eligible = ctx->inline_eligible;
         }
         emit_note_view_places(ctx, fn);
         emit_note_held_elements(ctx, fn);
@@ -21475,8 +21822,15 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
         iron_strbuf_appendf(sb, "static inline __attribute__((always_inline)) ");
         ctx->signature_suffix = "__body";
     }
+    unsigned texts = emit_text_entry(ctx, fn);
+    if (texts) {
+        iron_strbuf_appendf(sb, "static ");
+        ctx->signature_suffix = "__text";
+        ctx->signature_cell_args = texts;
+    }
     emit_func_signature(sb, fn, ctx, false);
     ctx->signature_suffix = NULL;
+    ctx->signature_cell_args = 0;
     iron_strbuf_appendf(sb, " {\n");
     if (windows_homes) iron_strbuf_appendf(sb, "#endif\n");
     if (g_emit_count_allocations) iron_strbuf_appendf(sb, "    IRON_ALLOC_FUNCTION;\n");
@@ -21748,6 +22102,19 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
      * but used in earlier blocks (backward gotos in loops) and pre-declare them. */
     hmfree(ctx->phi_hoisted);
     ctx->phi_hoisted = NULL;
+
+    /* The texts read where they lie: each is written as its place from here
+     * on, and no variable is declared for one. */
+    EmitValueName *places = NULL;
+    for (int i = 0; i < fn->param_count && i < 32; i++)
+        if ((texts >> i) & 1) hmput(places, (IronLIR_ValueId)(i + 1), emit_place_name(ctx, "(*_v%u)", (unsigned)i + 1));
+    for (ptrdiff_t i = 0; i < hmlen(ctx->texts_in_place); i++) {
+        IronLIR_ValueId v = ctx->texts_in_place[i].key;
+        iron_strbuf_appendf(sb, "    Iron_String const *__at_%u;\n", (unsigned)v);
+        hmput(places, v, emit_place_name(ctx, "(*__at_%u)", (unsigned)v));
+        hmput(ctx->phi_hoisted, v, true);
+    }
+    emit_set_place_names(places);
 
     /* A whole element of a list that may hold columns is lent as a
      * gathered copy (emit_receiver_addr): the copy, the list it came from
@@ -22434,6 +22801,8 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     }
     iron_strbuf_appendf(sb, "}\n");
     emit_set_lent_parameters(NULL, NULL);
+    emit_set_place_names(NULL);
+    hmfree(places);
     /* The value names of boxed slots (#210) are function-local macros. */
     for (ptrdiff_t bi = 0; bi < arrlen(ctx->boxed_vids); bi++)
     {

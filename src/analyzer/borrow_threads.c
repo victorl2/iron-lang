@@ -4526,7 +4526,7 @@ static const Iron_Node *extracted_handle(Ctx *c, const Iron_Block *block, int be
         const Iron_Node *d = iron_borrow_call_target(c->summaries, init);
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
         const Iron_Field *field = iron_thread_field(fa, NULL);
-        if (!field || field->is_var || field->is_pub) return NULL;
+        if (!field || field->is_var) return NULL;
         /* Without an init, the arguments initialize the fields in order. */
         const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)type->decl_node;
         if (d || !od || od->kind != IRON_NODE_OBJECT_DECL || od->extends_name ||
@@ -4565,7 +4565,7 @@ const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *d, const Iron
     if (p->binding_count || !p->init || !store->target || store->target->kind != IRON_NODE_FIELD_ACCESS ||
         !store->value || store->value->kind != IRON_NODE_INT_LIT) return NULL;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)store->target;
-    if (iron_flow_ident_binding(fa->object).decl != body->stmts[0] || fa->is_pub_access ||
+    if (iron_flow_ident_binding(fa->object).decl != body->stmts[0] ||
         !iron_type_is_integer(fa->resolved_type)) return NULL;
     const Iron_Node *cast_arg = ptr_argument(p->init, "cast");
     const Iron_Node *arg = ptr_argument(cast_arg ? cast_arg : p->init, "of");
@@ -4619,7 +4619,7 @@ static ScalarAccess first_field_access(Ctx *c, const Iron_Node *stmt) {
     }
     if (!x || x->kind != IRON_NODE_FIELD_ACCESS) return access;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
-    if (fa->is_pub_access || !fa->object || fa->object->kind != IRON_NODE_IDENT ||
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT ||
         !iron_type_is_integer(fa->resolved_type)) return access;
     const Iron_Ident *root = (const Iron_Ident *)fa->object;
     if (!global_of(root) && !object_of_handle(fa->object)) return access;
