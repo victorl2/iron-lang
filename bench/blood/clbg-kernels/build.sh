@@ -48,6 +48,15 @@ for k in nbody spectral-norm mandelbrot fannkuch-redux binary-trees; do
         (cd "$src/$k" && export BLOOD_CPU=$CPU && "$BLOOD" load . &&
             "$BLOOD" build --release $name.main -o "$bin/$k-blood" &&
             "$BLOOD" build --release --lto=thin $name.main -o "$bin/$k-blood-thin")
+        # The same program with wrapping integers, as Iron has them. Blood has
+        # no flag for it, only an attribute of each function.
+        rm -rf "$dir/wrap/$k"
+        mkdir -p "$dir/wrap"
+        cp -R "$src/$k" "$dir/wrap/$k"
+        awk '/^(pub )?fn /{print "@overflow(wrap)"} {print}' "$src/$k/main.blood" > "$dir/wrap/$k/main.blood"
+        (cd "$dir/wrap/$k" && export BLOOD_CPU=$CPU && "$BLOOD" load . &&
+            "$BLOOD" build --release $name.main -o "$bin/$k-blood-wrap" &&
+            "$BLOOD" build --release --lto=thin $name.main -o "$bin/$k-blood-thin-wrap")
     fi
 done
 echo "$bin"

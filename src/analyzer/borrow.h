@@ -321,9 +321,10 @@ void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_No
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
- * (a field; NULL: an element). False for any other name (#2734). */
+ * (a field; NULL: an element), or somewhere under it (`*cut`: the path is
+ * longer than `max`). False for any other name (#2734). */
 bool iron_borrow_view_given_read(const Iron_Node *name, const struct Iron_Symbol **root,
-                                 const char **steps, int max, int *depth);
+                                 const char **steps, int max, int *depth, bool *cut);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */

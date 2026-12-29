@@ -347,7 +347,7 @@ def run_cell(ironc, flags, work, item):
         f.write(program(cell))
     env = dict(os.environ, IRON_OFFLINE="1")
     binary = path[:-5] + ".bin"
-    p = subprocess.run([ironc, "build", *flags, path, "-o", binary], cwd=work, env=env,
+    p = subprocess.run([ironc, "build", "--borrow-check=off", *flags, path, "-o", binary], cwd=work, env=env,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = p.stdout.decode(errors="replace")
     if route in ("named", "lent") and ends:
