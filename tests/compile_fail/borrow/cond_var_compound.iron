@@ -1,0 +1,22 @@
+// `+=` is an assignment too (#3387).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Int) {
+    var n = start
+    val a = heap P(1)
+    if n < 3 {
+        free a
+    }
+    n += 5
+    if not (n < 3) {
+        println("{a.hp}")
+    }
+}
+func main() {
+    read(1)
+}
