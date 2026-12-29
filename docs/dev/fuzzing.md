@@ -481,9 +481,9 @@ seed that moves with the run number, reduces the failures and writes
 
 ## The asset decoders of raylib
 
-`fuzz_raylib_assets` gives fonts, pictures and sounds to the loaders of the
-raylib binding and uses what they return (#1972, #3495). It is run by hand, not
-every night. The files of `tests/raylib/assets/good` are its seeds:
+`fuzz_raylib_assets` gives fonts, pictures, sounds and 3D models to the
+loaders of the raylib binding and uses what they return (#1972, #3495). It is
+run by hand, not every night. The files of `tests/raylib/assets/good` are its seeds:
 
 ```sh
 cmake -S . -B build-fuzz -G Ninja -DIRON_ENABLE_FUZZING=ON \

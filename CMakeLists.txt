@@ -4301,7 +4301,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         -Wl,--wrap=LoadDroppedFiles -Wl,--wrap=UnloadDroppedFiles)
     add_test(NAME test_stdlib_raylib_shims COMMAND test_raylib_shims
         ${CMAKE_SOURCE_DIR}/tests/assets/bounce.wav ${CMAKE_BINARY_DIR})
-    # Short, damaged and misleading fonts, pictures and sounds (#1972).
+    # Short, damaged and misleading fonts, pictures, sounds and 3D models (#1972, #3495).
     add_executable(test_raylib_assets tests/unit/test_raylib_assets.c)
     target_link_libraries(test_raylib_assets PRIVATE raylib_headless)
     add_test(NAME test_stdlib_raylib_assets COMMAND test_raylib_assets ${CMAKE_SOURCE_DIR}/tests/raylib/assets)
