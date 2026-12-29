@@ -1,0 +1,97 @@
+-- Reads at an offset into a buffer, and locks between open files (#3713).
+-- The last argument names a file another program holds a lock on.
+import io
+
+func answer(r: Result[Bool, IOError]) -> String {
+    return match r {
+        Result.Ok(yes) -> "{yes}"
+        Result.Err(e) -> match e {
+            IOError.Closed(_) -> "closed"
+            IOError.Other(_, number, _) -> "error {number}"
+            else -> "another error"
+        }
+    }
+}
+
+func done(r: Result[Void, IOError]) -> String {
+    if r.is_ok() { return "ok" }
+    return "error"
+}
+
+func reads(path: String) -> Result[Void, IOError] {
+    val h = try FileHandle.open(path, OpenMode.ReadWrite)
+    try h.write("0123456789")
+    var buffer: [UInt8] = []
+    for i in range(6) { buffer.push(46) }
+    println("middle {try h.read_into_at(3, buffer.view_mut().slice(1, 4))} {buffer.view().to_string()}")
+    println("end {try h.read_into_at(8, buffer.view_mut())} {buffer.view().to_string()}")
+    println("at the end {try h.read_into_at(10, buffer.view_mut())}")
+    println("past the end {try h.read_into_at(9223372036854775807, buffer.view_mut())}")
+    println("nothing {try h.read_into_at(0, buffer.view_mut().slice(2, 2))}")
+    println("position {try h.position()}")
+    val w = try FileHandle.open("{path}.w", OpenMode.Write)
+    println("write only {w.read_into_at(0, buffer.view_mut()).is_err()}")
+    h.close()
+    println("closed {h.read_into_at(0, buffer.view_mut()).is_err()}")
+    return Result.Ok()
+}
+
+func locks(path: String) -> Result[Void, IOError] {
+    val a = try FileHandle.open(path, OpenMode.ReadWrite)
+    val b = try FileHandle.open(path, OpenMode.ReadWrite)
+    val c = try FileHandle.open(path, OpenMode.ReadWrite)
+    println("a shares {answer(a.try_lock_shared(1000, 10))}")
+    println("b shares {answer(b.try_lock_shared(1000, 10))}")
+    println("c alone {answer(c.try_lock(1005, 1))}")
+    println("c beside {answer(c.try_lock(1010, 1))}")
+    println("a sees c {answer(a.is_locked(1010, 1))} c sees itself free {answer(c.is_locked(1011, 1))}")
+    println("a alone {answer(a.try_lock(1000, 10))}")
+    println("b gives back {done(b.unlock(1000, 10))}")
+    println("a alone {answer(a.try_lock(1000, 10))}")
+    println("b shares {answer(b.try_lock_shared(1009, 1))}")
+    println("a shares {done(a.unlock(1000, 10))} {answer(a.try_lock_shared(1000, 10))}")
+    println("b shares {answer(b.try_lock_shared(1000, 10))}")
+    -- closing another handle of the file drops nothing of the others
+    {
+        val d = try FileHandle.open(path, OpenMode.Read)
+        d.close()
+    }
+    println("still held {answer(c.try_lock(1000, 10))}")
+    b.close()
+    println("a remains {answer(c.try_lock(1000, 10))}")
+    a.close()
+    println("free {answer(c.try_lock(1000, 10))}")
+    println("closed {answer(a.try_lock(1000, 10))} {done(a.unlock(1000, 10))} {answer(a.is_locked(0, 1))}")
+    println("no bytes {answer(b.try_lock(0, 0))} {answer(c.try_lock(0, 0))} {answer(c.is_locked(0, 0))}")
+    println("large {answer(c.try_lock(1099511627776, 1099511627776))}")
+    return Result.Ok()
+}
+
+-- What another program does to the bytes 100 to 109.
+func other(path: String) -> Result[Void, IOError] {
+    val h = try FileHandle.open(path, OpenMode.ReadWrite)
+    println("other held {answer(h.is_locked(100, 10))} shared {answer(h.try_lock_shared(100, 10))} alone {answer(h.try_lock(100, 10))}")
+    return Result.Ok()
+}
+
+-- Takes a lock and waits until the file `path`.go exists.
+func hold(path: String) -> Result[Void, IOError] {
+    val h = try FileHandle.open(path, OpenMode.ReadWrite)
+    println("holds {answer(h.try_lock(100, 10))}")
+    try IO.write_file("{path}.held", "")
+    while not IO.file_exists("{path}.go") { }
+    return Result.Ok()
+}
+
+func main(args: [String]) {
+    val what = args[0]
+    val path = args[1]
+    if what == "reads" { reads(path).expect("reads") }
+    if what == "locks" { locks(path).expect("locks") }
+    if what == "other" { other(path).expect("other") }
+    if what == "hold" { hold(path).expect("hold") }
+    if what == "negative" {
+        val h = FileHandle.open(path, OpenMode.ReadWrite).expect("open")
+        val _ = h.try_lock(-1, 1)
+    }
+}
