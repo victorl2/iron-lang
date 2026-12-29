@@ -462,7 +462,9 @@ IRON_INTR_FN int64_t iron_bytes_index_of(Iron_View_uint8_t b, uint8_t x) {
  * bounds check). The fast path is one unaligned load. */
 IRON_INTR_FN uint64_t iron_bytes_load_u64_le_or(Iron_View_uint8_t b, int64_t i, uint8_t fill) {
     const int64_t remaining = b.len - i;
-    if (remaining >= 8) {
+    /* Written as a loop that stops eight bytes before the end writes it, so
+     * the C compiler sees that such a loop has made this check. */
+    if (b.len >= 8 && (uint64_t)i <= (uint64_t)(b.len - 8)) {
         uint64_t word;
         __builtin_memcpy(&word, b.ptr + i, sizeof word);
         const uint16_t one = 1;
@@ -670,10 +672,37 @@ IRON_INTR_FN void *iron_list_spare_marker(void *items, int64_t count,
            }                                                                               \
        }                                                                                   \
        _r; })
+/* Whether n bytes are the same. Up to 16 are compared here with two loads that
+ * overlap, which read those bytes and no others: a call of memcmp costs more
+ * than comparing the few bytes of a word, and one that is not expected does
+ * not take the registers of the loop around it. A length the C compiler knows
+ * is left to it. */
+static inline __attribute__((always_inline)) bool iron_bytes_same(const void *a, const void *b, size_t n) {
+    const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;
+    if (__builtin_constant_p(n)) return __builtin_memcmp(p, q, n) == 0;
+    if (__builtin_expect(n > 16, 0)) return __builtin_memcmp(p, q, n) == 0;
+    if (n >= 8) {
+        uint64_t x[2], y[2];
+        __builtin_memcpy(&x[0], p, 8);
+        __builtin_memcpy(&y[0], q, 8);
+        __builtin_memcpy(&x[1], p + n - 8, 8);
+        __builtin_memcpy(&y[1], q + n - 8, 8);
+        return ((x[0] ^ y[0]) | (x[1] ^ y[1])) == 0;
+    }
+    if (n >= 4) {
+        uint32_t x[2], y[2];
+        __builtin_memcpy(&x[0], p, 4);
+        __builtin_memcpy(&y[0], q, 4);
+        __builtin_memcpy(&x[1], p + n - 4, 4);
+        __builtin_memcpy(&y[1], q + n - 4, 4);
+        return ((x[0] ^ y[0]) | (x[1] ^ y[1])) == 0;
+    }
+    return n == 0 || ((p[0] ^ q[0]) | (p[n >> 1] ^ q[n >> 1]) | (p[n - 1] ^ q[n - 1])) == 0;
+}
 #define IRON_VIEW_SAME(p, q, n, isf)                                            \
     ({ bool _s = true;                                                          \
        if (isf) { for (int64_t _i = 0; _i < (n); _i++) if (!((p)[_i] == (q)[_i])) { _s = false; break; } } \
-       else if ((n) > 0) _s = __builtin_memcmp((p), (q), (size_t)(n) * sizeof(*(p))) == 0; \
+       else if ((n) > 0) _s = iron_bytes_same((p), (q), (size_t)(n) * sizeof(*(p)));  \
        _s; })
 #define iron_view_starts_with(v, o)                                             \
     ({ __typeof__(v) _v = (v); __typeof__(v) _o = (o);                          \
