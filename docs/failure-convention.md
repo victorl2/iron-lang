@@ -108,10 +108,10 @@ Each table lists the operations of one module that can fail or report absence: t
 | SIMD | 5 | 5 | 0 | 0 | nothing to convert |
 | Testing | 0 | 0 | 0 | 0 | nothing to convert (#3262) |
 | Decimal | 12 | 12 | 0 | 0 | follows the rule from its first version (#1900) |
-| Compress | 75 | 75 | 0 | 0 | follows the rule from its first version (#2694) |
+| Compress | 43 | 43 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
-| Total (TLS not added) | 4080 | 484 | 3596 | 138 | |
+| Total (TLS not added) | 4048 | 452 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -892,7 +892,7 @@ The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, Str
 
 ### Compress (`src/stdlib/compress.iron`)
 
-Fallible operations: 71. Follow the rule: 71. Do not: 0.
+Fallible operations: 43. Follow the rule: 43. Do not: 0.
 
 The module (#2694) is `Zstd`, `Gzip`, `Zlib` (#3279) and `Lz4`, with the same members each, a `CompressReader` and a `CompressWriter`. Its error type is the enum `CompressError`: `Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(String)`, `TooLarge(Int)`, `OutOfMemory` and `Io(IOError)`; `Compress.describe(error)` is the error as one line of text. Bad input is never a panic: the runtime (`iron_compress.c`) turns every failure of zstd, lz4 and zlib into one of these, in one place per library. The two panics are mistakes of the program, as a negative count given to a `FileHandle` is. A failure is never an empty result: `""` from `read` is the end of the data and `null` from `read_line` is the end of the lines, and both are `Ok`.
 
