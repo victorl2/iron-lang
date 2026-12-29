@@ -15,6 +15,10 @@ guard. Each way of reaching it is written
            the same way on both sides;
   gap      a race that is still accepted, with the issue that holds it.
 
+The turns of a parallel `for` are compared by every build. A pair of turns that
+both use the object under a lock is left to the checked modes, as elsewhere in
+the manual; one that uses it outside is refused by every build (`every`).
+
     inner_lock_matrix.py IRONC [--jobs N] [--keep DIR] [--list] [--tsan] [-k TEXT]
 """
 import argparse
@@ -31,7 +35,7 @@ CELL = '''object Cell {
 }
 func rd(c: shared Cell) -> Int {
     var a = 0
-    for i in range(100000) { a += c.v }
+    for i in range(400000) { a += c.v }
     println("r {a >= 0}")
     return a
 }
@@ -43,20 +47,21 @@ object D {
 BX = '''object Bx {
     val m: Mutex[D]
     init(v: D) { self.m = Mutex(v) }
-    readonly func put() { for i in range(3000) { self.m.lock().get().c.v += 1 } }
+    readonly func put() { for i in range(10000) { self.m.lock().get().c.v += 1 } }
     readonly func get() -> Int {
         val g = self.m.lock()
         return g.get().c.v
     }
-    readonly func both() {
+}
+'''
+B = CELL + BX
+BOTH = '''    readonly func both() {
         val t = spawn("t") { self.put() return 1 }
         for i in range(3000) { self.m.lock().get().c.v += 1 }
         self.put()
         await t
     }
-}
 '''
-B = CELL + BX
 DROPS = '    drop { for i in range(3000) { self.c.v += 1 } }\n'
 PUT = 'func put(g: MutexGuard[D]) { for i in range(3000) { g.get().c.v += 1 } }\n'
 APP = 'object App { val b: shared Bx }\n'
@@ -93,6 +98,9 @@ LOCKS = LOCK + '\nval k = shared Mutex(D(c, 1))'
 READS = 'val t = spawn("t") { return rd(c) }'
 
 REJECT, ACCEPT, OVER, GAPS = {}, {}, {}, {}
+EVERY, UNMARKED = {}, {}                # refused, and accepted, by a build with no marker
+
+MODES = {'every': ['default'], 'unmarked': ['default']}
 
 
 def lines(*parts):
@@ -272,7 +280,7 @@ def locks():
     same('two_of_their_own', OWN + '\n' + OWN.replace('val b', 'val d'), 'b.put()', 'd.put()')
     text = BX.replace('Mutex', 'RWLock').replace('val g = self.m.lock()', 'val g = self.m.read()').replace('.lock()', '.write()')
     same('read_lock', OWN, 'for i in range(3000) { println("{b.get()}") }', 'b.put()\nprintln("{b.get()}")', base=CELL + text)
-    ACCEPT['same.self'] = program(B, OWN, 'b.both()')
+    ACCEPT['same.self'] = program(B.replace('    readonly func put()', BOTH + '    readonly func put()'), OWN, 'b.both()')
     ACCEPT['same.workers'] = program(B, OWN, 'for i in range(4) { spawn("w") { b.put() } }\nb.put()')
     ACCEPT['same.turns'] = program(B, OWN, 'for i in range(8) parallel { b.put() }')
     ACCEPT['same.started'] = program(B + 'func go(b: shared Bx) { spawn("w") { b.put() return 0 } }\n', OWN, 'go(b)\nb.put()')
@@ -298,6 +306,12 @@ def neighbours():
             'func size(t: Tree, u: Twig[Int]) -> Int { return 1 }\n')
     ACCEPT['tree'] = program(CELL + tree, READS, 'println("{size(Tree.Fork(Tree.Leaf(1), Tree.Leaf(2)), Twig.Tip(1))}")\nprintln("{await t}")')
 
+    turns = 'for i in range(4) parallel { if i %% 2 == 0 { b1.put() } else { %s } }'
+    EVERY['turn_outside'] = program(B, TWO, turns % 'println("{rd(c)}")')
+    UNMARKED['turn_two_locks'] = program(B, TWO, turns % 'b2.put()')
+    UNMARKED['turn_elements'] = program(B, 'val bs = [shared Bx(D(shared Cell(0), 1)), shared Bx(D(shared Cell(0), 1))]',
+                                        'for i in range(2) parallel { bs[i].put() }')
+
     # The manual asks for a lock that is named the same way at both accesses.
     both = 'val b1 = shared Bx(D(shared Cell(0), 1))\nval b2 = shared Bx(D(shared Cell(0), 1))\nval bs = [b1, b2]'
     same('list_elements', both + '\nval x = bs[0]\nval y = bs[1]', 'x.put()', 'y.put()', into=OVER)
@@ -319,7 +333,7 @@ def cells():
         part()
     out = [('reject', n, p) for n, p in REJECT.items()] + [('accept', n, p) for n, p in ACCEPT.items()]
     out += [('over', n, p) for n, p in OVER.items()] + [('gap', n, p) for n, (_, p) in GAPS.items()]
-    return out
+    return out + [('every', n, p) for n, p in EVERY.items()] + [('unmarked', n, p) for n, p in UNMARKED.items()]
 
 
 def run(cmd, env=None, cwd=None):
@@ -328,22 +342,26 @@ def run(cmd, env=None, cwd=None):
 
 
 def verdict(ironc, want, path, mode):
-    rc, text = run([ironc, 'check', f'--borrow-check={mode}', path])
+    rc, text = run([ironc, 'check', path] + ([f'--borrow-check={mode}'] if mode != 'default' else []))
     codes = sorted(set(re.findall(r'^error\[(E\d+)\]', text, re.M)))
-    ok = rc == 0 if want in ('accept', 'gap') else rc != 0 and codes == ['E0379']
+    ok = rc == 0 if want in ('accept', 'gap', 'unmarked') else rc != 0 and codes == ['E0379']
     return ok, ','.join(codes) or ('accepted' if rc == 0 else f'exit {rc}')
 
 
 def sanitized(ironc, want, path):
-    """Three runs of an unchecked build under ThreadSanitizer."""
+    """An unchecked build under ThreadSanitizer: three runs of a program with
+    no race, up to twelve of one with a race, which a run may miss."""
     exe = path[:-5] + '.bin'
     rc, text = run([ironc, 'build', path, '-o', exe], {'IRON_CFLAGS': '-fsanitize=thread -g -O1'}, os.path.dirname(path))
     if rc != 0:
         # (The turns of a parallel `for` are checked by every build.)
         return want == 'reject' and 'E0379' in text, 'not built'
-    races = sum('data race' in run([exe])[1] for _ in range(3))
+    racy, runs, seen = want in ('reject', 'gap'), 0, False
+    while runs < (12 if racy else 3) and not seen:
+        seen = 'data race' in run([exe])[1]
+        runs += 1
     os.remove(exe)
-    return (races > 0) == (want in ('reject', 'gap')), f'{races} of 3 runs race'
+    return seen == racy, f'{"a race" if seen else "no race"} in {runs} runs'
 
 
 def main():
@@ -364,7 +382,8 @@ def main():
             path = os.path.join(work, str(i), f'{want}.{name}.iron')
             with open(path, 'w') as f:
                 f.write(text)
-            jobs += [(want, name, path, m) for m in (['tsan'] if a.tsan else ['on', 'strict'])]
+            jobs += [(want, name, path, m) for m in (['tsan'] if a.tsan else MODES.get(want, ['on', 'strict']))
+                     if not (a.tsan and want in MODES)]
 
         def one(j):
             want, _, path, mode = j

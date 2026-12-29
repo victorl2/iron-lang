@@ -1231,6 +1231,7 @@ typedef struct {
     const Iron_Symbol *sym;
     /* The table it is an access of (table_of_handle), or NULL. */
     const Iron_Type *table;
+    bool shut;                   /* (CallAccess) */
 } HolderUse;
 
 typedef struct Holders {
@@ -1959,6 +1960,9 @@ typedef struct CallAccess {
     /* The callee reaches it only under a lock of that value: `lock` when
      * it has a name, another lock each time otherwise. */
     bool under;
+    /* ... and that value shows no more than a guard, or a handle that
+     * threads may share as it is, on the way to the lock. */
+    bool shut;
 } CallAccess;
 
 static const Iron_Type *table_of_access(const CallAccess *a) { return a->x ? table_of_handle(a->x) : a->table; }
@@ -2010,23 +2014,27 @@ static void held_accesses(Ctx *c, const Iron_Node *v, const Iron_Type *t, const 
     const Iron_Type *ot = t && t->kind == IRON_TYPE_NULLABLE ? t->nullable.inner : t;
     const Iron_Type *beyond = object_of_type(t) ? ot->rc.inner : t;
     bool is_lock = is_named_object(ot, "Mutex") || is_named_object(ot, "RWLock"), guard = is_guard(ot);
-    Reached *known = NULL, *deep = NULL;
+    Reached *known = NULL, *deep = NULL, *seen = NULL;
     reached_of(beyond, LOCKS_ALL, &deep);
+    if (arrlen(deep)) reached_of(beyond, LOCKS_OWN, &seen);
     if (arrlen(deep)) reached_of(beyond, is_lock || guard ? LOCKS_OWN : LOCKS_CLOSED, &known);
     if ((is_lock || guard) && arrlen(known)) {
         const Iron_Node *lock = is_lock ? place : guard_of(c, v);
         /* (No callee writes through a read guard: guard_scan_visit.) */
         bool reads = is_named_object(ot, "RWReadGuard");
         for (ptrdiff_t i = 0; i < arrlen(known); i++)
-            arrput(*out, ((CallAccess){ .type = known[i].type, .lock = lock, .reads = reads, .table = known[i].table }));
+            arrput(*out, ((CallAccess){ .type = known[i].type, .lock = lock, .reads = reads, .table = known[i].table, .shut = guard }));
     }
     for (ptrdiff_t i = 0; i < arrlen(deep); i++) {
         bool had = false;
         for (ptrdiff_t j = 0; !had && j < arrlen(known); j++) had = reached_same(&known[j], &deep[i]);
-        if (!had)
-            arrput(*out, ((CallAccess){ .type = deep[i].type, .root = v, .table = deep[i].table, .under = true,
-                                        .lock = lock_beyond(c, place, t, deep[i].type) }));
+        if (had) continue;
+        bool shown = false;
+        for (ptrdiff_t j = 0; !shown && j < arrlen(seen); j++) shown = reached_same(&seen[j], &deep[i]);
+        arrput(*out, ((CallAccess){ .type = deep[i].type, .root = v, .table = deep[i].table, .under = true,
+                                    .shut = guard || !shown, .lock = lock_beyond(c, place, t, deep[i].type) }));
     }
+    arrfree(seen);
     arrfree(known);
     arrfree(deep);
 }
@@ -5065,7 +5073,8 @@ static bool lambda_param(Ctx *c, const Iron_Node *d) {
 }
 
 static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *x, const void *type,
-                          const Iron_Type *table, bool write, const Iron_Node *given, const Iron_Node *root) {
+                          const Iron_Type *table, bool write, const Iron_Node *given, const Iron_Node *root,
+                          bool shut) {
     const char *how = !given && iron_borrow_run_block(at) ? "the value a block runs on"
                       : !given ? "what a call is given"
                       : root ? "a lock in what a call is given"
@@ -5156,11 +5165,11 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
         if (u->type == type && !u->table == !table && !tables_differ(u->table, table) && !u->how == !how && !u->lock == !lock &&
             (!lock || same_place(u->lock, lock)) && !u->from == !from &&
             (!from || same_place(u->from, from)) &&
-            u->sym == sym)
+            u->sym == sym && u->shut == shut)
             have = u;
     }
     if (!have) {
-        HolderUse u = { type, NULL, at, how, lock, write, from, sym, table };
+        HolderUse u = { type, NULL, at, how, lock, write, from, sym, table, shut };
         arrput(hs->h->uses, u);
     } else if (write && !have->write) {
         have->write = true;
@@ -5179,7 +5188,7 @@ static void holder_runs(HolderScan *hs, const Iron_Node *n) {
         call_accesses(hs->c, runs[i].run, &acc);
         for (ptrdiff_t k = 0; k < arrlen(acc); k++)
             holder_record(hs, runs[i].run, acc[k].x, acc[k].type, table_of_access(&acc[k]), !acc[k].reads,
-                          acc[k].lock, acc[k].root);
+                          acc[k].lock, acc[k].root, acc[k].shut);
         arrfree(acc);
     }
 }
@@ -5206,7 +5215,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
                     write = true;
                 break;
             }
-            holder_record(hs, n, x, type, table_of_handle(x), write, NULL, NULL);
+            holder_record(hs, n, x, type, table_of_handle(x), write, NULL, NULL, false);
         }
     }
     /* A place the node writes in an object: given to a `var` parameter,
@@ -5215,7 +5224,7 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     handle_writes(hs->c, hs->c->summaries, n, true, &through);
     for (ptrdiff_t i = 0; i < arrlen(through); i++) {
         const void *type = object_of_handle(through[i]);
-        if (type) holder_record(hs, n, through[i], type, table_of_handle(through[i]), true, NULL, NULL);
+        if (type) holder_record(hs, n, through[i], type, table_of_handle(through[i]), true, NULL, NULL, false);
     }
     arrfree(through);
     /* A method called on a handle, or a handle given to a function, may
@@ -5229,7 +5238,8 @@ static bool holder_scan_visit(Iron_Visitor *v, Iron_Node *n) {
     const Iron_Node *sent = sent_access(hs->c, n);
     if (sent) value_accesses(hs->c, sent, &acc);
     for (ptrdiff_t i = 0; i < arrlen(acc); i++)
-        holder_record(hs, n, acc[i].x, acc[i].type, table_of_access(&acc[i]), !acc[i].reads, acc[i].lock, acc[i].root);
+        holder_record(hs, n, acc[i].x, acc[i].type, table_of_access(&acc[i]), !acc[i].reads, acc[i].lock, acc[i].root,
+                      acc[i].shut);
     arrfree(acc);
     arrput(hs->parents, (const Iron_Node *)n);
     return true;
@@ -6582,7 +6592,8 @@ static bool check_turns(Ctx *c, Iron_Node *loop) {
      * could not tell the turn's objects from each other, no two turns
      * share one, and the report is the checked modes' as before. One
      * report per loop, and a pair of the second kind must not stand in
-     * front of one of the first. */
+     * front of one of the first. Nor may a pair of which both are made
+     * under a lock inside what the turns are given. */
     const HolderUse *hit = NULL, *other = NULL, *own_hit = NULL, *own_other = NULL;
     const void **own_types = NULL;      /* types with no outside source */
     bool every_build = false;
@@ -6607,12 +6618,15 @@ static bool check_turns(Ctx *c, Iron_Node *loop) {
             const HolderUse *w = a->write && (a->how || !b->write) ? a : b->write ? b : a;
             bool own = false;
             for (ptrdiff_t k = 0; !own && k < arrlen(own_types); k++) own = own_types[k] == w->type;
-            if (!own && turn_reaches_outside(c, f, w->type, w->table)) {
+            /* Two locks, or one with no name: a lock could order the turns,
+             * which only a checked function is asked to show (#3700). */
+            bool locks = a->shut && b->shut;
+            if (!own && !locks && turn_reaches_outside(c, f, w->type, w->table)) {
                 hit = w;
                 other = hit == a ? b : a;
                 every_build = true;
             } else {
-                if (!own) arrput(own_types, w->type);
+                if (!own && !locks) arrput(own_types, w->type);
                 if (!own_hit) {
                     own_hit = w;
                     own_other = w == a ? b : a;
@@ -6871,7 +6885,7 @@ static bool check_sent_holders(Ctx *c, const Iron_MethodCallExpr *mc) {
             if (fresh_value(c, x)) continue;
             how = holder_how(x);
         }
-        HolderUse u = { acc[i].type, NULL, arg, how, acc[i].lock, true, NULL, NULL, table_of_access(&acc[i]) };
+        HolderUse u = { acc[i].type, NULL, arg, how, acc[i].lock, true, NULL, NULL, table_of_access(&acc[i]), acc[i].shut };
         arrput(h.uses, u);
     }
     arrfree(acc);
