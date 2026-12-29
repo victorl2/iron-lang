@@ -5019,6 +5019,16 @@ static Iron_Type *resolve_type_annotation(TypeCtx *ctx, Iron_Node *ann_node) {
             if (lt && lt->kind == IRON_TYPE_ARRAY && lt->array.elem &&
                 lt->array.elem->kind != IRON_TYPE_ERROR) {
                 Iron_Type *rl = rc_list_type(ctx, lt->array.elem);
+                if (rl && rl->kind == IRON_TYPE_RC && lt->array.is_unordered) {
+                    /* Keep the attribute on this use of the wrapper. Changing
+                     * the field in __RcList[T] would make every shared list
+                     * of T in the program unordered (#1675). */
+                    Iron_Type *wrapper = ARENA_ALLOC(ctx->arena, Iron_Type);
+                    if (!wrapper) iron_oom_abort("typecheck.c:unordered shared list");
+                    *wrapper = *rl->rc.inner;
+                    wrapper->object.unordered_items = lt;
+                    rl->rc.inner = wrapper;
+                }
                 if (nullable && rl && rl->kind != IRON_TYPE_ERROR) {
                     Iron_Type *nt = iron_type_make_nullable(ctx->arena, rl);
                     return nt ? nt : iron_type_make_primitive(IRON_TYPE_ERROR);
@@ -14875,6 +14885,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                 Iron_Field *f = (Iron_Field *)od->fields[i];
                 if (f && f->name && strcmp(f->name, fa->field) == 0) {
                     field_type    = declared_field_type(ctx, od, f);
+                    if (obj_type->object.unordered_items && strcmp(fa->field, "items") == 0)
+                        field_type = obj_type->object.unordered_items;
                     matched_field = f;
                     break;
                 }
