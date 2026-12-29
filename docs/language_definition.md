@@ -11138,6 +11138,8 @@ copied. Its destructor waits for submitted jobs before joining the workers.
 Both a spawn statement and a bound spawn accept a pool as their second
 argument, for example `val h = spawn("fetch", io) { return fetch() }`.
 A blocked task occupies one of the pool's workers until it can resume.
+<!-- unreleased -->A `TaskGroup` can stand in the same place: its tasks run on threads of their
+own and can be asked to stop (section 7.6).<!-- /unreleased -->
 <!-- unreleased -->
 
 **The end of a handle.** A task never outlives its handle. Where the life of
@@ -11264,7 +11266,8 @@ the capacity given.
 `ch.send(v)` blocks while the channel is full and `ch.recv()` blocks while
 it is empty. Channels are `nocopy` and are closed when their
 owner goes out of scope; there is no explicit close and no non-blocking
-receive. A channel owns the items it holds as a map owns its values
+receive.<!-- unreleased --> In a task that can be asked to stop, `ch.recv_or_stop()` and
+`ch.send_or_stop(v)` end the wait when it is (section 7.6).<!-- /unreleased --> A channel owns the items it holds as a map owns its values
 (section 9.10): `send` takes its argument like `put` (a list, map or set
 binding, or an object holding one, is `E0328`: send `xs.copy()` or
 `xs.take()`), `recv` moves the item out, and items still queued when the
@@ -11806,6 +11809,163 @@ string, list or `shared` count written by two threads at once may be left
 broken, after which the program may crash. The run-time checks do not
 detect races (6.4). Share values through a channel, a lock or an atomic
 type instead.
+
+<!-- unreleased -->
+### 7.6 `TaskGroup`: tasks that can be asked to stop
+
+A `TaskGroup` holds tasks that belong together. `spawn("name", g) { ... }`
+starts one in the group `g`; everything section 7.1 says of a bound spawn
+holds for it. The end of the group waits for every task started in it, also
+for those started by a `spawn` statement, which have no handle. No import is
+needed, and no other kind of task can be asked to stop.
+
+| Call | What it does |
+|---|---|
+| `TaskGroup()` | a new group. It is `nocopy`: pass it to a function, or keep it in an object |
+| `g.cancel()` | asks every task of the group to stop, and does not wait |
+| `g.await_within(ms, task) -> T` | `await task`, and after `ms` milliseconds asks that task, and no other, to stop. Still waits, and gives the task's own answer |
+| `g.all(tasks) -> [T]` | takes a `[Task[T]]`, gives every answer in the order of the list. Where `T` is a `Result`, the first `Err` asks the others of the list to stop |
+| `g.race(tasks) -> [T]` | the first task to finish wins, also with an `Err`; the others are asked to stop. Gives every answer: the winner's first, then the others in the order of the list |
+| `Tasks.cancelled() -> Bool` | was the task that runs this asked to stop? |
+
+**To ask is not to stop.** A task that is asked goes on until it returns. It
+is never ended in the middle, so what it opened is closed, its `defer`s and
+`drop` blocks run, and an order it was sending is either sent or not. Whoever
+asks also waits: after `await_within`, `all` or `race` none of the tasks they
+were given is running, and after the end of a group none of the group is. So
+a time limit is not a promise about time: a task that is slow to look makes
+`await_within` take longer than `ms`.
+
+**No answer is thrown away.** A task may have done its work a moment before it
+was asked. Its answer is then its `Ok`, and that is what these calls give.
+`race` gives the losers' answers too, because two brokers may both have filled
+the order:
+
+```iron
+import time
+
+enum OrderError { Cancelled, Rejected(String) }
+
+-- Stands for a broker that takes `ms` milliseconds to look at an order.
+func place(broker: String, ms: Int) -> Result[String, OrderError] {
+    Time.sleep(ms)                 -- ends at once when this task is asked to stop
+    if Tasks.cancelled() { return Result.Err(OrderError.Cancelled) }
+    return Result.Ok("filled by {broker}")      -- from here on the order is out
+}
+
+func text(r: Result[String, OrderError]) -> String {
+    return match r {
+        Result.Ok(answer) -> answer
+        Result.Err(e) -> match e {
+            OrderError.Cancelled -> "not sent"
+            OrderError.Rejected(why) -> "rejected: {why}"
+        }
+    }
+}
+
+func main() {
+    val g = TaskGroup()
+    val order = spawn("order", g) { return place("primary", 60000) }
+    println("limit: {text(g.await_within(20, order))}")
+
+    val a = spawn("primary", g) { return place("primary", 60000) }
+    val b = spawn("backup", g) { return place("backup", 0) }
+    val answers = g.race([a.take(), b.take()])
+    println("race: {text(answers[0])}, and the other: {text(answers[1])}")
+}
+```
+
+```output
+limit: not sent
+race: filled by backup, and the other: not sent
+```
+
+An answer that is a `Result` and is not used warns (`W0620`, section 4.12),
+for these calls as for an `await`; `val _ = g.race(...)` drops the answers on
+purpose. A handle given to `await_within`, `all` or `race` is awaited by it:
+awaiting it again is `E0325`, or stops the program where the compiler does
+not see it. A task that was not started in the group stops the program with
+`TaskGroup.race was given a task that was not started in that group`.
+
+For the checks of the compiler a task of a group is a task like another: what
+it may capture (`E0328`, `E0286`, `E0369`) and share (`E0379`, `E0380`) is what
+section 7.1 and 6.9.8 say. Only an `await` in the same block lets a task borrow a
+list or write a `var` of its block. The end of the group and these three calls
+wait too, but the checks do not count them, so `await` the handle where the task
+borrows, or give it a copy. The three calls take tasks that return a value: a
+task that returns nothing (`Task[Void]`) is `E0388` there; let it return whether
+it finished.
+
+**What a task notices.** `Tasks.cancelled()` is for a loop that computes. These
+waits end when the task is asked, and end at once in a task that was asked
+before:
+
+| Wait | In a task that is asked to stop |
+|---|---|
+| `Time.sleep(ms)`, `Time.sleep_ns(ns)` | returns early |
+| `ch.recv_or_stop() -> T?` | gives `null`, also when messages are queued: they stay in the channel. Otherwise it is `recv`. Not for a channel whose element type is optional (`E0220`), where `null` could be a message |
+| `ch.send_or_stop(v) -> Bool` | gives up where it would have to wait for room, and says whether it sent. With room it sends. When it gives `false` the value is dropped |
+| a socket, HTTP, a WebSocket, MySQL | `Err` with the case `Cancelled` of its error enum. A call made after the task was asked sends nothing and takes nothing; one under way ends at its next wait, within about ten milliseconds. `Cancelled` says what is known: the bytes written, the phase of the request, whether the statement can have reached the server ([networking](networking.md), [MySQL](mysql.md)) |
+
+Everything else goes on until it is done, and only then does the task notice:
+
+| Wait | In a task that is asked to stop |
+|---|---|
+| `ch.recv()`, `ch.send(v)` | keeps waiting, however long. Whoever asked waits too: a task that may be asked to stop uses the two methods above |
+| `m.lock()`, `rw.read()`, `rw.write()` | keeps waiting: there would be no guard to give |
+| `await` of another task, the end of a handle, a `Pool` or a group, a parallel `for` | keeps waiting |
+| `Net.tcp_listen`, `Net.udp_bind` and `Net.tcp_dial` while the system looks up a name; files; a child process | keeps waiting |
+
+```iron
+func main() {
+    val orders = Channel[Int](8)
+    val g = TaskGroup()
+    val worker = spawn("worker", g) {
+        var placed = 0
+        while true {
+            val order = orders.recv_or_stop()     -- Int?: null when asked to stop
+            if order == null { break }
+            placed += 1
+        }
+        return placed
+    }
+    g.cancel()
+    orders.send(7)                                -- nobody takes it any more
+    val placed = await worker
+    println("{placed <= 1}")
+}
+```
+
+```output
+true
+```
+
+**How far a request goes.** It is for good: nothing takes it back. A task
+started in a group after `g.cancel()` starts as asked. Asking a task also asks
+the groups that task opened, and so the tasks of those; a group a task opens
+after it was asked starts as asked. A task started with a plain `spawn`, or
+in a `Pool`, is in no group, also when the task that starts it is: nothing asks
+it to stop. `Tasks.cancelled()` is `false` there and in `main`, and the waits
+above are the ordinary ones. A turn of a parallel `for` answers for the task
+the loop is written in.
+
+**The end of a group** waits and does not ask. Leaving a function early, with
+`return` or `try`, waits for the tasks as they are: call `g.cancel()` first, or
+in a `defer`, where they should stop. Two groups or a group and a handle end in
+reverse order of declaration, as other locals do. A panic, in a task or
+outside, and `OS.exit` end the program at once and wait for nothing; so does
+the end of `main` for a group that is a global. A task that ends its own group
+(it holds the last `shared` handle of the object the group is in) does not wait
+for itself.
+
+`g.cancel()` happens before a `Tasks.cancelled()` that gives `true` returns,
+and before a wait returns that ended because of it (7.5.2). What a task did
+happens before `await_within`, `all` or `race` returns.
+
+Every system runs this the same way. `IRON_SCHEDULE` schedules a group, the
+request and the waits above except those for the network, which it refuses for
+any program.
+<!-- /unreleased -->
 
 ---
 
@@ -13339,7 +13499,8 @@ signal to. Only a sleep the main thread is in when the signal arrives is
 cut: a signal that arrived
 while it was awake cuts no later sleep, and a sleep in another thread runs
 to its end, so a task that must notice a shutdown quickly sleeps in short
-steps.
+steps<!-- unreleased -->, or is started in a `TaskGroup` that `main` cancels: a sleep in a
+task that is asked to stop ends at once (section 7.6)<!-- /unreleased -->.
 `Time.sleep` does not say that it was cut short; a program that needs the
 whole time measures it with `Time.now_ms()` and sleeps again.
 <!-- unreleased -->
@@ -13902,7 +14063,8 @@ variants of `NetError` keep what the failure knows: `InvalidArgument(name)`,
 (the endpoint and the system's error number), `Reset(endpoint, errno,
 bytes_written)`, `TimedOut(endpoint, timeout, bytes_written)`,
 `MessageTooLarge(endpoint, length)`, `OutOfMemory`, `Closed` (the program
-closed the socket) and `Other(endpoint, errno, message)`. `format` of an
+closed the socket)<!-- unreleased -->, `Cancelled(endpoint, bytes_written)` (the task was asked
+to stop, section 7.6)<!-- /unreleased --> and `Other(endpoint, errno, message)`. `format` of an
 address value that names no address stops the program.
 <!-- unreleased -->`Net.poller() -> Result[NetPoller, NetError]` waits for many sockets at once:
 `poller.add(socket, token, NetInterest.Read)` watches a `TcpSocket`, a
@@ -14047,7 +14209,8 @@ A `WebSocketError` says which failure it was and keeps what is known:
 `Handshake(status, what)`, `Protocol(violation, close_code)`,
 `MessageTooLarge(limit, length)`, `InvalidUtf8`,
 `ClosedByPeer(code, reason)`, `Closed`, `Transport(number, text, inside)`,
-`TimedOut(usable)`, `Failed` and `OutOfMemory`. A close frame is a message,
+`TimedOut(usable)`,<!-- unreleased --> `Cancelled(usable)` (the task was asked to stop, section
+7.6),<!-- /unreleased --> `Failed` and `OutOfMemory`. A close frame is a message,
 not a failure; the calls after it fail with `ClosedByPeer` and its code and
 reason, and `is_open` is false. A deadline that passed before any byte of a
 frame was read or written is `TimedOut(true)` and leaves the socket usable.
