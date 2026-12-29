@@ -15544,6 +15544,48 @@ func main() {
 the result is larger than 20 bytes
 ```
 
+**zlib streams on the program's own buffers.** `Zlib` has three such
+members:
+
+| Member | Result |
+|--------|--------|
+| `Zlib.bound(length: Int)` | `Int`: the most bytes that the stream of `length` bytes takes |
+| `Zlib.compress_into(data: Bytes, level: Int, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: `data` as one zlib stream in `out`; the number of bytes written |
+| `Zlib.decompress_into(data: Bytes, out: ViewMut[UInt8])` | `Result[Int, CompressError]`: the data of the zlib stream `data`; the number of bytes written |
+
+They are written in Iron and do not use the zlib library. Levels are 1 to
+9, as in `Zlib.compress`, but the compressed bytes are others: any reader
+of the format takes both. `decompress_into` accepts and refuses what
+`Zlib.decompress` does, with the same errors. `TooLarge` and the bytes of
+`out` past the count are as for `Lz4`.
+
+```iron
+import compress
+
+func main() {
+    val text = "time,close,time,close,time,close,time,close,time,close"
+    val data = text.bytes()
+
+    var packed = fill(Zlib.bound(data.len()), UInt8(0))
+    val size = Zlib.compress_into(data, 6, packed.view_mut()).expect("compress")
+
+    var plain = fill(data.len(), UInt8(0))
+    val stream = packed.view().slice(0, size)
+    val count = Zlib.decompress_into(stream, plain.view_mut()).expect("decompress")
+    println("{count} bytes back")
+
+    match Zlib.decompress_into(packed.view().slice(0, size - 1), plain.view_mut()) {
+        Result.Ok(n) -> { println("{n} bytes") }
+        Result.Err(e) -> { println(Compress.describe(e)) }
+    }
+}
+```
+
+```output
+54 bytes back
+the compressed data ends before its end mark
+```
+
 **Where it runs.** The libraries are zstd, lz4 and zlib, built into a
 program that imports `compress`, on Linux, macOS and Windows. The module
 is not available for the web target: `import compress` is an error there.
