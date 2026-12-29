@@ -1016,16 +1016,18 @@ static void *carrier_main(void *arg) {
         c->to_fd = false;
         carrier_run(c, v);
     }
-    atomic_store(&s_carriers[c->index], NULL);
     atomic_fetch_sub(&s_alive, 1);
     while (c->stacks) {
         FreeStack *f = c->stacks;
         c->stacks = f->next;
         stack_unmap(f);
     }
+    /* In one step: the end of the program waits until all places are empty
+     * and nobody is left to be joined, and must not look in between. */
     vt_lock(&s_carriers_lock);
     c->next_idle = s_left;
     s_left = c;
+    atomic_store(&s_carriers[c->index], NULL);
     vt_unlock(&s_carriers_lock);
     VT_QUIET_END();
     return NULL;
