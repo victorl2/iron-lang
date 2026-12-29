@@ -580,6 +580,14 @@ bool iron_row_find_slow(const void *place, IronRowRef *out) {
     return found;
 }
 
+IronRowsOnly *iron_rows_only = NULL;
+
+bool iron_columns_kept_slow(const char *type) {
+    for (const IronRowsOnly *r = iron_rows_only; r; r = r->next)
+        if (iron_cstr_cmp(r->type, type) == 0) return false;
+    return true;
+}
+
 uint64_t iron_list_pin(const void *buf) {
     if (buf) addr_pin(buf, 0);
     return iron_gen_new(false);

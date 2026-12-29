@@ -2289,6 +2289,7 @@ static IronHIR_Stmt *lower_stmt_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
             IronHIR_Expr *one     = iron_hir_expr_int_lit(mod, 1, int_ty, s0);
             IronHIR_Expr *inc     = iron_hir_expr_binop(mod, IRON_HIR_BINOP_ADD,
                                                          i_ref2, one, int_ty, s0);
+            inc->binop.counter = true;
             IronHIR_Expr *i_tgt   = iron_hir_expr_ident(mod, loop_var,
                                                           fs->var_name, int_ty, s0);
             IronHIR_Stmt *inc_stmt = iron_hir_stmt_assign(mod, i_tgt, inc, s0);
