@@ -1,0 +1,30 @@
+-- An element of a list kept in columns, given to a parameter as it is: the call
+-- reads a copy put together of the members, and the object declared nocopy is
+-- recorded in the column that has it (#3107).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host, layout: soa] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func main() {
+    println("open {use(hosts[0], func() { hosts[0].c.close() })}")
+}

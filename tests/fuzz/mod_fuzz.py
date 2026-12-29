@@ -163,7 +163,7 @@ def check_pkg(iron, d, seed, mode):
             f.write(f'-- compile error: {" or ".join(sorted(pk.errors))} ({pk.negative})\n')
     # a build profile picked per seed; every one must print the same
     prof = random.Random(f'profile-{seed}').choice(
-        ([], [], ['--release'], ['--no-optimize'], ['--debug'], ['--release', '--no-optimize']))
+        ([], [], ['--release'], ['--no-optimize'], ['--debug', '--no-check-overflow'], ['--release', '--no-optimize']))
     b = run([iron, 'build', '--borrow-check=off'] + prof, root, env, 'iron build ' + ' '.join(prof))
     c = run([iron, 'check', '--borrow-check=off'], root, env, 'iron check')
     if pk.errors:

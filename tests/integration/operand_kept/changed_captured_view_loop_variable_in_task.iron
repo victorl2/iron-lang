@@ -1,0 +1,33 @@
+-- The same in a task, for a loop over a view (#3107).
+nocopy object Conn {
+    var name: String
+    var open: Bool
+    init(i: Int) {
+        self.name = "connection number {i} of the pool of the server"
+        self.open = true
+    }
+    func close() { self.open = false }
+}
+object Host {
+    var c: Conn
+    var n: Int
+    init(i: Int) {
+        self.c = Conn(i)
+        self.n = i
+    }
+}
+var hosts: [Host; 2] = [Host(1), Host(2)]
+func use(h: Host, f: func() -> Void) -> Bool {
+    println("before")
+    f()
+    println("after {h.c.name}")
+    return h.c.open
+}
+func run(f: func() -> Void) { f() }
+func close_first() { hosts[0].c.close() }
+func main() {
+    for h in hosts.view() {
+        val t = spawn("look") { println("open {use(h, func() { close_first() })}") }
+        await t
+    }
+}
