@@ -949,8 +949,9 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             continue;
         const char *word = NULL;
         if (packages && iron_origin_is_library_stub(fd->span.filename)) {
-            /* A generic body instantiated here belongs to this build. */
-            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            /* A generic body instantiated here belongs to this build,
+             * even when it has no statements. */
+            if (!fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0)
                 word = shget(packages, fd->span.filename);
         } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
@@ -4252,7 +4253,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 f->end_span.line = fd->body->span.end_line;
             }
             bool bodiless =
-                fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                !fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0 &&
                 iron_stdlib_origin_is_stub_file(fd->span.filename);
             /* A function of a library stub is an Iron function defined in
@@ -4378,7 +4379,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                  * user method is an ordinary method with a self param.
                  * Treating it as a stub dropped self and left the symbol
                  * undefined at link time. */
-                if (blk->stmt_count == 0 &&
+                if (!md->is_generic_instance && blk->stmt_count == 0 &&
                     iron_stdlib_origin_is_stub_file(md->span.filename))
                     is_stub = true;
             }

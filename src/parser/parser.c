@@ -436,6 +436,13 @@ static void iron_apply_iron_hints(Iron_Parser *p, Iron_Node *n,
         /* The span takes the file of the node (stdlib prepend, markers). */
         if (n->span.filename) sp.filename = n->span.filename;
         char msg[256];
+        /* A concrete implementor or global type the archive must describe
+         * alongside the template. Only generated stubs have this marker. */
+        if (vl == 8 && memcmp(v, "instance", 8) == 0 && !dirs[i].trailing &&
+            n->kind == IRON_NODE_OBJECT_DECL && iron_origin_is_library_stub(sp.filename)) {
+            ((Iron_ObjectDecl *)n)->is_generic_instance = true;
+            continue;
+        }
         if (vl == 7 && memcmp(v, "fusible", 7) == 0) {
             if (!dirs[i].trailing && n->kind == IRON_NODE_FUNC_DECL) {
                 ((Iron_FuncDecl *)n)->is_fusible = true;
