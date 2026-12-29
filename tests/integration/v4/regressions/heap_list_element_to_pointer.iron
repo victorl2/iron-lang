@@ -1,0 +1,103 @@
+-- An element of a list in an object behind a `heap` handle is lent to a
+-- pointer parameter where it lies, as an element of any other list (in an
+-- arena: arena_list_element_to_pointer). The C took the address of a copy and read a generation out of the
+-- element, and did not compile (#2798).
+interface Shape {
+    readonly func area() -> Int
+}
+object Dot impl Shape {
+    var n: Int
+    init(n: Int) { self.n = n }
+    readonly func area() -> Int { return self.n }
+}
+object Rect impl Shape {
+    var n: Int
+    var name: String
+    init(n: Int) {
+        self.n = n
+        self.name = "a rectangle with a name long enough for the heap"
+    }
+    readonly func area() -> Int { return self.n * self.n }
+}
+object Holder {
+    var n: Int
+    var note: String
+    init(n: Int) {
+        self.n = n
+        self.note = "a note long enough for the heap, number {n}"
+    }
+}
+object Pixel {
+    var r: Int
+    var g: Int
+    init(r: Int, g: Int) {
+        self.r = r
+        self.g = g
+    }
+}
+object Row {
+    var holders: [Holder]
+    init(n: Int) { self.holders = [Holder(n), Holder(n + 1)] }
+}
+object Shelf {
+    var items: [Holder]
+    var shapes: [Shape]
+    var rows: [Row]
+    var grid: [[Holder]]
+    var pair: [Row; 2]
+    var nums: [Int]
+    var texts: [String]
+    var pixels: [Pixel, layout: soa]
+    init() {
+        self.items = [Holder(1), Holder(2)]
+        self.shapes = [Dot(3), Rect(4)]
+        self.rows = [Row(5), Row(7)]
+        self.grid = [[Holder(9)], [Holder(10), Holder(11)]]
+        self.pair = [Row(12), Row(14)]
+        self.nums = [16, 17]
+        self.texts = ["a text long enough for the heap, 18", "a text long enough for the heap, 19"]
+        self.pixels = [Pixel(1, 2), Pixel(3, 4)]
+    }
+}
+
+func holder(p: *Holder) -> String { return "{p.n} {p.note.upper()}" }
+func holder_or(p: ?*Holder) -> String {
+    if p != null { return "{p.n} {p.note}" }
+    return "none"
+}
+func shape(p: *Shape) -> Int { return p.area() }
+func number(p: *Int) -> String { return "{p}" }
+func text(p: *String) -> String { return "{p}" }
+func pixel(p: *Pixel) -> Int { return p.r * 10 + p.g }
+func after(p: *Holder, f: func() -> Void) -> Int {
+    f()
+    return p.n
+}
+
+var calls = 0
+func next() -> Int {
+    calls += 1
+    return calls
+}
+
+func main() {
+    var h = heap Shelf()
+    println(holder(h.items[0]))
+    println(holder_or(h.items[1]))
+    println("shape {shape(h.shapes[0])} {shape(h.shapes[1])}")
+    println(holder(h.rows[1].holders[0]))
+    println(holder(h.grid[1][1]))
+    println(holder(h.pair[1].holders[1]))
+    println("{number(h.nums[1])}, {text(h.texts[1])}")
+    println("pixel {pixel(h.pixels[1])}")
+    println("{holder(h.items[next()])}, {calls} call")
+    // The pointer is to the element itself: it sees what is written there.
+    println("written {after(h.items[0], func() { h.items[0].n = 77 })}")
+    free h
+
+    // Replaced by a new object: the elements are those of the new one.
+    h = heap Shelf()
+    h.items[1].n = 20
+    println(holder(h.items[1]))
+    free h
+}

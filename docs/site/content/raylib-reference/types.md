@@ -155,6 +155,13 @@ val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64
 val np = NPatchInfo(source_rec, 8, 8, 8, 8, Int32(0))  -- NINE_PATCH
 ```
 
+<!-- unreleased -->
+```iron
+val source_rec = Rectangle(Float32(0.0), Float32(0.0), Float32(64.0), Float32(64.0))
+val np = NPatchInfo(source_rec, 8, 8, 8, 8, NPatchLayout.NINE_PATCH)
+```
+<!-- /unreleased -->
+
 [raylib cheatsheet](https://www.raylib.com/cheatsheet/cheatsheet.html) · [Iron source](https://github.com/victorl2/iron-lang/blob/v9.0.0-alpha/src/stdlib/raylib.iron#L681) · [Textures reference](/raylib/reference/tex.html)
 
 ### `object GlyphInfo` {#glyphinfo}

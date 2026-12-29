@@ -1,0 +1,15 @@
+-- @expected-error: W0604
+-- The task writes the outer `n` before it declares one of its own: the
+-- write was taken for one of the task's own binding, with no warning. (#2306)
+func main() {
+    var n = 0
+    val h = spawn("t") {
+        n = 1
+        var n = 5
+        n = 2
+        println("{n}")
+    }
+    n = 3
+    await h
+    println("{n}")
+}

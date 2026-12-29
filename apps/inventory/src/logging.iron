@@ -4,28 +4,28 @@
 --
 -- Every line carries `ts` (RFC 3339, UTC, milliseconds), `level` and `msg`.
 -- A line below the configured level is built as a no-op and never written.
+import atomic
 import io
 import json
 import time
 
--- 0 debug, 1 info, 2 warn, 3 error. Set once at startup, before any task
--- is spawned, and only read afterwards.
-var LOG_LEVEL = 1
+-- 0 debug, 1 info, 2 warn, 3 error. Every serving thread reads it.
+val LOG_LEVEL = AtomicInt.new(1)
 
 pub func set_log_level(name: String) {
     if name == "debug" {
-        LOG_LEVEL = 0
+        LOG_LEVEL.set(0)
     } elif name == "warn" {
-        LOG_LEVEL = 2
+        LOG_LEVEL.set(2)
     } elif name == "error" {
-        LOG_LEVEL = 3
+        LOG_LEVEL.set(3)
     } else {
-        LOG_LEVEL = 1
+        LOG_LEVEL.set(1)
     }
 }
 
 pub func log_enabled(level: Int) -> Bool {
-    return level >= LOG_LEVEL
+    return level >= LOG_LEVEL.get()
 }
 
 func two(n: Int) -> String {
@@ -112,7 +112,7 @@ pub object LogLine {
 }
 
 func log_line(level: Int, name: String, msg: String) -> LogLine {
-    val on = level >= LOG_LEVEL
+    val on = level >= LOG_LEVEL.get()
     val w = JsonWriter.compact()
     if on {
         w.begin_object()

@@ -30,7 +30,7 @@ func main() -> Int32 {
     if c == "shader_load" { val s = Shader.load("", "tests/assets/shaders/grayscale.fs")  s.unload() }
     if c == "shader_from_memory" { val s = Shader.load_from_memory("", "")  s.unload() }
     if c == "set_title" { Window.set_title("x") }
-    if c == "set_state" { Window.set_state(ConfigFlags.WINDOW_RESIZABLE) }
+    if c == "set_state" { Window.set_state([ConfigFlags.WINDOW_RESIZABLE]) }
     if c == "mouse_set" { Mouse.set_position(Int32(1), Int32(1)) }
     if c == "hide_cursor" { Window.hide_cursor() }
     if c == "set_clipboard" { Window.set_clipboard_text("x") }

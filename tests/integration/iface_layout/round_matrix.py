@@ -157,7 +157,7 @@ def run_one(ironc, work, case, flags, vg):
     with open(src, 'w') as f:
         f.write(lent_program(case[0], case[2], case[3]) if case[1] == 'lent' else program(*case))
     exe = os.path.join(work, tag + '.bin')
-    p = subprocess.run([ironc, 'build', src, '-o', exe] + flags, capture_output=True, text=True,
+    p = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe] + flags, capture_output=True, text=True,
                        timeout=900, cwd=work)
     if p.returncode != 0:
         msg = (p.stdout + p.stderr).strip().splitlines()

@@ -25,6 +25,7 @@
 
 void setUp(void) {
     iron_borrow_config_reset();
+    iron_borrow_config_set_default(IRON_BORROW_OFF);   /* a test turns the checker on itself */
 }
 
 void tearDown(void) {
