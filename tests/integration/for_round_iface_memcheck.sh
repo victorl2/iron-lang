@@ -8,7 +8,7 @@
 #       is a global, a field of the receiver or a `var` parameter; the
 #       variable is read by a method, by the arm of a type match, by a
 #       function it is lent to, by copy(), in a nested loop, and after
-#       return, continue and break. A default build accepts each (with
+#       return, continue and break. A build without the checker accepts each (with
 #       --borrow-check=on each is E0377). The variable
 #       is a copy of the element: the round reads a large implementor out
 #       of a slot of its own and holds the element, so each program prints
@@ -34,6 +34,9 @@
 set -uo pipefail
 IRONC="$1"
 TESTS="$2"
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 fail() { echo "FAIL: $*"; exit 1; }
 command -v valgrind > /dev/null 2>&1 || { echo "for_round_iface_memcheck SKIPPED (no valgrind)"; exit 0; }
 work="$(mktemp -d)"
@@ -57,7 +60,7 @@ run_four() {     # FILE NAME EXPECTED
 held=0
 for f in "${TESTS}"/integration/for_round_iface/*.iron; do
     name="$(basename "${f}" .iron)"
-    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected in the default mode: ${f}"; }
+    out="$("${IRONC}" check "${f}" 2>&1)" || { echo "${out}"; fail "rejected without the checker: ${f}"; }
     # (inplace_under_method.iron, where the loop runs inside the method
     # that changes the element, as well: a call through an interface has
     # the clashes of the methods that implement it, #2473.)
@@ -80,7 +83,7 @@ done
 
 for quiet in for_round_iface_quiet_unassigned for_round_iface_quiet_round; do
     f="${TESTS}/integration/${quiet}.iron"
-    for mode in "" "--borrow-check=on" "--borrow-check=strict"; do
+    for mode in "--borrow-check=off" "--borrow-check=on" "--borrow-check=strict"; do
         out="$("${IRONC}" check "${f}" ${mode} 2>&1)" || { echo "${out}"; fail "rejected (${mode:-default}): ${f}"; }
     done
     (cd "${work}" && cp "${f}" "${quiet}.iron" && "${IRONC}" build --emit-c "${quiet}.iron" > "${quiet}.log" 2>&1) ||

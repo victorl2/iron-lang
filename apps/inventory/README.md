@@ -122,8 +122,9 @@ settings are reported one per log line and the process exits with status 2;
   and a transaction, retried on deadlock.
 - `src/rates.iron` is the upstream client, cache and circuit breaker;
   `src/metrics.iron` the counters and their exposition.
-- Shared state lives in `shared` objects guarded by a `Mutex` or an `RWLock`
-  used as a lock; the rate table is read under a shared lock.
+- Shared state lives in `shared` objects inside the `Mutex` or `RWLock` that
+  guards them, so it is reached only with the lock held; the rate table is
+  read under a shared lock.
 
 ## Testing
 

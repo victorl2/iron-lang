@@ -1,0 +1,44 @@
+-- Reads `<bits> <text>` lines (gen_cases.py) and compares to_float() and
+-- to_float_or() of each text with the bits; `-` is a number out of range,
+-- `!` a text without a number and `!P` one that is wrong at position P.
+import io
+
+func hex(text: String) -> UInt64 {
+    var value: UInt64 = 0
+    for c in text.bytes() {
+        value = value * 16
+        if c >= 97 { value += UInt64(c) - 87 } else { value += UInt64(c) - 48 }
+    }
+    return value
+}
+
+func main(args: [String]) {
+    var cases = 0
+    var failed = 0
+    for line in IO.read_lines(args[0]).expect("the cases can be read") {
+        if line == "" { continue }
+        cases += 1
+        var space = 1
+        while line.byte_at(space) != 32 { space += 1 }
+        val want = line.byte_slice(0, space)
+        val text = line.byte_slice(space + 1, line.byte_len())
+        var got = "wrong"
+        match text.to_float() {
+            Result.Ok(x) -> {
+                if want != "-" and x.to_bits() == hex(want) and text.to_float_or(0.5).to_bits() == hex(want) { got = want }
+            }
+            Result.Err(e) -> {
+                match e {
+                    ParseError.OutOfRange -> { if text.to_float_or(0.5) == 0.5 { got = "-" } }
+                    ParseError.Empty -> { if text.to_float_or(0.5) == 0.5 { got = "!" } }
+                    ParseError.Invalid(position) -> { if text.to_float_or(0.5) == 0.5 { got = "!{position}" } }
+                }
+            }
+        }
+        if got != want {
+            failed += 1
+            if failed <= 20 { println("{text}: {text.to_float_or(0.5)}, expected {want}") }
+        }
+    }
+    println("{cases} cases, {failed} failed")
+}

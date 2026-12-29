@@ -1,0 +1,15 @@
+-- B7: `fill()` and `copy_from()` write the list the view was taken of,
+-- while the task reads it (#2440).
+//iron:borrow
+func main() {
+    var xs: [Int] = [1, 2, 3]
+    val v = xs.view_mut()
+    val reader = spawn("reader") {
+        var s = 0
+        for i in range(1000) { s += xs[0] }
+        return s
+    }
+    for i in range(1000) { v.fill(i) }
+    val s = await reader
+    println("{s >= 0}")
+}
