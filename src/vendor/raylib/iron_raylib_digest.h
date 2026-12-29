@@ -202,9 +202,9 @@ static inline void raylib_digest_words(const unsigned char *data, size_t size,
     }
     else
     {
-        // raylib stores only the low 32 length bits in native byte order.
-        uint32_t low = (uint32_t)bits;
-        memcpy(tail + padded - 8, &low, sizeof(low));
+        // Iron: all 64 bits of the length. raylib stores the low 32, which
+        // is another digest from 512 MiB on.
+        for (int i = 0; i < 8; i++) tail[padded - 8 + i] = (unsigned char)(bits >> (8*i));
     }
     compress(hash, tail);
     if (padded == 128) compress(hash, tail + 64);

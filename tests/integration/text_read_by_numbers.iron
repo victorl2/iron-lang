@@ -1,0 +1,39 @@
+-- text_read_by_numbers.iron: functions that read a String they were lent
+-- and do nothing else but arithmetic on numbers and a bounded vector of
+-- them, beside one that may replace the String while it is read.
+
+func mixed(text: String) -> UInt64 {
+    val data = text.bytes()
+    var sum: UInt64 = 0
+    for i in range(data.len()) {
+        val (high, low) = (sum | 1).mul_wide(0x9E3779B97F4A7C15)
+        val (next, over) = low.add_overflow(high ^ UInt64(data[i]))
+        sum = next.byte_swap() ^ UInt64(over)
+        sum = sum ^ sum.lowest_bit()
+    }
+    return sum
+}
+
+func largest_digits(text: String) -> Int {
+    var kept: [Int; <= 4] = []
+    val data = text.bytes()
+    for i in range(data.len()) {
+        if data[i] >= 53 and data[i] <= 57 and kept.len() < 4 { kept.push(Int(data[i]) - 48) }
+    }
+    var total = 0
+    for k in kept { total = total * 10 + k }
+    return total
+}
+
+func replaced(text: String, var names: [String]) -> Int {
+    names[0] = "x{names.len()}"
+    names.push("another")
+    return text.len()
+}
+
+func main() {
+    var names = ["a text of 1 6 2 7 3 8 that is not kept in place"]
+    println("{mixed(names[0]) == mixed(names[0].copy())} {largest_digits(names[0])}")
+    var others = ["one", "two"]
+    println("{replaced(names[0], others)} {others[0]} {others.len()}")
+}

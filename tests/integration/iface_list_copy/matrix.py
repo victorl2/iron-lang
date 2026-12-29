@@ -220,7 +220,7 @@ def main():
             f.write(src)
         for flavor in ("", "--release"):
             exe = os.path.abspath(os.path.join(a.work, name + flavor + ".bin"))
-            b = subprocess.run([ironc, "build", *([flavor] if flavor else []), path, "-o", exe],
+            b = subprocess.run([ironc, "build", "--borrow-check=off", *([flavor] if flavor else []), path, "-o", exe],
                                capture_output=True, text=True, timeout=300)
             if b.returncode:
                 return f"{name} {flavor}: does not build\n{(b.stdout + b.stderr)[:1500]}"

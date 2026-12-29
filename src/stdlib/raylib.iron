@@ -692,14 +692,14 @@ nocopy object RenderTexture {
 }
 
 -- 9-patch layout info — source Rectangle is embedded by value.
--- `layout` carries an `NPatchLayout` enum ordinal (Plan 60-07). (TYPE-10)
+-- (TYPE-10)
 object NPatchInfo {
     val source: Rectangle
     val left: Int32
     val top: Int32
     val right: Int32
     val bottom: Int32
-    val layout: Int32
+    val layout: NPatchLayout
 }
 
 -- Per-glyph font metadata — `image` is a full Image struct embedded
@@ -1978,9 +1978,9 @@ patch object Window {
     //iron:summary main-thread
     readonly func restore() {}
     //iron:summary main-thread
-    readonly func set_state(flags: ConfigFlags) {}
+    readonly func set_state(flags: [ConfigFlags]) {}
     //iron:summary main-thread
-    readonly func clear_state(flags: ConfigFlags) {}
+    readonly func clear_state(flags: [ConfigFlags]) {}
     //iron:summary main-thread
     readonly func is_state(flag: ConfigFlags) -> Bool {}
     //iron:summary main-thread
@@ -2045,7 +2045,7 @@ patch object Window {
     //iron:summary main-thread
     readonly func load_image_from_screen() -> Image {}
     //iron:summary main-thread
-    readonly func set_config_flags(flags: ConfigFlags) {}
+    readonly func set_config_flags(flags: [ConfigFlags]) {}
     readonly func set_trace_log_level(level: TraceLogLevel) {}
     //iron:summary main-thread
     readonly func enable_event_waiting() {}
@@ -2083,12 +2083,11 @@ patch object Window {
 
 -- Window state toggles (WIN-03)
 --
--- `set_state` / `clear_state` / `is_state` take a ConfigFlags bitmask.
 -- raylib uses the SAME ConfigFlags enum for both pre-init SetConfigFlags
--- and post-init SetWindowState. Pass a single bit like
--- `ConfigFlags.WINDOW_RESIZABLE` or a caller-combined mask — Iron has
--- no native enum OR operator yet, so multi-flag calls currently require
--- one call per bit. Combining is a Phase 73 concern.
+-- and post-init SetWindowState. Where raylib takes a set of flags the
+-- binding takes a list: `Window.set_state([ConfigFlags.WINDOW_RESIZABLE,
+-- ConfigFlags.WINDOW_TOPMOST])` sets both and leaves the others as they
+-- are, as `clear_state` does. `is_state` asks for one flag.
 
 -- Window runtime properties (WIN-04)
 --
@@ -2120,8 +2119,9 @@ patch object Window {
 --
 -- `set_config_flags` MUST be called BEFORE `Window.init`. raylib reads
 -- these flags inside InitWindow to configure the GLFW window and GL
--- context. Calling set_config_flags after init is a no-op. Iron does
--- not enforce this — trust the user to follow the lifecycle.
+-- context. Calls add up: a flag once set stays set. A call after init
+-- changes no window: that is `set_state`. Iron does not enforce this —
+-- trust the user to follow the lifecycle.
 
 -- Event waiting (WIN-08)
 --
@@ -2331,16 +2331,10 @@ patch object Touch {
 -- Gestures (INPUT-12) — namespace is PLURAL (see collision note on line ~941)
 --
 -- Raylib's gesture module sits on top of the touch module. Before
--- calling `is_detected` / `get_detected`, enable the gestures you
--- care about via `set_enabled(Gesture.tap)`. `set_enabled` and
--- `is_detected` both accept a typed Gesture enum. For multi-gesture
--- bitmasks, Iron's bitwise-OR on enum values (Phase 59) produces
--- another Gesture value — e.g., `Gesture.tap | Gesture.swipe_left`.
--- If Iron's type system requires an explicit enum construction for
--- the OR-result, Phase 73 API polish will smooth the ergonomics;
--- the parameter type stays `Gesture` regardless (per CONTEXT.md
--- decisions and the phase goal "typed Iron enum parameters — no
--- raw ints").
+-- calling `is_detected` / `get_detected`, enable the gestures you care
+-- about: `Gestures.set_enabled([Gesture.TAP, Gesture.DRAG])`. The list
+-- replaces the set that was enabled before, and an empty one is none;
+-- without a call every gesture is enabled.
 --
 -- `get_detected` returns the most-recently-detected Gesture as a
 -- typed enum — Gesture.none when no gesture is active.
@@ -2350,7 +2344,7 @@ patch object Touch {
 //iron:caps io
 patch object Gestures {
     //iron:summary main-thread
-    readonly func set_enabled(flags: Gesture) {}
+    readonly func set_enabled(kinds: [Gesture]) {}
     //iron:summary main-thread
     readonly func is_detected(gesture: Gesture) -> Bool {}
     //iron:summary main-thread
@@ -3183,9 +3177,9 @@ patch object AudioStream {
     readonly func detach_processor() {}
     readonly func set_buffer_size_default(size: Int32) {}
     //iron:summary escapes(cb), task(cb)
-    readonly func set_callback(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void) {}
+    readonly func set_callback(cb: threadsafe func(Int, UInt32) -> Void) {}
     //iron:summary escapes(cb), task(cb)
-    readonly func attach_processor(stream: AudioStream, cb: threadsafe func(Int, UInt32) -> Void) {}
+    readonly func attach_processor(cb: threadsafe func(Int, UInt32) -> Void) {}
 }
 
 
@@ -3395,9 +3389,9 @@ patch object Model {
                                       anim_b: ModelAnimation, frame_b: Float32,
                                       blend: Float32) {}
     //iron:summary main-thread
-    readonly func draw_ex(model: Model, position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
+    readonly func draw_ex(position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
     //iron:summary main-thread
-    readonly func draw_wires_ex(model: Model, position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
+    readonly func draw_wires_ex(position: Vector3, rotation_axis: Vector3, rotation_angle: Float32, scale: Vector3, tint: Color) {}
 }
 
 
@@ -3427,9 +3421,9 @@ patch object Mesh {
     //iron:summary main-thread
     readonly func draw(material: Material, transform: Matrix) {}
     //iron:summary main-thread
-    readonly func update_buffer(mesh: Mesh, index: Int32, data: [UInt8], data_size: Int32, offset: Int32) {}
+    readonly func update_buffer(index: Int32, data: [UInt8], data_size: Int32, offset: Int32) {}
     //iron:summary main-thread
-    readonly func draw_instanced(mesh: Mesh, material: Material, transforms: [Matrix], instances: Int32) {}
+    readonly func draw_instanced(material: Material, transforms: [Matrix], instances: Int32) {}
     //iron:summary main-thread
     readonly func cube(width: Float32, height: Float32, length: Float32) -> Mesh {}
     //iron:summary main-thread
@@ -3482,8 +3476,8 @@ patch object Material {
     readonly func is_valid() -> Bool {}
     //iron:summary main-thread, consumes(self)
     readonly func unload() {}
-    //iron:summary main-thread, consumes(material), consumes(texture)
-    readonly func set_texture(material: Material, map_type: MaterialMapIndex, texture: Texture) -> Material {}
+    //iron:summary main-thread, consumes(self), consumes(texture)
+    readonly func set_texture(map_type: MaterialMapIndex, texture: Texture) -> Material {}
 }
 
 
@@ -3582,10 +3576,10 @@ patch object Shader {
 --   compress / decompress / decode_base64: raylib RL_MALLOC → shim memcpy + MemFree.
 --   encode_base64: raylib RL_MALLOC char* → Iron_String (iron_string_from_cstr + MemFree).
 --   compute_crc32: scalar return, no allocation.
---   compute_md5 / compute_sha1: fresh byte list containing raylib's native-endian digest words.
+--   compute_md5 / compute_sha1: fresh byte list with the digest, in the order its standard gives the bytes.
 -- Hash sizes:
 --   md5  -> [UInt8] count=16 (RFC 1321; "abc" = 900150983cd24fb0d6963f7d28e17f72).
---   sha1 -> [UInt8] count=20 (on little-endian machines "abc" starts with 36 3e 99 a9).
+--   sha1 -> [UInt8] count=20 (FIPS 180-1; "abc" = a9993e364706816aba3e25717850c26c9cd0d89d).
 --   crc32 -> UInt32 (ISO 3309; "123456789" = 0xcbf43926).
 
 -- FILE-06: Random (4 entries under the new Random.* namespace declared line 964)

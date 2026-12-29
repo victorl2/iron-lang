@@ -116,7 +116,9 @@ void   iron_mem_free(void *ptr);
  * points at one constant cell for that tag instead of allocating. The table
  * is the program's, whatever library built the value: a cell in it is
  * recognised by its address, and is never written or freed. The tag is the
- * first member of every enum with payloads (`enum`, four bytes). */
+ * first member of an enum with payloads (`enum`, four bytes), but for the
+ * enums the compiler gives no tag, whose empty value is all zero (#3480):
+ * theirs is the cell of tag 0. */
 #define IRON_UNIT_CELL_TAGS  32
 #define IRON_UNIT_CELL_BYTES 64
 typedef struct { _Alignas(16) uint32_t tag; uint8_t rest[IRON_UNIT_CELL_BYTES - 4]; } Iron_UnitCell;
@@ -124,6 +126,7 @@ extern const Iron_UnitCell iron_unit_cells[IRON_UNIT_CELL_TAGS];
 #define IRON_UNIT_CELL_FITS(T, t) \
     (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16 && sizeof(((T *)0)->tag) == 4 && \
      (unsigned)(t) < IRON_UNIT_CELL_TAGS)
+#define IRON_ZERO_CELL_FITS(T) (sizeof(T) <= IRON_UNIT_CELL_BYTES && _Alignof(T) <= 16)
 static inline void *iron_unit_cell(unsigned tag) { return (void *)(uintptr_t)&iron_unit_cells[tag]; }
 static inline bool iron_is_unit_cell(const void *cell) {
     return (uintptr_t)cell - (uintptr_t)iron_unit_cells < sizeof(iron_unit_cells);
@@ -159,24 +162,35 @@ static inline bool iron_row_find(const void *place, IronRowRef *out) {
 extern _Atomic uint64_t iron_list_pin_count;
 uint64_t iron_list_pin(const void *buf);
 void     iron_list_unpin(const void *buf, uint64_t gen);
-/* The same pin for an element of a list of interface values that a call is
- * given by its position (IronIfaceRow), as a `var` argument or as the
- * receiver of a method that changes it. The list keeps its elements by
- * implementor and an index of their order, and the position names whatever
- * the order has there: a reverse() moves no element and frees nothing, but
- * it gives the position to another element. So it stops under this pin
+/* The same pin for an element that a call is given where it is, as a `var`
+ * argument, a pointer argument or the receiver of a method that changes it.
+ * A reverse() or a sort() of the list frees nothing and leaves the buffer
+ * where it is, but it puts another element at the address, and the call
+ * would go on with that one. So both stop under this pin
  * (IRON_LIST_ROW_CHECK), and under no other: a `for` loop over the list
- * goes on with the order as it is (#2884). `buf` is the registry of the
- * list's buffers, the same in a library and in the program that links it,
- * so either sees what the other lends. */
-uint64_t iron_list_row_pin(const void *buf);
-void     iron_list_row_unpin(const void *buf, uint64_t gen);
-void     iron_list_row_hold(const void *buf);      /* while the later operands of the call run */
-void     iron_list_row_unhold(const void *buf);
-bool     iron_list_row_is_lent(const void *buf);
+ * goes on with the order as it is (#3153).
+ *
+ * An element of a list of interface values is given by its position
+ * (IronIfaceRow): the list keeps its elements by implementor and an index
+ * of their order, and the position names whatever the order has there
+ * (#2884). `buf` is then the registry of the list's buffers, the same in a
+ * library and in the program that links it, so either sees what the other
+ * lends. A part of such an element is given by its address in the array of
+ * its implementor, which a reverse leaves alone, and has the plain pin.
+ *
+ * `index` is that of the element: a reverse leaves the middle one of an
+ * odd number where it is, and the call that has it goes on. */
+uint64_t iron_list_row_pin(const void *buf, int64_t index);
+void     iron_list_row_unpin(const void *buf, uint64_t gen, int64_t index);
+void     iron_list_row_hold(const void *buf, int64_t index);    /* while the later operands of the call run */
+void     iron_list_row_unhold(const void *buf, int64_t index);
+/* Whether a reverse (else a sort) of the `count` elements puts another one
+ * where a call has an element. */
+bool     iron_list_row_moves(const void *buf, int64_t count, bool reversed);
 void     iron_list_iter_pin(const void *buf);     /* a for loop over the list (#734) */
 void     iron_list_iter_unpin(const void *buf);
 void     iron_list_pinned_panic(const void *buf);
+void     iron_list_lent_panic(void);              /* an element is lent by value (#2310) */
 void     iron_sb_pinned_panic(void);              /* a builder in the element of a for loop (#2539) */
 bool     iron_list_is_pinned(const void *buf);
 bool     iron_list_is_held(const void *buf);
@@ -408,8 +422,10 @@ bool     iron_opt_pinned_null(void);
  * out (`pop()`, `remove(i)`, `clear()`), or gives its slot to another one
  * (`remove(j)` and `insert(j, v)` at or before it), stops the program as
  * well (#3000): it asks before it moves anything (IRON_BVEC_SHIFT_CHECK).
- * An element that is assigned, a vector at least as long assigned and
- * `reverse()` go on: the call sees the value now in the slot.
+ * So does a `reverse()` or a `sort()` that puts another element into the
+ * slot (#3160, IRON_BVEC_REORDER_CHECK). An element that is assigned and a
+ * vector at least as long assigned go on: the call sees the value now in
+ * the slot.
  *
  * An entry is the address and `need`: 0 for the flag of an optional (one
  * byte, set while the place holds a value), index + 1 for the length of a
@@ -466,6 +482,29 @@ bool     iron_bvec_shift_hits(const void *len, const void *data, size_t elem_siz
              atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
             iron_bvec_shift_hits(&(bv)->len, (bv)->data, sizeof((bv)->data[0]),     \
                                  (int64_t)(index), (int64_t)(gone)))                \
+            iron_opt_pinned_panic();                                                \
+    } while (0)
+/* The reverse() and the sort() of an array of fixed size (#3153) and of a
+ * bounded vector (#3160) of two elements or more. The elements of both are
+ * pinned in the same way, and an operation that puts another element at the
+ * address a call was given stops the program: `reversed` leaves the middle
+ * one of an odd number where it is, a sort may move every one. */
+bool     iron_elems_reordered_hit(const void *len, const void *data, size_t elem_size, bool reversed);
+void     iron_elem_moved_panic(void);
+#define IRON_ARRAY_REORDER_CHECK(bv, reversed)                                      \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
+            iron_elem_moved_panic();                                                \
+    } while (0)
+#define IRON_BVEC_REORDER_CHECK(bv, reversed)                                       \
+    do {                                                                            \
+        if ((iron_opt_pin_count ||                                                  \
+             atomic_load_explicit(&iron_shared_elem_count, memory_order_relaxed)) && \
+            iron_elems_reordered_hit(&(bv)->len, (bv)->data,                        \
+                                     sizeof((bv)->data[0]), (reversed)))            \
             iron_opt_pinned_panic();                                                \
     } while (0)
 void     iron_opt_pinned_panic(void);
@@ -544,6 +583,7 @@ static inline const void *iron_lent_plain(const void *place) {
 void     iron_glue_changed_panic(void);
 #define IRON_LIST_WALK_BEGIN(self)                                                  \
     IRON_VIEW_RANGE_CHECK((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
+    IRON_LENT_BYTES_GONE((self)->items, (size_t)(self)->count * sizeof(*(self)->items)); \
     __typeof__(*(self)) _walk = *(self);                                            \
     (self)->items = NULL; (self)->count = 0; (self)->capacity = 0
 #define IRON_LIST_WALK_END(self)                                                    \
@@ -644,13 +684,14 @@ bool     iron_rc_in_ended(const void *place, size_t size);
             iron_list_is_pinned_hard(_pc))                                          \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
-/* For the reverse() of a list of interface values: stopped only while an
- * element is lent by its position (iron_list_row_pin). */
-#define IRON_LIST_ROW_CHECK(p)                                                      \
+/* For the reverse() and the sort() of a list of `count` elements: stopped
+ * only while a call has an element of it where it is, and that element goes
+ * elsewhere (iron_list_row_pin). */
+#define IRON_LIST_ROW_CHECK(p, count, reversed)                                     \
     do {                                                                            \
         const void *_pc = (const void *)(p);                                        \
         if (_pc && atomic_load_explicit(&iron_list_pin_count, memory_order_relaxed) && \
-            iron_list_row_is_lent(_pc))                                             \
+            iron_list_row_moves(_pc, (int64_t)(count), (reversed)))                 \
             iron_list_pinned_panic(_pc);                                            \
     } while (0)
 /* And for `pop()` and `remove(i)`, which hand the `size` bytes at `place`
@@ -815,7 +856,10 @@ void   iron_match_reversed_slow(const void *base, size_t count, size_t size);
 /* What a reverse in place of `count` (more than one) values owes before it
  * moves them: an interface value among them, or inside one, may not be the
  * receiver of a running method, which would go on with the bytes of
- * another value (the stop of IRON_RECV_PIN_CHECK_IN); the pointers made
+ * another value (the stop of IRON_RECV_PIN_CHECK_IN); nor may a call have
+ * one of them, or a part of one, where it is (the stop of
+ * IRON_LIST_ROW_CHECK, `base` being the buffer of the list; a list kept in
+ * columns asks for itself); the pointers made
  * into the payloads of those values end, as they do when a value is
  * replaced; and the holds follow. Three relaxed loads and one branch when
  * nothing is pinned, pointed into or held; the rest is out of line. */
@@ -870,6 +914,9 @@ void   iron_element_held_panic(const char *op);
  * parks it as before. The guard ends with the hold.
  * `key` is the key of the hold; iron_match_unhold ends its guards. */
 extern _Atomic uint64_t iron_lent_guard_count;
+/* Whether any bytes are guarded. In a program whose code guards none this
+ * is 0 (emit_pin_questions in emit_c.c), and what asks it is gone. */
+#define IRON_LENT_GUARDS() (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0)
 void   iron_lent_guard(const void *key, const void *addr, size_t size);
 /* The same for an object a list of interface values keeps in the array of
  * its implementor, which an operation or a round of a `for` loop reads a
@@ -916,7 +963,7 @@ void   iron_lent_guard_cell(const void *key, const void *addr, size_t size, int 
 void   iron_lent_guard_cells_next(const void *element, size_t size, const void *key);
 #define IRON_LENT_GUARD_CELLS_NEXT(element, size, key)                              \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_guard_cells_next((const void *)(element), (size_t)(size),     \
                                        (const void *)(key));                        \
     } while (0)
@@ -943,7 +990,7 @@ void   iron_lent_copy_ends_replaced(const void *key);
 bool   iron_lent_copy_replaced(const void *place, size_t size);
 #define IRON_LENT_REPLACE_CHECK(place, size)                                        \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_copy_replaced((const void *)(place), (size)))                 \
             iron_lent_changed_panic();                                              \
     } while (0)
@@ -957,7 +1004,7 @@ void   iron_lent_copy_guard_place(const void *key, const void *addr, size_t size
 bool   iron_lent_copy_rearranged(const void *place, size_t size);
 #define IRON_LENT_REARRANGE_CHECK(place, size)                                      \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_copy_rearranged((const void *)(place), (size)))               \
             iron_lent_changed_panic();                                              \
     } while (0)
@@ -965,7 +1012,7 @@ bool   iron_lent_copy_holds(const void *place, size_t size);
 void   iron_lent_changed_panic(void);
 #define IRON_LENT_CHANGE_CHECK(place, size)                                         \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_copy_holds((const void *)(place), (size)))                    \
             iron_lent_changed_panic();                                              \
     } while (0)
@@ -985,7 +1032,7 @@ void   iron_lent_changed_panic(void);
 IRON_NORETURN void iron_lent_list_changed_panic(void);
 #define IRON_LENT_LIST_CHANGE_CHECK(place, size)                                    \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_copy_holds((const void *)(place), (size)))                    \
             iron_lent_list_changed_panic();                                         \
     } while (0)
@@ -997,7 +1044,7 @@ IRON_NORETURN void iron_lent_list_changed_panic(void);
  * and the value is not assigned whole while a method runs on it (the pin
  * of its receiver). */
 #define IRON_LENT_HIT(place, size)                                                  \
-    (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) != 0 &&     \
+    (IRON_LENT_GUARDS() &&                                                          \
      iron_lent_copy_holds((const void *)(place), (size)))
 #define IRON_LENT_LIST_CHANGE_AT(hit)                                               \
     do {                                                                            \
@@ -1159,7 +1206,7 @@ void   iron_lent_guard_span_held(const void *span, const void *addr, size_t size
 void   iron_lent_guard_span_next(const void *span, size_t index, const void *key);
 #define IRON_LENT_GUARD_SPAN_NEXT(span, index, key)                                 \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_guard_span_next((const void *)(span), (size_t)(index),        \
                                       (const void *)(key));                         \
     } while (0)
@@ -1233,7 +1280,41 @@ void   iron_lent_track_part(const void *span, const void *addr, size_t size, siz
                             const void *base, const void *round, IronLentParts parts);
 void   iron_lent_track_next(const void *span, size_t index, const void *key);
 void   iron_lent_guard_to_round(const void *key, const void *var, size_t size, const void *round);
+#define IRON_LENT_GUARD_OF_VIEW(key, element, size)                                 \
+    iron_lent_guard_to_round((const void *)(key), (const void *)(element), (size_t)(size), NULL)
 void   iron_lent_home_gone(const void *home);
+/* The same for a loop over a view (#3105), which reads its elements where
+ * they are: each round notes its own, at `addr`. The list or the object
+ * the view was made of is not known, so the note ends by its bytes: when
+ * the list they lie in is emptied (IRON_LENT_BYTES_GONE), or the block is
+ * given back (iron_lent_block_gone). While a call reads a copy of what
+ * lies there, both stop the program. iron_lent_track_var says that a view
+ * is made of an array in the variable of a loop: the variable is a copy,
+ * and the element is meant. (So a loop over a list whose variable has such
+ * an array notes its elements too, a member at a time with
+ * iron_lent_track_row where the list is kept in columns.) */
+void   iron_lent_track_at(const void *key, const void *addr, size_t size, IronLentParts parts);
+void   iron_lent_track_var(const void *round, const void *var);
+void   iron_lent_bytes_gone(const void *from, size_t size);
+void   iron_lent_block_gone(const void *block);
+void   iron_lent_object_gone(const void *object, size_t size);
+#define IRON_LENT_BYTES_GONE(from, size)                                            \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_bytes_gone((const void *)(from), (size_t)(size));             \
+    } while (0)
+#define IRON_LENT_BLOCK_GONE(block)                                                 \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_block_gone(block);                                            \
+    } while (0)
+/* The object of `size` bytes at `object` was released (IRON_LENT_HOME_GONE):
+ * the notes of rounds over a view of an array in it. Nothing stops. */
+#define IRON_LENT_OBJECT_GONE(object, size)                                         \
+    do {                                                                            \
+        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+            iron_lent_object_gone((const void *)(object), (size_t)(size));          \
+    } while (0)
 /* A list kept in columns moves the `size` bytes at `from` in one of them to
  * `to`, or hands them out (`to` is NULL): the notes follow, or end. Its
  * block at `from` is replaced by the one at `to` (iron_lent_track_home).
@@ -1242,17 +1323,17 @@ void   iron_lent_track_moved(const void *from, const void *to, size_t size);
 void   iron_lent_track_home(const void *from, const void *to);
 #define IRON_LENT_TRACK_MOVED(from, to, size)                                       \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_track_moved((const void *)(from), (const void *)(to), (size_t)(size)); \
     } while (0)
 #define IRON_LENT_TRACK_HOME(from, to)                                              \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_track_home((const void *)(from), (const void *)(to));         \
     } while (0)
 #define IRON_LENT_HOME_GONE(home)                                                   \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_home_gone((const void *)(home));                              \
     } while (0)
 void   iron_lent_unguard(const void *key);
@@ -1285,13 +1366,13 @@ void   iron_lent_guarded_panic(void);
 void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size);
 #define IRON_LENT_GUARD_CHECK(place, size)                                          \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_in((const void *)(place), (size)))                    \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_TAKE_CHECK(place, size)                                           \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_take_held_panic();                                                 \
     } while (0)
@@ -1303,7 +1384,7 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
  * view of it has no pin (#2382). */
 #define IRON_LENT_HANDOUT_CHECK(place, size, op)                                    \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), true))             \
             iron_element_held_panic(op);                                            \
     } while (0)
@@ -1318,48 +1399,48 @@ void   iron_lent_guard_moved_slow(const void *from, const void *to, size_t size)
  * value parked there waits for the end of the round. */
 #define IRON_LENT_ROUND_CHECK(place, size)                                          \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_round((const void *)(place), (size)))                 \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_HELD_CHECK(place, size)                                           \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_held((const void *)(place), (size)))                  \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_HELD_PARTS_CHECK(place, size)                                     \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_held_parts((const void *)(place), (size)))            \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_PART_CHECK(place, size)                                           \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_part((const void *)(place), (size)))                  \
             iron_lent_guarded_panic();                                              \
     } while (0)
 #define IRON_LENT_PART_TAKE_CHECK(place, size)                                      \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_take_held_panic();                                                 \
     } while (0)
 #define IRON_LENT_PART_HANDOUT_CHECK(place, size, op)                               \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed) &&   \
+        if (IRON_LENT_GUARDS() &&                                                   \
             iron_lent_guarded_out((const void *)(place), (size), false))            \
             iron_element_held_panic(op);                                            \
     } while (0)
 #define IRON_LENT_UNGUARD(key)                                                      \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_unguard((const void *)(key));                                 \
     } while (0)
 #define IRON_LENT_GUARD_MOVED(from, to, size)                                       \
     do {                                                                            \
-        if (atomic_load_explicit(&iron_lent_guard_count, memory_order_relaxed))     \
+        if (IRON_LENT_GUARDS())                                                     \
             iron_lent_guard_moved_slow((const void *)(from), (const void *)(to), (size)); \
     } while (0)
 /* Apply platform allocator defaults before the runtime starts threads. */
@@ -1873,19 +1954,22 @@ void     iron_payload_row_replaced_slow(const void *slot, size_t size);
  * the vector's storage. It carries one kept in the same table by the
  * address of the slot and the generation of the storage (`owner`), with
  * the address of the vector's length and the index, which is live exactly
- * while the storage is and the slot has held an element all along, the
- * rule of the pin of a call (iron_bvec_pin). It ends
- *   - where a slot is given up: IRON_BVEC_ELEMS_LEFT on the slots that
- *     `pop()`, `remove(i)` and `clear()` leave without an element;
- *   - where the vector is written, alone or in a value that holds it, or
- *     moved with an element of an outer vector (`remove`, `insert`,
- *     `reverse()`, `sort`), and the vector now there is too short for the
- *     slot: IRON_PLACE_WRITTEN after the write, on the bytes written;
+ * while the storage is and the element has kept its slot, the rule of the
+ * pin of a call (iron_bvec_pin). It ends
+ *   - where the element leaves its slot, out of the vector or for another
+ *     slot (#3160): IRON_BVEC_ELEMS_LEFT on the slots `pop()`, `clear()`,
+ *     `remove(i)`, `insert(i, v)` and `sort` take elements from, and
+ *     IRON_BVEC_ELEMS_REVERSED for `reverse()`, which leaves the middle one
+ *     of an odd number where it is. What lies in those slots, an element of
+ *     an inner vector too, ends with them;
+ *   - where the vector is written, alone or in a value that holds it, and
+ *     the vector now there is too short for the slot: IRON_PLACE_WRITTEN
+ *     after the write, on the bytes written;
  *   - with its owner, as a payload generation does.
- * An element written where it is, or moved into the slot (`remove` and
- * `insert` before it, `reverse()`, `sort`, a vector at least as long
- * assigned), leaves the generation: the slot holds an element and the
- * pointer reads the one now there. */
+ * An element assigned where it is, and a vector at least as long assigned,
+ * leave the generation: the pointer reads the value now there, as one to a
+ * variable does. An array of fixed size has the same layout, and the
+ * pointers to its elements the same generation. */
 uint64_t iron_bvec_elem_gen(const void *len, const void *slot, int64_t index, uint64_t owner);
 void     iron_bvec_elems_left_slow(const void *slot, size_t size);
 void     iron_place_written_slow(const void *place, size_t size);
@@ -1907,6 +1991,14 @@ uint64_t iron_opt_value_gen(const void *flag, uint64_t owner);
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
             iron_bvec_elems_left_slow((const void *)(p), (size_t)(size));           \
     } while (0)
+static inline void iron_bvec_elems_reversed(const void *base, size_t count, size_t size) {
+    if (count < 2) return;
+    size_t half = count / 2;
+    IRON_BVEC_ELEMS_LEFT(base, half * size);
+    IRON_BVEC_ELEMS_LEFT((const char *)base + (count - half) * size, half * size);
+}
+#define IRON_BVEC_ELEMS_REVERSED(base, count, size) \
+    iron_bvec_elems_reversed((const void *)(base), (count), (size))
 #define IRON_PLACE_WRITTEN(p, size)                                                  \
     do {                                                                            \
         if (atomic_load_explicit(&iron_payload_gen_count, memory_order_relaxed))    \
@@ -2046,6 +2138,15 @@ typedef struct IronStackTLS {
     iron_atomic_u64  ids[IRON_STACK_CHUNK];
 } IronStackTLS;
 extern _Thread_local IronStackTLS iron_stk;
+/* At the start of a function with `var` parameters: takes what its caller
+ * handed over, so that no later call reads it. A program in which no call
+ * hands any defines this away (emit_pin_questions in emit_c.c). */
+IRON_CHECK_FN const uint64_t *iron_take_var_gens(void) {
+    const uint64_t *gens = iron_stk.var_gens;
+    iron_stk.var_gens = NULL;
+    return gens;
+}
+#define IRON_TAKE_VAR_GENS() iron_take_var_gens()
 #define iron_stack_gen (iron_stk.gen)
 /* The receiver's generation, handed from a call to the pointer-receiver
  * method it calls (#542); 0 when none was handed over. */
@@ -2556,6 +2657,14 @@ IRON_CHECK_FN int64_t iron_bounds_idx(int64_t i, int64_t n,
     return i;
 }
 
+/* The check of a round in a loop that asked before it started whether all its
+ * indices are in range (#3479): with `ok` there is nothing to check. */
+IRON_CHECK_FN int64_t iron_bounds_idx_unless(bool ok, int64_t i, int64_t n,
+                                             const char *site_file, int site_line) {
+    if (!ok && (uint64_t)i >= (uint64_t)n) iron_panic_index_oob(site_file, site_line, i, n);
+    return i;
+}
+
 /* 2026-07 UNCHK-IDX: per-site unchecked indexing (`xs.get_unchecked(i)` /
  * `xs.set_unchecked(i, v)`). The emitter wraps the index of an author-declared
  * unchecked access in IRON_UNCHECKED_IDX instead of iron_bounds_idx:
@@ -2785,6 +2894,10 @@ int  iron_thread_create(iron_thread_t *t, void *(*fn)(void *), void *arg);
 /* Names the calling thread (a spawned task's `spawn("name")`), as the
  * debugger's threads view and crash reports show it. */
 void iron_thread_set_name(const char *name);
+/* The name this thread was given last ("" when none), at most as long as
+ * the debuggers show. */
+typedef struct { char text[64]; } iron_thread_name_t;
+void iron_thread_get_name(iron_thread_name_t *out);
 /* The OS id of the calling thread, as debuggers show it (Linux tid,
  * macOS thread id, Windows thread id). */
 uint64_t iron_thread_os_id(void);
@@ -3243,11 +3356,23 @@ void iron_net_install_sigpipe_ignore(void);
 void    Iron_print(Iron_String s);
 void    Iron_println(Iron_String s);
 int64_t Iron_len(Iron_String s);
-int64_t Iron_min(int64_t a, int64_t b);
-int64_t Iron_max(int64_t a, int64_t b);
-int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi);
-int64_t Iron_abs(int64_t val);
+/* Here, so that a call of one is a comparison in the code that makes it. */
+static inline int64_t Iron_min(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline int64_t Iron_max(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline int64_t Iron_clamp(int64_t val, int64_t lo, int64_t hi) { return val < lo ? lo : val > hi ? hi : val; }
+static inline int64_t Iron_abs(int64_t val) { return val < 0 ? -val : val; }
 void    Iron_assert(bool cond, Iron_String msg);
+/* `assert(cond, "text")`: a test where the call stands. The String is made
+ * only for the message of a program that stops. */
+#define iron_assert_text(cond, text, len)                                       \
+    do {                                                                        \
+        if (!IRON_LIKELY(cond)) iron_assert_text_failed((text), (len));         \
+    } while (0)
+#ifdef IRON_DEBUG_TRAPS_ON
+#define iron_assert_text_failed(text, len) Iron_assert(false, iron_string_from_literal((text), (len)))
+#else
+IRON_COLD_FN _Noreturn void iron_assert_text_failed(const char *text, size_t len);
+#endif
 #ifdef IRON_DEBUG_TRAPS_ON
 IRON_CHECK_FN void iron_dbg_assert(bool cond, Iron_String msg) {
     if (!cond && iron_debug_panic_stop(0, 0, "assertion failed: %s", iron_string_cstr(&msg)))
@@ -3418,22 +3543,23 @@ uint64_t Iron_pool_submit_wait(Iron_Pool *pool,
 /* ── Iron_Handle (future for spawn/await) ────────────────────────────────────
  * Created by spawn; awaited with Iron_handle_wait(). A program holds it
  * through a ticket (iron_task_ticket_create), whose end waits for a task
- * nobody awaited (#3296). `abandoned`: the task has no handle any more
- * (iron_handle_detach) and releases itself when it finishes. A panic in
- * the task ends the program.
+ * nobody awaited (#3296). A panic in the task ends the program.
  */
 typedef struct Iron_Handle {
     iron_thread_t   thread;
-    bool            pooled;
-    bool            abandoned;
+    Iron_Pool      *pool;       /* it is a job of, or NULL: it has its own thread */
+    _Atomic uint32_t state;     /* how far it is: TASK_* in iron_threads.c */
     bool            boxed_result;
     void          (*drop_result)(void *slot);
-    bool            done;
     void           *result;
     void           *lent;       /* what the starter told, then what the task tells (iron_lent_tell) */
     bool            lent_stop;  /* iron_lent_awaited_take of the starter */
-    iron_mutex_t    lock;
-    iron_cond_t     cond;
+    void           *token;      /* started in a TaskGroup (#3348), or NULL */
+    bool            failed;     /* the result is a Result.Err */
+    /* What it runs: one of the two. */
+    void          (*fn)(void *);
+    void          (*result_fn)(void *, struct Iron_Handle *);
+    void           *arg;
 } Iron_Handle;
 
 uint8_t *IronWorkerPoolOpen(const char *name, int64_t workers);
@@ -3449,6 +3575,38 @@ void *iron_task_await(Iron_IronTaskTicket *ticket);
 /* Lets a task go on with no handle: it releases itself when it finishes.
  * `handle` is not used again. */
 void iron_handle_detach(Iron_Handle *handle);
+
+/* ── TaskGroup: tasks that can be asked to stop (#3348) ──────────────────────
+ * Manual 7.6. A task started in a group can be asked to stop; whoever asks
+ * waits for it. The waits that end early look at the request themselves:
+ * nothing is ever stopped in the middle. */
+typedef struct IronTaskGroup IronTaskGroup;
+uint8_t *IronTaskGroupOpen(void);
+/* Waits for every task of the group. */
+void     IronTaskGroupClose(uint8_t *group);
+void     IronTaskGroupCancel(uint8_t *group);
+/* The group of the next bound spawn of this thread, set by generated code
+ * right before it starts the task. */
+extern _Thread_local IronTaskGroup *iron_task_group_next;
+
+/* Was the task this thread runs asked to stop? False outside a group. */
+bool iron_task_cancelled(void);
+bool IronTaskCancelled(void);   /* Tasks.cancelled() */
+/* How long a wait that cannot be woken may last before it looks at the
+ * request again: `ms` itself in a task nobody can ask to stop. */
+int  iron_task_wait_slice(int ms);
+/* Can the task this thread runs be asked to stop? */
+bool iron_task_in_group(void);
+/* In such a task: waits until the time is over or the task is asked to stop. */
+void iron_task_sleep_ms(int64_t ms);
+
+/* The tasks given to one await_within, all or race. `add` takes them over
+ * from their handles, the wait gives them back finished and ends the watch. */
+uint8_t *IronTaskWatchOpen(uint8_t *group, int64_t count, const char *call);
+void     IronTaskWatchAdd(uint8_t *watch, Iron_IronTaskTicket *ticket);
+void     IronTaskWatchWithin(uint8_t *watch, int64_t ms);
+void     IronTaskWatchAll(uint8_t *watch);
+int64_t  IronTaskWatchRace(uint8_t *watch);
 
 /* Handle API */
 /* A bound spawn without a pool starts a thread; `name` is the task's name
@@ -3468,29 +3626,36 @@ Iron_Handle *iron_handle_create_self_ref(void (*fn)(void *), const char *name);
  */
 typedef struct Iron_Channel Iron_Channel;
 
-/* Channel API */
-Iron_Channel *Iron_channel_create(int capacity);
-/* `Channel[T](capacity)`: a capacity below 1 or above INT_MAX is a panic
- * with the Iron line of the call (#1878). */
-Iron_Channel *(Iron_channel_create_i64)(int64_t capacity, const char *site_file,
-                                        int site_line);
-#define Iron_channel_create_i64(...) (Iron_channel_create_i64)(__VA_ARGS__, IRON_SITE)
+/* Channel API. `Channel[T](capacity)` holds items of `item_size` bytes: put
+ * moves the item in, take moves the oldest one out. A capacity below 1 or
+ * above INT_MAX is a panic with the Iron line of the call (#1878). */
+Iron_Channel *(Iron_channel_create_of)(int64_t capacity, size_t item_size,
+                                       const char *site_file, int site_line);
+#define Iron_channel_create_of(...) (Iron_channel_create_of)(__VA_ARGS__, IRON_SITE)
+void          Iron_channel_put(Iron_Channel *ch, const void *item);
+void          Iron_channel_take(Iron_Channel *ch, void *out);
+/* take, in a task that can be asked to stop (#3348): false once it was, and
+ * then the items stay in the channel. */
+bool          Iron_channel_recv_or_stop(Iron_Channel *ch, void *out);
+/* put, in such a task: false when the channel is full and the task was asked
+ * to stop, and then `item` is still the caller's. */
+bool          Iron_channel_send_or_stop(Iron_Channel *ch, const void *item);
 void          Iron_channel_retain(Iron_Channel *ch);
-void          Iron_channel_send(Iron_Channel *ch, void *item);
-void         *Iron_channel_recv(Iron_Channel *ch);
-bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
+/* The items nobody received are given to `elem_drop`, in their slots; the
+ * per-T glue (emit_helpers.c) passes the destructor of the element type
+ * when it has one. */
+void          Iron_channel_destroy_with(Iron_Channel *ch,
+                                        void (*elem_drop)(void *));
 void          Iron_channel_destroy(Iron_Channel *ch);
 /* The shares of a channel, and the items in its queue, for the question
  * whether an object ends with it (iron_lent_ends_behind). */
 uint64_t      Iron_channel_shares(Iron_Channel *ch);
 void          Iron_channel_lent_ends(Iron_Channel *ch, IronLentEnds *to, IronLentEndsFn ends);
-/* Phase 37 rc-balance (M5): element-drop-aware destroy. Runs `elem_drop` on
- * each still-queued box payload before freeing the box (NULL = free only —
- * the historical behavior Iron_channel_destroy preserves). The per-T glue
- * (emit_helpers.c) passes the element type's destructor trampoline when T
- * has a drop/close obligation. */
-void          Iron_channel_destroy_with(Iron_Channel *ch,
-                                        void (*elem_drop)(void *));
+/* A channel of pointers, for C callers. */
+Iron_Channel *Iron_channel_create(int capacity);
+void          Iron_channel_send(Iron_Channel *ch, void *item);
+void         *Iron_channel_recv(Iron_Channel *ch);
+bool          Iron_channel_try_recv(Iron_Channel *ch, void **out);
 
 /* ── Iron_Mutex (value-wrapping mutex) ───────────────────────────────────────
  * Wraps a value so that all access must go through lock/unlock.
@@ -3871,6 +4036,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
         IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
+        IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
@@ -3995,6 +4161,7 @@ static inline int64_t iron_list_growth_capacity(int64_t capacity, size_t element
     void Iron_List_##suffix##_clear(Iron_List_##suffix *self) { \
         IRON_LIST_PIN_CHECK(self->items); \
         IRON_VIEW_RANGE_CHECK(self->items, (size_t)self->count * sizeof(T)); \
+        IRON_LENT_BYTES_GONE(self->items, (size_t)self->count * sizeof(T)); \
         IRON_LIST_CANCEL_SPARE(self); \
         self->count = 0; \
     } \
@@ -4534,10 +4701,8 @@ int64_t               Iron_filehandle__error_errno(void);
 int64_t               Iron_filehandle__error_count(void);
 Iron_String           Iron_filehandle__error_message(void);
 int64_t               Iron_string__parse_int(Iron_String self);
-double                Iron_string__parse_float(Iron_String self);
 int64_t               Iron_string__parse_status(void);
 int64_t               Iron_string_to_int_or(Iron_String self, int64_t fallback);
-double                Iron_string_to_float_or(Iron_String self, double fallback);
 Iron_String           Iron_string_join(Iron_String self, Iron_List_Iron_String parts);
 Iron_String           (Iron_string_repeat)(Iron_String self, int64_t n,
                                            const char *site_file, int site_line);

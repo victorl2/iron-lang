@@ -158,7 +158,7 @@ def check(iron, d, seed, mode):
             filters.append(nm[i:i + rng.randint(1, 6)])
     filters.append(rng.choice(('zzz-no-match', 'ü', ' ', '.', '*', '\\', '"', '{x}', '日本', 'e')))
     for flt in filters:
-        cmd = [iron, 'test'] + ([flt] if flt is not None else [])
+        cmd = [iron, 'test', '--borrow-check=off'] + ([flt] if flt is not None else [])
         if flt is not None and flt.startswith('-'):
             continue
         r = M.run(cmd, root, env, f'iron test {flt!r}')

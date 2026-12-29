@@ -24,7 +24,14 @@ static void text_results(void) {
     expect(Iron_text_subtext(str("raylib"), 3, 99), "lib");
     expect(Iron_text_replace(str("one-one"), str("one"), str("two")), "two-two");
     expect(Iron_text_replace(str("abc"), str(""), str("x")), "");
-    expect(Iron_text_insert(str("abcde"), str("x"), 1), "axcde");
+    expect(Iron_text_insert(str("abcde"), str("x"), 0), "xabcde");
+    expect(Iron_text_insert(str("abcde"), str("x"), 1), "axbcde");
+    expect(Iron_text_insert(str("abcde"), str("x"), 5), "abcdex");
+    expect(Iron_text_insert(str("abcde"), str("1234567"), 2), "ab1234567cde");
+    expect(Iron_text_insert(str("abcde"), str(""), 2), "abcde");
+    expect(Iron_text_insert(str(""), str("x"), 0), "x");
+    expect(Iron_text_insert(str("abcde"), str("x"), 6), "");
+    expect(Iron_text_insert(str("abcde"), str("x"), -1), "");
     expect(Iron_text_insert(str("ab"), str("xyz"), 2), "abxyz");
     Iron_List_Iron_String parts = Iron_text_split(str(",x,,y,"), str(",unused"));
     assert(parts.count == 5);
@@ -35,9 +42,16 @@ static void text_results(void) {
     expect(Iron_text_to_upper(str("aZ_é")), "AZ_é");
     expect(Iron_text_to_lower(str("aZ_é")), "az_é");
     expect(Iron_text_to_pascal(str("some_name_2")), "SomeName2");
-    expect(Iron_text_to_camel(str("Some_name_2")), "someName");
+    expect(Iron_text_to_camel(str("Some_name_2")), "someName2");
     expect(Iron_text_to_snake(str("HTTPValue")), "h_t_t_p_value");
-    expect(Iron_text_to_pascal(str("foo_Bar")), "Foo");
+    expect(Iron_text_to_pascal(str("foo_Bar")), "FooBar");
+    expect(Iron_text_to_camel(str("foo_Bar")), "fooBar");
+    expect(Iron_text_to_pascal(str("one__two_-_three_")), "OneTwo-Three");
+    expect(Iron_text_to_camel(str("one__two_-_three_")), "oneTwo-Three");
+    expect(Iron_text_to_camel(str("one_élan")), "oneélan");
+    expect(Iron_text_to_pascal(str("_one_two")), "_oneTwo");
+    expect(Iron_text_to_camel(str("___")), "_");
+    expect(Iron_text_to_camel(str("")), "");
     expect(Iron_text_codepoint_to_utf8(0x1f642), "🙂");
     expect(Iron_text_codepoint_to_utf8(0x110000), "");
     Iron_String nul = Iron_text_codepoint_to_utf8(0);
@@ -54,6 +68,15 @@ static void text_results(void) {
     assert(strcmp(iron_string_cstr(&formatted) + 1020, "...") == 0);
     iron_string_release(&formatted);
     expect(Iron_text_insert(long_value, str("a"), 0), "");
+    /* The longest results: 1022 bytes for insert, 1023 for the case functions. */
+    long_text[1021] = 0;
+    Iron_String nearly = str(long_text);
+    Iron_String longest = Iron_text_insert(nearly, str("b"), 1000);
+    assert(iron_string_byte_len(&longest) == 1022);
+    assert(strspn(iron_string_cstr(&longest), "a") == 1000 && iron_string_cstr(&longest)[1000] == 'b');
+    assert(strspn(iron_string_cstr(&longest) + 1001, "a") == 21);
+    iron_string_release(&longest);
+    iron_string_release(&nearly);
     iron_string_release(&long_value);
     char commas[130];
     memset(commas, ',', sizeof(commas)-2);
@@ -84,14 +107,16 @@ static void paths(void) {
     expect(Iron_files_application_directory(), buf);
 }
 
-static void digests(const char *input, const char *md5, const uint32_t sha1[5]) {
+static void digests(const char *input, const char *md5, const char *sha1, uint32_t crc) {
     Iron_List_uint8_t data = {.items = (uint8_t *)input, .count = (int64_t)strlen(input)};
     Iron_List_uint8_t m = Iron_files_compute_md5(data), s = Iron_files_compute_sha1(data);
     assert(m.count == 16 && s.count == 20);
-    char hex[33];
+    assert(Iron_files_compute_crc32(data) == crc);
+    char hex[41];
     for (int i = 0; i < 16; i++) snprintf(hex + 2*i, 3, "%02x", m.items[i]);
     assert(strcmp(hex, md5) == 0);
-    assert(memcmp(s.items, sha1, 20) == 0);
+    for (int i = 0; i < 20; i++) snprintf(hex + 2*i, 3, "%02x", s.items[i]);
+    assert(strcmp(hex, sha1) == 0);
     free(m.items);
     free(s.items);
 }
@@ -178,16 +203,53 @@ static void *worker(void *arg) {
 int main(void) {
     text_results();
     paths();
-    digests("abc", "900150983cd24fb0d6963f7d28e17f72",
-            (uint32_t[]){0xa9993e36,0x4706816a,0xba3e2571,0x7850c26c,0x9cd0d89d});
-    digests("", "d41d8cd98f00b204e9800998ecf8427e",
-            (uint32_t[]){0xda39a3ee,0x5e6b4b0d,0x3255bfef,0x95601890,0xafd80709});
+    /* The vectors of RFC 1321, RFC 3174 and the CRC catalogue, and lengths
+     * on both sides of where the padding needs another block. */
+    digests("",
+            "d41d8cd98f00b204e9800998ecf8427e",
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709", 0x00000000);
+    digests("abc",
+            "900150983cd24fb0d6963f7d28e17f72",
+            "a9993e364706816aba3e25717850c26c9cd0d89d", 0x352441c2);
+    digests("123456789",
+            "25f9e794323b453885f5181f1b624d0b",
+            "f7c3bc1d808e04732adf679965ccc34ca7ae3441", 0xcbf43926);
     digests("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
             "8215ef0796a20bcaaae116d3876c664a",
-            (uint32_t[]){0x84983e44,0x1c3bd26e,0xbaae4aa1,0xf95129e5,0xe54670f1});
+            "84983e441c3bd26ebaae4aa1f95129e5e54670f1", 0x171a3f5f);
     digests("12345678901234567890123456789012345678901234567890123456789012345678901234567890",
             "57edf4a22be3c955ac49da2e2107b67a",
-            (uint32_t[]){0x50abf570,0x6a150990,0xa08b2c5e,0xa40fa0e5,0x85554732});
+            "50abf5706a150990a08b2c5ea40fa0e585554732", 0x7ca94a72);
+    char letters[121];
+    memset(letters, 'a', 120);
+    letters[120] = 0;
+    digests(letters,
+            "5f61c0ccad4cac44c75ff505e1f1e537",
+            "f34c1488385346a55709ba056ddd08280dd4c6d6", 0xd9987447);
+    letters[119] = 0;
+    digests(letters,
+            "8a7bd0732ed6a28ce75f6dabc90e1613",
+            "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56", 0x4144ebae);
+    letters[65] = 0;
+    digests(letters,
+            "c743a45e0d2e6a95cb859adae0248435",
+            "11655326c708d70319be2610e8a57d9a5b959d3b", 0xf33faf5d);
+    letters[64] = 0;
+    digests(letters,
+            "014842d480b571495a4a0363793f7367",
+            "0098ba824b5c16427bd7a1122a5a442a25ec644d", 0x89b46555);
+    letters[63] = 0;
+    digests(letters,
+            "b06521f39153d618550606be297466d5",
+            "03f09f5b158a7a8cdad920bddc29b81c18a551f5", 0x6824c5de);
+    letters[56] = 0;
+    digests(letters,
+            "3b0c8ac703f828b04c6c197006d17218",
+            "c2db330f6083854c99d4b5bfb6e8f29f201be699", 0x79790d37);
+    letters[55] = 0;
+    digests(letters,
+            "ef1772b6dff9a122358552954ad0df65",
+            "c1c8bbdc22796e28c0e15163d20899b65621d65a", 0xaadfe34e);
     exporters();
     pthread_t threads[4];
     char words[][8] = {"one", "two", "three", "four"};

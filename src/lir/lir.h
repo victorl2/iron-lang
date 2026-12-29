@@ -401,6 +401,11 @@ struct IronLIR_Instr {
              * site in a non-debug build is UB, like C. Default false via
              * alloc_instr's memset. */
             bool            bounds_unchecked;
+            /* A Bool computed before the loop this access is in, or
+             * IRON_LIR_VALUE_INVALID: when it is true every index of the loop
+             * is in range and the check of a round is not asked (#3479,
+             * bce_ask_before_loop). Ignoring it is always correct. */
+            IronLIR_ValueId bounds_ok;
             /* GET_INDEX only: this is the element read of a `for` loop over
              * a list of interface values whose variable is kept for the
              * round (#2218, hir_to_lir.c): the C emitter copies an
@@ -449,10 +454,11 @@ struct IronLIR_Instr {
              * (iron_list_grow_pin). False on every other call; a pass that
              * drops it leaves the pin of a list, which stops more. */
             bool            pin_grows;
-            /* A `$hold_pin` or `$hold_unpin` of a list of interface values
-             * one of whose elements is an operand given by its position
-             * (hold_address_place): a reverse stops under it
-             * (iron_list_row_pin, #2884). False on every other call. */
+            /* A `$hold_pin` or `$hold_unpin` of a list one of whose
+             * elements, or a part of one, is an operand given where it is
+             * (hold_address_place): a reverse and a sort stop under it
+             * (iron_list_row_pin, #2884, #3153), and its second operand is
+             * the index of the element. False on every other call. */
             bool            pin_row;
             /* A `$loop_unpin_at` or `$loop_unpin_rest` of a loop that also
              * holds the places of the parts of its elements (#2136,
@@ -957,6 +963,8 @@ struct IronLIR_Func {
     bool               is_runtime_stub;
     /* An `init`: parameter 1 is the object being made (#2007). */
     bool               is_init;
+    /* A `drop` block: parameter 1 is the object that ends. */
+    bool               is_drop;
     /* Per parameter, how the function holds what it was lent when its body
      * may change the place the argument was read from (#2007,
      * iron_lir_hold_lent_params): IRON_LIR_PARAM_HOLD_*. NULL: none. */
@@ -969,6 +977,8 @@ struct IronLIR_Func {
     IronLIR_BlockId   next_block_id;   /* starts at 1 */
 
     IronLIR_Instr    **value_table;     /* stb_ds array indexed by value id */
+    IronLIR_Instr    **all_instrs;      /* stb_ds array: every instruction made for the function, also
+                                           those no block has any more (iron_lir_instr_new) */
 
     Iron_Arena        *arena;           /* pointer to owning arena */
 
@@ -1188,6 +1198,12 @@ IronLIR_Module *iron_lir_module_create(Iron_Arena *ir_arena, const char *name);
 void           iron_lir_module_destroy(IronLIR_Module *mod);
 /* Free a function's own stb_ds arrays (its memory is the module arena's). */
 void           iron_lir_func_destroy(IronLIR_Func *fn);
+
+/* A zeroed instruction in no block. The function frees the arrays it holds
+ * by its kind when the function is destroyed: an array belongs to one
+ * instruction, and a pass that makes an instruction another kind frees the
+ * arrays of the old one first. */
+IronLIR_Instr *iron_lir_instr_new(IronLIR_Func *fn);
 
 IronLIR_Func   *iron_lir_func_create(IronLIR_Module *mod, const char *name,
                                     IronLIR_Param *params, int param_count,
@@ -1411,7 +1427,7 @@ void iron_lir_rebuild_cfg_edges(IronLIR_Func *fn);
 /* Fixed operands followed by the instruction's variable-length operands.
  * Both the optimizer and verifier must see every use of a value. */
 typedef struct {
-    IronLIR_ValueId fixed[3];
+    IronLIR_ValueId fixed[4];
     int count, index;
     const IronLIR_ValueId *tail;
     int remaining;

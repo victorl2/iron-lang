@@ -1,0 +1,60 @@
+-- Simd.convert between every width, both ways: an integer keeps its low
+-- bits, a float to an integer stops at the ends of the type, and the lanes
+-- stay in their order. The same lanes go through a loop of scalars.
+func same(a: [UInt8], b: [UInt8]) -> Bool {
+    if a.len() != b.len() { return false }
+    for i in range(a.len()) {
+        if a[i] != b[i] { return false }
+    }
+    return true
+}
+
+func main() {
+    val wide: [UInt16] = [0, 1, 127, 128, 255, 256, 257, 32767, 32768, 65280, 65535, 4660, 2, 3, 4, 5]
+    val w = Simd[UInt16, 16].load(wide, 0)
+
+    var bytes = fill(16, UInt8(0))
+    w.convert[Simd[UInt8, 16]]().store(bytes.view_mut(), 0)
+    var by_one: [UInt8] = []
+    for v in wide { by_one.push(UInt8(v & 255)) }
+    println("u16 to u8 {same(bytes, by_one)} {bytes[5]} {bytes[6]} {bytes[11]}")
+
+    var signed = fill(16, Int8(0))
+    w.convert[Simd[Int8, 16]]().store(signed.view_mut(), 0)
+    println("u16 to i8 {signed[2]} {signed[3]} {signed[4]} {signed[9]} {signed[10]}")
+
+    var words = fill(16, UInt32(0))
+    w.convert[Simd[UInt32, 16]]().store(words.view_mut(), 0)
+    println("u16 to u32 {words[8]} {words[10]} {words[15]}")
+
+    var floats = fill(16, Float32(0.0))
+    w.convert[Simd[Float32, 16]]().store(floats.view_mut(), 0)
+    println("u16 to f32 {floats[7]} {floats[10]} {floats[15]}")
+
+    val small: [Int8] = [-128, -1, 0, 1, 127, -2, 3, -4]
+    var ints = fill(8, Int64(0))
+    Simd[Int8, 8].load(small, 0).convert[Simd[Int64, 8]]().store(ints.view_mut(), 0)
+    println("i8 to int {ints[0]} {ints[1]} {ints[2]} {ints[3]} {ints[4]} {ints[5]} {ints[6]} {ints[7]}")
+    var unsigned = fill(8, UInt64(0))
+    Simd[Int8, 8].load(small, 0).convert[Simd[UInt64, 8]]().store(unsigned.view_mut(), 0)
+    println("i8 to u64 {unsigned[0]} {unsigned[1]} {unsigned[4]}")
+
+    val large: [Int64] = [4294967296, -1, 2147483648, 5, 9007199254740993, -9223372036854775807, 7, 8]
+    var narrow = fill(8, Int32(0))
+    Simd[Int64, 8].load(large, 0).convert[Simd[Int32, 8]]().store(narrow.view_mut(), 0)
+    println("int to i32 {narrow[0]} {narrow[1]} {narrow[2]} {narrow[3]} {narrow[4]} {narrow[5]} {narrow[6]} {narrow[7]}")
+    var doubles = fill(8, Float64(0.0))
+    Simd[Int64, 8].load(large, 0).convert[Simd[Float64, 8]]().store(doubles.view_mut(), 0)
+    println("int to float {doubles[1]} {doubles[4] == Float64(9007199254740992.0)} {doubles[7]}")
+
+    val reals: [Float64] = [Float64(0.0 / 0.0), Float64(1000000000000000000000.0), Float64(-1000000000000000000000.0), Float64(1.99), Float64(-1.99), Float64(255.5), Float64(256.0), Float64(-0.0)]
+    var capped = fill(8, UInt8(0))
+    Simd[Float64, 8].load(reals, 0).convert[Simd[UInt8, 8]]().store(capped.view_mut(), 0)
+    println("float to u8 {capped[0]} {capped[1]} {capped[2]} {capped[3]} {capped[4]} {capped[5]} {capped[6]} {capped[7]}")
+    var whole = fill(8, Int32(0))
+    Simd[Float64, 8].load(reals, 0).convert[Simd[Int32, 8]]().store(whole.view_mut(), 0)
+    println("float to i32 {whole[0]} {whole[1]} {whole[2]} {whole[3]} {whole[4]} {whole[5]} {whole[6]} {whole[7]}")
+    var half = fill(8, Float32(0.0))
+    Simd[Float64, 8].load(reals, 0).convert[Simd[Float32, 8]]().store(half.view_mut(), 0)
+    println("float to f32 {half[3]} {half[5]}")
+}

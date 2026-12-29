@@ -683,14 +683,21 @@ void Iron_window_maximize(void)                   { IRON_RL_NEED_WINDOW("Window.
 void Iron_window_minimize(void)                   { IRON_RL_NEED_WINDOW("Window.minimize"); MinimizeWindow();           }
 void Iron_window_restore(void)                    { IRON_RL_NEED_WINDOW("Window.restore"); RestoreWindow();            }
 
-void Iron_window_set_state(uint32_t flags) {
-    IRON_RL_NEED_WINDOW("Window.set_state");
-    SetWindowState((unsigned int)flags);
+/* raylib takes a set of flags as one number, the binding as a list. */
+static unsigned int combined_flags(const uint32_t *flags, int64_t count) {
+    unsigned int all = 0;
+    for (int64_t i = 0; i < count; i++) all |= flags[i];
+    return all;
 }
 
-void Iron_window_clear_state(uint32_t flags) {
+void Iron_window_set_state(Iron_List_Iron_ConfigFlags flags) {
+    IRON_RL_NEED_WINDOW("Window.set_state");
+    SetWindowState(combined_flags(flags.items, flags.count));
+}
+
+void Iron_window_clear_state(Iron_List_Iron_ConfigFlags flags) {
     IRON_RL_NEED_WINDOW("Window.clear_state");
-    ClearWindowState((unsigned int)flags);
+    ClearWindowState(combined_flags(flags.items, flags.count));
 }
 
 bool Iron_window_is_state(uint32_t flag) {
@@ -873,8 +880,8 @@ struct Iron_Image Iron_window_load_image_from_screen(void) {
 
 /* Config flags + trace log + event waiting (WIN-08, WIN-10) */
 
-void Iron_window_set_config_flags(uint32_t flags) {
-    SetConfigFlags((unsigned int)flags);
+void Iron_window_set_config_flags(Iron_List_Iron_ConfigFlags flags) {
+    SetConfigFlags(combined_flags(flags.items, flags.count));
 }
 
 void Iron_window_set_trace_log_level(int32_t level) {
@@ -1150,14 +1157,9 @@ int32_t Iron_touch_get_point_count(void) {
 
 /* Gestures (INPUT-12) */
 
-/* raylib's SetGesturesEnabled / IsGestureDetected take `unsigned int`
- * bitmasks. Iron's Gesture enum values are powers of two (1, 2, 4,
- * 8, 16, 32, 64, 128, 256, 512); passing a single enum value or an
- * OR-ed combination both work. Iron does not yet expose bitwise OR
- * on enum values ergonomically (Phase 73 polish), so users cast to
- * UInt32 for multi-gesture masks. */
-void Iron_gestures_set_enabled(int32_t flags) {
-    SetGesturesEnabled((unsigned int)flags);
+/* The set of gestures raylib looks for from now on: an empty list is none. */
+void Iron_gestures_set_enabled(Iron_List_Iron_Gesture kinds) {
+    SetGesturesEnabled(combined_flags(kinds.items, kinds.count));
 }
 
 bool Iron_gestures_is_detected(int32_t gesture) {
@@ -5519,15 +5521,14 @@ Iron_String Iron_text_insert(Iron_String text, Iron_String insert_text, int32_t 
     size_t len = strlen(s), n = strlen(insert);
     if (position < 0 || (size_t)position > len || len >= text_capacity - 1 ||
         n >= text_capacity - 1 - len) return iron_string_from_cstr("", 0);
-    /* In raylib 6 the suffix starts at the destination index in the source,
-     * skipping n source bytes. Stop at the source NUL even if n crosses it. */
-    size_t end = (size_t)position + n;
-    size_t suffix = end < len ? len - end : 0;
+    /* Not raylib 6's TextInsert: it goes on in the source at position + n,
+     * so the text that follows the insertion point loses n bytes (#1996). */
+    size_t at = (size_t)position;
     char buf[text_capacity];
-    memcpy(buf, s, position);
-    memcpy(buf + position, insert, n);
-    if (suffix) memcpy(buf + end, s + end, suffix);
-    return iron_string_from_cstr(buf, end + suffix);
+    memcpy(buf, s, at);
+    memcpy(buf + at, insert, n);
+    memcpy(buf + at + n, s + at, len - at);
+    return iron_string_from_cstr(buf, len + n);
 }
 
 Iron_String Iron_text_join(Iron_List_Iron_String parts, Iron_String delimiter) {
@@ -5595,12 +5596,12 @@ static Iron_String text_case(Iron_String text, TextCase style) {
         case TEXT_CAMEL:
             if (!n) c = style == TEXT_PASCAL ? ascii_upper(c) : ascii_lower(c);
             else if (c == '_') {
-                /* An unsupported byte after '_' leaves a NUL in raylib's
-                 * buffer. Pascal also accepts digits here, camel does not. */
-                c = *s++;
-                if (c >= 'a' && c <= 'z') c = ascii_upper(c);
-                else if (!(style == TEXT_PASCAL && c >= '0' && c <= '9'))
-                    return iron_string_from_cstr(buf, n);
+                /* What follows the '_' starts a word, whatever it is. raylib
+                 * writes a NUL unless it is a small letter (or, for Pascal,
+                 * a digit), and the rest of the text is lost (#1996). */
+                while (*s == '_') s++;
+                if (!*s) continue;
+                c = ascii_upper(*s++);
             }
             break;
         }
@@ -6567,16 +6568,14 @@ void Iron_audiostream_set_buffer_size_default(struct Iron_AudioStream self, int3
     SetAudioStreamBufferSizeDefault((int)size);
 }
 
-void Iron_audiostream_set_callback(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
-    (void)self;
-    RL_USE(AudioStream, audiostream, s, stream, "AudioStream.set_callback");
+void Iron_audiostream_set_callback(struct Iron_AudioStream stream, Iron_Closure cb) {
+    RL_USE(AudioStream, audiostream, s, &stream, "AudioStream.set_callback");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
     SetAudioStreamContextCallback(s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
 
-void Iron_audiostream_attach_processor(struct Iron_AudioStream self, const struct Iron_AudioStream *stream, Iron_Closure cb) {
-    (void)self;
-    RL_USE(AudioStream, audiostream, s, stream, "AudioStream.attach_processor");
+void Iron_audiostream_attach_processor(struct Iron_AudioStream stream, Iron_Closure cb) {
+    RL_USE(AudioStream, audiostream, s, &stream, "AudioStream.attach_processor");
     if (!s.buffer) return;  /* a stream that did not load has no processors */
     AttachAudioContextProcessor(&s, audio_closure_code(cb), audio_closure_share(cb), audio_closure_release);
 }
@@ -7079,14 +7078,13 @@ void Iron_model_draw(struct Iron_Model model, struct Iron_Vector3 position,
     DrawModel(rm, pos, scale, c);
 }
 
-void Iron_model_draw_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
+void Iron_model_draw_ex(struct Iron_Model model, struct Iron_Vector3 position,
                         struct Iron_Vector3 rotation_axis, float rotation_angle,
                         struct Iron_Vector3 scale, struct Iron_Color tint) {
     IRON_RL_NEED_WINDOW("Model.draw_ex");
-    (void)self;
     Vector3 pos, ax, sc;
     Color   c;
-    RL_USE(Model, model, rm, model, "Model.draw_ex");
+    RL_USE(Model, model, rm, &model, "Model.draw_ex");
     memcpy(&pos, &position,      sizeof(Vector3));
     memcpy(&ax,  &rotation_axis, sizeof(Vector3));
     memcpy(&sc,  &scale,         sizeof(Vector3));
@@ -7105,14 +7103,13 @@ void Iron_model_draw_wires(struct Iron_Model model, struct Iron_Vector3 position
     DrawModelWires(rm, pos, scale, c);
 }
 
-void Iron_model_draw_wires_ex(struct Iron_Model self, const struct Iron_Model *model, struct Iron_Vector3 position,
+void Iron_model_draw_wires_ex(struct Iron_Model model, struct Iron_Vector3 position,
                               struct Iron_Vector3 rotation_axis, float rotation_angle,
                               struct Iron_Vector3 scale, struct Iron_Color tint) {
     IRON_RL_NEED_WINDOW("Model.draw_wires_ex");
-    (void)self;
     Vector3 pos, ax, sc;
     Color   c;
-    RL_USE(Model, model, rm, model, "Model.draw_wires_ex");
+    RL_USE(Model, model, rm, &model, "Model.draw_wires_ex");
     memcpy(&pos, &position,      sizeof(Vector3));
     memcpy(&ax,  &rotation_axis, sizeof(Vector3));
     memcpy(&sc,  &scale,         sizeof(Vector3));
@@ -7139,12 +7136,11 @@ struct Iron_Mesh Iron_mesh_upload(struct Iron_Mesh mesh, bool dynamic) {
     return iron_mesh(local, HELD_Mesh(&mesh));
 }
 
-void Iron_mesh_update_buffer(struct Iron_Mesh self, const struct Iron_Mesh *mesh, int32_t index,
+void Iron_mesh_update_buffer(struct Iron_Mesh mesh, int32_t index,
                              Iron_List_uint8_t data, int32_t data_size,
                              int32_t offset) {
     IRON_RL_NEED_WINDOW("Mesh.update_buffer");
-    (void)self;
-    RL_USE(Mesh, mesh, rm, mesh, "Mesh.update_buffer");
+    RL_USE(Mesh, mesh, rm, &mesh, "Mesh.update_buffer");
     /* UpdateMeshBuffer indexes the mesh's table of vertex buffers
      * (MAX_MESH_VERTEX_BUFFERS, 7) with `index` and has OpenGL read
      * data_size bytes of the list (#1944). A mesh that was not uploaded
@@ -7253,11 +7249,10 @@ void Iron_mesh_draw(struct Iron_Mesh mesh, const struct Iron_Material *material,
     DrawMesh(rm, rmat, rt);
 }
 
-void Iron_mesh_draw_instanced(struct Iron_Mesh self, const struct Iron_Mesh *mesh, const struct Iron_Material *material,
+void Iron_mesh_draw_instanced(struct Iron_Mesh mesh, const struct Iron_Material *material,
                               Iron_List_Iron_Matrix transforms, int32_t instances) {
     IRON_RL_NEED_WINDOW("Mesh.draw_instanced");
-    (void)self;
-    RL_USE(Mesh, mesh, rm, mesh, "Mesh.draw_instanced");
+    RL_USE(Mesh, mesh, rm, &mesh, "Mesh.draw_instanced");
     RL_USE(Material, material, rmat, material, "Mesh.draw_instanced");
     need_material_textures(material, "Mesh.draw_instanced");
     /* One transform is read for each instance. */
@@ -7460,28 +7455,27 @@ void Iron_material_unload(struct Iron_Material material) {
     UnloadMaterial(rm);
 }
 
-struct Iron_Material Iron_material_set_texture(struct Iron_Material self, const struct Iron_Material *material,
+struct Iron_Material Iron_material_set_texture(struct Iron_Material material,
                                                int32_t map_type,
                                                const struct Iron_Texture *texture) {
-    (void)self;
-    RL_USE(Material, material, local, material, "Material.set_texture");
+    RL_USE(Material, material, local, &material, "Material.set_texture");
     /* A material without maps (a Material that no loader made) and an index
      * outside raylib's MAX_MATERIAL_MAPS (12) have no slot to install into.
      * The call consumed the texture, so it is released here. */
     if (local.maps == NULL || map_type < 0 || map_type >= material_maps) {
         RL_TAKE(Texture, texture, tex, texture, "Material.set_texture");
         if (tex.id && tex.id != rlGetTextureIdDefault()) UnloadTexture(tex);
-        return *material;
+        return material;
     }
     RL_USE(Texture, texture, tex, texture, "Material.set_texture");
     /* The material owns an installed texture. Release the displaced owner
      * when replacing a map, preserving raylib's shared default texture. */
     Texture previous = local.maps[map_type].texture;
-    bool displaced = replace_material_texture(material->_held, map_type, texture->_held);
+    bool displaced = replace_material_texture(material._held, map_type, texture->_held);
     if (displaced && previous.id && previous.id != tex.id && previous.id != rlGetTextureIdDefault())
         UnloadTexture(previous);
     SetMaterialTexture(&local, (int)map_type, tex);
-    return iron_material(local, HELD_Material(material));
+    return iron_material(local, HELD_Material(&material));
 }
 
 struct Iron_Model Iron_model_set_mesh_material(struct Iron_Model model,
@@ -8137,15 +8131,20 @@ uint32_t Iron_files_compute_crc32(Iron_List_uint8_t data) {
     return (uint32_t)ComputeCRC32((unsigned char *)data.items, (int)data.count);
 }
 
-/* The Iron byte lists expose raylib's native-endian digest words. In
- * particular SHA-1 on little-endian targets reverses each four-byte group
- * of the usual hexadecimal digest. Write directly into the returned list. */
+/* The bytes of a digest in the order its standard gives them. The words of
+ * MD5 start with their lowest byte and those of SHA-1 with their highest,
+ * so a copy of the words is not the digest (#1995). */
 static Iron_List_uint8_t file_digest(Iron_List_uint8_t data, bool sha1) {
-    size_t size = (sha1 ? 5 : 4) * sizeof(unsigned int);
-    unsigned int *words = malloc(size);
-    if (!words) return (Iron_List_uint8_t){0};
+    int size = sha1 ? 20 : 16;
+    uint8_t *bytes = malloc((size_t)size);
+    if (!bytes) return (Iron_List_uint8_t){0};
+    unsigned int words[5];
     raylib_digest_words(data.items, (size_t)data.count, words, sha1);
-    return (Iron_List_uint8_t){.items = (uint8_t *)words, .count = size, .capacity = size};
+    for (int i = 0; i < size; i++) {
+        int shift = 8 * (sha1 ? 3 - i % 4 : i % 4);
+        bytes[i] = (uint8_t)(words[i / 4] >> shift);
+    }
+    return (Iron_List_uint8_t){.items = bytes, .count = size, .capacity = size};
 }
 
 Iron_List_uint8_t Iron_files_compute_md5(Iron_List_uint8_t data) {
