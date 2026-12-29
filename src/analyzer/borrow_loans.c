@@ -395,12 +395,16 @@ static bool cond_row_varies(const Loans *c, int row) {
 static void cond_plan(Loans *c) {
     if (c->infer) return;
     iron_path_conditions_plan(&c->conds, c->root, c->table);
-    c->cond_count = c->conds.count;
-    if (!c->cond_count) return;
-    size_t lits = 2 * (size_t)c->cond_count;
+    if (!c->conds.count) return;
     c->cond_row = minus_ones(c->arena, c->rows);
     for (int row = 0; row < c->rows; row++)
         if (cond_row_varies(c, row)) c->cond_row[row] = c->cond_row_count++;
+    /* The conditions over a `var` are given up before the borrows are. */
+    if (c->conds.unassigned && (size_t)c->cond_row_count >
+            IRON_LOAN_COND_WORDS / (2 * (size_t)c->conds.count) / (size_t)c->col_words)
+        c->conds.count = c->conds.unassigned;
+    c->cond_count = c->conds.count;
+    size_t lits = 2 * (size_t)c->cond_count;
     if ((size_t)c->cond_row_count > IRON_LOAN_COND_WORDS / lits / (size_t)c->col_words)
         c->cond_row_count = 0;
     size_t words = 1 + lits * (size_t)c->row_words +
@@ -463,7 +467,7 @@ static void ls_assume(Iron_Flow *f, void *state, const Iron_Node *condition, boo
         if ((holds >> lit) & 1) cond_hold(c, state, lit);
 }
 
-/* The binding is declared: a condition over it is a new question. */
+/* The binding is declared or assigned: a condition over it is a new question. */
 static void cond_declare(const Loans *c, void *state, Iron_FlowBinding b) {
     uint32_t gone = iron_path_conditions_declared(&c->conds, b);
     for (int i = 0; gone && i < c->cond_count; i++) {
@@ -3750,6 +3754,8 @@ static void ls_stmt(Iron_Flow *f, void *state, Iron_Node *n) {
         if (!target || target->kind != IRON_NODE_IDENT)
             forget_mutable_pointers(c, state);
     }
+    if (n->kind == IRON_NODE_ASSIGN)
+        cond_declare(c, state, iron_flow_ident_binding(((const Iron_AssignStmt *)n)->target));
     ls_stmt_inner(f, state, n);
     /* After the store: `sh = wrap(sh.cell())` leaves in `sh` a pointer
      * into the value it held. */
