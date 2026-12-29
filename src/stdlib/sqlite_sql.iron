@@ -944,6 +944,7 @@ patch object SqliteParser {
     -- The whole statement; the query it is.
     func statement() -> Int {
         self.r.advance()
+        while self.r.accept_mark(59) {}
         if not (self.r.at_word("select") or self.r.at_word("with") or self.r.at_word("values")) {
             val word = self.r.name_here()
             if word == null {
@@ -1550,7 +1551,10 @@ patch object SqliteParser {
                 to = self.r.at
                 self.r.advance()
             }
-            if self.r.at_mark(40) { to = self.r.skip_group() }
+            if self.r.at_mark(40) {
+                if to == from { self.syntax("the name of a type is missing") }
+                to = self.r.skip_group()
+            }
             self.expect_mark(41, "a ) is missing")
             if self.failed { return 0 }
             var affinity = __SQLITE_AFF_NUMERIC
@@ -2373,8 +2377,13 @@ patch object SqliteMachine {
             for i in range(self.pager.tables[t].columns.len()) {
                 source.names.push(self.pager.tables[t].columns[i].name)
                 source.affinities.push(__sqlite_affinity_code(self.pager.tables[t].columns[i].affinity))
-                val collation = __sqlite_collation(self.pager.tables[t].columns[i].collation)
-                if collation < 0 { self.fail(DbError.Unsupported("the collation {self.pager.tables[t].columns[i].collation}")) }
+                var collation = __sqlite_collation(self.pager.tables[t].columns[i].collation)
+                -- (the rowid has none: the other side of a comparison decides)
+                if self.pager.tables[t].columns[i].field == -1 {
+                    collation = -1
+                } elif collation < 0 {
+                    self.fail(DbError.Unsupported("the collation {self.pager.tables[t].columns[i].collation}"))
+                }
                 source.collations.push(collation)
             }
             self.cursors.push(DbRows(self.pager, self.pager.tables[t].columns, self.pager.tables[t].root,
@@ -2608,9 +2617,6 @@ patch object SqliteMachine {
                 if self.failed { return }
                 if self.nodes[n].args.len() > 0 {
                     val first = self.nodes[n].args[0]
-                    if self.nodes[n].text == "min" or self.nodes[n].text == "max" {
-                        self.nodes[n].affinity = self.nodes[first].affinity
-                    }
                     self.nodes[n].compare = max(self.nodes[first].collation, 0)
                 }
                 if self.nodes[n].args.len() > 0 and self._has_column(self.nodes[n].args[0]) and self._last_source(plan, self.nodes[n].args[0]) < 0 {

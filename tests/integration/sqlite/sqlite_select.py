@@ -196,7 +196,10 @@ SELECT b, a, count(*) FROM t GROUP BY b, a ORDER BY b, a
 SELECT d, count(*) FROM t GROUP BY d ORDER BY count(*), min(id)
 SELECT a, max(id), b FROM t GROUP BY a ORDER BY a
 SELECT a, min(id), b, c FROM t GROUP BY a ORDER BY a
+;; SELECT 1;
 SELECT max(id), b FROM t
+SELECT b, b = (SELECT max(a) FROM t WHERE a = 5), b IN (SELECT min(a) FROM t WHERE a = 5), b = (SELECT a FROM t WHERE a = 5 LIMIT 1) FROM t WHERE b LIKE '5%'
+SELECT max(id, e, 'a '), min(t.rowid, e, 'B'), max(k.o, e) FROM t, (SELECT 'b' AS o) AS k ORDER BY id
 SELECT count(*) + 1, sum(a) * 2 FROM t
 SELECT sum(a + 1), sum(a) + count(*) FROM t WHERE a > 3
 SELECT a, sum(c) FILTER (WHERE id > 100), count(*) FILTER (WHERE b = 'a') FROM t GROUP BY a ORDER BY a
@@ -353,8 +356,10 @@ def argument(value):
 
 # What SQLite takes and this library does not: "x" for a text where there is
 # no column x, the words of a join in any number, DISTINCT in any function,
-# LIMIT and ORDER BY of a VALUES.
-LAX = re.compile(r'"|NATURAL|(LEFT|INNER|CROSS|OUTER) +(LEFT|INNER|CROSS|OUTER)|\( DISTINCT')
+# LIMIT and ORDER BY of a VALUES. And what only its later versions take:
+# rowid without a table where one of several tables has it, or take no more:
+# the rowid of a subquery. In x IN () it does not look x up.
+LAX = re.compile(r'"|NATURAL|(LEFT|INNER|CROSS|OUTER) +(LEFT|INNER|CROSS|OUTER)|\( DISTINCT|\browid|IN \( \)')
 
 
 class Batch:
