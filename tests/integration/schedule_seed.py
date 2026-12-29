@@ -189,6 +189,20 @@ func main() {
 }
 """
 
+POLLER = """import net
+
+func main() {
+    match Net.poller() {
+        Result.Ok(poller) -> {
+            println("{poller.wait(0).is_ok()}")
+            poller.wait(5000).is_ok()
+            println("waited")
+        }
+        Result.Err(e) -> { println("no poller") }
+    }
+}
+"""
+
 IGNORE = pathlib.Path(__file__).resolve().parents[2] / "src/runtime/schedule_ignore.txt"
 LOADS = f"-O0 -fsanitize-coverage=func,trace-loads,trace-stores -fsanitize-coverage-ignorelist={IGNORE}"
 
@@ -273,6 +287,11 @@ with tempfile.TemporaryDirectory() as work:
     check("a wait for a socket is refused",
           p.returncode != 0 and "this program waits for a socket" in p.stderr
           or p.stdout == "no socket\n", p.stdout + p.stderr)
+    build("poller", POLLER)
+    p = run("poller", 1)
+    check("a look at many sockets is allowed and a wait refused",
+          p.returncode != 0 and p.stdout == "false\n" and "this program waits for a socket" in p.stderr
+          or p.stdout == "no poller\n", p.stdout + p.stderr)
 
     for bad in ("x", "-1", "1x", "18446744073709551616"):
         p = run("lost", bad)

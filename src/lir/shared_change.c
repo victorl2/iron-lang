@@ -219,6 +219,24 @@ static bool type_owns_bytes(IronLIR_Module *module, const Iron_Type *t) {
     return owns;
 }
 
+bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t) {
+    if (type_is_scalar(t)) return true;
+    if (!t) return false;
+    if (t->kind == IRON_TYPE_ARRAY)
+        return t->array.size >= 0 && !t->array.is_bounded && iron_lir_only_numbers(module, t->array.elem);
+    if (t->kind != IRON_TYPE_OBJECT) return false;
+    const Iron_ObjectDecl *od = t->object.decl;
+    if (!object_is_plain_decl(od) || t->object.elem || t->object.elem2 || od->field_count == 0) return false;
+    if (!module || !module->user_glue_known) return false;
+    ptrdiff_t gi = shgeti(module->user_glue, od->name);
+    if (gi >= 0 && (module->user_glue[gi].value & (GLUE_DROP | GLUE_COPY))) return false;
+    /* (An object holds no value of its own type but through a handle or a
+     * list, which end the walk.) */
+    for (int i = 0; i < od->field_count; i++)
+        if (!iron_lir_only_numbers(module, field_type(od->fields[i]))) return false;
+    return true;
+}
+
 /* ── Values ──────────────────────────────────────────────────────────────── */
 
 static IronLIR_Instr *value_def(IronLIR_Func *fn, IronLIR_ValueId v) {
@@ -382,7 +400,9 @@ static bool runtime_reads_values(IronLIR_Module *fn_module, IronLIR_Func *fn, Ir
                 strncmp(name, "iron_lowest_bit_", 16) == 0 ||
                 strncmp(name, "iron_popcount_", 14) == 0 || strncmp(name, "iron_rotl_", 10) == 0 ||
                 strncmp(name, "iron_rotr_", 10) == 0 || strncmp(name, "iron_f64_", 9) == 0 ||
-                strncmp(name, "iron_clear_lowest_", 18) == 0)) {
+                strncmp(name, "iron_clear_lowest_", 18) == 0 || strncmp(name, "iron_lowest_bit_", 16) == 0 ||
+                strncmp(name, "iron_bswap_", 11) == 0 || strncmp(name, "iron_mul_hi_", 12) == 0 ||
+                strncmp(name, "iron_mul_lo_", 12) == 0)) {
         if (in->call.self_by_addr || in->call.args_by_addr) return false;
         for (int i = 0; i < in->call.arg_count; i++) {
             const Iron_Type *at = value_type(fn, in->call.args[i]);
