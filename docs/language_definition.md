@@ -11554,7 +11554,15 @@ write any element of `xs`, and the place written through it names the
 view, not the list (`xs.view_mut()[0] = i`, `val v = xs.view_mut()`, a
 function given the view). So are `spare(n)`, `commit(n)` and `free()` of
 a list, every operation of a `StringBuilder` but `len()` and `bytes()`,
-and `take()` of a map or a set. Read an outer list through `view()`. A method
+and `take()` of a map or a set. Read an outer list through `view()`.<!-- unreleased -->
+A closure made outside the body is one closure for every iteration, and
+what it changes is held to the same: when it, a closure in it or one it runs
+changes a captured `var` in one of these ways, the body may not call it or
+give it to a call, whatever name it has there: a second name, a `var` it was
+assigned to, an element of a list or a map, the result of a function. A
+function whose parallel `for` runs a parameter may not be given one
+(`each(func(k: Int) { total += k })`), and the error is at that call. State
+the closure or the iteration declares itself is its own.<!-- /unreleased --> A method
 that may change it is one that is not `readonly` or `pure`, called on
 the binding or on a part of it: on the object a `shared` handle shares
 (`ledger.add(i)` with `val ledger = shared Ledger()` changes the one

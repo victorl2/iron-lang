@@ -281,6 +281,16 @@ if(NOT WIN32)
     )
     set_tests_properties(test_parallel_same_name PROPERTIES
         LABELS "integration;compile-fail;borrow" PROCESSORS 2)
+    # The closures a turn runs, by what they change and how the turn comes
+    # to them, beside the same closures that only read (#3790).
+    add_test(
+        NAME test_parallel_closure_matrix
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/fuzz/parallel_closure_matrix.py
+                ${CMAKE_BINARY_DIR}/ironc -j2
+    )
+    set_tests_properties(test_parallel_closure_matrix PROPERTIES
+        LABELS "integration;compile-fail;borrow" PROCESSORS 2
+        PASS_REGULAR_EXPRESSION "parallel_closure_matrix OK")
     # E0379 for the turns of a parallel `for` in every build: the
     # parallel_for_* fixtures with their marker taken out are rejected in
     # the default mode too, and accepted there without `parallel` (#2216).
