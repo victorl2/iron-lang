@@ -13,6 +13,7 @@
 #ifndef IRON_BUILDING_ARCHIVE
 #define IRON_BUILDING_ARCHIVE
 #endif
+#include "runtime/iron_sched.h"
 #include "iron_http.h"
 #include "iron_http_bench.h"
 #include "iron_io.h"
@@ -2987,6 +2988,7 @@ static void http_client_signal(HttpClientState *client) {
 }
 
 static int http_client_wait(HttpClientState *client, int milliseconds) {
+    iron_sched_refuse("a connection of an HTTP client");
 #ifdef _WIN32
     return SleepConditionVariableCS(&client->available, &client->lock,
                                     (DWORD)milliseconds) != 0;
@@ -4025,6 +4027,7 @@ fail:
  * process the events with the lock held again. */
 static void http_poller_wait(HttpPollerState *st, int wait_ms) {
     uint64_t now;
+    if (wait_ms != 0) iron_sched_refuse("a socket");
 #if defined(HTTP_POLLER_EPOLL)
     struct epoll_event evs[HTTP_POLL_EVENTS];
     /* With several threads in next(), each takes one event: the kernel hands

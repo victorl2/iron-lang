@@ -5,6 +5,7 @@
 #include "analyzer/types.h"
 #include "parser/ast.h"
 #include "util/arena.h"
+#include "util/name_index.h"
 #include "vendor/stb_ds.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -183,6 +184,7 @@ typedef struct {
      * has a flag only where its destruction can run a drop block (the
      * zero value of every other type drops as nothing). */
     bool           starts_unset;
+    bool           no_initializer; /* `var x: T`: zeroes until it is assigned */
     /* The variable a lifted body (lambda, spawned task, turn of a parallel
      * `for`) declares for entry `capture - 1` of its environment; 0 for
      * every other variable. A name does not tell: a local, or a parameter
@@ -436,6 +438,10 @@ struct IronHIR_Expr {
         struct {
             IronHIR_VarId var_id;
             const char   *name;
+            /* The reader wants the handle of a binding made with `heap` or
+             * in an arena, not the value behind it (a place to change, a
+             * value to free): set by hir_to_lir.c (#2393). */
+            bool          as_handle;
         } ident;
 
         /* IRON_HIR_EXPR_BINOP */
@@ -742,6 +748,7 @@ struct IronHIR_Module {
     const char      *name;
     IronHIR_Func   **funcs;       /* stb_ds array */
     int              func_count;
+    Iron_NameIndex  *func_index;  /* iron_hir_module_find_func */
 
     /* Named variable table: index == var_id (entry 0 is sentinel) */
     IronHIR_VarInfo *name_table;  /* stb_ds array */
@@ -818,6 +825,14 @@ IronHIR_Func   *iron_hir_func_create(IronHIR_Module *mod, const char *name,
                                       IronHIR_Param *params, int param_count,
                                       Iron_Type *return_type);
 void            iron_hir_module_add_func(IronHIR_Module *mod, IronHIR_Func *func);
+
+/* The first function of the name in the order of `funcs`, or NULL. */
+IronHIR_Func *iron_hir_module_find_func(const IronHIR_Module *mod, const char *name);
+/* All of them, for a caller that wants another than the first:
+ *     for (int i = iron_hir_module_first_func(mod, name); i >= 0;
+ *          i = iron_hir_module_next_func(mod, i)) ... mod->funcs[i] ... */
+int iron_hir_module_first_func(const IronHIR_Module *mod, const char *name);
+int iron_hir_module_next_func(const IronHIR_Module *mod, int i);
 
 /* Block */
 IronHIR_Block  *iron_hir_block_create(IronHIR_Module *mod);
@@ -940,6 +955,10 @@ IronHIR_Expr *iron_hir_expr_await(IronHIR_Module *mod, IronHIR_Expr *handle,
                                    Iron_Type *type, Iron_Span span);
 IronHIR_Expr *iron_hir_expr_cast(IronHIR_Module *mod, IronHIR_Expr *value,
                                   Iron_Type *target_type, Iron_Span span);
+/* Whether no value of the type is null: not an optional, a handle or an
+ * unchecked pointer. A function value is never null (#2662), and neither is a
+ * checked pointer that is not `?*T`. A null test of such a value is a constant. */
+bool iron_hir_type_is_never_null(const Iron_Type *t);
 IronHIR_Expr *iron_hir_expr_is_null(IronHIR_Module *mod, IronHIR_Expr *value,
                                      Iron_Span span);
 IronHIR_Expr *iron_hir_expr_is_not_null(IronHIR_Module *mod, IronHIR_Expr *value,

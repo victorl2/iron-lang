@@ -1,0 +1,46 @@
+-- The loop in a block of its own, a value chosen before it, and a second loop
+-- that has nothing to do with the window.
+import raylib
+
+func joined(words: [String]) -> String {
+    var all = ""
+    for word in words {
+        all = "{all}{word} "
+    }
+    return all
+}
+
+func main() {
+    var warm = 0
+    while warm < 5 {
+        warm += 2
+    }
+    Window.init(64, 48, "blocks")
+    var big = "small"
+    if warm > 5 {
+        big = "big"
+    }
+    var row: [Float] = [1.5, 2.5]
+    if warm > 0 {
+        var seen: [String] = [big]
+        while not Window.should_close() {
+            var k = 0
+            while k < 3 {
+                k += 1
+                if k == 2 { seen.push("{warm}") }
+            }
+            warm += k
+            row.push(Float(warm))
+            Draw.begin()
+            Draw.end()
+        }
+        println("<{joined(seen)}>")
+    } else {
+        println("no loop")
+    }
+    var sum = 0.0
+    for value in row {
+        sum += value
+    }
+    println("{big} {warm} {sum}")
+}

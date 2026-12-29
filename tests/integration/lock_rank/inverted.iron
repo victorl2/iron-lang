@@ -1,0 +1,64 @@
+-- Every way to take a ranked lock out of order (#3344). A run is named by its
+-- argument; `@take` is on the line that takes the lock and `@held` on the one
+-- that took the held lock, each with the names of its runs.
+val high = Mutex(0, 2)
+val low = Mutex(0, 1)
+val same = Mutex(0, 1)
+val book = RWLock(0, 1)
+val shelf = RWLock(0, 5)
+
+func take_high() -> Int {
+    val h = high.lock()  -- @take call
+    return h.get()
+}
+
+func write_book() -> Int {
+    val w = book.write()  -- @take upgrade
+    return w.get()
+}
+
+func main(args: [String]) {
+    val name = args[0]
+    println("before")
+    if name == "order" {
+        val h = high.lock()
+        val l = low.lock()
+        println("fine {h.get()} {l.get()}")
+    } elif name == "direct" {
+        val l = low.lock()  -- @held direct
+        val h = high.lock()  -- @take direct
+        println("{l.get()} {h.get()}")
+    } elif name == "call" {
+        val l = low.lock()  -- @held call
+        println("{l.get()} {take_high()}")
+    } elif name == "equal" {
+        val l = low.lock()  -- @held equal
+        val s = same.lock()  -- @take equal
+        println("{l.get()} {s.get()}")
+    } elif name == "read" {
+        val l = low.lock()  -- @held read
+        val s = shelf.read()  -- @take read
+        println("{l.get()} {s.get()}")
+    } elif name == "write" {
+        val b = book.read()  -- @held write
+        val s = shelf.write()  -- @take write
+        println("{b.get()} {s.get()}")
+    } elif name == "upgrade" {
+        val r = book.read()  -- @held upgrade
+        println("{r.get()} {write_book()}")
+    } elif name == "unnamed" {
+        println("{low.lock().get()} {high.lock().get()}")  -- @take unnamed @held unnamed
+    } elif name == "lowest" {
+        val s = shelf.write()
+        val l = low.lock()  -- @held lowest
+        val h = high.lock()  -- @take lowest
+        println("{s.get()} {l.get()} {h.get()}")
+    } elif name == "task" {
+        val t = spawn("t") {
+            val l = low.lock()  -- @held task
+            val h = high.lock()  -- @take task
+            println("{l.get()} {h.get()}")
+        }
+        await t
+    }
+}

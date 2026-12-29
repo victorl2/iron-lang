@@ -99,6 +99,7 @@ tests/integration/v4/regressions/iface_list_elem_var_param_holder_object_grown.i
 tests/integration/v4/regressions/iface_list_elem_var_param_iface_method_outer_grown.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_elem_var_param_list_freed.iron | list-changed | E0377
 tests/integration/v4/regressions/iface_list_elem_var_param_outer_grown.iron | list-changed | E0377
+tests/integration/v4/regressions/iface_list_free_in_loop.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_field_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_list_value_lend_loop_panics.iron | list-changed | missed: checker-gap
 tests/integration/v4/regressions/iface_through_pointer.iron | dangling | E0376
