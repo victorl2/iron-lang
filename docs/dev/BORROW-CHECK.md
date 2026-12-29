@@ -3808,6 +3808,7 @@ sees. Beside calls, operators and the methods that change a list:
 - `x is T` and an arm of a `match` on an interface value ask which object is
   behind it, as a method call does.
 - `try` on an `Err` ends the function there: `defer`s run and its guards end.
+  `take()` moves what a list or a map holds and leaves it empty.
 
 **With the locks they hold (#3829).** `borrow_turn_locks.c` says where *a*
 lock may be held, not which one. So a turn is followed through its guards,
@@ -3897,9 +3898,12 @@ are correct, which are run.
 Still accepted by a build without the checker though the turns race: what needs
 an order that is not tried (three turns that each stop half way), a lock that
 other code changes and that the turns count with, a fifth turn, and what lies
-behind a task, code out of view or the end of a value with a `drop` block.
+behind a task, code out of view or the end of a value with a `drop` block. #3868
+has more of them, each with a program.
 `turn_value_fuzz.py` holds the numbers against the program itself: random
 functions that calculate which element to write, run one turn after the other.
+Each is checked again with the numbers it came to written into it, so that one
+number that is followed wrongly is a refusal.
 A `nocopy` value is lent in place and any other is copied, for a parameter
 and for the receiver of a `readonly` or `pure` method, and the pass must do as
 the compiler does there.
