@@ -341,10 +341,31 @@ static inline void iron_list_free_bytes(void *p, size_t align) {
     if (align > 16) iron_list_aligned_free(p, align);
     else iron_mem_free(p);
 }
+#ifdef IRON_COUNT_ALLOCATIONS
+/* Counted under the name of the list's function (a copy, a push). */
+static inline void *iron_list_alloc_counted(size_t bytes, size_t align, const char *op) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, bytes, false, op);
+    void *p = iron_list_alloc_bytes(bytes, align);
+    iron_alloc_leave();
+    return p;
+}
+static inline void *iron_list_grow_counted(void *p, size_t old_bytes, size_t bytes, size_t natural,
+                                           uint16_t *stored, const char *op) {
+    iron_alloc_enter(IRON_ALLOC_HEAP, bytes, p != NULL, op);
+    void *q = iron_list_grow_storage(p, old_bytes, bytes, natural, stored);
+    iron_alloc_leave();
+    return q;
+}
+#define IRON_LIST_ALLOC(T, align, bytes) \
+    iron_list_alloc_counted((bytes), iron_list_alignment(_Alignof(T), (align)), __func__)
+#define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
+    iron_list_grow_counted((p), (old_bytes), (new_bytes), _Alignof(T), &(align), __func__)
+#else
 #define IRON_LIST_ALLOC(T, align, bytes) \
     iron_list_alloc_bytes((bytes), iron_list_alignment(_Alignof(T), (align)))
 #define IRON_LIST_REALLOC(T, align, p, old_bytes, new_bytes) \
     iron_list_grow_storage((p), (old_bytes), (new_bytes), _Alignof(T), &(align))
+#endif
 #define IRON_LIST_FREE(T, align, p) \
     iron_list_free_bytes((p), iron_list_alignment(_Alignof(T), (align)))
 
@@ -522,6 +543,9 @@ IRON_INTR_FN int64_t iron_sb_len(const void *p) { return ((const Iron_SBRT *)p)-
 IRON_INTR_FN void iron_sb_clear(void *p) {
     Iron_SBRT *sb = (Iron_SBRT *)p;
     if (sb->capacity < 0) sb->capacity = sb->length;
+    /* The buffer stays, and what is added next is written over the bytes a
+     * view of it reads (#3081). */
+    IRON_VIEW_RANGE_CHECK((const void *)(uintptr_t)sb->data, (size_t)sb->length);
     sb->length = 0;
 }
 IRON_INTR_FN Iron_View_uint8_t iron_sb_bytes(const void *p) {

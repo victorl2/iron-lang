@@ -1,5 +1,6 @@
 #include "cli/borrow_audit.h"
 #include "cli/build.h"
+#include "cli/diag_report.h"
 #include "cli/debug_locations.h"
 #include "cli/toolchain.h"
 #include "cli/target.h"
@@ -664,6 +665,7 @@ static int prepend_ml_ops(char **source_io, const char *base_dir, bool markers) 
 /* iron_os.c: the platform behind the freestanding runtime header (#235);
  * passed to clang with the other runtime sources. */
 static char *s_rt_os = NULL;
+static char *s_rt_alloc_count = NULL;   /* only for `iron test --allocations` */
 /* The encoding codecs (every program) and the crypto module (OpenSSL when
  * the program imports crypto, http or websocket), kept like s_rt_os. */
 static char *s_sl_encoding = NULL;
@@ -863,6 +865,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     *rt_oom_out     = make_path(base_dir, "runtime/iron_oom.c");
     free(s_rt_os);
     s_rt_os         = make_path(base_dir, "runtime/iron_os.c");
+    free(s_rt_alloc_count);
+    s_rt_alloc_count = make_path(base_dir, "runtime/iron_alloc_count.c");
+    if (!s_rt_alloc_count) return 1;
     *rt_fmt_out     = make_path(base_dir, "runtime/iron_fmt.c");
     *rt_heap_track_out = make_path(base_dir, "runtime/iron_heap_track.c");
     *rt_panic_out   = make_path(base_dir, "runtime/iron_panic.c");
@@ -948,6 +953,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     argv_buf[ai++] = clang_path;
     argv_buf[ai++] = "/std:c11";
     argv_buf[ai++] = "/O2";
+    if (opts.count_allocations) argv_buf[ai++] = "-DIRON_COUNT_ALLOCATIONS";
     /* Int overflow wraps (section 10.6): the same -fwrapv the other hosts
      * pass. clang-cl already relaxes strict aliasing, as MSVC does. */
     if (opts.clang_cl_cpu_flag) argv_buf[ai++] = opts.clang_cl_cpu_flag;
@@ -993,6 +999,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
+    if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_tls) {
@@ -1080,12 +1087,9 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = "-isysroot";
         argv_buf[ai++] = iron_toolchain_sysroot();
     }
+    /* The same level with and without --release: a release build used to
+     * append -O2, which made it the slower of the two. */
     argv_buf[ai++] = "-O3";
-    if (opts.release) {
-        /* Phase 2: --release appends -O2 to native builds; clang's last-wins
-         * argv parsing means this overrides the -O3 above. */
-        argv_buf[ai++] = "-O2";
-    }
     /* --debug (#312): debug info at -O0, so variables stay inspectable and
      * the #line directives in the generated C map stepping to Iron lines.
      * Last wins over the -O3 above. */
@@ -1145,6 +1149,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
         argv_buf[ai++] = IRON_CLI_OPENSSL_INCLUDE_DIR;
 #endif
     }
+    if (opts.count_allocations) argv_buf[ai++] = "-DIRON_COUNT_ALLOCATIONS";
     argv_buf[ai++] = src_i_flag;
     argv_buf[ai++] = vendor_i_flag;
     argv_buf[ai++] = stdlib_i_flag;
@@ -1194,6 +1199,7 @@ static int build_src_list(const char **argv_buf, int *ai_out, char **debug_ir,
     if (s_imports_json) argv_buf[ai++] = s_sl_json;
     if (opts.use_mysql) argv_buf[ai++] = s_sl_mysql;
     if (s_imports_testing) argv_buf[ai++] = s_sl_testing;
+    if (opts.count_allocations) argv_buf[ai++] = s_rt_alloc_count;
     if (s_imports_compress)
         for (int ci = 0; ci < IRON_COMPRESS_SRC_COUNT; ci++) argv_buf[ai++] = s_sl_compress[ci];
     if (opts.use_ml) argv_buf[ai++] = s_sl_ml;
@@ -1353,6 +1359,7 @@ static void free_src_list(char *base_dir,
     free(rt_threads); free(rt_collect);
     free(rt_netinit); free(rt_oom);
     free(s_rt_os); s_rt_os = NULL;
+    free(s_rt_alloc_count); s_rt_alloc_count = NULL;
     free(s_sl_encoding); s_sl_encoding = NULL;
     free(s_sl_crypto); s_sl_crypto = NULL;
     free(s_sl_json); s_sl_json = NULL;
@@ -1437,9 +1444,9 @@ static int invoke_clang_compile_only(const char *c_file, const char *obj_path,
         argv_buf[ai++] = iron_toolchain_sysroot();
     }
     argv_buf[ai++] = "-c";
-    /* Default unoptimized; --release adds -O2 (matches bin path). */
+    /* Default unoptimized; --release adds -O3 (matches bin path). */
     if (opts.release) {
-        argv_buf[ai++] = "-O2";
+        argv_buf[ai++] = "-O3";
     } else {
         argv_buf[ai++] = "-O0";
     }
@@ -1736,6 +1743,8 @@ static bool bundle_native(IronBuildOpts *opts) {
     if (!rt || (opts->use_raylib && !bundle_has_raylib(rt))) return false;
     /* The ml backend is a C++ shared library linked against the SDK. */
     if (opts->use_ml) return false;
+    /* The precompiled runtime does not count. */
+    if (opts->count_allocations) return false;
     opts->cross_target = t;
     if (opts->verbose) fprintf(stderr, "note: linking against the precompiled runtime for %s\n", t->name);
     return true;
@@ -1802,7 +1811,7 @@ static int invoke_cross(const char *c_file, const char *output, IronBuildOpts op
         cc[ci++] = "-fno-eliminate-unused-debug-types";
         cc[ci++] = "-fno-omit-frame-pointer";
     } else {
-        cc[ci++] = opts.release ? "-O2" : "-O3";
+        cc[ci++] = "-O3";
     }
     cc[ci++] = "-nostdinc";
     cc[ci++] = "-isystem";
@@ -2348,6 +2357,7 @@ int iron_build(const char *source_path, const char *output_path,
     long src_size = 0;
     char *source = read_file(source_path, &src_size);
     if (!source) { free(base_dir); return 1; }
+    size_t original_len = strlen(source);
 
     /* 1c–1g. Detect stdlib imports and prepend .iron wrappers.
      * Use a temporary arena for the token-level import detection so the
@@ -2749,6 +2759,13 @@ int iron_build(const char *source_path, const char *output_path,
     /* 2. Set up arena and diagnostics */
     Iron_Arena arena = iron_arena_create(64 * 1024);
     Iron_DiagList diags = iron_diaglist_create();
+    /* The prelude stands above the source as read, which is still the end of
+     * the text. */
+    IronRecheck recheck = { source_path, source + strlen(source) - original_len, original_len,
+                            iron_file_markers_packed_source(), base_dir,
+                            opts.strict_v3 ? IRON_ANALYSIS_MODE_CLI : IRON_ANALYSIS_MODE_CLI_LENIENT,
+                            opts.target };
+    IronDiagReport report = { .diags = &diags, .source = source, .recheck = &recheck };
 
     /* 3. Lex */
     Iron_Lexer lexer = iron_lexer_create(source, source_path, &arena, &diags);
@@ -2760,7 +2777,7 @@ int iron_build(const char *source_path, const char *output_path,
     Iron_Token *tokens = iron_lex_all(&lexer);
 
     if (diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         arrfree(tokens);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
@@ -2848,9 +2865,11 @@ int iron_build(const char *source_path, const char *output_path,
     /* What a library and its consumer both lay out follows from the
      * declarations, not from what this build's code does (#1684). */
     iron_iface_fix_library_abi(&analysis.iface_registry, opts.emit_archive);
+    report.program = (Iron_Program *)ast;
+    report.borrow = analysis.borrow;
 
     if (diags.error_count > 0 || analysis.has_errors) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
         free(source);
@@ -2920,7 +2939,7 @@ int iron_build(const char *source_path, const char *output_path,
                                                analysis.global_scope,
                                                NULL, &diags);
     if (!hir_module || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_arena_free(&arena);
         free(source);
@@ -2966,7 +2985,7 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     if (!ir_module || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_hir_module_destroy(hir_module);
         iron_arena_free(&ir_arena);
@@ -3000,6 +3019,22 @@ int iron_build(const char *source_path, const char *output_path,
             fprintf(stderr, "note: %d unreachable functions not emitted\n", pruned);
     }
 
+    /* 7a''. The frame loop of a web build becomes a function the browser
+     * calls. Before the optimizer, which then sees that the locals of the
+     * loop live between two calls. */
+    iron_lir_web_main_loop_split(ir_module, &arena, &diags, opts.target);
+    if (diags.error_count > 0) {
+        iron_diag_report(&report);
+        iron_diaglist_free(&diags);
+        iron_lir_module_destroy(ir_module);
+        iron_arena_free(&ir_arena);
+        iron_hir_module_destroy(hir_module);
+        iron_arena_free(&arena);
+        free(source);
+        free(base_dir);
+        return 1;
+    }
+
     /* 7a. IR optimization passes */
     IronLIR_OptimizeInfo optimize_info;
     /* --debug keeps every function and binding where the source has it. */
@@ -3017,33 +3052,6 @@ int iron_build(const char *source_path, const char *output_path,
     if (opts.report_bounds_checks)
         iron_lir_report_bounds_checks(ir_module, stderr, false);
 
-    /* 7b. Phase 5: LIR main-loop split pass (WEB-EMIT-01..04).
-     *
-     * Detects the canonical `while(!WindowShouldClose())` shape on
-     * 7b. Phase 5: LIR main-loop split pass (WEB-EMIT-01..04).
-     *
-     * On --target=web this pass populates fn->web_frame_captures with
-     * outer-scope locals that the canonical while(!WindowShouldClose()) body
-     * reads or writes. On --target=native this is a zero-cost early return.
-     *
-     * Phase 6 plan 03 removed the Phase 2 stub short-circuit at iron_build()
-     * entry, so this call now runs for BOTH targets and feeds the Phase 6
-     * emit_web_module() dispatch at step 12 below.
-     */
-    iron_lir_web_main_loop_split(ir_module, &arena, &diags, opts.target);
-    if (diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
-        iron_diaglist_free(&diags);
-        iron_lir_optimize_info_free(&optimize_info);
-        iron_lir_module_destroy(ir_module);
-        iron_arena_free(&ir_arena);
-        iron_hir_module_destroy(hir_module);
-        iron_arena_free(&arena);
-        free(source);
-        free(base_dir);
-        return 1;
-    }
-
     /* 7c. Drop the types nothing emitted uses (#1287): their structs and
      * helpers, and the tags and literals numbered among them. */
     {
@@ -3057,8 +3065,8 @@ int iron_build(const char *source_path, const char *output_path,
      *   --target=native -> iron_lir_emit_c (src/lir/emit_c.c, the canonical native emitter)
      * Both emitters return an arena-allocated const char * with identical error
      * semantics. The web emitter prepends #include <emscripten/emscripten.h>
-     * and synthesizes a main() wrapper + frame callback for the function whose
-     * fn->web_frame_captures was populated by iron_lir_web_main_loop_split. */
+     * and gives the browser the function iron_lir_web_main_loop_split made of
+     * the frame loop. */
     const char *c_src;
     if (opts.target == IRON_TARGET_WEB) {
         c_src = emit_web_module(ir_module, &arena, &diags, &optimize_info,
@@ -3067,6 +3075,7 @@ int iron_build(const char *source_path, const char *output_path,
                                 opts.report_compression);
     } else {
         iron_lir_emit_set_line_directives(opts.debug_info && !opts.release);
+        iron_lir_emit_set_count_allocations(opts.count_allocations);
         reserve_runtime_symbols();
         /* A library archive defines the initialization its stub declares,
          * named after the package as the stub names it (#1612). */
@@ -3118,7 +3127,7 @@ int iron_build(const char *source_path, const char *output_path,
     iron_hir_module_destroy(hir_module);
 
     if (!c_src || diags.error_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         iron_diaglist_free(&diags);
         iron_lir_optimize_info_free(&optimize_info);
         iron_arena_free(&arena);
@@ -3130,7 +3139,7 @@ int iron_build(const char *source_path, const char *output_path,
     /* --warnings-as-errors: every pass that warns has run; nothing is
      * compiled or written for a program that has a warning. */
     if (diags.warning_count > 0 && g_warnings_as_errors) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
         if (iron_warnings_as_errors_count(&diags) > 0) {
             iron_diaglist_free(&diags);
             iron_lir_optimize_info_free(&optimize_info);
@@ -3241,7 +3250,7 @@ int iron_build(const char *source_path, const char *output_path,
     if (opts.emit_c) {
         if (opts.verbose) fprintf(stderr, "Emitted: %s\n", c_file_path);
         /* (Warnings are part of every build, also one that stops at C.) */
-        if (diags.warning_count > 0) iron_diag_print_all(&diags, source);
+        if (diags.warning_count > 0) iron_diag_report(&report);
         free(c_file_path);
         free(derived_output);
         iron_diaglist_free(&diags);
@@ -3393,7 +3402,7 @@ int iron_build(const char *source_path, const char *output_path,
         free(c_file_path);
 
         if (diags.warning_count > 0) {
-            iron_diag_print_all(&diags, source);
+            iron_diag_report(&report);
         }
 
         iron_diaglist_free(&diags);
@@ -3466,7 +3475,7 @@ int iron_build(const char *source_path, const char *output_path,
 
     /* 15. Print any compiler warnings (before cleanup) */
     if (diags.warning_count > 0) {
-        iron_diag_print_all(&diags, source);
+        iron_diag_report(&report);
     }
 
     /* Clean up compiler resources */
