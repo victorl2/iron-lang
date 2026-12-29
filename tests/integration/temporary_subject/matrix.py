@@ -38,9 +38,9 @@ writes one program for every combination that makes sense of
             statement that only names it, and an argument, a receiver and a
             null test evaluated ahead of a `try` in the same statement
 
-and requires of every program `ironc check` accepts in the default mode
+and requires of every program `ironc check` accepts without the checker
 
-  - it builds in the default mode and with `--release`, runs to its end
+  - it builds without the checker and with `--release`, runs to its end
     and prints the value read once;
   - valgrind reports no invalid read, write or free and no lost block;
   - every `drop` block runs once for each `nocopy` object the program
@@ -478,14 +478,14 @@ def outcome(ironc, d, kind, way, consumer, valgrind, modes):
     src, expect, drops, before = program(kind, way, consumer)
     with open(os.path.join(d, 'p.iron'), 'w') as f:
         f.write(src)
-    rc, o, e = run([ironc, 'check', 'p.iron'], d)
+    rc, o, e = run([ironc, 'check', '--borrow-check=off', 'p.iron'], d)
     if rc != 0:
         found = sorted(set(re.findall(r'error\[(E\d+)\]', o + e)))
         return 'rejected: %s' % (','.join(found) or 'rc=%d' % rc)
     for mode in modes:
         exe = 'p_' + mode
         flags = ['--release'] if mode == 'release' else []
-        rc, o, e = run([ironc, 'build'] + flags + ['p.iron', '-o', exe], d)
+        rc, o, e = run([ironc, 'build', '--borrow-check=off'] + flags + ['p.iron', '-o', exe], d)
         if rc != 0:
             return 'no-build (%s): %s' % (mode, (o + e).strip()[-300:])
         rc, o, e = run([valgrind, '-q', '--error-exitcode=9', '--leak-check=full',

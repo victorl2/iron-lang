@@ -10,14 +10,14 @@ IRONC="$1"
 TESTS="$2"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Stubs with a declared summary: 355 in all. all_modules.iron sees the 25
+# Stubs with a declared summary: 357 in all. all_modules.iron sees the 27
 # outside raylib; raylib.iron sees raylib's 330 (callbacks, resource consumption,
-# and main-thread calls) and those 25 less the 4 of json,
+# and main-thread calls) and those 27 less the 4 of json,
 # which it does not import (the two cannot share a file).
 # docs/dev/BORROW-STDLIB-STUBS.md has the review behind each, and
 # tests/compile_fail/borrow/stdlib/ a rejected program per declaration.
-DECLARED_ALL=25
-DECLARED_RAYLIB=356
+DECLARED_ALL=27
+DECLARED_RAYLIB=358
 
 report() {
     local f="$1" out
@@ -46,6 +46,8 @@ expect "${rows}" "__Array.reduce"             "self>result, init>result, f>resul
 expect "${rows}" "__Array.forEach"            "calls(f)"
 expect "${rows}" "Channel.send"           "value>self"
 expect "${rows}" "Channel.recv"           "self>result"
+expect "${rows}" "Channel.send_or_stop"   "value>self"
+expect "${rows}" "Channel.recv_or_stop"   "self>result"
 expect "${rows}" "Mutex.new"              "value>result"
 expect "${rows}" "Mutex.lock"             "self>result, result>self"
 expect "${rows}" "MutexGuard.get"         "self>result"
@@ -90,7 +92,7 @@ expect "${rows}" "Image.resize"     "consumes(self)"
 expect "${rows}" "Image.unload"     "consumes(self)"
 expect "${rows}" "Texture.unload"   "consumes(self), main-thread"
 expect "${rows}" "Model.from_mesh"  "consumes(mesh)"
-expect "${rows}" "Material.set_texture" "consumes(material), consumes(texture), main-thread"
+expect "${rows}" "Material.set_texture" "consumes(self), consumes(texture), main-thread"
 expect "${rows}" "ModelAnimation.unload_all" "consumes(anims)"
 expect "${rows}" "Window.get_time"  "none"
 n="$(count_declared "${rows}")"

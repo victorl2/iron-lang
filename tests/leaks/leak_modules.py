@@ -1776,6 +1776,7 @@ func net_err(e: NetError) -> Int {
         NetError.PermissionDenied(ep, n) -> { return 8 + ep.len() }
         NetError.Reset(ep, n, w) -> { return 9 + ep.len() + w }
         NetError.TimedOut(ep, t, w) -> { return 10 + ep.len() + w }
+        NetError.Cancelled(ep, w) -> { return 15 + ep.len() + w }
         NetError.MessageTooLarge(ep, n) -> { return 11 + ep.len() }
         NetError.OutOfMemory -> { return 12 }
         NetError.Closed -> { return 13 }
@@ -2392,6 +2393,7 @@ func http_err(e: HttpError) -> Int {
         HttpError.Send(_, m, _) -> { return 107 + m.len() }
         HttpError.Receive(_, _, m) -> { return 108 + m.len() }
         HttpError.TimedOut(phase, _, _) -> { return 109 + phase.len() }
+        HttpError.Cancelled(phase, _) -> { return 118 + phase.len() }
         HttpError.Truncated(_, _) -> { return 110 }
         HttpError.Malformed(_, part) -> { return 111 + part.len() }
         HttpError.UnsupportedTransfer(_) -> { return 112 }
@@ -3401,6 +3403,7 @@ func ws_error(e: WebSocketError) -> Int {
             return 13
         }
         WebSocketError.Failed -> { return 15 }
+        WebSocketError.Cancelled(usable) -> { return 17 }
         WebSocketError.OutOfMemory -> { return 16 }
     }
     return 0
