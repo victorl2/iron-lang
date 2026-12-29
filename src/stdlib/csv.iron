@@ -1224,6 +1224,265 @@ patch object CsvReader {
     }
 }
 
+// Whether a field has to be written in quotes: 0 no; 1 it starts or ends with
+// a space or a tab, which some readers leave out; 2 another reader would take
+// it for something else.
+//iron:noinline
+func __csv_quoting(field: Bytes, bytes: CsvBytes) -> Int {
+    val n = field.len()
+    if n == 0 { return 0 }
+    val delimiter = Simd[UInt8, 16].splat(UInt8(bytes.delimiter & 255))
+    var quote = delimiter
+    if bytes.quote < 256 { quote = Simd[UInt8, 16].splat(UInt8(bytes.quote & 255)) }
+    var escape = delimiter
+    if bytes.escape < 256 { escape = Simd[UInt8, 16].splat(UInt8(bytes.escape & 255)) }
+    var at = 0
+    while at < n {
+        val block = Simd[UInt8, 16].load_or(field, at, 0)
+        val found = (block == delimiter).bits() | (block == quote).bits() | (block == escape).bits() |
+                    (block == 10).bits() | (block == 13).bits()
+        if found != 0 { return 2 }
+        at += 16
+    }
+    val first = field[0]
+    val end = field[n - 1]
+    if first == 32 or first == 9 or end == 32 or end == 9 { return 1 }
+    return 0
+}
+
+/// Writes records one after the other, so that every reader finds the same
+/// fields again: a field is put in quotes when it has to be. The first error
+/// is kept, later calls do nothing, and `finish()` gives it.
+///
+///     var w = CsvWriter.text()
+///     w.record(["time", "price"])
+///     w.int(1700000000)
+///     w.float(101.25)
+///     w.end_record()
+///     println(try w.finish())
+nocopy object CsvWriter {
+    val options: CsvOptions
+    val bytes: CsvBytes
+    // No number has a byte that needs quotes.
+    val plain_numbers: Bool
+    var out: StringBuilder
+    // Where full pieces go, and whether finish() closes it.
+    val file: shared FileHandle?
+    val close: Bool
+    // The bytes that went to the file, the records written, the fields of
+    // the one that is being written, and those of the first (-1 before it).
+    var gone: Int
+    var records: Int
+    var count: Int
+    var expected: Int
+    // The record is one field so far, and it is empty and has no quotes.
+    var bare: Bool
+    var failed: CsvError?
+
+    init over(file: shared FileHandle?, close: Bool, options: CsvOptions) {
+        val bytes = __csv_bytes(options)
+        self.options = options
+        self.bytes = bytes
+        self.plain_numbers = not (__csv_in_number(bytes.delimiter) or __csv_in_number(bytes.quote) or
+                                  __csv_in_number(bytes.escape) or __csv_in_number(bytes.comment))
+        self.out = StringBuilder()
+        self.file = file
+        self.close = close
+        self.gone = 0
+        self.records = 0
+        self.count = 0
+        self.expected = -1
+        self.bare = false
+        self.failed = null
+    }
+}
+
+// Whether a number may be written with the byte `c`.
+func __csv_in_number(c: Int) -> Bool {
+    return (c >= 48 and c <= 57) or c == 43 or c == 45 or c == 46 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+}
+
+patch object CsvWriter {
+    /// A writer whose `finish()` gives the text.
+    static func text() -> CsvWriter { return CsvWriter.over(null, false, CsvOptions()) }
+
+    static func text_with(options: CsvOptions) -> CsvWriter { return CsvWriter.over(null, false, options) }
+
+    /// Writes the file `path`; one that exists is replaced.
+    static func create(path: String) -> Result[CsvWriter, CsvError] {
+        return CsvWriter.create_with(path, CsvOptions())
+    }
+
+    static func create_with(path: String, options: CsvOptions) -> Result[CsvWriter, CsvError] {
+        match FileHandle.open(path, OpenMode.Write) {
+            Result.Ok(file) -> { return Result.Ok(CsvWriter.over(file, true, options)) }
+            Result.Err(e) -> { return Result.Err(CsvError.Io(e)) }
+        }
+    }
+
+    /// Writes to an open file, which stays open: to add to one, open it with
+    /// `OpenMode.Append`.
+    static func to_file(file: shared FileHandle) -> CsvWriter { return CsvWriter.over(file, false, CsvOptions()) }
+
+    static func to_file_with(file: shared FileHandle, options: CsvOptions) -> CsvWriter {
+        return CsvWriter.over(file, false, options)
+    }
+
+    /// The next field of the record.
+    func field(value: String) { self.bytes_field(value.bytes()) }
+
+    /// The next field of the record, of any bytes.
+    func bytes_field(value: Bytes) {
+        if self.failed != null { return }
+        var quoting = __csv_quoting(value, self.bytes)
+        if quoting == 0 and value.len() > 0 {
+            val first = Int(value[0])
+            // What a reader takes for a comment, or at the start of a file
+            // for a byte order mark.
+            if self.count == 0 and (first == self.bytes.comment or
+                                    (self.records == 0 and (first == 0xEF or first >= 0xFE))) { quoting = 2 }
+        }
+        self._separate()
+        self.bare = self.count == 1 and value.len() == 0
+        if quoting == 0 or (quoting == 1 and self.bytes.quote == 256) {
+            self.out.push_bytes(value)
+            return
+        }
+        self._quoted(value)
+    }
+
+    //iron:inline
+    func _separate() {
+        if self.count > 0 { self.out.push_byte(UInt8(self.bytes.delimiter & 255)) }
+        self.count += 1
+    }
+
+    // A field in quotes, or without them and with an escape before every
+    // byte that means something.
+    //iron:noinline
+    func _quoted(value: Bytes) {
+        val quote = self.bytes.quote
+        val escape = self.bytes.escape
+        if quote == 256 and escape == 256 {
+            self._fail("a field holds a delimiter, a line end or the start of a comment, and the options have no quote")
+            return
+        }
+        if quote < 256 { self.out.push_byte(UInt8(quote & 255)) }
+        var from = 0
+        for i in range(value.len()) {
+            val c = Int(value[i])
+            var marked = c == quote or c == escape
+            if quote == 256 { marked = marked or c == self.bytes.delimiter or c == 10 or c == 13 or i == 0 }
+            if marked {
+                if i > from { self.out.push_bytes(value.slice(from, i)) }
+                if escape < 256 { self.out.push_byte(UInt8(escape & 255)) } else { self.out.push_byte(UInt8(quote & 255)) }
+                from = i
+            }
+        }
+        if value.len() > from { self.out.push_bytes(value.slice(from, value.len())) }
+        if quote < 256 { self.out.push_byte(UInt8(quote & 255)) }
+    }
+
+    /// The next field, an integer.
+    func int(value: Int) {
+        if not self.plain_numbers {
+            self.field("{value}")
+            return
+        }
+        if self.failed != null { return }
+        self._separate()
+        self.bare = false
+        self.out.push_int(value)
+    }
+
+    /// The next field, a number: the shortest text that `to_float()` reads
+    /// as the same number.
+    func float(value: Float) { self.field("{value}") }
+
+    /// The next field, `true` or `false`.
+    func bool(value: Bool) {
+        if value { self.field("true") } else { self.field("false") }
+    }
+
+    /// The next field, which has no value.
+    func empty() {
+        if self.failed != null { return }
+        self._separate()
+        self.bare = self.count == 1
+    }
+
+    /// Ends the record. All records have as many fields as the first, unless
+    /// the options say `ragged`; a record without a field is none.
+    func end_record() {
+        if self.failed != null or self.count == 0 { return }
+        if self.count != self.expected and not self.options.ragged {
+            if self.expected >= 0 {
+                self.failed = CsvError.FieldCount(self.expected, self.count, self._here())
+                return
+            }
+            self.expected = self.count
+        }
+        // A line with nothing on it is no record.
+        if self.bare and not self.options.blank_lines {
+            if self.bytes.quote == 256 {
+                self._fail("a record of one empty field is a blank line, and the options have no quote")
+                return
+            }
+            self.out.push_byte(UInt8(self.bytes.quote & 255))
+            self.out.push_byte(UInt8(self.bytes.quote & 255))
+        }
+        if self.options.crlf { self.out.push_byte(13) }
+        self.out.push_byte(10)
+        self.records += 1
+        self.count = 0
+        self.bare = false
+        if self.out.len() >= 65536 { self._write_out() }
+    }
+
+    /// A whole record.
+    func record(fields: [String]) {
+        for i in range(fields.len()) { self.field(fields[i]) }
+        self.end_record()
+    }
+
+    /// Ends the writing, and the record if one was begun: the text of a
+    /// writer made with `text()`, and `""` for one that writes a file, which
+    /// has then everything. The error is the first one of all calls.
+    //iron:must_end
+    func finish() -> Result[String, CsvError] {
+        self.end_record()
+        val file = self.file
+        if file != null {
+            self._write_out()
+            if self.close { file.close() }
+        }
+        val e = self.failed
+        if e != null { return Result.Err(e) }
+        return Result.Ok(self.out.finish())
+    }
+
+    //iron:noinline
+    func _write_out() {
+        val file = self.file
+        if file == null or self.failed != null { return }
+        self.gone += self.out.len()
+        match file.write(self.out.finish()) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> { self.failed = CsvError.Io(e) }
+        }
+    }
+
+    // Where the writer is: the bytes written, the record and the field.
+    readonly func _here() -> CsvPosition {
+        return CsvPosition(self.gone + self.out.len(), self.records + 1, self.count)
+    }
+
+    //iron:noinline
+    func _fail(what: String) {
+        self.failed = CsvError.Fields([CsvFieldError("{self.count}", self._here(), CsvFieldProblem.Invalid(what))])
+    }
+}
+
 /// What needs no reader: a whole text at once, and errors as text.
 object Csv {}
 
@@ -1238,6 +1497,19 @@ patch object Csv {
         var out: [[String]] = []
         while try r.next() { out.push(try r.record()) }
         return Result.Ok(out.take())
+    }
+
+    /// The number of records of `text`, a header included; they may have
+    /// different numbers of fields.
+    static func count(text: String) -> Result[Int, CsvError] { return Csv.count_with(text, CsvOptions()) }
+
+    static func count_with(text: String, options: CsvOptions) -> Result[Int, CsvError] {
+        var any = options
+        any.ragged = true
+        var r = CsvReader.of_with(text, any)
+        var n = 0
+        while try r.next() { n += 1 }
+        return Result.Ok(n)
     }
 
     /// `error` as one line of text, for a log or a message to a person.
