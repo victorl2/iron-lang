@@ -111,8 +111,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Compress | 43 | 43 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
-| Image | 22 | 22 | 0 | 0 | follows the rule from its first version (#3374) |
-| Total (TLS not added) | 4070 | 474 | 3596 | 138 | |
+| Image | 28 | 28 | 0 | 0 | follows the rule from its first version (#3374) |
+| Total (TLS not added) | 4076 | 480 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -891,21 +891,22 @@ The error type of the module (#3291) is the enum `RegexError`: `Invalid(Int, Str
 | `readonly func get(i: Int) -> RegexMatch?`, `readonly func named(name: String) -> RegexMatch?` on a `RegexCaptures` (2) | `null` when the group took no part in the match. A number or a name the pattern does not have panics. | fine: absence as T?; panic on a broken invariant | unchanged |
 | `readonly func text(source: String) -> String` on a `RegexMatch` | A match that lies outside `source` panics (`byte_slice`). | fine: panic on a broken invariant | unchanged |
 
-### Image (`src/stdlib/image.iron`, `image_png.iron`, `image_jpeg.iron`)
+### Image (`src/stdlib/image.iron`, `image_png.iron`, `image_jpeg.iron`, `image_webp.iron`)
 
-Fallible operations: 22. Follow the rule: 22. Do not: 0.
+Fallible operations: 28. Follow the rule: 28. Do not: 0.
 
 The error type of the module (#3374) is the enum `ImageError`: `NotThisFormat`, `Truncated`, `Corrupt(String)`, `BadChecksum`, `Unsupported(String)`, `TooLarge(Int, Int)` and `NoRoom(Int)`; `Bitmap.describe(error)` is the error as one line of text. Bad data is never a panic, and no part of a damaged picture is given.
 
 | Operation | Failure today | Verdict | Under the rule |
 |---|---|---|---|
-| `static func info(data: Bytes) -> Result[ImageInfo, ImageError]`, `static func decode(data: Bytes) -> Result[Bitmap, ImageError]`, `decode_as` and `decode_into` on `Png` and `Jpeg` (8), `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | `Err` as above. | fine: Result | unchanged |
+| `static func info(data: Bytes) -> Result[ImageInfo, ImageError]`, `static func decode(data: Bytes) -> Result[Bitmap, ImageError]`, `decode_as` and `decode_into` on `Png`, `Jpeg` and `Webp` (12), `Bitmap.decode(data: Bytes) -> Result[Bitmap, ImageError]` | `Err` as above. | fine: Result | unchanged |
 | `static func format_of(data: Bytes) -> ImageFormat?` on `Bitmap` | `null` when the data starts as none of the formats does. | fine: absence as T? | unchanged |
 | `static func encode(image: Bitmap, level: Int) -> Result[String, ImageError]` on `Png` (2: the size and the level) | `Err(ImageError.TooLarge(width, height))` when the file could pass 2 GiB. A level outside 1 to 9 panics. | fine: Result; panic on a broken invariant | unchanged |
 | `static func encode(image: Bitmap, quality: Int, sampling: JpegSampling) -> Result[String, ImageError]` on `Jpeg` (2: the size and the quality) | `Err(ImageError.TooLarge(width, height))` when a side is over 65,535. A quality outside 1 to 100 panics. | fine: Result; panic on a broken invariant | unchanged |
+| `static func encode_lossless(image: Bitmap) -> Result[String, ImageError]` on `Webp` | `Err(ImageError.TooLarge(width, height))` when a side is over 16,384. | fine: Result | unchanged |
 | `Bitmap(width, height, layout)`, `Bitmap.of(width, height, layout, pixels)` (2) | A side of 0 or less, or a list of another length than the size asks for, panics. | fine: panic on a broken invariant | unchanged |
 | `row_start(y: Int) -> Int`, `crop(x: Int, y: Int, width: Int, height: Int) -> Bitmap` (2) | A row or a part outside the picture panics. | fine: panic on a broken invariant | unchanged |
-| `convert(layout: PixelLayout) -> Bitmap`, `crop`, `Png.encode`, `Jpeg.encode` when the program changed the length of `pixels` (4) | Panics. | fine: panic on a broken invariant | unchanged |
+| `convert(layout: PixelLayout) -> Bitmap`, `crop`, `Png.encode`, `Jpeg.encode`, `Webp.encode_lossless` when the program changed the length of `pixels` (5) | Panics. | fine: panic on a broken invariant | unchanged |
 
 ### Compress (`src/stdlib/compress.iron`)
 
