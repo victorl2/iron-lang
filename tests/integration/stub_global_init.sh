@@ -8,7 +8,7 @@
 #     initialization;
 #   - two libraries whose names differ in `-` and `_` only, in one program;
 #   - a library built over another library's stub: the program names the
-#     upper one only, and both are initialized once, the lower one first,
+#     two stubs and both are initialized once, the lower one first,
 #     and dropped in the reverse order;
 #   - a test binary over a library with private globals only.
 # Each program is built against the stub and run, and compared with the
@@ -103,6 +103,35 @@ pub func under() -> Int { return deep(mark) }
 IRON
 
 lib_source low <<'IRON'
+pub object Cell {
+    pub var n: Int
+    pub init() { self.n = 1 }
+}
+pub func one(c: Cell) -> Int { return c.n }
+pub enum Shade { Dark, Light }
+pub interface Count { readonly func read() -> Int }
+pub object Wrap[T] { pub val value: T }
+pub func ident[T](v: T) -> T { return v }
+pub val number: Int = 9
+
+-- A private global declared in the stub because a template needs it,
+-- and another named only by the summaries of the archive (#3767).
+var kept: [String] = ["first"]
+pub func size_of_kept[T](x: T) -> Int { return kept.len() }
+pub func reset_kept() { kept = ["last"] }
+pub func show_kept(f: func() -> Void) {
+    val view = kept.view()
+    f()
+    println(view[0])
+}
+var hidden: [String] = ["before"]
+pub func reset_hidden() { hidden = ["after"] }
+pub func show_hidden(f: func() -> Void) {
+    val view = hidden.view()
+    f()
+    println(view[0])
+}
+
 pub object Res {
     pub val name: String
     drop { println("drop {self.name}") }
@@ -118,6 +147,11 @@ pub func low_step() { low_count = low_count + 1 }
 IRON
 
 cat > high.iron <<'IRON'
+pub func two(c: Cell) -> Int { return one(c) + 1 }
+pub func pass[T](v: T) -> T { return ident(v) }
+pub func forward_kept(f: func() -> Void) { show_kept(f) }
+pub func forward(f: func() -> Void) { show_hidden(f) }
+
 func high_note(s: String) -> Int {
     println("init {s}")
     return 1
@@ -204,33 +238,67 @@ func main() {
 IRON
     [ "${got}" = "12 24 100" ] || fail "${mode} names: prints ${got}, not 12 24 100"
 
-    # A library over another library's stub. The upper library's stub
-    # repeats the lower one's declarations, with their directive lines
-    # twice (#1636): each is kept once here.
+    # The program receives both stubs as written. The upper library
+    # names declarations from the lower one without exporting them (#3074).
     { stub_part low/target/low.iron-stub; printf '%s\n' '-- @file: "high.iron" @line: 1'; cat high.iron; } > high.packed.iron
     rm -rf high-out && mkdir high-out
     "${IRONC}" build ${flag} --emit-archive --pkg-name high --packed-source high.packed.iron -o high-out/libhigh.a > build.log 2>&1 ||
         { cat build.log; fail "${mode}: building the library high over the stub of low"; }
-    nm high-out/libhigh.a 2>/dev/null | grep -qE " U _?iron_library_init_low$" ||
+    nm high-out/libhigh.a 2>/dev/null | grep -E " U _?iron_library_init_low$" > /dev/null ||
         fail "${mode}: the archive of high does not call the initialization of low"
-    awk '{ if ($0 ~ /^ *\/\/iron:/) { if (seen[$0]++) next } else { delete seen } print }' \
-        high-out/high.iron-stub > high.iron-stub
-    if grep -q '__iron_library_init_low' high.iron-stub; then
-        fail "${mode}: the stub of high declares the initialization of low"
+    if grep -Eq '^(pub )?(object (Cell|Res|Wrap)|interface Count|enum Shade|val number|var kept|func (one|ident|show_|reset_|low_|__iron_library_init_low))' high-out/high.iron-stub; then
+        fail "${mode}: high repeats a declaration of low"
     fi
-    run_case over "low/src/lib.iron high.iron" high.iron-stub "-Lhigh-out -lhigh -Llow/target -llow" <<'IRON'
+    run_case over "low/src/lib.iron high.iron" "low/target/low.iron-stub high-out/high.iron-stub" "-Lhigh-out -lhigh -Llow/target -llow" <<'IRON'
 val mine = high_get() + 1000
 func main() {
+    val c = Cell()
+    println("{one(c)} {two(c)} {pass(number)}")
     low_step()
     println("{mine} {high_get()}")
 }
 IRON
     [ "${got}" = "init low
 init high
+1 2 9
 1034 35
 drop high
 drop low" ] || fail "${mode} over: prints
 ${got}"
+
+    # The upper stub describes a view of a global of the lower library
+    # with extern(NAME), even if the declaration in low is private.
+    for g in kept hidden; do
+        grep -F 'iron:clashes ' high-out/high.iron-stub | grep -qF "extern(${g})" ||
+            fail "${mode}: missing reference to ${g} in high"
+    done
+    for call in 'forward_kept(reset_kept)' 'show_hidden(reset_hidden)' 'forward(low_step)' 'forward(reset_hidden)'; do
+        {
+            stub_part low/target/low.iron-stub
+            stub_part high-out/high.iron-stub
+            printf '%s\n' '-- @file: "use.iron" @line: 1' "func main() { ${call} }"
+        } > callbacks.iron
+        for borrow in off on strict; do
+            if "${IRONC}" check --borrow-check="${borrow}" --packed-source callbacks.iron > check.log 2>&1; then
+                # A private global with no declaration is still missed
+                # across two stubs (#3767). Check the run-time guard too.
+                if [ "${call}" = 'forward(reset_hidden)' ]; then
+                    if [ "${borrow}" = off ]; then
+                        "${IRONC}" build ${flag} --borrow-check=off --packed-source callbacks.iron \
+                            -Lhigh-out -lhigh -Llow/target -llow -o guarded > build.log 2>&1 ||
+                            { cat build.log; fail "${mode}: building callback"; }
+                        { (ulimit -c 0; ./guarded); } > guard.log 2>&1 && fail "${mode}: stale view was read"
+                        grep -qF 'value changed while a view of it is in use' guard.log ||
+                            { cat guard.log; fail "${mode}: missing view guard"; }
+                    fi
+                elif [ "${call}" != 'forward(low_step)' ]; then
+                    fail "${mode} ${borrow}: accepted ${call}"
+                fi
+            elif [ "${call}" = 'forward(low_step)' ] || ! grep -qF 'error[E0377]' check.log; then
+                cat check.log; fail "${mode} ${borrow}: wrong verdict on ${call}"
+            fi
+        done
+    done
 
     # A test binary.
     cat > t.iron <<'IRON'

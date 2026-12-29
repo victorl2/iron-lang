@@ -22,6 +22,7 @@
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
 #include "lir/func_summary.h"
+#include "lir/shared_change.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
@@ -64,6 +65,9 @@ typedef struct {
     Iron_Arena    *arena;
     Iron_DiagList *diags;
     IronLIR_Module *module;
+    /* The counters of the loops being written that are never negative, as C
+     * (stb_ds, outermost first; only with --check-overflow). */
+    const char **loop_counters;
 
     /* Output sections -- emitted in order to produce final C source */
     Iron_StrBuf    includes;
@@ -114,6 +118,10 @@ typedef struct {
     IronLIR_ValueId round_bytes_of;
     /* The store to a field whose question (IRON_LENT_CHANGE_CHECK) was
      * asked before the release of the value it replaces. */
+    /* What the assignment being written replaces that a pointer or a running
+     * method may still use: 1 an interface value, 2 a value that may leave
+     * an optional or a slot of a bounded vector empty (emit_instr). */
+    int store_replaces;
     const IronLIR_Instr *store_asked;
     /* The guard `_lent_take` gives the cell a copy is made from (#2891):
      * the C of the `how` argument written where emit_lent_stmt takes an
@@ -247,6 +255,13 @@ typedef struct {
     const char *signature_suffix;
     bool signature_cell_result;
     unsigned signature_cell_args;
+    /* functions written with the texts they are given where the caller keeps
+     * them (emit_text_entry), what each function may change (shared_change.h),
+     * and per function the elements that are read where they lie */
+    struct { char *key; unsigned value; } *text_funcs;
+    bool texts_known;
+    IronLIR_SharedChangeEntry *text_changes;
+    struct { IronLIR_ValueId key; bool value; } *texts_in_place;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -358,7 +373,13 @@ typedef struct {
 
     /* Mangled element types that have a list with layout: soa somewhere in
      * the module: their Iron_List_<T> can hold columns (emit_structs.c). */
-    struct { char *key; bool value; } *soa_object_types;
+    struct { char *key; const Iron_Type *value; } *soa_object_types;
+    /* Mangled element types whose lists stay in rows, since C reaches one
+     * in a way no call converts (emit_find_rows_only). */
+    struct { const char *key; bool value; } *rows_only;
+    /* C name of a native -> the function that gives it lists in rows
+     * (emit_native_rows.c). */
+    struct { const char *key; const char *value; } *native_rows;
     /* Keep each whole-row projection registered through the call using it. */
     struct EmitSoaBorrow {
         IronLIR_ValueId vid;    /* the GET_INDEX */
@@ -730,6 +751,7 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type);
  *   - Iron_Channel_<T>_new(capacity)         -> Iron_Channel* of slots of T
  *   - Iron_Channel_<T>_send(Iron_Channel*, T)  moves the value into the ring
  *   - Iron_Channel_<T>_recv(Iron_Channel*) -> T moves the oldest one out
+ *   - Iron_Channel_<T>_close(Iron_Channel*)  no more items
  * Idempotent via emitted_channels. */
 void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type);
 
@@ -826,6 +848,9 @@ const char *emit_vname(IronLIR_ValueId id);
  * value id -> C identifier); NULL restores `_vN` everywhere. */
 typedef struct { IronLIR_ValueId key; const char *value; } EmitValueName;
 void emit_set_value_names(EmitValueName *names);
+/* Values that are a place reached through a pointer: the C of the place.
+ * Gives back the names that were set. */
+EmitValueName *emit_set_place_names(EmitValueName *names);
 
 /* ── Value helpers ───────────────────────────────────────────────────────── */
 
@@ -854,6 +879,8 @@ const char *emit_resolve_label(IronLIR_Func *fn, IronLIR_BlockId id, Iron_Arena 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
 void emit_ctx_cleanup(EmitCtx *ctx);
+/* Free the fused chains of the function just written. */
+void emit_fusion_chains_free(EmitCtx *ctx);
 
 /* ── Function + instruction emission (shared with emit_web.c, Phase 6) ──
  *
@@ -915,6 +942,10 @@ static inline bool emit_split_impl_is_reduced(EmitCtx *ctx, const char *iface_ma
 static inline uint64_t emit_mono_key(int func_index, IronLIR_ValueId vid) {
     return ((uint64_t)(uint32_t)func_index << 32) | (uint64_t)vid;
 }
+
+/* The suffix of the iron_ck_* helpers for the integer type t, and the name of
+ * the type in *name; NULL for any other type. */
+const char *iron_int_check_suffix(const Iron_Type *t, const char **name);
 
 #endif /* IRON_EMIT_HELPERS_H */
 

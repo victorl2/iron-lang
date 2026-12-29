@@ -13,6 +13,8 @@
  * same visitor reports both. */
 
 #include "analyzer/list_ownership.h"
+#include "analyzer/check_reuse.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/borrow_builtins.h"
 #include "analyzer/method_index.h"
 #include "analyzer/generics.h"
@@ -1380,8 +1382,8 @@ static bool visit(Iron_Visitor *v, Iron_Node *n) {
                 const char *on = rt->object.decl->name;
                 if (((strcmp(on, "MutexGuard") == 0 || strcmp(on, "RWWriteGuard") == 0) &&
                      strcmp(mc->method, "set") == 0) ||
-                    (strcmp(on, "Channel") == 0 && strcmp(mc->method, "send") == 0))
-                    require_fresh(c, mc->args[mc->arg_count - 1], strcmp(mc->method, "send") == 0 ? "sending it on a channel" : "storing it in a lock");
+                    (strcmp(on, "Channel") == 0 && iron_channel_sends(mc->method)))
+                    require_fresh(c, mc->args[mc->arg_count - 1], iron_channel_sends(mc->method) ? "sending it on a channel" : "storing it in a lock");
             }
             break;
         }
@@ -1408,12 +1410,14 @@ void iron_list_ownership_check(Iron_Program *program, Iron_Arena *arena,
     Iron_Visitor v = { &c, visit_tracking_deferred, deferred_return_leave };
     for (int i = 0; i < program->decl_count; i++) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
+        if (iron_check_reuse_skip(program->decls[i], diags)) continue;
         arrsetlen(c.pending, 0);
         arrsetlen(c.marks, 0);
         arrsetlen(c.bases, 0);
         c.base = 0;
         iron_ast_walk(program->decls[i], &v);
     }
+    (void)iron_check_reuse_skip(NULL, diags);
     arrfree(c.pending);
     arrfree(c.marks);
     arrfree(c.bases);

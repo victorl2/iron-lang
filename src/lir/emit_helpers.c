@@ -7,6 +7,7 @@
  * all emitter sub-modules depend on.
  */
 
+#include "lir/emit_native_rows.h"
 #include "lir/emit_helpers.h"
 #include "lir/func_summary.h"
 #include "lir/c_names.h"
@@ -309,12 +310,12 @@ const char *emit_resolve_func_c_name(EmitCtx *ctx, const char *ir_name) {
          fi = iron_lir_module_next_func(ctx->module, fi)) {
         IronLIR_Func *f = ctx->module->funcs[fi];
         if (!f->is_extern) continue;
-        if (f->extern_c_name) return f->extern_c_name;
+        if (f->extern_c_name) return emit_native_c_name(ctx, f->extern_c_name);
         /* No explicit extern_c_name -- fall through to emit_mangle_func_name
          * (handles empty-body stubs that are marked extern internally) */
         break;
     }
-    return emit_mangle_func_name(ir_name, ctx->arena);
+    return emit_native_c_name(ctx, emit_mangle_func_name(ir_name, ctx->arena));
 }
 
 /* Sanitize a block label for use as a C identifier: replace dots with underscores. */
@@ -1511,6 +1512,18 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "%s"
         "    return out;\n"
         "}\n"
+        /* (for a lock and a handle that stay without a count, lend_locks in
+         * shared_change.c) */
+        "static %s Iron_MutexGuard_%s_lent_lock(Iron_Mutex *const *m%s) {\n"
+        "    %s guard; guard.owner = *m;\n"
+        "%s"
+        "    guard.valptr = (%s *)Iron_mutex_lock(*m);\n"
+        "    return guard;\n"
+        "}\n"
+        "static %s Iron_MutexGuard_%s_lent_get(%s *g) { return *g->valptr; }\n"
+        "static void Iron_MutexGuard_%s_lent_unlock(%s *g) {\n"
+        "    if (g && g->owner) { Iron_mutex_unlock(g->owner);%s g->owner = NULL; }\n"
+        "}\n"
         "static void Iron_MutexGuard_%s_set(%s *g, %s value) {\n"
         "%s"
         "    *g->valptr = value;\n"
@@ -1520,6 +1533,8 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         "}\n\n",
         /* _lock */   guard_name, esc, site, guard_name, taken, elem_c,
         /* _get */    elem_c, esc, guard_name, elem_c, copy_out,
+        /* lent */    guard_name, esc, site, guard_name, taken, elem_c, elem_c, esc, guard_name,
+                      esc, guard_name, released,
         /* _set */    esc, guard_name, elem_c, drop_slot,
         /* _unlock */ esc, guard_name, released, esc);
     /* Mutex(value, rank): a build that checks no order drops the rank. */
@@ -1532,7 +1547,9 @@ void emit_ensure_mutex(EmitCtx *ctx, const Iron_Type *elem_type) {
         esc, elem_c, esc, ranks ? "Iron_mutex_set_rank(m, rank);" : "(void)rank;");
     if (ranks)
         iron_strbuf_appendf(&ctx->lifted_funcs,
-            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n", esc, esc);
+            "#define Iron_MutexGuard_%s_lock(m) (Iron_MutexGuard_%s_lock)((m), IRON_SITE)\n"
+            "#define Iron_MutexGuard_%s_lent_lock(m) (Iron_MutexGuard_%s_lent_lock)((m), IRON_SITE)\n",
+            esc, esc, esc, esc);
     iron_strbuf_appendf(&ctx->lifted_funcs, "\n");
 }
 
@@ -1553,7 +1570,8 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
 
     /* send moves the value into a slot of the ring and recv moves it out.
      * `_new` is a macro, so that the runtime is told the Iron line of the
-     * `Channel[T](capacity)` whose capacity it refuses. */
+     * `Channel[T](capacity)` whose capacity it refuses, and so are the two
+     * for the line of a call on a closed channel (#3611). */
     /* (declared for the drop of an item that holds a channel of its own
      * type, which comes first) */
     iron_strbuf_appendf(&ctx->struct_bodies,
@@ -1573,18 +1591,22 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
     iron_strbuf_appendf(&ctx->lifted_funcs,
         "/* Phase 33 STDLIB-08: Channel[%s] per-T glue */\n"
         "#define Iron_Channel_%s_new(capacity) Iron_channel_create_of((capacity), sizeof(%s))\n"
-        "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value) {\n"
-        "    Iron_channel_put(*ch, &value);\n"
+        "static void Iron_Channel_%s_send(Iron_Channel *const *ch, %s value, const char *sf, int sl) {\n"
+        "    if (!Iron_channel_put(*ch, &value)) iron_panic_channel_closed(sf, sl, true);\n"
         "}\n"
-        "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch) {\n"
+        "#define Iron_Channel_%s_send(...) (Iron_Channel_%s_send)(__VA_ARGS__, IRON_SITE)\n"
+        "static %s Iron_Channel_%s_recv(Iron_Channel *const *ch, const char *sf, int sl) {\n"
         "    %s out;\n"
-        "    Iron_channel_take(*ch, &out);\n"
+        "    if (!Iron_channel_take(*ch, &out)) iron_panic_channel_closed(sf, sl, false);\n"
         "    return out;\n"
-        "}\n",
+        "}\n"
+        "#define Iron_Channel_%s_recv(ch) (Iron_Channel_%s_recv)((ch), IRON_SITE)\n"
+        "#define Iron_Channel_%s_close(ch) Iron_channel_close(*(ch))\n",
         /* comment */ elem_c,
         /* _new */    esc, elem_c,
-        /* _send */   esc, elem_c,
-        /* _recv */   elem_c, esc, elem_c);
+        /* _send */   esc, elem_c, esc, esc,
+        /* _recv */   elem_c, esc, elem_c, esc, esc,
+        /* _close */  esc);
     if (*drop_v) {
         iron_strbuf_appendf(&ctx->lifted_funcs,
             "static void Iron_Channel_%s_destroy(Iron_Channel **ch) {\n"
@@ -1600,6 +1622,46 @@ void emit_ensure_channel(EmitCtx *ctx, const Iron_Type *elem_type) {
             "}\n\n",
             /* _destroy */ esc);
     }
+}
+
+/* `send_or_stop` and `recv_or_stop` of a Channel[T] (#3348) and `next`
+ * (#3611), written the first time a program calls one: the optional's C type
+ * may exist nowhere else in it. An item that was not sent is dropped here. */
+static void emit_ensure_channel_call(EmitCtx *ctx, const Iron_Type *elem_type, const char *call) {
+    bool send = strcmp(call, "send_or_stop") == 0;
+    const char *elem_c = emit_type_to_c(elem_type, ctx);
+    const char *esc = emit_elem_c_escaped(ctx, elem_type);
+    if (!elem_c || !esc) return;
+    char key[512];
+    snprintf(key, sizeof(key), "%s %s", esc, call);
+    for (int i = 0; i < (int)arrlen(ctx->emitted_channels); i++)
+        if (strcmp(ctx->emitted_channels[i], key) == 0) return;
+    char *kept = iron_arena_strdup(ctx->arena, key, strlen(key));
+    if (!kept) iron_oom_abort("emit_helpers.c:emit_ensure_channel_call");
+    arrput(ctx->emitted_channels, kept);
+
+    if (send) {
+        const char *drop_v = res_elem_stmt(ctx, elem_type, "value", true);
+        iron_strbuf_appendf(&ctx->lifted_funcs,
+            "static bool Iron_Channel_%s_send_or_stop(Iron_Channel *const *ch, %s value) {\n"
+            "    if (Iron_channel_send_or_stop(*ch, &value)) return true;\n"
+            "%s"
+            "    return false;\n"
+            "}\n\n",
+            esc, elem_c, drop_v);
+        return;
+    }
+    emit_ensure_optional(ctx, elem_type);
+    const char *opt_c = emit_optional_struct_name(elem_type, ctx);
+    iron_strbuf_appendf(&ctx->lifted_funcs,
+        "static %s Iron_Channel_%s_%s(Iron_Channel *const *ch) {\n"
+        "    %s out;\n"
+        "    iron_mem_set(&out, 0, sizeof out);\n"
+        "    out.has_value = %s(*ch, &out.value);\n"
+        "    return out;\n"
+        "}\n\n",
+        opt_c, esc, call, opt_c,
+        strcmp(call, "next") == 0 ? "Iron_channel_next" : "Iron_channel_recv_or_stop");
 }
 
 void emit_ensure_rwlock(EmitCtx *ctx, const Iron_Type *elem_type) {
@@ -1755,7 +1817,12 @@ void emit_resolve_resource_calls(EmitCtx *ctx) {
             const char *fmt = ref->func_ref.func_name;
             if (strncmp(fmt, "Iron_Box_", 9) == 0) emit_ensure_box(ctx, et);
             else if (strncmp(fmt, "Iron_Mutex", 10) == 0) emit_ensure_mutex(ctx, et);
-            else if (strncmp(fmt, "Iron_Channel", 12) == 0) emit_ensure_channel(ctx, et);
+            else if (strncmp(fmt, "Iron_Channel", 12) == 0) {
+                emit_ensure_channel(ctx, et);
+                const char *call = fmt + strlen("Iron_Channel_%s_");
+                if (strcmp(call, "next") == 0 || strstr(call, "_or_stop"))
+                    emit_ensure_channel_call(ctx, et, call);
+            }
             else emit_ensure_rwlock(ctx, et);
             const char *esc = emit_elem_c_escaped(ctx, et);
             if (!esc) continue;
@@ -1886,7 +1953,19 @@ void emit_set_value_names(EmitValueName *names) {
     g_value_names = names;
 }
 
+static _Thread_local EmitValueName *g_place_names;
+
+EmitValueName *emit_set_place_names(EmitValueName *names) {
+    EmitValueName *before = g_place_names;
+    g_place_names = names;
+    return before;
+}
+
 const char *emit_vname(IronLIR_ValueId id) {
+    if (g_place_names) {
+        ptrdiff_t i = hmgeti(g_place_names, id);
+        if (i >= 0) return g_place_names[i].value;
+    }
     if (g_value_names) {
         ptrdiff_t i = hmgeti(g_value_names, id);
         if (i >= 0) return g_value_names[i].value;
@@ -3161,23 +3240,45 @@ void emit_lent_deep_object(EmitCtx *ctx, Iron_StrBuf *sb, struct Iron_ObjectDecl
 
 /* The members of row `_r<depth>` of the list `lv`, which may be kept in
  * columns: each where it lies (`Iron_List_<T>_field_<member>` answers for
- * either layout). */
+ * either layout). One function for each element type,
+ * `Iron_List_<T>_row_lent_deep`, written the first time it is needed: an
+ * element may hold a list of its own type (#3117). */
 static void emit_lent_deep_rows(EmitCtx *ctx, Iron_StrBuf *sb, const Iron_Type *t, const char *lv,
                                 int depth) {
     struct Iron_ObjectDecl *od = t->array.elem->object.decl;
     const char *m = emit_mangle_name(od->name, ctx->arena);
-    size_t cap = strlen(lv) + strlen(m) + 320;
-    char *flv = (char *)malloc(cap);
-    if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
-    for (int i = 0; i < od->field_count; i++) {
-        Iron_Field *f = (Iron_Field *)od->fields[i];
-        Iron_Type *ft = emit_field_type(f);
-        if (!ft || !f->name) continue;
-        snprintf(flv, cap, "(*Iron_List_%s_field_%s(%s, _r%d))", m,
-                 emit_c_user_identifier(f->name, ctx->arena), lv, depth);
-        emit_lent_deep(ctx, sb, ft, flv, depth + 1);
+    Iron_StrBuf key = iron_strbuf_create(96);
+    iron_strbuf_appendf(&key, "Iron_List_%s_row_lent_deep", m);
+    char *name = iron_arena_strdup(ctx->arena, iron_strbuf_get(&key), key.len);
+    iron_strbuf_free(&key);
+    if (!name) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
+    if (shgeti(ctx->mono_registry, name) < 0) {
+        /* (True while it is written, as in emit_ensure_lent_deep_fn.) */
+        shput(ctx->mono_registry, name, true);
+        Iron_StrBuf body = iron_strbuf_create(128);
+        size_t cap = strlen(m) + 320;
+        char *flv = (char *)malloc(cap);
+        if (!flv) iron_oom_abort("emit_helpers.c:emit_lent_deep_rows");
+        for (int i = 0; i < od->field_count; i++) {
+            Iron_Field *f = (Iron_Field *)od->fields[i];
+            Iron_Type *ft = emit_field_type(f);
+            if (!ft || !f->name) continue;
+            snprintf(flv, cap, "(*Iron_List_%s_field_%s(_l, _r0))", m,
+                     emit_c_user_identifier(f->name, ctx->arena));
+            emit_lent_deep(ctx, &body, ft, flv, 1);
+        }
+        free(flv);
+        if (body.len > 0) {
+            iron_strbuf_appendf(&ctx->prototypes, "static void %s(Iron_List_%s _l, int64_t _r0);\n", name, m);
+            iron_strbuf_appendf(&ctx->lifted_funcs, "static void %s(Iron_List_%s _l, int64_t _r0) {\n%s}\n",
+                                name, m, iron_strbuf_get(&body));
+        } else {
+            shput(ctx->mono_registry, name, false);
+        }
+        iron_strbuf_free(&body);
     }
-    free(flv);
+    if (shget(ctx->mono_registry, name))
+        iron_strbuf_appendf(sb, "        %s(%s, _r%d);\n", name, lv, depth);
 }
 
 /* The values of the map `lv`, or the items of a set: what each owns in
@@ -6335,6 +6436,17 @@ void emit_ensure_copy(EmitCtx *ctx, const char *obj_c_name,
 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
+/* A stage is in one chain at most, which owns the arguments read for it. */
+void emit_fusion_chains_free(EmitCtx *ctx) {
+    for (ptrdiff_t c = 0; c < arrlen(ctx->fusion_chains); c++) {
+        FusionChain *chain = &ctx->fusion_chains[c];
+        for (ptrdiff_t n = 0; n < arrlen(chain->nodes); n++) arrfree(chain->nodes[n].lambda_args);
+        arrfree(chain->nodes);
+        arrfree(chain->post_drops);
+    }
+    arrfree(ctx->fusion_chains);
+}
+
 void emit_ctx_cleanup(EmitCtx *ctx) {
     /* Free StrBuf sections */
     iron_strbuf_free(&ctx->includes);
@@ -6367,6 +6479,21 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     arrfree(ctx->emitted_boxes);  /* Phase 25 UNCK-01/02 (Plan 25-02) */
     arrfree(ctx->emitted_rc_drops);  /* Phase 26 POL-06 (Plan 26-03) */
     arrfree(ctx->emitted_env_drops); /* Phase 26 OQ-03 (Plan 26-03) */
+    arrfree(ctx->pending_tables);   /* (emptied by the flush of each) */
+    arrfree(ctx->pending_bodies);
+    arrfree(ctx->emitted_mutexes);
+    arrfree(ctx->emitted_channels);
+    arrfree(ctx->emitted_rwlocks);
+    arrfree(ctx->emitted_hashes);
+    arrfree(ctx->emitted_hash_lists);
+    shfree(ctx->emitted_unions);
+    shfree(ctx->emitted_split_structs);
+    shfree(ctx->emitted_mono_list_types);
+    hmfree(ctx->lent_change_sites);
+    hmfree(ctx->lent_param_scans);
+    shfree(ctx->lent_range_types);
+    hmfree(ctx->capture_alias_map);
+    hmfree(ctx->fusion_dead);
     shfree(ctx->mono_registry);
     hmfree(ctx->param_alias_ids);
     hmfree(ctx->phi_hoisted);
@@ -6391,16 +6518,12 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->held_ref_keys);
     shfree(ctx->soa_types);
     shfree(ctx->soa_object_types);
+    shfree(ctx->native_rows);
+    shfree(ctx->rows_only);
     arrfree(ctx->soa_borrows);
     hmfree(ctx->dyn_fill_sites);
     /* Fusion chain cleanup */
-    if (ctx->fusion_chains) {
-        for (int fci = 0; fci < (int)arrlen(ctx->fusion_chains); fci++) {
-            arrfree(ctx->fusion_chains[fci].nodes);
-            arrfree(ctx->fusion_chains[fci].post_drops);
-        }
-        arrfree(ctx->fusion_chains);
-    }
+    emit_fusion_chains_free(ctx);
     hmfree(ctx->fusion_chain_member);
     hmfree(ctx->fusion_chain_position);
     iron_lir_fusion_safety_free(ctx->fusion_safety);
@@ -6416,6 +6539,9 @@ void emit_ctx_cleanup(EmitCtx *ctx) {
     hmfree(ctx->adt_boxed_allocas);
     hmfree(ctx->boxed_early);
     hmfree(ctx->cell_named);
+    hmfree(ctx->texts_in_place);
+    shfree(ctx->text_funcs);
+    iron_lir_shared_change_free(ctx->text_changes);
 }
 
 /* ── Map[K, V] / Set[T] hash tables (#193) ──────────────────────────────── */
@@ -6929,7 +7055,7 @@ void emit_resolve_hash_calls(EmitCtx *ctx) {
 bool emit_list_has_columns(EmitCtx *ctx, const Iron_Type *t) {
     if (!t || t->kind != IRON_TYPE_ARRAY || t->array.size >= 0 ||
         t->array.is_bounded || !t->array.elem ||
-        t->array.elem->kind != IRON_TYPE_OBJECT || !t->array.elem->object.decl)
+        !iron_type_has_columns(t->array.elem))
         return false;
     const char *name = emit_mangle_name(t->array.elem->object.decl->name, ctx->arena);
     return shgeti(ctx->soa_object_types, name) >= 0;
@@ -6951,7 +7077,7 @@ static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
         Iron_Type *e = t->array.elem;
         if (iron_type_list_in_columns(t)) {
             shput(ctx->soa_object_types,
-                  emit_mangle_name(e->object.decl->name, ctx->arena), true);
+                  emit_mangle_name(e->object.decl->name, ctx->arena), e);
         }
         prescan_soa_type(ctx, e, depth + 1);
     } else if (t->kind == IRON_TYPE_RC || t->kind == IRON_TYPE_WEAK_RC) {
@@ -6967,8 +7093,17 @@ static void prescan_soa_type(EmitCtx *ctx, Iron_Type *t, int depth) {
     }
 }
 void emit_prescan_object_soa(EmitCtx *ctx) {
-    for (int i = 0; i < ctx->module->type_decl_count; i++)
-        prescan_soa_type(ctx, ctx->module->type_decls[i]->type, 0);
+    for (int i = 0; i < ctx->module->type_decl_count; i++) {
+        IronLIR_TypeDecl *td = ctx->module->type_decls[i];
+        prescan_soa_type(ctx, td->type, 0);
+        /* What this build's own lists say is not enough for a type that a
+         * library and its program share (#3117). */
+        if (td->kind == IRON_LIR_TYPE_OBJECT && iron_type_has_columns(td->type) &&
+            td->type->object.decl->generic_param_count == 0 &&
+            iron_lir_object_crosses_library(td->type->object.decl))
+            shput(ctx->soa_object_types,
+                  emit_mangle_name(td->type->object.decl->name, ctx->arena), td->type);
+    }
     for (int i = 0; i < ctx->module->func_count; i++) {
         IronLIR_Func *fn = ctx->module->funcs[i];
         prescan_soa_type(ctx, fn->return_type, 0);
@@ -6981,5 +7116,31 @@ void emit_prescan_object_soa(EmitCtx *ctx) {
                 if (in->kind == IRON_LIR_ALLOCA)
                     prescan_soa_type(ctx, in->alloca.alloc_type, 0);
             }
+    }
+    /* A type C reaches lists of keeps them in rows. (One that is shared with
+     * a library has the same C struct in both builds, and its lists ask the
+     * runtime when they are made.) */
+    if (shlen(ctx->soa_object_types) == 0) return;
+    emit_find_rows_only(ctx);
+    for (int i = 0; i < (int)shlen(ctx->rows_only); i++) {
+        ptrdiff_t at = shgeti(ctx->soa_object_types, ctx->rows_only[i].key);
+        if (at < 0 || iron_lir_object_crosses_library(ctx->soa_object_types[at].value->object.decl)) continue;
+        (void)shdel(ctx->soa_object_types, ctx->rows_only[i].key);
+    }
+}
+
+const char *iron_int_check_suffix(const Iron_Type *t, const char **name) {
+    switch (t ? (int)t->kind : -1) {
+        case IRON_TYPE_INT:    *name = "Int";    return "i64";
+        case IRON_TYPE_INT8:   *name = "Int8";   return "i8";
+        case IRON_TYPE_INT16:  *name = "Int16";  return "i16";
+        case IRON_TYPE_INT32:  *name = "Int32";  return "i32";
+        case IRON_TYPE_INT64:  *name = "Int64";  return "i64";
+        case IRON_TYPE_UINT:   *name = "UInt";   return "u64";
+        case IRON_TYPE_UINT8:  *name = "UInt8";  return "u8";
+        case IRON_TYPE_UINT16: *name = "UInt16"; return "u16";
+        case IRON_TYPE_UINT32: *name = "UInt32"; return "u32";
+        case IRON_TYPE_UINT64: *name = "UInt64"; return "u64";
+        default:               return NULL;
     }
 }
