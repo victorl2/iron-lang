@@ -53,7 +53,7 @@ sys.path.insert(0, HERE)
 import shape_gen  # noqa: E402
 
 REGRESSIONS = os.path.join(HERE, 'regressions', 'shapes')
-PARITY = (('--no-optimize',), ('--debug',), ('--release',))
+PARITY = (('--no-optimize',), ('--debug', '--no-check-overflow'), ('--release',))
 MAX_ALTS = 3
 
 # Failures of open issues: (kind, regular expression on the signature or

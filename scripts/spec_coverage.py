@@ -342,7 +342,7 @@ def diagnostic_coverage(units: Dict[str, str], neg_roots: List[str]) -> Dict[str
             mark(c, rel(p))
     # ctest regexes in the CMake files.
     for p in iter_files([os.path.join(ROOT, "CMakeLists.txt"),
-                         os.path.join(ROOT, "tests")], ("CMakeLists.txt",)):
+                         os.path.join(ROOT, "tests")], ("CMakeLists.txt", ".test.cmake")):
         for line in read(p).splitlines():
             if "REGULAR_EXPRESSION" in line:
                 for c in re.findall(r"[EW]\d{4}", line):

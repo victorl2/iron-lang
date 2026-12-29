@@ -85,8 +85,11 @@ def iron_names(field):
 
 
 def declared_tests(src):
-    text = open(os.path.join(src, "CMakeLists.txt"), encoding="utf-8").read()
-    return set(re.findall(r"add_test\(NAME (\w+)", text))
+    files = [os.path.join(src, "CMakeLists.txt")]
+    # (and the tests registered next to their sources: cmake/TestFiles.cmake)
+    for root, _, names in os.walk(os.path.join(src, "tests")):
+        files += [os.path.join(root, f) for f in names if f.endswith(".test.cmake")]
+    return {t for f in files for t in re.findall(r"add_test\(NAME (\w+)", open(f, encoding="utf-8").read())}
 
 
 def header_lists(inc):

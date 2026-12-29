@@ -10,6 +10,8 @@
  *              x.rotate_right(k), x.byte_swap(), x.prefix_xor(),
  *              a.mul_wide(b), a.mul_high(b), a.add_overflow(b),
  *              a.sub_overflow(b), a.mul_overflow(b), a.add_carry(b, c),
+ *              a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b),
+ *              a.wrapping_neg(),
  *              x.to_bits() and T.from_bits(u) on the signed types
  *   floats     f.to_bits(), Float.from_bits(u), Float32.from_bits(u)
  *   Hint       Hint.likely(c), Hint.unlikely(c)
@@ -45,6 +47,10 @@ typedef enum {
     IRON_INTR_SUB_OVERFLOW,
     IRON_INTR_MUL_OVERFLOW,
     IRON_INTR_ADD_CARRY,
+    IRON_INTR_WRAPPING_ADD,      /* what the operators are without --check-overflow */
+    IRON_INTR_WRAPPING_SUB,
+    IRON_INTR_WRAPPING_MUL,
+    IRON_INTR_WRAPPING_NEG,
 
     /* Bit casts: x.to_bits() on floats and signed integers,
      * T.from_bits(u) on the same types. */
@@ -298,6 +304,18 @@ static const Iron_IntrinsicInfo iron_intrinsic_table[] = {
     { "add_carry", IRON_INTR_ADD_CARRY, IRON_INTR_RECV_INT,
       "func add_carry(b: T, carry: Bool) -> (T, Bool)",
       "The wrapped sum a + b + carry and whether the exact sum does not fit in T (the carry out)." },
+    { "wrapping_add", IRON_INTR_WRAPPING_ADD, IRON_INTR_RECV_INT,
+      "func wrapping_add(b: T) -> T",
+      "The sum, wrapped to the width of T in every build, also with --check-overflow." },
+    { "wrapping_sub", IRON_INTR_WRAPPING_SUB, IRON_INTR_RECV_INT,
+      "func wrapping_sub(b: T) -> T",
+      "The difference, wrapped to the width of T in every build, also with --check-overflow." },
+    { "wrapping_mul", IRON_INTR_WRAPPING_MUL, IRON_INTR_RECV_INT,
+      "func wrapping_mul(b: T) -> T",
+      "The product, wrapped to the width of T in every build, also with --check-overflow." },
+    { "wrapping_neg", IRON_INTR_WRAPPING_NEG, IRON_INTR_RECV_INT,
+      "func wrapping_neg() -> T",
+      "The negation, wrapped to the width of T in every build, also with --check-overflow." },
     { "to_bits", IRON_INTR_TO_BITS, IRON_INTR_RECV_FLOAT | IRON_INTR_RECV_SIGNED,
       "func to_bits() -> U",
       "The bit pattern as the unsigned integer of the same width." },
