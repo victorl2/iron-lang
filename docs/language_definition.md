@@ -9291,6 +9291,44 @@ the program has ("Values that hide state" below).
   A local declared in the task is the task's own. The local itself is one
   binding: used on both sides while the task may run, it is the capture
   rule above.
+  <!-- unreleased -->
+  **What the task captures.** The object a capture holds is known, as for
+  the code around the task, when the binding was made from a new object or
+  copies one that was. A capture made from a field, an element, a call, a
+  channel, a parameter or a `var` given other values has no identity, and
+  neither has the variable of a loop: `val d = h.c`, a task that reads
+  `d`, and a write of `cell` beside it are `E0379` when `d` may be `cell`.
+  A `var` that holds a handle keeps the object of the turn or the block
+  that assigned it. A `shared Map` or a `shared Set` is an object like any
+  other: `put`, `add`, `remove`, `clear` and `take` write it, its other
+  methods read it. An object made for the access itself
+  (`Holder(shared Cell(1))`) is no object of the task. A value lent
+  through a checked pointer (`h: *Holder`) reaches what the value reaches.
+  The task is awaited through its handle under any name it was given once:
+  `val u = t.take()` and `await u`, or `await go(h)`.
+  **A function that leaves a task running** is a `spawn` for its caller.
+  When a function returns while a task it started may still run, the code
+  after the call is code beside that task, and any object of a type the
+  task reaches may be the task's, unless the function was given only new
+  values. The same holds for a function value that starts a task: a
+  function that makes such a lambda has started the task where it makes
+  it, as a lambda that is handed on has, and so has the code that names
+  such a function as a value. `val f = go`, with `f` only called, starts
+  it at those calls. When the function returns the handle of the task on
+  every way out on which it has not awaited it, an `await` of the result
+  ends it; a task that only some ways out return may run on after the
+  others. A function that waits for its task, by
+  `await` or by the one signal of the task (above), leaves nothing
+  running. Two rules keep ordinary code apart. A local that holds a new
+  value, used in place as a private object is but for methods that leave
+  tasks running and for what cannot hold an object of the type in question
+  (a channel of numbers, a lock around a counter), shares its objects of
+  that type with those tasks alone: two services
+  each started with `start()` do not conflict, and the same one started
+  twice does. And a task that reaches its object under a lock the function
+  was given, or under a global one, is ordered with every access under
+  that lock.
+  <!-- /unreleased -->
   **The turns of a parallel `for`.** The iterations of a parallel `for`
   run the same body at the same time, so each is code around the others,
   as the tasks of one spawn in a loop are. A `shared` or `weak` handle
@@ -10088,6 +10126,8 @@ given, and the caller is checked against that:
 | `stale(a)` | it may leave in `a` a pointer to an element of a growable list, which is stale when the call returns |
 | `task(a)`, `task(T)` | the parameter or a value of the type parameter reaches a task |
 | `task-field(O.f)`, `task-interface(I)` | a value read from this field or of this interface type reaches a task |
+| <!-- unreleased -->`task-reads(T)`, `task-writes(T)`, `task-locked(T)` | a task the function leaves running reads, writes, or uses under a lock of the caller or a global one, an object `T` that the caller may hold too (6.9.8)<!-- /unreleased --> |
+| <!-- unreleased -->`result-reads(T)`, `result-writes(T)`, `result-locked(T)` | the same of the task whose handle is the result: an `await` of the result ends it<!-- /unreleased --> |
 | `writes(a)` | it may assign a field of what `a` is: of the receiver, of what a pointer parameter points to. Called on a global, it writes the global (6.9.8) |
 <!-- unreleased -->
 | `writes-shared(a)`, `writes-within(a)` | it may write the object the `shared` or `weak` handle `a` shares, or one that is reached from `a` through a handle in it. Given the handle of a global, it writes the global (6.9.8) |

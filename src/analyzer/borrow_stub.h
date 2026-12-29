@@ -77,6 +77,11 @@
  * older format a function says nothing of the objects behind the handles
  * it is given: a call of it is accepted, as it was.
  *
+ * Format 14 adds the summary items `task-reads(T)`, `task-writes(T)`,
+ * `task-locked(T)`, and `result-reads(T)`, `result-writes(T)`,
+ * `result-locked(T)` (#2555). In a stub of an older
+ * format nothing is said: the call is accepted, as it was.
+ *
  * Format 15 adds `//iron:stamp` above every global that holds a function,
  * itself or inside its value (#3420): the stamp of its initializer, with
  * ` full` when every function the global may hold is verified and reaches
@@ -94,7 +99,7 @@
  * one warning; a stub that states none is read as written. A stub of
  * format 1 states stamps but not the blocks of its types, which are then
  * unknown: never taken as verified. */
-#define IRON_STUB_BORROW_VERSION 13
+#define IRON_STUB_BORROW_VERSION 14
 
 
 /* `filename` is a library stub whose borrow hints this compiler cannot
