@@ -3169,6 +3169,7 @@ typedef struct RangeFact {
     const char       *name;
     Iron_Node        *decl;   /* the binding's declaration; NULL: the name was assigned */
     IntRange          r;
+    bool              nonzero; /* the value is not 0, which `r` alone may not say */
     struct RangeFact *next;
 } RangeFact;
 
@@ -3209,6 +3210,18 @@ static bool range_fact_get(TypeCtx *ctx, const char *name, Iron_Node *decl, IntR
     return range_fact_get_in(ctx->range_facts, name, decl, out);
 }
 
+static bool range_excludes_zero(IntRange r) { return r.lo > 0 || r.hi < 0; }
+
+/* Does the fact in force say that the binding is not 0 (`if d != 0`)? */
+static bool range_fact_nonzero(RangeFact *head, const char *name, const Iron_Node *decl) {
+    for (RangeFact *f = head; f; f = f->next) {
+        if (strcmp(f->name, name) != 0) continue;
+        if (!f->decl) return false;
+        if (f->decl == decl) return f->nonzero || range_excludes_zero(f->r);
+    }
+    return false;
+}
+
 static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, IntRange r);
 
 /* After an `if`: a variable its branches assigned holds, whichever branch
@@ -3235,16 +3248,19 @@ static void range_facts_join(TypeCtx *ctx, RangeFact **ends, int end_count, int 
         }
         if (!decl) continue;
         IntRange all = { 0, 0 };
-        bool ok = true;
+        bool ok = true, nonzero = true;
         for (int b = 0; b < end_count && ok; b++) {
             IntRange r;
+            nonzero = nonzero && range_fact_nonzero(ends[b], name, decl);
             ok = range_fact_get_in(ends[b], name, decl, &r);
             if (!ok) break;
             if (b == 0) { all = r; continue; }
             if (r.lo < all.lo) all.lo = r.lo;
             if (r.hi > all.hi) all.hi = r.hi;
         }
-        if (ok) range_fact_push(ctx, name, decl, all);
+        if (!ok) continue;
+        range_fact_push(ctx, name, decl, all);
+        if (nonzero) ctx->range_facts->nonzero = true;
     }
 }
 
@@ -3257,7 +3273,8 @@ static void range_fact_push(TypeCtx *ctx, const char *name, Iron_Node *decl, Int
     }
     RangeFact *f = ARENA_ALLOC(ctx->arena, RangeFact);
     if (!f) iron_oom_abort("typecheck.c:range fact");
-    *f = (RangeFact){ .name = name, .decl = decl, .r = r, .next = ctx->range_facts };
+    *f = (RangeFact){ .name = name, .decl = decl, .r = r, .next = ctx->range_facts,
+                      .nonzero = decl && range_fact_nonzero(ctx->range_facts, name, decl) };
     ctx->range_facts = f;
 }
 
@@ -3456,10 +3473,58 @@ static bool range_of_expr(TypeCtx *ctx, Iron_Node *node, IntRange *out, int *bud
     return true;
 }
 
+/* `d != 0` that is true, `d == 0` that is false: d is not 0. */
+static void range_fact_from_zero_test(TypeCtx *ctx, Iron_BinaryExpr *be, bool truth) {
+    if ((int)be->op != (truth ? (int)IRON_TOK_NOT_EQUALS : (int)IRON_TOK_EQUALS)) return;
+    Iron_Node *sides[2] = { be->left, be->right };
+    for (int i = 0; i < 2; i++) {
+        Iron_Node *decl = range_binding(ctx, sides[i]);
+        long long v;
+        int budget = 256;
+        IntRange tr;
+        if (!decl || !fold_int_impl(sides[1 - i], &v, 0, &budget) || v != 0 ||
+            !type_int_range(((Iron_ExprNode *)sides[i])->resolved_type, &tr))
+            continue;
+        range_fact_push(ctx, ((Iron_Ident *)sides[i])->name, decl, tr);
+        ctx->range_facts->nonzero = true;
+        return;
+    }
+}
+
+/* Records what is known of the operand that can make an operation stop the
+ * program (Iron_OperandProof). */
+static void operand_proof_note(unsigned char *proof, bool safe) {
+    if (!safe) *proof = IRON_OPERAND_MAY_STOP;
+    else if (*proof == IRON_OPERAND_UNCHECKED) *proof = IRON_OPERAND_SAFE;
+}
+
+/* The right operand of the integer operation `op`, once it is checked: a
+ * divisor must not be 0, a shift count not negative. */
+static void operand_proof_right(TypeCtx *ctx, int op, Iron_Node *right, unsigned char *proof) {
+    bool divides = op == IRON_TOK_SLASH || op == IRON_TOK_PERCENT || op == IRON_TOK_SLASH_ASSIGN;
+    bool shifts = op == IRON_TOK_SHL || op == IRON_TOK_SHR || op == IRON_TOK_SHL_ASSIGN ||
+                  op == IRON_TOK_SHR_ASSIGN;
+    if ((!divides && !shifts) || !right ||
+        !iron_type_is_integer(((Iron_ExprNode *)right)->resolved_type))
+        return;
+    IntRange r;
+    int budget = 256;
+    bool known = range_of_expr(ctx, right, &r, &budget);
+    if (shifts) {
+        operand_proof_note(proof, known && r.lo >= 0);
+        return;
+    }
+    Iron_Node *decl = range_binding(ctx, right);
+    operand_proof_note(proof, (known && range_excludes_zero(r)) ||
+                              (decl && range_fact_nonzero(ctx->range_facts,
+                                                          ((Iron_Ident *)right)->name, decl)));
+}
+
 /* What a comparison that turned out `truth` says about the bindings it
  * compares: `n < 100` bounds n above, `lo <= n` below, `a < b` both. */
 static void range_facts_for_comparison(TypeCtx *ctx, Iron_BinaryExpr *be, bool truth) {
     int op = (int)be->op;
+    range_fact_from_zero_test(ctx, be, truth);
     if (!truth) {
         switch (op) {
             case IRON_TOK_LESS:       op = IRON_TOK_GREATER_EQ; break;
@@ -11300,6 +11365,7 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
             }
 
             int op = be->op;
+            operand_proof_right(ctx, op, be->right, &be->operand_proof);
             bool is_comparison = (op == IRON_TOK_EQUALS || op == IRON_TOK_NOT_EQUALS ||
                                    op == IRON_TOK_LESS   || op == IRON_TOK_GREATER   ||
                                    op == IRON_TOK_LESS_EQ || op == IRON_TOK_GREATER_EQ);
@@ -13586,7 +13652,8 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                          (strcmp(mm, "read") == 0 || strcmp(mm, "write") == 0)) ||
                         ((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWReadGuard") == 0 ||
                           strcmp(rn, "RWWriteGuard") == 0) && strcmp(mm, "get") == 0) ||
-                        (strcmp(rn, "Channel") == 0 && iron_channel_receives(mm)) ||
+                        (strcmp(rn, "Channel") == 0 &&
+                         (iron_channel_receives(mm) || strcmp(mm, "close") == 0)) ||
                         (strcmp(rn, "FileHandle") == 0 && strcmp(mm, "close") == 0))
                         want = 0;
                     else if (((strcmp(rn, "MutexGuard") == 0 || strcmp(rn, "RWWriteGuard") == 0) &&
@@ -13594,15 +13661,15 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                              (strcmp(rn, "Channel") == 0 && iron_channel_sends(mm)))
                         want = 1;
                     /* Any other method name on these types has no runtime
-                     * function: `ch.close()` called an undeclared
-                     * Iron_channel_close in the C. */
+                     * function: `ch.len()` would call an undeclared one
+                     * in the C. */
                     const char *known = NULL;
                     if (strcmp(rn, "Mutex") == 0) known = "lock";
                     else if (strcmp(rn, "RWLock") == 0) known = "read, write";
                     else if (strcmp(rn, "MutexGuard") == 0 ||
                              strcmp(rn, "RWWriteGuard") == 0) known = "get, set";
                     else if (strcmp(rn, "RWReadGuard") == 0) known = "get";
-                    else if (strcmp(rn, "Channel") == 0) known = "send, recv, send_or_stop, recv_or_stop";
+                    else if (strcmp(rn, "Channel") == 0) known = "send, recv, next, close, send_or_stop, recv_or_stop";
                     if (known && want < 0) {
                         char msg[256], help[128];
                         snprintf(msg, sizeof(msg), "no method '%s' on type '%s'", mm, rn);
@@ -13668,6 +13735,11 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
+                if (strcmp(rn, "Channel") == 0 && strcmp(mc->method, "close") == 0) {
+                    result = iron_type_make_primitive(IRON_TYPE_VOID);
+                    mc->resolved_type = result;
+                    break;
+                }
                 /* The waits of a task that may be asked to stop (#3348). */
                 if (strcmp(rn, "Channel") == 0 &&
                     strcmp(mc->method, "send_or_stop") == 0) {
@@ -13676,14 +13748,17 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                     mc->resolved_type = result;
                     break;
                 }
+                /* null: no more items come (#3611), or stop (#3348). */
                 if (strcmp(rn, "Channel") == 0 &&
-                    strcmp(mc->method, "recv_or_stop") == 0) {
+                    (strcmp(mc->method, "next") == 0 || strcmp(mc->method, "recv_or_stop") == 0)) {
                     if (elem && elem->kind == IRON_TYPE_NULLABLE) {
                         char msg[320];
                         snprintf(msg, sizeof(msg),
-                                 "'recv_or_stop' is not available on 'Channel[%s]': a null item and "
-                                 "a request to stop would both answer null",
-                                 iron_type_to_string(elem, ctx->arena));
+                                 "'%s' is not available on 'Channel[%s]': a null item and "
+                                 "%s would both answer null",
+                                 mc->method, iron_type_to_string(elem, ctx->arena),
+                                 strcmp(mc->method, "next") == 0 ? "the end of the channel"
+                                                                 : "a request to stop");
                         emit_error(ctx, IRON_ERR_NO_SUCH_METHOD, mc->span, msg,
                                    "give the element type a case of its own for the absent value: "
                                    "an enum, or an object with an optional field");
@@ -15153,6 +15228,12 @@ static Iron_Type *check_expr_node(TypeCtx *ctx, Iron_Node *node) {
                                    idx_e->index->span, msg, NULL);
                     }
                 }
+                IntRange at;
+                int budget = 256;
+                operand_proof_note(&idx_e->operand_proof,
+                                   obj_type->array.size >= 0 && !obj_type->array.is_bounded &&
+                                   range_of_expr(ctx, idx_e->index, &at, &budget) &&
+                                   at.lo >= 0 && at.hi < obj_type->array.size);
             } else if (obj_type && obj_type->kind == IRON_TYPE_SIMD) {
                 result = obj_type->simd.mask ? iron_type_make_primitive(IRON_TYPE_BOOL) : obj_type->simd.elem;
                 if (!idx_type || !iron_type_is_integer(idx_type))
@@ -18155,6 +18236,7 @@ static void check_stmt_node(TypeCtx *ctx, Iron_Node *node) {
 
             /* `x <<= k` is `x = x << k`: the count may have any integer
              * type, as for the operator (manual 3.2, 4.3). */
+            operand_proof_right(ctx, (int)as->op, as->value, &as->operand_proof);
             bool shift_count = (as->op == IRON_TOK_SHL_ASSIGN || as->op == IRON_TOK_SHR_ASSIGN) &&
                                target_type && value_type &&
                                iron_type_is_integer(target_type) && iron_type_is_integer(value_type);
