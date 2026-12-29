@@ -1,0 +1,16 @@
+-- The loop starts below zero.
+func f(xs: [Int], start: Int, n: Int) -> Int {
+    var total = 0
+    var i = start
+    while i < n {
+        total += xs[i]
+        i += 1
+    }
+    return total
+}
+
+func main() {
+    var a: [Int] = []
+    for k in range(5) { a.push(k + 1) }
+    println("{f(a, -2, 5)}")
+}
