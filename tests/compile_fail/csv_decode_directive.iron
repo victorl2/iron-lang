@@ -1,0 +1,12 @@
+// A //csv: directive the library does not know is an error, not a column (#3377).
+import csv
+
+object Trade impl CsvDecodable {
+    val price: Float
+    //csv:omitempty
+    val venue: String?
+}
+
+func main() {
+    println("{Csv.decode[Trade]("").is_ok()}")
+}

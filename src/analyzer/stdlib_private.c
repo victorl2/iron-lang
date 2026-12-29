@@ -222,6 +222,8 @@ static const struct { const char *object, *field; } k_private_fields[] = {
     { "CsvReader", "record" },
     { "CsvReader", "expected" },
     { "CsvReader", "names" },
+    { "CsvReader", "asked" },
+    { "CsvReader", "columns" },
     { "CsvReader", "failed" },
     { "CsvWriter", "options" },
     { "CsvWriter", "bytes" },

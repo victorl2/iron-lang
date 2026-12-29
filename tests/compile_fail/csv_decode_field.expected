@@ -1,0 +1,1 @@
+this field cannot be read from CSV: write `read_csv` for the object, or mark the field //csv:skip

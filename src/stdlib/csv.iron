@@ -638,6 +638,9 @@ nocopy object CsvReader {
     // The number of fields of the first record, or -1.
     var expected: Int
     var names: [String]
+    // The columns that typed reading asked for, in its order.
+    var asked: [String]
+    var columns: [Int]
     var failed: CsvError?
 
     init over(source: Int, text: String, map: shared MappedFile?, file: shared FileHandle?, options: CsvOptions) {
@@ -671,6 +674,8 @@ nocopy object CsvReader {
         self.record = CsvRecord()
         self.expected = -1
         self.names = []
+        self.asked = []
+        self.columns = []
         self.failed = null
     }
 }
@@ -1114,6 +1119,18 @@ patch object CsvReader {
     /// Field `i` as an integer, as `to_int()` reads it. An empty field is an
     /// error, as every other text that is no integer.
     readonly func int(i: Int) -> Result[Int, CsvError] {
+        val digits = self.field(i)
+        if digits.len() > 0 and digits.len() <= 18 {
+            // Digits alone, too few to be out of range.
+            var value = 0
+            var others = 0
+            for d in digits {
+                val x = Int(d) - 48
+                others = others | (x | (9 - x))
+                value = value * 10 + x
+            }
+            if others >= 0 { return Result.Ok(value) }
+        }
         val text = try self.text(i)
         match text.to_int() {
             Result.Ok(n) -> { return Result.Ok(n) }
@@ -1213,12 +1230,16 @@ patch object CsvReader {
     /// Takes the next record as the header: its fields are the names of the
     /// columns.
     func read_header() -> Result[Void, CsvError] {
-        if try self.next() { self.names = try self.record() }
+        if try self.next() { self.set_header(try self.record()) }
         return Result.Ok()
     }
 
     /// Gives the columns names, for a file without a header.
-    func set_header(names: [String]) { self.names = names.copy() }
+    func set_header(names: [String]) {
+        self.names = names.copy()
+        self.asked.clear()
+        self.columns.clear()
+    }
 
     /// The names of the columns; empty without a header.
     readonly func header() -> [String] { return self.names.copy() }
@@ -1234,6 +1255,278 @@ patch object CsvReader {
         }
         if found < 0 { return Result.Err(CsvError.NoColumn(name)) }
         return Result.Ok(found)
+    }
+}
+
+/// A type that is read from a record with `r.read[T]()` or `Csv.decode[T]`.
+/// `impl CsvDecodable` is all an object writes; the default below looks up
+/// the column of every field in the header:
+///
+///     object Trade impl CsvDecodable {
+///         val symbol: String
+///         val price: Float       //csv:px
+///         val venue: String?     // null when empty, or without the column
+///         val note: String?      //csv:skip
+///     }
+///
+/// A type whose records have another shape, or a file without a header,
+/// writes `read_csv` itself, with `r.int(i)`, `r.column(name)` and the
+/// others; `r.invalid(i, message)` says what is wrong with a field.
+interface CsvDecodable {
+    static func read_csv(var r: CsvReader) -> Result[Self, CsvError] {
+        var b = Fields[Self]()
+        var bad: [CsvFieldError] = []
+        comptime if typeinfo(Self).tag("csv") != null {
+            comptime error("csv knows no directive for a whole object: //csv: belongs to a field")
+        }
+        // Without an init of the type's own, a field needs its column.
+        val first = b.missing()
+        val needed = first != null
+        comptime for f in fields(Self) {
+            comptime if f.tag("csv") == "" { comptime error("//csv: needs the name of the column, or `skip`") }
+            comptime if f.tag("csv") == "-" or f.tag("csv") == "ignore" {
+                comptime error("csv does not know this directive: a field that is not read is marked //csv:skip")
+            }
+            comptime if f.tag("csv") == "omitnull" or f.tag("csv") == "omitempty" or f.tag("csv") == "denyunknown" {
+                comptime error("csv does not know this directive: it reads //csv:NAME, the column of the field, and //csv:skip")
+            }
+            comptime if f.tag("csv") != "skip" {
+                comptime match f.type {
+                    String -> {}
+                    String? -> {}
+                    Int -> {}
+                    Int? -> {}
+                    Float -> {}
+                    Float? -> {}
+                    Bool -> {}
+                    Bool? -> {}
+                    Int8 -> {}
+                    Int8? -> {}
+                    Int16 -> {}
+                    Int16? -> {}
+                    Int32 -> {}
+                    Int32? -> {}
+                    UInt8 -> {}
+                    UInt8? -> {}
+                    UInt16 -> {}
+                    UInt16? -> {}
+                    UInt32 -> {}
+                    UInt32? -> {}
+                    Float32 -> {}
+                    Float32? -> {}
+                    else -> comptime error("this field cannot be read from CSV: write `read_csv` for the object, or mark the field //csv:skip")
+                }
+                var column = -1
+                comptime if f.tag("csv") == null {
+                    column = try r._column_of(f.index, f.name)
+                } else {
+                    column = try r._column_of(f.index, f.tag("csv"))
+                }
+                comptime match f.type {
+                    N? -> {
+                        if column >= 0 and not r.is_empty(column) {
+                            val value = __csv_value[N](r, column, bad)
+                            if value != null { b.(f) = value }
+                        } else {
+                            b.(f) = null
+                        }
+                    }
+                    V -> {
+                        if column >= 0 {
+                            val value = __csv_value[V](r, column, bad)
+                            if value != null { b.(f) = value }
+                        } elif needed {
+                            comptime if f.tag("csv") == null {
+                                bad.push(r._no_value(f.name))
+                            } else {
+                                bad.push(r._no_value(f.tag("csv")))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if bad.len() > 0 { return Result.Err(CsvError.Fields(bad.take())) }
+        val missing = b.missing()
+        if missing != null { __csv_skipped_field(missing) }
+        return Result.Ok(b.__moved())
+    }
+}
+
+// A field marked //csv:skip has nowhere to take its value from. That is a
+// mistake in the program, not in the file.
+//iron:noinline
+func __csv_skipped_field(name: String) {
+    assert(false, "CsvDecodable: the field '{name}' is marked //csv:skip and has no value: make it optional, or give the type an init without parameters")
+}
+
+// Field `i` as an integer, for a type that may be too small for it.
+func __csv_whole(r: CsvReader, i: Int, type: String, var bad: [CsvFieldError]) -> Int? {
+    match r.int(i) {
+        Result.Ok(n) -> { return n }
+        Result.Err(e) -> { r._keep(i, type, e, bad) }
+    }
+    return null
+}
+
+// Field `i` as a T, or null when it is not one; then `bad` says why.
+func __csv_value[T](r: CsvReader, i: Int, var bad: [CsvFieldError]) -> T? {
+    comptime match T {
+        String -> {
+            match r.text(i) {
+                Result.Ok(text) -> { return text }
+                Result.Err(e) -> { r._keep(i, "String", e, bad) }
+            }
+            return null
+        }
+        Int -> {
+            match r.int(i) {
+                Result.Ok(n) -> { return n }
+                Result.Err(e) -> { r._keep(i, "Int", e, bad) }
+            }
+            return null
+        }
+        Float -> {
+            match r.float(i) {
+                Result.Ok(x) -> { return x }
+                Result.Err(e) -> { r._keep(i, "Float", e, bad) }
+            }
+            return null
+        }
+        Float32 -> {
+            match r.float(i) {
+                Result.Ok(x) -> { return Float32(x) }
+                Result.Err(e) -> { r._keep(i, "Float32", e, bad) }
+            }
+            return null
+        }
+        Bool -> {
+            match r.bool(i) {
+                Result.Ok(b) -> { return b }
+                Result.Err(e) -> { r._keep(i, "Bool", e, bad) }
+            }
+            return null
+        }
+        Int8 -> {
+            val n = __csv_whole(r, i, "Int8", bad)
+            if n == null { return null }
+            if n >= -128 and n <= 127 { return Int8(n) }
+            bad.push(r._out_of_range(i, "Int8"))
+            return null
+        }
+        Int16 -> {
+            val n = __csv_whole(r, i, "Int16", bad)
+            if n == null { return null }
+            if n >= -32768 and n <= 32767 { return Int16(n) }
+            bad.push(r._out_of_range(i, "Int16"))
+            return null
+        }
+        Int32 -> {
+            val n = __csv_whole(r, i, "Int32", bad)
+            if n == null { return null }
+            if n >= -2147483648 and n <= 2147483647 { return Int32(n) }
+            bad.push(r._out_of_range(i, "Int32"))
+            return null
+        }
+        UInt8 -> {
+            val n = __csv_whole(r, i, "UInt8", bad)
+            if n == null { return null }
+            if n >= 0 and n <= 255 { return UInt8(n) }
+            bad.push(r._out_of_range(i, "UInt8"))
+            return null
+        }
+        UInt16 -> {
+            val n = __csv_whole(r, i, "UInt16", bad)
+            if n == null { return null }
+            if n >= 0 and n <= 65535 { return UInt16(n) }
+            bad.push(r._out_of_range(i, "UInt16"))
+            return null
+        }
+        UInt32 -> {
+            val n = __csv_whole(r, i, "UInt32", bad)
+            if n == null { return null }
+            if n >= 0 and n <= 4294967295 { return UInt32(n) }
+            bad.push(r._out_of_range(i, "UInt32"))
+            return null
+        }
+        else -> {
+            comptime error("this field cannot be read from CSV: write `read_csv` for the object, or mark the field //csv:skip")
+            return null
+        }
+    }
+}
+
+patch object CsvReader {
+    /// The current record as a T, a type with `impl CsvDecodable`. Every
+    /// field that is wrong is in the one CsvError.Fields; `next()` goes on
+    /// with the record after it.
+    func read[T: CsvDecodable]() -> Result[T, CsvError] { return T.read_csv(self) }
+
+    /// The error of a `read_csv` written by hand: what is wrong with field
+    /// `i`, in its own words.
+    readonly func invalid(i: Int, message: String) -> CsvError {
+        return CsvError.Fields([CsvFieldError(self.column_name(i), self.place(i), CsvFieldProblem.Invalid(message))])
+    }
+
+    // The column `name`, which is asked for as number `k` of a type, or -1.
+    // The header is searched once: the answers are kept in that order.
+    func _column_of(k: Int, name: String) -> Result[Int, CsvError] {
+        if k < self.asked.len() and self.asked[k] == name { return Result.Ok(self.columns[k]) }
+        return self._find_column(k, name)
+    }
+
+    //iron:noinline
+    func _find_column(k: Int, name: String) -> Result[Int, CsvError] {
+        // Nothing has a name: that is not a column too few.
+        if self.names.len() == 0 { return Result.Err(CsvError.NoColumn(name)) }
+        var column = -1
+        match self.column(name) {
+            Result.Ok(i) -> { column = i }
+            Result.Err(e) -> {
+                match e {
+                    CsvError.NoColumn(_) -> {}
+                    else -> { return Result.Err(e) }
+                }
+            }
+        }
+        while self.asked.len() <= k {
+            self.asked.push("")
+            self.columns.push(-1)
+        }
+        self.asked[k] = name
+        self.columns[k] = column
+        return Result.Ok(column)
+    }
+
+    //iron:noinline
+    readonly func _no_value(name: String) -> CsvFieldError {
+        return CsvFieldError(name, self._place(self._start()), CsvFieldProblem.Missing)
+    }
+
+    //iron:noinline
+    readonly func _out_of_range(i: Int, type: String) -> CsvFieldError {
+        return CsvFieldError(self.column_name(i), self.place(i),
+                             CsvFieldProblem.OutOfRange(type, self.text(i).value_or("")))
+    }
+
+    // Puts the error of field `i` with the others of its record; `type` is
+    // the one the field was read as.
+    //iron:noinline
+    readonly func _keep(i: Int, type: String, e: CsvError, var bad: [CsvFieldError]) {
+        match e {
+            CsvError.Fields(list) -> {
+                for one in list {
+                    match one.problem {
+                        CsvFieldProblem.OutOfRange(_, _) -> { bad.push(self._out_of_range(i, type)) }
+                        else -> { bad.push(one) }
+                    }
+                }
+            }
+            else -> {
+                bad.push(CsvFieldError(self.column_name(i), self.place(i),
+                                       CsvFieldProblem.Invalid("the field is not UTF-8")))
+            }
+        }
     }
 }
 
@@ -1510,6 +1803,20 @@ patch object Csv {
         var r = CsvReader.of_with(text, options)
         var out: [[String]] = []
         while try r.next() { out.push(try r.record()) }
+        return Result.Ok(out.take())
+    }
+
+    /// Every record of `text` after its header as a T, a type with
+    /// `impl CsvDecodable`. The first record that is wrong ends the reading.
+    static func decode[T: CsvDecodable](text: String) -> Result[[T], CsvError] {
+        return Csv.decode_with[T](text, CsvOptions())
+    }
+    /// The same with options.
+    static func decode_with[T: CsvDecodable](text: String, options: CsvOptions) -> Result[[T], CsvError] {
+        var r = CsvReader.of_with(text, options)
+        try r.read_header()
+        var out: [T] = []
+        while try r.next() { out.push(try r.read[T]()) }
         return Result.Ok(out.take())
     }
 
