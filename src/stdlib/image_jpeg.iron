@@ -57,7 +57,7 @@ object __JpegPart {
     var across: Int       -- the sampling factors
     var down: Int
     var quant_at: Int     -- which table the header names
-    var quant: [UInt16]   -- a copy from the first scan of the part, in the order of the file; empty before
+    var seen: Bool        -- a scan of it has started
     var width: Int        -- samples that belong to the picture
     var height: Int
     var columns: Int      -- blocks that hold them
@@ -73,7 +73,7 @@ object __JpegPart {
         self.across = across
         self.down = down
         self.quant_at = quant_at
-        self.quant = []
+        self.seen = false
         self.width = 0
         self.height = 0
         self.columns = 0
@@ -97,6 +97,7 @@ object __JpegFile {
     var rows: Int
     var quant: [UInt16]   -- four tables in the order of the file
     var quant_known: Int  -- a bit for each
+    var steps: [UInt16]   -- for each part a copy of its table from its first scan
     var codes: __JpegCodes
     var interval: Int     -- units between two restart markers, or 0
     var jfif: Bool
@@ -114,6 +115,7 @@ object __JpegFile {
         self.rows = 0
         self.quant = fill(256, UInt16(0))
         self.quant_known = 0
+        self.steps = fill(256, UInt16(0))
         self.codes = __JpegCodes()
         self.interval = 0
         self.jfif = false
@@ -284,6 +286,7 @@ val __JPEG_LOOK = 10
 val __JPEG_LOOK_SIZE = 1024
 -- An entry that says the code is longer than that, or is none.
 val __JPEG_LONG: UInt32 = 0x1e0
+val __JPEG_RULE = 290
 
 -- The Huffman codes of a file: 0 to 3 for the first number of a block, 4 to
 -- 7 for the others.
@@ -297,20 +300,18 @@ object __JpegCodes {
     var plain: [UInt16]
     var made: [Bool]
     var known: [Bool]
-    -- For each length: the codes of it, made 16 bits long, are below
-    -- `limits`, and a code and its `moves` give the place of its symbol.
-    var limits: [Int]
-    var moves: [Int]
-    var symbols: [UInt8]
+    -- For the codes that are longer than an entry's, __JPEG_RULE numbers for
+    -- each table. The codes of each length, made 16 bits long, are below the
+    -- number at the length; a code and the number 17 further on give the
+    -- place of its symbol after 34.
+    var rules: [Int]
 
     init() {
         self.steps = []
         self.plain = []
         self.made = fill(8, false)
         self.known = fill(8, false)
-        self.limits = fill(8 * 17, 0)
-        self.moves = fill(8 * 17, 0)
-        self.symbols = fill(8 * 256, UInt8(0))
+        self.rules = fill(8 * __JPEG_RULE, 0)
     }
 
     func read(body: Bytes) -> Result[Void, ImageError] {
@@ -327,19 +328,19 @@ object __JpegCodes {
             var n = 0
             for i in range(16) {
                 val count = Int(counts[i])
-                self.moves[17 * t + i + 1] = n - code
+                self.rules[__JPEG_RULE * t + 18 + i] = n - code
                 code += count
                 n += count
                 if code > 2 << i { return Result.Err(ImageError.Corrupt("a table of codes")) }
-                self.limits[17 * t + i + 1] = code << (15 - i)
+                self.rules[__JPEG_RULE * t + 1 + i] = code << (15 - i)
                 code <<= 1
             }
             if n > 256 or body.len() - at < n { return Result.Err(ImageError.Corrupt("a table of codes")) }
             for i in range(n) {
                 if kind == 0 and body[at + i] > 15 { return Result.Err(ImageError.Corrupt("a table of codes")) }
-                self.symbols[256 * t + i] = body[at + i]
+                self.rules[__JPEG_RULE * t + 34 + i] = Int(body[at + i])
             }
-            for i in range(256 - n) { self.symbols[256 * t + n + i] = 0 }
+            for i in range(256 - n) { self.rules[__JPEG_RULE * t + 34 + n + i] = 0 }
             at += n
             self.known[t] = true
             self.made[t] = false
@@ -357,7 +358,7 @@ object __JpegCodes {
         for i in range(__JPEG_LOOK_SIZE) {
             var step = __JPEG_LONG
             var plain: UInt16 = 0
-            val found = self.find(t, i << (16 - __JPEG_LOOK))
+            val found = __jpeg_find(self.rules.view(), t, i << (16 - __JPEG_LOOK))
             val length = found >> 8
             if length > 0 and length <= __JPEG_LOOK {
                 plain = UInt16(found & 65535)
@@ -373,35 +374,35 @@ object __JpegCodes {
         }
         self.made[t] = true
     }
+}
 
-    -- The length (from bit 8) and the symbol of the code that `next`, 16
-    -- bits, starts with; 0 when there is none.
-    readonly func find(t: Int, next: Int) -> Int {
-        for i in range(16) {
-            val length = i + 1
-            if next < self.limits[17 * t + length] {
-                val place = (next >> (16 - length)) + self.moves[17 * t + length]
-                return length << 8 | Int(self.symbols[256 * t + (place & 255)])
-            }
+-- The length (from bit 8) and the symbol of the code of table `t` that
+-- `next`, 16 bits, starts with; 0 when there is none.
+func __jpeg_find(rules: View[Int], t: Int, next: Int) -> Int {
+    val rule = rules.slice(__JPEG_RULE * t, __JPEG_RULE * t + __JPEG_RULE)
+    for i in range(16) {
+        if next < rule[1 + i] {
+            val place = (next >> (15 - i)) + rule[18 + i]
+            return (1 + i) << 8 | rule[34 + (place & 255)] & 255
         }
-        return 0
     }
+    return 0
+}
 
-    -- The whole step for a code that is not in the table or that needs more
-    -- bits; 0 when the bits are no code.
-    //iron:noinline
-    readonly func long_step(t: Int, entry: UInt32, next: UInt64) -> UInt32 {
-        var step = entry
-        if entry == __JPEG_LONG {
-            val found = self.find(t, Int(next >> 48))
-            if found == 0 { return 0 }
-            step = __jpeg_step(found >> 8, found & 255, t < 4)
-        }
-        val extra = Int((step >> 5) & 15)
-        if extra == 0 { return step }
-        val raw = Int(((next << (UInt64(step) & 31)) >> 48) >> (16 - UInt64(extra)))
-        return __jpeg_whole_step(step, raw)
+-- The whole step for a code that is not in the table or that needs more
+-- bits; 0 when the bits are no code.
+//iron:noinline
+func __jpeg_long_step(rules: View[Int], t: Int, entry: UInt32, next: UInt64) -> UInt32 {
+    var step = entry
+    if entry == __JPEG_LONG {
+        val found = __jpeg_find(rules, t, Int(next >> 48))
+        if found == 0 { return 0 }
+        step = __jpeg_step(found >> 8, found & 255, t < 4)
     }
+    val extra = Int((step >> 5) & 15)
+    if extra == 0 { return step }
+    val raw = Int(((next << (UInt64(step) & 31)) >> 48) >> (16 - UInt64(extra)))
+    return __jpeg_whole_step(step, raw)
 }
 
 func __jpeg_step(length: Int, symbol: Int, first: Bool) -> UInt32 {
@@ -484,7 +485,7 @@ object __JpegBits {
     func symbol(codes: __JpegCodes, t: Int) -> Int {
         if self.count < 16 { self.refill() }
         var found = Int(codes.plain[__JPEG_LOOK_SIZE * t + Int(self.word >> 54)])
-        if found == 0 { found = codes.find(t, Int(self.word >> 48)) }
+        if found == 0 { found = __jpeg_find(codes.rules.view(), t, Int(self.word >> 48)) }
         if found == 0 { return -1 }
         self.word <<= UInt64(found >> 8) & 63
         self.count -= found >> 8
@@ -593,7 +594,7 @@ func __jpeg_pixels(var file: __JpegFile, data: Bytes, at: Int, layout: PixelLayo
     for i in range(file.parts.len()) {
         if missing[64 * i] == 0 { return Result.Err(ImageError.Corrupt("a colour has no pixels")) }
     }
-    __jpeg_finish(file, store.view_mut(), strip, out)
+    __jpeg_finish(file.steps.view(), store.view_mut(), strip, out)
     return Result.Ok()
 }
 
@@ -649,22 +650,29 @@ func __jpeg_scan(var file: __JpegFile, data: Bytes, at: Int) -> Result[__JpegSca
         file.parts[which].ac = 4 + ac
         if scan.from == 0 and scan.high == 0 {
             if not file.codes.known[dc] { return Result.Err(ImageError.Corrupt("a scan has no codes")) }
-            file.codes.make(dc)
         }
         if scan.to > 0 {
             if not file.codes.known[4 + ac] { return Result.Err(ImageError.Corrupt("a scan has no codes")) }
-            file.codes.make(4 + ac)
         }
-        if file.parts[which].quant.len() == 0 {
+        if not file.parts[which].seen {
             val q = file.parts[which].quant_at
             if (file.quant_known >> q & 1) == 0 { return Result.Err(ImageError.Corrupt("a scan has no quantization table")) }
-            file.parts[which].quant = file.quant.view().slice(64 * q, 64 * q + 64).to_list()
+            for j in range(64) { file.steps[64 * which + j] = file.quant[64 * q + j] }
+            file.parts[which].seen = true
         }
         blocks += file.parts[which].across * file.parts[which].down
         scan.parts.push(which)
     }
     if n > 1 and blocks > 10 { return Result.Err(ImageError.Corrupt("the header of a scan")) }
     return Result.Ok(scan.take())
+}
+
+-- The tables for the codes of a scan.
+func __jpeg_make_codes(var file: __JpegFile, scan: __JpegScan) {
+    for which in scan.parts {
+        if scan.from == 0 and scan.high == 0 { file.codes.make(file.parts[which].dc) }
+        if scan.to > 0 { file.codes.make(file.parts[which].ac) }
+    }
 }
 
 -- A scan has to go on where the ones before it stopped.
@@ -703,59 +711,55 @@ func __jpeg_short(data: Bytes, bits: __JpegBits) -> ImageError {
 
 -- ---- one scan with everything ----------------------------------------------
 
--- What the fast loop has to know of each block of a unit. Units are taken in
+-- What the fast loop has to know, as plain numbers. Units are taken in
 -- pairs, so that the two blocks of a transform always lie beside each other
 -- in the picture.
 object __JpegPlan {
-    var blocks: Int
-    var parts: [Int]      -- the part of each block
-    var places: [Int]     -- where its numbers go: `blocks` for a unit in an even column, then for one in an odd
+    var blocks: Int       -- in a unit
+    -- For each block of a unit its part, its two tables, where its numbers go
+    -- in an even column and where in an odd one. Then for each pair of
+    -- blocks its first byte in the strip, how far that moves for the next
+    -- pair of units, and the bytes of a line.
+    var shape: [Int]
     var orders: [UInt32]  -- 64 for each part: the place of a number and its quantization
-    var targets: [Int]    -- for each pair of blocks its first byte in the strip,
-    var ahead: [Int]      -- how far that moves for the next pair of units,
-    var strides: [Int]    -- and the bytes of a row
 
     init() {
         self.blocks = 0
-        self.parts = []
-        self.places = []
+        self.shape = []
         self.orders = []
-        self.targets = []
-        self.ahead = []
-        self.strides = []
     }
 }
 
 func __jpeg_plan(file: __JpegFile) -> __JpegPlan {
     var plan = __JpegPlan()
-    var odd: [Int] = []
+    var targets: [Int] = []
     var pair = 0
     for p in range(file.parts.len()) {
         val across = file.parts[p].across
         val stride = 8 * file.parts[p].stride
         for i in range(64) {
-            plan.orders.push(UInt32(__JPEG_ORDER[i] & 127) | UInt32(file.parts[p].quant[i]) << 16)
+            plan.orders.push(UInt32(__JPEG_ORDER[i] & 127) | UInt32(file.steps[64 * p + i]) << 16)
         }
         for y in range(file.parts[p].down) {
             for x in range(across) {
-                plan.parts.push(p)
-                plan.places.push(128 * (pair + (x >> 1)) + 8 * (x & 1))
-                odd.push(128 * (pair + ((across + x) >> 1)) + 8 * ((across + x) & 1))
-                plan.targets.push(file.parts[p].at + stride * (1 + 8 * y) + 16 * x)
-                plan.ahead.push(16 * across)
-                plan.strides.push(stride)
+                val odd = across + x
+                for number in [p, file.parts[p].dc, file.parts[p].ac, 128 * (pair + (x >> 1)) + 8 * (x & 1), 128 * (pair + (odd >> 1)) + 8 * (odd & 1)] {
+                    plan.shape.push(number)
+                }
+                for number in [file.parts[p].at + stride * (1 + 8 * y) + 16 * x, 16 * across, stride] { targets.push(number) }
             }
             pair += across
         }
     }
     plan.blocks = pair
-    for place in odd { plan.places.push(place) }
+    for number in targets { plan.shape.push(number) }
     return plan.take()
 }
 
 -- Decodes the only scan of a file, a row of units at a time, and writes the
 -- pixels while the row is in the cache.
-func __jpeg_straight(file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: __JpegBits, var strip: __JpegStrip, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+func __jpeg_straight(var file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: __JpegBits, var strip: __JpegStrip, out: ViewMut[UInt8]) -> Result[Void, ImageError] {
+    __jpeg_make_codes(file, scan)
     val plan = __jpeg_plan(file)
     -- (8 more, for the places of the second block of the last pair)
     var numbers = fill(128 * plan.blocks + 8, UInt16(0))
@@ -776,7 +780,7 @@ func __jpeg_straight(file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: 
             }
             var count = file.columns - column
             if file.interval > 0 { count = min(count, left) }
-            val (pos, word, valid, good) = __jpeg_units(file, plan, bits.stream.view(), bits.length, bits.pos, bits.word, bits.count, column, count, numbers.view_mut(), ends.view_mut(), before.view_mut(), strip.bytes.view_mut())
+            val (pos, word, valid, good) = __jpeg_units(plan.shape.view(), plan.orders.view(), file.codes.steps.view(), file.codes.rules.view(), bits.stream.view(), bits.length, bits.pos, bits.word, bits.count, column, count, file.columns, numbers.view_mut(), ends.view_mut(), before.view_mut(), strip.bytes.view_mut())
             bits.pos = pos
             bits.word = word
             bits.count = valid
@@ -785,7 +789,7 @@ func __jpeg_straight(file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: 
             column += count
             left -= count
         }
-        strip.write(file, row, out)
+        strip.write(row, out)
     }
     return Result.Ok()
 }
@@ -793,21 +797,21 @@ func __jpeg_straight(file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: 
 -- Decodes `count` units from `column` on into the strip. A transform waits
 -- until both of its blocks are there.
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_units(file: __JpegFile, plan: __JpegPlan, stream: Bytes, length: Int, from: Int, first_word: UInt64, first_count: Int, column: Int, count: Int, numbers: ViewMut[UInt16], ends: ViewMut[Int], before: ViewMut[Int], strip: ViewMut[UInt8]) -> (Int, UInt64, Int, Bool) {
+func __jpeg_units(shape: View[Int], orders: View[UInt32], steps: View[UInt32], rules: View[Int], stream: Bytes, length: Int, from: Int, first_word: UInt64, first_count: Int, column: Int, count: Int, columns: Int, numbers: ViewMut[UInt16], ends: ViewMut[Int], before: ViewMut[Int], strip: ViewMut[UInt8]) -> (Int, UInt64, Int, Bool) {
     var pos = from
     var word = first_word
     var valid = first_count
-    val blocks = plan.blocks
-    val steps = file.codes.steps.view()
+    val blocks = ends.len()
     for u_ in range(count) {
         val u = column + u_
         for b in range(blocks) {
-            val which = plan.parts[b]
-            val dc = file.parts[which].dc
-            val ac = file.parts[which].ac
-            val place = plan.places[(u & 1) * blocks + b]
+            val about = shape.slice(5 * b, 5 * b + 5)
+            val which = about[0]
+            val dc = about[1]
+            val ac = about[2]
+            val place = about[3 + (u & 1)]
             val block = numbers.slice(place, place + 120)
-            val order = plan.orders.view().slice(64 * which, 64 * which + 64)
+            val order = orders.slice(64 * which, 64 * which + 64)
             val first = steps.slice(__JPEG_LOOK_SIZE * dc, __JPEG_LOOK_SIZE * dc + __JPEG_LOOK_SIZE)
             val others = steps.slice(__JPEG_LOOK_SIZE * ac, __JPEG_LOOK_SIZE * ac + __JPEG_LOOK_SIZE)
             if valid < 32 {
@@ -817,7 +821,7 @@ func __jpeg_units(file: __JpegFile, plan: __JpegPlan, stream: Bytes, length: Int
             }
             var step = first[Int(word >> 54)]
             if Hint.unlikely((step & 0x1e0) != 0) {
-                step = file.codes.long_step(dc, step, word)
+                step = __jpeg_long_step(rules, dc, step, word)
                 if step == 0 { return (pos, word, valid, false) }
             }
             word <<= UInt64(step & 31)
@@ -833,7 +837,7 @@ func __jpeg_units(file: __JpegFile, plan: __JpegPlan, stream: Bytes, length: Int
                 }
                 step = others[Int(word >> 54)]
                 if Hint.unlikely((step & 0x1e0) != 0) {
-                    step = file.codes.long_step(ac, step, word)
+                    step = __jpeg_long_step(rules, ac, step, word)
                     if step == 0 { return (pos, word, valid, false) }
                 }
                 word <<= UInt64(step & 31)
@@ -852,11 +856,12 @@ func __jpeg_units(file: __JpegFile, plan: __JpegPlan, stream: Bytes, length: Int
             val pair = place >> 7
             ends[pair] = max(ends[pair], end)
         }
-        if (u & 1) == 1 or u == file.columns - 1 {
+        if (u & 1) == 1 or u == columns - 1 {
             for p in range(blocks) {
                 val pair = numbers.slice(128 * p, 128 * p + 128)
-                val to = plan.targets[p] + (u >> 1) * plan.ahead[p]
-                val stride = plan.strides[p]
+                val target = shape.slice(5 * blocks + 3 * p, 5 * blocks + 3 * p + 3)
+                val to = target[0] + (u >> 1) * target[1]
+                val stride = target[2]
                 __jpeg_transform(pair, ends[p], strip.slice(to, to + 7 * stride + 16), stride)
                 ends[p] = 0
             }
@@ -868,7 +873,8 @@ func __jpeg_units(file: __JpegFile, plan: __JpegPlan, stream: Bytes, length: Int
 -- ---- the scans of a file with several --------------------------------------
 
 -- Reads one scan into the store. The numbers are not multiplied yet.
-func __jpeg_read_scan(file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: __JpegBits, store: ViewMut[Int16]) -> Result[Void, ImageError] {
+func __jpeg_read_scan(var file: __JpegFile, scan: __JpegScan, data: Bytes, var bits: __JpegBits, store: ViewMut[Int16]) -> Result[Void, ImageError] {
+    __jpeg_make_codes(file, scan)
     var before = fill(4, 0)
     var run = 0           -- blocks that still have nothing in this scan
     var left = file.interval
@@ -1049,28 +1055,29 @@ func __jpeg_one_more(var bits: __JpegBits, block: ViewMut[Int16], at: Int, one: 
 }
 
 -- The pixels of a store that is complete.
-func __jpeg_finish(file: __JpegFile, store: ViewMut[Int16], var strip: __JpegStrip, out: ViewMut[UInt8]) {
+func __jpeg_finish(steps: View[UInt16], store: ViewMut[Int16], var strip: __JpegStrip, out: ViewMut[UInt8]) {
     var pair = fill(128, UInt16(0))
-    for row in range(file.rows) {
+    for row in range(strip.rows) {
         strip.next()
-        for p in range(file.parts.len()) {
-            val stride = file.parts[p].stride
-            var steps = fill(128, UInt16(0))
+        for p in range(strip.parts) {
+            val stride = strip.shape[8 * p + 1]
+            val down = strip.shape[8 * p + 4]
+            var by = fill(128, UInt16(0))
             for i in range(64) {
-                steps[__JPEG_ORDER[i]] = file.parts[p].quant[i]
-                steps[__JPEG_ORDER[i] + 8] = file.parts[p].quant[i]
+                by[__JPEG_ORDER[i]] = steps[64 * p + i]
+                by[__JPEG_ORDER[i] + 8] = steps[64 * p + i]
             }
-            for y in range(file.parts[p].down) {
-                val from = file.parts[p].first + 64 * stride * (row * file.parts[p].down + y)
-                val to = file.parts[p].at + 8 * stride * (1 + 8 * y)
-                for x in range(stride >> 1) {
+            for y in range(down) {
+                val from = strip.shape[8 * p + 7] + 8 * stride * (row * down + y)
+                val to = strip.shape[8 * p] + stride * (1 + 8 * y)
+                for x in range(stride / 16) {
                     val numbers = store.slice(from + 128 * x, from + 128 * x + 128)
-                    for i in range(128) { pair[i] = UInt16((Int(numbers[i]) * Int(steps[i])) & 65535) }
-                    __jpeg_transform_any(pair.view_mut(), strip.bytes.view_mut().slice(to + 16 * x, to + 16 * x + 56 * stride + 16), 8 * stride)
+                    for i in range(128) { pair[i] = UInt16((Int(numbers[i]) * Int(by[i])) & 65535) }
+                    __jpeg_transform_any(pair.view_mut(), strip.bytes.view_mut().slice(to + 16 * x, to + 16 * x + 7 * stride + 16), stride)
                 }
             }
         }
-        strip.write(file, row, out)
+        strip.write(row, out)
     }
 }
 
@@ -1101,30 +1108,43 @@ func __jpeg_transform(numbers: ViewMut[UInt16], end: Int, out: ViewMut[UInt8], s
         for y in range(8) { row.store(out, y * stride) }
         return
     }
-    val none = Simd[Int16, 16].zero()
-    var r: [Simd[Int16, 16]; 8] = [none, none, none, none, none, none, none, none]
-    for i in range(4) { r[i] = Simd[UInt16, 16].load(n, 16 * i).bitcast[Simd[Int16, 16]]() }
     val zero = Simd[UInt16, 16].zero()
+    val none = Simd[Int16, 16].zero()
+    val r0 = Simd[UInt16, 16].load(n, 0).bitcast[Simd[Int16, 16]]()
+    val r1 = Simd[UInt16, 16].load(n, 16).bitcast[Simd[Int16, 16]]()
+    val r2 = Simd[UInt16, 16].load(n, 32).bitcast[Simd[Int16, 16]]()
+    val r3 = Simd[UInt16, 16].load(n, 48).bitcast[Simd[Int16, 16]]()
     if end <= 10 {
         -- They are in the first four rows and columns.
         for i in range(4) { zero.store(n, 16 * i) }
-        __jpeg_pass(r, 11)
-        __jpeg_turn(r)
-        for i in range(4) { r[4 + i] = none }
-        __jpeg_pass(r, 18)
-    } else {
-        for i in range(4) { r[4 + i] = Simd[UInt16, 16].load(n, 64 + 16 * i).bitcast[Simd[Int16, 16]]() }
-        for i in range(8) { zero.store(n, 16 * i) }
-        __jpeg_pass(r, 11)
-        __jpeg_turn(r)
-        __jpeg_pass(r, 18)
+        val c = __jpeg_turn(__jpeg_pass([r0, r1, r2, r3, none, none, none, none], 11))
+        __jpeg_put(__jpeg_turn(__jpeg_pass([c[0], c[1], c[2], c[3], none, none, none, none], 18)), out, stride)
+        return
     }
-    __jpeg_turn(r)
-    for i in range(4) {
-        val rows = Simd.concat(r[2 * i], r[2 * i + 1]).narrow_sat[Simd[Int8, 32]]().bitcast[Simd[UInt8, 32]]() ^ 128
-        rows.low().store(out, 2 * i * stride)
-        rows.high().store(out, (2 * i + 1) * stride)
-    }
+    val r4 = Simd[UInt16, 16].load(n, 64).bitcast[Simd[Int16, 16]]()
+    val r5 = Simd[UInt16, 16].load(n, 80).bitcast[Simd[Int16, 16]]()
+    val r6 = Simd[UInt16, 16].load(n, 96).bitcast[Simd[Int16, 16]]()
+    val r7 = Simd[UInt16, 16].load(n, 112).bitcast[Simd[Int16, 16]]()
+    for i in range(8) { zero.store(n, 16 * i) }
+    __jpeg_put(__jpeg_turn(__jpeg_pass(__jpeg_turn(__jpeg_pass([r0, r1, r2, r3, r4, r5, r6, r7], 11)), 18)), out, stride)
+}
+
+-- The rows as bytes, where 0 is the middle.
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __jpeg_put(r: [Simd[Int16, 16]; 8], out: ViewMut[UInt8], stride: Int) {
+    __jpeg_put_two(r[0], r[1], out, 0, stride)
+    __jpeg_put_two(r[2], r[3], out, 2 * stride, stride)
+    __jpeg_put_two(r[4], r[5], out, 4 * stride, stride)
+    __jpeg_put_two(r[6], r[7], out, 6 * stride, stride)
+}
+
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
+func __jpeg_put_two(a: Simd[Int16, 16], b: Simd[Int16, 16], out: ViewMut[UInt8], at: Int, stride: Int) {
+    val rows = Simd.concat(a, b).narrow_sat[Simd[Int8, 32]]().bitcast[Simd[UInt8, 32]]() ^ 128
+    rows.low().store(out, at)
+    rows.high().store(out, at + stride)
 }
 
 -- The pixels of a block that has only its first number.
@@ -1138,10 +1158,11 @@ func __jpeg_flat(first: UInt16) -> UInt8 {
 -- The transform of the eight columns of both blocks, divided by 2^shift.
 //iron:inline
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_pass(var r: [Simd[Int16, 16]; 8], shift: Int) {
+func __jpeg_pass(r: [Simd[Int16, 16]; 8], shift: Int) -> [Simd[Int16, 16]; 8] {
     val a = __jpeg_columns(r, false, shift)
     val b = __jpeg_columns(r, true, shift)
-    for i in range(8) { r[i] = __jpeg_join(a[i], b[i]) }
+    return [__jpeg_join(a[0], b[0]), __jpeg_join(a[1], b[1]), __jpeg_join(a[2], b[2]), __jpeg_join(a[3], b[3]),
+        __jpeg_join(a[4], b[4]), __jpeg_join(a[5], b[5]), __jpeg_join(a[6], b[6]), __jpeg_join(a[7], b[7])]
 }
 
 -- For the first four columns of each block, or the last four.
@@ -1192,20 +1213,17 @@ func __jpeg_products(pairs: Simd[Int16, 16], by_a: Int, by_b: Int) -> Simd[Int32
 //iron:inline
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
 func __jpeg_join(first: Simd[Int32, 8], last: Simd[Int32, 8]) -> Simd[Int16, 16] {
-    val all = Simd.concat(first, last).narrow_sat[Simd[Int16, 16]]()
-    return Simd.shuffle(all, all, [0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15])
+    val all = Simd.concat(first, last).narrow_sat[Simd[Int16, 16]]().bitcast[Simd[Int64, 4]]()
+    return Simd.shuffle(all, all, [0, 2, 1, 3]).bitcast[Simd[Int16, 16]]()
 }
 
 -- Rows become columns in both blocks.
 //iron:inline
 //iron:multiversion=x86-64-v3,x86-64-v2,arm64+aes
-func __jpeg_turn(var r: [Simd[Int16, 16]; 8]) {
+func __jpeg_turn(r: [Simd[Int16, 16]; 8]) -> [Simd[Int16, 16]; 8] {
     val a = __jpeg_turned(r, false)
     val b = __jpeg_turned(r, true)
-    for i in range(4) {
-        r[i] = a[i]
-        r[4 + i] = b[i]
-    }
+    return [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]
 }
 
 -- The first four columns as rows, or the last four.
@@ -1233,116 +1251,127 @@ object __JpegStrip {
     var bytes: [UInt8]
     var work: [UInt8]     -- a line for each part, enlarged
     var pixels: [UInt8]   -- a line of RGBA
-    var room: Int         -- the bytes of a line in it
     var sums: [UInt16]
-    var starts: [Int]     -- the first byte of each part,
-    var strides: [Int]    -- the bytes of a line,
-    var lines: [Int]      -- and how many there are in a row
+    var parts: Int
+    -- For each part its first byte, the bytes of a line, the lines of a row,
+    -- the sampling factors, and the samples of a line and the lines that
+    -- belong to the picture; and its place in the store.
+    var shape: [Int]
     var whole: Bool       -- no part has to be enlarged
+    val width: Int
+    val height: Int
+    val across: Int
+    val down: Int
+    val rows: Int
+    val kind: Int         -- a sum: 1 for differences, 2 for inks as Adobe's programs store them
     val layout: PixelLayout
 
     init(file: __JpegFile, layout: PixelLayout) {
         var size = 0
-        self.starts = []
-        self.strides = []
-        self.lines = []
+        self.shape = []
         self.whole = true
-        for part in file.parts {
-            if part.across != file.across or part.down != file.down { self.whole = false }
-            self.starts.push(part.at)
-            self.strides.push(8 * part.stride)
-            self.lines.push(8 * part.down)
-            size = part.at + 8 * part.stride * (8 * part.down + 1)
+        self.parts = file.parts.len()
+        for p in range(file.parts.len()) {
+            val stride = 8 * file.parts[p].stride
+            val across = file.parts[p].across
+            val down = file.parts[p].down
+            if across != file.across or down != file.down { self.whole = false }
+            for number in [file.parts[p].at, stride, 8 * down, across, down, file.parts[p].width, file.parts[p].height, file.parts[p].first] { self.shape.push(number) }
+            size = file.parts[p].at + stride * (8 * down + 1)
         }
         self.bytes = fill(size, UInt8(0))
-        self.room = file.width + 64
-        self.work = fill(4 * self.room, UInt8(0))
+        self.work = fill(4 * (file.width + 64), UInt8(0))
         self.pixels = fill(4 * file.width, UInt8(0))
-        self.sums = fill(self.room, UInt16(0))
+        self.sums = fill(file.width + 64, UInt16(0))
+        self.width = file.width
+        self.height = file.height
+        self.across = file.across
+        self.down = file.down
+        self.rows = file.rows
+        self.kind = Int(file.has_differences()) + 2 * Int(file.adobe >= 0)
         self.layout = layout
     }
 
     func next() {
-        for p in range(self.starts.len()) {
-            val at = self.starts[p]
-            val stride = self.strides[p]
-            val last = at + stride * self.lines[p]
-            __png_move_down(self.bytes.view_mut().slice(at, last + stride), last - at, stride)
+        for p in range(self.parts) {
+            val at = self.shape[8 * p]
+            val stride = self.shape[8 * p + 1]
+            val last = stride * self.shape[8 * p + 2]
+            __png_move_down(self.bytes.view_mut().slice(at, at + last + stride), last, stride)
         }
     }
 
     -- Writes the lines of the picture that are ready after row `row`.
-    func write(file: __JpegFile, row: Int, out: ViewMut[UInt8]) {
-        val high = 8 * file.down
-        val width = file.width
-        val parts = file.parts.len()
-        val bytes = width * __image_pixel_bytes(self.layout)
+    func write(row: Int, out: ViewMut[UInt8]) {
+        val high = 8 * self.down
+        val bytes = self.width * __image_pixel_bytes(self.layout)
+        val room = self.width + 64
         var y = max(0, row * high - 1)
         var end = (row + 1) * high - 1
-        if row == file.rows - 1 { end = file.height }
+        if row == self.rows - 1 { end = self.height }
         while y < end {
             val line = out.slice(y * bytes, (y + 1) * bytes)
             var at: [Int; 4] = [0, 0, 0, 0]
-            for p in range(parts) {
-                if self.whole { at[p] = self.starts[p] + self.strides[p] * (1 + y - row * high) }
+            for p in range(self.parts) {
+                if self.whole { at[p] = self.shape[8 * p] + self.shape[8 * p + 1] * (1 + y - row * high) }
                 else {
-                    at[p] = p * self.room
-                    self.enlarge(file, p, row, y)
+                    at[p] = p * room
+                    self.enlarge(p, row, y)
                 }
             }
-            if self.whole { __jpeg_line(file, self.bytes.view(), at, self.pixels.view_mut(), self.layout, line) }
-            else { __jpeg_line(file, self.work.view(), at, self.pixels.view_mut(), self.layout, line) }
+            if self.whole { __jpeg_line(self.parts, self.kind, self.width, self.bytes.view(), at, self.pixels.view_mut(), self.layout, line) }
+            else { __jpeg_line(self.parts, self.kind, self.width, self.work.view(), at, self.pixels.view_mut(), self.layout, line) }
             y += 1
         }
     }
 
     -- Makes line `y` of part `p` as wide as the picture.
-    func enlarge(file: __JpegFile, p: Int, row: Int, y: Int) {
-        val across = file.parts[p].across
-        val down = file.parts[p].down
-        val width = file.parts[p].width
-        val stride = self.strides[p]
+    func enlarge(p: Int, row: Int, y: Int) {
+        val stride = self.shape[8 * p + 1]
+        val across = self.shape[8 * p + 3]
+        val down = self.shape[8 * p + 4]
+        val width = self.shape[8 * p + 5]
+        val height = self.shape[8 * p + 6]
+        val room = self.width + 64
         -- Line 0 of the part, where it would be.
-        val zero = self.starts[p] + stride * (1 - row * self.lines[p])
-        val near = y * down / file.down
+        val zero = self.shape[8 * p] + stride * (1 - row * self.shape[8 * p + 2])
+        val near = y * down / self.down
         val lines = self.bytes.view()
         val from = lines.slice(zero + stride * near, zero + stride * near + width)
-        val to = self.work.view_mut().slice(p * self.room, (p + 1) * self.room)
-        val twice = 2 * across == file.across and width > 2
-        if across == file.across and down == file.down { to.slice(0, width).copy_from(from) }
-        elif 2 * down == file.down and (twice or across == file.across) {
-            val far = max(0, min(file.parts[p].height - 1, near - 1 + 2 * (y & 1)))
+        val to = self.work.view_mut().slice(p * room, (p + 1) * room)
+        val twice = 2 * across == self.across and width > 2
+        if across == self.across and down == self.down { to.slice(0, width).copy_from(from) }
+        elif 2 * down == self.down and (twice or across == self.across) {
+            val far = max(0, min(height - 1, near - 1 + 2 * (y & 1)))
             val other = lines.slice(zero + stride * far, zero + stride * far + width)
             if twice {
                 __jpeg_add_lines(from, other, self.sums.view_mut())
                 __jpeg_double_sums(self.sums.view(), width, to)
             } else { __jpeg_between(from, other, 1 + (y & 1), to) }
-        } elif down == file.down and twice { __jpeg_double(from, to) }
+        } elif down == self.down and twice { __jpeg_double(from, to) }
         else {
-            for x in range(file.width) { to[x] = from[x * across / file.across] }
+            for x in range(self.width) { to[x] = from[x * across / self.across] }
         }
     }
 }
 
 -- Writes a line of the picture from the lines of its parts, which start at
 -- `at` in `lines`.
-func __jpeg_line(file: __JpegFile, lines: Bytes, at: [Int; 4], pixels: ViewMut[UInt8], layout: PixelLayout, out: ViewMut[UInt8]) {
-    val width = file.width
+func __jpeg_line(parts: Int, kind: Int, width: Int, lines: Bytes, at: [Int; 4], pixels: ViewMut[UInt8], layout: PixelLayout, out: ViewMut[UInt8]) {
     val a = lines.slice(at[0], at[0] + width)
-    val parts = file.parts.len()
     if parts == 1 {
         __image_convert(a, PixelLayout.Gray8, out, layout, width)
         return
     }
     val b = lines.slice(at[1], at[1] + width)
     val c = lines.slice(at[2], at[2] + width)
-    val differences = file.has_differences()
+    val differences = (kind & 1) == 1
     if parts == 3 and layout == PixelLayout.Rgba8 {
         if differences { __jpeg_colours(a, b, c, out) } else { __jpeg_gather(a, b, c, out) }
         return
     }
     if differences { __jpeg_colours(a, b, c, pixels) } else { __jpeg_gather(a, b, c, pixels) }
-    if parts == 4 { __jpeg_inks(lines.slice(at[3], at[3] + width), pixels, differences, file.adobe >= 0) }
+    if parts == 4 { __jpeg_inks(lines.slice(at[3], at[3] + width), pixels, differences, kind >= 2) }
     if layout == PixelLayout.Rgb8 { __png_drop_alpha(pixels.as_view(), out) }
     else { __image_convert(pixels.as_view(), PixelLayout.Rgba8, out, layout, width) }
 }
