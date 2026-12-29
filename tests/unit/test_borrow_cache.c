@@ -534,6 +534,52 @@ void test_global_written_elsewhere_reaches_the_task_that_reads_it(void) {
     TEST_ASSERT_EQUAL_INT(1, find(again, "user")->violations);
 }
 
+/* What runs without its name being written (#3673, #3684): `user` is not
+ * edited, the function a global holds, the block of a type or a function
+ * used as a value is. */
+#define UNNAMED(CODE, MAIN) \
+    "object Cell {\n    var v: Int\n    init(v: Int) { self.v = v }\n}\n" \
+    "val g = shared Cell(0)\n" \
+    CODE \
+    "func user() -> Int {\n" \
+    "    val a = g\n" \
+    "    val t = spawn(\"t\") { return a.v }\n" \
+    MAIN \
+    "    return await t\n" \
+    "}\n"
+
+static void unnamed(const char *quiet, const char *racing) {
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(quiet), "user")->violations);
+    Iron_BorrowResult *r = run_and_compare(racing);
+    TEST_ASSERT_TRUE(find(r, "user")->violations >= 1);
+    TEST_ASSERT_EQUAL_INT(IRON_ERR_BORROW_NOT_SENDABLE, find(r, "user")->reason_code);
+    TEST_ASSERT_TRUE(find(run_and_compare(racing), "user")->violations >= 1);
+    TEST_ASSERT_EQUAL_INT(0, find(run_and_compare(quiet), "user")->violations);
+}
+
+#define HELD(BODY) UNNAMED("val F: func() -> Void = func() { " BODY " }\n", "    F()\n")
+#define BLOCK(BODY) \
+    UNNAMED("object D {\n    val n: Int\n    drop { " BODY " }\n}\n", \
+            "    if true {\n        val x = D(1)\n        println(\"{x.n}\")\n    }\n")
+#define VALUE(BODY) \
+    UNNAMED("object Hook { val f: func() -> Void }\n" \
+            "func load() { g.v = 2 }\n" \
+            "func hit() { " BODY " }\n" \
+            "func make() -> Hook { return Hook(hit) }\n", \
+            "    val h = make()\n    val f = h.f\n    f()\n")
+
+void test_the_function_a_global_holds_is_in_the_callers_key(void) {
+    unnamed(HELD("println(\"on\")"), HELD("g.v = 1"));
+}
+
+void test_the_block_of_a_type_is_in_the_key_of_who_runs_it(void) {
+    unnamed(BLOCK("println(\"on\")"), BLOCK("g.v = 1"));
+}
+
+void test_a_function_used_as_a_value_is_in_the_key_of_who_calls_one(void) {
+    unnamed(VALUE("println(\"on\")"), VALUE("g.v = 1"));
+}
+
 #define STORED_WRITE(FIELD) \
     "object Pair {\n    var n: Int\n    var m: Int\n}\n" \
     "var cell = Pair(0, 0)\n" \
@@ -771,6 +817,9 @@ int main(void) {
     RUN_TEST(test_inferred_summary_change_reaches_the_caller);
     RUN_TEST(test_edit_that_keeps_the_summary_stops_at_the_function);
     RUN_TEST(test_global_written_elsewhere_reaches_the_task_that_reads_it);
+    RUN_TEST(test_the_function_a_global_holds_is_in_the_callers_key);
+    RUN_TEST(test_the_block_of_a_type_is_in_the_key_of_who_runs_it);
+    RUN_TEST(test_a_function_used_as_a_value_is_in_the_key_of_who_calls_one);
     RUN_TEST(test_stored_global_field_is_in_the_callers_key);
     RUN_TEST(test_what_a_callee_does_with_a_function_it_is_given_is_in_the_key);
     RUN_TEST(test_mutually_recursive_functions_are_one_group);
