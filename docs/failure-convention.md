@@ -111,8 +111,8 @@ Each table lists the operations of one module that can fail or report absence: t
 | Regex | 13 | 13 | 0 | 0 | follows the rule from its first version (#3291) |
 | Compress | 19 | 19 | 0 | 0 | follows the rule from its first version (#2694) |
 | Binary | 16 | 16 | 0 | 0 | follows the rule from its first version (#3267) |
-| CSV | 18 | 18 | 0 | 0 | follows the rule from its first version (#3377) |
-| Total (TLS not added) | 4050 | 454 | 3596 | 138 | |
+| CSV | 21 | 21 | 0 | 0 | follows the rule from its first version (#3377) |
+| Total (TLS not added) | 4053 | 457 | 3596 | 138 | |
 
 Of the 3360 ml operations that do not follow the rule, 3090 are the generated operators of `ml_ops.iron`, and almost all 3360 fail it in form only: they return the module's own `MlResult[T]` or `MlError?`, where a failure is already a separate case.
 
@@ -935,7 +935,7 @@ The module is pure Iron (#3267). Its error type is the enum `BinaryError`: `Trun
 
 ### CSV (`src/stdlib/csv.iron`)
 
-Fallible operations: 18. Follow the rule: 18. Do not: 0.
+Fallible operations: 21. Follow the rule: 21. Do not: 0.
 
 The module is pure Iron (#3377). Its one error type is the enum `CsvError`, for the input, for a field that is not what was asked for and for the file (`Io(IOError)`), so that `try r.next()` and `try r.float(i)` stand side by side. Options that contradict each other (two of the bytes the same, a delimiter of two bytes) are written in the program and stop it.
 
@@ -944,6 +944,7 @@ The module is pure Iron (#3377). Its one error type is the enum `CsvError`, for 
 | `CsvReader.next`, `read_header`; `Csv.parse`, `parse_with`, `count`, `count_with` (6) | `Err` with the kind of the error and its place. The end of the input is `Ok(false)`. | fine: Result | unchanged |
 | `CsvReader.text`, `int`, `float`, `bool`, `record` (5) | `Err(Encoding)`, or `Err(Fields)` for a field that is empty, something else or out of range. | fine: Result | unchanged |
 | `CsvReader.column` (1) | `Err(NoColumn)`, `Err(TwoColumns)`. | fine: Result | unchanged |
+| `Csv.decode[T]`, `decode_with[T]`, `CsvReader.read[T]` (3) | `Err(Fields)` with every field of the record that is wrong, or the error of the reading. A field marked `//csv:skip` that has no value is a mistake in the program and stops it. | fine: Result | unchanged |
 | `CsvReader.field` (1) | an index past the last field panics, as for a list. | fine: panic | unchanged |
 | `CsvReader.open`, `open_with`, `CsvWriter.create`, `create_with` (4) | `Err(Io)`. | fine: Result | unchanged |
 | `CsvWriter.finish` (1) | `Err` with the first error of the writer. The calls before it report nothing; a writer that is not finished is `E0315`. | fine: Result | unchanged |
