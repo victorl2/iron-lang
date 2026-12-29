@@ -133,6 +133,15 @@ OVER = {
      for cell in ('both_read', 'apart')}
 
 
+# Races that are still accepted, each with its open issue. When one is refused
+# the test fails: move it to the cells that are.
+GAPS = {
+    'function.given.result_of_param': (3699, program(READER % 'both(poke, get)', (
+        'func both(f: func(shared Cell) -> Void, k: func() -> shared Cell) { f(k()) }\n'
+        'func get() -> shared Cell { return g }\nfunc poke(c: shared Cell) { c.v += 1 }\n'))),
+}
+
+
 def put(pair, text):
     return tuple(p.replace('%s', text) for p in pair)
 
@@ -315,8 +324,8 @@ def blocks():
             bad[f'{n}.writes'] = program(mk + pre + beside + run + '\nawait t', types('self.c.v += 1'))
             bad[f'{n}.reads'] = program(mk + pre + writer + run + '\nawait t', types('println("{self.c.v}")'))
             # The same with nothing but the block to find: the value is made
-            # before the task starts.
-            if kind == 'drop' and 'D(%s, 1)' in text and how not in ('temporary', 'field_read'):
+            # before the task starts. (`see(p)` lends it and ends nothing.)
+            if kind == 'drop' and 'D(%s, 1)' in text and how not in ('temporary', 'field_read', 'argument'):
                 pre, run = 'val p = D(cell, 1)\n', text.replace('D(%s, 1)', 'p')
                 bad[f'{n}.writes_alone'] = program(mk + pre + beside + run + '\nawait t', types('self.c.v += 1'))
                 bad[f'{n}.reads_alone'] = program(mk + pre + writer + run + '\nawait t', types('println("{self.c.v}")'))
@@ -492,7 +501,8 @@ def main():
     ironc = os.path.abspath(a.ironc)
     bad, good = cells_of()
     cells = ([('reject', n, p) for n, p in bad.items()] +
-             [('over' if n in OVER else 'accept', n, p) for n, p in good.items()])
+             [('over' if n in OVER else 'accept', n, p) for n, p in good.items()] +
+             [('gap', n, p) for n, (_, p) in GAPS.items()])
     cells = [c for c in cells if a.k in f'{c[0]}.{c[1]}']
     tmp = a.keep or tempfile.mkdtemp(prefix='unnamed_route_')
     os.makedirs(tmp, exist_ok=True)
@@ -507,7 +517,7 @@ def main():
     def one(j):
         want, name, path, mode = j
         rc, codes, text = check(ironc, path, mode)
-        ok = (rc == 0) if want == 'accept' else (rc != 0 and set(codes) <= {'E0379', 'E0380'})
+        ok = (rc == 0) if want in ('accept', 'gap') else (rc != 0 and set(codes) <= {'E0379', 'E0380'})
         n = sum(l.startswith('error[') for l in text.split('\n'))
         return ok, want, name, mode or 'marked', codes, n, text
     wrong = 0
@@ -517,7 +527,8 @@ def main():
         if a.list:
             print('ok  ' if ok else 'FAIL', want, name, mode, ','.join(codes) or 'accepted', n)
         elif not ok:
-            print(f'FAIL {want} {name} [{mode}]: {",".join(codes) or "accepted"}')
+            print(f'FAIL {want} {name} [{mode}]: {",".join(codes) or "accepted"}' +
+                  (f' (#{GAPS[name][0]} is fixed?)' if want == 'gap' else ''))
         wrong += not ok
     print(f'unnamed_route_matrix{"" if wrong else " OK"}: {len(res) - wrong} of {len(res)} answers as expected, '
           f'{len(cells)} programs')

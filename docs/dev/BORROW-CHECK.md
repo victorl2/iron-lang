@@ -4084,6 +4084,9 @@ is itself a handle to is left out: it is ending, so nobody else holds it.
 so such a handle was compared by name only. It now answers the interface.
 A call through it does what the implementations do, joined.
 
+Not followed: the result of one function parameter given to another,
+`f(k())` (#3699).
+
 Refused though correct, each by a rule that was there: a function value that
 only reads what it is given when it comes from a parameter or a list (no
 function can be named, so it writes); a function that starts a task, given to
