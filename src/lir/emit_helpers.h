@@ -22,6 +22,7 @@
 #include "diagnostics/diagnostics.h"
 #include "lir/fusion_safety.h"
 #include "lir/func_summary.h"
+#include "lir/shared_change.h"
 
 /* ── Loop fusion chain types (Phase 49) ──────────────────────────────────── */
 
@@ -247,6 +248,13 @@ typedef struct {
     const char *signature_suffix;
     bool signature_cell_result;
     unsigned signature_cell_args;
+    /* functions written with the texts they are given where the caller keeps
+     * them (emit_text_entry), what each function may change (shared_change.h),
+     * and per function the elements that are read where they lie */
+    struct { char *key; unsigned value; } *text_funcs;
+    bool texts_known;
+    IronLIR_SharedChangeEntry *text_changes;
+    struct { IronLIR_ValueId key; bool value; } *texts_in_place;
     /* per function: values that only name the element a `for` variable's
      * view is held at (emit_note_view_places); written where they are used */
     struct { IronLIR_ValueId key; bool value; } *view_place_only;
@@ -826,6 +834,9 @@ const char *emit_vname(IronLIR_ValueId id);
  * value id -> C identifier); NULL restores `_vN` everywhere. */
 typedef struct { IronLIR_ValueId key; const char *value; } EmitValueName;
 void emit_set_value_names(EmitValueName *names);
+/* Values that are a place reached through a pointer: the C of the place.
+ * Gives back the names that were set. */
+EmitValueName *emit_set_place_names(EmitValueName *names);
 
 /* ── Value helpers ───────────────────────────────────────────────────────── */
 
@@ -854,6 +865,8 @@ const char *emit_resolve_label(IronLIR_Func *fn, IronLIR_BlockId id, Iron_Arena 
 /* ── Cleanup ─────────────────────────────────────────────────────────────── */
 
 void emit_ctx_cleanup(EmitCtx *ctx);
+/* Free the fused chains of the function just written. */
+void emit_fusion_chains_free(EmitCtx *ctx);
 
 /* ── Function + instruction emission (shared with emit_web.c, Phase 6) ──
  *

@@ -39,6 +39,7 @@ func show(e: MysqlError) -> String {
     return match e {
         MysqlError.Server(code, state, message) -> "Server({code}, {state}, {message})"
         MysqlError.Network(class, n, message, undelivered) -> "Network({class}, {errno_name(n)}, message {message != ""}, not delivered {undelivered})"
+        MysqlError.Cancelled(undelivered) -> "Cancelled(not delivered {undelivered})"
         MysqlError.Tls(t, undelivered) -> "Tls({show_tls(t)}, not delivered {undelivered})"
         MysqlError.Protocol(message) -> "Protocol({message})"
         MysqlError.PacketTooLarge(size, limit) -> "PacketTooLarge({size}, {limit})"
