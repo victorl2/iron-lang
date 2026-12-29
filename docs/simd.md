@@ -163,6 +163,39 @@ uses the caller's selected implementation directly. Give a helper the same
 list when it uses target-dependent operations such as byte-table lookup or
 `Target.has`. Function values still refer to the public dispatcher.
 
+<!-- unreleased -->
+Vectors of more than 16 bytes can be arguments and results of such a call,
+since both sides are compiled for the same processor:
+
+```iron
+//iron:inline
+//iron:multiversion=x86-64-v3,x86-64-v2
+func halfway(a: Simd[UInt8, 32], b: Simd[UInt8, 32]) -> Simd[UInt8, 32] {
+    return (a & b) + ((a ^ b) >> 1)
+}
+
+//iron:multiversion=x86-64-v3,x86-64-v2
+func mix(a: Bytes, b: Bytes, out: ViewMut[UInt8]) {
+    halfway(Simd[UInt8, 32].load(a, 0), Simd[UInt8, 32].load(b, 0)).store(out, 0)
+}
+
+func main() {
+    val a = fill(32, UInt8(10))
+    val b = fill(32, UInt8(20))
+    var out = fill(32, UInt8(0))
+    mix(a, b, out.view_mut())
+    println("{out[31]}")
+}
+```
+
+```output
+15
+```
+
+A function with such a signature can be called only from a function with the
+same list. It has no dispatcher, so it cannot be used as a function value.
+<!-- /unreleased -->
+
 ## Working with lanes
 
 Build a vector with one argument per lane, or load a fixed array with
