@@ -424,6 +424,26 @@ static void types_collect(TypeReach *tr, const IronLIR_Module *module, const boo
             types_visit_iface(tr, tr->ifaces->map[i].key);
 }
 
+void iron_lir_keep_used_implementors(const IronLIR_Module *module, Iron_IfaceRegistry *ifaces) {
+    if (!module || !ifaces || !ifaces->map) return;
+    TypeReach tr = { NULL, NULL, ifaces };
+    sh_new_strdup(tr.names);
+    types_collect(&tr, module, NULL);
+    /* (An implementor found here was walked with its fields already: keeping
+     * it brings no other type into use, and one walk is enough.) */
+    for (ptrdiff_t i = 0; i < shlen(ifaces->map); i++) {
+        Iron_IfaceEntry *e = &ifaces->map[i].value;
+        for (int k = 0; k < e->impl_count; k++) {
+            Iron_IfaceImpl *impl = &e->impls[k];
+            if (impl->is_alive || !impl->type_name || shgeti(tr.names, impl->type_name) < 0) continue;
+            impl->is_alive = true;
+            e->alive_count++;
+        }
+    }
+    shfree(tr.names);
+    hmfree(tr.seen);
+}
+
 int iron_lir_prune_unused_types(IronLIR_Module *module, const Iron_IfaceRegistry *ifaces) {
     if (!module || module->type_decl_count == 0) return 0;
     TypeReach tr = { NULL, NULL, (Iron_IfaceRegistry *)ifaces };

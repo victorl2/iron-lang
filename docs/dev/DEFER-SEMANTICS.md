@@ -76,37 +76,16 @@ fresh load at exit, after all intervening mutations have been lowered. There is 
 capture/snapshot step. `tests/integration/v4/4.13-defer/defer_read_at_exit.iron`
 witnesses this (expected stdout `2`).
 
-## 4. DROP-05 residual (DOCUMENTED, NOT closed in Phase 32)
+## 4. An init that panics
 
-DROP-05 (partial-init cleanup: a panic mid-`init` destroys already-set fields in
-reverse-assignment order) is **NOT a defer problem** and is **not closed** in
-Phase 32. The residual is the **compound-literal init-inlining limitation**
-quoted verbatim from [DROP-LAYOUT.md](DROP-LAYOUT.md) §4:
-
-> Iron's compiler always inlines `init` method calls as compound literals
-> (`Multi(true)` → `(Iron_Multi){.first = true}`), making the `multi_init`
-> C function dead code. The `iron_init_cleanup_register` machinery is
-> correctly emitted in the LIR body of `*_init` functions but is not
-> exercised end-to-end by the current corpus.
-
-Because `init` is emitted as a C **compound literal** (not a real function call),
-the `iron_init_cleanup_register` calls in the `*_init` LIR body are **dead code**
-— the register path never executes, so a panic-mid-init has nothing on the TLS
-stack to run. The `IronInitCleanupEntry` register/run-and-clear runtime is
-complete and linked into every binary; only the call path is absent.
-
-The defer-generalization work touches function/block scope exit; it does **not**
-touch the inlined-init compound-literal path. Closing DROP-05 end-to-end requires
-a **separate** `emit_c.c` codegen change — emit `init` as a real function call
-for objects with droppable fields, so the `iron_init_cleanup_register` calls
-become live — INDEPENDENT of defer. Per the locked decision (CONTEXT.md GA2 +
-Deferred Ideas), the residual is **documented here and deferred to a follow-up**;
-it is not force-closed in this phase.
+A panic in the middle of an `init` drops the fields of `self` it has stored,
+the last one first. This is not a `defer`: it is the list described in
+[DROP-LAYOUT.md](DROP-LAYOUT.md) §4, and nothing of a deferred statement runs.
 
 ## Cross-References
 
 - [DROP-LAYOUT.md](DROP-LAYOUT.md) §4 — `IronInitCleanupEntry` TLS partial-init
-  pump + the compound-literal init-inlining limitation (the DROP-05 residual).
+  pump.
 - [RC-ELISION.md](RC-ELISION.md) — sibling design note (deferred/limited-behavior
   documentation precedent).
 - `src/hir/hir_to_lir.c` — `emit_scope_defers` (normal exit), `emit_defer_cleanup`
