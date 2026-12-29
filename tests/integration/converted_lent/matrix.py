@@ -8,7 +8,7 @@ holding such an object: #2391, #2420) or shares a list, a map, a set or a
 `Box` with the copy (#2384), as it does for a variable of the interface
 type. This matrix is the kinds of object by the places it is read from, the
 ways the call converts it, the ways the change is reached and the changes.
-One program per cell, built in the default mode and run under valgrind.
+One program per cell, built without the checker and run under valgrind.
 
     matrix.py IRONC WORKDIR [-j N] [--only SUBSTRING] [--stride N] [--part K/N]
               [--list]
@@ -942,7 +942,7 @@ def run_one(ironc, work, name, src, want):
     with open(path, 'w') as f:
         f.write(src)
     try:
-        b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True,
                            timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'the build timed out'

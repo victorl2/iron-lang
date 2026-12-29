@@ -86,6 +86,42 @@ object Greedy impl Hashable {
     }
 }
 
+// A constrained body sees the same operations for the built-in keys
+// and a declared implementation (#3351).
+func same[K: Hashable](a: K, b: K) -> Bool {
+    return a.equals(b) and a.hash() == b.hash()
+}
+
+test "built-in keys" {
+    assert(same(1, 1))
+    assert(not same(true, false))
+    assert(same(Key(1, 0), Key(1, 1)))
+    val text = "hello world".upper()
+    assert(same(text, "HELLO WORLD"))
+    assert(not same(text, "hello world"))
+    var keys = Set[String]()
+    assert(keys.add(text))
+    assert(not keys.add("HELLO WORLD"))
+    var ids = Map[Bool, Int]()
+    ids.put(true, 1)
+    assert(not ids.has(false))
+    Testing.check_hashable([1, 2, 1])
+    Testing.check_hashable([true, false, true])
+    Testing.check_hashable([text, "hello world", "HELLO WORLD"])
+    assert(Int8(-1).hash() == Int64(-1).hash())
+    assert(true.hash() == UInt8(1).hash())
+    assert("hello world".upper().hash() == text.hash())
+    assert(same(Int8(-1), Int8(-1)))
+    assert(same(Int16(-1), Int16(-1)))
+    assert(same(Int32(-1), Int32(-1)))
+    assert(same(Int64(-1), Int64(-1)))
+    assert(same(UInt(1), UInt(1)))
+    assert(same(UInt8(1), UInt8(1)))
+    assert(same(UInt16(1), UInt16(1)))
+    assert(same(UInt32(1), UInt32(1)))
+    assert(same(UInt64(1), UInt64(1)))
+}
+
 test "key passes" {
     Testing.check_hashable([Key(1, 0), Key(1, 1), Key(2, 0), Key(1, 2)])
 }

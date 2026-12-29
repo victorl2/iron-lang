@@ -10,7 +10,7 @@ Each case in cases/*.iron.in is written three ways:
 
 where `wipe` is a function of the case that assigns null to its `var`
 parameter. The three writings must get the same verdict (the codes of the
-errors and their lines; the warnings of a program that is accepted) from `ironc check` in the default mode, with
+errors and their lines; the warnings of a program that is accepted) from `ironc check` without the checker, with
 --borrow-check=on and with --borrow-check=strict: a rule that follows an
 assignment and not the take would accept a program with the take that it
 rejects with the assignment. The verdict of every case is also compared
@@ -19,7 +19,7 @@ with expected.txt, so that a case does not silently stop testing a rule.
 A difference that is known and explained is listed in differences.txt
 (case, mode, writing, verdict); anything else fails.
 
-A case that every writing accepts in the default mode is then built and
+A case that every writing accepts without the checker is then built and
 run in each: what it prints, or how it stops, must be the same too (mode
 `run` in the two files), and with valgrind on the PATH none may make a
 memory error. --no-run leaves that out, and so does a line
@@ -37,7 +37,7 @@ import tempfile
 
 VALGRIND = shutil.which('valgrind') is not None
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODES = [('default', []), ('on', ['--borrow-check=on']), ('strict', ['--borrow-check=strict'])]
+MODES = [('off', ['--borrow-check=off']), ('on', ['--borrow-check=on']), ('strict', ['--borrow-check=strict'])]
 WRITINGS = ['take', 'assign', 'call']
 W = re.compile(r'@W\((.*?)\)@')
 N = re.compile(r'@N\((.*?)\)@')
@@ -63,7 +63,7 @@ def write(text, writing):
 
 
 def verdict(ironc, path, flags):
-    p = subprocess.run([ironc, 'check'] + flags + [path], capture_output=True, text=True,
+    p = subprocess.run([ironc, 'check', '--borrow-check=off'] + flags + [path], capture_output=True, text=True,
                        timeout=120)
     found = set()
     code = None
@@ -86,7 +86,7 @@ def verdict(ironc, path, flags):
 
 def outcome(ironc, path, exe):
     """What the built program does: its output, or how it stops."""
-    b = subprocess.run([ironc, 'build', path, '-o', exe], capture_output=True, text=True,
+    b = subprocess.run([ironc, 'build', '--borrow-check=off', path, '-o', exe], capture_output=True, text=True,
                        timeout=300)
     if b.returncode != 0 or not os.path.exists(exe):
         return 'does not build'
@@ -180,7 +180,7 @@ def main():
                 p = os.path.join(out, writing, case + '.iron')
                 if write(text, writing) is None:
                     continue
-                if verdict(ironc, p, []) not in ('ok',) and not verdict(ironc, p, []).startswith('W'):
+                if verdict(ironc, p, ['--borrow-check=off']) not in ('ok',) and not verdict(ironc, p, ['--borrow-check=off']).startswith('W'):
                     got = {}
                     break
                 got[writing] = outcome(ironc, p, os.path.join(out, writing, case + '.bin'))

@@ -10,6 +10,10 @@ IRON="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 BIN="$(dirname "${IRON}")"
 IRONC="${BIN}/ironc"
 export PATH="${BIN}:${PATH}"
+# `broken` reads a freed object, so its library builds without the checker.
+# shellcheck source=tests/support/borrow_mode.sh
+. "$(dirname "$0")/../support/borrow_mode.sh"
+build_unchecked
 WORK="$(mktemp -d -t iron-stub-private-XXXXXX)"
 trap 'rm -rf "${WORK}"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -23,8 +27,44 @@ version = "0.1.0"
 type = "lib"
 TOML
 
+# A public signature may not expose a private type, even when nothing
+# instantiates the template or calls the function in this library (#1630).
+reject() {
+    cat > src/lib.iron <<'IRON'
+object Leaf { val n: Int }
+enum Shade { Dark, Light }
+interface Sink { func push() }
+object Slot[T] { val n: T }
+IRON
+    echo "$2" >> src/lib.iron
+    if iron build > build.log 2>&1; then fail "exported $2"; fi
+    grep -F "error[E0320]" build.log | grep -qF "private type '$1'" ||
+        { cat build.log; fail "no private signature diagnostic for $2"; }
+}
+reject Leaf 'pub func make() -> Leaf { return Leaf(1) }'
+reject Leaf 'pub func take(l: Leaf) -> Int { return l.n }'
+reject Leaf 'pub func through[T](f: func([Leaf]) -> T) -> T { return f([]) }'
+reject Shade 'pub object A { pub func paint(s: Shade) {} }'
+reject Sink 'pub object A { pub init(s: ?*Sink) {} }'
+reject Leaf 'pub object A[T] { val x: T pub func get() -> (T, Leaf) { return (self.x, Leaf(1)) } }'
+reject Slot 'pub interface Store { func get() -> Slot[Int] }'
+reject Sink 'pub func use[T: Sink](x: T) { x.push() }'
+reject Leaf 'pub object A { pub val x: Leaf }'
+reject Leaf 'pub enum Event { Got(Leaf), Idle }'
+reject Leaf 'pub val item: Leaf = Leaf(1)'
+reject Leaf 'pub var item: Leaf = Leaf(1)'
+reject Leaf 'pub val item = Leaf(1)'
+reject Leaf 'pub var items = [Leaf(1)]'
+reject Leaf 'pub object PublicSlot[T] { pub val item: T }
+pub val item = PublicSlot[Leaf](Leaf(1))'
+reject Shade 'pub val (first, other) = (1, Shade.Dark)'
+reject Leaf 'pub object A { pub init named(x: shared Leaf) {} }'
+reject Leaf 'pub object A {}
+pub patch object A { pub func use(l: Leaf) {} }'
+
 cat > src/lib.iron <<'IRON'
 object PrivateLeaf { val n: Int }
+pub func shadow[PrivateLeaf](x: PrivateLeaf) -> PrivateLeaf { return x }
 
 pub object Envelope {
     val link: ?*PrivateLeaf
@@ -76,17 +116,19 @@ pub object Holder {
 }
 
 pub enum Event {
-    Got(Wrapped),
+    Got(Envelope),
     Idle,
 }
 
-pub func make(n: Int) -> PrivateLeaf {
+func make(n: Int) -> PrivateLeaf {
     return PrivateLeaf(n)
 }
 
-pub func take(l: PrivateLeaf) -> Int {
+func take(l: PrivateLeaf) -> Int {
     return l.n
 }
+
+pub func round_trip(n: Int) -> Int { return take(make(n)) }
 
 -- A private type named only in the body of a public generic function.
 pub func tally[T](x: T) -> Int {
@@ -113,8 +155,9 @@ object Res {
     }
 }
 
-pub func res() -> Res {
-    return Res(1)
+pub object Resource {
+    val inner: Res
+    pub init() { self.inner = Res(1) }
 }
 IRON
 STUB=target/envl.iron-stub
@@ -172,12 +215,11 @@ func main() {
     println("made")
 }
 IRON
-# A private value held by inference and given back; a public generic
+# A private value stays inside the library. A public generic
 # function whose body, instantiated here, builds a private type.
 cat > roundtrip.iron <<'IRON'
 func main() {
-    val l = make(3)
-    println("{take(l)} {tally(1)}")
+    println("{round_trip(3)} {tally(1)}")
 }
 IRON
 # Every shape that names a private type, checked only: a library object
@@ -244,14 +286,17 @@ IRON
 # stub (#1595, the owner's question).
 cat > annotated.iron <<'IRON'
 func main() {
-    val l: PrivateLeaf = make(3)
-    println("{take(l)}")
+    val l: ?*PrivateLeaf = null
+    println("1")
 }
 IRON
 expect() {   # $1: app, $2: expected `codes` output (empty: accepted)
     for how in pack vendor; do
         if [ "${how}" = pack ]; then pack lib/target/envl.iron-stub "$1.iron"; else vendor "$1.iron"; fi
         out="$(check)"
+        if [ "$2" = "      1 error[E0320]" ] && [ "${how}" = pack ]; then
+            grep -qF "use the library's public" <<< "${out}" || { echo "${out}"; fail "wrong help for $1"; }
+        fi
         got="$(codes <<< "${out}")"
         [ "${got}" = "$2" ] || { echo "${out}"; fail "$1 (${how}): want \`$2\`, got \`${got}\`"; }
     done
@@ -270,13 +315,13 @@ out="$(check)"; grep -qF '`envl.iron-stub` already declares' <<< "${out}" || { e
 # Strict mode: the stamp above the private type is read.
 cat > strict_res.iron <<'IRON'
 func main() {
-    val r = res()
+    val r = Resource()
     println("1")
 }
 IRON
 pack lib/target/envl.iron-stub strict_res.iron
 out="$(check --borrow-check=strict)" && { echo "${out}"; fail "strict: a private type whose drop reaches unverified code is accepted"; }
-grep -qF 'error[E0381]: the compiler runs `Res.drop` of a library type for a value used here, and it can reach code that is not verified' <<< "${out}" ||
+grep -qF 'error[E0381]: the compiler runs `Resource.drop` of a library type for a value used here, and it can reach code that is not verified' <<< "${out}" ||
     { echo "${out}"; fail "strict: no E0381 for Res.drop"; }
 out="$(check --borrow-check=on)" || { echo "${out}"; fail "on: rejected"; }
 
