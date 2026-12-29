@@ -375,9 +375,8 @@ static ws_BlockSet *ws_reachable(IronLIR_Func *fn, IronLIR_BlockId from, IronLIR
 
 /* An instruction both functions need: a copy with arrays of its own, since
  * each function frees its instructions'. */
-static IronLIR_Instr *ws_copy_instr(Iron_Arena *arena, const IronLIR_Instr *in) {
-    IronLIR_Instr *copy = ARENA_ALLOC(arena, IronLIR_Instr);
-    if (!copy) iron_oom_abort("web_main_loop_split.c:ws_copy_instr");
+static IronLIR_Instr *ws_copy_instr(IronLIR_Func *to, const IronLIR_Instr *in) {
+    IronLIR_Instr *copy = iron_lir_instr_new(to);
     memcpy(copy, in, sizeof(*in));
 #define WS_OWN(array) do { \
         copy->array = NULL; \
@@ -391,6 +390,7 @@ static IronLIR_Instr *ws_copy_instr(Iron_Arena *arena, const IronLIR_Instr *in) 
     case IRON_LIR_INTERP_STRING: WS_OWN(interp_string.parts); break;
     case IRON_LIR_MAKE_CLOSURE:  WS_OWN(make_closure.captures); break;
     case IRON_LIR_PARALLEL_FOR:  WS_OWN(parallel_for.captures); break;
+    case IRON_LIR_SPAWN:         WS_OWN(spawn.captures); break;
     case IRON_LIR_PHI:           WS_OWN(phi.values); WS_OWN(phi.pred_blocks); break;
     default: break;
     }
@@ -473,10 +473,8 @@ static IronLIR_Instr *ws_value_slot(IronLIR_Module *module, IronLIR_Func *fn,
  * the number `id`: every reader of the value finds it there. */
 static void ws_reload(IronLIR_Func *frame, IronLIR_Block *start, const IronLIR_Instr *slot,
                       IronLIR_ValueId id, Iron_Type *type, Iron_Span span) {
-    IronLIR_Instr *twin = ws_copy_instr(frame->arena, slot);
-    IronLIR_Instr *load = ARENA_ALLOC(frame->arena, IronLIR_Instr);
-    if (!load) iron_oom_abort("web_main_loop_split.c:ws_reload");
-    memset(load, 0, sizeof(*load));
+    IronLIR_Instr *twin = ws_copy_instr(frame, slot);
+    IronLIR_Instr *load = iron_lir_instr_new(frame);
     load->kind     = IRON_LIR_LOAD;
     load->id       = id;
     load->type     = type;
@@ -668,6 +666,7 @@ static void ws_split(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_BlockId h
     frame->blocks        = NULL;
     frame->block_count   = 0;
     frame->value_table   = fresh.value_table;
+    frame->all_instrs    = fresh.all_instrs;   /* (`main` frees those it made, also in a block dealt here) */
     frame->value_names   = NULL;
     frame->val_scopes    = NULL;
     frame->flat_scopes   = NULL;
@@ -693,7 +692,7 @@ static void ws_split(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_BlockId h
             copy->id    = blk->id;
             copy->label = blk->label;
             for (int ii = 0; ii < blk->instr_count; ii++)
-                arrput(copy->instrs, ws_copy_instr(module->arena, blk->instrs[ii]));
+                arrput(copy->instrs, ws_copy_instr(frame, blk->instrs[ii]));
             copy->instr_count = blk->instr_count;
             arrput(frame->blocks, copy);
         } else if (second) {
@@ -726,11 +725,11 @@ static void ws_split(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_BlockId h
              * round has its own.) */
             if (hmgeti(used_before, v) >= 0 && !def->alloca.global_name)
                 ws_make_static(module, def, &statics);
-            IronLIR_Instr *copy = ws_copy_instr(module->arena, def);
+            IronLIR_Instr *copy = ws_copy_instr(frame, def);
             frame->value_table[v] = copy;
             ws_insert(start, 0, copy);
         } else if (ws_is_constant(def)) {
-            IronLIR_Instr *copy = ws_copy_instr(module->arena, def);
+            IronLIR_Instr *copy = ws_copy_instr(frame, def);
             frame->value_table[v] = copy;
             ws_insert(start, start->instr_count, copy);
         } else if (def->type && def->type->kind != IRON_TYPE_VOID) {
