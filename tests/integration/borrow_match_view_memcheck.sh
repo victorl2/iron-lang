@@ -5,14 +5,15 @@
 #       default mode, with --borrow-check=on and with strict. What the same
 #       program does when it is built without the rule:
 #     the others            carry no hint: an error on every build. The
-#       generated code holds the subject for the arm, whether other code can
-#       reach it (a field of the receiver or of a handle, a global, a `var`
-#       parameter, a variable a closure shares, #1994) or only this function
-#       can (a local, a part of one, #3429): built with --no-borrow-check
-#       the release of the replaced subject waits for the end of the arm,
-#       and the program runs to its end without a memory error or a leak.
-#       A change of the list the subject is an element of stops the program
-#       at the pin of the list.
+#       subject is a place other code can reach (a field of the receiver or
+#       of a handle, a global, a `var` parameter, a variable a closure
+#       shares, #1994) or one that only this function can (a local, a part
+#       of one, #3429). A change of the list the subject is an element of
+#       stops the program at the pin of the list. In every other program
+#       the generated code holds the subject for the arm: built
+#       with --no-borrow-check the release of the replaced subject waits
+#       for the end of the arm, and the program runs to its end without a
+#       memory error or a leak.
 #     match_view_pinned_*   carry //iron:borrow. Without it the default mode
 #       accepts them, and the program stops at the pin of the list the
 #       subject is an element of.
@@ -100,7 +101,7 @@ done
 # since then, and its fixture, view_of_payload_subject_replaced, is E0370.)
 [ "${always}" -ge 23 ] || fail "only ${always} fixtures that are errors on every build"
 [ "${pinned}" -ge 6 ] || fail "only ${pinned} fixtures stopped by a pin"
-[ "${kept}" -ge 23 ] || fail "only ${kept} fixtures whose subject is held"
+[ "${kept}" -ge 9 ] || fail "only ${kept} fixtures whose subject is held"
 [ "${may}" -ge 2 ] || fail "only ${may} fixtures of the default mode's limit"
 
 accepted=0
@@ -156,6 +157,8 @@ for f in "${TESTS}"/integration/match_held_unchecked/*.iron; do
     unchecked=$((unchecked + 1))
 done
 [ "${unchecked}" -ge 1 ] || fail "no fixture of a build without the checker found"
+# Subjects that only the function can reach are held as well (#3429).
+[ "${kept}" -ge 23 ] || fail "only ${kept} fixtures whose subject is held, private ones among them"
 
 private="${TESTS}/integration/match_held_private.iron"
 (cd "${work}" && cp "${private}" private.iron && "${IRONC}" build --emit-c private.iron > private.log 2>&1) ||
@@ -179,5 +182,6 @@ for flags in "" "--release"; do
     diff -q "${work}/quiet.out" "${quiet%.iron}.expected" > /dev/null ||
         fail "wrong output: ${quiet} ${flags}"
 done
+echo "${unchecked} programs the checker refuses run clean without it in five modes"
 
-echo "borrow_match_view_memcheck OK (${always} errors on every build, ${kept} of them held at run time, ${pinned} stopped by a pin, ${may} only with the checker and held, ${accepted} accepted, ${held} held shapes of a default build and ${unchecked} without the checker run clean)"
+echo "borrow_match_view_memcheck OK (${always} errors on every build, ${kept} of them held at run time, ${pinned} stopped by a pin, ${may} only with the checker and held, ${accepted} accepted, ${held} held shapes of a default build run clean)"
