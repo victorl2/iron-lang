@@ -1,12 +1,14 @@
 /* User generics by monomorphisation. See generics.h. */
 
 #include "analyzer/generics.h"
+#include "analyzer/check_reuse.h"
 #include "analyzer/stdlib_reach.h"
 #include "analyzer/method_index.h"
 #include "analyzer/resolve.h"
 #include "analyzer/capture.h"
 #include "hir/stdlib_origin.h"
 #include "lexer/lexer.h"
+#include "parser/decl_text.h"
 #include "parser/parser.h"
 #include "parser/printer.h"
 #include "util/strbuf.h"
@@ -536,6 +538,20 @@ bool iron_generics_library_implementor(const Iron_ObjectDecl *od, const char *if
 
 static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena,
                            Iron_DiagList *diags) {
+    /* An interface's tag set and an inferred global can require a concrete
+     * object in the stub. Reuse only an instance from this very stub: a
+     * user declaration with the same mangled name is still a duplicate. */
+    if (gi->decl->kind == IRON_NODE_OBJECT_DECL &&
+        iron_origin_is_library_stub(gi->decl->span.filename)) {
+        for (int i = 0; i < program->decl_count; i++) {
+            Iron_Node *d = program->decls[i];
+            if (!d || d->kind != IRON_NODE_OBJECT_DECL) continue;
+            Iron_ObjectDecl *o = (Iron_ObjectDecl *)d;
+            if (o->is_generic_instance && !o->is_patch && o->name && o->span.filename &&
+                !strcmp(o->span.filename, gi->decl->span.filename) && !strcmp(o->name, gi->mangled))
+                return 0;
+        }
+    }
     /* Print the template (for an object, together with its methods and
      * patches, which the printer folds back into the object body). */
     Iron_Program tmp;
@@ -613,13 +629,29 @@ static int materialize_one(Iron_Program *program, GenInst *gi, Iron_Arena *arena
                                             arena, diags);
     parser.quiet_hints = true;  /* reported on the original */
     parser.generic_instance = true;
+    parser.want_text = program->texts != NULL;
     Iron_Node *ast = iron_parse(&parser);
     arrfree(tokens);
     if (!ast || ast->kind != IRON_NODE_PROGRAM) return 0;
     Iron_Program *sub = (Iron_Program *)ast;
+    if (sub->texts) {
+        const char *of = gi->decl->kind == IRON_NODE_OBJECT_DECL ? ((Iron_ObjectDecl *)gi->decl)->name
+                       : gi->decl->kind == IRON_NODE_METHOD_DECL
+                             ? ((Iron_MethodDecl *)gi->decl)->method_name
+                       : gi->decl->kind == IRON_NODE_FUNC_DECL ? ((Iron_FuncDecl *)gi->decl)->name
+                       : gi->decl->kind == IRON_NODE_ENUM_DECL ? ((Iron_EnumDecl *)gi->decl)->name
+                                                               : NULL;
+        for (Iron_DeclText *x = sub->texts; of && x; x = x->next)
+            x->of = iron_name_hash(of, strlen(of));
+        program->last_text->next = sub->texts;
+        program->last_text = sub->last_text;
+    }
     for (int i = 0; i < sub->decl_count; i++) {
         Iron_Node *d = sub->decls[i];
         if (!d) continue;
+        if (d->kind == IRON_NODE_OBJECT_DECL) ((Iron_ObjectDecl *)d)->is_generic_instance = true;
+        if (d->kind == IRON_NODE_FUNC_DECL) ((Iron_FuncDecl *)d)->is_generic_instance = true;
+        if (d->kind == IRON_NODE_METHOD_DECL) ((Iron_MethodDecl *)d)->is_generic_instance = true;
         Iron_Node *t = template_of(program, gi, d);
         if (t) copy_spans(d, t);
         else set_spans(d, gi->decl->span);
@@ -756,5 +788,7 @@ void iron_generics_check_values(Iron_Program *program, Iron_Arena *arena, Iron_D
     if (!program || !diags) return;
     GenericValueWalk w = { arena, diags, NULL };
     Iron_Visitor v = { .ctx = &w, .visit_node = generic_value_visit, .post_visit = NULL };
-    for (int i = 0; i < program->decl_count; i++) iron_ast_walk(program->decls[i], &v);
+    for (int i = 0; i < program->decl_count; i++)
+        if (!iron_check_reuse_skip(program->decls[i], diags)) iron_ast_walk(program->decls[i], &v);
+    (void)iron_check_reuse_skip(NULL, diags);
 }

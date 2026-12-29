@@ -1,0 +1,71 @@
+-- An enum that holds two of itself, in a program with a task, a parallel
+-- loop or a closure: the check walked every path through the type and did
+-- not end (#2303).
+enum Tree {
+    Empty,
+    Node(Tree, Tree),
+}
+
+enum Pair[T] {
+    End,
+    Both(T, Pair[T], Pair[T]),
+}
+
+object Held {
+    var tree: Tree
+    var more: [Pair[String]]
+    init(tree: Tree) {
+        self.tree = tree
+        self.more = []
+    }
+}
+
+func build(depth: Int) -> Tree {
+    if depth == 0 { return Tree.Empty }
+    return Tree.Node(build(depth - 1), build(depth - 1))
+}
+
+func nodes(t: Tree) -> Int {
+    match t {
+        Tree.Empty -> return 0
+        Tree.Node(l, r) -> return 1 + nodes(l) + nodes(r)
+    }
+    return 0
+}
+
+func ends(p: Pair[String]) -> Int {
+    match p {
+        Pair.End -> return 1
+        Pair.Both(name, l, r) -> return ends(l) + ends(r)
+    }
+    return 0
+}
+
+func nodes_after(t: Tree, var names: [String]) -> Int {
+    names = []
+    return nodes(t)
+}
+
+func held_nodes(held: Held) -> Int {
+    return nodes(held.tree) + held.more.len()
+}
+
+func main() {
+    var names = ["a", "b"]
+    val task = spawn("count") { return nodes_after(build(3), names) }
+    val counted = await task
+    println("{counted}")
+
+    var out = [0, 0, 0, 0]
+    for i in range(4) parallel {
+        val held = Held(build(2))
+        val pair = Pair.Both("x", Pair.End, Pair.Both("y", Pair.End, Pair.End))
+        out[i] = held_nodes(held) + ends(pair) + i
+    }
+    println("{out[0]} {out[3]}")
+
+    var last = Tree.Empty
+    val put = func() { last = build(1) }
+    put()
+    println("{nodes(last)}")
+}
