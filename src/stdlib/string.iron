@@ -33,31 +33,20 @@ patch object String {
     readonly func char_at(i: Int) -> String {}
     -- The text as a number (manual 9.2). Whitespace around the number is
     -- skipped; anything else that is not entirely a number is an error
-    -- that says why; to_int_or and to_float_or give `default` instead.
+    -- that says why; to_int_or gives `default` instead. The same
+    -- two for a Float are in float_text.iron.
     readonly func to_int() -> Result[Int, ParseError] {
         val value = self._parse_int()
         val status = String._parse_status()
         if status == 0 { return Result.Ok(value) }
         return Result.Err(__parse_error(status))
     }
-    readonly func to_float() -> Result[Float, ParseError] {
-        -- NaN when the text is not a number, or is "NaN": only then does
-        -- it matter why, and it is read once more to know.
-        val number = self.to_float_or(0.0 / 0.0)
-        if number == number { return Result.Ok(number) }
-        val value = self._parse_float()
-        val status = String._parse_status()
-        if status == 0 { return Result.Ok(value) }
-        return Result.Err(__parse_error(status))
-    }
     readonly func to_int_or(default: Int) -> Int {}
-    readonly func to_float_or(default: Float) -> Float {}
     -- The runtime's parsers: the value (0 on failure), and for the last
     -- one this thread ran, 0 for a number, 1 for no text, 2 for a value
     -- out of range, 3 + p for a character at position p that is not part
     -- of a number.
     readonly func _parse_int() -> Int {}
-    readonly func _parse_float() -> Float {}
     static func _parse_status() -> Int {}
     readonly func join(parts: [String]) -> String {}
     -- The text `n` times; a negative count is a panic.
@@ -91,7 +80,7 @@ patch object String {
     readonly func release() {}
 }
 
--- Why a text is not a number: what to_int() and to_float() report.
+-- Why a text is not a number: what reading it as an Int or a Float reports.
 enum ParseError {
     -- No text, or only whitespace.
     Empty,

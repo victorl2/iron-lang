@@ -579,20 +579,53 @@ def _fields(t):
         return []
 
 
+def _is_tagless(t):
+    """An enum such as Tree { Empty, Node(Tree, Tree) }, which has no tag:
+    struct { <X>_data_t data; <X>_Tag tags[0]; }. Its first payload of the
+    enum itself is a pointer that is null in the variant without payload;
+    `tags` holds nothing and names the variants."""
+    f = _fields(t)
+    return (t.code == gdb.TYPE_CODE_STRUCT and len(f) == 2 and f[0].name == "data" and
+            f[1].name == "tags" and str(f[0].type).endswith("_data_t"))
+
+
+def _tagless_variant(val):
+    """The variant's C name."""
+    t = val.type.strip_typedefs()
+    data = val["data"]
+    full = _fields(data.type.strip_typedefs())[0].name
+    payload = data[full]
+    for f in _fields(payload.type.strip_typedefs()):
+        ft = f.type.strip_typedefs()
+        if ft.code == gdb.TYPE_CODE_PTR and ft.target().strip_typedefs() == t:
+            if int(payload[f.name]) != 0:
+                return full
+            break
+    for n in [f.name for f in _fields(t)[1].type.target().strip_typedefs().fields()]:
+        i = n.find("_TAG_")
+        if i >= 0 and n[i + 5:] != full:
+            return n[i + 5:]
+    return "?"
+
+
 def _is_tagged(t):
     """An enum with payloads or an interface value:
-    struct { <X>_Tag tag; <X>_data_t data; }."""
+    struct { <X>_Tag tag; <X>_data_t data; }, or an enum without a tag."""
     f = _fields(t)
-    return (t.code == gdb.TYPE_CODE_STRUCT and len(f) == 2 and f[0].name == "tag" and
-            f[1].name == "data" and str(f[0].type).endswith("_Tag"))
+    return _is_tagless(t) or (
+        t.code == gdb.TYPE_CODE_STRUCT and len(f) == 2 and f[0].name == "tag" and
+        f[1].name == "data" and str(f[0].type).endswith("_Tag"))
 
 
 class TaggedPrinter:
     def __init__(self, val):
         self.val = val
-        tag = str(val["tag"])
-        i = tag.find("_TAG_")
-        raw_variant = tag[i + 5:] if i >= 0 else tag
+        if _is_tagless(val.type.strip_typedefs()):
+            raw_variant = _tagless_variant(val)
+        else:
+            tag = str(val["tag"])
+            i = tag.find("_TAG_")
+            raw_variant = tag[i + 5:] if i >= 0 else tag
         self.variant = _iron_name(raw_variant)
         data = val["data"]
         names = [f.name for f in _fields(data.type.strip_typedefs())]

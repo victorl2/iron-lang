@@ -481,9 +481,11 @@ static Iron_Node *global_decl_init(Iron_Node *decl) {
 }
 
 static bool g_lower_archive = false;
+static char g_archive_word[256];
 
-void iron_hir_lower_set_archive(bool on) {
-    g_lower_archive = on;
+void iron_hir_lower_set_archive(const char *package) {
+    g_lower_archive = package != NULL;
+    iron_origin_package_word(package, g_archive_word, sizeof(g_archive_word));
 }
 
 /* Whether a global of the program is defined even when nothing reads it:
@@ -876,21 +878,26 @@ static bool user_func_name_reserved(const char *n, NameSet *methods, NameSet *us
     return users && shgeti(users, n) >= 0;
 }
 
-static bool user_func_renamable(Iron_FuncDecl *fd) {
-    if (!fd->name || fd->is_extern || fd->is_test || strcmp(fd->name, "main") == 0)
-        return false;
-    /* Runtime stubs keep their names: they are C functions of that name.
-     * (A standard library function written in Iron, or an instance of a
-     * generic one, is renamed like a user function.) */
-    if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
-        ((Iron_Block *)fd->body)->stmt_count == 0 &&
-        iron_stdlib_origin_is_stub_file(fd->span.filename))
-        return false;
-    return true;
+/* A free function in an archive needs the same name when lowered from
+ * the stub, regardless of the methods in either build (#1624). Public
+ * names share the program's namespace. Private ones belong to a package
+ * (#1719), including those a generic body in its stub calls. The length
+ * separates the package word from the function even at an underscore.
+ * No source identifier or method name starts with @. */
+static const char *archive_func_name(IronHIR_LowerCtx *ctx, Iron_FuncDecl *fd,
+                                     const char *word) {
+    size_t len = strlen(word);
+    size_t cap = strlen(fd->name) + len + 32;
+    char *name = iron_arena_alloc(ctx->module->arena, cap, 1);
+    if (!name) iron_oom_abort("hir_lower.c:archive_func_name");
+    if (fd->is_pub) snprintf(name, cap, "@lib_%s", fd->name);
+    else snprintf(name, cap, "@lib%zu_%s_%s", len, word, fd->name);
+    return name;
 }
 
 static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
     NameSet *methods = NULL, *users = NULL;
+    struct { char *key; const char *value; } *packages = NULL;
     sh_new_strdup(methods);   /* keys are copied: method names are built in a buffer */
     sh_new_strdup(users);
     sh_new_strdup(ctx->func_renames_by_name);
@@ -904,14 +911,41 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             method_hir_name(mn, sizeof(mn), md->type_name, md->method_name);
             shput(methods, mn, 1);
         } else if (d->kind == IRON_NODE_FUNC_DECL && ((Iron_FuncDecl *)d)->name) {
-            shput(users, ((Iron_FuncDecl *)d)->name, 1);
+            const char *name = ((Iron_FuncDecl *)d)->name;
+            shput(users, name, 1);
+            /* A packed stub may have been renamed. Its initialization
+             * carries the archive's package word, independent of its path. */
+            if (iron_origin_is_stub_library_init(d->span.filename, name))
+                shput(packages, (char *)d->span.filename, name + sizeof(IRON_STUB_LIBRARY_INIT) - 1);
         }
     }
     for (int i = 0; i < ctx->program->decl_count; i++) {
         Iron_Node *d = ctx->program->decls[i];
         if (!d || d->kind != IRON_NODE_FUNC_DECL) continue;
         Iron_FuncDecl *fd = (Iron_FuncDecl *)d;
-        if (!user_func_renamable(fd) || !user_func_name_reserved(fd->name, methods, NULL))
+        if (!fd->name || fd->is_extern || fd->is_test || strcmp(fd->name, "main") == 0)
+            continue;
+        const char *word = NULL;
+        if (packages && iron_origin_is_library_stub(fd->span.filename)) {
+            /* A generic body instantiated here belongs to this build. */
+            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                ((Iron_Block *)fd->body)->stmt_count == 0)
+                word = shget(packages, fd->span.filename);
+        } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
+            word = g_archive_word;
+        }
+        if (word) {
+            const char *name = archive_func_name(ctx, fd, word);
+            hmput(ctx->func_renames, d, name);
+            shput(ctx->func_renames_by_name, fd->name, name);
+            continue;
+        }
+        /* Empty stubs of the runtime keep their C names. */
+        if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            ((Iron_Block *)fd->body)->stmt_count == 0 &&
+            iron_stdlib_origin_is_stub_file(fd->span.filename))
+            continue;
+        if (!user_func_name_reserved(fd->name, methods, NULL))
             continue;
         /* `u` prefixes until the name is free: lower case, so it is no
          * type's, and checked against every method and function name. */
@@ -931,6 +965,7 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
     }
     shfree(methods);
     shfree(users);
+    shfree(packages);
 }
 
 /* The HIR name of user function `fd`. */
@@ -2973,7 +3008,10 @@ static IronHIR_Expr *make_func_value(IronHIR_LowerCtx *ctx, const char *name,
     size_t nlen = strlen(name) + 9;
     char *thunk = (char *)iron_arena_alloc(mod->arena, nlen, 1);
     if (!thunk) iron_oom_abort("hir_lower.c:make_func_value name");
-    snprintf(thunk, nlen, "__fnref_%s", name);
+    /* Thunk names go into C verbatim. Give an archive reference its
+     * own prefix instead of copying the @ or aliasing a local thunk. */
+    if (name[0] == '@') snprintf(thunk, nlen, "__libref_%s", name + 1);
+    else snprintf(thunk, nlen, "__fnref_%s", name);
     int n = target->param_count;
     IronHIR_Param *params = (IronHIR_Param *)iron_arena_alloc(
         mod->arena, (size_t)(n + 1) * sizeof(IronHIR_Param), _Alignof(IronHIR_Param));
@@ -4689,6 +4727,7 @@ static void lower_method_body_hir(IronHIR_LowerCtx *ctx, Iron_MethodDecl *md) {
      * already guaranteed every field was written on every exit path before
      * this point, so reading `self` here is safe. */
     if (md->is_init) fn->is_init = true;
+    if (md->is_drop) fn->is_drop = true;
     if (md->is_init && fn->param_count > 0 &&
         fn->params[0].name && strcmp(fn->params[0].name, "self") == 0) {
         /* On the closing `}` (a debugger steps there after the last
