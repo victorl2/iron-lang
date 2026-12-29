@@ -503,7 +503,12 @@ integer converts to a narrower integer type with `n.to_int32()` (and
 `to_int8`, `to_uint8`, ... for every integer type), a
 `Result[Int32, RangeError]` with `enum RangeError { TooSmall, TooLarge }`,
 or with `n.to_int32_or(default)`; plain `Int32(n)` is for a value known to
-fit and warns (`W0601`) otherwise. A `Float`
+fit and warns (`W0601`) otherwise. <!-- unreleased -->Integer `+`, `-`, `*` and negation wrap in
+an ordinary build and stop the program (`iron: integer overflow`, with the
+line) in a build that checks: `--check-overflow`, `check_overflow = "on"`
+under `[build]` in `iron.toml`, or `--debug`. Arithmetic that wraps on
+purpose, as in a hash, is written `a.wrapping_add(b)`, `wrapping_sub`,
+`wrapping_mul` or `wrapping_neg()`, which wrap in every build. <!-- /unreleased -->A `Float`
 prints as the shortest decimal that reads back (`100`, `0.1`, `-0`, `inf`,
 `-inf`, `NaN`) and `to_float()` reads every one of those back, so test
 `x.is_finite()` (or `x.is_nan()`) on a number read from text before a range
@@ -684,6 +689,33 @@ its task cannot finish there: do not hold `val g = m.lock()` declared before
 the handle of a task that locks `m` (declare the handle first), and do not
 return before the `send` the task waits for.
 
+A receiver that does not know how many items come reads with `ch.next()`, a
+`T?` that is `null` once the channel was closed with `ch.close()` and is empty.
+Close it when nobody sends any more: `send` on a closed channel stops the
+program, and so does `recv` when no item is left.
+
+```iron
+func main() {
+    val lines = Channel[String](2)
+    val reader = spawn("reader") {
+        var n = 0
+        while true {
+            val line = lines.next()
+            if line == null { break }
+            n += line.len()
+        }
+        return n
+    }
+    for word in ["one", "two", "three"] { lines.send(word) }
+    lines.close()
+    println("{await reader}")
+}
+```
+
+```output
+11
+```
+
 To stop tasks, start them in a `TaskGroup` (no import). Stopping is a request:
 the task sees it in `Tasks.cancelled()` and returns by itself. Every call below
 waits for its tasks and gives their own answers, an `Ok` that came late too. The
@@ -715,7 +747,8 @@ true
 ```
 
 `g.race(tasks)` gives every answer, the first task to finish at index 0. In a task
-that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`,
+that was asked: `Time.sleep` returns early, `ch.recv_or_stop()` gives `null`
+(as at the end of a closed channel),
 `ch.send_or_stop(v)` gives `false` instead of waiting for room, and network and
 MySQL calls give `Err(NetError.Cancelled(..))`, `HttpError.Cancelled(phase, status)`,
 `WebSocketError.Cancelled(usable)` or `MysqlError.Cancelled(not_delivered)`. A
@@ -732,7 +765,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 
 | Import | Object | Contents |
 |---|---|---|
-| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr` |
+| `io` | `IO` | files and directories (`read_file`, `read_file_max`, `read_range(path, offset, max_bytes)` for one piece of a file of any size, `read_lines`, `write_file`, `append_file`, `copy_file`, `move_file`, <!-- unreleased -->`replace_file(path, content)` (a durable, atomic replacement for checkpoints: `Ok(ReplaceSync.Complete)`, `Ok(ReplaceSync.ContentsOnly)` where a directory cannot be synced, `Err(ReplaceError.NotReplaced(e))` with the old file intact, `Err(ReplaceError.Uncertain(e))` after the replacement), <!-- /unreleased -->`file_info`, `create_dir`, `delete_file`, `list_files`), each returning a `Result` with an `IOError`; `read_line` (null at the end of input), `write_stdout` / `write_stderr`<!-- unreleased -->; `MappedFile.open(path)` gives a `shared MappedFile` whose `bytes()` lends the whole file without a copy (`len`, `check`, `close`, `read_in_order`, `preload(from, to)`, `unload(from, to)`): another program that writes the file can change the bytes, which `close()` reports as `IOError.Changed`, and one that cuts it stops the reader; `MappedFile.snapshot(path)` maps a clone nobody else can reach (APFS, btrfs, XFS; else `IOError.Unsupported`)<!-- /unreleased --> |
 | `math` | `Math` | `sqrt`, `sin`, `pow`, `floor`, `random`, `PI`, ...<!-- unreleased -->; `Math.select_kth(xs.view_mut(), k)` gives the element a sort would put at index `k` (0 for the smallest), in place and without a full sort: it reorders the view, and `k` out of range panics. Sums in a stated order: `Math.sum(xs)` and `Math.dot(a, b)` from the left; `Math.parallel_sum(xs, pool)` and `Math.parallel_dot(a, b, pool)` in fixed parts, the same bits with any number of threads (not the bits of `sum` and `dot`). `Math.cholesky_solve(a, b)`, `a` row after row, is a `Result[[Float], CholeskyError]` (`Dimensions(entries, n)`, `Pivot(row, value)`). `RandomStream.v1(seed, trial, replication)`: a stream that is the same whichever task makes it (example below)<!-- /unreleased --> |
 | `time` | `Time` | `now`, `unix_ms` (wall clock), `now_ms` and `now_ns` (monotonic), `sleep`, <!-- unreleased -->`sleep_ns`, <!-- /unreleased -->timers |
 | `atomic` | `AtomicInt`, `AtomicBool` | lock-free counters and flags shared by tasks (`add`, `get`, `set`, `swap`, `compare_and_set`) |
@@ -747,7 +780,7 @@ capitalized module object: `import io` then `IO.read_file(path)`,
 | <!-- unreleased -->`compress` | `Zstd`, `Gzip`, `Zlib`, `Lz4` | compression in the formats of the reference tools, the same members on each: `Zstd.compress(data, level)` and `Zstd.decompress(data)` on whole buffers (binary data is a `String`); `Zstd.open(path)` gives a `shared CompressReader` that decodes a file piece by piece (`read(max_bytes)`, `""` at the end; `read_line()`, `null` after the last line), `Zstd.create(path, level)` a `shared CompressWriter` (`write(data)`, then `finish()`, without which the archive is incomplete); `reader(file)` and `writer(file, level)` work on an open `FileHandle`. Every failure is a `Result` with a `CompressError` (`Truncated`, `Corrupt`, `BadChecksum`, `NotThisFormat`, `Unsupported(text)`, `TooLarge(limit)`, `OutOfMemory`, `Io(IOError)`); `Compress.describe(e)` gives its text. Levels: zstd 1 to 22, gzip and zlib 1 to 9, lz4 1 to 12. `Zlib` reads exactly one zlib stream (RFC 1950): bytes after it are `Corrupt`. `Lz4` also works without a `String` or a copy, from a `Bytes` into a `ViewMut[UInt8]` of the program: `Lz4.compress_block(data, out)` and `Lz4.decompress_block(data, out)` for a bare block, `Lz4.compress_frame(data, out)` and `Lz4.decompress_frame(data, out)` for a frame, each `Result[Int, CompressError]` with the number of bytes written; `Lz4.block_bound(length)` and `Lz4.frame_bound(length)` are the lengths of `out` that are always enough, and `TooLarge(out.len())` says that `out` is too short. The format is always named by the program: nothing is detected from a file's name or content. Not available for the web target<!-- /unreleased --> |
 | <!-- unreleased -->`binary` | `Binary` | the numbers of a binary record: `Binary.read_u32_le(bytes, offset)` gives a `Result` with a `BinaryError` (`Truncated(offset, required, remaining)`, `NegativeOffset(offset, required)`), never a padded number; `Binary.write_u32_le(out, value)` appends the exact bits to a `StringBuilder`; the same for `i16`, `u16`, `i32`, `u32`, `i64` (`Int`), `u64`, `f32`, `f64` (`Float`), each with `_le` and `_be`. `bytes` is lent a `String`, a `[UInt8]` or a slice<!-- /unreleased --> |
 | `json` | `Json` | JSON values, `parse`, `to_string`, `JsonWriter`, `JsonReader`<!-- unreleased -->: `JsonReader.parse(text)` checks the whole text first (the default); `JsonReader.stream(text)` gives values before the rest is checked, and `finish()` has to be called and its `Result` used on every way out (`E0315`, `E0316`); `key_bytes()` and `string_bytes()` lend text until the next step<!-- /unreleased --> |
-| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
+| <!-- unreleased -->`regex` | `Regex` | regular expressions in linear time (an engine in safe Iron; no backreferences, no look-around), the first match the pattern prefers as in Perl: `Regex.compile(pattern)` for UTF-8 text and `Regex.compile_bytes(pattern)` for bytes, each a `Result` with a `RegexError` (`Invalid(at, text)`, `Unsupported(at, text)`, `TooLarge(at, text)`; `Regex.describe(e)`); `is_match(text)`, `find(text)` (a `RegexMatch?` with `start`, `end` in bytes and `text(source)`), `find_from(text, start)`, `find_after(text, m)`, `find_all(text)`, `captures(text)` and `captures_all(text)` (`get(i)`, `named(name)`, each a `RegexMatch?`), `replace(text, "$1")`, `replace_first`, `split(text)`; `Regex.escape(text)`. Write `\\d\{4}` in a string for `\d{4}`. `\w`, `\d`, `\s`, `\b` are ASCII; `\p{Lu}` takes a Unicode general category<!-- /unreleased --> |
 | `crypto` | `Crypto`, `Hasher` | SHA-1/2/3, MD5, HMAC, HKDF, PBKDF2, scrypt, `hash_password` / `verify_password`, `random_bytes`, `random_token`, AES-256-GCM and ChaCha20-Poly1305 (`encrypt` / `decrypt`), RSA-OAEP |
 | `encoding` | `Hex`, `Base64` | hex and base64 (standard and URL-safe) |
 | `mysql` | `Mysql` | MySQL/MariaDB client: connections, prepared statements, typed results, a thread-safe pool ([guide](../mysql.md)) |
