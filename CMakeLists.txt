@@ -479,7 +479,7 @@ set_source_files_properties(
     PROPERTIES COMPILE_FLAGS "${_iron_vendor_quiet}")
 
 # ── iron_regex static library ──────────────────────────────────────────────
-# The engine of the regex module (#3291), which `ironc build` compiles into
+# The engine in C of the regex module (#3291), which `ironc build` compiles into
 # a program that imports regex. Built here as well so that every platform
 # and every sanitizer build compiles it, and for tests/fuzz/regex.
 add_library(iron_regex STATIC src/stdlib/iron_regex.c)
@@ -2627,6 +2627,19 @@ if(NOT WIN32)
             LABELS "integration;tsan" TIMEOUT 1800
             PASS_REGULAR_EXPRESSION "task_handle_end OK"
             SKIP_REGULAR_EXPRESSION "task_handle_end SKIP")
+    endif()
+    # TaskGroup (#3348): requests to stop that race with the end of a task,
+    # as they are, under schedules and under the thread sanitizer; answers
+    # nobody reads under valgrind; panics, misuse and a wait that goes on.
+    if(NOT WIN32)
+        add_test(
+            NAME test_task_group
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/task_group.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_task_group PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "task_group OK")
     endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
@@ -4946,6 +4959,12 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_guide_cards.py)
     set_tests_properties(guide_cards PROPERTIES LABELS "spec;docs" TIMEOUT 30)
 
+    # The manual can be cut into one file per section: unique numbers, no
+    # section without the one above it, every link with its target (#3248).
+    add_test(NAME manual_sections
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/split_manual.py --check)
+    set_tests_properties(manual_sections PROPERTIES LABELS "spec;docs" TIMEOUT 30)
+
     # The site describes the latest release (#1935, docs/dev/site-and-releases.md):
     # the markers, the keywords and diagnostic codes the site publishes against
     # the release tag (skipped without the tag), the tests of those checks, and
@@ -5122,6 +5141,12 @@ if(Python3_EXECUTABLE)
             set_tests_properties(test_regex_ops_sanitized PROPERTIES
                 LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex_ops OK")
         endif()
+        # The engine written in Iron beside the one in C (#3396).
+        add_test(NAME test_regex_engines
+            COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/integration/regex/regex_engines.sh
+                $<TARGET_FILE:ironc> 20000 1)
+        set_tests_properties(test_regex_engines PROPERTIES
+            LABELS "stdlib" TIMEOUT 3600 PASS_REGULAR_EXPRESSION "regex engines OK")
         # A FileHandle moves with take() into every kind of holder, an
         # object holds one in a plain field, and each file is closed once
         # (#2209, #2299).
@@ -5211,6 +5236,14 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
         set_tests_properties(test_select_kth PROPERTIES
             LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "select_kth OK")
+        # The reductions, the solve and the random streams of math against an
+        # implementation in Python, to the bit, with 1, 2 and 4 threads; and
+        # MRG32k3a as a compatibility fixture (#3271).
+        add_test(NAME test_reproducible
+            COMMAND ${CMAKE_SOURCE_DIR}/tests/integration/reproducible.sh
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR})
+        set_tests_properties(test_reproducible PROPERTIES
+            LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "reproducible OK")
         # Float as text: negative zero keeps its sign, the text of every
         # Float reads back as the same value, to_fixed prints a fixed number
         # of decimals and panics with the Iron line for a negative one (#1820).
@@ -5491,6 +5524,16 @@ if(Python3_EXECUTABLE)
     set_tests_properties(prog_fuzz_borrow_elempath PROPERTIES
         LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
         ENVIRONMENT "PF_BORROW_AREAS=elempath")
+    # Two inner lists of one list with constant indices, one read by a loop
+    # and the other changed in its body (#3283). Seeds of their own. A break
+    # that is accepted and a near miss that is rejected both fail.
+    add_test(NAME prog_fuzz_borrow_elemconst
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/prog_fuzz.py
+            borrow $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemconst 1 150 -j4
+            --cached-runtime ${CMAKE_BINARY_DIR}/prog_fuzz_borrow_elemconst_runtime)
+    set_tests_properties(prog_fuzz_borrow_elemconst PROPERTIES
+        LABELS "codegen;borrow" PROCESSORS 4 TIMEOUT 600
+        ENVIRONMENT "PF_BORROW_AREAS=elemconst")
     # A local `val` that copies a global `var` handle is a second name of
     # the global's object until the global is assigned (#1769): a loop over
     # the list behind one name, changed through the other. Seeds of their

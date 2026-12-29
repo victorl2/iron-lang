@@ -41,7 +41,7 @@ expect_unknown_flag --bogus "${IRONC}" build hello.iron --bogus
 fmt_out=$("${IRON}" fmt --check hello.iron 2>&1 || true)
 echo "${fmt_out}" | grep -q "unknown flag" && fail "fmt --check rejected: ${fmt_out}"
 
-"${IRONC}" --help | grep -q "^  init " && fail "ironc help lists init"
+"${IRONC}" --help | grep "^  init " > /dev/null && fail "ironc help lists init"
 
 "${IRON}" run -o kept hello.iron > /dev/null || fail "run -o failed"
 [ -x kept ] || fail "run -o did not keep the binary"

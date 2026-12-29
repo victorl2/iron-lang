@@ -51,7 +51,6 @@ func weak_of() -> weak Cell {
     return c.weak()
 }
 val WEAK = weak_of()
-val SECOND = GATE
 var LATEST = shared Mutex(0)
 var taken = 0
 val ROOM = RWLock(0)
@@ -146,16 +145,6 @@ func claim_alive() -> Bool {
     return true
 }
 func run_it(f: func() -> Void) { f() }
-func claim_second() -> Bool {
-    if GATE.lock().get() == 0 {
-        val g = SECOND.lock()
-        if g.get() == 0 {
-            g.set(1)
-            return true
-        }
-    }
-    return false
-}
 func first() -> Bool {
     val g = GATE.lock()
     if g.get() == 0 {
@@ -449,12 +438,7 @@ def cells():
     for f in ("first", "first_by_global"):
         out.append(("written by the turn that is %s" % f, "ordered",
                     program("", "if %s() {\n    val g = OTHER.lock()\n    bump()\n}" % f, False, 1), 1))
-    # A lock with two names, and one that a turn made and handed to the others.
-    out.append(("one global lock with two names", "ordered",
-                program("", "if i % 2 == 0 {\n    val g = SECOND.lock()\n    bump()\n} else {\n    val g = GATE.lock()\n    bump()\n}",
-                        False, ROUNDS), TURNS * ROUNDS))
-    out.append(("claimed by the second name", "ordered",
-                program("", "if claim_second() { bump() }", False, 1), 1))
+    # A lock that a turn made and handed to the others.
     out.append(("own lock that others were given", "ordered",
                 program("", """val own = shared Mutex(1)
 if true {

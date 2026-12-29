@@ -2478,7 +2478,9 @@ int iron_build(const char *source_path, const char *output_path,
     }
 
     /* Detect "import atomic" and prepend atomic.iron (AtomicInt, AtomicBool). */
-    if (iron_detect_import(source, source_path, "atomic", &detect_arena)) {
+    /* regex_engine.iron names AtomicInt. */
+    if (iron_detect_import(source, source_path, "atomic", &detect_arena) ||
+        iron_detect_import(source, source_path, "regex", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/atomic.iron",
                                 line_markers);
@@ -2632,7 +2634,8 @@ int iron_build(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* `import regex` prepends regex.iron and links its engine (#3291). */
+    /* `import regex` prepends regex.iron and links its engine in C (#3291),
+     * and prepends the engine written in Iron (#3396). */
     s_imports_regex = iron_detect_import(source, source_path, "regex", &detect_arena);
     if (s_imports_regex) {
         /* Plain C, but never run there: not offered for the web yet. */
@@ -2643,9 +2646,13 @@ int iron_build(const char *source_path, const char *output_path,
             free(base_dir);
             return 1;
         }
-        stdlib_prepended_lines +=
-            prepend_marked_file(&source, base_dir, "stdlib/regex.iron",
-                                line_markers);
+        static const char *const files[] = {
+            "stdlib/regex_unicode.iron", "stdlib/regex_parse.iron", "stdlib/regex_program.iron",
+            "stdlib/regex_search.iron", "stdlib/regex_engine.iron", "stdlib/regex.iron",
+        };
+        for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+            stdlib_prepended_lines +=
+                prepend_marked_file(&source, base_dir, files[i], line_markers);
     }
 
     /* `import testing` prepends testing.iron and links iron_testing.c
