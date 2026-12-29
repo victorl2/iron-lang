@@ -19241,6 +19241,13 @@ static void emit_signature_named(Iron_StrBuf *sb, IronLIR_Func *fn,
                             "__attribute__((%s))\n#endif\n",
                             simd_targets[i].arch, simd_targets[i].attr);
     }
+    /* A template body copied from a stub belongs to this translation
+     * unit. The archive can have its own copy of the same instance. */
+    const Iron_Node *decl = fn->source_decl;
+    if (!fn->is_extern && decl && iron_origin_is_library_stub(decl->span.filename) &&
+        ((decl->kind == IRON_NODE_FUNC_DECL && ((const Iron_FuncDecl *)decl)->is_generic_instance) ||
+         (decl->kind == IRON_NODE_METHOD_DECL && ((const Iron_MethodDecl *)decl)->is_generic_instance)))
+        iron_strbuf_appendf(sb, "static __attribute__((unused)) ");
     /* Each archive and its consumer synthesize independent closure/worker
      * entries, calls of their dispatchers (#2986) and Pool lifecycle bodies.
      * Keep those copies TU-local. */

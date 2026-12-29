@@ -391,6 +391,7 @@ typedef struct Iron_ObjectDecl {
      * (the patch holds it). */
     Iron_Span    *implements_spans;
     int           own_implements_count;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_ObjectDecl;
 
 typedef struct Iron_InterfaceDecl {
@@ -499,6 +500,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_FuncDecl;
 
 typedef struct {
@@ -604,6 +606,7 @@ typedef struct {
      * are. NULL when the body held no value match. Not a child: no walk or
      * clone descends into it. */
     Iron_Node         *source_body;
+    bool is_generic_instance; /* Materialized from a template, not a source declaration. */
 } Iron_MethodDecl;
 
 /* What follows the type's name in the name of the function a `copy` block is

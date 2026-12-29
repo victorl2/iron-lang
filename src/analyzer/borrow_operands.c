@@ -2016,6 +2016,17 @@ void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *read_in_place,
     for (int k = 0; k < (int)arrlen(blocks); k++) arrput(*out, blocks[k]);
 }
 
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block) {
+    if (!is_expression(n)) return false;
+    const Iron_Node **found = NULL;
+    bool shown = false;
+    read_blocks();
+    collect_blocks(((const Iron_ExprNode *)n)->resolved_type, false, false, &found, NULL);
+    for (int i = 0; !shown && i < (int)arrlen(found); i++) shown = found[i] == block;
+    arrfree(found);
+    return shown;
+}
+
 /* Finds a use of `self` that is not another field of it by name. */
 typedef struct { const char *field; const Iron_Node *plain; bool found; } SelfUse;
 

@@ -212,6 +212,11 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
  * node `set` has marked, for the name of a function or a type, and for a
  * statement. */
 void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* Does the type of the expression `n` show that its value is or holds one
+ * whose `drop` or `copy` block is `block`? iron_borrow_blocks_at also gives
+ * the blocks that a function, an interface value or a type parameter may
+ * hide. False for a node that is no expression. */
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block);
 /* The `drop` blocks the assignment `n` may run when it stores: those of the
  * value the target had, by the type of the target (#2614). They are not
  * those of the value that is stored: `s = Quiet()` on a place of interface

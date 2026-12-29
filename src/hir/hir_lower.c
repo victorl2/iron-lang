@@ -949,8 +949,9 @@ static void plan_user_func_names(IronHIR_LowerCtx *ctx) {
             continue;
         const char *word = NULL;
         if (packages && iron_origin_is_library_stub(fd->span.filename)) {
-            /* A generic body instantiated here belongs to this build. */
-            if (fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+            /* A generic body instantiated here belongs to this build,
+             * even when it has no statements. */
+            if (!fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0)
                 word = shget(packages, fd->span.filename);
         } else if (g_lower_archive && iron_stdlib_origin_classify(fd->span.filename) != 1) {
@@ -3355,19 +3356,10 @@ static IronHIR_Expr *lower_expr_hir(IronHIR_LowerCtx *ctx, Iron_Node *node) {
     case IRON_NODE_UNARY: {
         Iron_UnaryExpr *un = (Iron_UnaryExpr *)node;
 
-        /* `-9223372036854775808`: the literal alone does not fit in Int
-         * (strtoll saturates it), so negating it gave -9223372036854775807.
-         * The checker accepts exactly this spelling; it is INT64_MIN. */
-        if ((int)un->op == IRON_TOK_MINUS && un->operand &&
-            un->operand->kind == IRON_NODE_INT_LIT &&
-            ((Iron_IntLit *)un->operand)->value) {
-            const char *d = ((Iron_IntLit *)un->operand)->value;
-            while (*d == '0' && d[1]) d++;
-            if (strcmp(d, "9223372036854775808") == 0)
-                return iron_hir_expr_int_lit(mod, INT64_MIN,
-                                             ((Iron_IntLit *)un->operand)->resolved_type,
-                                             span);
-        }
+        /* The context gives the signed literal its type (Int or Int64).
+         * Lowering the magnitude first would saturate it to INT64_MAX. */
+        if (iron_is_int_min_literal(node))
+            return iron_hir_expr_int_lit(mod, INT64_MIN, un->resolved_type, span);
 
         if ((int)un->op == IRON_OP_IMPLICIT_ADDRESS) {
             IronHIR_Expr *target = lower_expr_hir(ctx, un->operand);
@@ -4252,7 +4244,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                 f->end_span.line = fd->body->span.end_line;
             }
             bool bodiless =
-                fd->body && fd->body->kind == IRON_NODE_BLOCK &&
+                !fd->is_generic_instance && fd->body && fd->body->kind == IRON_NODE_BLOCK &&
                 ((Iron_Block *)fd->body)->stmt_count == 0 &&
                 iron_stdlib_origin_is_stub_file(fd->span.filename);
             /* A function of a library stub is an Iron function defined in
@@ -4378,7 +4370,7 @@ static void lower_module_decls_hir(IronHIR_LowerCtx *ctx) {
                  * user method is an ordinary method with a self param.
                  * Treating it as a stub dropped self and left the symbol
                  * undefined at link time. */
-                if (blk->stmt_count == 0 &&
+                if (!md->is_generic_instance && blk->stmt_count == 0 &&
                     iron_stdlib_origin_is_stub_file(md->span.filename))
                     is_stub = true;
             }
