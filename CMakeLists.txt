@@ -2713,6 +2713,18 @@ if(NOT WIN32)
             LABELS "integration;tsan" TIMEOUT 3600
             PASS_REGULAR_EXPRESSION "task_group OK")
     endif()
+    # ch.close() and ch.next() (#3611): a close that races with those that
+    # send, receive and wait, as task_group above.
+    if(NOT WIN32)
+        add_test(
+            NAME test_channel_close
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integration/channel_close.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests
+        )
+        set_tests_properties(test_channel_close PROPERTIES
+            LABELS "integration;tsan" TIMEOUT 3600
+            PASS_REGULAR_EXPRESSION "channel_close OK")
+    endif()
     # A match arm that reads a payload in place after its subject was
     # replaced (#1571): rejected on every build, and the same programs read
     # freed memory, or stop at a run-time pin, when built with
@@ -4781,16 +4793,6 @@ if(UNIX)
         LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_lock_place_matrix OK")
 
-    # What a turn writes is up to a value that another turn may change: in a
-    # lock, an atomic, a channel, a global or behind an interface (#3835).
-    add_test(NAME test_turn_state_matrix
-        COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tests/integration/turn_state_matrix.py
-            $<TARGET_FILE:ironc> --jobs 2)
-    set_tests_properties(test_turn_state_matrix PROPERTIES
-        LABELS "integration;borrow" TIMEOUT 300 PROCESSORS 2
-        PASS_REGULAR_EXPRESSION "turn_state_matrix OK")
-
     # Random functions whose turns write elements of a list, their own, one
     # they look for or all of them (#3794): the program run one turn after
     # the other says which, and none that keep apart may be refused.
@@ -4820,15 +4822,6 @@ if(UNIX)
     set_tests_properties(turn_lock_fuzz PROPERTIES
         LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
         PASS_REGULAR_EXPRESSION "turn_lock_fuzz OK")
-
-    # The same with values that the turns hand on: counts, free places,
-    # atomics and channels (#3835), held against a model of every order.
-    add_test(NAME turn_state_fuzz
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/turn_state_fuzz.py
-            $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/turn_state_fuzz 1 60 -j2)
-    set_tests_properties(turn_state_fuzz PROPERTIES
-        LABELS "fuzz;borrow" TIMEOUT 300 PROCESSORS 2
-        PASS_REGULAR_EXPRESSION "turn_state_fuzz OK")
 
     # What number each turn comes to (#3818): random calculations with
     # numbers, copies, lists and handles say which element a turn writes.
@@ -9424,6 +9417,10 @@ if(NOT IRON_COMPILER_OPT_FLAGS STREQUAL "")
         endif()
     endforeach()
 endif()
+
+# A new test goes into a file of its own next to its sources,
+# tests/.../NAME.test.cmake, and not into this file.
+include(cmake/TestFiles.cmake)
 
 # The quick subset (#1730). Keep these two lines last: the label is added
 # to tests registered above, and a later set_tests_properties(... LABELS ...)
