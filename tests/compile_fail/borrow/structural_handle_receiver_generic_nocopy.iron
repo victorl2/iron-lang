@@ -1,0 +1,28 @@
+-- B3 (#3285): the receiver found in an element is let go only when it is a
+-- `shared` handle the call keeps. A generic function, for a type argument that is `nocopy`.
+nocopy object Con {
+    var k: Int
+    init(k: Int) { self.k = k }
+    drop { println("close {self.k}") }
+}
+object Cell[T] {
+    var v: [T]
+    var k: Int
+    init(k: Int) {
+        self.v = []
+        self.k = k
+    }
+    readonly func peek(f: func() -> Void) -> Int {
+        f()
+        return self.k
+    }
+}
+func mk(k: Int) -> shared Cell[Con] { return shared Cell(k) }
+//iron:borrow
+func ask[T](var xs: [shared Cell[T]]) -> Int {
+    return xs[1].peek(func() { xs.clear() })
+}
+func main() {
+    var xs: [shared Cell[Con]] = [mk(1), mk(2)]
+    println("{ask(xs)}")
+}

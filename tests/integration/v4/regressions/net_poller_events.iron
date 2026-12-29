@@ -1,0 +1,230 @@
+-- What a NetPoller reports, on one thread (#3609): a listener, a
+-- connection and a UDP socket in one set, a part that is read, a peer that
+-- closed, a full send buffer, a change of interest, every refusal.
+import net
+
+-- The limit of every wait that is meant to end: it ends a hang and is far
+-- from what any machine takes (#1825). A wait that is meant to run out is
+-- short.
+val WAIT = 120000
+
+func show(e: NetError) -> String {
+    match e {
+        NetError.InvalidArgument(name) -> return "InvalidArgument({name})"
+        NetError.TimedOut(endpoint, timeout, written) -> return "TimedOut({endpoint}, {timeout}, {written})"
+        else -> return "{e}"
+    }
+    return ""
+}
+
+func outcome(r: Result[Void, NetError]) -> String {
+    match r {
+        Result.Ok(_) -> return "ok"
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+-- One wait as text: the tokens in order, with what each is ready for.
+func seen(poller: NetPoller, timeout: Int) -> String {
+    match poller.wait(timeout) {
+        Result.Ok(ready) -> {
+            var out = ""
+            for token in range(100) {
+                for r in ready {
+                    if r.token == token {
+                        var what = "{token}:"
+                        if r.readable { what = what + "r" }
+                        if r.writable { what = what + "w" }
+                        if out == "" { out = what } else { out = out + " " + what }
+                    }
+                }
+            }
+            return "[" + out + "]"
+        }
+        Result.Err(e) -> return show(e)
+    }
+    return ""
+}
+
+func read(s: TcpSocket, max_bytes: Int) -> String {
+    match TcpSocket.read(s, max_bytes, 0) {
+        Result.Ok(data) -> {
+            if data != null { return "<{data}>" }
+            return "end of stream"
+        }
+        Result.Err(e) -> {
+            match e {
+                NetError.TimedOut(_, _, _) -> return "nothing"
+                else -> return show(e)
+            }
+        }
+    }
+    return ""
+}
+
+func listen() -> (TcpListener, Int) {
+    for offset in range(12000) {
+        val port = 20000 + offset
+        match Net.tcp_listen("127.0.0.1", port) {
+            Result.Ok(l) -> return (l, port)
+            Result.Err(_) -> {}
+        }
+    }
+    println("no free port")
+    return (TcpListener(-1, 0), 0)
+}
+
+func bind() -> (UdpSocket, Int) {
+    for offset in range(12000) {
+        val port = 20000 + offset
+        match Net.udp_bind("127.0.0.1", port) {
+            Result.Ok(s) -> return (s, port)
+            Result.Err(_) -> {}
+        }
+    }
+    println("no free port")
+    return (UdpSocket(-1, 0), 0)
+}
+
+func main() {
+    val poller = Net.poller().expect("a poller")
+    val (listener, port) = listen()
+    println("empty: {seen(poller, 10)}")
+    println("add listener: {outcome(poller.add(listener, 1, NetInterest.Read))}")
+    println("idle listener: {seen(poller, 10)}")
+    val client = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    println("a client: {seen(poller, WAIT)}")
+    val served = TcpListener.accept(listener, 0).expect("a connection is waiting")
+    println("accepted: {seen(poller, 10)}")
+
+    -- A connection: writable at once, readable when something arrives, and
+    -- for as long as a part of it is left.
+    println("add both: {outcome(poller.add(served, 2, NetInterest.Both))}")
+    println("connected: {seen(poller, WAIT)}")
+    println("read only: {outcome(poller.change(served, NetInterest.Read))}")
+    println("nothing sent: {seen(poller, 10)}")
+    TcpSocket.write(client, "abcdef", WAIT).expect("six bytes fit")
+    println("sent: {seen(poller, WAIT)}")
+    println("part: {read(served, 4)}")
+    println("the rest: {seen(poller, WAIT)}")
+    println("part: {read(served, 4)}")
+    println("all read: {seen(poller, 10)} {read(served, 4)}")
+
+    -- Several at once: a listener, a connection and a datagram.
+    val (udp, udp_port) = bind()
+    println("add udp: {outcome(poller.add(udp, 3, NetInterest.Read))}")
+    Net.udp_sendto_v4(udp, "ping", IPv4Addr(127, 0, 0, 1), udp_port, WAIT).expect("a datagram fits")
+    TcpSocket.write(client, "x", WAIT).expect("a byte fits")
+    val second = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    var all = ""
+    while all != "[1:r 2:r 3:r]" { all = seen(poller, WAIT) }
+    println("three: {all}, watched {poller.count()}")
+    val packet = UdpSocket.recvfrom(udp, 100, 0).expect("the datagram")
+    println("udp: {packet.data}")
+    println("drained: {read(served, 10)}")
+    val served2 = TcpListener.accept(listener, 0).expect("a connection is waiting")
+    println("quiet: {seen(poller, 10)}")
+
+    -- A full send buffer: not writable until the peer reads.
+    println("write only: {outcome(poller.change(served, NetInterest.Write))}")
+    val block = "0123456789abcdef".repeat(4096)
+    var sent = 0
+    var full = false
+    while not full {
+        match TcpSocket.write(served, block, 0) {
+            Result.Ok(_) -> { sent += block.byte_len() }
+            Result.Err(e) -> {
+                match e {
+                    NetError.TimedOut(_, _, written) -> {
+                        sent += written
+                        -- The system may still move bytes to the peer's side.
+                        full = seen(poller, 50) == "TimedOut(, 50, 0)"
+                    }
+                    else -> {
+                        println("write: {e}")
+                        full = true
+                    }
+                }
+            }
+        }
+    }
+    println("full after more than a block: {sent > block.byte_len()}")
+    var got = 0
+    while got < sent {
+        match TcpSocket.read(client, 1000000, WAIT) {
+            Result.Ok(data) -> { if data != null { got += data.byte_len() } }
+            Result.Err(e) -> {
+                println("read: {e}")
+                got = sent
+            }
+        }
+    }
+    println("read by the peer: {seen(poller, WAIT)}")
+
+    -- Neither reports nothing, not even a peer that is gone.
+    println("neither: {outcome(poller.change(served, NetInterest.Neither))}, watched {poller.count()}")
+    TcpSocket.close(client)
+    println("peer closed, not watched: {seen(poller, 50)}")
+    println("watched again: {outcome(poller.change(served, NetInterest.Read))}")
+    println("peer closed: {seen(poller, WAIT)} {read(served, 10)}")
+    println("still: {seen(poller, WAIT)}")
+    println("both: {outcome(poller.change(served, NetInterest.Both))} {seen(poller, WAIT)}")
+
+    -- Every refusal, and what does nothing.
+    println("add twice: {outcome(poller.add(served, 9, NetInterest.Read))}")
+    val other = Net.poller().expect("a second poller")
+    println("add to another: {outcome(other.add(served, 9, NetInterest.Read))}")
+    println("change in another: {outcome(other.change(served, NetInterest.Read))}")
+    other.remove(served)
+    println("remove in another: {seen(poller, WAIT)}")
+    println("by hand: {outcome(poller.add(TcpSocket(served.fd, 0), 9, NetInterest.Read))}")
+    println("no socket: {outcome(poller.add(TcpSocket(-1, 0), 9, NetInterest.Read))}")
+    poller.remove(served)
+    poller.remove(served)
+    println("removed: {seen(poller, 10)}, watched {poller.count()}")
+    println("change removed: {outcome(poller.change(served, NetInterest.Read))}")
+    println("moved: {outcome(other.add(served, 9, NetInterest.Read))} {seen(other, WAIT)}")
+    TcpSocket.close(served)
+    println("closed: {seen(other, 10)}, watched {other.count()}")
+    println("add closed: {outcome(other.add(served, 9, NetInterest.Read))}")
+    println("change closed: {outcome(other.change(served, NetInterest.Read))}")
+
+    -- A closed socket whose number another one got: the old one's events
+    -- and calls do not reach it.
+    println("add: {outcome(poller.add(served2, 4, NetInterest.Read))}")
+    TcpSocket.write(second, "for the old one", WAIT).expect("it fits")
+    println("ready: {seen(poller, WAIT)}")
+    TcpSocket.close(served2)
+    -- Until one has the number of the closed one (where the system gives
+    -- the lowest free number, that is soon).
+    var third = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+    for k in range(8) {
+        if third.fd != served2.fd {
+            third = Net.tcp_dial("127.0.0.1", port, WAIT).expect("a connection")
+        }
+    }
+    println("only the listener: {seen(poller, WAIT)}")
+    poller.remove(served2)
+    println("add: {outcome(poller.add(third, 5, NetInterest.Write))}")
+    poller.remove(served2)
+    TcpListener.close(listener)
+    println("the new one: {seen(poller, WAIT)}, watched {poller.count()}")
+
+    -- wake, kept for the next wait, once; then close.
+    poller.remove(third)
+    poller.wake()
+    poller.wake()
+    println("wake: {seen(poller, WAIT)}")
+    println("only once: {seen(poller, 10)}")
+    println("no wait: {seen(poller, 0)} {seen(poller, -5)}")
+    println("add: {outcome(poller.add(third, 6, NetInterest.Write))}")
+    poller.close()
+    println("closed poller: {seen(poller, WAIT)}, watched {poller.count()}")
+    println("closed poller, add: {outcome(poller.add(third, 6, NetInterest.Write))}")
+    poller.close()
+    println("the socket is open: {outcome(other.add(third, 6, NetInterest.Write))} {seen(other, WAIT)}")
+    TcpSocket.close(third)
+    TcpSocket.close(second)
+    UdpSocket.close(udp)
+}

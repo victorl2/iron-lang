@@ -78,7 +78,7 @@ version     = "0.1.0"
 type        = "bin"             # "bin" (default) or "lib"
 description = "A cool project"  # optional
 iron        = ">= 4.6.0-alpha"  # optional compiler version constraint
-borrow_check = "off"            # optional: "off" (default), "on", "strict" or "changed"
+borrow_check = "on"             # optional: "on", "off", "strict" or "changed"
 ```
 
 | Field | Required | Meaning |
@@ -88,7 +88,7 @@ borrow_check = "off"            # optional: "off" (default), "on", "strict" or "
 | `type` | no | `"bin"` (default) or `"lib"` |
 | `description` | no | A short description |
 | `iron` | no | A Cargo-style semver constraint on the compiler, checked by `iron build` and `iron run` |
-| `borrow_check` | no | The package's default for the borrow checker: `"off"` (default), `"on"`, `"strict"` or `"changed"`. See the [borrow checking guide](borrow-checking.md) |
+| `borrow_check` | no | The package's default for the borrow checker: <!-- unreleased -->`"on"` (default), `"off"`<!-- /unreleased --><!-- released: `"off"` (default), `"on"` -->, `"strict"` or `"changed"`. See the [borrow checking guide](borrow-checking.md) |
 
 An optional `[fmt]` table configures the formatter (`indent_width`,
 default 4, `line_width`, `use_tabs`), and a `[web]` table configures the
@@ -367,7 +367,9 @@ binary.
 `iron check --report-borrow` also prints what the borrow checker found for
 each function: `verified`, `vouched`, `unverified` or `foreign`. It works
 whether the checker is on or off, so it is the way to see what turning it
-on would report. `--borrow-check` and `--no-borrow-check` replace the
+on would report. <!-- unreleased -->The checker is on by default;
+`--borrow-check=off` builds without it, as `borrow_check = "off"` does for
+the package.<!-- /unreleased --> `--borrow-check` and `--no-borrow-check` replace the
 manifest's `borrow_check` for one invocation; `iron build`, `run` and
 `test` accept them too. The [borrow checking guide](borrow-checking.md)
 walks through adopting it.
@@ -445,6 +447,13 @@ test "a percentage stays in range" {
 report shows its values and a line `replay: iron test --replay <token>` that
 runs exactly that case again. The manual has the methods of `Gen` (section
 9.16) and the details (section 10.2.1).
+
+To find out what a part of a test allocates, put it between
+`Region.begin("name")` and `Region.end("name")` (`import testing`), run it a
+few times in a loop, and use `iron test --allocations`. The report lists each
+source line that asked for memory after the first pass, with how often and
+how many bytes, copies the compiler makes among them. Section 10.2.1 of the
+manual explains its lines.
 <!-- /unreleased -->
 
 `ironc test file.iron [filter]` runs the test blocks of a single file, and
