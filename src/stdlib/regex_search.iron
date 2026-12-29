@@ -9,6 +9,8 @@
 --               pattern read backwards finds the start. Its memory is
 --               bounded; when a text needs new states all the time, the
 --               simulation takes over
+--   one pass    where every byte leaves one way to go on, the groups of a
+--               match are read off a table as well
 --   literals    a vector search for bytes that every match contains passes
 --               over the text that cannot match
 --
@@ -353,8 +355,10 @@ nocopy object RegexDfa {
     var states: [RegexState]
     var pcs: [Int32]
     var table: [Int]        -- open hash table of state numbers + 1
-    var starts: [Int]       -- by anchored, and by what is before: a state + 1,
+    var starts: [Int; 8]    -- by anchored, and by what is before: a state + 1,
                             -- or 0
+    var edge: [UInt8; 256]  -- by the byte before: its place in `starts`
+    var read: Int           -- bytes that the last run read
     var seen: [Int]         -- by instruction: the round that visited it
     var round: Int
     var stack: [Int]
@@ -376,7 +380,9 @@ nocopy object RegexDfa {
         self.states = []
         self.pcs = []
         self.table = []
-        self.starts = []
+        self.starts = [0, 0, 0, 0, 0, 0, 0, 0]
+        self.edge = _RX_ZEROS
+        self.read = 0
         self.seen = []
         self.round = 0
         self.stack = []
@@ -394,6 +400,11 @@ patch object RegexDfa {
     func prepare(g: RegexProgramCode, kinds: Int) {
         self.ready = true
         self.width = kinds + 1
+        for b in range(256) {
+            self.edge[b] = 3
+            if _rx_word(b) { self.edge[b] = 2 }
+        }
+        self.edge[10] = 1
         for i in g.insts {
             if Int(i.op) != _RX_HOLDS { continue }
             val which = Int(i.b)
@@ -416,7 +427,7 @@ patch object RegexDfa {
         self.states.clear()
         self.pcs.clear()
         self.next.clear()
-        self.starts = fill(8, 0)
+        for i in range(8) { self.starts[i] = 0 }
         self.table = fill(64, 0)
         for i in range(self.width) { self.next.push(_RX_STOP) }
         val none: [Int] = []
@@ -516,18 +527,12 @@ patch object RegexDfa {
     -- The start state for a search with the byte `before` before it, -1 at
     -- the edge of the text.
     func start(g: RegexProgramCode, anchored: Bool, before: Int) -> Int {
-        var which = 3
+        var which = 0
+        if before >= 0 { which = Int(self.edge[before & 0xFF]) }
         var flags = 0
-        if before < 0 {
-            which = 0
-            flags = _RX_AT_TEXT | _RX_AT_LINE
-        } elif before == 10 {
-            which = 1
-            flags = _RX_AT_LINE
-        } elif _rx_word(before) {
-            which = 2
-            flags = _RX_AT_WORD
-        }
+        if which == 0 { flags = _RX_AT_TEXT | _RX_AT_LINE }
+        if which == 1 { flags = _RX_AT_LINE }
+        if which == 2 { flags = _RX_AT_WORD }
         if anchored { which += 4 }
         if self.starts[which] != 0 { return self.starts[which] - 1 }
         var begin = g.loop
@@ -621,11 +626,11 @@ func _rx_hash(pcs: View[Int], before: Int) -> Int {
 
 -- Follows the table from `start` over the bytes of `text`, up to a
 -- transition with _RX_STOP: how many it read, and the state it is in.
-func _rx_scan(next: View[UInt32], kind: View[UInt8], text: Bytes, start: UInt32) -> (Int, UInt32) {
+func _rx_scan(next: View[UInt32], code: RegexCode, text: Bytes, start: UInt32) -> (Int, UInt32) {
     var s = start
     var at = 0
     while at < text.len() {
-        val t = next[Int(s) + Int(kind[Int(text[at])])]
+        val t = next[Int(s) + Int(code.kind[Int(text[at])])]
         if (t & _RX_STOP) != 0 { break }
         s = t
         at += 1
@@ -634,11 +639,11 @@ func _rx_scan(next: View[UInt32], kind: View[UInt8], text: Bytes, start: UInt32)
 }
 
 -- The same from the end of `text` to its start: how many are left.
-func _rx_scan_back(next: View[UInt32], kind: View[UInt8], text: Bytes, start: UInt32) -> (Int, UInt32) {
+func _rx_scan_back(next: View[UInt32], code: RegexCode, text: Bytes, start: UInt32) -> (Int, UInt32) {
     var s = start
     var at = text.len()
     while at > 0 {
-        val t = next[Int(s) + Int(kind[Int(text[at - 1])])]
+        val t = next[Int(s) + Int(code.kind[Int(text[at - 1])])]
         if (t & _RX_STOP) != 0 { break }
         s = t
         at -= 1
@@ -655,6 +660,7 @@ val _RX_SAMPLE = 16384
 nocopy object RegexChoice {
     var literal: Int
     var lead: Int           -- with _RX_SKIP_LINE: one at a known distance, or -1
+    var middle: Bool        -- RegexCode.middle is looked for, and read back from
     var chosen: Bool
     var sampled: Bool       -- chosen by looking at a text
     var skips: Int
@@ -664,6 +670,7 @@ nocopy object RegexChoice {
     init() {
         self.literal = -1
         self.lead = -1
+        self.middle = false
         self.chosen = false
         self.sampled = false
         self.skips = 0
@@ -673,10 +680,10 @@ nocopy object RegexChoice {
 }
 
 -- The first byte at or after `from` that a match can begin with, or -1.
-func _rx_next_lead(leads: View[UInt8], text: Bytes, from: Int) -> Int {
+func _rx_next_lead(code: RegexCode, text: Bytes, from: Int) -> Int {
     var at = from
     while at < text.len() {
-        if leads[Int(text[at])] != 0 { return at }
+        if code.leads[Int(text[at])] != 0 { return at }
         at += 1
     }
     return -1
@@ -706,6 +713,18 @@ func _rx_skip_to(code: RegexCode, skip: Int, literal: Int, lead: Int, text: Byte
     return -1
 }
 
+-- How often the literal is in the sample, at most `most`.
+func _rx_count(l: RegexLiteral, text: Bytes, from: Int, most: Int) -> Int {
+    val sample = text.slice(0, from + _RX_SAMPLE)
+    var seen = 0
+    var at = _rx_literal_find(l, sample, from)
+    while at >= 0 and seen < most {
+        seen += 1
+        at = _rx_literal_find(l, sample, at + 1)
+    }
+    return seen
+}
+
 -- Chooses the literal: the first one by the guess, and in the first text
 -- that is long enough the one that is seen least.
 func _rx_choose(code: RegexCode, var c: RegexChoice, var d: RegexDfa, text: Bytes, from: Int) {
@@ -718,19 +737,20 @@ func _rx_choose(code: RegexCode, var c: RegexChoice, var d: RegexDfa, text: Byte
         if least == 0 { break }
         if code.literals[i].offset < 0 and not code.in_line { continue }
         var seen = 0
-        if sample {
-            var at = _rx_literal_find(code.literals[i], text.slice(0, from + _RX_SAMPLE), from)
-            while at >= 0 and seen < least {
-                seen += 1
-                at = _rx_literal_find(code.literals[i], text.slice(0, from + _RX_SAMPLE), at + 1)
-            }
-        }
+        if sample { seen = _rx_count(code.literals[i], text, from, least) }
         if seen >= least { continue }
         least = seen
         best = i
     }
     c.literal = best
     c.lead = -1
+    -- One that a match can be read back from saves reading what is between the
+    -- matches, unless it is seen far more often.
+    c.middle = code.middle >= 0 and (best < 0 or code.literals[best].offset < 0)
+    if c.middle and sample and best >= 0 and best != code.middle {
+        val most = 4 * least + 64
+        c.middle = _rx_count(code.literals[code.middle], text, from, most) < most
+    }
     if best < 0 { return }
     if code.literals[best].offset >= 0 {
         d.set_skip(_RX_SKIP_START)
@@ -746,75 +766,58 @@ val _RX_NONE = 0
 val _RX_FOUND = 1
 val _RX_GAVE_UP = 2
 
--- Runs the automaton over text[from .. to], or from `from` down to `to` when
--- it is the one that reads backwards, and gives where the match ends (or
--- starts), and how many bytes it read when there is none. With `any` it
+-- Where the leftmost match at or after `begin` ends, by the automaton that
+-- reads forward: -1 when there is none, -2 when it gave up. With `any` it
 -- stops at the first end it sees.
-func _rx_run(code: RegexCode, g: RegexProgramCode, var d: RegexDfa, var c: RegexChoice, text: Bytes, begin: Int,
-             to: Int, anchored: Bool, any: Bool) -> (Int, Int, Int) {
-    val back = d.longest
-    var from = begin
-    if not back and not anchored and d.skip != _RX_SKIP_NONE {
-        from = _rx_skip_to(code, d.skip, c.literal, c.lead, text, from)
-        if from < 0 { return (_RX_NONE, 0, 0) }
+func _rx_run(code: RegexCode, var d: RegexDfa, var c: RegexChoice, text: Bytes, begin: Int, any: Bool) -> Int {
+    var at = begin
+    if d.skip != _RX_SKIP_NONE {
+        at = _rx_skip_to(code, d.skip, c.literal, c.lead, text, at)
+        if at < 0 { return -1 }
     }
-    var result = _RX_NONE
-    var where = 0
-    var at = from
-    var mark = from
+    var end = -1
+    var mark = at
     var strikes = 0
     var before = -1
-    if back {
-        if from < text.len() { before = Int(text[from]) }
-    } elif from > 0 {
-        before = Int(text[from - 1])
-    }
-    var s = UInt32((d.start(g, anchored, before) * d.width) & 0x1FFFFFFF)
+    if at > 0 { before = Int(text[at - 1]) }
+    var s = UInt32((d.start(code.ahead, false, before) * d.width) & 0x1FFFFFFF)
     while true {
+        val (read, state) = _rx_scan(d.next, code, text.slice(at, text.len()), s)
+        at += read
+        s = state
         var byte = -1
-        if back {
-            val (left, state) = _rx_scan_back(d.next, code.kind, text.slice(to, at), s)
-            at = to + left
-            s = state
-            if at > 0 { byte = Int(text[at - 1]) }
-        } else {
-            val (read, state) = _rx_scan(d.next, code.kind, text.slice(at, to), s)
-            at += read
-            s = state
-            if at < text.len() { byte = Int(text[at]) }
-        }
         var kind = code.kinds
-        if byte >= 0 { kind = Int(code.kind[byte]) }
+        if at < text.len() {
+            byte = Int(text[at])
+            kind = Int(code.kind[byte])
+        }
         var t = d.next[Int(s) + kind]
         if t == _RX_UNKNOWN {
             val cleared = d.cleared
             val states = d.states.len()
-            t = d.step(g, Int(s) / d.width, byte, kind)
+            t = d.step(code.ahead, Int(s) / d.width, byte, kind)
             if cleared != d.cleared {
                 -- The states are used up. Going on pays only when each of
                 -- them has served for some bytes.
-                var done = at - mark
-                if done < 0 { done = -done }
-                if done < 10 * states {
+                if at - mark < 10 * states {
                     strikes += 1
-                    if strikes >= 3 { return (_RX_GAVE_UP, 0, 0) }
+                    if strikes >= 3 { return -2 }
                 }
                 mark = at
             }
         }
         if (t & _RX_STOP) != 0 {
             if (t & _RX_MATCHED) != 0 {
-                result = _RX_FOUND
-                where = at
-                if any { break }
+                end = at
+                if any { return end }
             }
             val idle = (t & _RX_IDLE) != 0
             t = t & _RX_STATE
-            if t == 0 { break }
-            if idle and at < to {
+            if t == 0 { return end }
+            if idle and byte >= 0 {
                 at += 1
                 val start = _rx_skip_to(code, d.skip, c.literal, c.lead, text, at)
-                if start < 0 { return (_RX_NONE, 0, 0) }
+                if start < 0 { return -1 }
                 c.skips += 1
                 c.skipped += start - at
                 if c.skips >= 64 {
@@ -828,24 +831,277 @@ func _rx_run(code: RegexCode, g: RegexProgramCode, var d: RegexDfa, var c: Regex
                 at = start
                 before = -1
                 if at > 0 { before = Int(text[at - 1]) }
-                s = UInt32((d.start(g, false, before) * d.width) & 0x1FFFFFFF)
+                s = UInt32((d.start(code.ahead, false, before) * d.width) & 0x1FFFFFFF)
                 continue
             }
         }
-        if at == to { break }       -- that byte only told how it ends
+        if byte < 0 { return end }      -- the edge only told how it ends
         s = t
-        if back { at -= 1 } else { at += 1 }
+        at += 1
     }
-    var read = at - from
-    if read < 0 { read = -read }
-    return (result, where, read)
+    return end
 }
+
+-- Where the match that begins at `from` ends, in the same way.
+func _rx_end(code: RegexCode, var d: RegexDfa, text: Bytes, from: Int, any: Bool) -> Int {
+    var before = -1
+    if from > 0 { before = Int(text[from - 1]) }
+    var known = 0
+    if before < 0 { known = d.starts[4] } else { known = d.starts[4 + (Int(d.edge[before & 0xFF]) & 3)] }
+    if known == 0 { known = d.start(code.ahead, true, before) + 1 }
+    var s = UInt32(((known - 1) * d.width) & 0x1FFFFFFF)
+    var at = from
+    var end = -1
+    var mark = from
+    var strikes = 0
+    while true {
+        val (read, state) = _rx_scan(d.next, code, text.slice(at, text.len()), s)
+        at += read
+        s = state
+        var byte = -1
+        var kind = code.kinds
+        if at < text.len() {
+            byte = Int(text[at])
+            kind = Int(code.kind[byte])
+        }
+        var t = d.next[Int(s) + kind]
+        if t == _RX_UNKNOWN {
+            val cleared = d.cleared
+            val states = d.states.len()
+            t = d.step(code.ahead, Int(s) / d.width, byte, kind)
+            if cleared != d.cleared {
+                if at - mark < 10 * states {
+                    strikes += 1
+                    if strikes >= 3 { return -2 }
+                }
+                mark = at
+            }
+        }
+        if (t & _RX_MATCHED) != 0 and (t & _RX_STOP) != 0 {
+            end = at
+            if any { break }
+        }
+        s = t & _RX_STATE
+        if s == 0 or byte < 0 { break }
+        at += 1
+    }
+    d.read = at - from
+    return end
+}
+
+-- Where the longest text that ends at `end` begins, not before `to`, of those
+-- that the program `g` reads backwards.
+func _rx_begin(code: RegexCode, g: RegexProgramCode, var d: RegexDfa, text: Bytes, end: Int, to: Int) -> Int {
+    var before = -1
+    if end < text.len() { before = Int(text[end]) }
+    var s = UInt32((d.start(g, true, before) * d.width) & 0x1FFFFFFF)
+    var at = end
+    var start = -1
+    var mark = end
+    var strikes = 0
+    while true {
+        val (left, state) = _rx_scan_back(d.next, code, text.slice(to, at), s)
+        at = to + left
+        s = state
+        var byte = -1
+        var kind = code.kinds
+        if at > 0 {
+            byte = Int(text[at - 1])
+            kind = Int(code.kind[byte])
+        }
+        var t = d.next[Int(s) + kind]
+        if t == _RX_UNKNOWN {
+            val cleared = d.cleared
+            val states = d.states.len()
+            t = d.step(g, Int(s) / d.width, byte, kind)
+            if cleared != d.cleared {
+                if mark - at < 10 * states {
+                    strikes += 1
+                    if strikes >= 3 { return -2 }
+                }
+                mark = at
+            }
+        }
+        if (t & _RX_MATCHED) != 0 and (t & _RX_STOP) != 0 { start = at }
+        s = t & _RX_STATE
+        if s == 0 or at == to { break }     -- that byte only told how it ends
+        at -= 1
+    }
+    d.read = end - at
+    return start
+}
+
+-- ── Groups in one pass ─────────────────────────────────────────────────────
+
+val _RX_PASS_CELLS = 1 << 17
+
+-- The groups of a match whose start and end are known, for a pattern where no
+-- byte leaves two ways to go on. A node is an instruction that a transition
+-- leads to. A cell of the table is the node after a byte, times `width`, and
+-- above that the number of the set of slots that take the position before it.
+-- Cells are made when a text first needs them. The first one with two ways to
+-- go on ends its use, and so does an assertion.
+//iron:caps none
+nocopy object RegexPass {
+    var ready: Bool
+    var off: Bool
+    var width: Int          -- the kinds of bytes, and the end of the match
+    var next: [Int]         -- -1: not made yet
+    var pcs: [Int]          -- by node: its instruction
+    var node_of: [Int]      -- by instruction: its node + 1, or 0
+    var sets: [Int]         -- bit i: slot i takes the position
+    var seen: [Int]         -- by instruction: the cell that visited it
+    var round: Int
+    var stack: [Int]        -- an instruction, and the slots set on the way
+
+    init() {
+        self.ready = false
+        self.off = false
+        self.width = 1
+        self.next = []
+        self.pcs = []
+        self.node_of = []
+        self.sets = [0]
+        self.seen = []
+        self.round = 0
+        self.stack = []
+    }
+}
+
+patch object RegexPass {
+    func prepare(code: RegexCode) {
+        self.ready = true
+        self.width = code.kinds + 1
+        self.off = 2 * code.groups + 2 > 62
+        for i in code.ahead.insts {
+            if Int(i.op) == _RX_HOLDS { self.off = true }
+        }
+        if self.off { return }
+        self.node_of = fill(code.ahead.insts.len(), 0)
+        self.seen = fill(code.ahead.insts.len(), 0)
+        self.off = self.node(code.ahead.start) < 0
+    }
+
+    -- The node of the instruction `pc`, -1 when there is no room.
+    func node(pc: Int) -> Int {
+        if self.node_of[pc] != 0 { return self.node_of[pc] - 1 }
+        if self.next.len() + self.width > _RX_PASS_CELLS { return -1 }
+        self.pcs.push(pc)
+        self.node_of[pc] = self.pcs.len()
+        for i in range(self.width) { self.next.push(-1) }
+        return self.pcs.len() - 1
+    }
+
+    -- Makes the cell of node `n` for `byte`, of the kind `kind`; a byte of -1
+    -- is the end of the match. -1 when the table cannot be used.
+    func cell(g: RegexProgramCode, n: Int, byte: Int, kind: Int) -> Int {
+        self.round += 1
+        self.stack.clear()
+        var pc = self.pcs[n]
+        var set = 0
+        var to = -1             -- the instruction after the byte
+        var taken = 0
+        var matched = false
+        while not matched {
+            while self.seen[pc] != self.round {
+                self.seen[pc] = self.round
+                val i = g.insts[pc]
+                val op = Int(i.op)
+                if op == _RX_MATCH {
+                    matched = true      -- the ways after it come second
+                    break
+                }
+                if op == _RX_SET {
+                    if byte < 0 { break }
+                    for t in g.trans.view().slice(Int(i.a), Int(i.a) + Int(i.b)) {
+                        if Int(t.lo) > byte { break }
+                        if byte > Int(t.hi) { continue }
+                        if to >= 0 {
+                            self.off = true
+                            return -1
+                        }
+                        to = Int(t.next)
+                        taken = set
+                    }
+                    break
+                }
+                if op == _RX_SPLIT {
+                    self.stack.push(Int(i.b))
+                    self.stack.push(set)
+                }
+                if op == _RX_SAVE { set = set | (1 << Int(i.b)) }
+                pc = Int(i.a)
+            }
+            if matched or self.stack.len() == 0 { break }
+            set = self.stack.pop()
+            pc = self.stack.pop()
+        }
+        var after = 0
+        if byte < 0 {
+            if not matched { return -1 }
+            taken = set
+        } else {
+            if to < 0 { return -1 }
+            after = self.node(to)
+            if after < 0 {
+                self.off = true
+                return -1
+            }
+        }
+        var number = 0
+        while number < self.sets.len() and self.sets[number] != taken { number += 1 }
+        if number == self.sets.len() { self.sets.push(taken) }
+        val out = (number << 32) | (after * self.width)
+        self.next[n * self.width + kind] = out
+        return out
+    }
+}
+
+func _rx_put(var best: [Int], set: Int, at: Int) {
+    var left = set
+    while left != 0 {
+        best[left.trailing_zeros()] = at
+        left = left.clear_lowest_bit()
+    }
+}
+
+-- The groups of the match text[from .. to], to `best`; false when they are
+-- not to be had in this way.
+func _rx_one_pass(code: RegexCode, var p: RegexPass, var best: [Int], text: Bytes, from: Int, to: Int) -> Bool {
+    for i in range(2 * code.groups + 2) { best[i] = -1 }
+    var node = 0
+    var at = from
+    for b in text.slice(from, to) {
+        val kind = Int(code.kind[Int(b)])
+        var t = p.next[node + kind]
+        if t < 0 {
+            t = p.cell(code.ahead, node / p.width, Int(b), kind)
+            if t < 0 { return false }
+        }
+        if (t >> 32) != 0 { _rx_put(best, p.sets[t >> 32], at) }
+        node = t & 0xFFFFFFFF
+        at += 1
+    }
+    var t = p.next[node + code.kinds]
+    if t < 0 {
+        t = p.cell(code.ahead, node / p.width, -1, code.kinds)
+        if t < 0 { return false }
+    }
+    _rx_put(best, p.sets[t >> 32], to)
+    best[0] = from
+    best[1] = to
+    return true
+}
+
+-- ── A search ───────────────────────────────────────────────────────────────
 
 -- What a search needs beside the program, kept for the next one.
 //iron:caps none
 nocopy object RegexWork {
     var ahead: RegexDfa
     var back: RegexDfa
+    var head: RegexDfa      -- of RegexCode.head
+    var pass: RegexPass
     var threads: RegexThreads
     var choice: RegexChoice
     var start: Int          -- the match that was found
@@ -854,6 +1110,8 @@ nocopy object RegexWork {
     init() {
         self.ahead = RegexDfa(false)
         self.back = RegexDfa(true)
+        self.head = RegexDfa(true)
+        self.pass = RegexPass()
         self.threads = RegexThreads()
         self.choice = RegexChoice()
         self.start = 0
@@ -892,6 +1150,7 @@ func _rx_automaton(code: RegexCode, var w: RegexWork, text: Bytes, begin: Int, a
     if not w.ahead.ready {
         w.ahead.prepare(code.ahead, code.kinds)
         w.back.prepare(code.back, code.kinds)
+        if code.middle >= 0 { w.head.prepare(code.head, code.kinds) }
     }
     if w.ahead.off or w.back.off { return _RX_GAVE_UP }
     if code.literals.len() > 0 and not w.choice.sampled
@@ -904,43 +1163,77 @@ func _rx_automaton(code: RegexCode, var w: RegexWork, text: Bytes, begin: Int, a
     -- there the way back is not needed. When none does, the next place is
     -- tried, as long as the bytes read in vain are few for the distance.
     var credit = 256
+    -- A literal, and in it the place where an item of the pattern begins whose
+    -- first byte no text of the items before it holds: a match that begins at
+    -- or before the next such place has the item there, so the longest way back
+    -- from it is the start of the leftmost match, and when what follows does
+    -- not match no match begins up to there. The ways back do not
+    -- overlap; what is read forward in vain is paid from the distance.
+    if w.choice.middle and not w.head.off {
+        while credit > 0 {
+            val hit = _rx_literal_find(code.literals[code.middle], text, from)
+            if hit < 0 { return _RX_NONE }
+            credit += hit - from
+            val at = hit + code.literals[code.middle].into
+            val start = _rx_begin(code, code.head, w.head, text, at, from)
+            if start < -1 { return _RX_GAVE_UP }
+            if start >= 0 {
+                val end = _rx_end(code, w.ahead, text, start, any)
+                if end < -1 { return _RX_GAVE_UP }
+                if end >= 0 {
+                    w.start = start
+                    w.end = end
+                    return _RX_FOUND
+                }
+                credit -= w.ahead.read
+            }
+            credit -= w.head.read + 16
+            from = at + 1
+        }
+        credit = 256
+    }
     while w.ahead.skip != _RX_SKIP_NONE and credit > 0 {
         val was = from
         from = _rx_skip_to(code, w.ahead.skip, w.choice.literal, w.choice.lead, text, from)
         if from < 0 { return _RX_NONE }
         if w.ahead.skip == _RX_SKIP_LINE and w.choice.lead < 0 { break }
         credit += from - was
-        val (r, end, read) = _rx_run(code, code.ahead, w.ahead, w.choice, text, from, text.len(), true, any)
+        val end = _rx_end(code, w.ahead, text, from, any)
+        if end < -1 { return _RX_GAVE_UP }
         w.start = from
         w.end = end
-        if r != _RX_NONE { return r }
-        credit += 1 - read
+        if end >= 0 { return _RX_FOUND }
+        credit += 1 - w.ahead.read
         from += 1
     }
     -- Without a literal to look for: the next byte a match can begin with. The
     -- way back is not needed here either. Matches earn what bytes read in vain
     -- cost, and when those are too many the text is read once each way.
-    if w.ahead.skip == _RX_SKIP_NONE and code.leads.len() > 0 {
+    if w.ahead.skip == _RX_SKIP_NONE and code.led {
         while w.choice.balance > 0 {
-            from = _rx_next_lead(code.leads, text, from)
+            from = _rx_next_lead(code, text, from)
             if from < 0 { return _RX_NONE }
-            val (r, end, read) = _rx_run(code, code.ahead, w.ahead, w.choice, text, from, text.len(), true, any)
-            if r != _RX_NONE {
+            val end = _rx_end(code, w.ahead, text, from, any)
+            if end < -1 { return _RX_GAVE_UP }
+            val read = w.ahead.read
+            if end >= 0 {
                 w.start = from
                 w.end = end
                 w.choice.balance += 16 + 2 * (end - from) - read
                 if w.choice.balance > 4096 { w.choice.balance = 4096 }
-                return r
+                return _RX_FOUND
             }
             w.choice.balance -= read + 8
             from += 1
         }
     }
     while true {
-        val (r, end, _) = _rx_run(code, code.ahead, w.ahead, w.choice, text, from, text.len(), false, any and not cut)
-        if r != _RX_FOUND or (any and not cut) { return r }
-        val (b, start, _) = _rx_run(code, code.back, w.back, w.choice, text, end, from, true, false)
-        if b != _RX_FOUND { return _RX_GAVE_UP }
+        val end = _rx_run(code, w.ahead, w.choice, text, from, any and not cut)
+        if end < -1 { return _RX_GAVE_UP }
+        if end < 0 { return _RX_NONE }
+        if any and not cut { return _RX_FOUND }
+        val start = _rx_begin(code, code.back, w.back, text, end, from)
+        if start < 0 { return _RX_GAVE_UP }
         w.start = start
         w.end = end
         if not cut or start < end or not _rx_inside_char(text, end) { return _RX_FOUND }
@@ -967,6 +1260,11 @@ func _rx_search(code: RegexCode, var w: RegexWork, text: Bytes, from: Int, nslot
         w.threads.best[0] = w.start
         w.threads.best[1] = w.end
         return true
+    }
+    if not w.pass.ready { w.pass.prepare(code) }
+    if not w.pass.off {
+        w.threads.reserve(code.ahead, nslots)
+        if _rx_one_pass(code, w.pass, w.threads.best, text, w.start, w.end) { return true }
     }
     return _rx_simulate(code, w, text, w.start, w.end, true, nslots)
 }
@@ -1029,6 +1327,18 @@ nocopy object RegexCache {
     init(var tree: RegexTree, root: Int, length: Int) {
         self.code = _rx_compile(tree, root, length)
         self.work = RegexWork()
+    }
+
+    -- The span of the first match from `start` on, or with `after` of the one
+    -- that comes after the match from `start` to `end`.
+    func span(text: Bytes, after: Bool, start: Int, end: Int) -> (Bool, Int, Int) {
+        var found = false
+        if after {
+            found = _rx_search_after(self.code, self.work, text, start, end, 2, false)
+        } else {
+            found = _rx_search(self.code, self.work, text, start, 2, false)
+        }
+        return (found, self.work.start, self.work.end)
     }
 
     func answer(text: Bytes, q: RegexQuery, var out: [Int]) -> (Bool, Int, Int) {

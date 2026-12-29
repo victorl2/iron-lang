@@ -1,0 +1,30 @@
+-- B7: the handle comes out of an object the function links to the global under
+-- another name (#3664).
+object Node {
+    var v: Int
+    var next: shared Node?
+    init(v: Int) {
+        self.v = v
+        self.next = null
+    }
+}
+
+val g = shared Node(0)
+
+//iron:borrow
+func set() {
+    val first = shared Node(1)
+    val same = first
+    same.next = g
+    val n = first.next
+    if n != null { n.v = 3 }
+}
+
+//iron:borrow
+func main() {
+    val t = spawn("t") {
+        println("{g.v}")
+    }
+    set()
+    await t
+}

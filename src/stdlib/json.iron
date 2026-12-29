@@ -211,7 +211,6 @@ patch object JsonNative {
     static func reader_key_bytes(var r: JsonReader) -> Bytes {}
     //iron:lends
     static func reader_string_bytes(var r: JsonReader) -> Bytes {}
-    static func reader_value_end(text: Bytes, pos: Int) -> Int {}
     static func stream_start(var s: JsonStream) {}
     static func stream_begin_object(var s: JsonStream) -> Bool {}
     static func stream_begin_array(var s: JsonStream) -> Bool {}
@@ -232,12 +231,12 @@ patch object JsonNative {
     static func stream_string_bytes(var s: JsonStream) -> Bytes {}
     static func stream_value_end(var s: JsonStream) -> Int {}
     static func stream_finish(var s: JsonStream) -> Bool {}
-    static func stream_end(state: Int) {}
     static func ascii_string(bytes: Bytes) -> String {}
     static func copy_string(bytes: Bytes) -> String {}
     static func read_string(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> String {}
     static func read_string_value(bytes: Bytes, var position: Int, var ok: Bool, storage: shared JsonBuildContext?) -> Json {}
     static func decoded_string(bytes: Bytes, var ok: Bool) -> String {}
+    static func checked_string(bytes: Bytes, plain: Bool) -> String {}
     static func escape_scalar(data: Bytes, slash: Int, limit: Int, var next: Int) -> Int {}
     static func hex_quad(data: Bytes, at: Int) -> Int {}
     static func utf8_width(data: Bytes, p: Int, limit: Int) -> Int {}
@@ -434,7 +433,7 @@ patch object Json {
     // carries it over every intervening non-token lane, including block edges.
     //iron:inline
     static func next_token_mask(tokens: UInt64, generates: UInt64, carry: UInt64) -> UInt64 {
-        return ((~tokens) + ((generates << 1) | carry)) & tokens
+        return (~tokens).wrapping_add((generates << 1) | carry) & tokens
     }
 
 
@@ -453,7 +452,7 @@ patch object Json {
         val window = rest.slice(0, 64)
         var remaining = others
         while remaining != 0 {
-            val bit = remaining & (UInt64(0) - remaining)
+            val bit = remaining & UInt64(0).wrapping_sub(remaining)
             if (starts & bit) == 0 { return false }
             val word = window.load_u64_le_or(remaining.trailing_zeros() & 63, UInt8(32))
             val four = word & 0xffffffff
@@ -463,7 +462,8 @@ patch object Json {
                 end <<= 1
             }
             if (atoms & end) != 0 { return false }
-            remaining &= ~(end - bit)
+            // (a literal at the block's end: end is 0, the mask reaches its top)
+            remaining &= ~end.wrapping_sub(bit)
         }
         return true
     }
@@ -524,7 +524,7 @@ func json_validate_string_bytes(text: String, data: Bytes, non_ascii_or_slash: U
         // exactly when the run length (including its carry) is odd.
         val even: UInt64 = 0x5555555555555555
         val starts = slashes & ~(slashes << 1)
-        val a = slashes + (starts & (even ^ escape_carry))
+        val a = slashes.wrapping_add(starts & (even ^ escape_carry))
         val (b, overflow) = slashes.add_overflow(starts & ~(even ^ escape_carry))
         escaped = (a & ~slashes & ~even) | ((b | escape_carry) & ~slashes & even)
         escape_carry = UInt64(overflow)
@@ -601,7 +601,7 @@ patch object Json {
                     if lane > 58 or not Json.plain_hex_quad(data, base + lane + 2) { return base }
                 } elif next != 34 and next != 47 and next != 92 and next != 98 and next != 102 and
                    next != 110 and next != 114 and next != 116 { return base }
-                val slash = stops & (UInt64(0) - stops)
+                val slash = stops & UInt64(0).wrapping_sub(stops)
                 stops &= ~(slash | (slash << 1))
             }
             base += 64
@@ -677,9 +677,9 @@ patch object Json {
                     val close = ((body | 32) == 125).bits()
                     val shape = open | close
                     // Ignore short containers that cannot provide a reusable block.
-                    if ((shape & (UInt64(0) - shape)) & close) == 0 {
+                    if ((shape & UInt64(0).wrapping_sub(shape)) & close) == 0 {
                         val word = sample_window.load_u64_le_or(local + 16, 0) ^ sample_window.load_u64_le_or(local + 43, 0)
-                        val slot = Int((word * UInt64(0x60bee2bee120fc15)) >> 59) & 31
+                        val slot = Int(word.wrapping_mul(UInt64(0x60bee2bee120fc15)) >> 59) & 31
                         var previous = Int(first[slot & 15])
                         if slot >= 16 { previous = Int(second[slot & 15]) }
                         if UInt64(previous - 1) <= UInt64(n - 64) and (Simd[UInt8, 64].load(data, previous - 1) == body).all() {
@@ -724,7 +724,7 @@ object JsonValidatedContainers {
         if body.len() < 16 { return (-1, UInt64(0)) }
         val a = body.load_u64_le_or(0, 0)
         val b = body.load_u64_le_or(8, 0)
-        var slot = Int(((a ^ b.rotate_left(13)) * UInt64(0x60bee2bee120fc15)) >> 56)
+        var slot = Int((a ^ b.rotate_left(13)).wrapping_mul(UInt64(0x60bee2bee120fc15)) >> 56)
         var entry = links[slot & 4095]
         while (entry & 1) != 0 {
             val node = Int(entry >> 18) & 4080
@@ -848,7 +848,7 @@ patch object Json {
             } else {
                 var events = brackets
                 while events != 0 {
-                    val bit = events & (UInt64(0) - events)
+                    val bit = events & UInt64(0).wrapping_sub(events)
                     if (opens & bit) != 0 {
                         if depth >= max_depth { return false }
                         depth += 1
@@ -895,7 +895,7 @@ object JsonValidatedSpans {
         val middle = here.load_u64_le_or(64, 0)
         val last_word = here.load_u64_le_or(128, 0)
         val words = first ^ middle.rotate_left(7) ^ last_word.rotate_left(14)
-        val slot = Int((words * UInt64(0x60bee2bee120fc15)) >> 53) & 2047
+        val slot = Int(words.wrapping_mul(UInt64(0x60bee2bee120fc15)) >> 53) & 2047
         val fingerprint = here.load_u64_le_or(32, 0) ^ here.load_u64_le_or(96, 0)
         val signature = start_state | ((fingerprint & 65535) << 16)
         // Every transferred byte must compare equal, and the source interval
@@ -941,7 +941,7 @@ patch object Json {
                            var prior_zero: UInt64, var last_unicode: Int) {
         parents = state >> 5
         grammar = state & 15
-        string_carry = UInt64(0) - ((state >> 4) & 1)
+        string_carry = UInt64(0).wrapping_sub((state >> 4) & 1)
         escape_carry = 0
         utf8_carry = 0
         atom_carry = 0
@@ -1167,7 +1167,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
 
         val quotes = raw_quotes & ~escaped
         val inside = quotes.prefix_xor() ^ string_carry
-        string_carry = UInt64(0) - (inside >> 63)
+        string_carry = UInt64(0).wrapping_sub(inside >> 63)
         if (control & inside) != 0 { return 0 }
         if inside == 0xffffffffffffffff and quotes == 0 {
             base += 64
@@ -1229,7 +1229,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
             val atoms = ((kind & 31) == 0).bits() & outside
             starts = atoms & ~((atoms << 1) | atom_carry)
             // The low run of set bits continues the preceding block's last atom.
-            val continuation = (atoms & ~(atoms + 1)) & (UInt64(0) - atom_carry)
+            val continuation = (atoms & ~atoms.wrapping_add(1)) & UInt64(0).wrapping_sub(atom_carry)
             atom_carry = atoms >> 63
             if (starts | continuation) != 0 {
                 val digits = (kind == 32).bits()
@@ -1257,7 +1257,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
                         val dots = atoms & (block == 46).bits()
                         // A point needs digits on both sides. Carries from a dot
                         // stop at another dot or a delimiter.
-                        val repeated = ((atoms & ~dots) + (dots << 1)) & dots
+                        val repeated = (atoms & ~dots).wrapping_add(dots << 1) & dots
                         val decimal = dots & (digits << 1) & (digits >> 1) & ~repeated
                         simple |= (minus & (digits >> 1)) | decimal
                     }
@@ -1269,7 +1269,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
                     // exceptional token once even if several of its bytes are unusual.
                     var unusual = atoms & ~simple & ~continuation
                     while unusual != 0 {
-                        val first = unusual & (UInt64(0) - unusual)
+                        val first = unusual & UInt64(0).wrapping_sub(unusual)
                         val through_first = (first - 1) | first
                         val before = starts & through_first
                         if before != 0 {
@@ -1278,7 +1278,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
                         }
                         val after = starts & ~through_first
                         if after == 0 { break }
-                        unusual &= ~((after & (UInt64(0) - after)) - 1)
+                        unusual &= ~((after & UInt64(0).wrapping_sub(after)) - 1)
                     }
                 }
             }
@@ -1293,7 +1293,7 @@ func json_validate_blocks_impl(text: String, max_depth: Int, mode: JsonBlockGram
             var brackets = opens | closes
             var remaining = commas
             while brackets != 0 {
-                val bit = brackets & (UInt64(0) - brackets)
+                val bit = brackets & UInt64(0).wrapping_sub(brackets)
                 val before = remaining & (bit - 1)
                 if ((inline_stack and parents == 1) or (not inline_stack and stack.depth == 0)) and before != 0 { return 0 }
                 if (inline_stack and (parents & 1) != 0) or (not inline_stack and (stack.objects & 1) != 0) { object_commas |= before }
@@ -1472,8 +1472,8 @@ patch object Json {
             val w = data.load_u64_le_or(p, 0)
             val quote = w ^ 0x2222222222222222
             val slash = w ^ 0x5c5c5c5c5c5c5c5c
-            val special = w | ((w - 0x2020202020202020) & ~w) |
-                          ((quote - ones) & ~quote) | ((slash - ones) & ~slash)
+            val special = w | (w.wrapping_sub(0x2020202020202020) & ~w) |
+                          (quote.wrapping_sub(ones) & ~quote) | (slash.wrapping_sub(ones) & ~slash)
             val stops = special & 0x8080808080808080
             if stops != 0 {
                 val shift = stops.trailing_zeros() & 56
@@ -1633,7 +1633,7 @@ patch object Json {
         if value >= -9007199254740992 and value <= 9007199254740992 { return Float(value) }
         val negative = value < 0
         var magnitude = UInt64(value)
-        if negative { magnitude = UInt64(0) - magnitude }
+        if negative { magnitude = UInt64(0).wrapping_sub(magnitude) }
         return Float.from_bits(JsonNative.decimal_bits(magnitude, 0, negative))
     }
 }
@@ -1676,7 +1676,7 @@ patch object Json {
             var max_magnitude: UInt64 = 0x7fffffffffffffff
             if negative { max_magnitude += 1 }
             if v <= max_magnitude {
-                if negative { return (3, UInt64(0) - v) }
+                if negative { return (3, UInt64(0).wrapping_sub(v)) }
                 return (3, v)
             }
         }
@@ -1783,7 +1783,7 @@ patch object Json {
         if length >= 1 and length <= 8 and (data[i] != 48 or length == 1) {
             val magnitude = Json.digits8(data.load_u64_le_or(i, 0), length)
             if magnitude >= 0 {
-                if negative { return (3, UInt64(0) - UInt64(magnitude)) }
+                if negative { return (3, UInt64(0).wrapping_sub(UInt64(magnitude))) }
                 return (3, UInt64(magnitude))
             }
         }
@@ -1792,7 +1792,7 @@ patch object Json {
             val tail = Json.digits8(data.load_u64_le_or(end - 8, 0), 8)
             if head >= 0 and tail >= 0 {
                 val magnitude = UInt64(head) * 100000000 + UInt64(tail)
-                if negative { return (3, UInt64(0) - magnitude) }
+                if negative { return (3, UInt64(0).wrapping_sub(magnitude)) }
                 return (3, magnitude)
             }
         }
@@ -2049,7 +2049,7 @@ patch object Json {
         val n = data.len()
         while n - p >= 8 {
             val w = data.load_u64_le_or(p, 0)
-            val stops = ((w + 0x4646464646464646) | (w - 0x3030303030303030)) & 0x8080808080808080
+            val stops = (w.wrapping_add(0x4646464646464646) | w.wrapping_sub(0x3030303030303030)) & 0x8080808080808080
             if stops != 0 { return p + (stops.trailing_zeros() >> 3) }
             p += 8
         }
@@ -2200,7 +2200,7 @@ object JsonTreeReader {
     // lanes. Convert the preceding ASCII digits as pairs in parallel.
     //iron:inline
     func digit_count(w: UInt64) -> Int {
-        return (((w + 0x4646464646464646) | (w - 0x3030303030303030)) & 0x8080808080808080).trailing_zeros() >> 3
+        return ((w.wrapping_add(0x4646464646464646) | w.wrapping_sub(0x3030303030303030)) & 0x8080808080808080).trailing_zeros() >> 3
     }
 
     //iron:inline
@@ -2269,7 +2269,7 @@ object JsonTreeReader {
                 val c = bytes[end]
                 if c == 44 or c == 93 or c == 125 or c <= 32 {
                     stop = end
-                    if negative { return (3, UInt64(0) - v) }
+                    if negative { return (3, UInt64(0).wrapping_sub(v)) }
                     return (3, v)
                 }
                 if c == 46 {
@@ -2543,7 +2543,7 @@ object JsonTreeReader {
         var mantissa = UInt64(data[p] - 48)
         if fmt.whole > 1 { mantissa = self.magnitude(data.load_u64_le_or(p, 0), fmt.whole) }
         if f == 0 {
-            if fmt.negative { return UInt64(0) - mantissa }
+            if fmt.negative { return UInt64(0).wrapping_sub(mantissa) }
             return mantissa
         }
         val start = p + fmt.whole + 1
@@ -2740,7 +2740,7 @@ object JsonTreeReader {
         if quote < 0 or bytes.len() - quote < 9 { return 0 }
         val word = bytes.load_u64_le_or(quote + 1, 0)
         val q = word ^ 0x2222222222222222
-        val end = ((q - 0x0101010101010101) & ~q & 0x8080808080808080).trailing_zeros() >> 3
+        val end = (q.wrapping_sub(0x0101010101010101) & ~q & 0x8080808080808080).trailing_zeros() >> 3
         if end == 8 { return word }
         return word & ((UInt64(1) << (end * 8)) - 1)
     }
@@ -2787,14 +2787,14 @@ object JsonTreeReader {
         var slot = -1
         if self.storage != null and self.pos < bytes.len() {
             val w = bytes.load_u64_le_or(self.pos, 0) & 0xffffffff
-            slot = Int(((w * 11400714819323198485) >> 59) ^ UInt64(remaining & 31))
+            slot = Int((w.wrapping_mul(11400714819323198485) >> 59) ^ UInt64(remaining & 31))
             if (self.mixed_shapes & (UInt64(1) << slot)) == 0 {
                 val candidate = JsonNative.start_shape(self.storage, slot)
                 if candidate != null { return self.shaped(text, bytes, remaining, candidate, slot) }
             } else {
                 val base = slot
-                val first = self.field_word(bytes, self.pos) * 11400714819323198485
-                val parent = self.field_word(bytes, self.enclosing_key) * 1609587929392839161
+                val first = self.field_word(bytes, self.pos).wrapping_mul(11400714819323198485)
+                val parent = self.field_word(bytes, self.enclosing_key).wrapping_mul(1609587929392839161)
                 slot = 32 + Int(((first ^ parent) >> 57) ^ UInt64(remaining & 31))
                 val candidate = JsonNative.context_shape(self.storage, base, slot)
                 if candidate != null { return self.shaped(text, bytes, remaining, candidate, slot) }
@@ -4220,19 +4220,25 @@ object JsonDoc {
 ///         }
 ///     }
 object JsonReader {
-    // The steps are in iron_json_reader.h, and the layout must match
-    // Iron_JsonReader in iron_json.h: the checked text, the first
+    // The layout must match Iron_JsonReader in iron_json.h, where the steps
+    // in C find it (iron_json_reader.h): the checked text, the first
     // byte of the next token, a bit per open container (the innermost lowest,
     // 1 for an object), how many of those bits are known, what the next
-    // token is, as a tape opcode, when that is an Int its value and the
-    // end of its text, and what the last lent read decoded.
+    // token is, as a tape opcode, when that is a number its value (the bits
+    // of a Float) and the end of its text, and the string with escapes that
+    // was read last, decoded: by the steps in C, and by those in Iron. `end`
+    // stands between two fields that no step writes together with it:
+    // neighbours that are written together are one store, which is ready
+    // when both are, and then the next step waits for `end` until a Float
+    // is computed.
     val text: String
     var pos: Int
     var containers: UInt64
+    var end: Int
     var known: Int
     var next: Int
     var number: Int
-    var end: Int
+    var gap: Int
     var decoded: String
 
     init at_start(text: String) {
@@ -4243,8 +4249,10 @@ object JsonReader {
         self.next = 8
         self.number = 0
         self.end = 0
+        self.gap = 0
         self.decoded = ""
-        JsonNative.reader_start(self)
+        if JSON_STEPS_IN_C { JsonNative.reader_start(self) }
+        else { self._to_token(JsonText.space(self.text.bytes(), 0), false) }
     }
 
     // The same without a first step: what a JsonStream walks with.
@@ -4256,6 +4264,7 @@ object JsonReader {
         self.next = 8
         self.number = 0
         self.end = 0
+        self.gap = 0
         self.decoded = ""
     }
 
@@ -4282,36 +4291,142 @@ object JsonReader {
 
     /// Enter an object; false (and the value is skipped) when the next
     /// value is not an object.
-    func begin_object() -> Bool { return JsonNative.reader_begin_object(self) }
+    func begin_object() -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.reader_begin_object(self) }
+        return self._enter(JSON_OBJ)
+    }
 
     /// The next key of the current object, or null at its end (which
     /// leaves the object).
-    func next_key() -> String? { return JsonNative.reader_next_key(self) }
+    func next_key() -> String? {
+        if JSON_STEPS_IN_C { return JsonNative.reader_next_key(self) }
+        if self.next != JSON_KEY {
+            if self.next == JSON_END { self._leave() }
+            return null
+        }
+        val from = self.pos + 1
+        val (quote, escaped) = JsonText.quote(self.text.bytes(), from)
+        val key = self._string_at(from, quote, escaped)
+        self._after_key(quote)
+        return key
+    }
 
     /// Enter an array; false (and the value is skipped) when the next
     /// value is not an array.
-    func begin_array() -> Bool { return JsonNative.reader_begin_array(self) }
+    func begin_array() -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.reader_begin_array(self) }
+        return self._enter(JSON_ARR)
+    }
 
     /// Whether the current array has another element; false at its end
     /// (which leaves the array).
-    func next_item() -> Bool { return JsonNative.reader_next_item(self) }
+    func next_item() -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.reader_next_item(self) }
+        if self.next != JSON_END { return true }
+        self._leave()
+        return false
+    }
 
-    func int() -> Int? { return JsonNative.reader_int(self) }
+    func int() -> Int? {
+        if JSON_STEPS_IN_C { return JsonNative.reader_int(self) }
+        if self.next != JSON_INT {
+            self._pass_value()
+            return null
+        }
+        val value = self.number
+        self._after(self.end)
+        return value
+    }
 
     /// A Float, or an Int converted to Float.
-    func float() -> Float? { return JsonNative.reader_float(self) }
+    func float() -> Float? {
+        if JSON_STEPS_IN_C { return JsonNative.reader_float(self) }
+        var value = 0.0
+        if self.next == JSON_FLOAT {
+            value = Float.from_bits(UInt64(self.number))
+        } elif self.next == JSON_INT {
+            value = Json.integer_float(self.number)
+        } else {
+            self._pass_value()
+            return null
+        }
+        self._after(self.end)
+        return value
+    }
 
-    func string() -> String? { return JsonNative.reader_string(self) }
+    func string() -> String? {
+        if JSON_STEPS_IN_C { return JsonNative.reader_string(self) }
+        if self.next != JSON_STR {
+            self._pass_value()
+            return null
+        }
+        val from = self.pos + 1
+        val (quote, escaped) = JsonText.quote(self.text.bytes(), from)
+        val value = self._string_at(from, quote, escaped)
+        self._after(quote + 1)
+        return value
+    }
 
-    func bool() -> Bool? { return JsonNative.reader_bool(self) }
+    func bool() -> Bool? {
+        if JSON_STEPS_IN_C { return JsonNative.reader_bool(self) }
+        if self.next != JSON_TRUE and self.next != JSON_FALSE {
+            self._pass_value()
+            return null
+        }
+        val value = self.next == JSON_TRUE
+        self._after(self.end)
+        return value
+    }
 
-    func int_or(fallback: Int) -> Int { return JsonNative.reader_int_or(self, fallback) }
+    func int_or(fallback: Int) -> Int {
+        if JSON_STEPS_IN_C { return JsonNative.reader_int_or(self, fallback) }
+        if self.next != JSON_INT {
+            self._pass_value()
+            return fallback
+        }
+        val value = self.number
+        self._after(self.end)
+        return value
+    }
 
-    func float_or(fallback: Float) -> Float { return JsonNative.reader_float_or(self, fallback) }
+    func float_or(fallback: Float) -> Float {
+        if JSON_STEPS_IN_C { return JsonNative.reader_float_or(self, fallback) }
+        var value = 0.0
+        if self.next == JSON_FLOAT {
+            value = Float.from_bits(UInt64(self.number))
+        } elif self.next == JSON_INT {
+            value = Json.integer_float(self.number)
+        } else {
+            self._pass_value()
+            return fallback
+        }
+        self._after(self.end)
+        return value
+    }
 
-    func string_or(fallback: String) -> String { return JsonNative.reader_string_or(self, fallback) }
+    func string_or(fallback: String) -> String {
+        if JSON_STEPS_IN_C { return JsonNative.reader_string_or(self, fallback) }
+        if self.next != JSON_STR {
+            self._pass_value()
+            return fallback
+        }
+        val from = self.pos + 1
+        val (quote, escaped) = JsonText.quote(self.text.bytes(), from)
+        val value = self._string_at(from, quote, escaped)
+        self._after(quote + 1)
+        return value
+    }
 
-    func bool_or(fallback: Bool) -> Bool { return JsonNative.reader_bool_or(self, fallback) }
+    func bool_or(fallback: Bool) -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.reader_bool_or(self, fallback) }
+        if self.next != JSON_TRUE and self.next != JSON_FALSE {
+            self._pass_value()
+            return fallback
+        }
+        val value = self.next == JSON_TRUE
+        self._after(self.end)
+        return value
+    }
 
     /// The next value as a Json tree, or null at the end of an array, of
     /// an object or of the document.
@@ -4325,14 +4440,16 @@ object JsonReader {
         self.skip()
         if op == 1 or op == 2 { return Json.bool(op == 2) }
         if op != 6 and op != 7 { return Json.null() }
-        val end = JsonNative.reader_value_end(self.text.bytes(), start)
+        val end = JsonText.value_end(self.text.bytes(), start)
         val limits = JsonLimits(4096, -1)
         return Json.parse_with(self.text.byte_slice(start, end), limits).expect("a part of a checked document")
     }
 
     /// Skip the next value, with everything nested in it. Does nothing at
     /// the end of an array or object.
-    func skip() { JsonNative.reader_skip(self) }
+    func skip() {
+        if JSON_STEPS_IN_C { JsonNative.reader_skip(self) } else { self._pass_value() }
+    }
 
     /// The next key of the current object without a copy: its text where
     /// it is, or decoded into the reader when it has an escape. The bytes
@@ -4340,12 +4457,30 @@ object JsonReader {
     /// them after it is an error (E0370). Stops the program where there is
     /// no key: `while r.next_item()` asks first.
     //iron:lends
-    func key_bytes() -> Bytes { return JsonNative.reader_key_bytes(self) }
+    func key_bytes() -> Bytes {
+        if JSON_STEPS_IN_C { return JsonNative.reader_key_bytes(self) }
+        if self.next != JSON_KEY {
+            assert(false, "JsonReader: key_bytes() where there is no key (ask next_item() first)")
+        }
+        val from = self.pos + 1
+        val (quote, escaped) = JsonText.quote(self.text.bytes(), from)
+        self._after_key(quote)
+        return self._text_at(from, quote, escaped)
+    }
 
     /// The next value, a string, lent as `key_bytes()` lends a key. Stops
     /// the program when it is not a string: ask `peek()` first.
     //iron:lends
-    func string_bytes() -> Bytes { return JsonNative.reader_string_bytes(self) }
+    func string_bytes() -> Bytes {
+        if JSON_STEPS_IN_C { return JsonNative.reader_string_bytes(self) }
+        if self.next != JSON_STR {
+            assert(false, "JsonReader: string_bytes() where the next value is not a string (ask peek() first)")
+        }
+        val from = self.pos + 1
+        val (quote, escaped) = JsonText.quote(self.text.bytes(), from)
+        self._after(quote + 1)
+        return self._text_at(from, quote, escaped)
+    }
 }
 
 patch object JsonReader {
@@ -4380,12 +4515,15 @@ patch object JsonReader {
 nocopy object JsonStream {
     // The layout must match Iron_JsonStream in iron_json.h: the walk, whose
     // `known` is the depth, the containers beyond the innermost 64, the
-    // limits, and the state (0 reading, 1 an error was found, 2 finished).
+    // limits, the state (0 reading, 1 an error was found, 2 finished), and
+    // room for the string with escapes that was read last (for the steps in C,
+    // `r.decoded`).
     var r: JsonReader
     var outer: [UInt64]
     var max_depth: Int
     var max_bytes: Int
     var state: Int
+    var scratch: [UInt8]
 
     init over(text: String, limits: JsonLimits) {
         self.r = JsonReader.unread(text)
@@ -4394,17 +4532,19 @@ nocopy object JsonStream {
         if limits.max_depth < 1 { self.max_depth = 1 }
         if limits.max_depth > 4096 { self.max_depth = 4096 }
         self.max_bytes = limits.max_bytes
+        self.scratch = []
         self.state = 0
         if limits.max_bytes >= 0 and text.byte_len() > limits.max_bytes {
             self.r.pos = text.byte_len()
             self.state = 1
         } else {
-            JsonNative.stream_start(self)
+            if JSON_STEPS_IN_C { JsonNative.stream_start(self) }
+            else { self._to_value(JsonText.space(self.r.text.bytes(), 0)) }
         }
     }
 
     drop {
-        JsonNative.stream_end(self.state)
+        assert(self.state == 2, "JsonStream: a reader ended without finish(), so an error in its text would have gone unnoticed")
     }
 
     /// The type of the next value; Null also at the end of an array or
@@ -4420,39 +4560,136 @@ nocopy object JsonStream {
 
     /// Enter an object; false (and the value is skipped) when the next
     /// value is not an object.
-    func begin_object() -> Bool { return JsonNative.stream_begin_object(self) }
+    func begin_object() -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.stream_begin_object(self) }
+        return self._begin(JSON_OBJ)
+    }
 
     /// The next key of the current object, or null at its end (which
     /// leaves the object).
-    func next_key() -> String? { return JsonNative.stream_next_key(self) }
+    func next_key() -> String? {
+        if JSON_STEPS_IN_C { return JsonNative.stream_next_key(self) }
+        if self.r.next != JSON_KEY {
+            if self.r.next == JSON_END { self._at_end() }
+            return null
+        }
+        val key = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
+        self._after_key()
+        return key
+    }
 
     /// Enter an array; false (and the value is skipped) when the next
     /// value is not an array.
-    func begin_array() -> Bool { return JsonNative.stream_begin_array(self) }
+    func begin_array() -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.stream_begin_array(self) }
+        return self._begin(JSON_ARR)
+    }
 
     /// Whether the current array has another element, or the current object
     /// another member; false at its end (which leaves it).
     func next_item() -> Bool {
-        if self.r.next != 8 { return true }
-        return JsonNative.stream_next_item(self)
+        if self.r.next != JSON_END { return true }
+        if JSON_STEPS_IN_C { return JsonNative.stream_next_item(self) }
+        self._at_end()
+        return false
     }
 
-    func int() -> Int? { return JsonNative.stream_int(self) }
+    func int() -> Int? {
+        if JSON_STEPS_IN_C { return JsonNative.stream_int(self) }
+        if self.r.next != JSON_INT {
+            self._other()
+            return null
+        }
+        val value = self.r.number
+        self._after(self.r.end)
+        return value
+    }
 
     /// A Float, or an Int converted to Float.
-    func float() -> Float? { return JsonNative.stream_float(self) }
+    func float() -> Float? {
+        if JSON_STEPS_IN_C { return JsonNative.stream_float(self) }
+        var value = 0.0
+        if self.r.next == JSON_FLOAT {
+            value = Float.from_bits(UInt64(self.r.number))
+        } elif self.r.next == JSON_INT {
+            value = Json.integer_float(self.r.number)
+        } else {
+            self._other()
+            return null
+        }
+        self._after(self.r.end)
+        return value
+    }
 
-    func string() -> String? { return JsonNative.stream_string(self) }
+    func string() -> String? {
+        if JSON_STEPS_IN_C { return JsonNative.stream_string(self) }
+        if self.r.next != JSON_STR {
+            self._other()
+            return null
+        }
+        val value = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
+        self._after(self.r.end)
+        return value
+    }
 
-    func bool() -> Bool? { return JsonNative.stream_bool(self) }
+    func bool() -> Bool? {
+        if JSON_STEPS_IN_C { return JsonNative.stream_bool(self) }
+        if self.r.next != JSON_TRUE and self.r.next != JSON_FALSE {
+            self._other()
+            return null
+        }
+        val value = self.r.next == JSON_TRUE
+        self._after(self.r.end)
+        return value
+    }
 
-    func int_or(fallback: Int) -> Int { return JsonNative.stream_int_or(self, fallback) }
+    func int_or(fallback: Int) -> Int {
+        if JSON_STEPS_IN_C { return JsonNative.stream_int_or(self, fallback) }
+        if self.r.next != JSON_INT {
+            self._other()
+            return fallback
+        }
+        val value = self.r.number
+        self._after(self.r.end)
+        return value
+    }
 
-    func float_or(fallback: Float) -> Float { return JsonNative.stream_float_or(self, fallback) }
+    func float_or(fallback: Float) -> Float {
+        if JSON_STEPS_IN_C { return JsonNative.stream_float_or(self, fallback) }
+        var value = 0.0
+        if self.r.next == JSON_FLOAT {
+            value = Float.from_bits(UInt64(self.r.number))
+        } elif self.r.next == JSON_INT {
+            value = Json.integer_float(self.r.number)
+        } else {
+            self._other()
+            return fallback
+        }
+        self._after(self.r.end)
+        return value
+    }
 
-    func string_or(fallback: String) -> String { return JsonNative.stream_string_or(self, fallback) }
+    func string_or(fallback: String) -> String {
+        if JSON_STEPS_IN_C { return JsonNative.stream_string_or(self, fallback) }
+        if self.r.next != JSON_STR {
+            self._other()
+            return fallback
+        }
+        val value = self._string_at(self.r.pos + 1, self.r.end - 1, self.r.number != 0)
+        self._after(self.r.end)
+        return value
+    }
 
-    func bool_or(fallback: Bool) -> Bool { return JsonNative.stream_bool_or(self, fallback) }
+    func bool_or(fallback: Bool) -> Bool {
+        if JSON_STEPS_IN_C { return JsonNative.stream_bool_or(self, fallback) }
+        if self.r.next != JSON_TRUE and self.r.next != JSON_FALSE {
+            self._other()
+            return fallback
+        }
+        val value = self.r.next == JSON_TRUE
+        self._after(self.r.end)
+        return value
+    }
 
     /// The next value as a Json tree, or null at the end of an array, of
     /// an object or of the text, and when the value is broken.
@@ -4466,7 +4703,8 @@ nocopy object JsonStream {
         if op == 4 { return Json.float(self.float_or(0.0)) }
         if op == 5 { return Json.str(self.string_or("")) }
         val start = self.r.pos
-        val end = JsonNative.stream_value_end(self)
+        var end = 0
+        if JSON_STEPS_IN_C { end = JsonNative.stream_value_end(self) } else { end = self._pass_value() }
         if end == 0 { return null }
         if op == 1 or op == 2 { return Json.bool(op == 2) }
         if op != 6 and op != 7 { return Json.null() }
@@ -4476,7 +4714,11 @@ nocopy object JsonStream {
 
     /// Skip the next value, with everything nested in it, and check it.
     /// Does nothing at the end of an array or object.
-    func skip() { JsonNative.stream_skip(self) }
+    func skip() {
+        if JSON_STEPS_IN_C { JsonNative.stream_skip(self) }
+        elif self.r.next < JSON_ARR { self._after(self.r.end) }
+        else { self._other() }
+    }
 
     /// The next key of the current object without a copy: its text where
     /// it is, or decoded into the reader when it has an escape. The bytes
@@ -4484,18 +4726,42 @@ nocopy object JsonStream {
     /// them after it is an error (E0370). Stops the program where there is
     /// no key: `while r.next_item()` asks first.
     //iron:lends
-    func key_bytes() -> Bytes { return JsonNative.stream_key_bytes(self) }
+    func key_bytes() -> Bytes {
+        if JSON_STEPS_IN_C { return JsonNative.stream_key_bytes(self) }
+        if self.r.next != JSON_KEY {
+            self._nothing()
+            assert(false, "JsonStream: key_bytes() where there is no key (ask next_item() first)")
+        }
+        val from = self.r.pos + 1
+        val quote = self.r.end - 1
+        val escaped = self.r.number != 0
+        self._after_key()
+        return self._text_at(from, quote, escaped)
+    }
 
     /// The next value, a string, lent as `key_bytes()` lends a key. Stops
     /// the program when it is not a string: ask `peek()` first.
     //iron:lends
-    func string_bytes() -> Bytes { return JsonNative.stream_string_bytes(self) }
+    func string_bytes() -> Bytes {
+        if JSON_STEPS_IN_C { return JsonNative.stream_string_bytes(self) }
+        if self.r.next != JSON_STR {
+            self._nothing()
+            assert(false, "JsonStream: string_bytes() where the next value is not a string (ask peek() first)")
+        }
+        val from = self.r.pos + 1
+        val quote = self.r.end - 1
+        val escaped = self.r.number != 0
+        self._after(self.r.end)
+        return self._text_at(from, quote, escaped)
+    }
 
     /// Check the rest of the text and end the reader. The error is the one
     /// `JsonReader.parse` gives for this text.
     //iron:must_end
     func finish() -> Result[Void, JsonError] {
-        if JsonNative.stream_finish(self) { return Result.Ok() }
+        var good = false
+        if JSON_STEPS_IN_C { good = JsonNative.stream_finish(self) } else { good = self._check_rest() }
+        if good { return Result.Ok() }
         val tape = JsonNative.scan(self.r.text, self.max_depth, self.max_bytes)
         assert(tape.error != 0, "JsonStream: the two checks of a text do not agree")
         return Result.Err(Json.error_of(tape))
@@ -4526,6 +4792,1024 @@ patch object JsonReader {
     /// The same within `limits`.
     static func stream_with_limits(text: String, limits: JsonLimits) -> JsonStream {
         return JsonStream.over(text, limits)
+    }
+}
+
+-- ── The steps of the readers ───────────────────────────────────────────────
+--
+-- What JsonReader and JsonStream do with the text, in Iron. The older steps in
+-- C (iron_json_reader.h, iron_json_stream.h) do the same on the same fields;
+-- tests/json runs both.
+--
+-- Between two steps `pos` is at the first byte of a token: a value, the
+-- opening quote of a key, a closing bracket, or the end of the text. Commas,
+-- colons and spaces were passed by the step before. `next` is what the token
+-- is, as a tape opcode:
+
+val JSON_NULL: Int = 0
+val JSON_FALSE: Int = 1
+val JSON_TRUE: Int = 2
+val JSON_INT: Int = 3
+val JSON_FLOAT: Int = 4
+val JSON_STR: Int = 5
+val JSON_ARR: Int = 6
+val JSON_OBJ: Int = 7
+val JSON_END: Int = 8
+val JSON_KEY: Int = 9
+
+// The numbers are read with the functions behind String.to_float
+// (float_text.iron).
+
+// Whether the readers take their steps in C.
+val JSON_STEPS_IN_C: Bool = false
+
+// What the letter behind a backslash stands for: 0 for `u` and for what is no
+// escape. Of the letters of a text nothing is known before, so a table is
+// asked and not one branch for each.
+val JSON_ESCAPES: [UInt8; 128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 0,
+    0, 0, 8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 10, 0,
+    0, 0, 13, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+// Functions of the text alone. A position is inside the text or at its end,
+// and none of them reads anything else, whatever the position is.
+//iron:caps none
+object JsonText {}
+
+patch object JsonText {
+    // The first byte from `at` on that is not JSON whitespace, or the end.
+    //iron:inline
+    static func space(data: Bytes, at: Int) -> Int {
+        if UInt64(at) < UInt64(data.len()) and data[at] > 32 { return at }
+        return JsonText.space_long(data, at)
+    }
+
+    // The same behind the colon of a key, where nearly always the value stands
+    // or one space and the value. Asked for by itself, so that where the value
+    // is does not wait for a search.
+    //iron:inline
+    static func space_after_colon(data: Bytes, at: Int) -> Int {
+        if at >= 0 and at < data.len() - 1 {
+            if data[at] > 32 { return at }
+            if data[at] == 32 and data[at + 1] > 32 { return at + 1 }
+        }
+        return JsonText.space_long(data, at)
+    }
+
+    // Whether exactly `gap` bytes of JSON whitespace stand from `at` on, up
+    // to 31. The members of an indented object are all as far from their
+    // commas, and to ask whether this one is takes a branch, which is
+    // foreseen, where a search makes everything after it wait.
+    //iron:inline
+    static func is_gap(data: Bytes, at: Int, gap: Int) -> Bool {
+        if at < 0 or data.len() - at < 32 or UInt64(gap) > 31 { return false }
+        val low = (~JsonText.spaces(Simd[UInt8, 16].load_or(data, at, 0))).bits()
+        val high = (~JsonText.spaces(Simd[UInt8, 16].load_or(data, at + 16, 0))).bits()
+        return (low | (high << 16)) << (63 - gap) == UInt64(1) << 63
+    }
+
+    // The lanes that are JSON whitespace: 9 and 13 differ in one bit.
+    //iron:inline
+    static func spaces(v: Simd[UInt8, 16]) -> Mask[UInt8, 16] {
+        return (v == 32) | (v == 10) | ((v & 251) == 9)
+    }
+
+    //iron:noinline
+    static func space_long(data: Bytes, at: Int) -> Int {
+        var i = at
+        while UInt64(i) < UInt64(data.len()) {
+            val v = Simd[UInt8, 16].load_or(data, i, 0)
+            val stop = (~JsonText.spaces(v)).bits()
+            if stop != 0 { return i + stop.trailing_zeros() }
+            i += 16
+        }
+        return data.len()
+    }
+
+    // The first quote, backslash, control character or byte above 127 of the
+    // 16 bytes from `at` on, inside a string; or the byte after them, or the
+    // end. As signed numbers the last two are the bytes below 32.
+    //iron:inline
+    static func string_stop(data: Bytes, at: Int) -> Int {
+        if UInt64(at) >= UInt64(data.len()) { return data.len() }
+        val v = Simd[UInt8, 16].load_or(data, at, 34).bitcast[Simd[Int8, 16]]()
+        val stops = ((v == 34) | (v == 92) | (v < 32)).bits()
+        if stops == 0 { return min(at + 16, data.len()) }
+        return at + stops.trailing_zeros()
+    }
+
+    // The closing quote of the string whose text starts at `from`, or -1 when
+    // it is not a string, and whether it has an escape. Everything from `from`
+    // to `at` is plain text.
+    //iron:noinline
+    static func string_rest(data: Bytes, from: Int, at: Int) -> (Int, Bool) {
+        var i = at
+        var wide = false
+        var escaped = false
+        while UInt64(i) < UInt64(data.len()) {
+            val v = Simd[UInt8, 64].load_or(data, i, 34)
+            // One question for most blocks: as signed numbers the bytes above
+            // 127 are below 32 too.
+            val signed = v.bitcast[Simd[Int8, 64]]()
+            var stops = ((signed == 34) | (signed == 92) | (signed < 32)).bits()
+            if stops == 0 {
+                i += 64
+                continue
+            }
+            val above = (v >= 128).bits()
+            if above != 0 {
+                wide = true
+                stops = stops & ~above
+            }
+            var next = i + 64
+            while stops != 0 {
+                val stop = i + stops.trailing_zeros()
+                if UInt64(stop) >= UInt64(data.len()) { return (-1, escaped) }
+                val c = data[stop]
+                if c == 34 {
+                    if wide and not JsonText.is_utf8(data, from, stop) { return (-1, escaped) }
+                    return (stop, escaped)
+                }
+                if c != 92 { return (-1, escaped) }
+                escaped = true
+                val after = JsonText.escape_end(data, stop)
+                if after < 0 { return (-1, escaped) }
+                if after - i >= 64 {
+                    next = after
+                    break
+                }
+                // What the escape covers stops nothing.
+                stops = stops & (~UInt64(0) << (after - i))
+            }
+            i = next
+        }
+        return (-1, escaped)
+    }
+
+    // The first byte after the escape whose backslash is at `at`, or -1.
+    //iron:inline
+    static func escape_end(data: Bytes, at: Int) -> Int {
+        if data.len() - at < 2 { return -1 }
+        val c = data[at + 1]
+        if c < 128 and JSON_ESCAPES[Int(c)] != 0 { return at + 2 }
+        val (_, next) = JsonText.unicode_escape(data, at)
+        return next
+    }
+
+    // The code point of the escape \uXXXX at `at`, or of the two that make a
+    // pair, and the first byte after it: -1 when it is none.
+    //iron:noinline
+    static func unicode_escape(data: Bytes, at: Int) -> (Int, Int) {
+        if data.len() - at < 6 or data[at + 1] != 117 { return (0, -1) }
+        val first = JsonText.hex(data, at + 2)
+        if first < 0xD800 or first > 0xDFFF {
+            if first < 0 { return (0, -1) }
+            return (first, at + 6)
+        }
+        if first > 0xDBFF or data.len() - at < 12 or data[at + 6] != 92 or data[at + 7] != 117 { return (0, -1) }
+        val second = JsonText.hex(data, at + 8)
+        if second < 0xDC00 or second > 0xDFFF { return (0, -1) }
+        return (0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00), at + 12)
+    }
+
+    // The number that four hexadecimal digits make, or -1.
+    static func hex(data: Bytes, at: Int) -> Int {
+        var value = 0
+        for i in range(4) {
+            val c = Int(data[at + i])
+            val letter = c | 32
+            if c >= 48 and c <= 57 { value = value * 16 + c - 48 }
+            elif letter >= 97 and letter <= 102 { value = value * 16 + letter - 87 }
+            else { return -1 }
+        }
+        return value
+    }
+
+    // Whether the text of a string, `from` to its closing quote, is UTF-8.
+    static func is_utf8(data: Bytes, from: Int, quote: Int) -> Bool {
+        if from < 3 { return JsonText.is_utf8_slow(data, from, quote) }
+        return json_utf8_text(data, from, quote)
+    }
+
+    //iron:noinline
+    static func is_utf8_slow(data: Bytes, from: Int, quote: Int) -> Bool {
+        var i = from
+        while i < quote {
+            val c = data[i]
+            if c < 128 {
+                i += 1
+                continue
+            }
+            // How many bytes, and which a second one may be.
+            var more = 1
+            var least: UInt8 = 0x80
+            var most: UInt8 = 0xBF
+            if c < 0xC2 or c > 0xF4 { return false }
+            if c >= 0xF0 {
+                more = 3
+                if c == 0xF0 { least = 0x90 }
+                if c == 0xF4 { most = 0x8F }
+            } elif c >= 0xE0 {
+                more = 2
+                if c == 0xE0 { least = 0xA0 }
+                if c == 0xED { most = 0x9F }
+            }
+            if quote - i <= more or data[i + 1] < least or data[i + 1] > most { return false }
+            for k in range(more - 1) {
+                if (data[i + 2 + k] & 0xC0) != 0x80 { return false }
+            }
+            i += more + 1
+        }
+        return true
+    }
+
+    // The first byte after the literal at `at`, or 0, and which one it is.
+    //iron:inline
+    static func literal_end(data: Bytes, at: Int) -> (Int, Int) {
+        val word = data.load_u64_le_or(at, 0)
+        if (word & 0xffffffff) == 0x6c6c756e { return (at + 4, JSON_NULL) }
+        if (word & 0xffffffff) == 0x65757274 { return (at + 4, JSON_TRUE) }
+        if (word & 0xffffffffff) == 0x65736c6166 { return (at + 5, JSON_FALSE) }
+        return (0, JSON_END)
+    }
+
+    // The first `count` of eight digits, 0 to 7.
+    //iron:inline
+    static func join_first(word: UInt64, count: Int) -> UInt64 {
+        return __digits_join((word << (56 - 8 * count)) << 8)
+    }
+
+    // The number at `at`: the first byte after it, whether it is an Int or a
+    // Float (as an opcode), and the Int or the bits of the Float. 0 for one
+    // that any_number() has to look at: it has an exponent, very many digits,
+    // or stands near an end of the text; or it is none.
+    //iron:inline
+    static func number_end(data: Bytes, at: Int) -> (Int, Int, Int) {
+        if at < 16 or data.len() - at <= 40 { return (0, 0, 0) }
+        val minus = Int(data[at] == 45)
+        val p = at + minus
+        val word = data.load_u64_le_or(p, 0) ^ 0x3030303030303030
+        val stops = __digit_stops(word)
+        if stops == 0 {
+            // 8 to 15 digits: ids and times are that long.
+            val second = data.load_u64_le_or(p + 8, 0) ^ 0x3030303030303030
+            val ends = __digit_stops(second)
+            if ends == 0 or (word & 255) == 0 { return (0, 0, 0) }
+            val more = ends.trailing_zeros() >> 3
+            val mark = data[p + 8 + more]
+            if mark == 46 or (mark | 32) == 101 { return (0, 0, 0) }
+            val value = Int(__digits_join(word) * __FLOAT_POW10[more] + JsonText.join_first(second, more))
+            return (p + 8 + more, JSON_INT, (value ^ -minus) + minus)
+        }
+        val whole = stops.trailing_zeros() >> 3
+        if whole == 0 or (whole > 1 and (word & 255) == 0) { return (0, 0, 0) }
+        val point = p + whole
+        val mark = data[point]
+        val front = JsonText.join_first(word, whole)
+        if mark != 46 {
+            if (mark | 32) == 101 { return (0, 0, 0) }
+            val value = Int(front)
+            return (point, JSON_INT, (value ^ -minus) + minus)
+        }
+        // Up to 15 digits after the point.
+        var digits = front
+        var count = 0
+        val first = data.load_u64_le_or(point + 1, 0) ^ 0x3030303030303030
+        val ends = __digit_stops(first)
+        if ends != 0 {
+            count = ends.trailing_zeros() >> 3
+            digits = digits * __FLOAT_POW10[count] + JsonText.join_first(first, count)
+        } else {
+            val second = data.load_u64_le_or(point + 9, 0) ^ 0x3030303030303030
+            val rest = __digit_stops(second)
+            if rest == 0 { return (0, 0, 0) }
+            val more = rest.trailing_zeros() >> 3
+            digits = (digits * 100000000 + __digits_join(first)) * __FLOAT_POW10[more] + JsonText.join_first(second, more)
+            count = 8 + more
+        }
+        val end = point + 1 + count
+        val next = data[end]
+        if count == 0 or whole + count > 19 or (next | 32) == 101 { return (0, 0, 0) }
+        val bits = __float_tenths(digits, count)
+        if bits == 0 { return (0, 0, 0) }
+        return (end, JSON_FLOAT, Int(bits | (UInt64(minus) << 63)))
+    }
+
+    // Any digits from `at` on: the first byte after them. `digits` gets the
+    // first 19 that count, `power` one for each that did not fit, and `rest`
+    // tells whether one of those was not 0.
+    static func digits(data: Bytes, at: Int, var digits: UInt64, var taken: Int, var power: Int, var rest: Bool) -> Int {
+        var p = at
+        while p < data.len() {
+            val digit = UInt64(data[p]) - 48
+            if digit > 9 { break }
+            if taken < 19 {
+                digits = digits * 10 + digit
+                if digits != 0 { taken += 1 }
+            } else {
+                power += 1
+                if digit != 0 { rest = true }
+            }
+            p += 1
+        }
+        return p
+    }
+
+    // number_end() for a number of any form, at any place: 0 when it is none
+    // or out of range.
+    //iron:noinline
+    static func any_number(data: Bytes, at: Int) -> (Int, Int, Int) {
+        val n = data.len()
+        if UInt64(at) >= UInt64(n) { return (0, 0, 0) }
+        val negative = data[at] == 45
+        val start = at + Int(negative)
+        var digits: UInt64 = 0
+        var taken = 0
+        var power = 0
+        var rest = false
+        var p = JsonText.digits(data, start, digits, taken, power, rest)
+        if p == start or (data[start] == 48 and p - start > 1) { return (0, 0, 0) }
+        var whole = true
+        if p < n and data[p] == 46 {
+            whole = false
+            val first = p + 1
+            var cut = 0
+            p = JsonText.digits(data, first, digits, taken, cut, rest)
+            if p == first { return (0, 0, 0) }
+            power -= p - first - cut
+        }
+        if p < n and (data[p] | 32) == 101 {
+            whole = false
+            p += 1
+            val down = p < n and data[p] == 45
+            if down or (p < n and data[p] == 43) { p += 1 }
+            val first = p
+            var exponent = 0
+            while p < n and data[p] >= 48 and data[p] <= 57 {
+                // Past this no digits of the text can bring it back in range.
+                if exponent <= n + 400 { exponent = exponent * 10 + Int(data[p] - 48) }
+                p += 1
+            }
+            if p == first { return (0, 0, 0) }
+            if down { power -= exponent } else { power += exponent }
+        }
+        if whole and power == 0 and digits <= UInt64(0x7fffffffffffffff) + UInt64(negative) {
+            if negative { return (p, JSON_INT, Int(UInt64(0) - digits)) }
+            return (p, JSON_INT, Int(digits))
+        }
+        var bits: UInt64 = 0
+        if rest {
+            if __float_read(data.slice(start, p), bits) != 0 { return (0, 0, 0) }
+        } elif digits != 0 {
+            bits = __float_nearest(digits, power)
+        }
+        if bits >= __FLOAT_INFINITY { return (0, 0, 0) }
+        return (p, JSON_FLOAT, Int(bits | (UInt64(negative) << 63)))
+    }
+}
+
+// JsonText.is_utf8() from the fourth byte of a text on. With a table lookup
+// in vectors: Keiser and Lemire (2021). What is wrong with two bytes in a row
+// is the and of three lookups by their halves, and a third or fourth byte has
+// to be a continuation exactly where a lead byte asks for one.
+//iron:multiversion=x86-64-v2
+//iron:noinline
+func json_utf8_text(data: Bytes, from: Int, quote: Int) -> Bool {
+    if not (Target.has(CpuFeature.Ssse3) or Target.has(CpuFeature.Neon) or Target.has(CpuFeature.Simd128)) {
+        return JsonText.is_utf8_slow(data, from, quote)
+    }
+    // The bits: 1 too short, 2 too long, 4 and 32 written longer than
+    // needed (three, two bytes), 8 and 64 above U+10FFFF (64 also four
+    // bytes longer than needed), 16 a surrogate, 128 two continuations.
+    val first_high = Simd[UInt8, 16](2, 2, 2, 2, 2, 2, 2, 2, 128, 128, 128, 128, 33, 1, 21, 73)
+    val first_low = Simd[UInt8, 16](231, 163, 131, 131, 139, 203, 203, 203, 203, 203, 203, 203, 203, 219, 203, 203)
+    val second_high = Simd[UInt8, 16](1, 1, 1, 1, 1, 1, 1, 1, 230, 174, 186, 186, 1, 1, 1, 1)
+    var i = from
+    while i <= quote {
+        // The bytes before `from` are a quote and what may stand before
+        // one: not part of a longer character.
+        val v = Simd[UInt8, 16].load_or(data, i, 0)
+        val one = Simd[UInt8, 16].load_or(data, i - 1, 0)
+        val two = Simd[UInt8, 16].load_or(data, i - 2, 0)
+        val three = Simd[UInt8, 16].load_or(data, i - 3, 0)
+        val pair = first_high.lookup(one >> 4) & first_low.lookup(one) & second_high.lookup(v >> 4)
+        // Bit 7 of `asked` where a lead byte asks for a third or fourth.
+        val asked = two.sub_sat(Simd[UInt8, 16].splat(0x60)) | three.sub_sat(Simd[UInt8, 16].splat(0x70))
+        var wrong = (((asked & 128) ^ pair) != 0).bits()
+        // The closing quote ends the last character; behind it is no text.
+        if quote - i < 15 { wrong = wrong & ((UInt64(2) << (quote - i)) - 1) }
+        if wrong != 0 { return false }
+        i += 16
+    }
+    return true
+}
+
+patch object JsonStream {
+    // The first error ends the walk: at the end of the text every step finds
+    // nothing to read. What the error is, the scanner says (finish).
+    //iron:noinline
+    func _fail() {
+        self.state = 1
+        self.r.next = JSON_END
+        self.r.pos = self.r.text.byte_len()
+    }
+
+    // A step with nothing to read.
+    //iron:noinline
+    readonly func _nothing() {
+        if self.state == 2 { JsonStream.used_after_finish() }
+    }
+
+    // Makes the string at `at` the next token.
+    //iron:inline
+    func _to_string_token(at: Int, op: Int) {
+        val data = self.r.text.bytes()
+        var stop = JsonText.string_stop(data, at + 1)
+        if stop == at + 17 { stop = JsonText.string_stop(data, stop) }
+        if UInt64(stop) >= UInt64(data.len()) or data[stop] != 34 {
+            self._to_long_string(at, op, stop)
+            return
+        }
+        self.r.next = op
+        self.r.pos = at
+        self.r.end = stop + 1
+        self.r.number = 0
+    }
+
+    // The same when something else than the quote comes first, at `stop`.
+    //iron:noinline
+    func _to_long_string(at: Int, op: Int, stop: Int) {
+        val (quote, escaped) = JsonText.string_rest(self.r.text.bytes(), at + 1, stop)
+        if quote < 0 {
+            self._fail()
+            return
+        }
+        self.r.next = op
+        self.r.pos = at
+        self.r.end = quote + 1
+        self.r.number = Int(escaped)
+    }
+
+    //iron:noinline
+    func _to_any_number(at: Int) {
+        val (end, op, number) = JsonText.any_number(self.r.text.bytes(), at)
+        if end == 0 {
+            self._fail()
+            return
+        }
+        self.r.next = op
+        self.r.pos = at
+        self.r.end = end
+        self.r.number = number
+    }
+
+    // Makes the value at `at` the next token.
+    //iron:inline
+    func _to_value(at: Int) {
+        val data = self.r.text.bytes()
+        if UInt64(at) >= UInt64(data.len()) {
+            self._fail()
+            return
+        }
+        val c = data[at]
+        if c == 34 {
+            self._to_string_token(at, JSON_STR)
+            return
+        }
+        if c <= 57 {
+            val (end, op, number) = JsonText.number_end(data, at)
+            if end == 0 {
+                self._to_any_number(at)
+                return
+            }
+            self.r.next = op
+            self.r.pos = at
+            self.r.end = end
+            self.r.number = number
+            return
+        }
+        if (c | 32) == 123 {
+            if self.r.known >= self.max_depth {
+                self._fail()
+                return
+            }
+            self.r.next = JSON_ARR + Int(c == 123)
+            self.r.pos = at
+            self.r.end = at + 1
+            return
+        }
+        val (end, op) = JsonText.literal_end(data, at)
+        if end == 0 {
+            self._fail()
+            return
+        }
+        self.r.next = op
+        self.r.pos = at
+        self.r.end = end
+    }
+
+    // Makes the key at `at` the next token.
+    //iron:inline
+    func _to_key(at: Int) {
+        val data = self.r.text.bytes()
+        if UInt64(at) >= UInt64(data.len()) or data[at] != 34 {
+            self._fail()
+            return
+        }
+        self._to_string_token(at, JSON_KEY)
+    }
+
+    //iron:inline
+    func _to_end(at: Int) {
+        self.r.next = JSON_END
+        self.r.pos = at
+    }
+
+    // The value whose text ends at `at` is done: go to the next token.
+    //iron:noinline
+    func _after(at: Int) {
+        val data = self.r.text.bytes()
+        val i = JsonText.space(data, at)
+        if self.r.known == 0 {
+            if i < data.len() { self._fail() } else { self._to_end(i) }
+            return
+        }
+        if UInt64(i) >= UInt64(data.len()) {
+            self._fail()
+            return
+        }
+        val is_object = (self.r.containers & 1) != 0
+        val c = data[i]
+        if c == 44 {
+            var next = i + 1
+            if UInt64(next) >= UInt64(data.len()) or data[next] <= 32 {
+                val gap = self.r.gap
+                if JsonText.is_gap(data, next, gap) {
+                    next += gap
+                } else {
+                    next = JsonText.space_long(data, next)
+                    self.r.gap = next - i - 1
+                }
+            }
+            if is_object { self._to_key(next) } else { self._to_value(next) }
+        } elif (is_object and c == 125) or (not is_object and c == 93) {
+            self._to_end(i)
+        } else {
+            self._fail()
+        }
+    }
+
+    // At a key: past it and its colon, to its value.
+    //iron:noinline
+    func _after_key() {
+        val data = self.r.text.bytes()
+        val i = JsonText.space(data, self.r.end)
+        if UInt64(i) >= UInt64(data.len()) or data[i] != 58 {
+            self._fail()
+            return
+        }
+        self._to_value(JsonText.space_after_colon(data, i + 1))
+    }
+
+    //iron:noinline
+    func _keep_containers() {
+        self.outer.push(self.r.containers)
+        self.r.containers = 0
+    }
+
+    // At an opening bracket: into the container.
+    //iron:noinline
+    func _enter() {
+        val is_object = self.r.next == JSON_OBJ
+        if (self.r.known & 63) == 0 and self.r.known > 0 { self._keep_containers() }
+        self.r.containers = (self.r.containers << 1) | UInt64(is_object)
+        self.r.known += 1
+        val data = self.r.text.bytes()
+        val i = JsonText.space(data, self.r.pos + 1)
+        var c: UInt8 = 0
+        if UInt64(i) < UInt64(data.len()) { c = data[i] }
+        if (is_object and c == 125) or (not is_object and c == 93) {
+            self._to_end(i)
+        } elif is_object {
+            self._to_key(i)
+        } else {
+            self._to_value(i)
+        }
+    }
+
+    // At a closing bracket: past it.
+    //iron:inline
+    func _leave() {
+        self.r.containers = self.r.containers >> 1
+        self.r.known -= 1
+        if (self.r.known & 63) == 0 and self.r.known > 0 { self.r.containers = self.outer.pop() }
+        self._after(self.r.pos + 1)
+    }
+
+    // The text of the string from the next token's position on: where it is,
+    // or decoded into the reader.
+    //iron:lends
+    //iron:inline
+    func _text_at(from: Int, quote: Int, escaped: Bool) -> Bytes {
+        if escaped { return self._decode(from, quote) }
+        return self.r.text.bytes().slice(from, quote)
+    }
+
+    //iron:lends
+    //iron:noinline
+    func _decode(from: Int, quote: Int) -> Bytes {
+        val size = JsonText.unescape_into(self.r.text.bytes(), from, quote, self.scratch)
+        return self.scratch.view().slice(0, size)
+    }
+
+    // The same as a String.
+    //iron:inline
+    func _string_at(from: Int, quote: Int, escaped: Bool) -> String {
+        if escaped { return JsonNative.checked_string(self._decode(from, quote), false) }
+        return JsonNative.checked_string(self.r.text.bytes().slice(from, quote), true)
+    }
+
+    // At the end of a container or of the text.
+    //iron:inline
+    func _at_end() {
+        if self.r.pos < self.r.text.byte_len() { self._leave() } else { self._nothing() }
+    }
+
+    // Past the next value and everything in it, all of it checked. Gives
+    // where the value ends, or 0 when it is broken or there is none.
+    //iron:noinline
+    func _pass_value() -> Int {
+        if self.r.next == JSON_KEY { self._after_key() }
+        if self.r.next == JSON_END { return 0 }
+        if self.r.next != JSON_ARR and self.r.next != JSON_OBJ {
+            val end = self.r.end
+            self._after(end)
+            return end
+        }
+        val inside = self.r.known + 1
+        self._enter()
+        while self.state == 0 {
+            val op = self.r.next
+            if op == JSON_KEY {
+                self._after_key()
+            } elif op == JSON_ARR or op == JSON_OBJ {
+                self._enter()
+            } elif op == JSON_END {
+                val last = self.r.known == inside
+                val end = self.r.pos + 1
+                self._leave()
+                if last { return end }
+            } else {
+                self._after(self.r.end)
+            }
+        }
+        return 0
+    }
+
+    // A read that asks for another type than the next value has.
+    //iron:noinline
+    func _other() {
+        if self.r.pos >= self.r.text.byte_len() { self._nothing() } else { self._pass_value() }
+    }
+
+    //iron:inline
+    func _begin(op: Int) -> Bool {
+        if self.r.next != op {
+            self._other()
+            return false
+        }
+        self._enter()
+        return true
+    }
+
+    // Checks what was not read. True when the whole text is a document.
+    func _check_rest() -> Bool {
+        val size = self.r.text.byte_len()
+        if self.r.pos >= size { self._nothing() }
+        while self.state == 0 and self.r.pos < size {
+            if self.r.next == JSON_END { self._leave() } else { self._pass_value() }
+        }
+        val good = self.state == 0
+        self.state = 2
+        self._to_end(size)
+        return good
+    }
+}
+
+// The text of a string, and the walk over a text that is known to be a
+// document.
+patch object JsonText {
+    // The closing quote of the string whose text starts at `from`, or the end,
+    // and whether it has an escape.
+    //iron:inline
+    static func quote(data: Bytes, from: Int) -> (Int, Bool) {
+        var i = from
+        var escaped = false
+        while UInt64(i) < UInt64(data.len()) {
+            val v = Simd[UInt8, 16].load_or(data, i, 34)
+            val stop = ((v == 34) | (v == 92)).bits()
+            if stop == 0 {
+                i += 16
+                continue
+            }
+            i += stop.trailing_zeros()
+            if UInt64(i) >= UInt64(data.len()) or data[i] == 34 { return (i, escaped) }
+            escaped = true
+            i += 2
+        }
+        return (data.len(), escaped)
+    }
+
+    // The text of the checked string from `from` to `quote`, written to `out`
+    // without its escapes: how many bytes. `out` has room for 64 bytes more
+    // than the string has in `data`.
+    //iron:noinline
+    static func unescape(data: Bytes, from: Int, quote: Int, out: ViewMut[UInt8]) -> Int {
+        var i = from
+        var size = 0
+        while i < quote {
+            val v = Simd[UInt8, 64].load_or(data, i, 0)
+            v.store(out, size)
+            var slashes = (v == 92).bits()
+            if slashes == 0 {
+                i += 64
+                size += 64
+                continue
+            }
+            // The escapes of these 64 bytes, each with the plain text behind
+            // it, which goes on past the block when it is the last one.
+            val block = i
+            while slashes != 0 {
+                val slash = block + slashes.trailing_zeros()
+                if slash >= quote { return size + quote - i }
+                size += slash - i
+                i = slash + 2
+                val plain = JSON_ESCAPES[Int(data[slash + 1] & 127)]
+                if plain != 0 {
+                    out[size] = plain
+                    size += 1
+                } else {
+                    val (scalar, next) = JsonText.unicode_escape(data, slash)
+                    if next < 0 { return size }
+                    size += JsonText.put_utf8(out, size, scalar)
+                    i = next
+                }
+                if i - block >= 64 { break }
+                Simd[UInt8, 64].load_or(data, i, 0).store(out, size)
+                slashes = slashes & (~UInt64(0) << (i - block))
+            }
+            // Copied so far: up to the end of this block at least.
+            if i - block < 64 {
+                size += block + 64 - i
+                i = block + 64
+            }
+        }
+        // The last block went on past the quote.
+        return size - (i - quote)
+    }
+
+    // The same into a list, which grows as needed.
+    static func unescape_into(data: Bytes, from: Int, quote: Int, var out: [UInt8]) -> Int {
+        val room = quote - from + 64
+        if out.len() < room {
+            val more = room - out.len()
+            out.spare(more)
+            out.commit(more)
+        }
+        return JsonText.unescape(data, from, quote, out.view_mut())
+    }
+
+    static func put_utf8(out: ViewMut[UInt8], at: Int, scalar: Int) -> Int {
+        val c = scalar & 0x1FFFFF
+        if c < 0x80 {
+            out[at] = UInt8(c & 127)
+            return 1
+        }
+        if c < 0x800 {
+            out[at] = UInt8((0xC0 | (c >> 6)) & 255)
+            out[at + 1] = UInt8((0x80 | (c & 63)) & 255)
+            return 2
+        }
+        if c < 0x10000 {
+            out[at] = UInt8((0xE0 | (c >> 12)) & 255)
+            out[at + 1] = UInt8((0x80 | ((c >> 6) & 63)) & 255)
+            out[at + 2] = UInt8((0x80 | (c & 63)) & 255)
+            return 3
+        }
+        out[at] = UInt8((0xF0 | (c >> 18)) & 255)
+        out[at + 1] = UInt8((0x80 | ((c >> 12) & 63)) & 255)
+        out[at + 2] = UInt8((0x80 | ((c >> 6) & 63)) & 255)
+        out[at + 3] = UInt8((0x80 | (c & 63)) & 255)
+        return 4
+    }
+
+    // The end of the number or literal at `at`.
+    static func atom_end(data: Bytes, at: Int) -> Int {
+        var i = at
+        while UInt64(i) < UInt64(data.len()) {
+            val v = Simd[UInt8, 16].load_or(data, i, 0)
+            val stop = ((v <= 32) | (v == 44) | ((v | 32) == 125)).bits()
+            if stop != 0 { return i + stop.trailing_zeros() }
+            i += 16
+        }
+        return data.len()
+    }
+
+    // The end of the array or object that opens at `at`.
+    static func container_end(data: Bytes, at: Int) -> Int {
+        var i = at
+        var depth = 0
+        while UInt64(i) < UInt64(data.len()) {
+            val v = Simd[UInt8, 16].load_or(data, i, 0)
+            val lower = v | 32
+            val stop = ((v == 34) | (lower == 123) | (lower == 125)).bits()
+            if stop == 0 {
+                i += 16
+                continue
+            }
+            i += stop.trailing_zeros()
+            if UInt64(i) >= UInt64(data.len()) { return data.len() }
+            val c = data[i]
+            if c == 34 {
+                val (quote, _) = JsonText.quote(data, i + 1)
+                i = quote + 1
+                continue
+            }
+            i += 1
+            if (c | 32) == 123 {
+                depth += 1
+            } else {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+        }
+        return data.len()
+    }
+
+    // The end of the value at `at`.
+    static func value_end(data: Bytes, at: Int) -> Int {
+        if UInt64(at) >= UInt64(data.len()) { return data.len() }
+        val c = data[at]
+        if c == 34 {
+            val (quote, _) = JsonText.quote(data, at + 1)
+            return min(quote + 1, data.len())
+        }
+        if (c | 32) == 123 { return JsonText.container_end(data, at) }
+        return JsonText.atom_end(data, at)
+    }
+
+    // Whether the string at `at` is a key: only a colon can tell it from an
+    // element of an array when the enclosing container is not known.
+    //iron:noinline
+    static func key_at(data: Bytes, at: Int) -> Bool {
+        if UInt64(at) >= UInt64(data.len()) or data[at] != 34 { return false }
+        val end = JsonText.space(data, JsonText.value_end(data, at))
+        return UInt64(end) < UInt64(data.len()) and data[end] == 58
+    }
+}
+
+patch object JsonReader {
+    // The bytes of a checked string, `from` to `quote`: where they are, or
+    // decoded into the reader.
+    //iron:lends
+    //iron:inline
+    func _text_at(from: Int, quote: Int, escaped: Bool) -> Bytes {
+        if escaped {
+            self.decoded = self._decode(from, quote)
+            return self.decoded.bytes()
+        }
+        return self.text.bytes().slice(from, quote)
+    }
+
+    //iron:noinline
+    readonly func _decode(from: Int, quote: Int) -> String {
+        var out: [UInt8] = []
+        val size = JsonText.unescape_into(self.text.bytes(), from, quote, out)
+        return JsonNative.checked_string(out.view().slice(0, size), false)
+    }
+
+    // The same as a String.
+    //iron:inline
+    func _string_at(from: Int, quote: Int, escaped: Bool) -> String {
+        if escaped { return self._decode(from, quote) }
+        return JsonNative.checked_string(self.text.bytes().slice(from, quote), true)
+    }
+
+    //iron:noinline
+    func _to_any_number(at: Int) {
+        val (end, op, number) = JsonText.any_number(self.text.bytes(), at)
+        self.next = JSON_END
+        if end != 0 { self.next = op }
+        self.end = end
+        self.number = number
+    }
+
+    // Makes the token at `at` the next one. A number is read here, once.
+    //iron:inline
+    func _to_token(at: Int, key: Bool) {
+        val data = self.text.bytes()
+        self.pos = at
+        if UInt64(at) >= UInt64(data.len()) {
+            self.next = JSON_END
+            return
+        }
+        val c = data[at]
+        if c == 34 {
+            self.next = JSON_STR
+            if key { self.next = JSON_KEY }
+        } elif (c | 32) == 123 {
+            self.next = JSON_ARR + Int(c == 123)
+        } elif (c | 32) == 125 {
+            self.next = JSON_END
+        } else {
+            if c > 57 {
+                val (end, op) = JsonText.literal_end(data, at)
+                self.next = op
+                self.end = end
+                return
+            }
+            val (end, op, number) = JsonText.number_end(data, at)
+            if end == 0 {
+                self._to_any_number(at)
+                return
+            }
+            self.next = op
+            self.end = end
+            self.number = number
+        }
+    }
+
+    // The value that ended at `at` is done: go to the next token.
+    //iron:noinline
+    func _after(at: Int) {
+        val data = self.text.bytes()
+        var i = JsonText.space(data, at)
+        var key = false
+        if UInt64(i) < UInt64(data.len()) and data[i] == 44 {
+            var next = i + 1
+            if UInt64(next) >= UInt64(data.len()) or data[next] <= 32 {
+                val gap = self.gap
+                if JsonText.is_gap(data, next, gap) {
+                    next += gap
+                } else {
+                    next = JsonText.space_long(data, next)
+                    self.gap = next - i - 1
+                }
+            }
+            i = next
+            if self.known == 0 {
+                self.containers = UInt64(JsonText.key_at(data, i))
+                self.known = 1
+            }
+            key = (self.containers & 1) != 0
+        }
+        self._to_token(i, key)
+    }
+
+    // Past the key whose closing quote is at `quote`: to its value.
+    //iron:noinline
+    func _after_key(quote: Int) {
+        val data = self.text.bytes()
+        val colon = JsonText.space(data, quote + 1)
+        self._to_token(JsonText.space_after_colon(data, min(colon + 1, data.len())), false)
+    }
+
+    // Past the next value, with everything nested in it, or past a key and
+    // its value. Stays at the end of an array, an object or the text.
+    //iron:noinline
+    func _pass_value() {
+        if self.next == JSON_KEY {
+            val (quote, _) = JsonText.quote(self.text.bytes(), self.pos + 1)
+            self._after_key(quote)
+        }
+        if self.next == JSON_END { return }
+        self._after(JsonText.value_end(self.text.bytes(), self.pos))
+    }
+
+    //iron:inline
+    func _enter(op: Int) -> Bool {
+        if self.next != op {
+            self._pass_value()
+            return false
+        }
+        self.containers = (self.containers << 1) | UInt64(op == JSON_OBJ)
+        if self.known < 64 { self.known += 1 }
+        self._to_token(JsonText.space(self.text.bytes(), self.pos + 1), op == JSON_OBJ)
+        return true
+    }
+
+    // At the end of an array or object: past it.
+    //iron:inline
+    func _leave() {
+        if self.pos >= self.text.byte_len() { return }
+        self.containers = self.containers >> 1
+        if self.known > 0 { self.known -= 1 }
+        self._after(self.pos + 1)
     }
 }
 
