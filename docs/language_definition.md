@@ -10170,6 +10170,10 @@ body makes to it is visible to the library and to every other instance.
 A private integer constant used as an array size keeps its value in the
 stub. Naming one of these bindings from the program is `E0320`.
 <!-- /unreleased -->
+<!-- released:
+A private global that such a source reads or writes is not declared: a
+program that instantiates the source gets `E0200`.
+-->
 
 A value of an interface, and a list of them, is stored the same way in the
 library and in a program that uses its stub, whatever the code of either
