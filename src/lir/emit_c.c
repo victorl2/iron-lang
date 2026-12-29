@@ -7725,6 +7725,66 @@ static IronLIR_Instr *emit_store_after_release(IronLIR_Func *fn, EmitCtx *ctx, I
     return NULL;
 }
 
+/* ── The cleanup of an init that panics ──────────────────────────────────
+ * When the rest of an `init` panics, the fields of `self` it has stored are
+ * dropped, the last one first. Each such field has one entry in the frame of
+ * the init, linked into a list of the thread when the field is first stored
+ * (a second store, or one in a loop, finds the entry linked). The frame also
+ * keeps the head of the list as it was on entry and puts it back on return,
+ * so an init run by another init leaves the entries of its caller alone.
+ * An entry is never shared: not between threads, and not between two runs of
+ * one init (#2470).
+ *
+ * Only a field of `self` is linked. A field of another object, or of a part
+ * of `self`, belongs to a value that something else ends. */
+static Iron_Type *init_cleanup_field(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!fn->is_init || in->kind != IRON_LIR_SET_FIELD || !in->field.field ||
+        fn->param_count < 1 || in->field.object != 1)
+        return NULL;
+    Iron_Type *self_t = fn->params[0].type;
+    if (self_t && self_t->kind == IRON_TYPE_PTR) self_t = self_t->ptr.pointee;
+    if (!self_t || self_t->kind != IRON_TYPE_OBJECT || !self_t->object.decl) return NULL;
+    struct Iron_ObjectDecl *od = self_t->object.decl;
+    for (int i = 0; i < od->field_count; i++) {
+        Iron_Field *f = (Iron_Field *)od->fields[i];
+        if (!f || !f->name || strcmp(f->name, in->field.field) != 0) continue;
+        Iron_Type *t = emit_field_type(f);
+        return t && t->kind == IRON_TYPE_OBJECT && t->object.decl &&
+               od_needs_drop(ctx, t->object.decl) ? t : NULL;
+    }
+    return NULL;
+}
+
+/* The entry of the field this instruction stores, or -1. */
+static int emit_init_cleanup_index(EmitCtx *ctx, IronLIR_Func *fn, IronLIR_Instr *in) {
+    if (!init_cleanup_field(ctx, fn, in)) return -1;
+    for (int i = 0; i < (int)arrlen(ctx->init_cleanup_fields); i++)
+        if (strcmp(ctx->init_cleanup_fields[i], in->field.field) == 0) return i;
+    return -1;
+}
+
+static void collect_init_cleanup_fields(EmitCtx *ctx, IronLIR_Func *fn) {
+    arrfree(ctx->init_cleanup_fields);
+    if (!fn->is_init) return;
+    for (int bi = 0; bi < fn->block_count; bi++) {
+        IronLIR_Block *block = fn->blocks[bi];
+        for (int ii = 0; ii < block->instr_count; ii++) {
+            IronLIR_Instr *in = block->instrs[ii];
+            Iron_Type *t = init_cleanup_field(ctx, fn, in);
+            if (!t || emit_init_cleanup_index(ctx, fn, in) >= 0) continue;
+            emit_ensure_drop(ctx, emit_type_to_c(t, ctx), t->object.decl);
+            arrput(ctx->init_cleanup_fields, in->field.field);
+        }
+    }
+}
+
+static void emit_init_cleanup_prologue(EmitCtx *ctx, Iron_StrBuf *sb) {
+    int n = (int)arrlen(ctx->init_cleanup_fields);
+    if (n == 0) return;
+    iron_strbuf_appendf(sb, "    IronInitCleanupEntry _iron_cleanup[%d] = {{0}};\n", n);
+    iron_strbuf_appendf(sb, "    IronInitCleanupEntry *_iron_cleanup_saved = iron_init_cleanup_top;\n");
+}
+
 static void emit_nocopy_change_check(Iron_StrBuf *sb, IronLIR_Func *fn, EmitCtx *ctx,
                                      IronLIR_ValueId v, bool self_too, int ind) {
     IronLIR_ValueId cur = v;
@@ -10411,86 +10471,17 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
             emit_set_field_value(sb, fn, ctx, instr);
             iron_strbuf_appendf(sb, ";\n");
 
-            /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup instrumentation.
-             * After each self.field assignment in an init body, register a cleanup
-             * entry so that a panic mid-init unwinds already-initialized fields
-             * in reverse-assignment (LIFO) order (DROP-05).
-             * Condition: in_init_method AND field type is an object type with drop. */
-            if (ctx->in_init_method && instr->field.field) {
-                /* Recover the object's Iron_Type to find the field's type.
-                 * Parameters (value IDs 1..param_count) have NULL value_table
-                 * entries by design (see hir_to_lir.c:2668 "synthetic: no
-                 * backing instr"). Fall back to fn->params[] for these. */
-                Iron_Type *obj_ty = NULL;
-                if (instr->field.object != IRON_LIR_VALUE_INVALID &&
-                    instr->field.object < (IronLIR_ValueId)arrlen(fn->value_table)) {
-                    if (fn->value_table[instr->field.object]) {
-                        obj_ty = fn->value_table[instr->field.object]->type;
-                    } else if (instr->field.object >= 1 &&
-                               (int)(instr->field.object - 1) < fn->param_count) {
-                        /* Parameter value — look up type from fn->params[] */
-                        obj_ty = fn->params[instr->field.object - 1].type;
-                    }
-                    /* Unwrap pointer to get the object type */
-                    if (obj_ty && obj_ty->kind == IRON_TYPE_PTR && obj_ty->ptr.pointee) {
-                        obj_ty = obj_ty->ptr.pointee;
-                    }
-                }
-                if (obj_ty && obj_ty->kind == IRON_TYPE_OBJECT && obj_ty->object.decl) {
-                    struct Iron_ObjectDecl *owner_od = obj_ty->object.decl;
-                    /* Find the field within the object declaration */
-                    Iron_Type *field_ty = NULL;
-                    for (int fi2 = 0; fi2 < owner_od->field_count; fi2++) {
-                        Iron_Field *fld2 = (Iron_Field *)owner_od->fields[fi2];
-                        if (fld2 && fld2->name &&
-                            strcmp(fld2->name, instr->field.field) == 0) {
-                            field_ty = fld2->field_type_cached;
-                            break;
-                        }
-                    }
-                    if (field_ty && field_ty->kind == IRON_TYPE_OBJECT &&
-                        field_ty->object.decl &&
-                        od_needs_drop(ctx, field_ty->object.decl)) {
-                        const char *field_c = emit_type_to_c(field_ty, ctx);
-                        /* Ensure the drop function exists before referencing it */
-                        emit_ensure_drop(ctx, field_c, field_ty->object.decl);
-                        int n = ctx->init_cleanup_counter++;
-                        /* Emit the stack-allocated cleanup entry declaration + registration.
-                         * The entry is declared with static storage so it persists across
-                         * the current function invocation (required for IronInitCleanupEntry
-                         * linked-list stability — entries must not be on the register-allocated
-                         * portion of the frame).
-                         * NOTE: Using static here means the entry is shared across calls;
-                         * iron_init_cleanup_run_and_clear resets top=NULL per Pitfall 5. */
-                        emit_indent(sb, ind);
-                        iron_strbuf_appendf(sb,
-                            "{ static IronInitCleanupEntry _iron_cleanup_%d;\n", n);
-                        emit_indent(sb, ind);
-                        if (obj_is_fat_ptr2) {
-                            const char *obj_type_c2 = emit_fat_ptr_pointee_type_c(fn, instr->field.object, ctx);
-                            if (!obj_type_c2)
-                                obj_type_c2 = emit_checked_ptr_pointee_type_c(fn, instr->field.object, ctx);
-                            iron_strbuf_appendf(sb,
-                                "  iron_init_cleanup_register(&_iron_cleanup_%d, "
-                                "(void (*)(void *))%s_drop, "
-                                "&((%s *)",
-                                n, field_c, obj_type_c2 ? obj_type_c2 : "void");
-                            emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
-                            iron_strbuf_appendf(sb, ".addr)->%s); }\n",
-                                                emit_c_user_member_path(
-                                                    instr->field.field, ctx->arena));
-                        } else {
-                            iron_strbuf_appendf(sb,
-                                "  iron_init_cleanup_register(&_iron_cleanup_%d, "
-                                "(void (*)(void *))%s_drop, &(",
-                                n, field_c);
-                            emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
-                            iron_strbuf_appendf(sb, "%s%s)); }\n",
-                                obj_is_ptr2 ? "->" : ".",
-                                emit_c_user_member_path(instr->field.field, ctx->arena));
-                        }
-                    }
-                }
+            /* The field holds a value now: a panic in the rest of the init
+             * ends it (emit_init_cleanup_prologue). */
+            int cleanup = emit_init_cleanup_index(ctx, fn, instr);
+            if (cleanup >= 0) {
+                const char *field_t = emit_type_to_c(init_cleanup_field(ctx, fn, instr), ctx);
+                emit_indent(sb, ind);
+                iron_strbuf_appendf(sb,
+                    "iron_init_cleanup_register(&_iron_cleanup[%d], (void (*)(void *))%s_drop, &(",
+                    cleanup, field_t);
+                emit_expr_to_buf(sb, instr->field.object, fn, ctx, ctx->current_block_id, 0);
+                iron_strbuf_appendf(sb, "%s%s));\n", obj_is_ptr2 ? "->" : ".", field_c);
             }
         }
         break;
@@ -16036,14 +16027,11 @@ static void emit_instr_inner(Iron_StrBuf *sb, IronLIR_Instr *instr,
         /* Recursive enum locals are freed through their binding's
          * scope-exit $drop (hir_to_lir), like every other owned value. */
 
-        /* Phase 24 DROP-05 (Plan 24-03): on successful init body exit, reset
-         * the partial-init cleanup stack. The fields are now owned by the
-         * freshly-constructed object, so we only need to reset the top pointer
-         * (not call drop_fn on them). iron_init_cleanup_run_and_clear would
-         * incorrectly drop already-owned fields, so we reset directly. */
-        if (ctx->in_init_method && ctx->init_cleanup_counter > 0) {
+        /* The init is done: its entries leave the thread's list, and those
+         * of an init that is still running below it stay. */
+        if (arrlen(ctx->init_cleanup_fields) > 0) {
             emit_indent(sb, ind);
-            iron_strbuf_appendf(sb, "iron_init_cleanup_top = NULL; /* DROP-05: successful init exit */\n");
+            iron_strbuf_appendf(sb, "iron_init_cleanup_top = _iron_cleanup_saved;\n");
         }
         /* Phase 24 DROP-04 (Plan 24-03): drop-method panic-trap epilogue.
          * Clear iron_in_destructor on normal return from the drop body so
@@ -20599,29 +20587,15 @@ static bool fusion_link_is_sound(EmitCtx *ctx, IronLIR_UseCountEntry *use_counts
 static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb) {
     emit_build_def_instrs(fn);
 
-    /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup tracking.
-     * Detect init methods by name suffix "_init" (per hir_lower.c mangling:
-     * "<TypeName>_init"). Reset cleanup counter per function. */
-    ctx->in_init_method = (fn->name &&
-                           strlen(fn->name) > 5 &&
-                           strcmp(fn->name + strlen(fn->name) - 5, "_init") == 0);
-    ctx->init_cleanup_counter = 0;
+    ctx->in_init_method = fn->is_init;
+    collect_init_cleanup_fields(ctx, fn);
 
-    /* Phase 24 DROP-04 (Plan 24-03): detect user drop body by name suffix "_drop".
-     * hir_lower.c mangles drop methods as "<lowercase_type_name>_drop".
-     * Prologue: iron_in_destructor=true + iron_current_dropping_type.
-     * Epilogue: iron_in_destructor=false (emitted at IRON_LIR_RETURN).
-     * This covers ALL paths that invoke the drop body (scope exit, free,
-     * future rc last-ref) without modifying each call site. */
-    ctx->in_drop_method = false;
-    ctx->drop_method_type_name = NULL;
-    if (fn->name) {
-        size_t nlen = strlen(fn->name);
-        if (nlen > 5 && strcmp(fn->name + nlen - 5, "_drop") == 0) {
-            ctx->in_drop_method = true;
-            ctx->drop_method_type_name = fn->name; /* entire name; "_drop" suffix known */
-        }
-    }
+    /* A drop block, `<type>_drop` in C. Prologue: iron_in_destructor and
+     * iron_current_dropping_type; epilogue at IRON_LIR_RETURN. This covers
+     * every way to the block (scope exit, free, the last handle) without a
+     * change at each call. */
+    ctx->in_drop_method = fn->is_drop;
+    ctx->drop_method_type_name = fn->is_drop ? fn->name : NULL;
 
     /* Reset per-function ADT boxed-alloca tracking map (Phase 38) */
     hmfree(ctx->adt_boxed_allocas);
@@ -21463,6 +21437,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     emit_tre_layout_checks(sb, fn, ctx);
 
     ctx->indent = 1;
+    emit_init_cleanup_prologue(ctx, sb);
     emit_set_lent_parameters(fn, ctx);
     /* A parameter that is given the address of the caller's place (#2781):
      * its value is the copy made here, as a parameter passed by value is
@@ -21533,7 +21508,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     }
 
     /* ── Phase 24 DROP-04 (Plan 24-03): drop-method panic-trap prologue ──────
-     * If this function is a user-written drop body (name ends "_drop"), set
+     * If this function is a user-written drop body, set
      * iron_in_destructor=true and iron_current_dropping_type to the type name
      * so that any iron_panic_* call inside the destructor body re-routes to
      * iron_panic_destructor_aborted rather than aborting with a generic message.
@@ -22441,6 +22416,7 @@ static void emit_func_body_into(EmitCtx *ctx, IronLIR_Func *fn, Iron_StrBuf *sb)
     /* Cleanup per-function ADT boxed-alloca map (Phase 38) */
     hmfree(ctx->adt_boxed_allocas);
     ctx->adt_boxed_allocas = NULL;
+    arrfree(ctx->init_cleanup_fields);
 }
 
 void emit_interface_dispatchers(EmitCtx *ctx) {

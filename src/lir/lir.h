@@ -963,6 +963,8 @@ struct IronLIR_Func {
     bool               is_runtime_stub;
     /* An `init`: parameter 1 is the object being made (#2007). */
     bool               is_init;
+    /* A `drop` block: parameter 1 is the object that ends. */
+    bool               is_drop;
     /* Per parameter, how the function holds what it was lent when its body
      * may change the place the argument was read from (#2007,
      * iron_lir_hold_lent_params): IRON_LIR_PARAM_HOLD_*. NULL: none. */

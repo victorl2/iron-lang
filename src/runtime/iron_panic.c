@@ -62,8 +62,9 @@ static int s_iron_panic_format = 0;
  * iron_current_dropping_type: set by codegen alongside iron_in_destructor so
  *   iron_panic_destructor_aborted can name the type being dropped.
  * iron_init_cleanup_top: LIFO linked-list head for partial-init cleanup entries;
- *   each self.field assignment in an init body pushes an entry; on panic,
- *   iron_init_cleanup_run_and_clear walks LIFO calling each drop_fn. */
+ *   the first store of a self.field in an init body pushes the entry the
+ *   frame of the init has for it, and the init puts the head back on return;
+ *   on panic, iron_init_cleanup_run_and_clear pops each and calls drop_fn. */
 _Thread_local IronInitCleanupEntry *iron_init_cleanup_top = NULL;
 _Thread_local bool iron_in_destructor = false;
 
@@ -1192,18 +1193,20 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
     abort();
 }
 
-/* Phase 24 DROP-04 (Plan 24-03): partial-init cleanup helpers.
+/* The fields an `init` has stored, dropped when the rest of it panics.
  *
- * iron_init_cleanup_register: push a cleanup entry (stack-allocated by caller)
- *   onto the TLS linked list head; O(1) linked-list push.
- * iron_init_cleanup_run_and_clear: walk LIFO calling each drop_fn(field_ptr),
- *   then unconditionally reset iron_init_cleanup_top = NULL (Pitfall 5:
- *   ALWAYS reset even on success path to avoid stale entries leaking
- *   across Unity test harness runs). */
+ * iron_init_cleanup_register: link an entry of the init's frame into the
+ *   thread's list. The entry is zero until then; one that is linked already
+ *   (the field is stored again) stays where it is.
+ * iron_init_cleanup_run_and_clear: drop the field of every entry, the last
+ *   one first. Each entry leaves the list before its drop runs, so that a
+ *   drop block that panics itself goes on with the rest and does not run
+ *   again; that one is still reported as the panic of a destructor. The
+ *   init puts the list back itself when it returns. */
 void iron_init_cleanup_register(IronInitCleanupEntry *entry,
                                  void (*drop_fn)(void *),
                                  void *field_ptr) {
-    if (!entry) return;
+    if (!entry || entry->field_ptr) return;
     entry->drop_fn   = drop_fn;
     entry->field_ptr = field_ptr;
     entry->prev      = iron_init_cleanup_top;
@@ -1211,15 +1214,15 @@ void iron_init_cleanup_register(IronInitCleanupEntry *entry,
 }
 
 void iron_init_cleanup_run_and_clear(void) {
-    IronInitCleanupEntry *e = iron_init_cleanup_top;
-    while (e) {
-        IronInitCleanupEntry *prev = e->prev;
-        if (e->drop_fn && e->field_ptr) {
-            e->drop_fn(e->field_ptr);
-        }
-        e = prev;
+    bool in_destructor = iron_in_destructor;
+    const char *dropping = iron_current_dropping_type;
+    while (iron_init_cleanup_top) {
+        IronInitCleanupEntry *e = iron_init_cleanup_top;
+        iron_init_cleanup_top = e->prev;
+        if (e->drop_fn && e->field_ptr) e->drop_fn(e->field_ptr);
     }
-    iron_init_cleanup_top = NULL;  /* Pitfall 5: ALWAYS reset */
+    iron_in_destructor = in_destructor;
+    iron_current_dropping_type = dropping;
 }
 
 /* Phase 24 DROP-04 (Plan 24-03): panicking destructor abort.

@@ -2188,7 +2188,7 @@ bool od_has_drop_lir(EmitCtx *ctx, struct Iron_ObjectDecl *od) {
 }
 
 /* The type a field is stored as (resolved by the type checker). */
-static Iron_Type *emit_field_type(Iron_Field *f) {
+Iron_Type *emit_field_type(Iron_Field *f) {
     if (!f) return NULL;
     return f->resolved_type ? f->resolved_type : f->field_type_cached;
 }

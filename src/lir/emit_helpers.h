@@ -195,17 +195,14 @@ typedef struct {
      * by the mangled element name. */
     struct { char *key; bool value; } *emitted_mono_list_types;
     bool          emitted_filehandle;
-    /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup instrumentation.
-     * in_init_method: true when currently emitting an init method body; set
-     *   by emit_func_body when the function name ends with "_init".
-     * init_cleanup_counter: monotonic counter for unique _iron_cleanup_N
-     *   entry names per function; reset to 0 at each function entry. */
+    /* The function being emitted is an `init`, and the fields of its `self`
+     * that a panic in it drops (stb_ds array, collect_init_cleanup_fields). */
     bool in_init_method;
-    int  init_cleanup_counter;
+    const char **init_cleanup_fields;
 
     /* Phase 24 DROP-04 (Plan 24-03): drop-method panic trap.
-     * in_drop_method: true when currently emitting a user drop body (LIR
-     *   function whose name ends with "_drop"). The function prologue sets
+     * in_drop_method: true when currently emitting a user drop body
+     *   (IronLIR_Func.is_drop). The function prologue sets
      *   iron_in_destructor=true and the RETURN handler clears it, so that
      *   any iron_panic_* call inside the drop body re-routes to
      *   iron_panic_destructor_aborted. The LIR drop name is the original
@@ -481,6 +478,9 @@ void emit_ensure_bvec_list(EmitCtx *ctx, const Iron_Type *bvec_ty);
  * as emitted_tuples).  Recurses for nested-bvec elements so inner typedefs land
  * first (Pitfall 3 mitigation).  No-op for non-bounded or non-array input. */
 void emit_ensure_bvec(EmitCtx *ctx, const Iron_Type *bvec_ty);
+
+/* The type of a field, an instantiated generic one too. */
+Iron_Type *emit_field_type(Iron_Field *f);
 
 /* Phase 24 DROP-01 (Plan 24-02): synthesize a static destructor function for an
  * object type. Emits `static void <TypeName>_drop(<TypeName> *self) { ... }`
