@@ -308,6 +308,7 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
      * the worklist. Each revisit follows growth in a finite set of facts. */
     for (ptrdiff_t i = arrlen(order); i > 0; i--) enqueue(&x, &queue, order[i - 1]);
     bool handles = iron_borrow_handles_matter(program);
+    bool items = iron_borrow_items_matter(program);
     while (arrlen(queue) > 0) {
         if (cancel_flag && atomic_load(cancel_flag)) break;
         int at = arrpop(queue);
@@ -319,6 +320,9 @@ void iron_borrow_summaries_infer(Iron_Program *program, Iron_BorrowSummaries *ta
         if (handles && !x.nodes[at].symbolic)
             changed |= iron_borrow_handles_infer(x.nodes[at].decl, table,
                                                  iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
+        if (items && !x.nodes[at].symbolic)
+            changed |= iron_borrow_items_infer(x.nodes[at].decl, program, table,
+                                               iron_borrow_summary_mut(table, x.nodes[at].decl), arena);
         if (x.nodes[at].template)
             changed |= iron_borrow_summary_join(iron_borrow_summary_mut(table, x.nodes[at].decl),
                                                 iron_borrow_summary_of(table, x.nodes[at].template), arena);

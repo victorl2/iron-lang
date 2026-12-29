@@ -889,6 +889,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
     h = mix(h, s->takes_only);
+    h = mix(h, s->takes_items ? 0x6974656d73ull : 0u);
     for (int i = 0; i < s->take_count; i++) h = take_sig(h, &s->takes[i]);
     if (s->main_thread) h = mix_str(h, s->main_thread);
     h = mix_str(h, s->unfollowed_call ? s->unfollowed_call : "");
@@ -909,6 +910,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
         h = mix(h, p->shared_writes);
+        h = mix(h, p->items);
+        h = mix(h, p->items_from);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
     }

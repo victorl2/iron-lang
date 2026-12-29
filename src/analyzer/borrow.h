@@ -290,6 +290,16 @@ bool iron_borrow_task_arg_refused(const struct Iron_BorrowSummaries *summaries, 
 bool iron_borrow_task_objects_infer(const Iron_Node *decl, Iron_Program *program,
                                     struct Iron_BorrowSummaries *table, Iron_Arena *arena,
                                     const _Atomic bool *cancel_flag);
+struct Iron_BorrowSummary;
+/* Adds to the summary `own` of `decl` what its body does with the items of
+ * the channels it is given (Iron_BorrowParamSummary.items) and of others
+ * (`takes_items`). True when a fact is new. The first asks whether anything
+ * in the program takes an item that has a lock of its own: without one
+ * there is nothing to add. */
+bool iron_borrow_items_matter(const Iron_Program *program);
+bool iron_borrow_items_infer(const Iron_Node *decl, Iron_Program *program,
+                             const struct Iron_BorrowSummaries *table,
+                             struct Iron_BorrowSummary *own, Iron_Arena *arena);
 void iron_borrow_rule_threads(Iron_BorrowFunc *fn, Iron_Program *program,
                               const struct Iron_BorrowSummaries *summaries, Iron_Arena *arena,
                               Iron_DiagList *diags, const _Atomic bool *cancel_flag);
