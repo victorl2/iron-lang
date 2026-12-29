@@ -1758,6 +1758,21 @@ object SqliteSource {
     -- one, 1 the row the cursor is on already, 2 nothing.
     var stop: Int
     var state: Int
+    -- Way 3: the entries of an index that begin with the values of `equal`
+    -- and whose next value lies between `low` and `high`. `index` is the
+    -- cursor of the index, -1 when `cursor` itself is in that order.
+    var table: Int
+    var chosen: Int
+    var index: Int
+    var equal: [Int]
+    -- The affinities the values are compared under.
+    var equal_as: [Int]
+    var low_as: Int
+    var high_as: Int
+    -- The values themselves, and the end of the range.
+    var probe: SqliteProbe
+    var last: SqliteCell
+    var bounded: Bool
 
     init(alias: String, left: Bool) {
         self.alias = alias
@@ -1781,7 +1796,26 @@ object SqliteSource {
         self.high_open = false
         self.stop = 0
         self.state = 0
+        self.table = -1
+        self.chosen = -1
+        self.index = -1
+        self.equal = []
+        self.equal_as = []
+        self.low_as = 0
+        self.high_as = 0
+        self.probe = SqliteProbe([], [], [], false)
+        self.last = __sqlite_cell_null()
+        self.bounded = false
     }
+}
+
+-- How a condition fits a column of an index: `value` is compared with the
+-- column under the affinity `under`; `kind` is 0 for not at all, 1 for =,
+-- 2 for <, 3 for <=, 4 for >, 5 for >=.
+object SqliteFit {
+    val kind: Int
+    val value: Int
+    val under: Int
 }
 
 object SqlitePlan {
@@ -2389,6 +2423,7 @@ patch object SqliteMachine {
             self.cursors.push(DbRows(self.pager, self.pager.tables[t].columns, self.pager.tables[t].root,
                 self.pager.tables[t].without_rowid, false))
             source.cursor = self.cursors.len() - 1
+            source.table = t
         }
         source.hidden = fill(source.names.len(), false)
         self.sources.push(source.take())
@@ -2947,6 +2982,237 @@ patch object SqliteMachine {
     -- Uses what `conditions` say of the rowid of source `i`; gives those
     -- that are still to be asked of each row.
     func _look_up(plan: Int, i: Int, conditions: [Int]) -> [Int] {
+        val s = self.plans[plan].sources[i]
+        var by_rowid = false
+        for n in conditions {
+            if self._is(n, SqliteOp.Eq) {
+                val a = self.nodes[n].a
+                val b = self.nodes[n].b
+                if self._is_rowid(plan, i, a) and self._last_source(plan, b) < i { by_rowid = true }
+                if self._is_rowid(plan, i, b) and self._last_source(plan, a) < i { by_rowid = true }
+            }
+        }
+        val best = self._best_key(plan, i, conditions)
+        if best >= 0 and not by_rowid {
+            var rest = self._use_key(plan, i, best, conditions, false)
+            if self.sources[s].equal.len() > 0 { return rest.take() }
+            self._forget_way(s)
+        }
+        var rest = self._look_up_rowid(plan, i, conditions)
+        if best >= 0 and self.sources[s].way == 0 {
+            rest = self._use_key(plan, i, best, conditions, false)
+        }
+        return rest.take()
+    }
+
+    -- How condition `n` fits column `column` of source `i`, whose values
+    -- the index compares by `collation`.
+    readonly func _fit(plan: Int, i: Int, n: Int, column: Int, collation: Int, upper: Bool) -> SqliteFit {
+        val none = SqliteFit(0, -1, 0)
+        var a = self.nodes[n].a
+        var b = self.nodes[n].b
+        var kind = 0
+        match self.nodes[n].op {
+            SqliteOp.Eq -> { kind = 1 }
+            SqliteOp.Lt -> { kind = 2 }
+            SqliteOp.Le -> { kind = 3 }
+            SqliteOp.Gt -> { kind = 4 }
+            SqliteOp.Ge -> { kind = 5 }
+            SqliteOp.Between -> {
+                kind = 5
+                b = self.nodes[n].args[0]
+                if upper {
+                    kind = 3
+                    b = self.nodes[n].args[1]
+                }
+            }
+            else -> { return none }
+        }
+        val between = self._is(n, SqliteOp.Between)
+        if not self._is_column(plan, i, a, column) {
+            if between or not self._is_column(plan, i, b, column) { return none }
+            val turned = b
+            b = a
+            a = turned
+            if kind == 2 or kind == 3 { kind += 2 } elif kind > 3 { kind -= 2 }
+        }
+        if self._last_source(plan, b) >= i { return none }
+        var under = self.nodes[n].compare
+        var by = self.nodes[n].c
+        if between {
+            under = __sqlite_comparison(self.nodes[a].affinity, self.nodes[b].affinity)
+            by = self._between_collation(a, b)
+        }
+        if by != collation { return none }
+        -- the index holds the values as the column keeps them
+        val kept = self.nodes[a].affinity
+        if under == __SQLITE_AFF_TEXT and kept != __SQLITE_AFF_TEXT { return none }
+        if under >= __SQLITE_AFF_NUMERIC and kept < __SQLITE_AFF_NUMERIC { return none }
+        return SqliteFit(kind, b, under)
+    }
+
+    readonly func _is_column(plan: Int, i: Int, n: Int, column: Int) -> Bool {
+        if not self._is(n, SqliteOp.Column) or self.nodes[n].a != self.plans[plan].sources[i] { return false }
+        return self.nodes[n].b == column
+    }
+
+    readonly func _between_collation(a: Int, bound: Int) -> Int {
+        var collation = self.nodes[a].collation
+        if collation < 0 or self.nodes[bound].explicit and not self.nodes[a].explicit {
+            if self.nodes[bound].collation >= 0 { collation = self.nodes[bound].collation }
+        }
+        return max(collation, 0)
+    }
+
+    -- The key of source `i` that these conditions use most of, -1 for none.
+    func _best_key(plan: Int, i: Int, conditions: [Int]) -> Int {
+        val s = self.plans[plan].sources[i]
+        var best = -1
+        var most = 0
+        for k in range(self.pager.keys.len()) {
+            if self.pager.keys[k].table != self.sources[s].table { continue }
+            val _ = self._use_key(plan, i, k, conditions, true)
+            var score = 8 * self.sources[s].equal.len()
+            if self.sources[s].low >= 0 { score += 2 }
+            if self.sources[s].high >= 0 { score += 2 }
+            if score > 0 and self.pager.keys[k].own { score += 1 }
+            if score > most {
+                most = score
+                best = k
+            }
+        }
+        self._forget_way(s)
+        return best
+    }
+
+    func _forget_way(s: Int) {
+        self.sources[s].equal = []
+        self.sources[s].equal_as = []
+        self.sources[s].low = -1
+        self.sources[s].high = -1
+        self.sources[s].way = 0
+    }
+
+    -- Has source `i` look its rows up by key `k`; gives the conditions that
+    -- are still to be asked. `trying`: only to see what comes of it.
+    func _use_key(plan: Int, i: Int, k: Int, conditions: [Int], trying: Bool) -> [Int] {
+        val s = self.plans[plan].sources[i]
+        self._forget_way(s)
+        self.sources[s].way = 3
+        self.sources[s].chosen = k
+        var used = fill(conditions.len(), false)
+        val parts = self.pager.keys[k].columns.len()
+        for part in range(parts) {
+            val column = self.pager.keys[k].columns[part]
+            val collation = self.pager.keys[k].collations[part]
+            var equal = false
+            for c in range(conditions.len()) {
+                if equal or used[c] { continue }
+                val fit = self._fit(plan, i, conditions[c], column, collation, false)
+                if fit.kind != 1 { continue }
+                equal = true
+                used[c] = true
+                self.sources[s].equal.push(fit.value)
+                self.sources[s].equal_as.push(fit.under)
+            }
+            if equal { continue }
+            for c in range(conditions.len()) {
+                if used[c] { continue }
+                val below = self._fit(plan, i, conditions[c], column, collation, true)
+                val above = self._fit(plan, i, conditions[c], column, collation, false)
+                if self._is(conditions[c], SqliteOp.Between) {
+                    -- (both sides or none)
+                    if below.kind == 0 or above.kind == 0 or self.sources[s].low >= 0 or self.sources[s].high >= 0 { continue }
+                }
+                if above.kind >= 4 and self.sources[s].low < 0 {
+                    self.sources[s].low = above.value
+                    self.sources[s].low_as = above.under
+                    self.sources[s].low_open = above.kind == 4
+                    used[c] = true
+                }
+                if (below.kind == 2 or below.kind == 3) and self.sources[s].high < 0 {
+                    self.sources[s].high = below.value
+                    self.sources[s].high_as = below.under
+                    self.sources[s].high_open = below.kind == 2
+                    used[c] = true
+                }
+            }
+            break
+        }
+        var rest: [Int] = []
+        for c in range(conditions.len()) {
+            if not used[c] { rest.push(conditions[c]) }
+        }
+        return rest.take()
+    }
+
+    -- The way of source `s` as a line of `explain`.
+    readonly func way_of(s: Int) -> String {
+        val t = self.sources[s].table
+        var name = self.pager.tables[t].name
+        if not __sqlite_same_name(name, self.sources[s].alias) { name = "{name} AS {self.sources[s].alias}" }
+        if self.sources[s].way == 0 { return "scan {name}" }
+        if self.sources[s].way == 1 { return "look up {name} by rowid" }
+        if self.sources[s].way == 2 { return "range of {name} by rowid" }
+        val k = self.sources[s].chosen
+        var how = "the primary key"
+        if not self.pager.keys[k].own { how = "the index {self.pager.keys[k].name}" }
+        var parts = ""
+        val equal = self.sources[s].equal.len()
+        for i in range(self.pager.keys[k].columns.len()) {
+            val column = self.pager.tables[t].columns[self.pager.keys[k].columns[i]].name
+            if i < equal { parts = "{parts}, {column} =" }
+            if i == equal and (self.sources[s].low >= 0 or self.sources[s].high >= 0) { parts = "{parts}, {column} from to" }
+        }
+        var alone = ""
+        if self.sources[s].index < 0 and not self.pager.keys[k].own { alone = ", which has all it needs" }
+        return "look up {name} by {how} ({parts.byte_slice(2, parts.byte_len())}){alone}"
+    }
+
+    -- Opens the indexes that were chosen, once every column a statement
+    -- uses is known. An index that has all of them is read alone.
+    func open_keys() {
+        for s in range(self.sources.len()) {
+            if self.sources[s].way != 3 { continue }
+            val key = self.pager.keys[self.sources[s].chosen].copy()
+            if key.own { continue }
+            val table = self.pager.tables[key.table].copy()
+            val last = key.columns.len()
+            var places = fill(table.columns.len(), -2)
+            for i in range(table.columns.len()) {
+                if table.columns[i].field == -1 { places[i] = last }
+                for part in range(last) {
+                    if key.columns[part] == i { places[i] = part }
+                }
+            }
+            var alone = true
+            for n in range(self.nodes.len()) {
+                if self._is(n, SqliteOp.Column) and self.nodes[n].a == s and self.nodes[n].b >= 0 {
+                    if places[self.nodes[n].b] < 0 { alone = false }
+                }
+            }
+            if not alone {
+                self.cursors.push(DbRows(self.pager, [], key.root, true, false))
+                self.sources[s].index = self.cursors.len() - 1
+                continue
+            }
+            var columns: [DbColumn] = []
+            for i in range(table.columns.len()) {
+                val c = table.columns[i]
+                columns.push(DbColumn(c.name, c.declared, c.affinity, c.not_null, c.collation, c.key, c.default, c.default_unread, places[i]))
+            }
+            self.cursors[self.sources[s].cursor] = DbRows(self.pager, columns.take(), key.root, true, false)
+            for n in range(self.nodes.len()) {
+                if self._is(n, SqliteOp.Column) and self.nodes[n].a == s and self.nodes[n].b < 0 {
+                    -- (the rowid, which is the last value of an entry)
+                    self.nodes[n].b = -2 - last
+                }
+            }
+        }
+    }
+
+    -- The same for conditions on the rowid.
+    func _look_up_rowid(plan: Int, i: Int, conditions: [Int]) -> [Int] {
         var rest: [Int] = []
         for n in conditions {
             var taken = false
@@ -3151,6 +3417,10 @@ patch object SqliteMachine {
             if key.kind == __SQLITE_REAL and __sqlite_is_integral(key.real) { self._seek(s, Int(key.real)) }
             return
         }
+        if self.sources[s].way == 3 {
+            self._open_key(s)
+            return
+        }
         -- a range
         self.sources[s].stop = __SQLITE_MOST
         if self.sources[s].high >= 0 {
@@ -3211,6 +3481,96 @@ patch object SqliteMachine {
         }
     }
 
+    -- Before the first entry of the index that fits.
+    func _open_key(s: Int) {
+        val key = self.pager.keys[self.sources[s].chosen].copy()
+        var cells: [SqliteCell] = []
+        for i in range(self.sources[s].equal.len()) {
+            val n = self.sources[s].equal[i]
+            self._eval(n)
+            -- (nothing equals NULL)
+            if self.kinds[n] == __SQLITE_NULL { self.sources[s].state = 2 }
+            cells.push(__sqlite_cell_for_comparison(self.cell(n), self.sources[s].equal_as[i]))
+        }
+        var low = __sqlite_cell_null()
+        var high = __sqlite_cell_null()
+        val has_low = self.sources[s].low >= 0
+        val has_high = self.sources[s].high >= 0
+        if has_low {
+            val n = self.sources[s].low
+            self._eval(n)
+            if self.kinds[n] == __SQLITE_NULL { self.sources[s].state = 2 }
+            low = __sqlite_cell_for_comparison(self.cell(n), self.sources[s].low_as)
+        }
+        if has_high {
+            val n = self.sources[s].high
+            self._eval(n)
+            if self.kinds[n] == __SQLITE_NULL { self.sources[s].state = 2 }
+            high = __sqlite_cell_for_comparison(self.cell(n), self.sources[s].high_as)
+        }
+        if self.sources[s].state == 2 or self.failed { return }
+        var after = false
+        self.sources[s].bounded = false
+        val equal = cells.len()
+        if has_low or has_high {
+            if key.reversed[equal] {
+                -- from `high` down to `low`, and to the first NULL
+                if has_high {
+                    cells.push(high)
+                    after = self.sources[s].high_open
+                }
+                self.sources[s].bounded = true
+                self.sources[s].last = low
+            } else {
+                -- (behind the NULLs)
+                cells.push(low)
+                after = not has_low or self.sources[s].low_open
+                self.sources[s].bounded = has_high
+                self.sources[s].last = high
+            }
+        }
+        var c = self.sources[s].index
+        if c < 0 { c = self.sources[s].cursor }
+        self.sources[s].probe = SqliteProbe(cells.take(), key.collations.copy(), key.reversed.copy(), after)
+        match self.cursors[c]._seek_key(self.sources[s].probe) {
+            Result.Ok(_) -> {}
+            Result.Err(e) -> { self.fail(e) }
+        }
+    }
+
+    -- Whether the entry cursor `c` is on belongs to the range still.
+    func _inside(s: Int, c: Int) -> Result[Bool, DbError] {
+        val equal = self.sources[s].equal.len()
+        for i in range(equal) {
+            val cell = try self.cursors[c]._key_cell(i)
+            if __sqlite_cell_order(cell, self.sources[s].probe.cells[i], self.sources[s].probe.collations[i]) != 0 { return Result.Ok(false) }
+        }
+        if not self.sources[s].bounded { return Result.Ok(true) }
+        val cell = try self.cursors[c]._key_cell(equal)
+        if cell.kind == __SQLITE_NULL { return Result.Ok(false) }
+        val order = __sqlite_cell_order(cell, self.sources[s].last, self.sources[s].probe.collations[equal])
+        if self.sources[s].probe.reversed[equal] {
+            if self.sources[s].low < 0 { return Result.Ok(true) }
+            return Result.Ok(order > 0 or order == 0 and not self.sources[s].low_open)
+        }
+        return Result.Ok(order < 0 or order == 0 and not self.sources[s].high_open)
+    }
+
+    -- The next entry of way 3, and the row it leads to.
+    func _next_entry(s: Int) -> Result[Bool, DbError] {
+        val index = self.sources[s].index
+        var c = index
+        if c < 0 { c = self.sources[s].cursor }
+        if not try self.cursors[c].next() { return Result.Ok(false) }
+        if not try self._inside(s, c) { return Result.Ok(false) }
+        if index < 0 { return Result.Ok(true) }
+        val rowid = try self.cursors[c]._key_cell(self.pager.keys[self.sources[s].chosen].columns.len())
+        if rowid.kind == __SQLITE_INT {
+            if try self.cursors[self.sources[s].cursor].seek(rowid.num) { return Result.Ok(true) }
+        }
+        return Result.Err(DbError.Corrupt(0, "an index leads to a row that is not there"))
+    }
+
     -- The row with this rowid, if there is one, is the next one: state 1.
     func _seek(s: Int, rowid: Int) {
         match self.cursors[self.sources[s].cursor].seek(rowid) {
@@ -3228,6 +3588,16 @@ patch object SqliteMachine {
             val at = self.sources[s].at + 1
             self.sources[s].at = at
             return at < self.plans[self.sources[s].plan].keep.count
+        }
+        if self.sources[s].way == 3 {
+            match self._next_entry(s) {
+                Result.Ok(there) -> {
+                    if not there { self.sources[s].state = 2 }
+                    return there
+                }
+                Result.Err(e) -> { self.fail(e) }
+            }
+            return false
         }
         if state == 1 {
             self.sources[s].state = 0
@@ -3874,8 +4244,15 @@ patch object SqliteMachine {
             self.set(n, cell)
             return
         }
-        if i < 0 {
+        if i == -1 {
             self._set_int(n, self.cursors[c].last_rowid)
+            return
+        }
+        if i < -1 {
+            match self.cursors[c]._key_cell(-2 - i) {
+                Result.Ok(cell) -> { self.set(n, cell) }
+                Result.Err(e) -> { self.fail(e) }
+            }
             return
         }
         match self.cursors[c].value(i) {
@@ -3912,11 +4289,8 @@ patch object SqliteMachine {
 
     func _between_side(n: Int, a: Int, bound: Int, upper: Bool) -> Int {
         if self.kinds[a] == __SQLITE_NULL or self.kinds[bound] == __SQLITE_NULL { return -1 }
-        var collation = self.nodes[a].collation
-        if collation < 0 or self.nodes[bound].explicit and not self.nodes[a].explicit {
-            if self.nodes[bound].collation >= 0 { collation = self.nodes[bound].collation }
-        }
-        var order = self._order_of(n, a, bound, __sqlite_comparison(self.nodes[a].affinity, self.nodes[bound].affinity), max(collation, 0))
+        var order = self._order_of(n, a, bound, __sqlite_comparison(self.nodes[a].affinity, self.nodes[bound].affinity),
+            self._between_collation(a, bound))
         if upper { order = -order }
         if order >= 0 { return 1 }
         return 0
@@ -4817,6 +5191,7 @@ patch object DbStatement {
         self.machine.numbers = p.numbers.copy()
         self.machine.uses = p.uses.copy()
         self.plan = self.machine.plan_query(q, -1, -1)
+        if not self.machine.failed { self.machine.open_keys() }
         if self.machine.failed { return Result.Err(self.machine.failure) }
         self.schema = self.machine.pager.schema_version
         while self.bound.len() < self.machine.parameters { self.bound.push(DbValue.Null) }
@@ -4936,6 +5311,20 @@ patch object DbStatement {
         return DbValue.Null
     }
 
+    -- How the statement finds its rows, a line for each table it reads, in
+    -- the order they are gone through: `scan` is every row.
+    readonly func explain() -> String {
+        var out = StringBuilder.new()
+        for p in range(self.machine.plans.len()) {
+            for s in self.machine.plans[p].sources {
+                if self.machine.sources[s].cursor < 0 { continue }
+                out.push_str(self.machine.way_of(s))
+                out.push_str("\n")
+            }
+        }
+        return out.finish()
+    }
+
     readonly func is_null(column: Int) -> Bool {
         assert(self.on_row, "a value is read and the statement is on no row")
         return self.machine.kinds[self.machine.plans[self.plan].results[column]] == __SQLITE_NULL
@@ -5003,5 +5392,149 @@ patch object DbStatement {
         val v = try self.text(column)
         if v == null { return Result.Ok(fallback) }
         return Result.Ok(v)
+    }
+}
+
+
+-- ── Rows as objects ──────────────────────────────────────────────────────
+
+-- An object a row can be read into: `object Trade impl DbRow { ... }`. A
+-- field takes the value of the column with its name, the case of ASCII
+-- letters aside. //db:NAME is the name of the column when it is another,
+-- and a field marked //db:skip is not read. A field of type `T?` takes a
+-- NULL. Any other mismatch is an error that names the column.
+interface DbRow {
+    -- For each field the place of its column in the result, -1 for one
+    -- that is not read.
+    static func row_places(statement: DbStatement) -> Result[[Int], DbError] {
+        var places: [Int] = []
+        comptime for f in fields(Self) {
+            comptime if f.tag("db") == "" { comptime error("//db: needs the name of the column, or `skip`") }
+            comptime if f.tag("db") == "skip" {
+                places.push(-1)
+            } else {
+                comptime match f.type {
+                    Int -> {}
+                    Float -> {}
+                    String -> {}
+                    Bool -> {}
+                    DbValue -> {}
+                    Int? -> {}
+                    Float? -> {}
+                    String? -> {}
+                    Bool? -> {}
+                    else -> comptime error("this field cannot be read from a column: it can be an Int, a Float, a String, a Bool or a DbValue, or be marked //db:skip")
+                }
+                comptime if f.tag("db") == null {
+                    places.push(try __sqlite_place(statement, f.name))
+                } else {
+                    places.push(try __sqlite_place(statement, f.tag("db")))
+                }
+            }
+        }
+        return Result.Ok(places.take())
+    }
+
+    -- The row the statement stands on.
+    static func read_row(statement: DbStatement, places: [Int]) -> Result[Self, DbError] {
+        var b = Fields[Self]()
+        comptime for f in fields(Self) {
+            comptime if f.tag("db") != "skip" {
+                val place = places[f.index]
+                comptime match f.type {
+                    Int -> { b.(f) = try __sqlite_int_at(statement, place) }
+                    Float -> { b.(f) = try __sqlite_float_at(statement, place) }
+                    String -> { b.(f) = try __sqlite_text_at(statement, place) }
+                    Bool -> { b.(f) = try __sqlite_bool_at(statement, place) }
+                    DbValue -> { b.(f) = statement.value(place) }
+                    Int? -> { b.(f) = try statement.int(place) }
+                    Float? -> { b.(f) = try statement.float(place) }
+                    String? -> { b.(f) = try statement.text(place) }
+                    Bool? -> { if statement.is_null(place) { b.(f) = null } else { b.(f) = try __sqlite_bool_at(statement, place) } }
+                    else -> {}
+                }
+            }
+        }
+        val missing = b.missing()
+        if missing != null {
+            -- a mistake of the program, not of the data
+            assert(false, "DbRow: the field '{missing}' is marked //db:skip and has no value: make it optional, or give the type an init without parameters")
+        }
+        return Result.Ok(b.build())
+    }
+}
+
+func __sqlite_place(statement: DbStatement, name: String) -> Result[Int, DbError] {
+    for i in range(statement.column_count()) {
+        if __sqlite_same_name(statement.column_name(i), name) { return Result.Ok(i) }
+    }
+    return Result.Err(DbError.NotFound("column {name} in the result"))
+}
+
+func __sqlite_int_at(statement: DbStatement, place: Int) -> Result[Int, DbError] {
+    val v = try statement.int(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+func __sqlite_float_at(statement: DbStatement, place: Int) -> Result[Float, DbError] {
+    val v = try statement.float(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+func __sqlite_text_at(statement: DbStatement, place: Int) -> Result[String, DbError] {
+    val v = try statement.text(place)
+    if v == null { return Result.Err(__sqlite_wrong_type(statement.column_name(place), DbValue.Null)) }
+    return Result.Ok(v)
+}
+
+-- (a truth is stored as 0 or 1)
+func __sqlite_bool_at(statement: DbStatement, place: Int) -> Result[Bool, DbError] {
+    val n = try __sqlite_int_at(statement, place)
+    if n != 0 and n != 1 { return Result.Err(DbError.WrongType(statement.column_name(place), "{n}, which is no truth")) }
+    return Result.Ok(n == 1)
+}
+
+patch object DbStatement {
+    -- Runs the statement with `values` for its parameters, the first for
+    -- ?1, and gives all rows as objects.
+    func all[T: DbRow](values: [DbValue]) -> Result[[T], DbError] {
+        self._bind_all(values)
+        val rows = self._read_rows[T](-1)
+        -- (after an error too: the lock is given back)
+        self.reset()
+        return rows
+    }
+
+    -- The first row as an object, null when there is none.
+    func first[T: DbRow](values: [DbValue]) -> Result[T?, DbError] {
+        self._bind_all(values)
+        val rows = self._read_rows[T](1)
+        self.reset()
+        var found = try rows
+        if found.len() == 0 { return Result.Ok(null) }
+        return Result.Ok(found.pop())
+    }
+
+    -- At most `limit` rows, all for -1.
+    func _read_rows[T: DbRow](limit: Int) -> Result[[T], DbError] {
+        -- The first step plans the statement again when a table was
+        -- changed: the places are those after it.
+        var more = try self.step()
+        val places = try T.row_places(self)
+        var out: [T] = []
+        while more {
+            out.push(try T.read_row(self, places))
+            if out.len() == limit { break }
+            more = try self.step()
+        }
+        return Result.Ok(out.take())
+    }
+
+    func _bind_all(values: [DbValue]) {
+        self.reset()
+        assert(values.len() == self.bound.len(), "the statement has {self.bound.len()} parameters and was given {values.len()} values")
+        for i in range(values.len()) { self.bound[i] = values[i] }
     }
 }

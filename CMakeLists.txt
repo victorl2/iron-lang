@@ -5305,6 +5305,12 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_select)
         set_tests_properties(test_sqlite_select PROPERTIES
             LABELS "stdlib" TIMEOUT 1800 PASS_REGULAR_EXPRESSION "sqlite select OK")
+        # Rows read into objects by the names of their fields (#3381).
+        add_test(NAME test_sqlite_rows
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/sqlite/sqlite_rows.py
+                $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/sqlite_rows)
+        set_tests_properties(test_sqlite_rows PROPERTIES
+            LABELS "stdlib" TIMEOUT 900 PASS_REGULAR_EXPRESSION "sqlite rows OK")
         # MappedFile (#3610): every mode of the checker, sanitizers, valgrind,
         # a file that is cut while it is mapped, the handler of SIGBUS beside
         # those of C code, and the views that would outlive the mapping.

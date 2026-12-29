@@ -50,8 +50,8 @@ module regex_search.iron verified=63 vouched=0 foreign=0
 module regex_unicode.iron verified=6 vouched=0 foreign=0
 module result.iron verified=7 vouched=0 foreign=0
 module rwlock.iron verified=0 vouched=0 foreign=9
-module sqlite.iron verified=102 vouched=0 foreign=0
-module sqlite_sql.iron verified=230 vouched=0 foreign=0
+module sqlite.iron verified=111 vouched=0 foreign=0
+module sqlite_sql.iron verified=249 vouched=0 foreign=0
 module string.iron verified=5 vouched=0 foreign=30
 module testing.iron verified=7 vouched=0 foreign=13
 module time.iron verified=71 vouched=0 foreign=11

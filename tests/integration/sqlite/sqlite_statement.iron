@@ -70,6 +70,22 @@ func shares(db: shared Database) -> Result[Void, DbError] {
     return Result.Ok()
 }
 
+-- Which conditions are looked up, and by what.
+func ways(db: shared Database) -> Result[Void, DbError] {
+    val asked = ["SELECT * FROM o", "SELECT * FROM o WHERE rowid = 3", "SELECT * FROM o WHERE rowid > 3",
+        "SELECT * FROM o WHERE sym = 'a' AND day > 3", "SELECT day FROM o WHERE sym = 'a'",
+        "SELECT * FROM o WHERE day = 3", "SELECT * FROM o WHERE sym = 'a' OR day = 3",
+        "SELECT * FROM o WHERE sym = 'a' COLLATE NOCASE", "SELECT * FROM o WHERE code BETWEEN 'a' AND 'c'",
+        "SELECT * FROM o WHERE px = 1.5", "SELECT * FROM p WHERE a = 1 AND b = 2",
+        "SELECT p.c, x.px FROM p JOIN o AS x ON x.code = p.c"]
+    for sql in asked {
+        val s = try db.prepare(sql)
+        println(sql)
+        IO.write_stdout(s.explain()).expect("the output")
+    }
+    return Result.Ok()
+}
+
 func changes(db: shared Database) -> Result[Void, DbError] {
     var s = try db.prepare("SELECT * FROM t WHERE id = 1")
     println("{s.column_count()} columns")
@@ -89,6 +105,7 @@ func changes(db: shared Database) -> Result[Void, DbError] {
 func main(args: [String]) {
     val db = Database.open(args[0]).expect("a database")
     reads(db).expect("reads")
+    ways(db).expect("ways")
     shares(db).expect("shares")
     ask("the statement ended on a row, writing goes")
     changes(db).expect("changes")

@@ -16134,6 +16134,7 @@ func main() {
 | `s.column_count()`, `s.column_name(i)` | the columns of the result |
 | `s.value(i)`, `s.is_null(i)` | the value of column `i` (from 0) as a `DbValue`; whether it is NULL |
 | `s.int(i)`, `s.float(i)`, `s.text(i)`, `s.blob(i)`, `s.int_or(i, d)`, `s.float_or(i, d)`, `s.text_or(i, d)` | the value as in a `DbRows` |
+| `s.explain() -> String` | how the statement finds its rows, a line for each table |
 
 Give values to a statement as parameters and never as part of its text: a
 parameter cannot change what the statement says.
@@ -16141,6 +16142,50 @@ parameter cannot change what the statement says.
 A statement holds the read lock from its first `step` until the last row or
 `reset`, or until it ends. When a table was changed since the statement was
 prepared, `step` plans it again, and the columns may be others.
+
+**Rows as objects.** `all` and `first` run a statement and read its rows into
+objects of a type that states `impl DbRow`. A field takes the value of the
+column with its name, the case of ASCII letters aside:
+
+```iron
+import sqlite
+
+object Trade impl DbRow {
+    val id: Int
+    val symbol: String
+    //db:px
+    val price: Float
+    val note: String?
+}
+
+func large(db: shared Database, least: Float) -> Result[[Trade], DbError] {
+    var find = try db.prepare("SELECT id, symbol, px, note FROM trades WHERE px >= ?1 ORDER BY id")
+    return find.all[Trade]([DbValue.Float(least)])
+}
+
+func main() {
+    match Database.open("trades.db") {
+        Result.Ok(db) -> {
+            for t in large(db, 10.0).expect("the trades") { println("{t.symbol} {t.price}") }
+        }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `s.all[T](values) -> Result[[T], DbError]` | runs `s` with `values` for its parameters, in their order, and gives every row |
+| `s.first[T](values) -> Result[T?, DbError]` | the first row, `null` when there is none |
+
+A field is an `Int`, a `Float`, a `String`, a `Bool` (stored as 0 or 1), an
+optional of one of these, which takes a NULL, or a `DbValue`, which takes
+anything; another type is refused when the program is compiled. `//db:NAME`
+names the column when it has another name than the field, and `//db:skip`
+leaves the field at its default. A column that is missing and a value that
+does not fit are errors that name the column: nothing is converted or left
+out in silence. The statement is reset afterwards, after an error too, and
+gives its lock back.
 
 **What there is.** `SELECT` with `DISTINCT`, `WHERE`, `GROUP BY`, `HAVING`,
 `ORDER BY` (`COLLATE`, `NULLS FIRST` and `LAST`), `LIMIT` and `OFFSET`;
@@ -16168,11 +16213,22 @@ aggregate, collations a program defined, the functions of dates and of
 JSON, and every statement that is not a `SELECT`. A statement that breaks the rules
 of SQL is `DbError.Syntax` with the byte where it does.
 
-**Cost.** `WHERE rowid = x` and comparisons of the rowid, or of an `INTEGER
-PRIMARY KEY`, go to the rows directly, in joins too. No other index is used
-yet: every other condition is asked of each row, and a join without such a
-condition asks for each pair. `ORDER BY`, `GROUP BY`, `DISTINCT` and the
-subqueries keep their rows in memory.
+**Cost.** Conditions joined by `AND` that compare a column with a value, or
+with a column of a table further left, are looked up, in joins too: by the
+rowid or an `INTEGER PRIMARY KEY`, or by an index, a `UNIQUE` or a `PRIMARY
+KEY` whose first columns they name with `=`, with one range after them. An
+index that holds every column the statement uses is read alone. Every other
+condition is asked of each row, and a join without a condition that can be
+looked up goes through each pair. Tables are joined in the order they are
+written. Indexes with a `WHERE`, indexes of expressions and those of a
+`WITHOUT ROWID` table beside its primary key are not used. `ORDER BY`, `GROUP
+BY`, `DISTINCT` and the subqueries keep their rows in memory. `s.explain()`
+says what was chosen; its text is for people, and may change:
+
+```text
+look up trades by the index trades_symbol (symbol =, day from to)
+scan notes
+```
 <!-- /unreleased -->
 
 ---

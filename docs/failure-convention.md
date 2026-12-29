@@ -861,6 +861,9 @@ The error type of the module (#3381) is the enum `DbError`: `Io(IOError)`, `NotA
 | `readonly func column_name(column: Int) -> String`, `readonly func value(column: Int) -> DbValue`, `readonly func is_null(column: Int) -> Bool` (3) | A column that does not exist panics, and so does a read on no row. | fine: panic on a broken invariant | unchanged |
 | `readonly func int(column: Int) -> Result[Int?, DbError]`, `float`, `text`, `blob` on a `DbStatement` (4) | As on a `DbRows`. | fine: Result | unchanged |
 | `readonly func int_or(column: Int, fallback: Int) -> Result[Int, DbError]`, `float_or`, `text_or` on a `DbStatement` (3) | As on a `DbRows`. | fine: the fallback is asked for by name | unchanged |
+| `func all[T: DbRow](values: [DbValue]) -> Result[[T], DbError]` | As `step`; `Err(DbError.NotFound)` for a field the result has no column for, `Err(DbError.WrongType)` for a value that does not fit its field. Another number of values than the statement has parameters panics. | fine: Result | unchanged |
+| `func first[T: DbRow](values: [DbValue]) -> Result[T?, DbError]` | As `all`; `Ok(null)` when there is no row. | fine: Result, absence as T? | unchanged |
+| `static func row_places(statement: DbStatement) -> Result[[Int], DbError]`, `static func read_row(statement: DbStatement, places: [Int]) -> Result[Self, DbError]` of the interface `DbRow` (2) | The two halves of `all`. A field marked `//db:skip` without a value panics. | fine: Result | unchanged |
 
 ### Compress (`src/stdlib/compress.iron`)
 
