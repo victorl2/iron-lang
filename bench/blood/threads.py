@@ -37,10 +37,15 @@ def _open_counter(event, unit, pid):
     return fd
 
 
-def _read_counter(fd):
-    count, wanted, on = struct.unpack("QQQ", os.read(fd, 24))
-    os.close(fd)
-    return count * wanted / on if on else 0
+def _read_counters(fds):
+    """The count of one event over all the units. A thread is on one kind of
+    core at a time, so the units share the time it was wanted; scaling each
+    of them to all of that time would count the work once for every unit."""
+    read = [struct.unpack("QQQ", os.read(fd, 24)) for fd in fds]
+    for fd in fds:
+        os.close(fd)
+    on = sum(r[2] for r in read)
+    return int(sum(r[0] for r in read) * max(r[1] for r in read) / on) if on else 0
 
 
 def result(text):
@@ -90,7 +95,7 @@ def run(argv, environment, cwd):
     if status:
         raise RuntimeError(f"{' '.join(argv)} ended with status {status}")
     fields = result(text)
-    count = {e: int(sum(map(_read_counter, fds))) for e, fds in counters.items()}
+    count = {e: _read_counters(fds) for e, fds in counters.items()}
     return fields, {"wall_ns": int(fields["elapsed_ns"]), "user_ns": int(used.ru_utime * 1e9), "sys_ns": int(used.ru_stime * 1e9),
                     "peak_rss_bytes": used.ru_maxrss * 1024, "instructions": count[_INSTRUCTIONS], "cycles": count[_CYCLES],
                     "p99_ns": int(fields["p99_ns"])}

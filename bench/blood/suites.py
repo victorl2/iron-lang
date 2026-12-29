@@ -219,7 +219,7 @@ SUITES = {
             sched_workload("s4", "Many senders and receivers on a channel of 64", "mpmc:64"),
             sched_workload("s5", "200 batches of jobs, three levels deep", "200:3"),
             sched_workload("s6", "Jobs of very different length", "99"),
-            sched_workload("r1", "256 connections, 8 of them active", "256:8", ["Iron has no way to wait for many sockets at once: a thread waits for each"]),
+            sched_workload("r1", "256 connections, 8 rounds of one token on each", "256:8"),
             sched_workload("r2", "64 tasks that sleep and wake", "64:4"),
             sched_workload("r3", "Work in the background and requests at fixed times", "4:15000000:16:50"),
             sched_workload("r4", "50,000 small jobs submitted by one thread", "50000"),
