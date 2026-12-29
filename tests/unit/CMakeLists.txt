@@ -18,6 +18,11 @@ target_link_libraries(test_lexer iron_compiler unity)
 add_test(NAME test_lexer COMMAND test_lexer)
 set_tests_properties(test_lexer PROPERTIES LABELS "unit")
 
+add_executable(test_import_detect test_import_detect.c)
+target_link_libraries(test_import_detect iron_compiler unity)
+add_test(NAME test_import_detect COMMAND test_import_detect)
+set_tests_properties(test_import_detect PROPERTIES LABELS "unit")
+
 add_executable(test_parser test_parser.c)
 target_link_libraries(test_parser iron_compiler unity)
 add_test(NAME test_parser COMMAND test_parser)
