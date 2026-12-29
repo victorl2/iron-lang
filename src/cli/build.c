@@ -2929,10 +2929,13 @@ static int build_program(const char *source_path, const char *output_path,
                                 line_markers);
     }
 
-    /* sqlite.iron is pure Iron (#3381), with no C module. */
+    /* sqlite.iron and sqlite_sql.iron are pure Iron (#3381), with no C module. */
     if (iron_detect_import(source, source_path, "sqlite", &detect_arena)) {
         stdlib_prepended_lines +=
             prepend_marked_file(&source, base_dir, "stdlib/sqlite.iron",
+                                line_markers);
+        stdlib_prepended_lines +=
+            prepend_marked_file(&source, base_dir, "stdlib/sqlite_sql.iron",
                                 line_markers);
     }
 

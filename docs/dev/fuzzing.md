@@ -109,6 +109,16 @@ With `SQLITE_TOOL` set to another build of
 `tests/integration/sqlite/sqlite_dump.iron`, one with sanitizers for
 instance, that program is tested.
 
+`test_sqlite_select` compares the answers to `SELECT` statements in the same
+way, for a list of statements, for statements made at random and for ones
+with words taken out, doubled or changed. Its arguments are a seed and the
+number of statements; `SQLITE_TOOL` is a build of
+`tests/integration/sqlite/sqlite_query.iron`:
+
+```sh
+python3 tests/integration/sqlite/sqlite_select.py build/ironc /tmp/sqlite 7 100000
+```
+
 ## The fuzz workflow
 
 Fuzzing is not part of the CI path: `.github/workflows/fuzz.yml` has no

@@ -16028,8 +16028,9 @@ there.
 
 `import sqlite` gives `Database`: SQLite 3 database files, read by an engine
 written in Iron. It is not the SQLite library and does not need it. What
-there is today opens a file and reads its tables and indexes row by row.
-There is no SQL and no writing yet, and the interface may change.
+there is today opens a file and reads it: a table or an index row by row,
+or with `SELECT` statements (section 9.19.1). There is no writing yet, and
+the interface may change.
 
 ```iron
 import sqlite
@@ -16096,8 +16097,82 @@ one whose log is empty), virtual tables (they are not listed), generated
 columns that are not stored, and an added column whose default is not a
 constant. A name of a table that does not exist is `DbError.NotFound`.
 
-A `Database` and its rows belong to one task. Another task opens the file
-for itself.
+A `Database`, its rows and its statements belong to one task. Another task
+opens the file for itself.
+
+#### 9.19.1 Statements
+
+`db.prepare(sql)` reads a `SELECT` statement once; the `DbStatement` it
+gives can be run any number of times, with other values for its parameters.
+
+```iron
+import sqlite
+
+func largest(path: String, symbol: String) -> Result[Float?, DbError] {
+    val db = try Database.open(path)
+    var find = try db.prepare("SELECT max(price * size) FROM trades WHERE symbol = ?1")
+    find.bind(1, DbValue.Text(symbol))
+    if try find.step() { return find.float(0) }
+    return Result.Ok(null)
+}
+
+func main() {
+    match largest("trades.db", "ABC") {
+        Result.Ok(most) -> { if most != null { println("{most}") } }
+        Result.Err(e) -> println(Database.describe(e))
+    }
+}
+```
+
+| Operation | Meaning |
+|---|---|
+| `db.prepare(sql) -> Result[DbStatement, DbError]` | reads and plans one statement |
+| `s.bind(n, value)`, `s.bind_name(name, value)` | gives a parameter its `DbValue`: by its number, from 1 as in `?1`, or by its name with its sign, as in `":low"`. A parameter that was given nothing is NULL |
+| `s.parameter(name) -> Int?`, `s.parameter_count()` | the number of a named parameter; how many there are |
+| `s.step() -> Result[Bool, DbError]` | runs the statement up to its next row, false after the last |
+| `s.reset()` | back to before the first row; the parameters keep their values |
+| `s.column_count()`, `s.column_name(i)` | the columns of the result |
+| `s.value(i)`, `s.is_null(i)` | the value of column `i` (from 0) as a `DbValue`; whether it is NULL |
+| `s.int(i)`, `s.float(i)`, `s.text(i)`, `s.blob(i)`, `s.int_or(i, d)`, `s.float_or(i, d)`, `s.text_or(i, d)` | the value as in a `DbRows` |
+
+Give values to a statement as parameters and never as part of its text: a
+parameter cannot change what the statement says.
+
+A statement holds the read lock from its first `step` until the last row or
+`reset`, or until it ends. When a table was changed since the statement was
+prepared, `step` plans it again, and the columns may be others.
+
+**What there is.** `SELECT` with `DISTINCT`, `WHERE`, `GROUP BY`, `HAVING`,
+`ORDER BY` (`COLLATE`, `NULLS FIRST` and `LAST`), `LIMIT` and `OFFSET`;
+`VALUES`; inner, cross, left and natural joins with `ON` and `USING`;
+subqueries as a table, as a value, in `IN` and in `EXISTS`, correlated ones
+too; `UNION`, `UNION ALL`, `INTERSECT` and `EXCEPT`; `WITH`; views. All
+operators of expressions, `CASE`, `CAST`, `LIKE`, `GLOB`; the aggregates
+`count`, `sum`, `total`, `avg`, `min`, `max`, `group_concat` and
+`string_agg` with `DISTINCT` and `FILTER`; and the functions `abs`,
+`char`, `coalesce`, `concat`, `concat_ws`, `glob`, `hex`, `ifnull`, `iif`,
+`instr`, `length`, `like`, `likelihood`, `likely`, `lower`, `ltrim`, `max`,
+`min`, `nullif`, `octet_length`, `quote`, `replace`, `round`, `rtrim`,
+`sign`, `substr`, `substring`, `trim`, `typeof`, `unicode`, `unlikely`,
+`upper` and `zeroblob`.
+
+The values follow SQLite's rules: how a text compares with a number, when a
+sum becomes a float, what a cast makes of a text. An answer that is not
+SQLite's is a bug, with one exception: a name in double quotes that is no
+column is an error, where SQLite takes it for a text.
+
+**What is refused,** each by its name: right and full joins, joins in
+parentheses, window functions, recursive `WITH`, table functions, `REGEXP`,
+`MATCH` and `->`, comparisons of rows of values, `ORDER BY` inside an
+aggregate, collations a program defined, the functions of dates and of
+JSON, and every statement that is not a `SELECT`. A statement that breaks the rules
+of SQL is `DbError.Syntax` with the byte where it does.
+
+**Cost.** `WHERE rowid = x` and comparisons of the rowid, or of an `INTEGER
+PRIMARY KEY`, go to the rows directly, in joins too. No other index is used
+yet: every other condition is asked of each row, and a join without such a
+condition asks for each pair. `ORDER BY`, `GROUP BY`, `DISTINCT` and the
+subqueries keep their rows in memory.
 <!-- /unreleased -->
 
 ---

@@ -13,8 +13,8 @@
 --
 -- This is not the SQLite library and holds none of its code: it follows
 -- the published description of the file format. What there is today reads
--- the tables and indexes of a file; there is no SQL and no writing yet
--- (#3381).
+-- the tables and indexes of a file, row by row or with SELECT statements
+-- (sqlite_sql.iron); there is no writing yet (#3381).
 --
 -- A file that another program writes is read under SQLite's own locks, so
 -- a scan sees one state of the database from its first row to its last.
@@ -51,6 +51,14 @@ enum DbError {
     Closed,
     -- There is no table, or no index, of this name.
     NotFound(String),
+    -- The statement is no SQL that can be read: the byte of it where that
+    -- shows (0 when it is no single place), and what is wrong.
+    Syntax(Int, String),
+    -- The statement or a value of it is larger than the limit named here.
+    TooLarge(String, Int),
+    -- The statement could not go on, as SQLite's could not: a sum of
+    -- integers that leaves their range, for one.
+    Failed(String),
     -- The value of the column is not what was asked for: the name of the
     -- column and what it holds.
     WrongType(String, String),
@@ -83,6 +91,9 @@ object DbColumn {
     val declared: String
     val affinity: DbAffinity
     val not_null: Bool
+    -- How texts of it are compared: "BINARY", "NOCASE", "RTRIM", or the
+    -- name that is written there.
+    val collation: String
     -- The place in the primary key, from 1 on; 0 when it is no part of it.
     val key: Int
     -- The value of the column in a row that was stored before the column
@@ -237,6 +248,12 @@ val __SQLITE_SHARED_LEN = 510
 -- file of the largest size needs fewer.
 val __SQLITE_MAX_DEPTH = 40
 
+-- A view: its name, and the statement that made it.
+object SqliteView {
+    val name: String
+    val sql: String
+}
+
 -- The pages of one open database. `mem` is the page cache, slot after slot
 -- of `page_size` bytes; for a database that is in memory as a whole it is
 -- the database, and page n is slot n - 1.
@@ -273,7 +290,10 @@ nocopy object SqlitePager {
     var readers: Int
     var tables: [DbTable]
     var indexes: [DbIndex]
+    var views: [SqliteView]
     var schema_read: Bool
+    -- SQLite counts the changes of the schema; this is its number.
+    var schema_version: Int
 
     init(path: String, file: shared FileHandle?, immutable: Bool) {
         self.path = path
@@ -297,7 +317,9 @@ nocopy object SqlitePager {
         self.readers = 0
         self.tables = []
         self.indexes = []
+        self.views = []
         self.schema_read = false
+        self.schema_version = 0
     }
 }
 
@@ -438,6 +460,7 @@ patch object SqlitePager {
         self.file_size = -1
         self.schema_read = false
         self.tables = []
+        self.views = []
         self.indexes = []
         self.slot_page = []
         self.slot_pins = []
@@ -603,6 +626,8 @@ nocopy object DbRows {
     val root: Int
     -- An index, or a table without rowid: the rows are the keys.
     val keyed: Bool
+    -- It took the read lock for itself, and gives it back at its end.
+    val counted: Bool
 
     -- The way from the root to where the scan is. Of each level: the slot
     -- of its page, the page, how many cells it has, where its cell
@@ -643,11 +668,12 @@ nocopy object DbRows {
     var body_at: Int
 
     -- (`pager.begin` has been called; the end of the object ends it)
-    init(pager: shared SqlitePager, columns: [DbColumn], root: Int, keyed: Bool) {
+    init(pager: shared SqlitePager, columns: [DbColumn], root: Int, keyed: Bool, counted: Bool) {
         self.pager = pager
         self.columns = columns.copy()
         self.root = root
         self.keyed = keyed
+        self.counted = counted
         self.slots = []
         self.pages = []
         self.counts = []
@@ -674,8 +700,21 @@ nocopy object DbRows {
 
     drop {
         for slot in self.slots { self.pager.release(slot) }
-        self.pager.end()
+        if self.counted { self.pager.end() }
     }
+}
+
+-- The error of the column `name` that holds `value`, which is not what was
+-- asked for.
+//iron:caps none
+func __sqlite_wrong_type(name: String, value: DbValue) -> DbError {
+    return DbError.WrongType(name, match value {
+        DbValue.Null -> "NULL"
+        DbValue.Int(_) -> "an integer"
+        DbValue.Float(_) -> "a float"
+        DbValue.Text(_) -> "a text"
+        DbValue.Blob(_) -> "a blob"
+    })
 }
 
 patch object DbRows {
@@ -1033,13 +1072,7 @@ patch object DbRows {
     readonly func _wrong(column: Int, value: DbValue) -> DbError {
         var name = "{column}"
         if column < self.columns.len() { name = self.columns[column].name }
-        return DbError.WrongType(name, match value {
-            DbValue.Null -> "NULL"
-            DbValue.Int(_) -> "an integer"
-            DbValue.Float(_) -> "a float"
-            DbValue.Text(_) -> "a text"
-            DbValue.Blob(_) -> "a blob"
-        })
+        return __sqlite_wrong_type(name, value)
     }
 
     -- The integer of the column, null for a NULL. Any other value is
@@ -1385,6 +1418,7 @@ patch object SqliteReader {
 object SqliteDraft {
     val name: String
     var declared: String
+    var collation: String
     var not_null: Bool
     var generated: Bool
     var stored: Bool
@@ -1394,6 +1428,7 @@ object SqliteDraft {
     init(name: String) {
         self.name = name
         self.declared = ""
+        self.collation = "BINARY"
         self.not_null = false
         self.generated = false
         self.stored = false
@@ -1726,7 +1761,7 @@ func __sqlite_read_table(name: String, root: Int, sql: String) -> Result[DbTable
         -- (a key may hold NULL in an ordinary table, an old mistake of
         -- SQLite's that STRICT and WITHOUT ROWID do not repeat)
         val not_null = drafts[i].not_null or places[i] != 0 and (without_rowid or strict and fields[i] != -1)
-        columns.push(DbColumn(drafts[i].name, drafts[i].declared, affinity, not_null, places[i],
+        columns.push(DbColumn(drafts[i].name, drafts[i].declared, affinity, not_null, drafts[i].collation, places[i],
             drafts[i].default, drafts[i].default_unread, fields[i]))
     }
     return Result.Ok(DbTable(name, columns.take(), sql, without_rowid, root))
@@ -1785,7 +1820,7 @@ func __sqlite_read_column(var r: SqliteReader, var column: SqliteDraft, var reve
         } elif r.accept("default") {
             __sqlite_read_default(r, column)
         } elif r.accept("collate") {
-            r.advance()
+            column.collation = r.name()
         } elif r.accept("references") {
             r.skip_reference()
         } elif r.at_word("deferrable") {
@@ -1891,7 +1926,7 @@ patch object Database {
         for i in range(self.pager.tables.len()) {
             if __sqlite_same_name(self.pager.tables[i].name, table) {
                 return Result.Ok(DbRows(self.pager, self.pager.tables[i].columns,
-                    self.pager.tables[i].root, self.pager.tables[i].without_rowid))
+                    self.pager.tables[i].root, self.pager.tables[i].without_rowid, true))
             }
         }
         self.pager.end()
@@ -1905,7 +1940,7 @@ patch object Database {
         try self._begin()
         for i in range(self.pager.indexes.len()) {
             if __sqlite_same_name(self.pager.indexes[i].name, index) {
-                return Result.Ok(DbRows(self.pager, [], self.pager.indexes[i].root, true))
+                return Result.Ok(DbRows(self.pager, [], self.pager.indexes[i].root, true, true))
             }
         }
         self.pager.end()
@@ -1914,43 +1949,52 @@ patch object Database {
 
     -- Starts to read, with the schema of the file as it is now.
     func _begin() -> Result[Void, DbError] {
-        try self.pager.begin()
-        if self.pager.schema_read { return Result.Ok() }
-        match self._read_schema() {
-            Result.Ok(_) -> { self.pager.schema_read = true }
+        return Database._ready(self.pager)
+    }
+
+    static func _ready(pager: shared SqlitePager) -> Result[Void, DbError] {
+        try pager.begin()
+        if pager.schema_read { return Result.Ok() }
+        match Database._read_schema(pager) {
+            Result.Ok(_) -> {
+                pager.schema_read = true
+                if pager.header.len() >= 44 { pager.schema_version = __sqlite_be32(pager.header.view(), 40) }
+            }
             Result.Err(e) -> {
-                self.pager.tables = []
-                self.pager.indexes = []
-                self.pager.end()
+                pager.tables = []
+                pager.indexes = []
+                pager.views = []
+                pager.end()
                 return Result.Err(e)
             }
         }
         return Result.Ok()
     }
 
-    func _read_schema() -> Result[Void, DbError] {
+    static func _read_schema(pager: shared SqlitePager) -> Result[Void, DbError] {
         val sql = "CREATE TABLE sqlite_schema(type text, name text, tbl_name text, rootpage int, sql text)"
         val schema = try __sqlite_read_table("sqlite_schema", 1, sql)
-        if self.pager.page_count == 0 {
-            self.pager.tables = [DbTable(schema.name, schema.columns.copy(), schema.sql, false, 0)]
+        if pager.page_count == 0 {
+            pager.tables = [DbTable(schema.name, schema.columns.copy(), schema.sql, false, 0)]
             return Result.Ok()
         }
-        self.pager.tables = [schema.copy()]
-        try self.pager.begin()
-        var rows = DbRows(self.pager, schema.columns, 1, false)
+        pager.tables = [schema.copy()]
+        try pager.begin()
+        var rows = DbRows(pager, schema.columns, 1, false, true)
         while try rows.next() {
             val kind = try rows.text_or(0, "")
             val name = try rows.text_or(1, "")
             val root = try rows.int_or(3, 0)
             val made = try rows.text_or(4, "")
+            if kind == "view" { pager.views.push(SqliteView(name, made)) }
             if kind == "index" {
-                if root < 2 or root > self.pager.page_count { return Result.Err(DbError.Corrupt(1, "the index {name} starts at page {root}")) }
-                self.pager.indexes.push(DbIndex(name, try rows.text_or(2, ""), made, root))
+                if root < 2 or root > pager.page_count { return Result.Err(DbError.Corrupt(1, "the index {name} starts at page {root}")) }
+                pager.indexes.push(DbIndex(name, try rows.text_or(2, ""), made, root))
             }
             -- (a virtual table has no page of its own)
             if kind == "table" and root != 0 {
-                if root < 2 or root > self.pager.page_count { return Result.Err(DbError.Corrupt(1, "the table {name} starts at page {root}")) }
-                self.pager.tables.push(try __sqlite_read_table(name, root, made))
+                if root < 2 or root > pager.page_count { return Result.Err(DbError.Corrupt(1, "the table {name} starts at page {root}")) }
+                pager.tables.push(try __sqlite_read_table(name, root, made))
             }
         }
         return Result.Ok()
@@ -1970,6 +2014,9 @@ patch object Database {
             DbError.Busy -> { return "the database is being written" }
             DbError.Closed -> { return "the database is closed" }
             DbError.NotFound(name) -> { return "there is no {name}" }
+            DbError.Syntax(at, what) -> { return "in the statement, at byte {at}: {what}" }
+            DbError.TooLarge(what, limit) -> { return "{what} is over the limit of {limit}" }
+            DbError.Failed(what) -> { return what }
             DbError.WrongType(column, holds) -> { return "the column {column} holds {holds}" }
         }
         return ""
