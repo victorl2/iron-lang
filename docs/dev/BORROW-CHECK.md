@@ -3803,8 +3803,8 @@ sees. Beside calls, operators and the methods that change a list:
   while every key is a number or a string as it is written. So `has`, `len`,
   `remove` and a `find` that finds nothing are known. The order of the entries
   is not said by the language: a loop over more than one of them runs as often
-  as there are entries, each with an unknown key and value. The same goes for
-  a list that is `unordered`.
+  as there are entries, each with an unknown key and value. A loop over an
+  `unordered` list ends what is followed of the turn.
 - `x is T` and an arm of a `match` on an interface value ask which object is
   behind it, as a method call does.
 - `try` on an `Err` ends the function there: `defer`s run and its guards end.
