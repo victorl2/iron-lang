@@ -7422,6 +7422,13 @@ if(Python3_EXECUTABLE)
                     $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/stdlib_fuzz_${_sf_group} ${_sf_group})
             set_tests_properties(stdlib_fuzz_${_sf_group} PROPERTIES LABELS "stdlib" PROCESSORS 4 TIMEOUT 900)
         endforeach()
+        # A poller over many sockets (#3609): both backends, every checker
+        # mode, valgrind, the thread sanitizer, the limit on open files.
+        add_test(NAME test_net_poller
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/net_poller.py
+                $<TARGET_FILE:ironc> ${CMAKE_SOURCE_DIR}/tests ${CMAKE_BINARY_DIR}/net_poller)
+        set_tests_properties(test_net_poller PROPERTIES
+            LABELS "integration;networking" PROCESSORS 4 TIMEOUT 1800)
         add_test(NAME log_fuzz
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fuzz/log_fuzz.py
                 --suite $<TARGET_FILE:ironc> ${CMAKE_BINARY_DIR}/log_fuzz)
