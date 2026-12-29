@@ -1,0 +1,40 @@
+-- B3 (#1738, #3187): the text is nine steps from the global, and the change
+-- lands there when the path of the argument (seven) and what the function
+-- does under its view (two) are put together.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+object Kid {
+    var label: String
+    init(i: Int) { self.label = name(i) }
+}
+object C {
+    var ks: [Kid]
+    init() { self.ks = [Kid(1)] }
+}
+object B {
+    var c: C
+    init() { self.c = C() }
+}
+object A {
+    var b: B
+    init() { self.b = B() }
+}
+object Z {
+    var a: A
+    init() { self.a = A() }
+}
+object Y {
+    var z: Z
+    init() { self.z = Z() }
+}
+object X {
+    var y: Y
+    init() { self.y = Y() }
+}
+var q: [X] = [X()]
+func uses(m: ViewMut[Kid]) {
+    val b = q[0].y.z.a.b.c.ks[0].label.bytes()
+    m[0].label = name(77)
+    println("{b[0]}")
+}
+//iron:borrow
+func main() { uses(q[0].y.z.a.b.c.ks.view_mut()) }

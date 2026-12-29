@@ -10,7 +10,7 @@ shift 4
 mkdir -p "$out" || exit 1
 exe="$out/$(basename "$src" .iron).bin"
 rm -f "$exe"
-log=$("$ironc" build "$@" "$src" -o "$exe" 2>&1)
+log=$("$ironc" build --borrow-check=off "$@" "$src" -o "$exe" 2>&1)
 rc=$?
 if printf '%s\n' "$log" | grep -E '^[^ ]+\.[ch]:[0-9]+:[0-9]+: (warning|error):' >/dev/null; then
     printf '%s\n' "$log"

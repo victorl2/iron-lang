@@ -1,0 +1,26 @@
+// The condition is changed by a closure (#3386).
+object P {
+    var hp: Int
+    init(hp: Int) {
+        self.hp = hp
+    }
+}
+//iron:borrow
+func read(start: Bool) {
+    var first = start
+    val flip = func() {
+        first = not first
+    }
+    val a = heap P(1)
+    if first {
+        free a
+    }
+    flip()
+    if not first {
+        println("{a.hp}")
+        free a
+    }
+}
+func main() {
+    read(true)
+}

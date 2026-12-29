@@ -34,6 +34,7 @@ downloaded; version 0.0.25 was used. It is run by hand and is not a test.
 | Iron | `ironc build --release --target-cpu=x86-64-v3` |
 | C | the clang of Iron's toolchain, `-O3 -march=x86-64-v3`; mandelbrot also `-ffp-contract=off`, as Blood builds it |
 | Blood | `--release` ("blood") and `--release --lto=thin` ("blood-thin"), `BLOOD_CPU=x86-64-v3` |
+| Blood, changed source | the same two builds of a copy with `@overflow(wrap)` on every function ("blood-wrap", "blood-thin-wrap") |
 
 On arm64 every side is built for the machine itself (`native`).
 
@@ -45,12 +46,18 @@ the processor. What `ironc` gives its C compiler is `-O3 -march=x86-64-v3
 
 - **Checks.** Iron programs run with the checks of every program: bounds of
   each index, null, shifts, and the borrow checker when they are built. They
-  use no unchecked construct. **Integer overflow wraps in Iron and stops the
-  program in Blood**; C has none of these checks. Where the numbers are
-  integers this favours Iron.
+  use no unchecked construct. C has none of these checks.
+- **Integer overflow.** It wraps in Iron, by the definition of the language,
+  and stops the program in Blood, in release builds too. Iron has no build
+  that checks it (only `add_overflow` and its like, called by name), so every
+  row of Iron is a row without that check, and the table says so. Blood has
+  no flag that turns its check off, but an attribute of a function does:
+  the rows "changed source" are Blood's programs with it on every function.
+  **They are the like for like comparison for this check; the unchanged
+  programs are what Blood publishes.** Iron has to be ahead of both.
 - **Multiply and add.** clang fuses the two in the C program of nbody, which
   rounds once instead of twice. Neither Iron nor Blood does that.
 - **Memory.** All sides allocate one cell for each node of binary-trees. The
   root is a value in Iron, not a cell. C and Iron use the `malloc` of the
-  system; Blood has an allocator of its own for small cells. A cell is 24
-  bytes in Iron and in Blood, and 16 in C.
+  system; Blood has an allocator of its own for small cells. A cell is 16
+  bytes in Iron and in C, and 24 in Blood.

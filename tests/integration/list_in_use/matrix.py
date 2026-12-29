@@ -25,7 +25,7 @@ This writes one program for every combination that makes sense of
   change  in the first round only: 64 pushes, clear, remove, pop, insert,
           take, an assignment of a new list; or nothing
 
-builds each in the default mode, runs it, and requires exactly
+builds each without the checker, runs it, and requires exactly
 
   stopped        the panic of a list in use: every change under every
                  stage but `later`
@@ -212,7 +212,7 @@ def run_one(ironc, work, flags, name, text, total):
     with open(src, 'w') as f:
         f.write(text)
     try:
-        b = subprocess.run([ironc, 'build', src, '-o', exe] + flags, cwd=work,
+        b = subprocess.run([ironc, 'build', '--borrow-check=off', src, '-o', exe] + flags, cwd=work,
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return name, 'build-timeout', ''

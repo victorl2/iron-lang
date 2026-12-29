@@ -1,0 +1,48 @@
+-- B3 (#1738): an array of fixed size ten steps down, replaced under a loop
+-- over it by a method called through an interface.
+func name(i: Int) -> String { return "name number {i} long enough for the heap" }
+interface Change {
+    func go() -> Void
+}
+object N0 {
+    var pair: [String; 2]
+    init() { self.pair = [name(1), name(2)] }
+}
+object N1 {
+    var c: [N0]
+    init() { self.c = [N0()] }
+}
+object N2 {
+    var c: N1
+    init() { self.c = N1() }
+}
+object N3 {
+    var c: [N2]
+    init() { self.c = [N2()] }
+}
+object N4 {
+    var c: N3
+    init() { self.c = N3() }
+}
+object N5 {
+    var c: [N4]
+    init() { self.c = [N4()] }
+}
+object N6 {
+    var c: N5
+    init() { self.c = N5() }
+}
+var g: N6 = N6()
+object Swap impl Change {
+    var k: Int
+    init() { self.k = 1 }
+    func go() -> Void { g.c.c[0].c.c[0].c.c[0].pair = [name(8), name(9)] }
+}
+//iron:borrow
+func main() {
+    var c: Change = Swap()
+    for s in g.c.c[0].c.c[0].c.c[0].pair {
+        c.go()
+        println(s.upper())
+    }
+}

@@ -60,9 +60,9 @@ For how a function reports failure and how a caller deals with it
 (`Result`, `try` and `match`, with a complete program), see
 [Handling failure](docs/handling-failure.md).
 
-To have the compiler reject use after free, dangling pointers, lists
-changed while iterated and unsynchronized sharing between threads, function
-by function or for a whole package, see the
+The compiler rejects use after free, dangling pointers, lists changed while
+iterated and unsynchronized sharing between threads by default; to work with
+the borrow checker, or to build without it, see the
 [borrow checking guide](docs/borrow-checking.md).
 
 For hashing, HMAC, password hashing, secure random numbers, AES-GCM and
