@@ -1,0 +1,101 @@
+-- An implementor that no `T(...)` in the program constructs was left out of
+-- its interface, and code that converts a value of it to the interface did
+-- not compile in C (#2897): a helper that takes the implementor, the arm of a
+-- type match, the elements of an empty list. A value made by a named init was
+-- one of them, and there the code does run.
+interface Shape {
+    readonly func area() -> Int
+}
+object Square impl Shape {
+    val side: Int
+    readonly func area() -> Int { return self.side * self.side }
+}
+-- Only a parameter, an element and an arm name it.
+object Round impl Shape {
+    val name: String
+    val points: [Int]
+    readonly func area() -> Int { return self.name.len() + self.points.len() }
+}
+-- Only its named init makes one.
+object Tri impl Shape {
+    val base: Int
+    init of(n: Int) { self.base = n }
+    readonly func area() -> Int { return self.base * 10 }
+}
+-- An instance of a generic object.
+object Wrap[T] impl Shape {
+    val v: T
+    readonly func area() -> Int { return 7 }
+}
+object Plain { val n: Int }
+patch object Plain impl Shape {
+    readonly func area() -> Int { return self.n }
+}
+object Holder {
+    var s: Shape
+    init(s: Shape) { self.s = s.copy() }
+}
+enum Event {
+    One(Shape),
+    None,
+}
+
+-- An interface none of whose implementors is constructed.
+interface Label { readonly func text() -> String }
+object Tag impl Label {
+    val t: String
+    readonly func text() -> String { return self.t }
+}
+func show_label(l: Label) { println(l.text()) }
+
+func show(s: Shape) { println("area {s.area()}") }
+func show_round(r: Round) { show(r) }
+func show_wrap(w: Wrap[Int]) { show(w) }
+
+func up(r: Round) -> Shape { return r.copy() }
+func maybe(r: Round) -> Shape? { return r.copy() }
+func hold(r: Round) -> Holder { return Holder(r.copy()) }
+func listed(r: Round) -> [Shape] { return [r.copy(), Square(1)] }
+func event(r: Round) -> Event { return Event.One(r.copy()) }
+func set(var h: Holder, r: Round) { h.s = r.copy() }
+func push(var l: [Shape], r: Round) { l.push(r.copy()) }
+
+var kept: Shape = Square(5)
+
+func main() {
+    show(Square(2))
+    show(Tri.of(3))
+    match kept {
+        Round(r) -> { show(r) }
+        Square(q) -> { println("square {q.side}") }
+        Tri(t) -> { show(t) }
+        else -> { println("other") }
+    }
+
+    val rounds: [Round] = []
+    var h = Holder(Square(4))
+    var l: [Shape] = [Tri.of(6)]
+    val f = func(x: Round) { show(x) }
+    for r in rounds {
+        show_round(r)
+        f(r)
+        println("{up(r).area()} {hold(r).s.area()} {listed(r).len()}")
+        val o = maybe(r)
+        if o != null { println("{o.area()}") }
+        match event(r) {
+            Event.One(s) -> { println("{s.area()}") }
+            Event.None -> {}
+        }
+        set(h, r)
+        push(l, r)
+    }
+    println("{h.s.area()} {l.len()} {l[0].area()}")
+
+    val wraps: [Wrap[Int]] = []
+    for w in wraps { show_wrap(w) }
+    val plains: [Plain] = []
+    for p in plains { show(p) }
+    val tags: [Tag] = []
+    for t in tags { show_label(t) }
+    println("{wraps.len()} {plains.len()} {tags.len()}")
+}
