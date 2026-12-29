@@ -121,6 +121,16 @@ IronLIR_SharedChangeEntry *iron_lir_part_release_compute(IronLIR_Module *module)
 bool iron_lir_instr_releases_part(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
                                   IronLIR_SharedChangeEntry *map);
 
+/* The table of `iron_lir_viewed_change_compute` for a view of bytes (`Bytes`,
+ * #3508): only what may release, replace or move something that owns the
+ * characters of a String or elements of one byte, or for which this cannot
+ * be told. `iron_lir_instr_changes_bytes` asks it of one instruction a view
+ * is held across, where the end of a value the function holds itself counts
+ * as well. */
+IronLIR_SharedChangeEntry *iron_lir_bytes_change_compute(IronLIR_Module *module);
+bool iron_lir_instr_changes_bytes(IronLIR_Module *module, IronLIR_Func *fn, IronLIR_Instr *in,
+                                  IronLIR_SharedChangeEntry *map);
+
 /* Whether the copy a `val` binding makes of a value of type `t` only
  * retains what the value shares (a String, a function value, a handle, and
  * an object, tuple, optional or enum made of these and of numbers, with no
@@ -181,8 +191,13 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * IronLIR_Func.param_hold is held for the body: a handle is retained on
  * entry and released before every return; any other value gets the copy a
  * `val` binding makes, in the parameter's own slot, dropped before every
- * return (only values for which iron_lir_copy_is_retain holds are marked). A function that changes nothing is left as it is, and its marks
- * are cleared. Runs once, on the functions as hir_to_lir flattened them,
+ * return (only values for which iron_lir_copy_is_retain holds are marked). A
+ * function that changes nothing is left as it is, and its marks are cleared.
+ * A parameter that every caller holds for as long as the call runs is not
+ * held again (IRON_LIR_PARAM_HOLD_GIVEN, #3526), and the guard of a lock that
+ * stays counts neither the lock nor the handle it gives out. `program` is
+ * asked which functions are called unseen; without it none of this is done.
+ * Runs once, on the functions as hir_to_lir flattened them,
  * before SSA construction. Returns the number of parameters held.
  *
  * The same run takes out the copies a caller made of an operand only
@@ -190,7 +205,13 @@ bool iron_lir_lent_by_guarded_copy(IronLIR_Module *module, const Iron_Type *t);
  * with IronLIR_Instr.call.hold_for, #2050), where that callee changes no
  * place that is not its own: the slot then holds the bits of the value it
  * was read from and owns nothing. */
-int iron_lir_hold_lent_params(IronLIR_Module *module);
+int iron_lir_hold_lent_params(IronLIR_Module *module, const Iron_Program *program);
+
+/* Whether a value of type `t` is made of numbers and nothing else: a number,
+ * an array of fixed size or an object of them, without a `drop` or `copy`
+ * block. A change of one frees nothing, moves nothing and runs no code of
+ * the program. Needs IronLIR_Module.user_glue. */
+bool iron_lir_only_numbers(IronLIR_Module *module, const Iron_Type *t);
 
 /* Whether a value of type `t` is or holds in its own bytes an interface
  * value: directly, in an optional, a tuple, an array of fixed size, a

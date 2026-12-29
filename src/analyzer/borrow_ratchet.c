@@ -11,6 +11,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include "util/io_record.h"   /* last: what is read here is recorded */
 
 static _Thread_local Iron_VouchReasons g_reasons;
 static _Thread_local char             *g_file;
@@ -90,7 +91,7 @@ static void check_vouches(const Iron_Program *program, Iron_BorrowResult *result
         size_t len = 0;
         const char *reason = iron_borrow_vouch_reason(dir, &len);
         fn->vouch_reason = iron_arena_strdup(arena, reason, len);
-        fn->vouch_needed = fn->violations > 0 || fn->incomplete;
+        fn->vouch_needed = fn->violations > 0 || fn->incomplete || fn->unproved;
         fn->vouch_new = changed && iron_borrow_config_lines_changed(owner->span.filename,
                                                                     dir->line, dir->line);
         if (fn->group != IRON_BORROW_GROUP_PACKAGE) continue;
@@ -285,16 +286,30 @@ static bool write_text(const char *path, const char *text) {
     return ok;
 }
 
+/* The numbers in the file, whose text goes to `*text` (NULL: none). Is
+ * there a ratchet? */
+static bool ratchet_open(Setting s[2], char **text) {
+    s[0] = (Setting){ "min_verified", -1, 0 };
+    s[1] = (Setting){ "min_fully_verified", -1, 0 };
+    *text = g_file ? read_all(g_file) : NULL;
+    if (*text) read_settings(*text, s, 2);
+    return *text && (g_update || s[0].line || s[1].line);
+}
+
+bool iron_borrow_ratchet_counts(void) {
+    Setting s[2];
+    char *text = NULL;
+    bool ratchet = ratchet_open(s, &text);
+    free(text);
+    return ratchet;
+}
+
 void iron_borrow_ratchet_check(const Iron_Program *program, Iron_BorrowResult *result,
                                Iron_Arena *arena, Iron_DiagList *diags, bool clean) {
     if (!result) return;
-    Setting s[2] = { { "min_verified", -1, 0 }, { "min_fully_verified", -1, 0 } };
+    Setting s[2];
     char *text = NULL;
-    if (g_file) {
-        text = read_all(g_file);
-        if (text) read_settings(text, s, 2);
-    }
-    bool ratchet = text && (g_update || s[0].line || s[1].line);
+    bool ratchet = ratchet_open(s, &text);
     check_vouches(program, result, arena, diags, ratchet && clean);
     if (!ratchet || !clean) {
         free(text);

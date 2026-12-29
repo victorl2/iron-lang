@@ -483,7 +483,7 @@ func poke_part(p: Part) {
 
 
 # What the stop does not reach yet: each program reads the mix (`73`) in a
-# default build. A cell that stops, or reads the value as it was, fails
+# unchecked build. A cell that stops, or reads the value as it was, fails
 # here so that it is moved to the cells above when its issue is closed.
 GAP_BASE = """interface Shape {
     readonly func total() -> Int
@@ -1945,6 +1945,18 @@ func go(v: Wide) -> Int {
     println("end")
 }
 """),
+    # No item comes any more: the close says that the writing is done.
+    "channel_close": ("stop", """func go(v: Wide) -> Int {
+    w.r += 100
+    val c = Channel[Int](1)
+    spawn("a") {
+        write()
+        c.close()
+    }
+    if c.next() != null { return 0 }
+    return v.total()
+}
+""", None),
     # The item is received in a turn of a parallel `for`.
     "channel_loop_turn": ("stop", """val done = Channel[Int](4)
 func go(v: Wide) -> Int {
@@ -2155,6 +2167,89 @@ func go(v: Wide) -> Int {
     return v.total()
 }
 """, None),
+    # The end of a TaskGroup waits for its tasks as the end of a pool does,
+    # and its other waits as an `await` (#3348).
+    "group_ends": ("stop", """func job() {
+    val g = TaskGroup()
+    spawn("a", g) { write() }
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    job()
+    return v.total()
+}
+""", None),
+    "group_drops_result": ("stop", """nocopy object Res {
+    var n: Int
+    init(n: Int) { self.n = n }
+    drop { write() }
+}
+val gate = Channel[Int](1)
+func job() {
+    val g = TaskGroup()
+    spawn("a", g) {
+        sink(gate.recv())
+        return Res(1)
+    }
+    gate.send(1)
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    job()
+    return v.total()
+}
+""", None),
+    "group_within": ("stop", """func go(v: Wide) -> Int {
+    w.r += 100
+    val g = TaskGroup()
+    val t = spawn("a", g) {
+        write()
+        return 1
+    }
+    val k = g.await_within(60000, t)
+    return v.total() + k * 0
+}
+""", None),
+    "group_race": ("stop", """func go(v: Wide) -> Int {
+    w.r += 100
+    val g = TaskGroup()
+    val a = spawn("a", g) { return 1 }
+    val b = spawn("b", g) {
+        write()
+        return 2
+    }
+    val k = g.race([a.take(), b.take()]).sum()
+    return v.total() + k * 0
+}
+""", None),
+    "group_recv_or_stop": ("stop", """func pair() -> Int {
+    val c = Channel[Int](1)
+    val g = TaskGroup()
+    spawn("a", g) {
+        write()
+        if not c.send_or_stop(1) { println("not sent") }
+    }
+    val r = c.recv_or_stop()
+    if r == null { return 0 }
+    return r
+}
+func go(v: Wide) -> Int {
+    w.r += 100
+    val k = pair()
+    return v.total() + k * 0
+}
+""", None),
+    "group_of_reads": ("run", """func job() {
+    val g = TaskGroup()
+    for i in range(20) { spawn("a", g) { peek() } }
+}
+func go(v: Wide) -> Int { return v.total() }
+""", """func main() {
+    println("direct {w.total()}")
+    println("callee {through(w, job)}")
+    println("end")
+}
+"""),
 }
 
 
@@ -2255,7 +2350,7 @@ def run_cell(ironc, work, cell, valgrind, release):
     exe = os.path.join(work, name + ".bin")
     with open(src, "w") as f:
         f.write(text)
-    cmd = [ironc, "build", name + ".iron", "-o", name + ".bin"] + (["--release"] if release else [])
+    cmd = [ironc, "build", "--borrow-check=off", name + ".iron", "-o", name + ".bin"] + (["--release"] if release else [])
     try:
         b = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
@@ -2288,8 +2383,8 @@ def run_cell(ironc, work, cell, valgrind, release):
                 r.returncode, r.stdout, r.stderr))
     if want in ("stop", "pin"):
         ok = (r.returncode != 0 and ((MESSAGE if want == "stop" else PIN_MESSAGE) in r.stderr or
-                                    # (the end of a pool is a destructor)
-                                    ("task_pool_" in name and "cause: " + MESSAGE[6:] in r.stderr)) and
+                                    # (the end of a pool or a group is a destructor)
+                                    (("task_pool_" in name or "task_group_" in name) and "cause: " + MESSAGE[6:] in r.stderr)) and
               len(out) == 1 and
               out[0].startswith("direct "))
         what = "stops" if ok else "must stop with the message, and did this (exit %d):\n%s%s" % (

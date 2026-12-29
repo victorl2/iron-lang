@@ -57,6 +57,7 @@
 #include "analyzer/borrow_flow.h"
 #include "analyzer/borrow_lent.h"
 #include "analyzer/borrow_loans.h"
+#include "analyzer/channel_methods.h"
 #include "analyzer/borrow_rc.h"
 #include "analyzer/borrow_stub.h"
 #include "analyzer/borrow_summary.h"
@@ -1546,6 +1547,20 @@ static const void *object_of_handle(const Iron_Node *x) {
     return x ? object_of_type(((const Iron_ExprNode *)x)->resolved_type) : NULL;
 }
 
+/* Whether a walk over the parts of a type meets the enum `t` again; it is
+ * kept in `seen` otherwise. An enum that holds two of itself
+ * (`Node(Tree, Tree)`) doubles a walk that does not ask at every level down
+ * to its depth limit, and the check did not end (#2303). An instance of a
+ * generic enum has payload types of its own, and is known by them. */
+static bool enum_met(const Iron_Type *t, const void ***seen) {
+    const void *key = t->enu.type_arg_count > 0 ? (const void *)t->enu.variant_payload_types
+                                                : (const void *)t->enu.decl;
+    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
+        if ((*seen)[i] == key) return true;
+    arrput(*seen, key);
+    return false;
+}
+
 /* The objects a value of type `t` reaches through the `shared` and `weak`
  * handles it holds, in its fields, elements, tuple parts and payloads and
  * through the objects those handles share, that can be written: what a
@@ -2191,16 +2206,6 @@ static void reach_hidden(const HiddenRow *r, const void ***out, bool held) {
     }
 }
 
-/* Was the enum met before? Every instance of a generic one has the same
- * declaration, and payloads of its own (iron_type_enter). */
-static bool enum_seen(const Iron_Type *t, const void ***seen) {
-    const void *key = t->enu.type_arg_count > 0 || t->enu.mangled_name ? (const void *)t : (const void *)t->enu.decl;
-    for (ptrdiff_t i = 0; i < arrlen(*seen); i++)
-        if ((*seen)[i] == key) return true;
-    arrput(*seen, key);
-    return false;
-}
-
 /* The handles a walk stops at, for the walk that asks (only_under): each is to
  * something with a lock of its own.
  * And the interface and function values it meets, which may hide one. */
@@ -2255,8 +2260,7 @@ static void reach_types_in(const Iron_Type *t, const void ***out, const void ***
             return;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return;
-            /* A tree (`Fork(Tree, Tree)`) is walked once. */
-            if (enum_seen(t, seen)) return;
+            if (enum_met(t, seen)) return;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
@@ -3286,7 +3290,7 @@ static void block_part_in(BlockPart *p, const Iron_Type *t, bool named) {
             for (int i = 0; i < t->tuple.elem_count; i++) block_part_in(p, t->tuple.elem_types[i], false);
             return;
         case IRON_TYPE_ENUM:
-            if (!t->enu.decl || !t->enu.variant_payload_types || enum_seen(t, &p->seen)) return;
+            if (!t->enu.decl || !t->enu.variant_payload_types || enum_met(t, &p->seen)) return;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 for (int k = 0; ev && t->enu.variant_payload_types[v] && k < ev->payload_count; k++)
@@ -3636,7 +3640,7 @@ static const char *starter_how(Ctx *c, const Iron_Node *y, int depth) {
         strcmp(((const Iron_MethodCallExpr *)init)->method, "shared") == 0)
         return "a weak upgrade";
     if (init->kind == IRON_NODE_METHOD_CALL && ((const Iron_MethodCallExpr *)init)->method &&
-        strcmp(((const Iron_MethodCallExpr *)init)->method, "recv") == 0)
+        iron_channel_receives(((const Iron_MethodCallExpr *)init)->method))
         return "a channel";
     return "a call";
 }
@@ -3660,7 +3664,7 @@ static const Iron_Node *sent_value(Ctx *c, const Iron_Node *n) {
     if (!n || n->kind != IRON_NODE_METHOD_CALL) return NULL;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0] || channel_stays_local(c, mc->object))
         return NULL;
     return mc->args[0];
@@ -4582,6 +4586,7 @@ static bool type_inert_in(const Iron_Type *t, const void ***seen, int depth) {
             return true;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            if (enum_met(t, seen)) return true;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
@@ -4745,12 +4750,13 @@ static bool new_only_visit(Iron_Visitor *v, Iron_Node *n) {
         const Iron_Node *o = mc->object;
         if (o && o->kind == IRON_NODE_IDENT && ((const Iron_Ident *)o)->resolved_sym &&
             ((const Iron_Ident *)o)->resolved_sym->decl_node == k->decl && mc->method) {
-            bool send = strcmp(mc->method, "send") == 0 && mc->arg_count == 1 && mc->args[0];
-            bool recv = strcmp(mc->method, "recv") == 0 && mc->arg_count == 0;
+            bool send = iron_channel_sends(mc->method) && mc->arg_count == 1 && mc->args[0];
+            bool recv = iron_channel_receives(mc->method) && mc->arg_count == 0;
             if (send && (mc->args[0]->kind == IRON_NODE_IDENT ||
                          !fresh_in(k->c, mc->args[0], k->depth + 1, true)))
                 k->bad = true;
-            if (send || recv) k->receiver = o;
+            if (send || recv || (strcmp(mc->method, "close") == 0 && mc->arg_count == 0))
+                k->receiver = o;
         }
     }
     if (n->kind == IRON_NODE_IDENT && n != k->receiver && ((const Iron_Ident *)n)->resolved_sym &&
@@ -5020,7 +5026,7 @@ static bool use_confined(Confine *k) {
         if (k->sends && !place && parent->kind == IRON_NODE_METHOD_CALL) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)parent;
             const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+            if (is_named_object(rt, "Channel") && mc->method && iron_channel_sends(mc->method) &&
                 mc->arg_count >= 1 && mc->args[0] == child)
                 /* A channel no other thread uses hands the object to nobody:
                  * the same code takes it back under another name (#2553). */
@@ -5541,7 +5547,7 @@ static bool leaves_visit(Iron_Visitor *v, Iron_Node *n) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)n;
             const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
             Iron_ThreadPart part;
-            if (is_named_object(recv, "Channel") && mc->method && strcmp(mc->method, "send") == 0 &&
+            if (is_named_object(recv, "Channel") && mc->method && iron_channel_sends(mc->method) &&
                 mc->arg_count >= 1 && mc->args[0] &&
                 sends_handle(((const Iron_ExprNode *)mc->args[0])->resolved_type, &part) &&
                 !channel_stays_local(l->c, mc->object))
@@ -5921,7 +5927,11 @@ static void apart_build(Ctx *c, Iron_Node *task, const Iron_Symbol *sym);
 
 static const Iron_Node *shared_use(Ctx *c, Iron_Node *task, const Iron_CaptureEntry *cap) {
     if (!cap->sym || task->kind != IRON_NODE_SPAWN) return NULL;
-    if (cap->type && cap->type->kind == IRON_TYPE_RC) {
+    /* An optional handle holds an object as a plain one does, and is given
+     * others by the same statements (#3785). */
+    const Iron_Type *held = cap->type && cap->type->kind == IRON_TYPE_NULLABLE ? cap->type->nullable.inner
+                                                                               : cap->type;
+    if (held && held->kind == IRON_TYPE_RC) {
         Window w = { .c = c, .start = task, .sym = cap->sym, .local_handles = true,
                      .task_writes = task_may_write(c, task, cap->sym),
                      .renews = binding_confined(c, cap->sym, task, true) };
@@ -6131,7 +6141,7 @@ static void holder_record(HolderScan *hs, const Iron_Node *at, const Iron_Node *
         if (init && init->kind == IRON_NODE_METHOD_CALL) {
             const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)init;
             const Iron_Type *rt = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-            if (is_named_object(rt, "Channel") && mc->method && strcmp(mc->method, "recv") == 0)
+            if (is_named_object(rt, "Channel") && mc->method && iron_channel_receives(mc->method))
                 from = mc->object;
         }
     }
@@ -6286,7 +6296,7 @@ static const Iron_Node *extracted_name(Ctx *c, const Iron_Block *block, int befo
         const Iron_Node *d = iron_borrow_call_target(c->summaries, init);
         const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
         const Iron_Field *field = iron_thread_field(fa, NULL);
-        if (!field || field->is_var || field->is_pub) return NULL;
+        if (!field || field->is_var) return NULL;
         /* Without an init, the arguments initialize the fields in order. */
         const Iron_ObjectDecl *od = (const Iron_ObjectDecl *)type->decl_node;
         if (d || !od || od->kind != IRON_NODE_OBJECT_DECL || od->extends_name ||
@@ -6418,7 +6428,7 @@ const Iron_Field *iron_borrow_stored_global_write(const Iron_Node *d, const Iron
     if (p->binding_count || !p->init || !store->target || store->target->kind != IRON_NODE_FIELD_ACCESS ||
         !store->value || store->value->kind != IRON_NODE_INT_LIT) return NULL;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)store->target;
-    if (iron_flow_ident_binding(fa->object).decl != body->stmts[0] || fa->is_pub_access ||
+    if (iron_flow_ident_binding(fa->object).decl != body->stmts[0] ||
         !iron_type_is_integer(fa->resolved_type)) return NULL;
     const Iron_Node *cast_arg = ptr_argument(p->init, "cast");
     const Iron_Node *arg = ptr_argument(cast_arg ? cast_arg : p->init, "of");
@@ -6472,7 +6482,7 @@ static ScalarAccess first_field_access(Ctx *c, const Iron_Node *stmt) {
     }
     if (!x || x->kind != IRON_NODE_FIELD_ACCESS) return access;
     const Iron_FieldAccess *fa = (const Iron_FieldAccess *)x;
-    if (fa->is_pub_access || !fa->object || fa->object->kind != IRON_NODE_IDENT ||
+    if (!fa->object || fa->object->kind != IRON_NODE_IDENT ||
         !iron_type_is_integer(fa->resolved_type)) return access;
     const Iron_Ident *root = (const Iron_Ident *)fa->object;
     if (!global_of(root) && !object_of_handle(fa->object)) return access;
@@ -7348,6 +7358,7 @@ static bool type_may_hold(const Iron_Type *t, const void *type, const Iron_Type 
             return false;
         case IRON_TYPE_ENUM:
             if (!t->enu.decl || !t->enu.variant_payload_types) return true;
+            if (enum_met(t, seen)) return false;
             for (int v = 0; v < t->enu.decl->variant_count; v++) {
                 const Iron_EnumVariant *ev = (const Iron_EnumVariant *)t->enu.decl->variants[v];
                 if (!ev || !t->enu.variant_payload_types[v]) continue;
@@ -7901,7 +7912,7 @@ static bool check_sent_holders(Ctx *c, const Iron_MethodCallExpr *mc) {
 
 static void check_send(Ctx *c, const Iron_MethodCallExpr *mc) {
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0])
         return;
     Iron_ThreadPart part;
@@ -8028,6 +8039,26 @@ static const char *value_label(const Iron_Node *e, bool field_call, char *buf, s
     "give the value the type `threadsafe func`, which is checked where the value "   \
     "is made, or call a function by its name"
 
+/* What the task does is done by the turns of a parallel `for`, itself or
+ * in a task a turn starts, and nothing keeps two turns apart. */
+static bool in_turns(const Ctx *c) {
+    for (ptrdiff_t i = 0; i < arrlen(c->tasks); i++)
+        if (c->tasks[i]->kind == IRON_NODE_FOR && !iron_parallel_for_one_turn_at_a_time(c->tasks[i]))
+            return true;
+    return false;
+}
+
+/* A call by the turns of a function held in a field is an error of every
+ * build (#2437): two turns run the function at once, and nothing in the
+ * program's text says that it may be. One that the checked modes have
+ * reported for a task of another kind becomes one of every build. */
+static bool turn_field_report(Ctx *c, const Iron_Node *key, Iron_Span span) {
+    if (hmgeti(c->turn_reported, key) >= 0) return false;
+    hmput(c->turn_reported, key, 1);
+    if (report_once(c, key)) return true;
+    return !iron_borrow_violation_promote(c->fn, IRON_ERR_BORROW_GLOBAL_RACE, span);
+}
+
 static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
     const Iron_Node *what = NULL;
     if (!iron_borrow_call_unfollowed(c->summaries, call, NULL, &what) || !what) return;
@@ -8036,7 +8067,11 @@ static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
         c->turn->ordered = true;
         return;
     }
-    if (!report_once(c, what)) return;
+    const Iron_Node *field = NULL;
+    bool every_build = in_turns(c) &&
+                       iron_borrow_call_unfollowed_field(c->summaries, call, NULL, c->fn->decl, &field);
+    if (every_build) what = field;
+    if (!(every_build ? turn_field_report(c, what, what->span) : report_once(c, what))) return;
     const Iron_Node *task = c->tasks[arrlen(c->tasks) - 1];
     char who[160], name[200], msg[640];
     Iron_Span none;
@@ -8049,11 +8084,11 @@ static void check_unfollowed_call(Ctx *c, const Iron_Node *call) {
              "%s %s %s, a function value that is not `threadsafe`%s: the function it holds is "
              "not in view here, and it may use a global without a lock",
              who, callee ? "calls" : "gives", name, callee ? "" : ", to a callee that may call it");
-    iron_borrow_violation_labeled(c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE,
-                                  what->span, msg,
-                                  in_promise(c) ? (callee ? "called here" : "given here")
-                                  : callee ? "called by the task here" : "given by the task here",
-                                  none, NULL, UNFOLLOWED_HELP);
+    (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
+        c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, what->span, msg,
+        in_promise(c) ? (callee ? "called here" : "given here")
+        : callee ? "called by the task here" : "given by the task here",
+        none, NULL, UNFOLLOWED_HELP);
 }
 
 /* `block`: `callee` is a `drop` or `copy` block that a value at `call` may
@@ -8115,15 +8150,20 @@ static void check_callee_globals(Ctx *c, const Iron_Node *call, const Iron_Node 
 
     /* A callee that runs a function value nothing shows the function of:
      * the task runs it (#1763). */
-    if (s->unfollowed_call && report_once(c, callee)) {
+    /* A block only where the type of the value says that it runs it: a
+     * function value may hide any value, and a program is not refused in
+     * every build for what one may hold. */
+    bool every_build = s->unfollowed_field && in_turns(c) &&
+                       (!block || iron_borrow_block_shown(call, callee));
+    const char *runner = every_build ? s->unfollowed_field : s->unfollowed_call;
+    if (runner && (every_build ? turn_field_report(c, callee, call->span) : report_once(c, callee))) {
         in[0] = '\0';
-        if (strcmp(s->unfollowed_call, name) != 0)
-            snprintf(in, sizeof(in), " (in `%s`)", s->unfollowed_call);
+        if (strcmp(runner, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", runner);
         snprintf(msg, sizeof(msg),
                  "%s %s, which calls a function value that is not `threadsafe`%s: the function "
                  "it holds is not in view there, and it may use a global without a lock",
                  who, act, in);
-        iron_borrow_violation_labeled(
+        (every_build ? iron_borrow_violation_always : iron_borrow_violation_labeled)(
             c->fn, c->arena, c->diags, IRON_ERR_BORROW_GLOBAL_RACE, call->span, msg, here,
             s->declared ? s->hint_span : none, s->declared ? "its summary says so" : NULL,
             UNFOLLOWED_HELP);
@@ -9352,7 +9392,7 @@ bool iron_borrow_send_crosses_threads(Iron_BorrowFunc *fn, Iron_Program *program
     if (!fn || !fn->decl || !call || call->kind != IRON_NODE_METHOD_CALL) return false;
     const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)call;
     const Iron_Type *recv = mc->object ? ((const Iron_ExprNode *)mc->object)->resolved_type : NULL;
-    if (!is_named_object(recv, "Channel") || !mc->method || strcmp(mc->method, "send") != 0 ||
+    if (!is_named_object(recv, "Channel") || !mc->method || !iron_channel_sends(mc->method) ||
         mc->arg_count < 1 || !mc->args[0])
         return false;
     Ctx c;
@@ -9384,7 +9424,7 @@ static bool relevant_visit(Iron_Visitor *v, Iron_Node *node) {
     if (task_facts_of(r->summaries, node) || run_starts(r->summaries, node)) *found = true;
     if (node->kind == IRON_NODE_METHOD_CALL) {
         const Iron_MethodCallExpr *mc = (const Iron_MethodCallExpr *)node;
-        if (mc->method && strcmp(mc->method, "send") == 0) *found = true;
+        if (mc->method && iron_channel_sends(mc->method)) *found = true;
     }
     return !*found;
 }

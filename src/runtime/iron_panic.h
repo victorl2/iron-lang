@@ -59,6 +59,10 @@ __attribute__((noreturn))
 #endif
 void iron_panic_div_by_zero(const char *site_file, int site_line);
 void iron_panic_negative_shift(const char *site_file, int site_line, int64_t count);
+void iron_panic_int_overflow(const char *site_file, int site_line, char op, const char *type,
+                             uint64_t left, uint64_t right);
+const char *iron_int_overflow_text(char *buf, size_t size, char op, const char *type,
+                                   uint64_t left, uint64_t right);
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
 #endif
@@ -105,6 +109,10 @@ void iron_panic_trap_signal(const char *signal_name, long error_code, const char
 __attribute__((noreturn))
 #endif
 void iron_panic_channel_capacity(const char *site_file, int site_line, int64_t capacity);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void iron_panic_channel_closed(const char *site_file, int site_line, bool send);
 /* Definition in iron_panic.c. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noreturn))
@@ -193,9 +201,11 @@ __attribute__((noreturn))
 void iron_panic_arena_stale_save(const char *arena_name);
 
 /* Phase 24 DROP-05 (Plan 24-03): partial-init cleanup machinery.
- * HIR-lower instrumentation registers each self.field assignment in an init
- * body via iron_init_cleanup_register so that a panic mid-init unwinds
- * already-initialized fields in reverse-assignment (LIFO) order.
+ * An init body registers each field of self it stores, once, via
+ * iron_init_cleanup_register, so that a panic mid-init drops the fields it
+ * has stored in reverse order. The entry is in the frame of the init, zero
+ * until it is registered, and the init sets iron_init_cleanup_top back to
+ * what it was on entry before it returns.
  * TLS definitions live in iron_panic.c; extern declarations also in
  * iron_runtime.h for generated user binaries. */
 #ifndef IRON_INIT_CLEANUP_ENTRY_DEFINED

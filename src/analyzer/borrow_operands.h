@@ -11,7 +11,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define IRON_OPERAND_STEPS 8
+/* The steps that are kept of a place, and of one that grew through calls
+ * from a value of a type that can hold another of its own (#1738). */
+#define IRON_OPERAND_STEPS 16
+#define IRON_OPERAND_GROWN 8
 
 /* What a function may change that its caller can name. */
 typedef enum {
@@ -220,6 +223,11 @@ void iron_borrow_blocks_note(const Iron_BorrowSummaries *table, const Iron_Node 
  * node `set` has marked, for the name of a function or a type, and for a
  * statement. */
 void iron_borrow_blocks_at(const Iron_Node *n, Iron_BlockReads *set, const Iron_Node ***out);
+/* Does the type of the expression `n` show that its value is or holds one
+ * whose `drop` or `copy` block is `block`? iron_borrow_blocks_at also gives
+ * the blocks that a function, an interface value or a type parameter may
+ * hide. False for a node that is no expression. */
+bool iron_borrow_block_shown(const Iron_Node *n, const Iron_Node *block);
 /* The `drop` blocks the assignment `n` may run when it stores: those of the
  * value the target had, by the type of the target (#2614). They are not
  * those of the value that is stored: `s = Quiet()` on a place of interface
@@ -373,6 +381,9 @@ uint64_t iron_borrow_operand_passed_hash(const Iron_Node *decl);
 /* The table of borrow_structural.c: what `decl` changes (stb_ds, owned by
  * the table). */
 const Iron_OperandWrite *iron_borrow_structural_writes_of(const Iron_Node *decl);
+/* Can a value of type `t` hold, at any depth, a value of a type that holds
+ * itself (borrow_structural.c)? */
+bool iron_borrow_type_holds_itself(const struct Iron_Type *t);
 const Iron_Program *iron_borrow_structural_program(void);
 /* The summaries that table was made with. */
 const Iron_BorrowSummaries *iron_borrow_structural_summaries(void);

@@ -180,7 +180,7 @@ def main():
         with open(os.path.join(d, 'p.iron'), 'w') as f:
             f.write(text)
         try:
-            b = subprocess.run([ironc, 'build', 'p.iron', '-o', 'p'], cwd=d, capture_output=True,
+            b = subprocess.run([ironc, 'build', '--borrow-check=off', 'p.iron', '-o', 'p'], cwd=d, capture_output=True,
                                text=True, timeout=300)
             if b.returncode:
                 return name, 'does not build: ' + (b.stdout + b.stderr)[:600]

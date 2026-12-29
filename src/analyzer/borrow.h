@@ -114,6 +114,12 @@ typedef struct {
      * way to a function that is not verified, `a -> b (E0376 at f.iron:3)`.
      * NULL otherwise. */
     const char            *unverified_path;
+    /* The first call of the body that nothing shows to be right, and that
+     * is not known to be wrong either (iron_borrow_call_unproved). The
+     * function stays verified and is not fully verified; `strict` reports
+     * the call. NULL when there is none. */
+    const char            *unproved;
+    Iron_Span              unproved_span;
     /* The functions without an Iron body that this one calls itself,
      * built-in functions included, sorted by name (borrow_reach.c). */
     const char           **foreign_calls;
@@ -235,6 +241,15 @@ void iron_borrow_violation_always(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_D
                                   const char *label, Iron_Span related_span,
                                   const char *related_label, const char *hint);
 
+/* A call of the body may be wrong, by a fact the checker does not follow: a
+ * run-time check stops the program if it is. No violation: the stamp stays,
+ * the function is not fully verified (Iron_BorrowFunc.unproved), and it is
+ * an error, E0381, where the function is checked as `strict`. Kept and
+ * replayed with the violations of the function. */
+void iron_borrow_call_unproved(Iron_BorrowFunc *fn, Iron_Arena *arena, Iron_DiagList *diags,
+                               Iron_Span span, const char *message, const char *label,
+                               const char *hint);
+
 /* Makes the violation of this code recorded at `span` during the check in
  * progress an error on every build. False when there is none. */
 bool iron_borrow_violation_promote(Iron_BorrowFunc *fn, int code, Iron_Span span);
@@ -328,9 +343,10 @@ void iron_borrow_read_site(const Iron_Node *decl, void (*run)(void *ctx, Iron_No
 const Iron_Node *iron_borrow_view_origin_read(const Iron_Node *e);
 /* In such a reading: the name of a view parameter of a lambda stands for a
  * view a callee gives it, a view of the place `root` and `steps[0..*depth)`
- * (a field; NULL: an element). False for any other name (#2734). */
+ * (a field; NULL: an element), or somewhere under it (`*cut`: the path is
+ * longer than `max`). False for any other name (#2734). */
 bool iron_borrow_view_given_read(const Iron_Node *name, const struct Iron_Symbol **root,
-                                 const char **steps, int max, int *depth);
+                                 const char **steps, int max, int *depth, bool *cut);
 void iron_borrow_structural_begin(const struct Iron_BorrowSummaries *summaries);
 /* Frees that table and the method index the rule built, once the rules of
  * a check have run: nothing of one check is held until the thread's next. */
@@ -383,7 +399,11 @@ bool iron_borrow_global_holds_handle(const Iron_Node *global_decl, const char *n
  * function checked as `strict` reports a call that can reach a function
  * that is not verified and is not enforced itself (E0381). Run by
  * iron_borrow_check; recomputed on every build, never cached
- * (borrow_reach.c). */
+ * (borrow_reach.c). When only diagnostics are asked for
+ * (iron_analysis_set_diagnostics_only) and nothing is checked as `strict`,
+ * no contract is read and there is no ratchet, no fact is set: it only
+ * finds out whether a standard library body that was set aside is reached
+ * (stdlib_reach.h). */
 void iron_borrow_reach(Iron_Program *program, Iron_BorrowResult *result, Iron_Arena *arena,
                        Iron_DiagList *diags, const _Atomic bool *cancel_flag);
 
