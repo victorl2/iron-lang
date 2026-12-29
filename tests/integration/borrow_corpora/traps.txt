@@ -22,6 +22,7 @@ tests/integration/keep_move/stops/room_in_columns.iron | list-changed | E0377
 tests/integration/keep_move/stops/room_in_rows.iron | list-changed | E0377
 tests/integration/v4-fail/regressions/spawn_captured_list_mutation.iron | race | E0379
 tests/integration/v4-fail/regressions/spawn_reads_mutable_list.iron | race | E0379
+tests/integration/v4-fail/regressions/spawn_write_before_same_name.iron | race | E0379
 tests/integration/v4/10-tooling/boundary_debug_allocator_uaf.iron | stale | E0375
 tests/integration/v4/3.2-heap/panic_use_after_free.iron | stale | E0376
 tests/integration/v4/3.7-arena/panic_after_reset.iron | stale | E0376
