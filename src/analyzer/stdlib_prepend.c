@@ -579,9 +579,21 @@ int iron_stdlib_prepend_mode(char **source_io, const char *source_path,
     }
 
     /* compress.iron (#2694): its runtime is linked by cli/build.c. */
-    if (prelude_imports(&pre, "compress")) {
+    bool imports_image = prelude_imports(&pre, "image");
+    if (prelude_imports(&pre, "compress") || imports_image) {
         stdlib_prepended_lines +=
             prelude_add(&pre, base_dir, "stdlib/compress.iron",
+                                      line_markers);
+    }
+
+    /* The image module (#3374) is pure Iron over the deflate of
+     * compress.iron, in one file for each format. */
+    if (imports_image) {
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image.iron",
+                                      line_markers);
+        stdlib_prepended_lines +=
+            prelude_add(&pre, base_dir, "stdlib/image_png.iron",
                                       line_markers);
     }
 
