@@ -61,6 +61,7 @@ These rows are `iron-safe` today:
 | `log-regex` | the search of the `regex` module (`regex_search.iron`), and the ends of a line in the program |
 | `log-count` | the search, in the program (`log_search.iron`). Reading a file does not go through its bytes |
 | `floats-canada` | `String.to_float` (`float_text.iron`) |
+| `csv` | the reader (`csv.iron`); the file is mapped |
 | `lz4`, `zlib` | the codecs and the checksums (`compress.iron`) |
 | `image` | the filters and the CRC of PNG (`image_png.iron`, `image.iron`) |
 

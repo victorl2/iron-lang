@@ -15920,7 +15920,47 @@ after the last.
   `column` from 1.
 
 `Csv.parse(text)` gives every record as `[[String]]`, and `Csv.count(text)`
-the number of records.
+the number of records. `r.count()` is the number of those that are left in a
+reader.
+
+**Every field in one go.** `r.fold(sink)` reads the records that are left and
+gives each field to a copy of `sink`, an object of the program that is a
+`CsvSink`, which it returns. It finds the errors that `next()` finds, reads
+the same records, and is the fastest way through a large file:
+
+```iron
+import csv
+
+// The longest field, and the number of empty ones.
+object Widths impl CsvSink {
+    var longest: Int
+    var empty: Int
+    init() {
+        self.longest = 0
+        self.empty = 0
+    }
+    func field(value: Bytes) {
+        if value.len() > self.longest { self.longest = value.len() }
+        if value.len() == 0 { self.empty += 1 }
+    }
+    func end_record(fields: Int) {}
+}
+
+func main() {
+    var r = CsvReader.of("id,note\n1,\n2,\"a \"\"b\"\"\"\n")
+    match r.fold(Widths()) {
+        Result.Ok(w) -> println("{w.longest} {w.empty}")
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+5 1
+```
+
+`field` is lent the bytes for the call, and `end_record` comes after the last
+field of each record. After an error the sink is gone.
 
 **What is a record.** LF, CR LF and CR each end one, also mixed. Inside
 quotes a line end belongs to the field, byte for byte. The last record needs
@@ -15945,7 +15985,100 @@ mark at the start is passed over.
 After `FieldCount` the next `next()` goes on with the record behind it. Every
 other error of `next()` ends the reading, and later calls give it again.
 
-#### 9.17.2 Options
+#### 9.17.2 Reading into objects
+
+`impl CsvDecodable` is all an object needs to be read from a record. Each
+field is read from the column of its name.
+
+```iron
+import csv
+
+object Trade impl CsvDecodable {
+    val symbol: String
+    val price: Float       //csv:px
+    val size: Int
+    val venue: String?
+    val note: String?      //csv:skip
+}
+
+func show(text: String) {
+    match Csv.decode[Trade](text) {
+        Result.Ok(trades) -> { for t in trades { println("{t.size} {t.symbol} at {t.price}") } }
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+
+func main() {
+    show("symbol,px,size\nABC,10.5,200\nXYZ,3,75\n")
+    show("symbol,px,size\nABC,ten,2.5\n")
+}
+```
+
+```output
+200 ABC at 10.5
+75 XYZ at 3
+column 'px', line 2, column 5: expected a number, found 'ten'; column 'size', line 2, column 9: expected an integer, found '2.5'
+```
+
+- `Csv.decode[T](text)` takes the first record for the header and gives every
+  record after it as `[T]`; `decode_with(text, options)` is the same with
+  options. The first record that is wrong ends the reading.
+- `r.read[T]()` gives the current record of a `CsvReader` as a T, for input
+  that is not to be in memory at once: after `try r.read_header()`,
+  `while try r.next() { val t = try r.read[Trade]() }`. After an error of
+  `read` the next `next()` goes on with the record behind it.
+- `//csv:NAME` gives the column another name, which may have spaces, and
+  `//csv:skip` leaves a field out: it needs a value without the file, so it
+  is optional, or the type has an `init` without parameters. `//csv:-`,
+  `//csv:omitempty` and others that mean something elsewhere are errors of
+  the compiler and not the names of columns.
+- A field may be a `String`, `Int`, `Float`, `Bool`, `Float32`, a whole
+  number of 8, 16 or 32 bits, or one of them made optional. An optional field
+  is `null` when its field is empty or its column is not there.
+- Any other field needs a value. An empty field is an error, also for a type
+  with an `init`, whose value stands only when there is no such column. Text
+  is the exception: an empty field is the `String` `""`.
+- All fields of a record that are wrong are in the one `CsvError.Fields`.
+
+A type that a record holds in another way, or a file without a header, has a
+`read_csv` of its own, and `r.invalid(i, message)` is the error for what it
+finds wrong with field `i`:
+
+```iron
+import csv
+
+object Level impl CsvDecodable {
+    val price: Int
+    val size: Int
+    static func read_csv(var r: CsvReader) -> Result[Level, CsvError] {
+        val size = try r.int(1)
+        if size <= 0 { return Result.Err(r.invalid(1, "a level has a size")) }
+        return Result.Ok(Level(try r.int(0), size))
+    }
+}
+
+func levels(text: String) -> Result[Int, CsvError] {
+    var r = CsvReader.of(text)
+    var sum = 0
+    while try r.next() { sum += (try r.read[Level]()).size }
+    return Result.Ok(sum)
+}
+
+func main() {
+    println("{levels("100,5\n101,7\n").value_or(0)}")
+    match levels("100,5\n101,0\n") {
+        Result.Ok(_) -> {}
+        Result.Err(e) -> println(Csv.describe(e))
+    }
+}
+```
+
+```output
+12
+column '2', line 2, column 5: a level has a size
+```
+
+#### 9.17.3 Options
 
 `CsvOptions()` is a file with commas and `CsvOptions.tsv()` one with tabs.
 Every field may be set. A delimiter, a quote, an escape and a comment are one
@@ -15966,7 +16099,7 @@ byte each and all different; anything else stops the program.
 | `max_fields` | 65,536 | the most fields of a record |
 | `max_record_bytes` | 64 MiB | the longest record that is kept in memory |
 
-#### 9.17.3 Writing
+#### 9.17.4 Writing
 
 `CsvWriter.text()` builds a `String`, `CsvWriter.create(path)` writes a new
 file or replaces one, and `CsvWriter.to_file(file)` writes to an open

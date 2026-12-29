@@ -43,7 +43,7 @@ fi
 
 # json_stream, floats and the others are what a program would be: a release
 # build, for the processor the others are built for.
-for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats zlib_files lz4_files image_files scheduler one_billion_rows; do
+for p in log_search json_filter json_filter_modes json_stream json_stream_modes json_typed floats csv_fold csv_count zlib_files lz4_files image_files scheduler one_billion_rows; do
     "$IRONC" build --release --target-cpu="$IRON_CPU" "$here/$p.iron" -o "$bin/iron_$p"
 done
 
@@ -82,6 +82,14 @@ if command -v "$BLOOD" >/dev/null; then
     mkdir -p "$ws/tools/pkg" "$ws/tools/apps"
     for p in regex walk verify binfmt tar; do cp -R "$src/pkg/$p" "$ws/tools/pkg/$p"; done
     for p in bgrep bjq bdev bbench; do cp -R "$src/apps/$p" "$ws/tools/apps/$p"; done
+    # The drivers of the csv suite ask for things 0.0.25 has under other names,
+    # and print their own times, which no two runs have alike.
+    workspace csv pkg/csv apps/bcsv csvbench_fold
+    mkdir -p "$ws/csv/pkg" "$ws/csv/apps" "$ws/csv/csvbench_fold"
+    cp -R "$src/pkg/csv" "$ws/csv/pkg/csv" && cp -R "$src/apps/bcsv" "$ws/csv/apps/bcsv"
+    cp "$tests"/csv/blood/csvbench_fold/*.blood "$ws/csv/csvbench_fold/"
+    sed -i.orig -e 's/std\.sys\.SystemClock/std.sys.Clock.Live/' -e 's/ line=\${out_line} med_ns=.*passes=\${raw_str}//' \
+        "$ws/csv/csvbench_fold/main.blood" && rm "$ws/csv/csvbench_fold/main.blood.orig"
     workspace controls controls
     cp -R "$here/blood" "$ws/controls/controls"
     workspace image 'pkg/**' bench
@@ -90,10 +98,12 @@ if command -v "$BLOOD" >/dev/null; then
     cp "$tests"/image/blood/*.blood "$ws/image/bench/"
     (cd "$ws/json" && "$BLOOD" load .)
     (cd "$ws/float" && "$BLOOD" load .)
-    for w in zlib lz4 rows image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
+    for w in zlib csv lz4 rows image tools controls; do (cd "$ws/$w" && "$BLOOD" load --stage-only .); done
     blood_build json bench_json.main blood-json-thin --lto=thin
     blood_build float float_bench.main float_blood_thin --lto=thin
     blood_build zlib zdriver.main zlib-blood
+    blood_build csv csvbench_fold.main csv_blood_fold --lto=thin
+    blood_build csv bcsv.main bcsv --lto=thin
     blood_build lz4 lz4bench.main lz4-blood
     blood_build image imgbench.main image-blood
     blood_build sched bench.sched.main sched-blood
@@ -130,6 +140,13 @@ $CXX -O3 -std=c++17 $march $extra -flto=thin -fuse-ld=lld -DSIMDJSON_EXCEPTIONS=
 "$CC" -O3 $march $extra -flto=thin -fuse-ld=lld -I"$deps/yyjson" \
     "$tests/json/c/yyjson_bench.c" "$deps/yyjson/yyjson.c" -o "$bin/yyjson_bench"
 cp "$deps/tools/rg" "$deps/tools/jq" "$bin/"
+# csv: the Rust programs of the suite, without their times too.
+rm -rf "$ws/csv-rust" && mkdir -p "$ws" && cp -R "$tests/csv" "$ws/csv-rust"
+sed -i.orig -e 's/ line={} med_ns={} min_ns={} max_ns={} passes={}"/"/' -e 's/, r\.hash, r\.line, med_ns.*$/, r.hash/' "$ws/csv-rust/common/src/lib.rs"
+(cd "$ws/csv-rust" && export RUSTFLAGS="-C target-cpu=$CPU" &&
+    cargo build -q --locked --release --bin rust_csv_core --bin rust_csv_cli)
+cp "$ws/csv-rust/target/release/rust_csv_core" "$bin/csv_rust_core"
+cp "$ws/csv-rust/target/release/rust_csv_cli" "$bin/csv_rust_cli"
 # The scheduler programs, with the flags of Blood's run.sh of the suite.
 if [ "$(uname -s)" = Linux ]; then
     GO=${GO:-go} CARGO=${CARGO:-cargo} sched=$tests/scheduler
@@ -238,12 +255,13 @@ done
 
 iron_version=$("$IRONC" --version | sed -n '1s/^ironc //p')
 IRON_VERSION=$iron_version C_VERSION=$("$CC" --version | sed -n 1p) MARCH=$march CPU=$CPU IRON_CPU=$IRON_CPU \
-BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
+RUST_VERSION=$(rustc --version) BLOOD_VERSION=$("$BLOOD" --version 2>/dev/null || true) python3 - "$dir/build.json" <<'PY'
 import json, os, re, sys
 e = os.environ
 c = re.search(r"version (\S+)", e["C_VERSION"])[1]
 json.dump({"iron_version": e["IRON_VERSION"].split()[0], "cpu": e["CPU"], "iron_cpu": e["IRON_CPU"], "march": e["MARCH"],
            "versions": {"iron": e["IRON_VERSION"], "blood": e["BLOOD_VERSION"].removeprefix("blood "), "c": f"clang {c}",
                         "bbench": "bbench of Blood 0.0.25", "libdeflate": "1.27", "liblz4": "1.10.0", "libpng": "1.6.43 with zlib 1.3", "fast_float": "9.0.1", "simdjson": "5.4.1", "yyjson": "0.13.0",
-                        "ripgrep": "16.0.0", "jq": "1.8.2"}}, open(sys.argv[1], "w"), indent=1)
+                        "ripgrep": "16.0.0", "jq": "1.8.2", "csv": "1.4.0", "csv-core": "0.1.13",
+                        "rust": e["RUST_VERSION"]}}, open(sys.argv[1], "w"), indent=1)
 PY
