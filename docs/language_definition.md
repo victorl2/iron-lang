@@ -9107,7 +9107,10 @@ the program has ("Values that hide state" below).
   handle that a function returns, and one read from a field of the global,
   because every turn then has the same object. So it has where nothing the
   function is given decides which element it is: `val h = pages[0]`, and
-  each `h` of `for h in pages { h.n += 1 }`. An object read from an element
+  each `h` of `for h in pages { h.n += 1 }`; the same where a call gives the
+  element, or a part of its result, and is given the same by every turn:
+  `at(pages, 0)`, or `val (a, b) = both(page)` where `both` returns
+  `(h, shared Page())` and the function writes `a`. An object read from an element
   that the turn may choose (`pages[i]`, or `if k == i { h.n += 1 }` in such a
   loop), and such an element of an object (`h.rows[i] = v`), may be the
   turn's own, and is left to the checked modes. <!-- /unreleased -->And where a turn

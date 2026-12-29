@@ -149,6 +149,15 @@ void test_handle_items_are_inferred(void) {
     TEST_ASSERT_EQUAL_INT(0, summary(res, "other")->changed_global_count);
 }
 
+/* The item for `what` at the part `at`, or NULL. */
+static const Iron_BorrowFixed *way(const Iron_BorrowFixedSet *set, Iron_BorrowFixedKind what, const char *at) {
+    for (int i = 0; i < set->count; i++) {
+        const Iron_BorrowFixed *f = &set->items[i];
+        if (f->what == what && (at ? f->at && strcmp(f->at, at) == 0 : !f->at)) return f;
+    }
+    return NULL;
+}
+
 /* Which of these writes are of one place on every call (#3788): by fields
  * alone, with no index, no new value and nothing stored in between. */
 void test_fixed_ways_are_inferred(void) {
@@ -182,7 +191,8 @@ void test_fixed_ways_are_inferred(void) {
         "func f8() { val n = cs[0]\n n.v = 1 }\n"
         "func f9() { for c in cs { poke(c) } }\n"
         "func n5(i: Int) { for c in cs { if c.v == i { c.v = 1 } } }\n"
-        "func n7(i: Int) { for c in cs { poke_if(c, i) } }\n"
+        "func poke_is(c: shared Cell, k: Int, i: Int) { if k == i { c.v = 1 } }\n"
+        "func n7(i: Int) { for k in range(4) { poke_is(cs[k], k, i) } }\n"
         "func n8(i: Int) { var k = 0\n while k < i { k += 1 }\n val n = cs[k]\n n.v = 1 }\n"
         "func n9(i: Int) { val n = if_first(i)\n n.v = 1 }\n"
         "func if_first(i: Int) -> shared Cell { if i > 0 { return cs[i] }\n return cs[0] }\n"
@@ -190,28 +200,78 @@ void test_fixed_ways_are_inferred(void) {
         "func main() {}\n",
         "app.iron");
     TEST_ASSERT_EQUAL_INT(0, diags.error_count);
-    TEST_ASSERT_TRUE(summary(res, "Cell.add")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
-    TEST_ASSERT_FALSE(summary(res, "Cell.put")->params[0].fixed & IRON_BORROW_FIXED_STORAGE);
-    TEST_ASSERT_TRUE(summary(res, "poke")->params[0].fixed & IRON_BORROW_FIXED_OWN);
-    TEST_ASSERT_TRUE(summary(res, "poke")->params[0].fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_OWN));
-    TEST_ASSERT_TRUE(summary(res, "poke_if")->params[0].fixed & IRON_BORROW_FIXED_OWN);
-    TEST_ASSERT_FALSE(summary(res, "poke_if")->params[0].fixed & IRON_BORROW_FIXED_EVERY(IRON_BORROW_FIXED_OWN));
-    TEST_ASSERT_FALSE(summary(res, "part")->params[0].fixed & IRON_BORROW_FIXED_OWN);
-    TEST_ASSERT_TRUE(summary(res, "Two.fill")->params[0].fixed & IRON_BORROW_FIXED_WITHIN);
-    TEST_ASSERT_EQUAL_STRING("a", summary(res, "Two.fill")->params[0].fixed_field);
-    TEST_ASSERT_TRUE(summary(res, "Two.init")->params[1].fixed & IRON_BORROW_FIXED_SELF);
-    TEST_ASSERT_TRUE(summary(res, "get")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
-    TEST_ASSERT_FALSE(summary(res, "at")->handed_globals[0].fixed & IRON_BORROW_FIXED_RESULT);
+    const Iron_BorrowFixed *f = way(&summary(res, "Cell.add")->params[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && !f->when);
+    /* `xs[i]`: one place for the callers that give one `i`. */
+    f = way(&summary(res, "Cell.put")->params[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 2u);
+    f = way(&summary(res, "part")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 2u);
+    f = way(&summary(res, "poke")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && !f->when);
+    f = way(&summary(res, "poke_if")->params[0].fixed, IRON_BORROW_FIXED_OWN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by && f->when == 2u);
+    f = way(&summary(res, "Two.fill")->params[0].fixed, IRON_BORROW_FIXED_WITHIN, NULL);
+    TEST_ASSERT_TRUE(f && !f->by);
+    TEST_ASSERT_EQUAL_STRING("a", f->field);
+    TEST_ASSERT_NOT_NULL(way(&summary(res, "Two.init")->params[1].fixed, IRON_BORROW_FIXED_SELF, "a"));
+    f = way(&summary(res, "get")->handed_globals[0].fixed, IRON_BORROW_FIXED_RESULT, NULL);
+    TEST_ASSERT_TRUE(f && !f->by);
+    f = way(&summary(res, "at")->handed_globals[0].fixed, IRON_BORROW_FIXED_RESULT, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 1u);
     static const char *const one[] = { "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9" };
     static const char *const own[] = { "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9" };
     for (int i = 0; i < 9; i++) {
         const Iron_BorrowSummary *s = summary(res, one[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, one[i]);
-        TEST_ASSERT_TRUE_MESSAGE(s->changed_globals[0].fixed, one[i]);
+        TEST_ASSERT_TRUE_MESSAGE(iron_borrow_global_is_one_place(&s->changed_globals[0]), one[i]);
         s = summary(res, own[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(1, s->changed_global_count, own[i]);
-        TEST_ASSERT_FALSE_MESSAGE(s->changed_globals[0].fixed, own[i]);
+        TEST_ASSERT_FALSE_MESSAGE(iron_borrow_global_is_one_place(&s->changed_globals[0]), own[i]);
     }
+}
+
+/* Which part of a result a handle is in, which parameters choose it, and
+ * which functions do the same when they are given the same (#3806). */
+void test_parts_and_choices_are_inferred(void) {
+    Iron_BorrowResult *res = analyze(
+        "object Cell { var v: Int\n init() { self.v = 0 } }\n"
+        "object Two { var a: shared Cell\n var b: shared Cell\n"
+        " init(x: shared Cell, y: shared Cell) { self.a = x\n self.b = y } }\n"
+        "val cs: [shared Cell] = [shared Cell()]\n"
+        "func both(c: shared Cell) -> (shared Cell, shared Cell) { return (c, shared Cell()) }\n"
+        "func swap(c: shared Cell, d: shared Cell) -> (shared Cell, shared Cell) { return (d, c) }\n"
+        "func wrap(c: shared Cell) -> Two { return Two(shared Cell(), c) }\n"
+        "func pick(xs: [shared Cell], k: Int) -> shared Cell { return xs[k] }\n"
+        "func far(xs: [shared Cell], q: Int, k: Int) -> shared Cell { return pick(xs, k + 1) }\n"
+        "func poke_at(k: Int) { pick(cs, k).v = 1 }\n"
+        "func poke_two(j: Int, k: Int) { poke_at(j)\n poke_at(k) }\n"
+        "func again(k: Int, j: Int) { if k == 0 { pick(cs, j).v = 1 } else { again(k - 1, j + 1) } }\n"
+        "func call(f: func(Int) -> Int) -> Int { return f(1) }\n"
+        "func main() {}\n",
+        "app.iron");
+    TEST_ASSERT_EQUAL_INT(0, diags.error_count);
+    const Iron_BorrowSummary *s = summary(res, "both");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "0"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "1"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, NULL));
+    s = summary(res, "swap");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "1"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "0"));
+    s = summary(res, "wrap");
+    TEST_ASSERT_NOT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "b"));
+    TEST_ASSERT_NULL(way(&s->params[0].fixed, IRON_BORROW_FIXED_IN_RESULT, "a"));
+    const Iron_BorrowFixed *f = way(&summary(res, "far")->params[0].fixed, IRON_BORROW_FIXED_OUT_OF, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 4u);
+    f = way(&summary(res, "poke_at")->changed_globals[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 1u);
+    TEST_ASSERT_EQUAL_INT(2, summary(res, "poke_two")->changed_globals[0].fixed.count);
+    /* How often it calls itself says which element it is in the end. */
+    f = way(&summary(res, "again")->changed_globals[0].fixed, IRON_BORROW_FIXED_STORAGE, NULL);
+    TEST_ASSERT_TRUE(f && f->by == 3u);
+    TEST_ASSERT_TRUE(summary(res, "poke_two")->steady);
+    TEST_ASSERT_FALSE(summary(res, "again")->steady);
+    TEST_ASSERT_FALSE(summary(res, "call")->steady);
 }
 
 /* `replaces(a>b)`: the store replaces all `b` held. Declared for a stub,
@@ -1647,6 +1707,7 @@ int main(void) {
     RUN_TEST(test_handle_items_are_read_and_printed);
     RUN_TEST(test_handle_items_are_inferred);
     RUN_TEST(test_fixed_ways_are_inferred);
+    RUN_TEST(test_parts_and_choices_are_inferred);
     RUN_TEST(test_replaces_is_read_printed_and_inferred);
     RUN_TEST(test_result_into_a_function_without_a_result_is_rejected);
     RUN_TEST(test_declared_globals_by_name);

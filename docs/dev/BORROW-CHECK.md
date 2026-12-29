@@ -3623,10 +3623,11 @@ have its own element.
 on a fixed way when nothing that decides which one it is comes from a
 parameter. `depends_on` answers that for an expression, as the set of
 parameters its value may come from: through locals (every value one is given,
-and the conditions around each), fields, built-in reads and arithmetic. What
-is not followed (the result of a call, a lambda's parameter, the counter of
-a parallel `for`, a lock or an atomic) counts as chosen by the turn, so an
-answer of "nothing" is right. Three cases:
+and the conditions around each), fields, built-in reads, arithmetic, and
+calls of functions that are `steady` (below). What is not followed (what a
+function value gives, a lambda's parameter, the counter of a parallel `for`,
+a lock or an atomic) counts as chosen by the turn, so an answer of "nothing"
+is right. Three cases:
 
 - the index is the same each time (`nodes[0]`, `nodes[K]`, `table.get("a")`):
   one place. When a condition on a parameter is on the way and the function
@@ -3643,10 +3644,61 @@ answer of "nothing" is right. Three cases:
   when no parameter says how many there are.
 
 The conditions are gathered along the whole way (`Way.chosen`, `Way.all`): at
-the write, and where each local on it was given its value or lost it. A callee
-may choose as well (`hit_if(n, k, i)`), so each fact of a parameter has a
-second form, `IRON_BORROW_FIXED_EVERY`: no other parameter decides whether it
-happens. A caller that gives the elements of a loop asks for that one.
+the write, and where each local on it was given its value or lost it.
+
+**Between a callee and its caller (#3806).** A summary has such a fact as an
+`Iron_BorrowFixed`, one item for each way:
+
+- `by`: the parameters that say which place it is. `at(xs, k)`, which returns
+  `xs[k]`, gives one place to the callers that give one `k`: at a call,
+  `by_callee` asks `depends_on` for those arguments alone, so `at(nodes, 0)`
+  is one element and `at(nodes, i)` the turn's own. A write of a global has
+  it as well (`func poke_at(k: Int) { poke(nodes[k]) }`), and `write_globals`
+  reads it at each call; `turn_callee_renamed` does for a call in the body of
+  the loop itself.
+- `when`: the parameters that decide whether it happens. A callee may choose
+  between the elements that a loop gives it (`hit_if(n, k, i)`), so what
+  these arguments depend on joins the conditions on the way. What does not
+  tell one element from another does not choose: `hit_if(n, 1, i)` in a loop
+  is `if i == 1` around the loop, a write on one path.
+- `at`: which part of the result, or which field of `self`, the handle is
+  in: a field, a part of a tuple or of a list literal by its number, a
+  variant with one payload. `val (a, b) = both(page)` asks for the part "0"
+  alone, and `b` is a new object. `hand_parts` asks for each part of what a
+  function returns.
+- `field`: the first field on the way from the parameter, `*` for something
+  else within it, nothing for the parameter itself. `same(w).page` is then
+  `w.page`.
+
+In a function that calls itself, how often it does may say what it is given
+in the end (`f(xs, k - 1, j + 1)`), so `by` has the conditions on the way too.
+
+A call that changes a number or an object, or gives one, is followed when the
+callee is `steady`: given the same it does the same. A body is when every
+call in it is to such a function or to a built-in operation, and it starts no
+task; a function of the standard library without a body when its
+`//iron:caps` has no clock, file, network or random number. The fact is only
+ever added, so a function that calls itself never has it. `for n in nodes
+{ if n.v < 9 { n.add() } }` needs it: what `add` changes in `n` is up to `n`.
+
+A change behind a handle leaves the binding with the handles it had: `poke(n)`
+does not make `nodes` hold others. `Value.inside` and `Way.inside` count the
+handles before the change and before the end of the way, and
+`changed_since` passes over a change that lies deeper than the way goes.
+
+Whether a change moves a handle is a fact of its own, `moves`: `h.next = x`
+may lead the way to another object, `h.n += 1` does not, though an index that
+reads `h.n` depends on it (`VALUE_CHANGED` and `VALUE_DATA`). A change is
+looked for wherever it is made: through an object, a list or a result that
+holds the handle (`store_beyond`, `spread`), by a function given by name and
+by a `drop` block (`hidden_by`).
+
+An element that a call goes by (`element`) may be one of several that the
+turns choose from: `if i == 0 { poke_at(0) } elif i == 1 { poke_at(1) }`.
+With another such call, an index or a loop in the function (`calls_pick`),
+the conditions on the way say which place it is, as they do for two indices.
+Of a list that a call or a literal made, a loop surely reaches every element
+only when no round is passed by (`skips`): the others may be new objects.
 
 The facts are `fixed` on a parameter (its storage, the object it is a handle
 to, one reached from it and by which first field, what goes to the result,
@@ -3657,10 +3709,11 @@ that is not in view of the one rule that asks (`turn_callee`,
 loop to the checked modes, as for a write by name.
 
 Accepted by a build without the checker though the turns race, since the
-way does not show it: a part of a tuple that a call made, an index the callee is given
-(`at(nodes, 0)`), a loop that writes an element under a condition on what a
-call changes in it, and two elements that several turns choose alike
-(`i % 2`). `turn_shared_object_matrix.py` lists them as `known`.
+way does not show it: two elements that several turns choose alike (`i % 2`),
+an element of a list that a callee filled by `push`, a handle that a callee
+stored through a `var` parameter, and a field of an object after another
+field of it was stored through a result (`same(h).other = x`). `turn_shared_object_matrix.py` lists
+the first two as `known`.
 `turn_element_fuzz.py` writes random functions of this kind, runs them one
 turn after the other to see which element each turn writes, and fails when
 one whose turns keep apart is refused.

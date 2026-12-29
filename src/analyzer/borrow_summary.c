@@ -224,6 +224,52 @@ bool iron_borrow_summary_join_field(const char **have, const char *field) {
     return true;
 }
 
+static bool same_part(const char *a, const char *b) { return a == b || (a && b && strcmp(a, b) == 0); }
+
+/* Does `a` say all that `b` says? The part `x` of a result that is the
+ * parameter itself is the part `x` of the parameter. */
+static bool fixed_covers(const Iron_BorrowFixed *a, const Iron_BorrowFixed *b) {
+    if (a->what != b->what || (a->by & ~b->by) || (a->when & ~b->when) ||
+        (a->element && !b->element) || a->inside > b->inside)
+        return false;
+    return (same_part(a->at, b->at) && same_part(a->field, b->field)) ||
+           (!a->at && !a->field && b->at && same_part(b->at, b->field));
+}
+
+/* More ways than this are not kept: what is left out is not refused for the
+ * turns of a loop in a build without the checker. */
+#define FIXED_MAX 24
+
+bool iron_borrow_fixed_add(Iron_BorrowFixedSet *set, const Iron_BorrowFixed *f, Iron_Arena *arena) {
+    int kept = 0;
+    for (int i = 0; i < set->count; i++) {
+        if (fixed_covers(&set->items[i], f)) return false;
+        if (!fixed_covers(f, &set->items[i])) kept++;
+    }
+    if (kept >= FIXED_MAX) return false;
+    Iron_BorrowFixed *items = BORROW_ARRAY(arena, Iron_BorrowFixed, (size_t)kept + 1);
+    int n = 0;
+    for (int i = 0; i < set->count; i++)
+        if (!fixed_covers(f, &set->items[i])) items[n++] = set->items[i];
+    items[n++] = *f;
+    set->items = items;
+    set->count = n;
+    return true;
+}
+
+static bool add_fixed_set(Iron_BorrowFixedSet *set, const Iron_BorrowFixedSet *from, Iron_Arena *arena) {
+    bool grew = false;
+    if (set->items == from->items) return false;
+    for (int i = 0; i < from->count; i++) grew |= iron_borrow_fixed_add(set, &from->items[i], arena);
+    return grew;
+}
+
+bool iron_borrow_global_is_one_place(const Iron_BorrowGlobal *g) {
+    for (int i = 0; i < g->fixed.count; i++)
+        if (!g->fixed.items[i].by) return true;
+    return false;
+}
+
 /* Adds a global to a sorted set. True when it was not there. */
 static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlobal g,
                        Iron_Arena *arena) {
@@ -238,9 +284,8 @@ static bool add_global(const Iron_BorrowGlobal **set, int *count, Iron_BorrowGlo
              * where else a handle goes. */
             Iron_BorrowGlobal *have = &((Iron_BorrowGlobal *)*set)[at];
             bool grew = (g.assigned && !have->assigned) || (g.hands & ~have->hands) ||
-                        (have->renamed && !g.renamed) || (g.fixed & ~have->fixed);
-            if (g.field) grew |= iron_borrow_summary_join_field(&have->field, g.field);
-            have->fixed |= g.fixed;
+                        (have->renamed && !g.renamed);
+            grew |= add_fixed_set(&have->fixed, &g.fixed, arena);
             have->assigned |= g.assigned;
             have->hands |= g.hands;
             have->renamed &= g.renamed;
@@ -350,13 +395,14 @@ bool iron_borrow_summary_add_changed_global(Iron_BorrowSummary *s, const Iron_No
 }
 
 bool iron_borrow_summary_add_renamed_write(Iron_BorrowSummary *s, const Iron_BorrowGlobal *g,
-                                           bool fixed, const Iron_Node *writer, Iron_Arena *arena) {
+                                           const Iron_BorrowFixed *fixed, const Iron_Node *writer,
+                                           Iron_Arena *arena) {
     if (!s || (g->decl && iron_borrow_global_is_guarded(g->decl, g->name))) return false;
     Iron_BorrowGlobal far = *g;
     far.hands = 0;
     far.renamed = true;
-    far.fixed = fixed ? IRON_BORROW_FIXED_STORAGE : 0;
-    far.field = NULL;
+    memset(&far.fixed, 0, sizeof(far.fixed));
+    if (fixed) iron_borrow_fixed_add(&far.fixed, fixed, arena);
     DeclShape shape;
     if (!far.in && writer && decl_shape(writer, &shape) && shape.name) {
         char label[256];
@@ -391,9 +437,16 @@ bool iron_borrow_summary_join_globals(Iron_BorrowSummary *dst, const Iron_Borrow
     for (int i = 0; i < src->written_global_count; i++)
         changed |= add_global(&dst->written_globals, &dst->written_global_count,
                               src->written_globals[i], arena);
-    for (int i = 0; i < src->changed_global_count; i++)
-        changed |= add_global(&dst->changed_globals, &dst->changed_global_count,
-                              src->changed_globals[i], arena);
+    for (int i = 0; i < src->changed_global_count; i++) {
+        Iron_BorrowGlobal g = src->changed_globals[i];
+        /* Which place it is may be up to a parameter of `src`: what `dst`
+         * gives for it is looked at there (borrow_handles.c). */
+        static const Iron_BorrowFixed one = { .what = IRON_BORROW_FIXED_STORAGE };
+        bool fixed = iron_borrow_global_is_one_place(&g);
+        g.fixed.items = fixed ? &one : NULL;
+        g.fixed.count = fixed;
+        changed |= add_global(&dst->changed_globals, &dst->changed_global_count, g, arena);
+    }
     return changed;
 }
 
@@ -438,10 +491,10 @@ bool iron_borrow_summary_join(Iron_BorrowSummary *dst, const Iron_BorrowSummary 
         if (p->writes && !d->writes) { d->writes = true; changed = true; }
         if (p->changes && !d->changes) { d->changes = true; changed = true; }
         if (p->shared_writes & ~d->shared_writes) { d->shared_writes |= p->shared_writes; changed = true; }
+        if (p->moves && !d->moves) d->moves = changed = true;
         if (p->hands & ~d->hands) { d->hands |= p->hands; changed = true; }
         if (p->hands_field) changed |= iron_borrow_summary_hand_field(d, p->hands_field);
-        if (p->fixed & ~d->fixed) { d->fixed |= p->fixed; changed = true; }
-        if (p->fixed_field) changed |= iron_borrow_summary_join_field(&d->fixed_field, p->fixed_field);
+        changed |= add_fixed_set(&d->fixed, &p->fixed, arena);
         /* consumes requires a definite callee. */
         if (p->lent && !d->lent) { d->lent = true; changed = true; }
         if (p->then_uses & ~d->then_uses) { d->then_uses |= p->then_uses; changed = true; }

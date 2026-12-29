@@ -6,6 +6,8 @@ global shares, and no write names the global.
             is reached from it by fields alone. E0380 in every mode, a build
             without the checker too.
             An element that no turn chooses is on such a way too (#3794).
+            So is one that an argument names alike in every turn, and a part
+            of what a call made (#3806).
     own     each turn writes an object of its own (an element, a new object),
             or only reads. Accepted without the checker.
     locked  something could order the turns: left to the checked modes.
@@ -15,10 +17,13 @@ global shares, and no write names the global.
 Every program is checked by a build without the checker, and the races with
 `on` and `strict` as well.
 
-Usage: turn_shared_object_matrix.py IRONC [--jobs N] [--run]
+Usage: turn_shared_object_matrix.py IRONC [--jobs N] [--run] [--only REGEX]
 
 `--run` builds every program with the thread sanitizer and says what it saw,
-with a compiler that accepts the races: not a part of the test.
+with a compiler that accepts the races: not a part of the test. (Each turn
+then does its work many times, so `ticket` races: four turns take four
+elements, more take one twice. `index_given_method_write` is stopped by #3812
+before it can race.)
 """
 import argparse
 import concurrent.futures
@@ -277,6 +282,155 @@ func clear_rows(h: shared Page) { for k in range(4) { h.rows[k] = 0 } }
 func clear_part(h: shared Page, lo: Int, count: Int) { for k in range(count) { h.rows[lo + k] = 0 } }
 func both(h: shared Page) -> (shared Page, shared Page) { return (h, shared Page()) }
 func keep[T](x: T) -> T { return x }
+-- which part of what a call made it is in
+func both_far(h: shared Page) -> (shared Page, shared Page) {
+    val t = both(h)
+    return t
+}
+func swap(a: shared Page, b: shared Page) -> (shared Page, shared Page) { return (b, a) }
+func with_page() -> (shared Page, shared Page) { return (shared Page(), page) }
+func with_index(xs: [shared Page], k: Int) -> (shared Page, Int) { return (xs[k], k) }
+func fresh_and(h: shared Page) -> (shared Page, shared Page) {
+    var a = h
+    a = shared Page()
+    return (a, h)
+}
+func parts_of(b: Hold) -> (shared Page, shared Page) { return (b.other, b.page) }
+func wrap(h: shared Page) -> Hold { return Hold(h, shared Page()) }
+func wrap_shared(h: shared Page) -> shared Hold { return shared Hold(h, shared Page()) }
+func wrap_renewed(h: shared Page) -> Hold {
+    var w = Hold(h, shared Page())
+    w.page = shared Page()
+    return w
+}
+func same_hold(b: Hold) -> Hold { return b }
+func full(h: shared Page) -> Slot { return Slot.Full(h) }
+func found_page(h: shared Page) -> Result[shared Page, String] { return Result.Ok(h) }
+func list_of(h: shared Page) -> [shared Page] { return [shared Page(), h] }
+-- the index is given
+func at_next(xs: [shared Page], k: Int) -> shared Page { return pick_of(xs, k + 1) }
+func at_safe(xs: [shared Page], k: Int) -> shared Page {
+    if k < xs.len() { return xs[k] }
+    return shared Page()
+}
+func at_or(xs: [shared Page], k: Int) -> shared Page {
+    if k < 0 { return xs[0] }
+    return xs[k]
+}
+func poke_nth_of(xs: [shared Page], k: Int) { poke(xs[k]) }
+func poke_at(k: Int) { poke(pages[k]) }
+func poke_at_if(k: Int, i: Int) { if k == i { poke(pages[k]) } }
+func mine_at(k: Int, i: Int) -> shared Page {
+    if k != i { return shared Page() }
+    return pages[k]
+}
+func poke_from(lo: Int, hi: Int) { for k in range(hi - lo) { poke(pages[lo + k]) } }
+func poke_count(xs: [shared Page]) { poke(pages[xs.len()]) }
+func some_pages(n: Int) -> [shared Page] {
+    var xs: [shared Page] = []
+    for k in range(n) { xs.push(shared Page()) }
+    return xs
+}
+func poke_after(xs: [shared Page], k: Int, j: Int) {
+    if k == 0 { poke(xs[j]) } else { poke_after(xs, k - 1, j + 1) }
+}
+func poke_turns(xs: [shared Page], k: Int, j: Int) {
+    if k == 0 { poke(xs[j]) } else { poke_back(xs, k - 1, j + 1) }
+}
+func poke_back(xs: [shared Page], k: Int, j: Int) { poke_turns(xs, k, j) }
+func set_row(h: shared Page, k: Int) { h.rows.set(k, 1) }
+-- a number that a call gives or changes
+func num(k: Int) -> Int { return k }
+func count_to(k: Int) -> Int {
+    var q = 0
+    while q < k { q += 1 }
+    return q
+}
+func add_to(var k: Int, by: Int) { k += by }
+func board_of(i: Int) -> Board {
+    var b = Board()
+    b.n = i
+    return b
+}
+func set_board(b: shared Board, i: Int) { b.n = i }
+func poke_board(b: Board) { poke(pages[b.xs[0]]) }
+func apply(f: func(Int) -> Int, k: Int) -> Int { return f(k) }
+
+object Counter {
+    var b: shared Board
+    init(b: shared Board) { self.b = b }
+    func inc() { self.b.n += 1 }
+    func put(i: Int) { self.b.n = i }
+    readonly func at() -> Int { return self.b.n }
+}
+object Holder {
+    var h: shared Hold
+    init(h: shared Hold) { self.h = h }
+    func renew() { self.h.page = shared Page() }
+}
+enum MayBoard {
+    No,
+    Yes(shared Board),
+}
+object Tag {
+    val id: Int
+    var n: Int
+    init(id: Int) {
+        self.id = id
+        self.n = 0
+    }
+}
+val tags: [shared Tag] = [shared Tag(0), shared Tag(1), shared Tag(2), shared Tag(3)]
+object Seeker {
+    val i: Int
+    init(i: Int) { self.i = i }
+    readonly func see(t: shared Tag) { if t.id == self.i { t.n += 1 } }
+}
+func same_board(b: shared Board) -> shared Board { return b }
+func number_all(xs: [shared Board], i: Int) { for q in xs { q.n = i } }
+func number_may(e: MayBoard, i: Int) {
+    match e {
+        MayBoard.Yes(b) -> { b.n = i }
+        MayBoard.No -> {}
+    }
+}
+func number_weak(b: weak Board, i: Int) {
+    val h = b.shared()
+    if h != null { h.n = i }
+}
+func number_view(v: ViewMut[Int], i: Int) { v[0] = i }
+func renew_all(xs: [shared Hold]) { for q in xs { q.renew() } }
+func renewed(h: shared Hold) -> shared Page {
+    renew_all([h])
+    return h.page
+}
+func poke_least(xs: [shared Board]) {
+    var at = 0
+    for k in range(xs.len()) { if xs[k].n > xs[at].n { at = k } }
+    poke(pages[at])
+}
+func bump_id(t: shared Tag, i: Int) { if t.id == i { t.n += 1 } }
+func only_id(t: shared Tag, i: Int) -> shared Tag {
+    if t.id == i { return t }
+    return shared Tag(9)
+}
+func first_two(xs: [shared Page]) -> (shared Page, shared Page) { return (xs[0], xs[1]) }
+func after_new(h: shared Page) -> [shared Page] { return [shared Page(), h] }
+func drop_other(var m: shared Board?, k: Int, i: Int) { if k != i { m = null } }
+func inc_board(b: shared Board) { b.n += 1 }
+func run_on(f: func(shared Board) -> Void, b: shared Board) { f(b) }
+object Numbers {
+    val b: shared Board
+    val i: Int
+    init(b: shared Board, i: Int) {
+        self.b = b
+        self.i = i
+    }
+    drop { self.b.n = self.i }
+}
+func number_late(b: shared Board, i: Int) { val g = Numbers(b, i) }
+func beside_new(h: shared Page) -> [shared Page] { return [h, shared Page()] }
+func renew_next(h: shared Page) { h.next = shared Page() }
 '''
 
 # name -> the statements of the function `add(i)` that every turn calls.
@@ -393,6 +547,62 @@ RACES = {
     'rows_first': 'val h = page; h.rows[0] = i',
     'rows_first_set': 'val h = page; h.rows.set(0, i)',
     'rows_cleared': 'clear_rows(page)',
+    # an index that is given (#3806)
+    'index_given': 'val h = pick_of(pages, 0); h.n += 1',
+    'index_given_named': 'pick_of(pages, FIRST).n += 1',
+    'index_given_far': 'at_next(pages, 0).n += 1',
+    'index_given_safe': 'at_safe(pages, 0).n += 1',
+    'index_given_or': 'at_or(pages, 2).n += 1',
+    'index_given_looped': 'for k in range(4) { pick_of(pages, k).n += 1 }',
+    'index_given_searched': 'search(2).n += 1',
+    'index_given_sweep': 'sweep_one(pages, 2)',
+    'index_given_poke': 'poke_nth_of(pages, 3)',
+    'index_given_global': 'poke_at(0)',
+    'index_given_global_looped': 'for k in range(4) { poke_at(k) }',
+    'index_given_returned': 'get_own(0).n += 1',
+    'index_given_range': 'poke_from(0, 2)',
+    'index_given_method': 'shelf.at(0).n += 1',
+    'index_given_method_write': 'sshelf.fill_own(0)',
+    'index_given_self': 'val s = Sweeper(sshelf, 2); s.at_own()',
+    'index_given_self_searched': 'val s = Sweeper(sshelf, 2); s.one()',
+    'index_given_recursion': 'poke_after(pages, 2, 0)',
+    'index_of_call': 'poke(pages[num(0)])',
+    'row_given': 'put(page, 0)',
+    'row_given_set': 'set_row(page, 1)',
+    'row_given_method': 'val h = page; h.put(1)',
+    'rows_given_part': 'clear_part(page, 0, 4)',
+    # a part of what a call made
+    'tuple_from_call': 'val (a, b) = both(page); a.n += 1',
+    'tuple_from_call_far': 'val (a, b) = both_far(page); a.n += 1',
+    'tuple_from_call_second': 'val (a, b) = swap(page, shared Page()); b.n += 1',
+    'tuple_from_call_global': 'val (a, b) = with_page(); b.n += 1',
+    'tuple_from_call_element': 'val (a, b) = both(pages[2]); a.n += 1',
+    'tuple_from_call_index': 'val (a, k) = with_index(pages, 1); a.n += k',
+    'tuple_from_call_wrapped': 'val (a, b) = parts_of(Hold(page, shared Page())); b.n += 1',
+    'object_from_call': 'wrap(page).page.n += 1',
+    'object_from_call_local': 'val w = wrap(page); w.page.n += 1',
+    'object_from_call_shared': 'wrap_shared(page).page.n += 1',
+    'object_from_call_method': 'wrap_shared(page).fill()',
+    'object_from_call_same': 'val w = Hold(page, shared Page()); same_hold(w).page.n += 1',
+    'object_from_call_generic': 'val w = Hold(page, shared Page()); keep(w).page.n += 1',
+    'object_field_given': 'val w = Hold(page, shared Page()); first(w).n += 1',
+    'enum_from_call': 'match full(page) { Slot.Full(h) -> { h.n += 1 } Slot.Empty -> {} }',
+    'enum_made': 'val s = Slot.Full(page); match s { Slot.Full(h) -> { h.n += 1 } Slot.Empty -> {} }',
+    'result_from_call': 'val r = found_page(page); match r { Result.Ok(h) -> { h.n += 1 } Result.Err(e) -> {} }',
+    'list_from_call': 'val xs = list_of(page); poke(xs[1])',
+    'list_from_call_looped': 'for h in list_of(page) { h.n += 1 }',
+    # a condition on what a call changes, or is given
+    'every_element_changed_by_call': 'for h in pages { if h.n < 100 { h.add() } }',
+    'every_element_changed_by_helper': 'for h in pages { if h.n < 100 { poke(h) } }',
+    'every_element_changed_rows': 'for h in pages { if h.rows.len() < 9 { h.rows.push(1) } }',
+    'every_element_changed_while': 'var k = 0; while k < 4 { if pages[k].n < 9 { poke(pages[k]) }; k += 1 }',
+    'every_element_condition_given': 'for h in pages { bump_if(h, 1, 1) }',
+    'every_element_own_condition_under': 'if i < 100 { for h in pages { if h.n < 100 { h.n += 1 } } }',
+    'every_element_own_helper_under': 'if i < 100 { for h in pages { bump_own(h) } }',
+    'every_global_condition': 'for h in [page, vpage] { if h.n < 100 { h.n += 1 } }',
+    'every_element_own_helper_looped': 'for q in range(2) { if i < 100 { for h in pages { bump_own(h) } } }',
+    'handle_read_before': 'val h = shared Hold(page, page); val p = h.page; h.renew(); p.n += 1',
+    'object_filled_twice': 'val s = Sweeper(sshelf, i); for q in range(2) { s.all() }',
     # kinds of write
     'var_parameter': 'val h = page; poke_var(h.n)',
     'rows_sorted': 'val h = page; h.rows.sort()',
@@ -496,6 +706,79 @@ OWN = {
     'chain_recursion_local': 'val h = nth(linked, i % 4); poke(h)',
     'chain_recursion_write': 'poke_nth(linked, i % 4)',
     'loop_replaced': 'var h = page; for k in range(3) { h = shared Page(); h.n += 1 }',
+    'index_given': 'pick_of(pages, i).n += 1',
+    'index_given_far': 'at_next(pages, i).n += 1',
+    'index_given_safe': 'at_safe(pages, i).n += 1',
+    'index_given_or': 'at_or(pages, i).n += 1',
+    'index_given_looped': 'for k in range(4) { if k == i { pick_of(pages, k).n += 1 } }',
+    'index_given_poke': 'poke_nth_of(pages, i)',
+    'index_given_global': 'poke_at(i)',
+    'index_given_global_looped': 'for k in range(4) { if k == i { poke_at(k) } }',
+    'index_given_global_compared': 'for k in range(4) { poke_at_if(k, i) }',
+    'index_given_global_returned': 'for k in range(4) { mine_at(k, i).n += 1 }',
+    'index_given_range': 'poke_from(i, i + 1)',
+    'index_given_length': 'poke_count(some_pages(i))',
+    'index_given_recursion': 'poke_after(pages, i, 0)',
+    'index_given_mutual_recursion': 'poke_turns(pages, i, 0)',
+    'index_given_object': 'var b = Board(); b.xs[0] = i; poke_board(b)',
+    'index_of_call': 'poke(pages[num(i)])',
+    'index_of_call_counted': 'poke(pages[count_to(i)])',
+    'index_of_function_value': 'poke(pages[apply(num, i)])',
+    'row_given_set': 'set_row(page, i)',
+    'tuple_from_call_other': 'val (a, b) = both_far(page); b.n += 1',
+    'tuple_from_call_first': 'val (a, b) = swap(page, shared Page()); a.n += 1',
+    'tuple_from_call_global': 'val (a, b) = with_page(); a.n += 1',
+    'tuple_from_call_element': 'val (a, b) = both(pages[i % 4]); a.n += 1',
+    'tuple_from_call_index': 'val (a, k) = with_index(pages, i); a.n += k',
+    'tuple_from_call_fresh': 'val (a, b) = fresh_and(page); a.n += 1',
+    'tuple_from_call_wrapped': 'val (a, b) = parts_of(Hold(page, shared Page())); a.n += 1',
+    'object_from_call': 'wrap(page).other.n += 1',
+    'object_from_call_shared': 'wrap_shared(page).other.n += 1',
+    'object_from_call_renewed': 'wrap_renewed(page).page.n += 1',
+    'object_from_call_same': 'val w = Hold(page, shared Page()); same_hold(w).other.n += 1',
+    'result_from_call': 'val r = found_page(pages[i]); match r { Result.Ok(h) -> { h.n += 1 } Result.Err(e) -> {} }',
+    'list_from_call': 'val xs = list_of(page); poke(xs[0])',
+    'element_of_all_given_number': 'for h in pages { var q = 0; add_to(q, i); if h.n == q + 100 { h.n += 1 } }',
+    'element_of_all_board_of': 'val b = board_of(i); var k = 0; for h in pages { if b.n == k { h.n += 1 }; k += 1 }',
+    'element_of_all_board_set': 'val b = shared Board(); set_board(b, i); var k = 0; for h in pages { if b.n == k { h.n += 1 }; k += 1 }',
+    'element_of_all_marked': 'var ks = [0, 0, 0, 0]; ks[i] = 1; for k in range(4) { if ks[k] == 1 { poke(pages[k]) } }',
+    'element_of_all_marked_set': 'var ks = [0, 0, 0, 0]; ks.set(i, 1); for k in range(4) { if ks[k] == 1 { poke(pages[k]) } }',
+    'next_renewed_in_list': 'val h = shared Page(); h.next = page; val xs = [h]; renew_next(xs[0]); val k = h.next; if k != null { k.n += 1 }',
+    # what says which element it is was changed by another name (#3806)
+    'counted_behind': 'val c = Counter(shared Board()); var d = c.copy(); for q in range(i) { d.inc() }; poke(pages[c.at()])',
+    'numbered_in_object': 'val b = shared Board(); var c = Counter(b); c.put(i); poke(pages[b.n])',
+    'numbered_in_list': 'val b = shared Board(); val xs = [b]; number_all(xs, i); poke(pages[b.n])',
+    'numbered_in_enum': 'val b = shared Board(); number_may(MayBoard.Yes(b), i); poke(pages[b.n])',
+    'numbered_by_weak': 'val b = shared Board(); number_weak(b.weak(), i); poke(pages[b.n])',
+    'numbered_by_result': 'val b = shared Board(); same_board(b).n = i; poke(pages[b.n])',
+    'numbered_by_view': 'var ks = [0, 0]; number_view(ks.view_mut(), i); poke(pages[ks[0]])',
+    'numbered_by_view_local': 'var ks = [0, 0]; val v = ks.view_mut(); number_view(v, i); poke(pages[ks[0]])',
+    'numbered_element': 'val bs = [shared Board(), shared Board(), shared Board(), shared Board()]; val q = bs[i]; q.n = 5; poke_least(bs)',
+    # the object was renewed behind another name
+    'renewed_in_object': 'var o = Holder(shared Hold(page, page)); o.renew(); o.h.page.n += i',
+    'renewed_in_list': 'val h = shared Hold(page, page); val xs = [h]; renew_all(xs); h.page.n += i',
+    'renewed_returned': 'renewed(shared Hold(page, page)).n += i',
+    # a callee tells the elements apart by what they hold
+    'id_given': 'for t in tags { bump_id(t, i) }',
+    'id_given_index': 'for k in range(4) { bump_id(tags[k], i) }',
+    'id_returned': 'for t in tags { only_id(t, i).n += 1 }',
+    'id_of_worker': 'val w = Seeker(i); for t in tags { w.see(t) }',
+    # the turns choose between two calls
+    'two_calls': 'if i == 0 { poke_at(0) } elif i == 1 { poke_at(1) }',
+    'two_calls_given': 'if i == 0 { poke(pick_of(pages, 0)) } elif i == 1 { poke(pick_of(pages, 1)) }',
+    'two_parts': 'val (a, b) = first_two(pages); if i == 0 { a.n += 1 } elif i == 1 { b.n += 1 }',
+    'two_objects': 'val s = Sweeper(sshelf, 0); val t = Sweeper(sshelf, 1); if i == 0 { s.at_own() } elif i == 1 { t.at_own() }',
+    # one part of what a call made is passed by
+    'part_skipped': 'var k = 0; for h in beside_new(page) { if k == 1 { h.n += i }; k += 1 }',
+    'part_left': 'for h in after_new(page) { h.n += 1; break }',
+    'part_last': 'var last = shared Page(); for h in beside_new(page) { last = h }; last.n += 1',
+    'var_handle_given': 'for k in range(4) { var m: shared Board? = shared Board(); drop_other(m, k, i); if m != null { poke(pages[k]) } }',
+    'function_given': 'val b = shared Board(); for q in range(i) { run_on(inc_board, b) }; poke(pages[b.n])',
+    'numbered_by_drop': 'val b = shared Board(); if i < 9 { val g = Numbers(b, i) }; poke(pages[b.n])',
+    'numbered_by_drop_given': 'val b = shared Board(); number_late(b, i); poke(pages[b.n])',
+    'index_of_branch': 'var k = 3; if i == 0 { k = 0; poke(pages[k]) } elif i == 1 { k = 1; poke(pages[k]) }',
+    'call_or_search': 'if i == 0 { poke_at(0) } else { var k = 0; for h in pages { if k == i { h.n += 1 }; k += 1 } }',
+    'part_skipped_literal': 'var k = 0; for h in [page, shared Page()] { if k == 1 { h.n += i }; k += 1 }',
     'read': 'val h = page; val k = h.n',
     'read_helper': 'val k = peek(page)',
     'read_returned': 'val k = get().n + hold.get().n',
@@ -520,6 +803,8 @@ func raise_desk(d: shared Desk) {
     d.n += 1
 }
 func the_desk() -> shared Desk { return desk }
+val TICKETS = AtomicInt.new(0)
+func ticket() -> Int { return TICKETS.add(1) }
 func enter(m: Mutex[Int]) {
     val g = m.lock()
     poke(page)
@@ -539,16 +824,15 @@ LOCKED = {
     'lock_of_another_returned': 'val g = the_desk().gate.lock(); val h = page; h.n += 1',
     'lock_given': 'enter(GATE)',
     'kept_in_lock': 'val g = kept.lock(); val h = g.get(); h.n += 1',
+    # (four turns, four tickets: each has its own element)
+    'ticket': 'poke(pages[ticket() % 4])',
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
 }
 KNOWN = {
-    # which element, or whether, is said by a parameter that no turn varies
-    'index_given': 'val h = pick_of(pages, 0); h.n += 1',
-    'every_element_changed_by_call': 'for h in pages { if h.n < 100 { h.add() } }',
     # the turns choose between two elements, some the same one
     'one_of_two': 'if i % 2 == 0 { poke(pages[0]) } else { poke(pages[1]) }',
-    # a part of a new value that a call made
-    'tuple_from_call': 'val (a, b) = both(page); a.n += 1',
+    # a list that a function fills
+    'list_filled': 'var xs: [shared Page] = []; xs.push(page); poke(xs[0])',
 }
 # A lambda written outside the loop, which the turns call. What it does with an
 # object it did not make is E0379 already.
@@ -621,8 +905,9 @@ def main():
     ap.add_argument('ironc')
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--run', action='store_true')
+    ap.add_argument('--only', default='', help='the cells whose name matches')
     a = ap.parse_args()
-    todo = list(cells())
+    todo = [c for c in cells() if re.search(a.only, c[1])]
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         said = [x for r in pool.map(lambda c: one(os.path.abspath(a.ironc), work, c, a.run), todo) for x in r]
     print('\n'.join(said))

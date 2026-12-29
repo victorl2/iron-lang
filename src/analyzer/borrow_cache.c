@@ -866,6 +866,16 @@ static uint64_t take_sig(uint64_t h, const Iron_BorrowTake *t) {
     return h;
 }
 
+static uint64_t mix_fixed(uint64_t h, const Iron_BorrowFixedSet *set) {
+    h = mix(h, (uint64_t)set->count);
+    for (int i = 0; i < set->count; i++) {
+        const Iron_BorrowFixed *f = &set->items[i];
+        h = mix(mix(mix(h, (uint64_t)f->what), f->by), f->when);
+        h = mix(mix_str(mix_str(h, f->at), f->field), (uint64_t)f->element | (uint64_t)f->inside << 1);
+    }
+    return h;
+}
+
 /* Everything a rule reads from a summary but the positions of its causes,
  * which only appear in the text of a diagnostic (iron_borrow_key_layout). */
 static uint64_t summary_sig(const Iron_BorrowSummary *s) {
@@ -880,7 +890,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
                    (s->shared_lock ? 262144u : 0u) |
                    (s->main_thread ? 128u : 0u) | (s->integer_function ? 256u : 0u) |
                    (s->reads_elements ? 512u : 0u) | (s->appends_element ? 1024u : 0u) |
-                   (s->returns_pointer_arg ? 2048u : 0u));
+                   (s->returns_pointer_arg ? 2048u : 0u) | (s->steady ? 524288u : 0u));
     /* The label is in the text of the report. */
     h = mix_str(h, s->calls_field);
     h = mix(h, (uint64_t)s->take_count);
@@ -904,11 +914,10 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix(h, p->replaces ^ 0x7265706c61636573ull);
         h = mix(h, p->then_uses + (p->calls ? 0x9e3779b97f4a7c15ull : 0u));
         h = mix(h, p->changes ? 0x6368616e676573ull : 0u);
-        h = mix(h, p->shared_writes);
+        h = mix(h, (uint64_t)p->shared_writes | (uint64_t)p->moves << 8);
         h = mix(h, p->hands);
         if (p->hands_field) h = mix_str(h, p->hands_field);
-        h = mix(h, p->fixed);
-        if (p->fixed_field) h = mix_str(h, p->fixed_field);
+        h = mix_fixed(h, &p->fixed);
     }
     for (int i = 0; i < s->task_fact_count; i++) {
         const Iron_TaskFact *fact = &s->task_facts[i];
@@ -937,8 +946,8 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
     for (int i = 0; i < s->changed_global_count; i++) {
         h = mix_str(h, s->changed_globals[i].name);
         h = mix_str(h, s->changed_globals[i].in);
-        h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u) |
-                       (s->changed_globals[i].fixed ? 4u : 0u));
+        h = mix(h, (s->changed_globals[i].decl ? 1u : 0u) | (s->changed_globals[i].renamed ? 2u : 0u));
+        h = mix_fixed(h, &s->changed_globals[i].fixed);
         h = mix(h, s->changed_globals[i].open);
     }
     h = mix(h, (uint64_t)s->handed_global_count);
@@ -946,8 +955,7 @@ static uint64_t summary_sig(const Iron_BorrowSummary *s) {
         h = mix_str(h, s->handed_globals[i].name);
         h = mix(h, s->handed_globals[i].decl ? 1u : 0u);
         h = mix(h, s->handed_globals[i].hands);
-        h = mix(h, s->handed_globals[i].fixed);
-        if (s->handed_globals[i].field) h = mix_str(h, s->handed_globals[i].field);
+        h = mix_fixed(h, &s->handed_globals[i].fixed);
     }
     return h;
 }

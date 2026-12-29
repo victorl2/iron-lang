@@ -5977,7 +5977,13 @@ static void turn_callee_renamed(Ctx *c, const Iron_Node *call, const Iron_Borrow
     memset(&none, 0, sizeof(none));
     for (int i = 0; i < s->changed_global_count; i++) {
         const Iron_BorrowGlobal *g = &s->changed_globals[i];
-        if (!g->decl || !g->renamed || !g->fixed || !turn_callee_open(c, call, block, s, g, true)) continue;
+        if (!g->decl || !g->renamed || !g->fixed.count || !turn_callee_open(c, call, block, s, g, true)) continue;
+        bool one = iron_borrow_global_is_one_place(g);
+        /* Else an argument says which place it is: the same in every turn? */
+        const RenamedWrite *here_too = one ? NULL : renamed_writes(c, call);
+        for (ptrdiff_t k = 0; !one && k < arrlen(here_too); k++)
+            one = here_too[k].fixed && here_too[k].global == g->decl && strcmp(here_too[k].name, g->name) == 0;
+        if (!one) continue;
         in[0] = '\0';
         if (g->in && strcmp(g->in, name) != 0) snprintf(in, sizeof(in), " (in `%s`)", g->in);
         snprintf(msg, sizeof(msg), "%s %s, which writes the global `%s`%s without a lock", who, act, g->name, in);
