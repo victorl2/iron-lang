@@ -66,6 +66,9 @@ void iron_borrow_cache_config_set_dir(const char *dir);
 
 /* `--no-borrow-cache`: nothing is read or written, on disk or in memory. */
 void iron_borrow_cache_config_disable(void);
+/* The directory, or NULL: none given, or the cache is off. */
+const char *iron_borrow_cache_config_dir(void);
+void iron_borrow_cache_make_dir(const char *dir);
 
 /* A program with fewer functions than this keeps no table on disk. Making
  * the keys costs about a quarter of running the rules, and reading and

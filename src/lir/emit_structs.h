@@ -33,6 +33,9 @@ void emit_settle_lent_holds(EmitCtx *ctx);
 bool emit_optional_void_ptr(const Iron_Type *type);
 bool emit_extern_string_result(const Iron_Type *type);
 void emit_extern_prototypes(EmitCtx *ctx);
+/* The C type of the result and of a parameter in such a prototype. */
+const char *emit_extern_result_c(EmitCtx *ctx, Iron_Type *t);
+const char *emit_extern_param_c(EmitCtx *ctx, Iron_Type *t);
 
 /* Auto-generate prototypes for foreign-method stubs in stdlib .iron files
  * whose C symbols are not already declared by an included header. This
@@ -42,6 +45,13 @@ void emit_extern_prototypes(EmitCtx *ctx);
  * Called from both emit_c.c and emit_web.c so the native and web emitters
  * share the same surface for Iron_window_*, Iron_draw_*, Iron_audio_*, etc. */
 void emit_foreign_method_prototypes(EmitCtx *ctx);
+bool emit_foreign_method_has_prototype(const char *mangled);
+
+/* The columns of a list of `od` kept in columns, in the order the C names
+ * them (Iron_List_<T>_col0, ...): the C name of each member and its type,
+ * NULL for a member that is no field. Both are stb_ds arrays the caller
+ * frees. */
+int emit_list_columns(EmitCtx *ctx, const Iron_ObjectDecl *od, const char ***names, const Iron_Type ***types);
 
 /* Estimate size of a concrete type in bytes (for variant split decisions). */
 int emit_estimate_type_size(Iron_ObjectDecl *od);
