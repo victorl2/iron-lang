@@ -1621,7 +1621,8 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
             r._end_fold(n)
             return Result.Ok(sink.copy())
         }
-        // The rest of this record.
+        // The rest of this record, which has one field more at least.
+        if count >= max_fields { return Result.Err(r._uneven(shape.expected, begun, count + 1, from)) }
         if not r._rest_of_record(from, begun, count) { return Result.Err(r._failed_fold()) }
         for i in range(r.len()) { sink.field(r.field(i)) }
         count += r.len()
@@ -1637,7 +1638,183 @@ func __csv_fold[S: CsvSink](var r: CsvReader, start: S) -> Result[S, CsvError] {
     return Result.Ok(sink.copy())
 }
 
+/// What `CsvReader.count` found.
+object CsvCount {
+    val records: Int
+    val fields: Int
+}
+
+// CsvReader.count: the masks of __csv_scan, counted. It goes on from the
+// record it was in after a piece, and __csv_record reads the record where a
+// scan has to stop.
+//iron:multiversion=x86-64-v3+pclmul,x86-64-v3,x86-64-v2,arm64+aes
+//iron:noinline
+func __csv_count(var r: CsvReader) -> Result[CsvCount, CsvError] {
+    val delimiter = Simd[UInt8, 64].splat(UInt8(r.bytes.delimiter & 255))
+    // Without quotes a CR is looked for twice.
+    val quotes = r.bytes.quote < 256
+    var quote_byte = 13
+    if quotes { quote_byte = r.bytes.quote }
+    val quote = Simd[UInt8, 64].splat(UInt8(quote_byte & 255))
+    val blank_lines = r.options.blank_lines
+    val ragged = r.options.ragged
+    // A record of fewer bytes is within both limits.
+    var short = r.options.max_field_bytes
+    if r.options.max_fields < short { short = r.options.max_fields }
+    var shape = CsvShape(r.expected, r.options)
+    var records = 0
+    var fields = 0
+    if short < 256 or not r._begin_fold() {
+        while try r.next() {
+            records += 1
+            fields += r.len()
+        }
+        return Result.Ok(CsvCount(records, fields))
+    }
+    while true {
+        val data = r._window()
+        val n = data.len()
+        val last = r.last
+        var end = n
+        if not last { end = n - 64 }
+        val start = r.s.after
+        // The last block in which a record ended: its ends and separators,
+        // and the fields before it.
+        var row_base = start
+        var row_ends: UInt64 = 0
+        var row_separators: UInt64 = 0
+        var row_fields = fields
+        // 1 when a record starts with the block.
+        var fresh: UInt64 = 1
+        // The fields of the record so far, unless records may be ragged.
+        var count = 0
+        var inside: UInt64 = 0
+        var closed: UInt64 = 0
+        var returned: UInt64 = 0
+        var may_open: UInt64 = 1
+        var pending = false
+        var stopped = false
+        var base = start
+        while base < end and not stopped {
+            val block = Simd[UInt8, 64].load_or(data, base, 0)
+            val line_feed = (block == 10).bits()
+            val special = ((block == 13) | (block == quote)).bits()
+            var separators = (block == delimiter).bits() | line_feed
+            var ends = line_feed
+            val begins = fresh
+            var starts = (line_feed << 1) | begins
+            fresh = line_feed >> 63
+            if special != 0 or pending {
+                val carriage = (block == 13).bits()
+                var found_quotes: UInt64 = 0
+                if quotes { found_quotes = special ^ carriage }
+                // As in __csv_scan.
+                val within = found_quotes.prefix_xor() ^ inside
+                val opening = found_quotes & within
+                val closing = found_quotes & ~within
+                val returns = carriage & ~within
+                var feeds_after = line_feed >> 1
+                if (carriage >> 63) != 0 and base + 64 < n and data[base + 64] == 10 { feeds_after = feeds_after | (UInt64(1) << 63) }
+                val two_bytes = returns & feeds_after
+                ends = (line_feed & ~within & ~((returns << 1) | returned)) | returns
+                separators = ((separators ^ line_feed) & ~within) | ends
+                val quoted = (closing << 1) | closed
+                val openers = (separators & ~two_bytes) | (line_feed & ~within) | closing
+                if not pending {
+                    may_open = 1
+                    if base > start {
+                        val behind = Int(data[base - 1])
+                        may_open = UInt64(behind == 10 or behind == r.bytes.delimiter)
+                    }
+                }
+                var bad = (opening & ~((openers << 1) | may_open)) | (quoted & ~(separators | opening))
+                if base + 64 > n { bad = bad & ((UInt64(1) << (n - base)) - 1) }
+                inside = UInt64(0) - (within >> 63)
+                may_open = openers >> 63
+                closed = closing >> 63
+                returned = returns >> 63
+                pending = (inside | closed | returned) != 0
+                starts = ((ends & ~two_bytes) << 1) | (two_bytes << 2) | begins
+                fresh = ((ends & ~two_bytes) >> 63) | (two_bytes >> 62)
+                if bad != 0 {
+                    val before = (bad & (UInt64(0) - bad)) - 1
+                    separators = separators & before
+                    ends = ends & before
+                    stopped = true
+                }
+            }
+            if not blank_lines {
+                val blank = ends & starts
+                separators = separators ^ blank
+                ends = ends ^ blank
+            }
+            if not ragged {
+                var rest = separators
+                var open = ends
+                while open != 0 {
+                    val bit = open & (UInt64(0) - open)
+                    val some = rest & (bit | (bit - 1))
+                    count += some.count_ones()
+                    if count != shape.expected and not (shape.expected < 0 and shape.record(count, false)) {
+                        // Read again below, for the error.
+                        separators = separators ^ rest
+                        ends = ends ^ open
+                        stopped = true
+                        break
+                    }
+                    count = 0
+                    rest = rest ^ some
+                    open = open ^ bit
+                }
+                count += rest.count_ones()
+            }
+            if ends != 0 {
+                row_base = base
+                row_ends = ends
+                row_separators = separators
+                row_fields = fields
+            } elif base + 128 - row_base > short {
+                stopped = true
+            }
+            records += ends.count_ones()
+            fields += separators.count_ones()
+            base += 64
+        }
+        r.expected = shape.expected
+        // Where the record starts that has not ended.
+        var from = start
+        fields = row_fields
+        if row_ends != 0 {
+            val top = 63 - row_ends.leading_zeros()
+            from = row_base + top + 1
+            if data[from - 1] == 13 and from < n and data[from] == 10 { from += 1 }
+            fields += (row_separators & (~UInt64(0) >> (63 - top))).count_ones()
+        }
+        if not stopped and not last {
+            if not r._refill_fold(from) { return Result.Err(r._failed_fold()) }
+            continue
+        }
+        if from >= n and last {
+            r._end_fold(n)
+            return Result.Ok(CsvCount(records, fields))
+        }
+        // This record, as next() reads it.
+        if not r._rest_of_record(from, from, 0) { return Result.Err(r._failed_fold()) }
+        if r.len() > 0 {
+            if not shape.record(r.len(), false) { return Result.Err(r._uneven(shape.expected, -1, r.len(), r.s.after)) }
+            records += 1
+            fields += r.len()
+        }
+        r._to_whole()
+    }
+    return Result.Ok(CsvCount(records, fields))
+}
+
 patch object CsvReader {
+    /// The number of the records that are left, and of their fields. With
+    /// `ragged` nothing is compared from record to record, which is faster.
+    func count() -> Result[CsvCount, CsvError] { return __csv_count(self) }
+
     /// Gives every field of the records that are left to a copy of `start`, a
     /// CsvSink of the program, and returns it: the fastest way to compute
     /// something from all fields. After an error the sink is gone, which may
@@ -2300,9 +2477,7 @@ patch object Csv {
         var any = options
         any.ragged = true
         var r = CsvReader.of_with(text, any)
-        var n = 0
-        while try r.next() { n += 1 }
-        return Result.Ok(n)
+        return Result.Ok((try r.count()).records)
     }
 
     /// `error` as one line of text, for a log or a message to a person.
