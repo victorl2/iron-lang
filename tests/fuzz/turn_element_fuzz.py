@@ -13,8 +13,9 @@ parallel `for`, with no `--borrow-check`.
 
 A function whose turns write no element twice must not be refused: that is a
 failure. One that is accepted though two turns write one element is counted
-only: such a build refuses what surely is one element for all turns, and
-leaves an element that the turns choose alike to the checked modes.
+only: such a build refuses what surely is one element for all turns, or for
+two that it can follow to the write (#3818), and leaves the rest to the
+checked modes.
 
 Conditions compare what a loop counts with the turn. A condition on the turn
 alone (`if i == 0 { .. }`) is not written: what one path writes counts as

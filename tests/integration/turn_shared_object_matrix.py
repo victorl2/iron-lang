@@ -7,7 +7,9 @@ global shares, and no write names the global.
             without the checker too.
             An element that no turn chooses is on such a way too (#3794).
             So is one that an argument names alike in every turn, and a part
-            of what a call made (#3806).
+            of what a call made (#3806). And so are two turns that come to
+            one object with the values they have, or by where a callee left
+            it (#3818).
     own     each turn writes an object of its own (an element, a new object),
             or only reads. Accepted without the checker.
     locked  something could order the turns: left to the checked modes.
@@ -431,6 +433,56 @@ object Numbers {
 func number_late(b: shared Board, i: Int) { val g = Numbers(b, i) }
 func beside_new(h: shared Page) -> [shared Page] { return [h, shared Page()] }
 func renew_next(h: shared Page) { h.next = shared Page() }
+func fill_list(var xs: [shared Page]) { xs.push(page) }
+func fill_at(var xs: [shared Page], k: Int) { xs.push(pages[k]) }
+func put_page(var h: shared Page) { h = page }
+func put_at(var h: shared Page, k: Int) { h = pages[k] }
+func same_shared(h: shared Hold) -> shared Hold { return h }
+func nested(h: shared Page) -> ((shared Page, shared Page), Int) { return ((h, shared Page()), 1) }
+func half(k: Int) -> Int { return k / 2 }
+func one_or_other(i: Int) -> shared Page {
+    if i % 2 == 0 { return pages[0] }
+    return pages[1]
+}
+-- where a turn stops is up to the chain, not to the turn alone
+func nth_or_last(h: shared Page, k: Int) -> shared Page {
+    if k == 0 or h.rows.len() > 90 { return h }
+    val x = h.next
+    if x == null { return h }
+    return nth_or_last(x, k - 1)
+}
+object Num {
+    var n: Int
+    init(n: Int) { self.n = n }
+    func set(n: Int) { self.n = n }
+    readonly func zero_and_poke(var o: Num) {
+        o.n = 0
+        poke_at(self.n)
+    }
+}
+object Outer {
+    var num: Num
+    init(n: Int) { self.num = Num(n) }
+}
+object Renews {
+    var n: Int
+    var i: Int
+    init(i: Int) {
+        self.n = 0
+        self.i = i
+    }
+    copy { self.n = self.i }
+}
+func poke_both(var a: Outer, b: Outer) {
+    a.num.n = 0
+    poke_at(b.num.n)
+}
+func zero_num(var a: Outer) -> Int {
+    a.num.n = 0
+    return 0
+}
+func poke_num(a: Outer, k: Int) { poke_at(a.num.n + k) }
+func named(a: String, b: String) -> Bool { return a == b }
 '''
 
 # name -> the statements of the function `add(i)` that every turn calls.
@@ -611,6 +663,33 @@ RACES = {
     'rows': 'val h = page; h.rows.push(1)',
     'assigned': 'val h = page; h.n = i',
     'handle_replaced': 'val h = page; h.next = null',
+    # two turns that meet at one element by value (#3818)
+    'one_of_two': 'if i % 2 == 0 { poke(pages[0]) } else { poke(pages[1]) }',
+    'one_of_two_index': 'poke(pages[i % 2])',
+    'one_of_two_divided': 'poke(pages[i / 2])',
+    'one_of_two_given': 'poke_at(half(i))',
+    'one_of_two_returned': 'one_or_other(i).n += 1',
+    'one_of_two_matched': 'match i % 2 { 0 -> { poke(pages[0]) } else -> { poke(pages[1]) } }',
+    'one_of_two_counted': 'var k = 0; for q in range(i) { k = 1 - k }; poke(pages[k])',
+    'one_of_two_elif': 'if i < 2 { poke_at(0) } elif i < 3 { poke_at(1) }',
+    'one_of_two_field': 'val b = holds[i % 2]; b.page.n += 1',
+    'one_of_two_if_own': 'val h = pages[i % 2]; if h.n < 100 { h.n += 1 }',
+    'one_of_two_map': 'val h = table.get(i % 2); if h != null { h.n += 1 }',
+    'last_of_two': 'poke(pages[min(i, 2)])',
+    # the object a callee left somewhere
+    'list_filled': 'var xs: [shared Page] = []; xs.push(page); poke(xs[0])',
+    'list_filled_by_call': 'var xs: [shared Page] = []; fill_list(xs); xs[0].n += 1',
+    'list_filled_second': 'var xs = [shared Page()]; fill_list(xs); xs[1].n += 1',
+    'list_filled_element': 'var xs: [shared Page] = []; fill_at(xs, i % 2); xs[0].n += 1',
+    'var_given': 'var h = shared Page(); put_page(h); h.n += 1',
+    'var_given_element': 'var h = shared Page(); put_at(h, 2); h.n += 1',
+    'field_beside_stored': 'val h = shared Hold(page, page); same_shared(h).other = shared Page(); h.page.n += 1',
+    'tuple_in_tuple': 'val (t, k) = nested(page); val (a, b) = t; a.n += k',
+    'beside_a_lock_holder': 'val d = desk; d.n += 1; TOTAL += 1',
+    'before_a_lock': 'poke(page); val g = GATE.lock(); val k = desk.n',
+    'index_halved': 'poke(pages[i >> 1])',
+    'index_negated': 'poke(pages[-(i % 2) + 1])',
+    'index_narrow': 'val k = Int32(i) % 2; poke(pages[Int(k)])',
 }
 OWN = {
     'element': 'val h = pages[i % 4]; h.n += 1',
@@ -779,6 +858,38 @@ OWN = {
     'index_of_branch': 'var k = 3; if i == 0 { k = 0; poke(pages[k]) } elif i == 1 { k = 1; poke(pages[k]) }',
     'call_or_search': 'if i == 0 { poke_at(0) } else { var k = 0; for h in pages { if k == i { h.n += 1 }; k += 1 } }',
     'part_skipped_literal': 'var k = 0; for h in [page, shared Page()] { if k == 1 { h.n += i }; k += 1 }',
+    # what looks like the shapes of #3818, each turn with its own
+    'one_of_four_branches': 'if i % 4 == 0 { poke_at(0) } elif i % 4 == 1 { poke_at(1) } elif i % 4 == 2 { poke_at(2) } else { poke_at(3) }',
+    'one_of_four_map': 'val h = table.get(i % 4); if h != null { h.n += 1 }',
+    'index_shifted': 'poke(pages[(i + 2) % 4])',
+    'list_filled_own': 'var xs: [shared Page] = []; fill_at(xs, i); xs[0].n += 1',
+    'list_filled_other': 'var xs = [shared Page()]; fill_list(xs); xs[0].n += 1',
+    'var_given_own': 'var h = shared Page(); put_at(h, i); h.n += 1',
+    'var_given_then_new': 'var h = shared Page(); put_page(h); h = shared Page(); h.n += 1',
+    'field_stored': 'val h = shared Hold(page, page); same_shared(h).page = shared Page(); h.page.n += 1',
+    'tuple_in_tuple_other': 'val (t, k) = nested(page); val (a, b) = t; b.n += k',
+    'tuple_in_tuple_own': 'val (t, k) = nested(pages[i]); val (a, b) = t; a.n += k',
+    'chain_or_last': 'nth_or_last(linked, i).n += 1',
+    # a number was copied before it changed: which one an index has (#3818)
+    'copied_object': 'var a = Outer(i); val c = a; a.num.n = 0; poke_at(c.num.n)',
+    'copied_object_by_method': 'var a = Outer(i); val c = a; a.num.set(0); poke_at(c.num.n)',
+    'copied_object_given': 'var a = Outer(i); poke_both(a, a)',
+    'copied_object_before_call': 'var a = Outer(i); poke_num(a, zero_num(a))',
+    'copied_object_in_list': 'var a = Outer(i); val xs = [a]; a.num.n = 0; poke_at(xs[0].num.n)',
+    'copied_object_pushed': 'var a = Outer(i); var xs: [Outer] = []; xs.push(a); a.num.n = 0; poke_at(xs[0].num.n)',
+    'copied_object_in_tuple': 'var a = Outer(i); val t = (a, 1); a.num.n = 0; val (c, k) = t; poke_at(c.num.n)',
+    'copied_object_shared': 'var a = Outer(i); val c = shared a; a.num.n = 0; poke_at(c.num.n)',
+    'copied_object_deep': 'var a = Outer(i); val c = a.copy(); a.num.n = 0; poke_at(c.num.n)',
+    'copied_list': 'var xs = [Num(i)]; val ys = xs.copy(); xs[0].n = 0; poke_at(ys[0].n)',
+    'copied_list_of_lists': 'var xs = [[i]]; val ys = xs.copy(); xs[0][0] = 0; poke_at(ys[0][0])',
+    'copied_fixed_list': 'var xs: [Num;1] = [Num(i)]; val ys = xs; xs[0].n = 0; poke_at(ys[0].n)',
+    'copied_loop_variable': 'var xs = [Num(i), Num(1)]; var k = 0; for q in xs { xs[0].n = 0; k = q.n; break }; poke_at(k)',
+    'copied_with_block': 'val a = Renews(i); val b = a; poke_at(b.n)',
+    'copied_with_block_captured': 'val a = Renews(i); val f = func() -> Int { return a.n }; poke_at(f())',
+    'readonly_receiver': 'var a = Num(i); a.zero_and_poke(a)',
+    'loop_over_changed': 'var xs = [0, 0]; var k = 0; for q in xs { xs[1] = i; k = q }; poke_at(k)',
+    'counted_by_literal': 'val a: Int32 = 2; if a == 1 { poke_at(i % 2) }',
+    'named_by_literal': 'if named("b", "a") { poke_at(i % 2) }',
     'read': 'val h = page; val k = h.n',
     'read_helper': 'val k = peek(page)',
     'read_returned': 'val k = get().n + hold.get().n',
@@ -829,10 +940,8 @@ LOCKED = {
     'atomic': 'while not stop.compare_and_set(false, true) {}; val h = page; h.n += 1; stop.set(false)',
 }
 KNOWN = {
-    # the turns choose between two elements, some the same one
-    'one_of_two': 'if i % 2 == 0 { poke(pages[0]) } else { poke(pages[1]) }',
-    # a list that a function fills
-    'list_filled': 'var xs: [shared Page] = []; xs.push(page); poke(xs[0])',
+    # the condition says which element it is, and nothing says what it is
+    'one_of_two_by_flag': 'if page.n == i % 2 { poke(pages[i / 2]) } else { poke(pages[i % 2]) }',
 }
 # A lambda written outside the loop, which the turns call. What it does with an
 # object it did not make is E0379 already.
@@ -852,7 +961,7 @@ def program(stmts, locks, bound):
 def cells():
     for kind, table in (('race', RACES), ('own', OWN), ('locked', LOCKED), ('known', KNOWN)):
         for name, stmts in table.items():
-            yield kind, name, program(stmts, kind == 'locked' or 'desk' in stmts, False)
+            yield kind, name, program(stmts, kind == 'locked' or 'desk' in stmts or 'GATE' in stmts, False)
     for kind, table, names in (('race', RACES, LAMBDA),):
         for name in names:
             yield kind, 'lambda_' + name, program(table[name], False, True)
