@@ -5084,6 +5084,43 @@ static bool holds_no_handle(const Iron_Node *n) {
     return t && !iron_thread_unsafe_type(t, false, false, &part);
 }
 
+/* `count(a)`: has the callee nowhere to leave the handle? No global it uses,
+ * no other argument and not its result can lead to such an object. A function
+ * value may hold anything, and so may a lock or a channel around one. */
+static bool stays_after_call(Confine *k, const Iron_Node *call, const Iron_Node *child) {
+    const Iron_Type *t = ((const Iron_ExprNode *)child)->resolved_type;
+    const void *object = t && t->kind == IRON_TYPE_RC ? shared_decl(t->rc.inner) : NULL;
+    const Iron_BorrowSummaries *table = k->c->summaries;
+    CallArgs ca = call_args(table, call);
+    const Iron_BorrowSummary *s = ca.decl ? iron_borrow_summary_of(table, ca.decl) : NULL;
+    if (!object || call->kind != IRON_NODE_CALL || !s || iron_borrow_decl_is_foreign(ca.decl) || s->declared ||
+        s->incomplete || s->detaches || s->reads_globals || s->writes_globals || s->touches_guarded ||
+        s->handle_lock || s->runs_any || s->runs_unknown || s->unfollowed_call)
+        return false;
+    const char *name = type_name_of(object);
+    for (int pass = 0; pass < 3; pass++)
+        for (int i = 0; i < summary_global_count(s, pass); i++) {
+            const Iron_BorrowGlobal *g = &summary_globals(s, pass)[i];
+            if (!g->decl || type_brings(global_type(g->decl, g->name), name)) return false;
+        }
+    const Iron_CallExpr *ce = (const Iron_CallExpr *)call;
+    if (type_brings(ce->resolved_type, name) || ce->arg_count > ca.count) return false;
+    bool given = false;
+    for (int i = 0; i < ce->arg_count; i++) {
+        const Iron_Param *p = (const Iron_Param *)ca.params[i];
+        const Iron_Type *at = ce->args[i] ? ((const Iron_ExprNode *)ce->args[i])->resolved_type : NULL;
+        if (!p || !at) return false;
+        if (ce->args[i] == child) {
+            if (p->is_var) return false;
+            given = true;
+        } else if (type_brings(at, name)) {
+            /* (Another such object that has no place for a handle.) */
+            if (p->is_var || at->kind != IRON_TYPE_RC || !type_inert(at->rc.inner)) return false;
+        }
+    }
+    return given;
+}
+
 /* `val b = a`, and `return a` in the body of the function itself: nothing a
  * global leads to has the handle by it. */
 static bool use_stays(Confine *k, const Iron_Node *id, const Iron_Node *parent) {
@@ -5167,6 +5204,7 @@ static bool use_confined(Confine *k) {
         }
         if (!place && iron_loan_rc_local_call(k->c->summaries, parent, child))
             return !k->deep || deep_call_ok(k, parent, child);
+        if (k->stays && !place && stays_after_call(k, parent, child)) return true;
         if (k->deep && !place && deep_argument_ok(k, parent, child)) return true;
         if (place && parent->kind == IRON_NODE_METHOD_CALL &&
             ((const Iron_MethodCallExpr *)parent)->object == child &&

@@ -5374,10 +5374,11 @@ bool iron_loan_rc_local_call(const Iron_BorrowSummaries *table, const Iron_Node 
             return false;
         const Iron_BorrowParamSummary *p = iron_borrow_summary_param(k.s, slot);
         return !p->escapes && !p->to_param && !p->to_result &&
-               /* (A library says that it leaves the handle somewhere, and that
-                * it runs a function it does not name, which may.) */
+               /* (A library says that it leaves the handle somewhere, that it
+                * runs a function it does not name, which may, and which globals
+                * it uses: one of them may be where the handle went, #3855.) */
                (k.s->declared && (p->hands || k.s->unfollowed_call || !library_closure_keeps(k.decl))
-                    ? !p->hands && !k.s->unfollowed_call
+                    ? !p->hands && !k.s->unfollowed_call && !touches_globals(k.s)
                     : rc_call_keeps_sole(k, call, id));
     }
     return false;
